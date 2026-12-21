@@ -1,9 +1,9 @@
 // GET /me/orgs (T-374): the answer built from the rows of the account scope. The database side (policies: only my companies, a removed
 // membership disappears) is me-orgs.integration.ts.
 import { describe, expect, it } from 'vitest';
-import { MeOrgsResponse } from '@dozor/contracts/me';
+import { MAX_ME_ORGS, MeOrgsResponse } from '@dozor/contracts/me';
 import { StoredAccessError } from '@dozor/database/models/core';
-import { companiesOf, type EnvironmentRow } from './orgs.ts';
+import { companiesOf, firstCompanies, type EnvironmentRow } from './orgs.ts';
 
 const A = '0193b3a0-0000-7000-8000-00000000000a';
 const B = '0193b3a0-0000-7000-8000-00000000000b';
@@ -28,9 +28,26 @@ const ENVS: EnvironmentRow[] = [
   { orgId: A, id: STAGE_A, key: 'staging', name: 'Staging' },
 ];
 
+describe('firstCompanies: at most MAX_ME_ORGS, and whether the person is in more', () => {
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => membership({ name: `c${String(i)}` }));
+  it('up to MAX_ME_ORGS rows: all of them, not truncated', () => {
+    expect(firstCompanies([])).toEqual({ memberships: [], truncated: false });
+    const full = firstCompanies(rows(MAX_ME_ORGS));
+    expect(full.memberships).toHaveLength(MAX_ME_ORGS);
+    expect(full.truncated).toBe(false);
+  });
+  it('one row more (the extra one read): the first MAX_ME_ORGS, truncated', () => {
+    const more = firstCompanies(rows(MAX_ME_ORGS + 1));
+    expect(more.memberships).toHaveLength(MAX_ME_ORGS);
+    expect(more.memberships.at(-1)?.['name']).toBe(`c${String(MAX_ME_ORGS - 1)}`);
+    expect(more.truncated).toBe(true);
+    expect(companiesOf(more.memberships.slice(0, 1), ENVS, more.truncated).truncated).toBe(true);
+  });
+});
+
 describe('companiesOf (GET /me/orgs)', () => {
   it('an account without a company gets an empty list', () => {
-    expect(companiesOf([], ENVS)).toEqual({ items: [] });
+    expect(companiesOf([], ENVS)).toEqual({ items: [], truncated: false });
   });
 
   it('every company with its own environments in the order given, role and env_scope null for an unlimited member', () => {
@@ -51,6 +68,7 @@ describe('companiesOf (GET /me/orgs)', () => {
         },
         { id: B, name: 'Beta', slug: 'beta', timezone: 'Europe/Moscow', role: 'engineer', env_scope: null, environments: [{ id: PROD_B, key: 'production', name: 'Prod B' }] },
       ],
+      truncated: false,
     });
     expect(MeOrgsResponse.safeParse(answer).success).toBe(true);
   });

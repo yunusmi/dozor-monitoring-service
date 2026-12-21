@@ -28,10 +28,10 @@ const isRole = (value: string): value is Company['role'] => ROLES.some((role) =>
 /**
  * The answer from the rows of the two statements. `memberships`: one row per company (org_id, name, slug, timezone, role, scope_kind,
  * env_scope), in the order of the answer. A stored value the answer cannot carry (an unknown role, a malformed scope) is a
- * StoredAccessError: the request fails, it never widens or guesses the rights. `env_scope` is the stored list without the ids of
+ * StoredAccessError: the request fails, it never widens or guesses the rights. `truncated`: the person is in more companies than these. `env_scope` is the stored list without the ids of
  * environments that are gone or archived (as intersectEnvScope of the pipeline), so it is never wider than what the member reaches.
  */
-export function companiesOf(memberships: readonly Row[], environments: readonly EnvironmentRow[]): Answer {
+export function companiesOf(memberships: readonly Row[], environments: readonly EnvironmentRow[], truncated = false): Answer {
   const byCompany = new Map<string, EnvironmentRow[]>();
   for (const env of environments) {
     const orgId = env.orgId.toLowerCase();
@@ -58,24 +58,32 @@ export function companiesOf(memberships: readonly Row[], environments: readonly 
       environments: reached.map((env) => ({ id: env.id.toLowerCase(), key: env.key, name: env.name })),
     };
   });
-  return { items };
+  return { items, truncated };
+}
+
+/** The rows of the answer out of at most MAX_ME_ORGS + 1 read: the first MAX_ME_ORGS, and whether there were more. */
+export function firstCompanies(rows: readonly Row[]): { memberships: readonly Row[]; truncated: boolean } {
+  const truncated = rows.length > MAX_ME_ORGS;
+  return { memberships: truncated ? rows.slice(0, MAX_ME_ORGS) : rows, truncated };
 }
 
 /**
  * The two statements of the route, in the account scope of the request. Companies by name, then id; at most MAX_ME_ORGS (an open
- * limit, reported with T-374). The environments of those companies only, not archived, in the order of creation.
+ * limit, reported with T-374): one row more is read to tell `truncated`. The environments of those companies only, not archived, in
+ * the order of creation.
  */
 export async function loadCompanies(scope: UserScope<ApiModels>): Promise<Answer> {
-  const memberships = await scope.query(
+  const rows = await scope.query(
     `SELECT m.org_id, o.name, o.slug, o.timezone, m.role, m.scope_kind, m.env_scope
        FROM memberships m JOIN orgs o ON o.id = m.org_id
       WHERE m.user_id = $1
       ORDER BY o.name, o.id
       LIMIT $2`,
-    [scope.userId, MAX_ME_ORGS],
+    [scope.userId, MAX_ME_ORGS + 1],
   );
+  const { memberships, truncated } = firstCompanies(rows);
   const ids = memberships.map((row) => text(row['org_id']).toLowerCase());
-  if (ids.length === 0) return { items: [] };
+  if (ids.length === 0) return { items: [], truncated };
   const environments = await scope.models.Environment.findAll({
     where: { orgId: ids, archivedAt: null },
     attributes: ['orgId', 'id', 'key', 'name'],
@@ -85,5 +93,6 @@ export async function loadCompanies(scope: UserScope<ApiModels>): Promise<Answer
   return companiesOf(
     memberships,
     environments.map((env) => ({ orgId: env.orgId, id: env.id, key: env.key, name: env.name })),
+    truncated,
   );
 }

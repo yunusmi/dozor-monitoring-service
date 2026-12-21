@@ -7,8 +7,9 @@ export interface HttpBootstrapOptions {
   client: ApiClient;
   /**
    * Path that lists the companies of the user with their role and environments: `/me/orgs` (contract `me.orgs.list` of
-   * @dozor/contracts/me, T-374). The answer is `{items: [{id, name, slug, timezone, role, env_scope, environments: [{id, key, name}]}]}`;
-   * parseCompanies reads it (session.test.ts checks it against the contract). The caller names the path (assumptions.ts).
+   * @dozor/contracts/me, T-374). The answer is
+   * `{items: [{id, name, slug, timezone, role, env_scope, environments: [{id, key, name}]}], truncated}` (`truncated`: the person is in
+   * more than MAX_ME_ORGS companies; the panel shows the first ones and does not read the flag yet); parseCompanies reads it (session.test.ts checks it against the contract). The caller names the path (assumptions.ts).
    */
   companiesPath: string;
 }

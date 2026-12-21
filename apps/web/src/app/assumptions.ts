@@ -9,7 +9,8 @@
 //  3. DECIDED (Q-46, T-374): CSRF is checked by the API from `Sec-Fetch-Site` / `Origin`, which the browser sets on a same-origin fetch
 //     (strategy `fetch-metadata`, api/csrf.ts). No cookie, no header of the client; the API must be called on the page's own origin.
 //  4. DECIDED (Q-46, T-374): the web client is the cookie session (no `X-Dozor-Client` header; the mobile apps send one and get tokens),
-//     and on paths without `{org}` the company is named by `X-Dozor-Org` (the id of the shell's company, api/client.ts companyHeaders).
+//     and on company paths without `{org}` the company is named by `X-Dozor-Org` (the id of the company of the screen, never on an
+//     account route; api/client.ts companyHeaders, forCompany).
 //  5. WebSocket: the URL `/ws` of the same origin (API.md has `wss://dozor.dev/ws`), the subscribe message of the contract, and the
 //     close codes 1008/4401/4403 as "refused": none of the codes is in the contracts. A refusal makes the client re-probe the session,
 //     it never signs out by itself.

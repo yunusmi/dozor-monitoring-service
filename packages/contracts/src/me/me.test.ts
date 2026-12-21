@@ -82,15 +82,15 @@ describe('me.orgs.list (T-374, Q-46)', () => {
 
   it('answers the companies with role, env_scope and environments; an account without a company gets an empty list', async () => {
     const { MeOrgsResponse } = await import('./index.ts');
-    expect(MeOrgsResponse.safeParse({ items: [] }).success).toBe(true);
-    expect(MeOrgsResponse.safeParse({ items: [company()] }).success).toBe(true);
-    expect(MeOrgsResponse.safeParse({ items: [company({ role: 'viewer', env_scope: [ENV] })] }).success).toBe(true);
-    expect(MeOrgsResponse.safeParse({ items: [company({ role: 'viewer', env_scope: [], environments: [] })] }).success).toBe(true);
+    expect(MeOrgsResponse.safeParse({ items: [], truncated: false }).success).toBe(true);
+    expect(MeOrgsResponse.safeParse({ items: [company()], truncated: false }).success).toBe(true);
+    expect(MeOrgsResponse.safeParse({ items: [company({ role: 'viewer', env_scope: [ENV] })], truncated: false }).success).toBe(true);
+    expect(MeOrgsResponse.safeParse({ items: [company({ role: 'viewer', env_scope: [], environments: [] })], truncated: false }).success).toBe(true);
   });
 
   it('refuses an answer the web could misread: unknown role, missing env_scope, a missing field, a bad environment', async () => {
     const { MeOrgsResponse } = await import('./index.ts');
-    const bad = (over: Record<string, unknown>) => MeOrgsResponse.safeParse({ items: [company(over)] }).success;
+    const bad = (over: Record<string, unknown>) => MeOrgsResponse.safeParse({ items: [company(over)], truncated: false }).success;
     expect(bad({ role: 'superuser' })).toBe(false);
     expect(bad({ env_scope: undefined })).toBe(false);
     expect(bad({ env_scope: ['not-a-uuid'] })).toBe(false);
@@ -99,15 +99,18 @@ describe('me.orgs.list (T-374, Q-46)', () => {
     expect(bad({ environments: [{ id: ENV, key: 'Production', name: 'Production' }] })).toBe(false);
     expect(bad({ environments: [{ id: ENV, key: 'production' }] })).toBe(false);
     expect(MeOrgsResponse.safeParse([company()]).success).toBe(false);
+    // truncated is always said, true or false
+    expect(MeOrgsResponse.safeParse({ items: [company()] }).success).toBe(false);
+    expect(MeOrgsResponse.safeParse({ items: [company()], truncated: 'no' }).success).toBe(false);
   });
 
   it('is bounded: at most MAX_ME_ORGS companies and LIMITS.environments environments each', async () => {
     const { MAX_ME_ORGS, MeOrgsResponse } = await import('./index.ts');
     const { LIMITS } = await import('../common/index.ts');
-    expect(MeOrgsResponse.safeParse({ items: Array.from({ length: MAX_ME_ORGS }, () => company()) }).success).toBe(true);
-    expect(MeOrgsResponse.safeParse({ items: Array.from({ length: MAX_ME_ORGS + 1 }, () => company()) }).success).toBe(false);
+    expect(MeOrgsResponse.safeParse({ items: Array.from({ length: MAX_ME_ORGS }, () => company()), truncated: true }).success).toBe(true);
+    expect(MeOrgsResponse.safeParse({ items: Array.from({ length: MAX_ME_ORGS + 1 }, () => company()), truncated: true }).success).toBe(false);
     const envs = (n: number) => Array.from({ length: n }, () => ({ id: ENV, key: 'production', name: 'Production' }));
-    expect(MeOrgsResponse.safeParse({ items: [company({ environments: envs(LIMITS.environments) })] }).success).toBe(true);
-    expect(MeOrgsResponse.safeParse({ items: [company({ environments: envs(LIMITS.environments + 1) })] }).success).toBe(false);
+    expect(MeOrgsResponse.safeParse({ items: [company({ environments: envs(LIMITS.environments) })], truncated: false }).success).toBe(true);
+    expect(MeOrgsResponse.safeParse({ items: [company({ environments: envs(LIMITS.environments + 1) })], truncated: false }).success).toBe(false);
   });
 });

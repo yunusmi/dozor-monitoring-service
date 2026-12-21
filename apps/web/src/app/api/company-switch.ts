@@ -7,11 +7,11 @@ function companyOf(state: SessionState): string | null {
 }
 
 /**
- * The client sends `X-Dozor-Org` from the company the shell is on WHEN a request starts (boot.tsx, client.ts). A query of company A
- * that is retried or still waiting after the switch to B would ask with B's header and write B's answer under A's key. So the moment
- * the company changes (synchronously, before any re-render), every query of another company is cancelled: a running one is dropped,
- * a pending retry never runs, and its data stays as it was. A query whose key is not built by queryKey() is left alone (it cannot be
- * tied to a company, and cancelling a query of the current screen would leave it without data). Returns the unsubscribe.
+ * The second line of defence of a company switch (the first: useApi binds the client of a screen to its company, so a request of the
+ * company left behind is never sent with the new company's header; client.ts forCompany). The moment the company changes
+ * (synchronously, before any re-render), every query of another company is cancelled: a running one is dropped, a pending retry never
+ * runs, and its data stays as it was. A query whose key is not built by queryKey() is left alone (it cannot be tied to a company, and
+ * cancelling a query of the current screen would leave it without data). Returns the unsubscribe.
  */
 export function cancelOnCompanySwitch(session: Pick<SessionStore, 'getState' | 'subscribe'>, queryClient: QueryClient): () => void {
   let current = companyOf(session.getState());

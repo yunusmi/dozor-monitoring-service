@@ -353,12 +353,13 @@ describe('http bootstrap', () => {
         { id: ORG, name: 'Acme', slug: 'acme', timezone: 'Europe/Moscow', role: 'owner', env_scope: null, environments: [{ id: PROD, key: 'production', name: 'Production' }] },
         { id: LIMITED, name: 'Beta', slug: 'beta', timezone: 'UTC', role: 'viewer', env_scope: [STAGE], environments: [{ id: STAGE, key: 'staging', name: 'Staging' }] },
       ],
+      truncated: false,
     });
     expect(parseCompanies(answer)).toEqual([
       { id: ORG, name: 'Acme', slug: 'acme', timezone: 'Europe/Moscow', role: 'owner', unrestrictedScope: true, environments: [{ id: PROD, key: 'production', name: 'Production' }] },
       { id: LIMITED, name: 'Beta', slug: 'beta', timezone: 'UTC', role: 'viewer', unrestrictedScope: false, environments: [{ id: STAGE, key: 'staging', name: 'Staging' }] },
     ]);
-    expect(parseCompanies(MeOrgsResponse.parse({ items: [] }))).toEqual([]);
+    expect(parseCompanies(MeOrgsResponse.parse({ items: [], truncated: true }))).toEqual([]);
     expect(meOrgsList.path).toBe(`/api/v1${API_ASSUMPTIONS.companiesPath}`);
     expect(meOrgsList.method).toBe('GET');
   });

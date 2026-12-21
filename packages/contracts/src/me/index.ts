@@ -39,8 +39,8 @@ export const Me = z.object({
 
 /**
  * `GET /me/orgs` (T-374, Q-46): the companies of the signed-in person, so the web panel can fill its switcher and send `X-Dozor-Org` on
- * paths without `{org}`. At most `MAX_ME_ORGS`, by name (then id); a person in more companies sees the first ones (an open limit, see
- * the T-374 report). Per company:
+ * paths without `{org}`. At most `MAX_ME_ORGS`, by name (then id); a person in more companies sees the first ones and `truncated: true`
+ * (there is no next page: the limit is open, see the T-374 report). Per company:
  *  - `role` and `env_scope` of the membership. `env_scope`: `null` = every environment; a list = only these ids (archived and deleted
  *    environments are left out, so the list can only be narrower than the stored one, never wider; an empty list = none).
  *  - `environments`: the environments the member may see, not archived, in the order of creation (as `GET /environments`).
@@ -56,7 +56,7 @@ export const MeOrg = z.object({
   env_scope: EnvScope,
   environments: list(MeOrgEnvironment, LIMITS.environments),
 });
-export const MeOrgsResponse = z.object({ items: list(MeOrg, MAX_ME_ORGS) });
+export const MeOrgsResponse = z.object({ items: list(MeOrg, MAX_ME_ORGS), truncated: z.boolean() });
 
 /** `PATCH /me`: name, time zone, language. */
 export const UpdateMeRequest = z.strictObject({

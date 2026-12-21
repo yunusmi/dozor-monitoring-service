@@ -61,7 +61,8 @@ export async function createApp(options: BootOptions): Promise<BootResult> {
     csrf: options.csrf,
     ...(options.fetch ? { fetch: options.fetch } : {}),
     onUnauthenticated: () => { session?.markSignedOut(); },
-    // X-Dozor-Org on paths without {org} (Q-46): the company the shell is on, none before the session knows one.
+    // X-Dozor-Org on company paths without {org} (Q-46): the company the shell is on, none before the session knows one. Screens get a
+    // client bound to the company they render (useApi, ApiClient.forCompany), which also stops asking once the shell has moved on.
     company: () => {
       const state = session?.getState();
       return state?.status === 'authenticated' ? (state.company?.id ?? null) : null;

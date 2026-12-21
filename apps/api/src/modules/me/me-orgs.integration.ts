@@ -24,7 +24,10 @@ afterAll(async () => {
 const orgsOf = async (cookie: string, headers: Record<string, string> = {}) => {
   const answer = await call(api, '/api/v1/me/orgs', { cookie, headers });
   expect(answer.status).toBe(200);
-  return MeOrgsResponse.parse(answer.body).items;
+  const body = MeOrgsResponse.parse(answer.body);
+  // a few companies each here: never truncated (firstCompanies of orgs.test.ts covers the cut at MAX_ME_ORGS)
+  expect(body.truncated).toBe(false);
+  return body.items;
 };
 
 const person = async (): Promise<Person & { cookie: string }> => {

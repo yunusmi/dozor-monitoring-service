@@ -19,8 +19,10 @@ export interface ApiClientOptions {
   /** Source of `document.cookie`; replaceable in tests. */
   cookies?: () => string;
   /**
-   * The company of the shell (its id), read when a request starts; null: none yet (a fresh account). Sent as `X-Dozor-Org` on every path
-   * that does not name the company itself (`/orgs/{org}...`), as the API asks (Q-46, T-374; apps/api/src/app/pipeline.ts ORG_HEADER).
+   * The company the shell is on NOW (its id); null: none yet (a fresh account). The root client sends it as `X-Dozor-Org`, read when a
+   * request starts; a client bound by forCompany() sends its own company and only while it is still this one (see forCompany).
+   * The header goes on every company route that does not name the company itself (`/orgs/{org}...`), never on an account route
+   * (isAccountPath), as the API asks (Q-46, T-374; apps/api/src/app/pipeline.ts ORG_HEADER).
    */
   company?: () => string | null;
   newId?: () => string;
@@ -53,9 +55,35 @@ export const ORG_HEADER = 'X-Dozor-Org';
 /** A path that names the company itself: `/orgs/{org}` and below (`POST /orgs`, which creates one, names none). */
 const NAMES_COMPANY = /^\/orgs\/[^/?#]+(?:[/?#]|$)/;
 
-/** The company header of a request to `path`: the current company on a path without `{org}`, nothing otherwise. */
+/**
+ * Routes of the account, not of a company: sign-in and the other routes without a session (role -), and the routes of the person
+ * (role user: `/me`, its sessions, MFA, devices, pairing, password, Telegram link, `/me/orgs`, and `POST /orgs`, which creates one).
+ * The API ignores the header there (pipeline.ts); the client does not send it, so it never names a company it has nothing to do with.
+ * `/me/shift`, `/me/notification-rules` and `/me/swap-requests` are company routes (role viewer) and do get it. Kept equal to the
+ * contracts by client.test.ts (every endpoint of @dozor/contracts with role user or none, and no other).
+ */
+const ACCOUNT_PATHS: readonly RegExp[] = [
+  /^\/(?:auth|invites|heartbeat)\//,
+  /^\/telegram\/webhook\//,
+  /^\/orgs$/,
+  /^\/me$/,
+  /^\/me\/(?:orgs|sessions|mfa|devices|pairing-code|password|telegram)(?:\/|$)/,
+];
+
+/** Is `path` (without query) a route of the account rather than of a company? */
+export function isAccountPath(path: string): boolean {
+  const bare = path.split(/[?#]/, 1)[0] ?? path;
+  return ACCOUNT_PATHS.some((r) => r.test(bare));
+}
+
+/** Does a request to `path` carry the company header (a company route that does not name its company)? */
+function takesCompanyHeader(path: string): boolean {
+  return !NAMES_COMPANY.test(path) && !isAccountPath(path);
+}
+
+/** The company header of a request to `path`: `company` on a company route without `{org}`, nothing otherwise. */
 export function companyHeaders(path: string, company: string | null): Record<string, string> {
-  if (company === null || company === '' || NAMES_COMPANY.test(path)) return {};
+  if (company === null || company === '' || !takesCompanyHeader(path)) return {};
   return { [ORG_HEADER]: company };
 }
 /**
@@ -133,25 +161,67 @@ async function readCapped(response: Response, max: number): Promise<string> {
   return text + decoder.decode();
 }
 
+/** State of the session, shared by the root client and every client bound by forCompany(). */
+interface SessionGate {
+  unauthenticatedFired: boolean;
+  /** Bumped when a session starts: a 401 that belongs to an OLDER session must not sign the new one out. */
+  epoch: number;
+}
+
+/** A client bound to a company: the company it sends, and the views of the root (one per company). */
+type Binding = { kind: 'root'; views: Map<string | null, ApiClient> } | { kind: 'bound'; company: string | null };
+
 export class ApiClient {
   private readonly opts: ApiClientOptions;
-  private unauthenticatedFired = false;
-  /** Bumped when a session starts: a 401 that belongs to an OLDER session must not sign the new one out. */
-  private epoch = 0;
+  private gate: SessionGate = { unauthenticatedFired: false, epoch: 0 };
+  private binding: Binding = { kind: 'root', views: new Map() };
 
   constructor(options: ApiClientOptions) {
     this.opts = options;
   }
 
+  /**
+   * The client of a screen of `company` (useApi binds every feature to the company it renders): `X-Dozor-Org` is that company, taken
+   * from the scope of the screen and so of its query keys, never from the session at the moment a request starts. A request of a
+   * company route that starts once the shell is on ANOTHER company (a poll timer, a realtime refetch or a retry of a query of the
+   * company left behind, fired after the switch but before React re-renders) is not sent at all: it fails with AbortedError, so an
+   * answer of the new company is never written under a key of the old one. Account routes and `/orgs/{org}` paths are not affected.
+   * One view per company (stable identity for memoised sources); the session state (resetSession, endSession, the 401 handler) is
+   * shared with the root.
+   */
+  forCompany(company: string | null): ApiClient {
+    if (this.binding.kind === 'bound') throw new Error('forCompany on a bound client');
+    const known = this.binding.views.get(company);
+    if (known !== undefined) return known;
+    const view = new ApiClient(this.opts);
+    view.gate = this.gate;
+    view.binding = { kind: 'bound', company };
+    this.binding.views.set(company, view);
+    return view;
+  }
+
   /** A session starts (sign-in, another account): answers of requests of the OLD session are dropped, the next 401 may fire the handler. */
   resetSession(): void {
-    this.unauthenticatedFired = false;
-    this.epoch += 1;
+    this.gate.unauthenticatedFired = false;
+    this.gate.epoch += 1;
   }
 
   /** The session ends (sign-out, 401): nothing that was asked under it may be delivered any more, not even a 200. */
   endSession(): void {
-    this.epoch += 1;
+    this.gate.epoch += 1;
+  }
+
+  /**
+   * The company header of a request that starts now. Root: the current company. Bound: its own company, and nothing is sent when the
+   * shell has moved to another company since (null when the request must not go out).
+   */
+  private companyOfRequest(path: string): Readonly<Record<string, string>> | null {
+    const current = this.opts.company?.() ?? null;
+    if (this.binding.kind === 'root') return companyHeaders(path, current);
+    const own = this.binding.company;
+    if (!takesCompanyHeader(path)) return {};
+    if (this.opts.company !== undefined && own !== current) return null;
+    return companyHeaders(path, own);
   }
 
   newIdempotencyKey(): string {
@@ -164,16 +234,18 @@ export class ApiClient {
    * One call can therefore take up to 2 x timeoutMs + 10 s (MAX_RETRY_AFTER_MS). A session change during the wait drops the retry.
    */
   async request<T>(options: RequestOptions<T>): Promise<T> {
-    const epoch = this.epoch;
+    const epoch = this.gate.epoch;
     // Read ONCE per call: the single retry below goes to the same company even if the shell switched meanwhile.
-    const company = companyHeaders(options.path, this.opts.company?.() ?? null);
+    const company = this.companyOfRequest(options.path);
+    // A company route asked by a screen of a company the shell has left: nothing is sent (see forCompany).
+    if (company === null) throw new AbortedError();
     try {
       return await this.send(options, company);
     } catch (error) {
       const wait = error instanceof ApiError && error.status === 429 && error.code === 'rate_limited' ? rateLimitWait.get(error) : undefined;
       if (wait === undefined || isSafeMethod(options.method ?? 'GET')) throw error;
       await sleep(wait, options.signal);
-      if (epoch !== this.epoch) throw new AbortedError();
+      if (epoch !== this.gate.epoch) throw new AbortedError();
       return this.send(options, company);
     }
   }
@@ -198,7 +270,7 @@ export class ApiClient {
     }
 
     const url = this.url(options.path, options.query);
-    const epoch = this.epoch;
+    const epoch = this.gate.epoch;
     const timeout = new AbortController();
     const timer = setTimeout(() => { timeout.abort(); }, timeoutMs);
 
@@ -223,12 +295,12 @@ export class ApiClient {
         parsed = await this.readBody(response, options.signal, timeout.signal, timeoutMs, unsafe);
       } catch (error) {
         // An answer (even an oversized or unreadable one) that belongs to a session that is over is dropped, not reported as a failure.
-        if (epoch !== this.epoch) throw new AbortedError();
+        if (epoch !== this.gate.epoch) throw new AbortedError();
         throw error;
       }
       // The answer belongs to a session that is over (signed out, or another account since): deliver nothing, not even a 200 whose
       // handler would write the old account's data into the new account's cache.
-      if (epoch !== this.epoch) throw new AbortedError();
+      if (epoch !== this.gate.epoch) throw new AbortedError();
       if (!response.ok) {
         const err = apiErrorFrom(response.status, parsed, response.headers);
         if (response.status === 429) rateLimitWait.set(err, retryAfterMs(response.headers.get('retry-after')));
@@ -261,10 +333,10 @@ export class ApiClient {
 
   private fireUnauthenticated(epoch: number): void {
     // A 401 of an older session (a slow request that started before the user signed in again) says nothing about this one.
-    if (epoch !== this.epoch) return;
+    if (epoch !== this.gate.epoch) return;
     // Once: ten parallel queries that all get 401 must not trigger ten redirects, and a failing sign-in page must not loop.
-    if (this.unauthenticatedFired) return;
-    this.unauthenticatedFired = true;
+    if (this.gate.unauthenticatedFired) return;
+    this.gate.unauthenticatedFired = true;
     this.opts.onUnauthenticated?.();
   }
 

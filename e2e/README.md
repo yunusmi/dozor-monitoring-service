@@ -6,7 +6,7 @@ Playwright scenarios of the two clickable prototypes of the handoff, on a LOCAL 
 |---|---|
 | `prototype1.spec.ts` | outage path (screens 19-23): a heartbeat check fails -> incident -> overview -> alert mail -> «Беру» -> «Решено» |
 | `prototype2.spec.ts` | sign-up and setup (screens 24-31): sign-up, email code, onboarding, environment, on-call, escalation policy, SLO, alert rules |
-| `contract.spec.ts` | the contract between panel and API (T-374): sign-up, code and first company from the panel without a CSRF cookie (D1), the companies from `GET /me/orgs` (D2), `X-Dozor-Org` on every path without `{org}` (D3), the wizard redirect of an account without a company (T-375) |
+| `contract.spec.ts` | the contract between panel and API (T-374): sign-up, code and first company from the panel without a CSRF cookie (D1), the companies from `GET /me/orgs` (D2), `X-Dozor-Org` on every company path without `{org}`, none on account routes (D3), the wizard redirect of an account without a company (T-375) |
 
 Projects: `desktop` 1440x900, `tablet` 768x1024 (touch), `mobile` 390x844 (iPhone 13 profile, chromium), each `-dark` and `-light`
 (viewport emulation in Chromium, not an OS simulator or a device), plus `contract`. Every project runs the panel exactly as it ships
@@ -65,7 +65,8 @@ reruns on the same slot or on a fresh one.
 
 The panel follows the API as built (owner answer to Q-46): CSRF is the API's `Sec-Fetch-Site` / `Origin` check of the cookie session
 (the browser sets both, the panel sends no token and needs no cookie of its own), the companies come from `GET /api/v1/me/orgs`, and
-every call to a path without `{org}` carries `X-Dozor-Org` with the id of the shell's company. The tests' own API calls
+every call to a company path without `{org}` carries `X-Dozor-Org` with the id of the company of the screen that asks (an account
+route such as `/me`, `/me/orgs`, `/auth/*` or `POST /orgs` carries none). The tests' own API calls
 (`api()` in `support/fixtures.ts`) send `Origin` and the company of `companyState` the same way.
 
 ## Limits

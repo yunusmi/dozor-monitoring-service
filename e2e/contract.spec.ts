@@ -2,7 +2,7 @@
 // working flow where the T-120 run found the contract defects:
 //  - D1 CSRF: the API checks Sec-Fetch-Site / Origin, which the browser sets; the panel sends unsafe requests without any cookie of its own;
 //  - D2 the companies of the account come from GET /me/orgs;
-//  - D3 every call to a path without {org} names the company in X-Dozor-Org;
+//  - D3 every call to a company path without {org} names the company in X-Dozor-Org, an account route (/me, /me/orgs) does not;
 //  - T-375: an account without a company that opens a role page directly is sent to the onboarding wizard by the guard.
 import type { Request } from '@playwright/test';
 import { emailCode, expect, PASSWORD, signUpWithCompany, test, uniqueEmail } from './support/fixtures';
@@ -46,7 +46,7 @@ test('D1: sign-up, the email code and the first company from the panel (unsafe r
     await page.getByRole('textbox', { name: 'Цифра 1 из 6' }).fill(await emailCode(email));
     const answer = await orgs;
     expect(answer.status(), 'GET /me/orgs').toBe(200);
-    expect(await answer.json()).toEqual({ items: [] });
+    expect(await answer.json()).toEqual({ items: [], truncated: false });
     await expect(page).toHaveURL(/\/onboarding/);
     await qa.screen('onboarding-company');
   });
@@ -112,5 +112,11 @@ test('D2 + D3: the panel loads the companies from GET /me/orgs and names the com
   expect(scoped.length, 'calls to paths without {org}').toBeGreaterThan(0);
   for (const request of scoped) {
     expect((await request.allHeaders())['x-dozor-org'], `${request.method()} ${apiPath(request)}`).toBe(org.id);
+  }
+  // the account routes name no company (T-374 review): GET /me and GET /me/orgs go out without the header
+  const account = calls.filter((r) => /^\/me(\/orgs)?$/.test(apiPath(r) ?? ''));
+  expect(account.length, 'account calls (GET /me, GET /me/orgs)').toBeGreaterThan(0);
+  for (const request of account) {
+    expect((await request.allHeaders())['x-dozor-org'], `${request.method()} ${apiPath(request)}`).toBeUndefined();
   }
 });

@@ -13396,15 +13396,16 @@
         "apps/web/src/features/overview/**",
         "apps/web/src/app/shell/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "each defect fixed with a test",
         "the matching e2e steps pass"
       ],
       "evidence": [
-        "bc99cd60: web unit 2306 (87 files), lint/typecheck clean, check-diff OK, gate GREEN; E2E pending (Docker down); D8 archive + palette -> T-377, D4 guard -> T-374"
+        "bc99cd60: web unit 2306 (87 files), lint/typecheck clean, check-diff OK, gate GREEN; E2E pending (Docker down); D8 archive + palette -> T-377, D4 guard -> T-374",
+        "bc99cd60; web unit 2306, reviewer targeted 490/490 on the merged branch; check-diff OK; gate GREEN"
       ],
-      "review": null,
+      "review": "r1 ACCEPT (a27342f2696aa1a85), no blockers; minors in MINORS.md; E2E steps rerun with T-374 when the stand is up",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",

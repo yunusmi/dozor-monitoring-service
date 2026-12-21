@@ -176,10 +176,13 @@ async function companyRows(query: Query, ids: CompanyIds): Promise<void> {
     pageId,
     incidentId,
   ]);
+  const subscriberId = uuidv7();
   await run(
     `INSERT INTO subscribers (org_id, id, page_id, type, value, component_ids, confirmed_at) VALUES ($1, $2, $3, 'email', 'reader@example.invalid', $4, $5)`,
-    [orgId, uuidv7(), pageId, [componentId], now],
+    [orgId, subscriberId, pageId, [componentId], now],
   );
+  // T-270: the hash of an unsubscribe link (random here, as the hash of a token is)
+  await run('INSERT INTO unsubscribe_links (org_id, subscriber_id, link_hash) VALUES ($1, $2, $3)', [orgId, subscriberId, createHash('sha256').update(randomBytes(32)).digest()]);
   await run(`INSERT INTO slos (org_id, id, name, service_ids, sli, target) VALUES ($1, $2, 'API availability', $3, $4, 99.9)`, [
     orgId,
     uuidv7(),

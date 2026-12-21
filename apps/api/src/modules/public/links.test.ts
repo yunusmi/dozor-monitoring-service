@@ -1,23 +1,30 @@
-// T-271: the worker signs the unsubscribe links of status page mails; the API must accept exactly those tokens (one layout, two
-// copies: apps/worker/src/notifier/status/links.ts). Test-only import of the worker, like agents/handoff.integration.ts.
+// T-271: the worker makes the unsubscribe links of status page mails; the API must accept exactly those tokens (one layout, two
+// copies: apps/worker/src/notifier/status/links.ts; format v2 since T-270). Test-only import of the worker, like agents/handoff.integration.ts.
 import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { unsubscribeToken } from '../../../../worker/src/notifier/status/links.ts';
-import { readLink, signLink } from './links.ts';
+import { KEEP_UNSUBSCRIBE_HASH as WORKER_KEEP, UNSUBSCRIBE_HASHES as WORKER_HASHES, unsubscribeLink as workerLink } from '../../../../worker/src/notifier/status/links.ts';
+import { hashListed, KEEP_UNSUBSCRIBE_HASH, readLink, readLinkV2, UNSUBSCRIBE_HASHES, unsubscribeLink } from './links.ts';
 import { renderSubscriptionMail } from './mail.ts';
 
+const ORG = '01890000-0000-7000-8000-000000000009';
 const PAGE = '01890000-0000-7000-8000-00000000000a';
 const SUB = '01890000-0000-7000-8000-00000000000b';
 
 describe('links of the worker', () => {
-  it('a worker unsubscribe token reads in the API with the same claims, and is the token the API would sign', () => {
+  it('a worker unsubscribe token is the token the API makes, reads with the same ids, and its hash is the one the API checks', () => {
     const keys = [randomBytes(32), randomBytes(32)];
-    const token = unsubscribeToken(keys, PAGE, SUB, 1_765_000_000);
-    expect(readLink(keys, token, 'unsubscribe')).toEqual({ purpose: 'unsubscribe', pageId: PAGE, subscriberId: SUB, issuedAt: 1_765_000_000 });
-    expect(token).toBe(signLink(keys, { purpose: 'unsubscribe', pageId: PAGE, subscriberId: SUB, issuedAt: 1_765_000_000 }));
-    // never a confirmation, never under another key
-    expect(readLink(keys, token, 'confirm')).toBeNull();
-    expect(readLink([randomBytes(32)], token, 'unsubscribe')).toBeNull();
+    const fromWorker = workerLink(keys, ORG, PAGE, SUB);
+    const fromApi = unsubscribeLink(keys, { orgId: ORG, pageId: PAGE, subscriberId: SUB });
+    expect(fromWorker).toEqual(fromApi);
+    // the same bound and the same statements that keep the hash
+    expect(WORKER_HASHES).toBe(UNSUBSCRIBE_HASHES);
+    expect(WORKER_KEEP).toEqual(KEEP_UNSUBSCRIBE_HASH);
+    const read = readLinkV2(fromWorker.token, 'unsubscribe');
+    expect(read).toEqual({ purpose: 'unsubscribe', orgId: ORG, pageId: PAGE, subscriberId: SUB, hash: fromWorker.hash });
+    expect(read !== null && hashListed(read.hash, [fromWorker.hash])).toBe(true);
+    // never a confirmation, and never a v1 token under any key
+    expect(readLinkV2(fromWorker.token, 'confirm')).toBeNull();
+    expect(readLink(keys, fromWorker.token, 'unsubscribe')).toBeNull();
   });
 });
 

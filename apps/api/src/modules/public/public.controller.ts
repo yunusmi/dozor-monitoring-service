@@ -11,7 +11,7 @@ import type { RateLimiter } from '../../app/rate-limit.ts';
 import type { PublicSet } from './descriptors.ts';
 import { type DomainCache, normaliseHost } from './domains.ts';
 import { buildComponents, buildIncidents, buildStatus, PUBLIC_FEED, type PublicFeed } from './feed.ts';
-import { readLink, signLink } from './links.ts';
+import { confirmLink, hashListed, KEEP_UNSUBSCRIBE_HASH, type LinkV2, readLink, readLinkV2, UNSUBSCRIBE_HASHES, unsubscribeLink } from './links.ts';
 import type { AnySubscriptionMail, SubscriptionMailer } from './mail.ts';
 import { type PageReader, pageNotFound, type SnapshotCache } from './pages.ts';
 import { renderBadge, renderRss } from './render.ts';
@@ -34,7 +34,8 @@ function readerOf(ctx: RequestContext): PageReader {
 
 async function lockSubscriber(tenant: TenantScope<ApiModels>, pageId: string, id: string): Promise<Row | null> {
   const [row] = await tenant.query(
-    'SELECT id, confirmed_at, unsubscribed_at FROM subscribers WHERE org_id = $1 AND page_id = $2 AND id = $3 FOR NO KEY UPDATE',
+    `SELECT id, confirmed_at, unsubscribed_at, confirm_hash, confirm_issued_at FROM subscribers
+      WHERE org_id = $1 AND page_id = $2 AND id = $3 FOR NO KEY UPDATE`,
     [tenant.orgId, pageId, id],
   );
   return row ?? null;
@@ -44,9 +45,31 @@ async function lockSubscriber(tenant: TenantScope<ApiModels>, pageId: string, id
  * The page row, locked NO KEY UPDATE: subscribe and confirm of one page take their places one after the other, so two requests at the
  * cap never both pass (T-274). Lock order of the worker's fan-out: company KEY SHARE, page, subscribers.
  */
-async function lockPage(tenant: TenantScope<ApiModels>, pageId: string): Promise<void> {
+async function lockPage(tenant: TenantScope<ApiModels>, pageId: string, missing: () => ApiError = pageNotFound): Promise<void> {
   const [row] = await tenant.query('SELECT id FROM status_pages WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [tenant.orgId, pageId]);
-  if (row === undefined) throw pageNotFound();
+  if (row === undefined) throw missing();
+}
+
+/**
+ * Keeps the hash of an unsubscribe link of the subscriber (links.ts v2): written unless it is there, the newest UNSUBSCRIBE_HASHES kept.
+ * Runs before the mail with the link is sent (its transaction commits first).
+ */
+async function keepUnsubscribeHash(tenant: TenantScope<ApiModels>, id: string, hash: Buffer): Promise<void> {
+  const [insert, prune] = KEEP_UNSUBSCRIBE_HASH;
+  await tenant.query(insert, [tenant.orgId, id, hash]);
+  await tenant.query(prune, [tenant.orgId, id, hash, UNSUBSCRIBE_HASHES]);
+}
+
+/**
+ * Stops a subscriber: the first stop time stays (a link works any number of times), and a pending confirmation link is voided (an old
+ * mail cannot subscribe the address again). Writes nothing when there is nothing to change.
+ */
+async function stopSubscriber(tenant: TenantScope<ApiModels>, id: string, now: Date): Promise<void> {
+  await tenant.query(
+    `UPDATE subscribers SET unsubscribed_at = coalesce(unsubscribed_at, $3), confirm_hash = NULL, confirm_issued_at = NULL
+      WHERE org_id = $1 AND id = $2 AND (unsubscribed_at IS NULL OR confirm_hash IS NOT NULL)`,
+    [tenant.orgId, id, now],
+  );
 }
 
 /**
@@ -80,6 +103,47 @@ async function findPage(ctx: RequestContext, slug: string): Promise<{ orgId: str
   });
   if (found === null) throw pageNotFound();
   return { orgId: found.orgId, id: found.id, name: found.name, subscriptions: found.options['subscriptions'] !== false };
+}
+
+/**
+ * Confirm by a v2 link (T-270): the company, page and subscriber of the token, never the slug of the path (a renamed page keeps its
+ * links). The hash is checked before anything is locked, so a token that is not the subscriber's locks no page; again under the locks.
+ */
+async function confirmV2(ctx: RequestContext, link: LinkV2, cap: number): Promise<void> {
+  const scopes = ctx.scopes;
+  if (scopes === null) throw new FoundationError('a public route has request scopes');
+  await scopes.tenant(link.orgId, {}, async (tenant) => {
+    const [seen] = await tenant.query('SELECT confirm_hash FROM subscribers WHERE org_id = $1 AND page_id = $2 AND id = $3', [tenant.orgId, link.pageId, link.subscriberId]);
+    if (seen === undefined || !hashListed(link.hash, [seen['confirm_hash']])) throw invalidLink();
+    await lockPage(tenant, link.pageId, invalidLink);
+    const row = await lockSubscriber(tenant, link.pageId, link.subscriberId);
+    // Another request, a stop or a confirm in between: the hash under the lock decides (a stop clears it).
+    if (row === null || !hashListed(link.hash, [row['confirm_hash']])) throw invalidLink();
+    const issued = dateOrNull(row, 'confirm_issued_at');
+    if (issued === null) throw invalidLink();
+    if (ctx.now.getTime() - issued.getTime() >= CONFIRM_TTL_SECONDS * 1000) throw new ApiError('token_expired', 'the link has expired, subscribe again');
+    // A row that holds no place (unconfirmed or stopped) takes one now, only if one is free; a confirmed, not stopped row confirms again.
+    const holds = dateOrNull(row, 'confirmed_at') !== null && dateOrNull(row, 'unsubscribed_at') === null;
+    if (!holds && (await placesHeld(tenant, link.pageId, cap)) >= cap) throw pageFull();
+    await tenant.query('UPDATE subscribers SET confirmed_at = coalesce(confirmed_at, $3), unsubscribed_at = NULL WHERE org_id = $1 AND id = $2', [
+      tenant.orgId,
+      link.subscriberId,
+      ctx.now,
+    ]);
+  });
+}
+
+/** Unsubscribe by a v2 link (T-270): by company, page and subscriber of the token; any number of times, the same answer. */
+async function unsubscribeV2(ctx: RequestContext, link: LinkV2): Promise<void> {
+  const scopes = ctx.scopes;
+  if (scopes === null) throw new FoundationError('a public route has request scopes');
+  await scopes.tenant(link.orgId, {}, async (tenant) => {
+    const row = await lockSubscriber(tenant, link.pageId, link.subscriberId);
+    const kept = row === null ? [] : await tenant.query('SELECT link_hash FROM unsubscribe_links WHERE org_id = $1 AND subscriber_id = $2', [tenant.orgId, link.subscriberId]);
+    // A subscriber that is gone (the page or the subscriber deleted) cannot be told from a made-up token: token_invalid, nothing written.
+    if (row === null || !hashListed(link.hash, kept.map((one) => one['link_hash']))) throw invalidLink();
+    await stopSubscriber(tenant, link.subscriberId, ctx.now);
+  });
 }
 
 export function publicController(set: PublicSet): Type<unknown> {
@@ -148,7 +212,8 @@ export function publicController(set: PublicSet): Type<unknown> {
       const wanted = [...new Set(body.component_ids.map((id) => id.toLowerCase()))];
       const scopes = ctx.scopes;
       if (scopes === null) throw new FoundationError('a public route has request scopes');
-      const subscriber = await scopes.tenant(page.orgId, {}, async (tenant): Promise<{ readonly id: string; readonly mail: 'confirm' | 'manage' }> => {
+      type Links = { readonly mail: 'manage'; readonly unsubscribe: string } | { readonly mail: 'confirm'; readonly unsubscribe: string; readonly confirm: string };
+      const links = await scopes.tenant(page.orgId, {}, async (tenant): Promise<Links> => {
         const { models, transaction, orgId } = tenant;
         const known = await tenant.query('SELECT id FROM status_components WHERE org_id = $1 AND page_id = $2', [orgId, page.id]);
         const ids = new Set(known.map((c) => str(c, 'id')));
@@ -169,33 +234,43 @@ export function publicController(set: PublicSet): Type<unknown> {
           [orgId, page.id, email],
         );
         if (row === undefined) throw new FoundationError('a subscriber written in this transaction is missing');
-        const id = str(row, 'id');
+        const ref = { orgId, pageId: page.id, subscriberId: str(row, 'id') };
+        // T-270: links are stored as hashes before the mail leaves (links.ts v2). The unsubscribe link is the subscriber's lasting one.
+        const unsubscribe = unsubscribeLink(linkKeys, ref);
+        await keepUnsubscribeHash(tenant, ref.subscriberId, unsubscribe.hash);
         // Confirmed and not stopped (T-271): nothing changes (an unconfirmed request never changes a confirmed choice), the address gets
         // the manage mail (its unsubscribe link). The answer and the number of mails are the same as for a new address, so nobody learns
         // from the API whether an address is subscribed.
-        if (dateOrNull(row, 'confirmed_at') !== null && dateOrNull(row, 'unsubscribed_at') === null) return { id, mail: 'manage' };
-        // Pending: the newest choice of components wins. Stopped: unconfirmed again until the new link is opened.
+        if (dateOrNull(row, 'confirmed_at') !== null && dateOrNull(row, 'unsubscribed_at') === null) return { mail: 'manage', unsubscribe: unsubscribe.token };
+        // Pending: the newest choice of components wins, and so does the newest confirmation link (an older one answers token_invalid).
+        // Stopped: unconfirmed again until the new link is opened.
+        const confirm = confirmLink(ref);
         await tenant.query(
-          `UPDATE subscribers SET component_ids = $3::uuid[], confirmed_at = CASE WHEN unsubscribed_at IS NULL THEN confirmed_at ELSE NULL END
+          `UPDATE subscribers SET component_ids = $3::uuid[], confirmed_at = CASE WHEN unsubscribed_at IS NULL THEN confirmed_at ELSE NULL END,
+                  confirm_hash = $4, confirm_issued_at = $5
             WHERE org_id = $1 AND id = $2`,
-          [orgId, id, wanted],
+          [orgId, ref.subscriberId, wanted, confirm.hash, ctx.now],
         );
-        return { id, mail: 'confirm' };
+        return { mail: 'confirm', unsubscribe: unsubscribe.token, confirm: confirm.token };
       });
-      const issuedAt = Math.floor(ctx.now.getTime() / 1000);
       const pageUrl = `${publicUrl}/${encodeURIComponent(ctx.params.page)}`;
-      const link = (purpose: 'confirm' | 'unsubscribe'): string =>
-        `${pageUrl}/subscription?${purpose}=${signLink(linkKeys, { purpose, pageId: page.id, subscriberId: subscriber.id, issuedAt })}`;
+      const link = (purpose: 'confirm' | 'unsubscribe', token: string): string => `${pageUrl}/subscription?${purpose}=${token}`;
       const mail: AnySubscriptionMail =
-        subscriber.mail === 'manage'
-          ? { kind: 'manage', to: email, pageName: page.name, pageUrl, unsubscribeUrl: link('unsubscribe') }
-          : { kind: 'confirm', to: email, pageName: page.name, confirmUrl: link('confirm'), unsubscribeUrl: link('unsubscribe') };
+        links.mail === 'manage'
+          ? { kind: 'manage', to: email, pageName: page.name, pageUrl, unsubscribeUrl: link('unsubscribe', links.unsubscribe) }
+          : { kind: 'confirm', to: email, pageName: page.name, confirmUrl: link('confirm', links.confirm), unsubscribeUrl: link('unsubscribe', links.unsubscribe) };
       ctx.afterCommit(() => this.mailer.send(mail));
       return { accepted: true };
     }
 
     @Route(set.confirm)
     async confirm(@Ctx() ctx: RequestContext<PublicSet['confirm']>): Promise<unknown> {
+      const link = readLinkV2(ctx.body.token, 'confirm');
+      if (link !== null) {
+        await confirmV2(ctx, link, this.cap);
+        return { confirmed: true };
+      }
+      // v1 (links of mails sent before T-270): signed, found by the slug of the path.
       const claims = this.settings.linkKeys === null ? null : readLink(this.settings.linkKeys, ctx.body.token, 'confirm');
       if (claims === null) throw invalidLink();
       const nowS = Math.floor(ctx.now.getTime() / 1000);
@@ -227,6 +302,12 @@ export function publicController(set: PublicSet): Type<unknown> {
 
     @Route(set.unsubscribe)
     async unsubscribe(@Ctx() ctx: RequestContext<PublicSet['unsubscribe']>): Promise<unknown> {
+      const link = readLinkV2(ctx.body.token, 'unsubscribe');
+      if (link !== null) {
+        await unsubscribeV2(ctx, link);
+        return { unsubscribed: true };
+      }
+      // v1 (links of mails sent before T-270): signed, found by the slug of the path.
       const claims = this.settings.linkKeys === null ? null : readLink(this.settings.linkKeys, ctx.body.token, 'unsubscribe');
       if (claims === null) throw invalidLink();
       const page = await findPage(ctx, ctx.params.page);
@@ -236,9 +317,7 @@ export function publicController(set: PublicSet): Type<unknown> {
       await scopes.tenant(page.orgId, {}, async (tenant) => {
         const row = await lockSubscriber(tenant, page.id, claims.subscriberId);
         // Gone or stopped already: the same answer (a link works any number of times).
-        if (row !== null && dateOrNull(row, 'unsubscribed_at') === null) {
-          await tenant.query('UPDATE subscribers SET unsubscribed_at = $3 WHERE org_id = $1 AND id = $2', [tenant.orgId, claims.subscriberId, ctx.now]);
-        }
+        if (row !== null) await stopSubscriber(tenant, claims.subscriberId, ctx.now);
       });
       return { unsubscribed: true };
     }

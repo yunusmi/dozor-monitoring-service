@@ -38,8 +38,8 @@ Group controls (Segmented, RadioGroup, CodeInput, Toggle) take the props that `F
   (Card and Dialog bodies are plain; use `CardText` / `DialogText` for the softened paragraph). The children of a Card are items of
   the card itself (gap 5.6px as in the mockups); the parts of a Dialog body are 14px apart. There is no dialog entrance animation
   (the mockup's 0.2s fade would make a stacking context while it runs).
-- State is not colour alone for the main pairs: a problem status dot has a ring and a down uptime bar is 3px taller (`cue="shape"`,
-  the default; `cue="none"` is exactly the mockup). Degraded is as in the mockups (accent-600 dot, accent-700 bar).
+- State is not colour alone for the main pairs: a problem status dot has a ring, a down uptime bar is 3px taller and a degraded bar
+  is 60% high (`cue="shape"`, the default; `cue="none"` is exactly the mockup). Degraded colours: accent-600 dot, accent-700 bar.
 - Forced colours (Windows high contrast): dots, bars, toggles, segmented, checkbox/radio, progress, meter and the focus ring have
   `@media (forced-colors: active)` rules (they are checked as rules in the parsed stylesheet, not rendered in a forced-colours view).
 - Motion (pulse, toast, progress, spinner) stops under `prefers-reduced-motion` (global rule in `tokens/base.css` plus local ones).
@@ -66,7 +66,7 @@ Group controls (Segmented, RadioGroup, CodeInput, Toggle) take the props that `F
 
 The defaults below are what the code does today; each is a prop or a one-line change.
 
-- `cue="shape"` is the default of StatusDot and UptimeBars (a ring on a problem dot, a 3px taller down bar). `cue="none"` is the mockup.
+- `cue="shape"` is the default of StatusDot and UptimeBars (a ring on a problem dot, a 3px taller down bar, a 60% high degraded bar). `cue="none"` is the mockup.
 - Toasts stack (up to 3, each for 2.4 s); the prototype replaces the current toast.
 - The last timeline row has no connecting line; in the A2 mockup every row has one.
 - Small differences from the mockups: Banner gap 16.8px (mockup 16), Banner dot 8px (mockup 10), Sidebar gap 5.6px (mockup 4 and 2).

@@ -90,7 +90,7 @@ describe('tokens equal the handoff (or its listed retune, Q-45), as Chromium com
     // neutral: light 300..900 = dark 800..200; light 100 and 200 are both #292b31 (the dark end) in the handoff
     for (let k = 3; k <= 9; k += 1) {
       const name = `--color-neutral-${k * 100}`;
-      if (!retuned('light', name)) expect(light[name], `neutral-${k * 100}`).toBe(dark[`--color-neutral-${(11 - k) * 100}`]);
+      if (!retuned('light', name) && !retuned('dark', `--color-neutral-${(11 - k) * 100}`)) expect(light[name], `neutral-${k * 100}`).toBe(dark[`--color-neutral-${(11 - k) * 100}`]);
     }
     expect(light['--color-neutral-100']).toBe(light['--color-neutral-200']);
   });

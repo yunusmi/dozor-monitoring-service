@@ -46,8 +46,10 @@ const PAIRS: TokenPair[] = [
   ...everywhere('--color-neutral-300', 'neutral-300 (side items, secondary text)'),
   ...everywhere('--color-neutral-400', 'neutral-400 (captions, KPI label, timeline time)'),
   { name: 'neutral-400 on neutral-800 (environment line of the app switcher, D9)', fg: '--color-neutral-400', bg: '--color-neutral-800', min: T },
+  { name: 'neutral-400 on the hovered app switcher (text 12% over neutral-800, app.css)', fg: '--color-neutral-400', bg: '--color-neutral-800', bgTint: tint('--color-text', 0.12), min: T },
   ...onGrounds('--color-neutral-500', 'neutral-500 captions (auth divider, incident note, search group; D9)', T),
   ...everywhere('--color-text-muted', 'muted text (hints, notes, onboarding counters, placeholders, card meta, table header; D9)'),
+  { name: 'muted text on neutral-800 (selected palette item, hovered menu item, selected rows)', fg: '--color-text-muted', bg: '--color-neutral-800', min: T },
   ...onGrounds('--color-text-label', 'field label, tab, empty-state text (label colour)', T),
   { name: 'card paragraph (opacity .8) on surface', fg: '--color-text', bg: '--color-surface', alpha: 0.8, min: T },
   { name: 'dialog paragraph (opacity .85) on surface', fg: '--color-text', bg: '--color-surface', alpha: 0.85, min: T },
@@ -93,6 +95,7 @@ const NOT_REQUIRED: Record<string, string> = {
   'no-data stub of the uptime bars and the empty heat cell ring (neutral-800)': 'the absence of a mark; the 2px stub is a baseline, the days are in the label',
   'progress track (neutral-800) on bg': 'the fill against the track and the page carries the value',
   'toggle-off track fill (neutral-700) on bg': 'the neutral-600 ring draws the edge of the track at 3:1',
+  'empty segments of the password meter (--color-divider)': 'the filled accent segments (3:1 and more) carry the strength; the rules list next to it says it in text',
   'card and row borders of the panel (neutral-700)': 'the content identifies the card; a selected or problem card uses accent or accent-600/700 borders',
 };
 
@@ -147,6 +150,8 @@ describe('WCAG AA of every pair, from tokens.css', () => {
     const light = failing(HANDOFF_LIGHT, true).join('\n');
     expect(dark).toContain('D12: primary button hover (accent 12%) on the dialog surface');
     expect(dark).toContain('degraded bar and heat cell, toggle-on track (non-text) on bg');
+    expect(dark).toContain('neutral-400 on the hovered app switcher');
+    expect(light).toContain('neutral-400 on the hovered app switcher');
     expect(light).toContain('neutral-400 on neutral-800 (environment line of the app switcher, D9)');
     expect(light).toContain('neutral-500 captions (auth divider, incident note, search group; D9) on bg');
     expect(light).toContain('the 48px 404 code (neutral-600, large text; D9) on bg');

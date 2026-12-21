@@ -280,14 +280,15 @@ describe.each(['dark', 'light'] as const)('computed styles in Chromium: %s theme
     expect(r('bannerProblem', 'column-gap')).toBe('16.8px');
   });
 
-  it('uptime bars: 2px apart, up neutral-600, degraded accent-700 full height, down accent and 3px taller (cue)', () => {
+  it('uptime bars: 2px apart, up neutral-600 full height, degraded accent-700 60% high and down accent 3px taller (cue)', () => {
     expect(r('bars', 'count')).toBe(45);
     expect(r('bars', 'gap', 'column-gap')).toBe('2px');
     expect(r('bars', 'gap', 'height')).toBe('22px');
     expect(r('bars', 'up', 'background-color')).toBe(rgb(c['n600'] ?? ''));
     expect(r('bars', 'up', 'height')).toBe('22px');
     expect(r('bars', 'degraded', 'background-color')).toBe(rgb(c['a700'] ?? ''));
-    expect(r('bars', 'degraded', 'height')).toBe('22px');
+    // T-376: up and degraded are close in lightness, the height tells them apart (60% of 22px; Chromium rounds to 1/64 px)
+    expect(parseFloat(String(r('bars', 'degraded', 'height')))).toBeCloseTo(13.2, 1);
     expect(r('bars', 'down', 'background-color')).toBe(rgb(c['accent'] ?? ''));
     expect(r('bars', 'down', 'height')).toBe('25px');
   });

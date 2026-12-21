@@ -13,8 +13,10 @@
      4.5:1 also on the hover and pressed tints of a button (the accent itself: 3.4:1 there) */
   --color-accent-text: #aba1e2;
   --color-divider: color-mix(in srgb, #e9e9ed 16%, transparent);
-  /* kit tokens beyond the handoff (T-376): secondary text, labels and control borders as solid AA values per theme */
-  --color-text-muted: color-mix(in srgb, #e9e9ed 60%, transparent);
+  /* kit tokens beyond the handoff (T-376): secondary text, labels and control borders. They stay translucent (a mix of the text
+     colour with transparent, so they follow the ground they sit on), but each theme sets its own strength so that every ground the
+     panel uses keeps AA (contrast.test.ts) */
+  --color-text-muted: color-mix(in srgb, #e9e9ed 62%, transparent);
   --color-text-label: color-mix(in srgb, #e9e9ed 70%, transparent);
   --color-border-control: color-mix(in srgb, #e9e9ed 40%, transparent);
   --color-border-control-hover: color-mix(in srgb, #e9e9ed 60%, transparent);
@@ -22,11 +24,11 @@
   --color-neutral-100: #f3f5fe;
   --color-neutral-200: #e4e7f5;
   --color-neutral-300: #cfd3e5;
-  --color-neutral-400: #b2b6ca;
+  --color-neutral-400: #c3c6d5;
   --color-neutral-500: #9397ab;
   --color-neutral-600: #75798c;
   --color-neutral-700: #595d6c;
-  --color-neutral-800: #3f424d;
+  --color-neutral-800: #3a3d47;
   --color-neutral-900: #292b31;
 
   --color-accent-100: #f5f4ff;
@@ -98,7 +100,7 @@
   --color-neutral-100: #292b31;
   --color-neutral-200: #292b31;
   --color-neutral-300: #3f424d;
-  --color-neutral-400: #515462;
+  --color-neutral-400: #4a4d59;
   --color-neutral-500: #5a5d6c;
   --color-neutral-600: #7d829a;
   --color-neutral-700: #b2b6ca;

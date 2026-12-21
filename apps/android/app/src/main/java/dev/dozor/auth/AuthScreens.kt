@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
@@ -192,7 +193,12 @@ private fun MfaScreen(state: AuthUiState, vm: AuthViewModel) {
         stringResource(R.string.mfa_title),
         stringResource(if (useBackup) R.string.mfa_lead_backup else R.string.mfa_lead_totp),
     )
-    state.error?.let { ErrorNotice(stringResource(it.messageRes())) }
+    state.error?.let { error ->
+        val text = stringResource(error.messageRes())
+        // Tries left come only from the server header of a wrong code (see ErrorMapper.parseAttemptsLeft); no number, no counter.
+        val left = state.attemptsLeft?.let { pluralStringResource(R.plurals.mfa_attempts_left, it, it) }
+        ErrorNotice(if (left == null) text else "$text $left")
+    }
     DozorTextField(
         value = code,
         onValueChange = { code = if (useBackup) it.take(40) else it.take(8) },

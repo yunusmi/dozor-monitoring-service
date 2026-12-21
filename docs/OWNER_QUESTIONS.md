@@ -187,3 +187,5 @@ Full texts of Q-NN are in `.claude/tasks/roadmap.json` (`questions`; 102 of 122 
 ## Owner answers of 2026-12-21
 - Q-46: yes, as recommended (web follows the API as built; API adds `GET /me/orgs`) -> T-374.
 - Q-45: yes, as recommended (tokens retuned to WCAG AA in both themes) -> T-376.
+
+- Q-124..Q-128 (2026-12-21): recommendations accepted. Q-124: Terraform registry namespace at publication; the panel notes "managed by Terraform" and asks to confirm (T-402). Q-125: unconfirmed traffic edge when a discovered host:port matches another service address (T-401). Q-126: Google code scanner for Android QR sign-in, dependency approved (T-403). Q-127: Android tablet layout now (T-404), Wear OS later. Q-128: "Позвать на помощь" pages the next escalation level with a note (T-405).

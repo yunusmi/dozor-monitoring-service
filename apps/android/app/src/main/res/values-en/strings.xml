@@ -51,6 +51,11 @@
     <string name="mfa_button">Sign in</string>
     <string name="mfa_use_backup">Use a backup code</string>
     <string name="mfa_use_totp">Use the code from the app</string>
+    <!-- Tries left after a wrong second factor (header x-dozor-attempts-left, T-230); follows error_invalid_code. -->
+    <plurals name="mfa_attempts_left">
+        <item quantity="one">%d try left.</item>
+        <item quantity="other">%d tries left.</item>
+    </plurals>
 
     <string name="mfa_setup_title">Two-factor authentication</string>
     <string name="mfa_setup_intro">Signing in will need a code from an authenticator app. Screens with secrets are protected from screenshots.</string>

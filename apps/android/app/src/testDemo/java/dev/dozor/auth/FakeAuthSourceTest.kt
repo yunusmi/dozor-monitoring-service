@@ -5,6 +5,7 @@ import dev.dozor.core.api.ApiException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -45,6 +46,45 @@ class FakeAuthSourceTest {
         val viaBackup = fake.mfaWithBackupCode(outcome.ticket, FakeAuthSource.BACKUP_CODE)
         assertEquals(FakeAuthSource.MFA_EMAIL, viaTotp.user.email)
         assertNotEquals(viaTotp.tokens.accessToken, viaBackup.tokens.accessToken)
+    }
+
+    private fun caught(block: suspend () -> Unit): ApiException =
+        try {
+            runBlocking { block() }
+            throw AssertionError("expected a failure")
+        } catch (e: ApiException) {
+            e
+        }
+
+    private fun mfaTicket(): String = runBlocking {
+        (fake.login(FakeAuthSource.MFA_EMAIL, FakeAuthSource.DEMO_PASSWORD) as LoginOutcome.MfaRequired).ticket
+    }
+
+    @Test
+    fun wrongSecondFactorsCountDownThenLockLikeTheServer() {
+        val ticket = mfaTicket()
+        val lefts = (1 until FakeAuthSource.MFA_MAX_FAILURES).map { i ->
+            val e = caught { if (i % 2 == 0) fake.mfaWithBackupCode(ticket, "wrong") else fake.mfaWithCode(ticket, "000000") }
+            assertEquals(ApiErrorCode.INVALID_CODE, e.code)
+            assertEquals(400, e.httpStatus)
+            e.attemptsLeft
+        }
+        assertEquals(listOf(4, 3, 2, 1), lefts) // TOTP and backup codes share one counter
+        val lock = caught { fake.mfaWithCode(ticket, "000000") }
+        assertEquals(ApiErrorCode.ACCOUNT_LOCKED, lock.code)
+        assertEquals(423, lock.httpStatus)
+        assertNull(lock.attemptsLeft)
+        assertEquals(FakeAuthSource.MFA_LOCK_SECONDS, lock.retryAfterSeconds)
+        // A lock refuses even the right code.
+        assertEquals(ApiErrorCode.ACCOUNT_LOCKED, caught { fake.mfaWithCode(ticket, FakeAuthSource.TOTP_CODE) }.code)
+    }
+
+    @Test
+    fun aRightSecondFactorResetsTheCounter() = runBlocking {
+        val ticket = mfaTicket()
+        repeat(3) { caught { fake.mfaWithCode(ticket, "000000") } }
+        fake.mfaWithCode(ticket, FakeAuthSource.TOTP_CODE)
+        assertEquals(4, caught { fake.mfaWithCode(ticket, "000000") }.attemptsLeft)
     }
 
     @Test

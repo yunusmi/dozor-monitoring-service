@@ -6,7 +6,7 @@ import { ADMINS_PAGE_INTERIM_Q103, type AdminsPagePolicy, type NotifierPolicy } 
 import type { TakenRow } from './consumer.ts';
 import { type Answer, fakeQuery, fakeTenant, memoryLogger } from './fakes.test-support.ts';
 import type { AutoUpdateParams } from '../status/params.ts';
-import { eventOf, FanoutHandler, SNOOZE_INTERIM, type SnoozePolicy, stepIndexOf } from './fanout.ts';
+import { eventOf, FanoutHandler, SNOOZE_INTERIM, snoozeMutes, type SnoozePolicy, stepIndexOf } from './fanout.ts';
 import { incidentNotifyPayload } from './payload.ts';
 
 const ORG = '0190a1b2-c3d4-7e5f-8a9b-000000000001';
@@ -162,24 +162,37 @@ describe('snooze', () => {
       if (sql.includes('FROM incident_snoozes')) return snoozed.map((user_id) => ({ user_id }));
       return answer(sql, values);
     };
-  async function run(audience: Audience, snoozed: readonly string[], options: { snooze?: SnoozePolicy } = {}) {
+  type Severity = 'warning' | 'critical';
+  async function run(audience: Audience, snoozed: readonly string[], options: { snooze?: SnoozePolicy; severity?: Severity } = {}) {
     const { query, statements } = fakeQuery(() => NOW, snoozedAnswer(snoozed));
     const logger = memoryLogger();
-    const handler = new FanoutHandler({ app: fakeTenant(query), logger, policy, senders: new Set(['email']), statusAuto: null, ...options });
+    const { severity = 'warning', ...rest } = options;
+    const handler = new FanoutHandler({ app: fakeTenant(query), logger, policy, senders: new Set(['email']), statusAuto: null, ...rest });
     const taken = row('escalation');
     if (taken.message.kind !== 'incident') throw new Error('expected an incident row');
-    const outcome = await handler.handle({ ...taken, message: { kind: 'incident', payload: { ...taken.message.payload, reason: audience, audience } } });
-    const inserted = statements.filter((s) => s.sql.startsWith('INSERT INTO outbox')).map((s) => JSON.parse(String(s.values[2])) as { target: { userId?: string } });
+    const outcome = await handler.handle({ ...taken, message: { kind: 'incident', payload: { ...taken.message.payload, severity, reason: audience, audience } } });
+    const inserted = statements
+      .filter((s) => s.sql.startsWith('INSERT INTO outbox'))
+      .map((s) => JSON.parse(String(s.values[2])) as { target: { userId?: string }; subject: { severity: string } });
     const read = statements.filter((s) => s.sql.includes('FROM incident_snoozes'));
     const problems = logger.lines.find((line) => line.event === 'notifier.fanout_problems')?.fields['problems'];
-    return { outcome, users: inserted.map((d) => d.target.userId), read, problems };
+    return { outcome, users: inserted.map((d) => d.target.userId), severities: inserted.map((d) => d.subject.severity), read, problems };
   }
 
-  it('INTERIM: repeats and escalation steps are muted; the first notice, a severity raise and the recovery are not', () => {
+  it('INTERIM: repeats and escalation steps are muted; the first notice, a severity raise and the recovery are not; Q-40: warning only', () => {
     expect(SNOOZE_INTERIM.mutes).toEqual(['repeat', 'escalation']);
+    expect(SNOOZE_INTERIM.severities).toEqual(['warning']);
+    expect(Object.isFrozen(SNOOZE_INTERIM) && Object.isFrozen(SNOOZE_INTERIM.mutes) && Object.isFrozen(SNOOZE_INTERIM.severities)).toBe(true);
   });
 
-  it('a repeat and an escalation step skip the snoozed person (reported); others are paged; the snooze is read on the database clock', async () => {
+  it('snoozeMutes: both the audience and the severity must be muted ones', () => {
+    for (const audience of ['step0', 'repeat', 'escalation', 'incident', 'recovery', 'admins'] as const) {
+      expect(snoozeMutes(SNOOZE_INTERIM, audience, 'critical')).toBe(false);
+      expect(snoozeMutes(SNOOZE_INTERIM, audience, 'warning')).toBe(audience === 'repeat' || audience === 'escalation');
+    }
+  });
+
+  it('a warning repeat and escalation step skip the snoozed person (reported); others are paged; the snooze is read on the database clock', async () => {
     for (const audience of ['repeat', 'escalation'] as const) {
       const muted = await run(audience, [ENGINEER]);
       expect(muted.outcome).toEqual({ kind: 'sent' });
@@ -194,17 +207,32 @@ describe('snooze', () => {
     }
   });
 
-  it('the audiences a snooze does not mute never read the snoozes and page the person', async () => {
-    for (const audience of ['step0', 'incident', 'recovery'] as const) {
-      const sent = await run(audience, [ENGINEER]);
-      expect(sent.read).toHaveLength(0);
+  it('T-385 (Q-40): a critical repeat and escalation step reach the snoozed person; the snoozes are not even read', async () => {
+    for (const audience of ['repeat', 'escalation'] as const) {
+      const sent = await run(audience, [ENGINEER], { severity: 'critical' });
+      expect(sent.outcome).toEqual({ kind: 'sent' });
       expect(sent.users).toEqual([ENGINEER]);
+      expect(sent.severities).toEqual(['critical']);
+      expect(sent.read).toHaveLength(0);
+      expect(sent.problems ?? []).not.toContain('notifier.person_snoozed');
     }
   });
 
-  it('the policy is one parameter: muting nothing pages a snoozed person', async () => {
-    expect((await run('repeat', [ENGINEER], { snooze: { mutes: [] } })).users).toEqual([ENGINEER]);
-    expect((await run('recovery', [ENGINEER], { snooze: { mutes: ['recovery'] } })).users).toEqual([]);
+  it('the audiences a snooze does not mute never read the snoozes and page the person, whatever the severity', async () => {
+    for (const severity of ['warning', 'critical'] as const) {
+      for (const audience of ['step0', 'incident', 'recovery'] as const) {
+        const sent = await run(audience, [ENGINEER], { severity });
+        expect(sent.read).toHaveLength(0);
+        expect(sent.users).toEqual([ENGINEER]);
+      }
+    }
+  });
+
+  it('the policy is one parameter: muting nothing pages a snoozed person; muting critical too silences a critical repeat', async () => {
+    expect((await run('repeat', [ENGINEER], { snooze: { mutes: [], severities: ['warning', 'critical'] } })).users).toEqual([ENGINEER]);
+    expect((await run('repeat', [ENGINEER], { snooze: { mutes: ['repeat'], severities: [] } })).users).toEqual([ENGINEER]);
+    expect((await run('recovery', [ENGINEER], { snooze: { mutes: ['recovery'], severities: ['warning'] } })).users).toEqual([]);
+    expect((await run('repeat', [ENGINEER], { severity: 'critical', snooze: { mutes: ['repeat'], severities: ['warning', 'critical'] } })).users).toEqual([]);
   });
 });
 

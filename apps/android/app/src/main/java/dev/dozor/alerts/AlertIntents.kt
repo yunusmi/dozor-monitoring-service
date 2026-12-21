@@ -19,6 +19,9 @@ object AlertIntents {
     const val EXTRA_INCIDENT_ID = "dev.dozor.extra.INCIDENT_ID"
     const val EXTRA_INCIDENT_NUMBER = "dev.dozor.extra.INCIDENT_NUMBER"
 
+    /** The account the page was sent to: [IncidentLinks] opens the incident only in that account's session (T-317). */
+    const val EXTRA_RECIPIENT = "dev.dozor.extra.RECIPIENT"
+
     const val ACTION_ALERT = "dev.dozor.alerts.action.ALERT_ACTION"
 
     private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -62,19 +65,23 @@ object AlertIntents {
         return PendingIntent.getActivity(context, requestCode(push.incidentId, 0), intent, FLAGS)
     }
 
-    /** The app, at the incident when [incidentId] is given. SINGLE_TOP: a running app gets it in onNewIntent, not a new screen. */
-    fun openAppIntent(context: Context, incidentId: String?, number: Long = 0L): Intent =
+    /**
+     * The app, at the incident when [incidentId] is given; it opens only in the session of [recipient], the account the page was sent
+     * to ([IncidentLinks]). SINGLE_TOP: a running app gets it in onNewIntent, not a new screen.
+     */
+    fun openAppIntent(context: Context, incidentId: String?, number: Long = 0L, recipient: String? = null): Intent =
         Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .apply {
                 if (incidentId != null) {
                     putExtra(EXTRA_INCIDENT_ID, incidentId)
                     putExtra(EXTRA_INCIDENT_NUMBER, number)
+                    if (recipient != null) putExtra(EXTRA_RECIPIENT, recipient)
                 }
             }
 
-    fun openAppPending(context: Context, incidentId: String?, number: Long = 0L): PendingIntent {
-        val intent = openAppIntent(context, incidentId, number)
+    fun openAppPending(context: Context, incidentId: String?, number: Long = 0L, recipient: String? = null): PendingIntent {
+        val intent = openAppIntent(context, incidentId, number, recipient)
         if (incidentId != null) intent.data = Uri.parse("dozor-alert://incident/$incidentId/open")
         return PendingIntent.getActivity(context, requestCode(incidentId ?: "", 7), intent, FLAGS)
     }

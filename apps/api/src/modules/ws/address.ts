@@ -27,9 +27,12 @@ export function upgradeAddress(request: Pick<IncomingMessage, 'headers' | 'socke
   return chain[chain.length - 1];
 }
 
-/** The `trust proxy` function of an Express application (`app.get('trust proxy fn')`), when it is there. */
+/**
+ * The `trust proxy` function of an Express application (`app.get('trust proxy fn')`), when it is there. An Express application is a
+ * function (the request handler), so a function instance is read as well as an object.
+ */
 export function trustOf(instance: unknown): TrustProxy | undefined {
-  if (typeof instance !== 'object' || instance === null) return undefined;
+  if ((typeof instance !== 'object' && typeof instance !== 'function') || instance === null) return undefined;
   const get: unknown = Reflect.get(instance, 'get');
   if (typeof get !== 'function') return undefined;
   const fn: unknown = get.call(instance, 'trust proxy fn');

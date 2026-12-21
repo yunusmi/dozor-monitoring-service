@@ -151,7 +151,21 @@ case "${1:-}" in
     ;;
   smoke)
     shift
-    sh "$here/smoke.sh" "$@"
+    result=0
+    # where web is published, from the environment file (no secrets)
+    bind=$( [ -f "$envfile" ] && value DOZOR_BIND || true)
+    port=$( [ -f "$envfile" ] && value DOZOR_WEB_PORT || true)
+    DOZOR_BIND=${bind:-127.0.0.1} DOZOR_WEB_PORT=${port:-8080} sh "$here/smoke.sh" "$@" || result=1
+    if [ -z "${2:-}" ]; then
+      # the status app has no port on the host: its own 404 page, asked from the web container over the front network
+      if dc exec -T web node -e "fetch('http://status:4321/').then((r) => process.exit(r.status === 404 ? 0 : 1), () => process.exit(1))"; then
+        echo "ok    status app / inside the network (404)"
+      else
+        echo "FAIL  status app / inside the network (expected its 404 page)"
+        result=1
+      fi
+    fi
+    exit "$result"
     ;;
   compose)
     shift

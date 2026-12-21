@@ -1,16 +1,17 @@
 #!/bin/sh
 # Smoke check of a running installation, from the server itself (curl). Exit 0 only when every check passes.
 #   sh smoke.sh [web-origin] [status-origin] [status-slug]
-# Defaults: http://127.0.0.1:${DOZOR_WEB_PORT:-8080} and http://127.0.0.1:${DOZOR_STATUS_PORT:-8081}; behind your proxy pass the public
-# origins (https://app.example.ru https://status.example.ru). With a slug of a published status page, that page is checked too.
+# Default web origin: http://${DOZOR_BIND:-127.0.0.1}:${DOZOR_WEB_PORT:-8080} (`./dozor.sh smoke` takes both from the environment file). The status app has no port on the host: pass its public origin
+# (https://status.example.ru, through the proxy) to check it here; without one it is skipped here and `./dozor.sh smoke` checks it
+# inside the network. With a slug of a published status page, that page is checked too.
 #   1. API liveness through the panel's proxy: GET /api/v1/openapi.json is 200 JSON (the API has no readiness route yet: it does not
 #      prove the database; the container healthchecks and ./dozor.sh ps do)
 #   2. the panel: GET / and GET /login are 200 HTML with the CSP header
 #   3. an API call that needs the database: GET /public/v1/<unknown slug> answers 404 (a database error would be 5xx)
 #   4. the status app: GET / answers its own 404 page (not 5xx); with a slug, GET /<slug> is 200 HTML
 set -eu
-web=${1:-http://127.0.0.1:${DOZOR_WEB_PORT:-8080}}
-status=${2:-http://127.0.0.1:${DOZOR_STATUS_PORT:-8081}}
+web=${1:-http://${DOZOR_BIND:-127.0.0.1}:${DOZOR_WEB_PORT:-8080}}
+status=${2:-}
 slug=${3:-}
 failed=0
 tmp=$(mktemp)
@@ -36,9 +37,13 @@ check 'API liveness /api/v1/openapi.json' "$web/api/v1/openapi.json" 200 '' '"op
 check 'panel /' "$web/" 200 'content-security-policy' '<div id="root">'
 check 'panel sign-in page /login' "$web/login" 200 'content-security-policy' '<div id="root">'
 check 'API with database /public/v1/<unknown>' "$web/public/v1/smoke-check-no-such-page" 404
-check 'status app /' "$status/" 404
-if [ -n "$slug" ]; then
-  check "status page /$slug" "$status/$slug" 200 '' '<html'
+if [ -n "$status" ]; then
+  check 'status app /' "$status/" 404
+  if [ -n "$slug" ]; then
+    check "status page /$slug" "$status/$slug" 200 '' '<html'
+  fi
+else
+  echo "skip  status app (no status origin given)"
 fi
 if [ "$failed" = 0 ]; then echo "smoke: all checks passed"; else echo "smoke: FAILED"; fi
 exit "$failed"

@@ -3,8 +3,9 @@
 #
 # Start order: certs -> postgres, redis, rabbitmq -> rabbitmq-init, migrate -> api -> worker; web and status after api.
 # One-shot jobs (certs, rabbitmq-init, migrate) run again at every `up`; each is idempotent.
-# Backends talk TLS with a private CA (certs job); only web and status are published, on DOZOR_BIND (127.0.0.1 by default) for the
-# owner's reverse proxy, which terminates TLS. The optional profile `proxy` (Caddy) does that instead; `admin` and `site` are optional too.
+# Backends talk TLS with a private CA (certs job); web (and the optional admin and site) are published on DOZOR_BIND (127.0.0.1 by
+# default) for the owner's reverse proxy, which terminates TLS. The status app is NOT published: only a reverse proxy container on the
+# front network with a fixed address reaches it (profile `proxy`, Caddy, at .20), so its X-Forwarded-For can be trusted (T-408).
 # Secrets come only from the environment file (environment.example lists every variable); each service gets only the ones it needs.
 # Networks: `front` (web, status, admin, site, proxy and api; the /24 subnet DOZOR_FRONT_PREFIX.0) and `backend` (internal, no way out: postgres,
 # redis, rabbitmq, rabbitmq-init, api, worker; migrate and backup share the namespace of postgres). The worker reaches the internet
@@ -337,13 +338,12 @@ services:
       - STATUS_PUBLIC_URL
       - STATUS_OWN_HOSTS
       # The reverse proxy in front of the status app (T-408): addresses/CIDR (>= /8 IPv4, >= /32 IPv6, at most 64); X-Forwarded-For
-      # is read only from these. Default: the gateway (a proxy on this host) and Caddy. A proxy on another machine: its address too.
-      - STATUS_TRUSTED_PROXIES=${STATUS_TRUSTED_PROXIES:-${DOZOR_FRONT_PREFIX:-172.29.73}.1,${DOZOR_FRONT_PREFIX:-172.29.73}.20}
+      # is read only from these. Its exact fixed address, never a network block: default Caddy (profile proxy) at .20.
+      - STATUS_TRUSTED_PROXIES=${STATUS_TRUSTED_PROXIES:-${DOZOR_FRONT_PREFIX:-172.29.73}.20}
     networks:
       front:
         ipv4_address: ${DOZOR_FRONT_PREFIX:-172.29.73}.11
-    ports:
-      - '${DOZOR_BIND:-127.0.0.1}:${DOZOR_STATUS_PORT:-8081}:4321'
+    # No published port: a client that reached it directly through Docker's port forwarding could appear as the bridge gateway.
     healthcheck:
       # `/` is the 404 page of the app itself (no API call): any answer below 500 means the server runs.
       test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4321/').then((r) => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))"]

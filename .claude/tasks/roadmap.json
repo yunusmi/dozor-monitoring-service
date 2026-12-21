@@ -13516,7 +13516,10 @@
         "apps/web/src/features/oncall/**",
         "apps/web/src/features/environments/EnvironmentsPage.tsx",
         "apps/web/src/features/environments/messages.ts",
-        "apps/web/src/features/search/actions.ts"
+        "apps/web/src/features/search/actions.ts",
+        "apps/web/src/features/environments/environments.test.tsx",
+        "apps/web/src/features/environments/served.test.tsx",
+        "apps/web/src/features/search/search.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

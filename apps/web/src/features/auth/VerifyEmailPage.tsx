@@ -8,6 +8,7 @@ import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { isApiError, safeNextPath, useActionKey, useSessionActions, useSessionState } from '../../app/public';
+import { landingPath, useLanding } from './landing';
 import { messages } from './messages';
 import type { AuthSource } from './source';
 import { useAuthSource } from './useAuthSource';
@@ -56,6 +57,7 @@ export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOW
   const navigate = useNavigate();
   const sessionActions = useSessionActions();
   const sessionState = useSessionState();
+  const land = useLanding();
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
 
   const params = useMemo(() => new URLSearchParams(searchStr), [searchStr]);
@@ -144,7 +146,8 @@ export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOW
       const notice = noticeOf(password !== null, outcome.passwordKept);
       if (notice !== null) setPasswordNotice(notice);
       await sessionActions.signedIn();
-      if (notice === null) void navigate({ href: safeNext ?? '/' });
+      // the first sign-in of an account without a company goes to the wizard, not through the refusal of `/` (T-375 D4)
+      if (notice === null) land(safeNext);
     } catch (error) {
       verifyKey.settle(error);
       if (isUnknownOutcome(error)) {
@@ -218,7 +221,7 @@ export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOW
             <p className="auth-subtitle">{t(NOTICE_TEXT[passwordNotice])}</p>
           </div>
           <div className="auth-actions">
-            <Button variant="primary" onClick={() => { void navigate({ href: safeNext ?? '/' }); }}>
+            <Button variant="primary" onClick={() => { void navigate({ href: landingPath(sessionState, safeNext) }); }}>
               {t('verifyContinueBtn')}
             </Button>
           </div>

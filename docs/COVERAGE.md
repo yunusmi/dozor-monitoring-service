@@ -125,3 +125,52 @@ Work on unmerged branches is named as T-NNN (branch).
 | Q2 Terraform provider | Q-119 |
 | Q1 subscription page: Telegram and webhook | Q-114 |
 | Mobile EN3/EN4 screens, the architecture page | not audited |
+
+## Re-audit 2026-12-21
+
+Three read-only Opus audits (backend, web, mobile and delivery) re-checked every gap row above against `main` and walked the
+spec again. Rows above that are now done: snooze route, status-page update and auto update (T-268), orphans (T-058), digest,
+shift reminders, swap notices, subscriber mail, SLO burn-rate alerts, CA warning, menu, A1 overview, A2 context, S3/K6 history,
+S4/K1 edit, G1 list, G3 channels, S1, P1, K4, X7, the `/maintenance` clash, Android push (T-373).
+
+Still open, with the task that covers each:
+
+| Gap | Task |
+|---|---|
+| Incident realtime events from the worker | T-378 |
+| Incident linked to a deploy at opening (BL 10) | T-379 |
+| Analytics on-call load | T-380 |
+| Status subscriptions by Telegram and webhook (BL 7, Q1) | T-381 (after T-372) |
+| Company-required 2FA | T-382 |
+| Ownership transfer (BL 1); company delete | T-383; Q-121 |
+| Check test through an agent, kafka/k8s/node | T-384 |
+| Snooze mutes critical notices against Q-40 | T-385 |
+| Engine thresholds from saved alert rules | Q-25 |
+| Traffic-found dependencies (BL 2, K2) | Q-125 |
+| Agent update.available and "new version" banner | T-068 (Q-63) |
+| Audit log pruned after 365 days | T-329 |
+| Web: panel on the real API (CSRF, X-Dozor-Org, /me/orgs) | T-374 |
+| Web: HTTP check test without service_id (S4 create fails) | T-167 |
+| Web R1: create a schedule, add/remove members | T-386 |
+| R1 layer settings (rotation, handover, restrictions) | T-387 |
+| R1 delete an override | T-367 |
+| R2 policy bindings | T-388 |
+| S3/S4 delete service, delete check, address per environment | T-389 |
+| G1/A1 create a check, A1 link 404 | T-390 |
+| O4 discovery card | T-391 |
+| X1/M5 personal rules edit, Recovery switch, Telegram link, phones | T-392 |
+| X6 search API | T-393 |
+| Android: company header and picker, names (calls fail without it) | T-394 |
+| Android M5/M7/M8 | T-395 |
+| Android M4 checks, silence, run now | T-396 |
+| Android offline cache and banner | T-397 |
+| Android status-page update, charts, calendar | T-398 |
+| Android recipient guard; D5 shift reminders channel | T-317 |
+| Android QR sign-in | Q-126 |
+| Android tablet, Wear OS | Q-127 |
+| D4 "Позвать на помощь" | Q-128 |
+| iOS parity (company header, token refresh, QR, ...) | T-399 (no Mac) |
+| Production images, compose, backups, runbook, Helm chart publishing | T-122 |
+| Repository README and `pnpm dev` | T-400 |
+| AI summary and postmortem draft | T-082, T-235 (Q-13) |
+| Integrations G4 | Q-122 |

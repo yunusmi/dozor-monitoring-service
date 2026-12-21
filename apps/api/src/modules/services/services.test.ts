@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { checkRoutes, routesOfModule } from '../../app/route.ts';
 import { changedService } from './access.ts';
 import { checkAddress } from './addresses.ts';
-import { planCopy, plannedRows, previewOf, type CopySource } from './copy.ts';
+import { CopiedEnvironment, CopyPreview, CopyReport } from '@dozor/contracts/environments';
+import { auditOfReport, copyReport, copyRules, planCopy, plannedRows, previewOf, sourceRules, type CopySource } from './copy.ts';
 import { deletionRefusal } from './environment-rules.ts';
 import { apiModule } from './module.ts';
 import type { StoredService } from './store.ts';
@@ -101,12 +102,90 @@ describe('environment copy', () => {
       { serviceId: S1, baseUrl: 'https://stage-api.padelapp.club', addressVia: 'cloud', enabled: true },
       { serviceId: S2, baseUrl: 'db.internal:5432', addressVia: 'cloud', enabled: false },
     ]);
-    expect(previewOf(plan).items.map((i) => i.matched)).toEqual([true, false]);
+    const preview = CopyPreview.parse(previewOf(plan, copyReport(body.copy, null)));
+    expect(preview.items.map((i) => i.matched)).toEqual([true, false]);
+    expect(preview.report?.rules).toEqual({ requested: true, source_has_rules: false, source: null, copied: false });
   });
 
   it('a taken key is an error of the plan', () => {
     const plan = planCopy({ ...body, key: 'production' }, [{ id: PROD, name: 'Production', key: 'production', oncallEnabled: true, copiedFrom: null, createdAt: AT, archivedAt: null }], sources);
     expect(plan.errors[0]).toMatchObject({ field: 'key' });
+  });
+});
+
+describe('environment copy: alert rules and on-call (T-179, Q-84)', () => {
+  const flags = { checks: true, rules: true, secrets: false, oncall: false };
+  const stored = { rules: { flap_n: 3, flap_m: 5, thresholds: { node: { disk: { warning: 70, critical: 90 } } } } };
+
+  it('copy.rules with rules in the source: copied, and the report shows them as the contract does', () => {
+    const report = CopyReport.parse(copyReport(flags, stored));
+    expect(report.rules).toEqual({ requested: true, source_has_rules: true, source: stored.rules, copied: true });
+    expect(report.not_copied).toEqual([]);
+  });
+
+  it('copy.rules off: the source rules are shown, nothing is copied', () => {
+    expect(copyReport({ ...flags, rules: false }, stored).rules).toEqual({ requested: false, source_has_rules: true, source: stored.rules, copied: false });
+  });
+
+  it('a source without rules: nothing to copy, whatever the flag', () => {
+    expect(copyReport(flags, null).rules).toEqual({ requested: true, source_has_rules: false, source: null, copied: false });
+    expect(copyReport({ ...flags, rules: false }, null).rules.copied).toBe(false);
+  });
+
+  it('stored rules the contract cannot show: still copied, shown as null (never a broken answer)', () => {
+    for (const rules of [{ flap_n: 'many' }, { flap_n: 9, flap_m: 2 }, { thresholds: { node: { disk: { warning: -1, critical: null } } } }, { flap_n: Number.NaN }]) {
+      const report = CopyReport.parse(copyReport(flags, { rules }));
+      expect(report.rules).toEqual({ requested: true, source_has_rules: true, source: null, copied: true });
+    }
+  });
+
+  it('copy.oncall: schedules and escalation policies are reported as not copied (company-wide); without it nothing is listed', () => {
+    expect(copyReport({ ...flags, oncall: true }, null).not_copied).toEqual([
+      { part: 'oncall_schedules', reason: 'company_wide' },
+      { part: 'escalation_policies', reason: 'company_wide' },
+    ]);
+    expect(copyReport({ ...flags, oncall: false }, null).not_copied).toEqual([]);
+  });
+
+  it('the audit holds the same report', () => {
+    const report = copyReport({ ...flags, oncall: true }, stored);
+    expect(auditOfReport(report)).toEqual({ rules: report.rules, not_copied: report.not_copied });
+  });
+
+  it('the answer of a copy keeps the report through the contract (stripped otherwise)', () => {
+    const env = { id: PROD, name: 'Stage', key: 'stage', oncall_enabled: false, copied_from: DEV, created_at: AT.toISOString() };
+    const report = copyReport({ ...flags, oncall: true }, stored);
+    expect(CopiedEnvironment.parse({ ...env, report }).report).toEqual(report);
+  });
+
+  /** A scope that records the statements and answers `rows` to each. */
+  function scope(rows: Record<string, unknown>[]): { tenant: Tenant; sent: { sql: string; values: unknown[] }[] } {
+    const sent: { sql: string; values: unknown[] }[] = [];
+    const query = (sql: string, values: unknown[] = []): Promise<Record<string, unknown>[]> => {
+      sent.push({ sql, values });
+      return Promise.resolve(rows);
+    };
+    return { tenant: { orgId: S1, query } as unknown as Tenant, sent };
+  }
+
+  it('sourceRules: the company and the environment in the statement, FOR SHARE only for a copy; a stored value that is not an object fails', async () => {
+    const copy = scope([{ rules: stored.rules }]);
+    expect(await sourceRules(copy.tenant, PROD, true)).toEqual(stored);
+    expect(copy.sent[0]?.sql).toMatch(/WHERE org_id = \$1 AND env_id = \$2 FOR SHARE$/);
+    expect(copy.sent[0]?.values).toEqual([S1, PROD]);
+    const preview = scope([]);
+    expect(await sourceRules(preview.tenant, PROD, false)).toBeNull();
+    expect(preview.sent[0]?.sql).not.toContain('FOR SHARE');
+    for (const bad of [null, 'x', 3, [1]]) await expect(sourceRules(scope([{ rules: bad }]).tenant, PROD, true)).rejects.toThrow(/not one JSON object/);
+    await expect(sourceRules(scope([{ rules: {} }, { rules: {} }]).tenant, PROD, true)).rejects.toThrow(/not one JSON object/);
+  });
+
+  it('copyRules: copied inside the database from the source row of the company; anything but one row written fails', async () => {
+    const one = scope([{ env_id: DEV }]);
+    await copyRules(one.tenant, PROD, DEV);
+    expect(one.sent[0]?.sql).toContain('SELECT org_id, $3, rules FROM public.alert_rule_overrides WHERE org_id = $1 AND env_id = $2');
+    expect(one.sent[0]?.values).toEqual([S1, PROD, DEV]);
+    await expect(copyRules(scope([]).tenant, PROD, DEV)).rejects.toThrow(/not copied/);
   });
 });
 

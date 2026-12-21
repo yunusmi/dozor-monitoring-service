@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { agentNotices, channelNotices, createHttpNoticeSource, MAX_TELEGRAM_PROBLEMS, readTelegramProblems, secretNotices, type AgentSignal, type ChannelProblemSignal, type SecretSignal } from './notices';
+import { Channel, channelsList } from '@dozor/contracts/channels';
+import { list } from '@dozor/contracts/common';
+import { agentNotices, channelNotices, createHttpNoticeSource, MAX_CHANNELS, MAX_TELEGRAM_PROBLEMS, noChannelNotice, readChannels, readTelegramProblems, secretNotices, type AgentSignal, type ChannelProblemSignal, type SecretSignal } from './notices';
 
 const NOW = Date.parse('2026-12-03T12:00:00Z');
 const MIN = 60_000;
@@ -145,5 +147,55 @@ describe('the HTTP source of the signals', () => {
     answers['/secrets'] = [{ id: ID }];
     await expect(source.agents(signal)).rejects.toThrow(TypeError);
     await expect(source.secrets(signal)).rejects.toThrow(TypeError);
+  });
+});
+
+// T-375 D10: BUSINESS_LOGIC 13, «нет каналов → предупреждение "о сбое никто не узнает"».
+describe('GET /channels -> the no-channel warning', () => {
+  const CID = '00000000-0000-4000-8000-0000000000c1';
+  const email = (enabled: boolean) => ({ id: CID, type: 'email', name: 'ops', enabled, config: { addresses: ['ops@example.com'] }, created_at: '2026-12-01T00:00:00Z' });
+
+  it('the fixtures are contract answers (the reader is tested on what the server sends)', () => {
+    expect(list(Channel, MAX_CHANNELS).safeParse([email(true), email(false)]).success).toBe(true);
+    expect(list(Channel, MAX_CHANNELS).safeParse(Array.from({ length: MAX_CHANNELS + 1 }, () => email(true))).success).toBe(false);
+    expect([channelsList.method, channelsList.path]).toEqual(['GET', '/api/v1/channels']);
+  });
+
+  it('counts the channels and those not said to be off', () => {
+    expect(readChannels([])).toEqual({ total: 0, enabled: 0 });
+    expect(readChannels([email(false), email(false)])).toEqual({ total: 2, enabled: 0 });
+    expect(readChannels([email(false), email(true)])).toEqual({ total: 2, enabled: 1 });
+  });
+
+  it('a row that does not say `enabled: false` counts as enabled: a doubt never becomes "nobody learns"', () => {
+    expect(readChannels([{ id: CID }, null, 'x', { enabled: 'false' }, { enabled: 0 }])).toEqual({ total: 5, enabled: 5 });
+    expect(noChannelNotice(readChannels([email(false), { id: CID }]))).toBeNull();
+  });
+
+  it('an answer that is not a list, or longer than the contract, is an error', () => {
+    expect(() => readChannels({ items: [] })).toThrow(TypeError);
+    expect(() => readChannels(null)).toThrow(TypeError);
+    expect(() => readChannels(Array.from({ length: MAX_CHANNELS + 1 }, () => email(false)))).toThrow(TypeError);
+    expect(readChannels(Array.from({ length: MAX_CHANNELS }, () => email(false)))).toEqual({ total: MAX_CHANNELS, enabled: 0 });
+  });
+
+  it('the warning: none enabled (with or without channels); never on a count that is not one', () => {
+    expect(noChannelNotice({ total: 0, enabled: 0 })).toEqual({ kind: 'nochannel', total: 0 });
+    expect(noChannelNotice({ total: 4, enabled: 0 })).toEqual({ kind: 'nochannel', total: 4 });
+    expect(noChannelNotice({ total: 4, enabled: 1 })).toBeNull();
+    for (const bad of [{ total: Number.NaN, enabled: 0 }, { total: 1, enabled: Number.NaN }, { total: -1, enabled: 0 }, { total: 0, enabled: -1 }, { total: 1.5, enabled: 0 }, { total: 1, enabled: 2 }, { total: Infinity, enabled: 0 }]) {
+      expect(noChannelNotice(bad), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
+  it('the HTTP source reads GET /channels with no query', async () => {
+    const calls: { path: string; query?: unknown }[] = [];
+    let answer: unknown = [email(false)];
+    const api = { request: (o: { path: string; query?: unknown; parse: (r: unknown) => unknown }) => { calls.push({ path: o.path, query: o.query }); return Promise.resolve().then(() => o.parse(answer)); } };
+    const source = createHttpNoticeSource(api as never);
+    expect(await source.channels(new AbortController().signal)).toEqual({ total: 1, enabled: 0 });
+    expect(calls).toEqual([{ path: '/channels', query: undefined }]);
+    answer = { items: [] };
+    await expect(source.channels(new AbortController().signal)).rejects.toThrow(TypeError);
   });
 });

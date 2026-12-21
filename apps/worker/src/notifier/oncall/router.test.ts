@@ -9,6 +9,7 @@ import { FanoutHandler } from '../core/fanout.ts';
 import { MessageRouter, NOTICE_SENDERS } from '../core/index.ts';
 import { incidentNotifyPayload, type Message, type Notice, oncallSwapPayload, readMessage, roundInvalidPayload } from '../core/payload.ts';
 import { digestPayload, shiftReminderPayload, sloBurnPayload } from '../digest/payload.ts';
+import { noticeHoldPayload } from './planner.ts';
 
 const ID = '0190a1b2-c3d4-7e5f-8a9b-000000000001';
 const OTHER = '0190a1b2-c3d4-7e5f-8a9b-000000000002';
@@ -28,6 +29,8 @@ const messages: readonly Message[] = [
   { kind: 'digest', payload: digest },
   { kind: 'shift_reminder', payload: reminder },
   { kind: 'slo_burn', payload: burn },
+  // T-369: a hold of a swap notice or reminder through quiet hours
+  { kind: 'notice_hold', payload: noticeHoldPayload('7', 1, NOW, swap) },
   { kind: 'notice', payload: notice('email') },
   { kind: 'notice', payload: notice('push') },
 ];
@@ -54,14 +57,14 @@ describe('MessageRouter', () => {
   it('sends incidents and round_invalid pages to the fan-out, the person-addressed messages to the planner', async () => {
     const seen: string[] = [];
     const router = new MessageRouter({ fanout: recorder('fanout', seen), planner: recorder('planner', seen) });
-    for (const message of messages.slice(0, 6)) expect(await router.handle(row(message), new AbortController().signal)).toEqual({ kind: 'sent' });
-    expect(seen).toEqual(['fanout:incident', 'fanout:round_invalid', 'planner:oncall_swap', 'planner:digest', 'planner:shift_reminder', 'planner:slo_burn']);
+    for (const message of messages.slice(0, 7)) expect(await router.handle(row(message), new AbortController().signal)).toEqual({ kind: 'sent' });
+    expect(seen).toEqual(['fanout:incident', 'fanout:round_invalid', 'planner:oncall_swap', 'planner:digest', 'planner:shift_reminder', 'planner:slo_burn', 'planner:notice_hold']);
   });
 
   it('a notice and a channel delivery never belong to it (the consumer sends them on their channel)', async () => {
     const seen: string[] = [];
     const router = new MessageRouter({ fanout: recorder('fanout', seen), planner: recorder('planner', seen) });
-    for (const message of messages.slice(6)) expect(await router.handle(row(message), new AbortController().signal)).toEqual({ kind: 'failed', reason: 'not_a_fanout' });
+    for (const message of messages.slice(7)) expect(await router.handle(row(message), new AbortController().signal)).toEqual({ kind: 'failed', reason: 'not_a_fanout' });
     const delivery = readMessage('notify', { v: 1, source: 'delivery', parent: '1', key: 'k', channel: 'email', event: 'critical', subject: { type: 'round_invalid', checkId: ID, envId: ID, roundAt: NOW, field: 'x' }, target: { type: 'channel', channelId: ID, address: 'a@example.test' }, cancelOnAck: false });
     if (delivery === null) throw new Error('the delivery is not readable');
     expect(await router.handle(row(delivery), new AbortController().signal)).toEqual({ kind: 'failed', reason: 'not_a_fanout' });

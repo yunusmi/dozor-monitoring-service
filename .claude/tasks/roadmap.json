@@ -684,28 +684,33 @@
     },
     {
       "id": "Q-124",
-      "status": "open",
-      "text": "Terraform (T-324): (1) the registry namespace of the provider (provisional registry.terraform.io/dozor/dozor); (2) should the API itself refuse panel edits of a service or check marked managed_by=terraform (today only the provider restores the mark)? Recommendation: (1) decide at publication, keep provisional; (2) the panel shows a \"managed by Terraform\" note and asks for confirmation, no hard refusal (a hard refusal locks people out when the Terraform state is lost)."
+      "status": "answered",
+      "text": "Terraform (T-324): (1) the registry namespace of the provider (provisional registry.terraform.io/dozor/dozor); (2) should the API itself refuse panel edits of a service or check marked managed_by=terraform (today only the provider restores the mark)? Recommendation: (1) decide at publication, keep provisional; (2) the panel shows a \"managed by Terraform\" note and asks for confirmation, no hard refusal (a hard refusal locks people out when the Terraform state is lost).",
+      "answer": "Owner, 2026-12-21: recommendation accepted: (1) the registry namespace is decided at publication, registry.terraform.io/dozor/dozor stays provisional; (2) no hard refusal in the API: the panel shows a \"managed by Terraform\" note on a service or check with managed_by=terraform and asks for confirmation before an edit (T-402)."
     },
     {
       "id": "Q-125",
-      "status": "open",
-      "text": "BL 2 / K2 traffic-found dependencies: the agent discovery is a port scan (host, port); the spec says the agent finds dependencies from traffic. Recommendation: derive an unconfirmed edge when a discovered host:port matches another service address of the company; no packet capture."
+      "status": "answered",
+      "text": "BL 2 / K2 traffic-found dependencies: the agent discovery is a port scan (host, port); the spec says the agent finds dependencies from traffic. Recommendation: derive an unconfirmed edge when a discovered host:port matches another service address of the company; no packet capture.",
+      "answer": "Owner, 2026-12-21: recommendation accepted: an unconfirmed dependency edge (source traffic) when a host:port found by the agent discovery matches an address of another service of the company; no packet capture (T-401)."
     },
     {
       "id": "Q-126",
-      "status": "open",
-      "text": "Android QR sign-in needs a scanner: new dependency. Recommendation: Google code scanner (play-services-code-scanner: no camera permission, no UI to build); alternative zxing-android-embedded without Google Play."
+      "status": "answered",
+      "text": "Android QR sign-in needs a scanner: new dependency. Recommendation: Google code scanner (play-services-code-scanner: no camera permission, no UI to build); alternative zxing-android-embedded without Google Play.",
+      "answer": "Owner, 2026-12-21: recommendation accepted: Google code scanner (play-services-code-scanner: no camera permission, no scanner UI) for Android QR sign-in; this new dependency is approved (T-403)."
     },
     {
       "id": "Q-127",
-      "status": "open",
-      "text": "Android tablet layout and Wear OS app (M11, M12): Wear OS is a new module with new dependencies. Recommendation: tablet layout now (no new dependency), Wear OS later after the phone app is proven."
+      "status": "answered",
+      "text": "Android tablet layout and Wear OS app (M11, M12): Wear OS is a new module with new dependencies. Recommendation: tablet layout now (no new dependency), Wear OS later after the phone app is proven.",
+      "answer": "Owner, 2026-12-21: recommendation accepted: Android tablet layout now, no new dependency (T-404); Wear OS later, after the phone app is proven."
     },
     {
       "id": "Q-128",
-      "status": "open",
-      "text": "D4 \"Позвать на помощь\" on the incident screen has no API endpoint. Recommendation: it pages the next escalation level now (same as escalate) with a note \"help requested by X\"; no new endpoint."
+      "status": "answered",
+      "text": "D4 \"Позвать на помощь\" on the incident screen has no API endpoint. Recommendation: it pages the next escalation level now (same as escalate) with a note \"help requested by X\"; no new endpoint.",
+      "answer": "Owner, 2026-12-21: recommendation accepted: D4 \"Позвать на помощь\" pages the next escalation level now (same as escalate) with a note \"help requested by X\"; no new endpoint (T-405)."
     }
   ],
   "tasks": [
@@ -11482,7 +11487,7 @@
         "apps/android/app/src/main/java/dev/dozor/alerts/**",
         "apps/android/app/src/test/java/dev/dozor/alerts/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a page whose recipient differs from the signed-in user (or arrives with no recipient after T-314 ships) sends nothing and shows the sign-in notice on iOS and Android",
         "tests for a page of the previous account arriving after the new registration",
@@ -11500,7 +11505,9 @@
         "Android part first (no Mac): iOS items stay for a Mac",
         "from the 2026-12-21 re-audit: Android D5 routes the shift_reminder push event to the shift-reminders channel (AlertRouting.kt)"
       ],
-      "evidence": [],
+      "evidence": [
+        "b3304ac7 + 9f83f76f (Android part; iOS items stay for T-399): Gradle demo 394 / live 330 tests, assemble both OK; mutation runs 11+2 caught; check-diff OK 19 files; gate GREEN"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -14136,6 +14143,150 @@
       "acceptance": [
         "README per the handoff architecture page",
         "pnpm dev starts api, worker and web against the dev stand"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-401",
+      "phase": 1,
+      "priority": "P2",
+      "title": "BL 2 / K2 traffic-found dependencies (owner answer Q-125, 2026-12-21): an unconfirmed dependency edge (source traffic) when a host:port from the agent discovery matches an address of another service of the company",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/agents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a discovered host:port equal to another service address of the same company (any environment base_url host and port) adds an unconfirmed dependency edge with source traffic, once (idempotent on repeated discoveries)",
+        "no edge across companies, no edge to the service itself",
+        "a confirmed or rejected edge is never overwritten",
+        "no packet capture",
+        "unit and integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-402",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: a service or check with managed_by=terraform shows a \"managed by Terraform\" note and asks for confirmation before an edit (owner answer Q-124, 2026-12-21)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-390"
+      ],
+      "owns": [
+        "apps/web/src/features/services/**",
+        "apps/web/src/features/checks/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the note on the service page and the check page when managed_by is terraform",
+        "saving an edit asks for confirmation that Terraform may overwrite it",
+        "no hard refusal",
+        "Russian text with i18n keys",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-403",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Android QR sign-in with the Google code scanner (owner answer Q-126, 2026-12-21; new dependency play-services-code-scanner approved)",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-398"
+      ],
+      "owns": [
+        "apps/android/app/src/main/java/dev/dozor/auth/**",
+        "apps/android/app/src/test/java/dev/dozor/auth/**",
+        "apps/android/app/build.gradle.kts",
+        "apps/android/gradle/libs.versions.toml"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "M7 sign-in by QR from the web panel as the handoff shows",
+        "no camera permission",
+        "the scanned value is validated before any request",
+        "demo and live flavors build",
+        "JVM tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-404",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Android tablet layout (owner answer Q-127, 2026-12-21; M11): two-pane layout on large screens, no new dependency; Wear OS later",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-403"
+      ],
+      "owns": [
+        "apps/android/app/src/main/java/dev/dozor/shell/**",
+        "apps/android/app/src/test/java/dev/dozor/shell/**",
+        "apps/android/app/src/main/java/dev/dozor/incidents/**",
+        "apps/android/app/src/test/java/dev/dozor/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "list and detail side by side at width >= 600 dp as the M11 mockup shows",
+        "phone layout unchanged",
+        "demo and live flavors build",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-405",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Android D4 \"Позвать на помощь\" pages the next escalation level with a note \"help requested by X\" (owner answer Q-128, 2026-12-21; no new endpoint)",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-404"
+      ],
+      "owns": [
+        "apps/android/app/src/main/java/dev/dozor/incidents/**",
+        "apps/android/app/src/test/java/dev/dozor/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the button on the incident screen uses the existing escalate call with the note",
+        "disabled without the right to escalate",
+        "errors shown",
+        "JVM tests"
       ],
       "evidence": [],
       "review": null,

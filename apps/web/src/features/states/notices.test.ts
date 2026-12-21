@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Channel, channelsList } from '@dozor/contracts/channels';
 import { list } from '@dozor/contracts/common';
-import { agentNotices, channelNotices, createHttpNoticeSource, MAX_CHANNELS, MAX_TELEGRAM_PROBLEMS, noChannelNotice, readChannels, readTelegramProblems, secretNotices, type AgentSignal, type ChannelProblemSignal, type SecretSignal } from './notices';
+import { agentNotices, channelNotices, createHttpNoticeSource, INTERIM_NOTICE_PARAMS, MAX_CHANNELS, MAX_TELEGRAM_PROBLEMS, noChannelNotice, readChannels, readTelegramProblems, secretNotices, type AgentSignal, type ChannelProblemSignal, type SecretSignal } from './notices';
 
 const NOW = Date.parse('2026-12-03T12:00:00Z');
 const MIN = 60_000;
@@ -42,6 +42,12 @@ describe('secretNotices', () => {
       { kind: 'secret', name: 'soon', days: 20, checks: 2 },
       { kind: 'secret', name: 'edge', days: 30, checks: 1 },
     ]);
+  });
+
+  it('the window of the screens is 14 days, like the SSL warning (T-343, T-368): 14 days shown, a minute later not', () => {
+    expect(INTERIM_NOTICE_PARAMS.secretWithinDays).toBe(14);
+    const out = secretNotices([secret('later', 14 * DAY + MIN), secret('edge', 14 * DAY), secret('ten', 10 * DAY)], NOW, INTERIM_NOTICE_PARAMS.secretWithinDays);
+    expect(out.map((n) => [n.name, n.days])).toEqual([['ten', 10], ['edge', 14]]);
   });
 
   it('exactly now is expired; an unreadable date or a window that is not a number shows nothing', () => {

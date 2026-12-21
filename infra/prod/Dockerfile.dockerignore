@@ -1,0 +1,31 @@
+# Build context of infra/prod/Dockerfile (BuildKit reads <Dockerfile>.dockerignore). Nothing local and nothing secret goes in:
+# installs and builds happen inside the build stage from the lockfile.
+**/node_modules
+**/dist
+**/.turbo
+**/.astro
+**/coverage
+.git
+.github
+.claude
+**/.env
+**/.env.*
+!**/.env.example
+**/*.pem
+**/*.key
+**/*.p8
+**/*.p12
+**/*.jks
+**/*.keystore
+**/google-services.json
+**/GoogleService-Info.plist
+**/*firebase-adminsdk*.json
+design_handoffs
+docs
+e2e
+terraform
+apps/ios
+apps/android
+infra/prod/environment
+infra/prod/backups
+**/*.dump

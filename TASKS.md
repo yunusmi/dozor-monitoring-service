@@ -274,13 +274,13 @@
 | T-365 | Web contracts boundary test red on main (found during T-303): features/heartbeat/fake.ts imports @dozor/contracts/checks directly since T-209; move the import behind features/heartbeat/contract.ts (o… | frontend | T-209 | ⚙️ CONFIGURED | web typecheck+lint green; web test 84 files 2222 passed incl. contracts-boundary 8/8 and heartbeat 19/19; check-diff OK 2 files |  |
 | T-366 | Node 26 everywhere (owner 2026-12-21: stay on Node 26; was Node >= 22.23 from Q-38): engines minimum, CI, images, docs | orchestrator | T-407 | ⬜ TODO |  |  |
 | T-367 | On-call overrides and rotations (owner accepted the T-351 recommendations, 2026-12-20): DELETE /schedules/{id}/overrides/{id} (admin/engineer, audited) with a delete action in the web; PATCH layers c… | backend |  | ⬜ TODO |  |  |
-| T-368 | Web follow-ups accepted by the owner (2026-12-20): secret expiry banner window 14 days like SSL (T-343), hide «Проверить сейчас» for cloud-only checks (T-253), a channel added in onboarding step 4 ge… | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-368 | Web follow-ups accepted by the owner (2026-12-20): secret expiry banner window 14 days like SSL (T-343), hide «Проверить сейчас» for cloud-only checks (T-253), a channel added in onboarding step 4 ge… | frontend |  | 🔍 IN_REVIEW |  |  |
 | T-369 | Swap requests and shift reminders are delivered after quiet hours instead of dropped (owner accepted the T-340 recommendation, 2026-12-20) | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT (no blockers); ead9151f worker unit 1369, IT t369a 15/15, gate GREEN; minors in docs/MINORS.md |  |
 | T-370 | Telegram bot_token secret references count as uses of the secret (owner accepted the T-177 recommendation, 2026-12-20): delete/rename/retype guarded like webhook signing secrets | backend |  | ⚙️ CONFIGURED | 1e0451bf; unit 120/120 (reviewer, merged with main), IT secrets+alerting 81/81 (executor), gate GREEN in WT |  |
 | T-371 | Telegram link: the last account owns a Telegram id and the /start reply names the account masked (owner accepted the T-302 recommendation, 2026-12-20) | backend |  | ⬜ TODO |  |  |
 | T-372 | Shared Telegram bot with chat ownership proof (owner accepted the Q-114 proposal, 2026-12-20): a shared-bot channel is saved only after the bot is in the chat and a one-time code is confirmed inside … | backend | T-371 | ⬜ TODO |  |  |
 | T-373 | Android FCM pushes (owner approved the Q-115 dependency, 2026-12-20): firebase-messaging via firebase-bom, the Google services Gradle plugin, the messaging service behind the existing alerts interface | mobile |  | ⚙️ CONFIGURED | 70c44569; demo unit 364 / 0 fail, live tests+assemble OK (executor, this laptop); check-diff OK; gate GREEN |  |
-| T-374 | The web panel talks to the real API (found during T-120, Q-46): CSRF as the API checks it (Sec-Fetch-Site/Origin, no dozor_csrf cookie), X-Dozor-Org on paths without {org}, GET /me/orgs (companies of… | backend |  | 🟡 IN_PROGRESS |  | Q-46: owner answer pending (recommendation: the web follows the API as built and the API adds GET /me/orgs) |
+| T-374 | The web panel talks to the real API (found during T-120, Q-46): CSRF as the API checks it (Sec-Fetch-Site/Origin, no dozor_csrf cookie), X-Dozor-Org on paths without {org}, GET /me/orgs (companies of… | backend |  | 🔍 IN_REVIEW |  | Q-46: owner answer pending (recommendation: the web follows the API as built and the API adds GET /me/orgs) |
 | T-375 | Web defects found by the E2E run (found during T-120): D5 empty-state CTAs /schedules/new and /agents/new lead to 404; D7 the SLO dialog sends limit/cursor to GET /services/{id}/checks (400); D4 Forb… | frontend |  | ⚙️ CONFIGURED | bc99cd60; web unit 2306, reviewer targeted 490/490 on the merged branch; check-diff OK; gate GREEN |  |
 | T-376 | Light theme contrast (found during T-120, Q-45): token pairs failing WCAG AA (app switcher env, notes, hints, onboarding counters, auth divider) retuned; D12 dark theme: the submit button of the new … | frontend |  | ⚙️ CONFIGURED | review r1 changes, r2 CONFIRMED; 10256358: ui 128 browser + contrast 18, web 2306, admin 56, site 23, status 115; E2E desktop-light/dark on t376a: no color-contrast violation (6 failures are D14 axe … | Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA) |
 | T-379 | BL 10: an incident opened within 30 min after a deploy of its service/environment is linked "possibly from deploy X" at opening (handoff gap, coverage re-audit 2026-12-21) | backend | T-378 | 🟡 IN_PROGRESS |  |  |
@@ -288,7 +288,7 @@
 | T-381 | BL 7 / Q1: status-page subscriptions by Telegram and webhook (today 400 unsupported), with delivery (handoff gap, coverage re-audit 2026-12-21) | backend | T-372 | ⬜ TODO |  |  |
 | T-382 | Company-required 2FA (org_settings.mfa_required): owner switch in X2, enforced at sign-in and session use (handoff gap, coverage re-audit 2026-12-21) | backend |  | ⬜ TODO |  |  |
 | T-383 | BL 1: owner transfers company ownership (core org.transfer_ownership exists; no contract, route or screen) (handoff gap, coverage re-audit 2026-12-21) | backend | T-382 | ⬜ TODO |  |  |
-| T-384 | POST /checks/test through an agent (relay like run-now) and for kafka, k8s and node kinds (handoff gap, coverage re-audit 2026-12-21) | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-384 | POST /checks/test for kafka, k8s and node kinds from the cloud (the agent location moved to T-410) (handoff gap, coverage re-audit 2026-12-21) | backend |  | 🔍 IN_REVIEW |  |  |
 | T-385 | Snooze mutes only non-critical notices (owner answer Q-40); SNOOZE_INTERIM mutes critical repeats and escalation too (handoff gap, coverage re-audit 2026-12-21) | backend | T-369 | ⚙️ CONFIGURED | review r1 ACCEPT; 115b1460 worker unit 1371, escalation IT 19/19 on t385a, gate --base main GREEN |  |
 | T-386 | Web R1: create a schedule (POST /schedules) and add/remove layer members; restore the on-call empty-state CTA (handoff gap, coverage re-audit 2026-12-21) | frontend | T-377 | ⬜ TODO |  |  |
 | T-387 | On-call: edit layer settings (rotation length, handover time, restrictions) - API endpoint and web R1 (handoff gap, coverage re-audit 2026-12-21) | backend | T-386, T-367 | ⬜ TODO |  |  |
@@ -303,16 +303,17 @@
 | T-397 | Android offline: cache that survives a restart and the "Нет связи · данные на HH:MM" banner (handoff gap, coverage re-audit 2026-12-21) | mobile | T-396 | ⬜ TODO |  |  |
 | T-398 | Android: status-page update from the incident, incident sparkline and M4 24 h chart (p95, uptime), shift export to calendar (handoff gap, coverage re-audit 2026-12-21) | mobile | T-397 | ⬜ TODO |  |  |
 | T-399 | iOS parity (needs a Mac): X-Dozor-Org and company picker, token refresh and server sign-out, QR sign-in, status-page update, charts, calendar, persistent offline cache, recipient guard (handoff gap, … | mobile |  | ⛔ BLOCKED |  | no Mac (owner sold it, 2026-12-14) |
-| T-400 | Repository README (why Dozor, install, compose up, dev, access, deploy) and a root pnpm dev script (handoff F) (handoff gap, coverage re-audit 2026-12-21) | orchestrator |  | ⬜ TODO |  |  |
+| T-400 | Repository README (why Dozor, install, compose up, dev, access, deploy) and a root pnpm dev script (handoff F) (handoff gap, coverage re-audit 2026-12-21) | orchestrator |  | 🔍 IN_REVIEW |  |  |
 | T-401 | BL 2 / K2 traffic-found dependencies (owner answer Q-125, 2026-12-21): an unconfirmed dependency edge (source traffic) when a host:port from the agent discovery matches an address of another service … | backend |  | ⚙️ CONFIGURED | review r1 changes, r2 CONFIRMED; 425d3dee api unit 1475, agents IT 38/38 on t401a/b, gate --base main GREEN |  |
 | T-402 | Web: a service or check with managed_by=terraform shows a "managed by Terraform" note and asks for confirmation before an edit (owner answer Q-124, 2026-12-21) | frontend | T-390 | ⬜ TODO |  |  |
 | T-403 | Android QR sign-in with the Google code scanner (owner answer Q-126, 2026-12-21; new dependency play-services-code-scanner approved) | mobile | T-398 | ⬜ TODO |  |  |
 | T-404 | Android tablet layout (owner answer Q-127, 2026-12-21; M11): two-pane layout on large screens, no new dependency; Wear OS later | mobile | T-403 | ⬜ TODO |  |  |
 | T-405 | Android D4 "Позвать на помощь" pages the next escalation level with a note "help requested by X" (owner answer Q-128, 2026-12-21; no new endpoint) | mobile | T-404 | ⬜ TODO |  |  |
-| T-406 | First deploy on the owner's own server (split from T-122, owner 2026-12-21: right after T-374): production images of api, worker, web, status (and admin, site if they build), one-server compose with … | implementer |  | 🟡 IN_PROGRESS | r1: Redis 7.4.1 CVEs (and rabbitmq/timescale patch levels), restore races the backup loop, rollback order wrong, TRUSTED_PROXIES/DOZOR_BIND guidance, db password rotation order; status rate-limit buc… |  |
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
-| T-408 | Status page passes the real visitor address to the API (found during T-406 review): Astro clientAddress is the proxy socket, so every status-page visitor shares one API rate-limit bucket | backend |  | ♻️ CHANGES_REQUESTED |  |  |
-| T-409 | Web: palette silence action targets an unregistered route /maintenance/new (found during T-377) | frontend | T-377 | 🟡 IN_PROGRESS |  |  |
+| T-408 | Status page passes the real visitor address to the API (found during T-406 review): Astro clientAddress is the proxy socket, so every status-page visitor shares one API rate-limit bucket | backend |  | 🔍 IN_REVIEW |  |  |
+| T-409 | Web: palette silence action targets an unregistered route /maintenance/new (found during T-377) | frontend | T-377 | ♻️ CHANGES_REQUESTED |  |  |
+| T-410 | POST /checks/test through an agent: agent protocol check.test / test.result with a request id, agent runs a draft once, API relays and waits (split from T-384; the run_now relay cannot carry a draft) | backend | T-384 | ⬜ TODO |  |  |
+| T-411 | Flaky gate tests under parallel turbo load (found during T-374): apps/api ws/gateway.test.ts TRUSTED_PROXIES bucket test hits its 60 s timeout; apps/web status.test.tsx "asks before leaving with unpu… | backend |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 
@@ -443,7 +444,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 17 — `tasks.mjs render --scope all`
+Closed: 18 — `tasks.mjs render --scope all`
 
 ## Open questions
 

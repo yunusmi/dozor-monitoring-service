@@ -3,7 +3,7 @@ import { Button } from '@dozor/ui/button';
 import { Tag } from '@dozor/ui/tag';
 import { PaperPlaneTilt } from '@phosphor-icons/react/dist/ssr/PaperPlaneTilt';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { isAbort, queryKey, useCompanyScope } from '../../app/public';
 import { ChannelDialog } from '../alerting/ChannelDialog';
@@ -12,6 +12,7 @@ import { isForbidden, readSaveProblem, useRights } from '../alerting/problems';
 import type { AlertingSource, ChannelView } from '../alerting/source';
 import { messages } from './messages';
 import { useFocusOnMount } from './focus';
+import { RoutesFull, routeCriticalTo } from './routing';
 // the channel dialog of the settings is styled by the alerting stylesheet, which only its own pages load otherwise
 import '../alerting/alerting.css';
 
@@ -23,10 +24,15 @@ const readRetry = (n: number, e: unknown): boolean => !isAbort(e) && !isForbidde
 /** A telegram channel without its own bot token goes through the shared Dozor bot, whose test never sends (Q-114). Same rule as G3. */
 const usesSharedBot = (c: ChannelView): boolean => c.config.type === 'telegram' && c.config.botToken === null;
 
+type RouteFailure = 'full' | 'forbidden' | 'other' | 'unknown';
+const routeFailureOf = (e: unknown): RouteFailure => (e instanceof RoutesFull ? 'full' : readSaveProblem(e).kind);
+const ROUTE_FAILURE_TEXT = { full: 'notifyRouteFull', forbidden: 'notifyRouteForbidden', other: 'notifyRouteFailed', unknown: 'notifyRouteUnknown' } as const;
+
 /**
  * Step 4: where alerts go. The company channels (`GET /channels`), a new one through the dialog of the notification settings (G3,
- * `POST /channels`, admin per Q-54 provisional) and a test alert per channel (`POST /channels/{id}/test`). Which events go to which
- * channel (`PUT /routes`) stays in the settings: the wizard does not route. The whole step may be skipped.
+ * `POST /channels`, admin per Q-54 provisional) and a test alert per channel (`POST /channels/{id}/test`). A channel added here gets
+ * critical incidents (`GET` + `PUT /routes`, routing.ts; owner answer to the T-244 question); every other route stays in the settings.
+ * Adding is locked while that write runs, so two writes of the whole matrix from this screen never race. The whole step may be skipped.
  */
 export function NotifyStep({ channels: source, onFinish }: { channels: AlertingSource; onFinish: () => void }) {
   const t = messages.useT();
@@ -39,6 +45,29 @@ export function NotifyStep({ channels: source, onFinish }: { channels: AlertingS
   const [notice, setNotice] = useState('');
   const [reason, setReason] = useState('');
   const list = useQuery({ queryKey: queryKey(scope, 'channels'), queryFn: ({ signal }) => source.listChannels(signal), retry: readRetry });
+  const client = useQueryClient();
+  const routesKey = queryKey(scope, 'routes');
+  const route = useMutation({
+    mutationFn: (c: { readonly id: string; readonly name: string }) => routeCriticalTo(source, c.id),
+    // the notification settings read the same key: they show the new pair without asking again
+    onSuccess: (next) => { client.setQueryData(routesKey, next); },
+    onError: async () => { await client.invalidateQueries({ queryKey: routesKey }); },
+  });
+  let routeText = '';
+  let routeHint = false;
+  let routeRetry = false;
+  if (route.variables !== undefined) {
+    const name = route.variables.name;
+    if (route.isPending) routeText = t('notifyRouting', { name });
+    else if (route.isSuccess) routeText = t('notifyRouted', { name });
+    else if (route.isError) {
+      const failure = routeFailureOf(route.error);
+      routeText = t(ROUTE_FAILURE_TEXT[failure], { name });
+      // "unknown" already says where to look; a refusal or a full matrix is not helped by asking again
+      routeHint = failure !== 'unknown';
+      routeRetry = failure === 'other' || failure === 'unknown';
+    }
+  }
 
   const test = useMutation({
     mutationFn: (c: ChannelView) => source.testChannel(c.id).then((r) => ({ r, c })),
@@ -105,8 +134,15 @@ export function NotifyStep({ channels: source, onFinish }: { channels: AlertingS
           {notice}
           {reason === '' ? null : <span className="dz-text-muted"> {reason}</span>}
         </div>
+        <div role="status" className="ob-note">
+          {routeText}
+          {routeHint && <span className="dz-text-muted"> {t('notifyRouteHint')}</span>}
+        </div>
+        {routeRetry && route.variables !== undefined && (
+          <div><Button variant="secondary" type="button" onClick={() => { if (route.variables !== undefined) route.mutate(route.variables); }}>{t('notifyRouteRetry')}</Button></div>
+        )}
         {canEdit ? (
-          <div><Button variant="secondary" type="button" icon={<Plus size={16} />} onClick={() => { setNotice(''); setReason(''); setAdding(true); }}>{t('notifyAdd')}</Button></div>
+          <div><Button variant="secondary" type="button" icon={<Plus size={16} />} disabled={route.isPending} onClick={() => { setNotice(''); setReason(''); route.reset(); setAdding(true); }}>{t('notifyAdd')}</Button></div>
         ) : (
           <p className="ob-note dz-text-muted">{t('notifyReadOnly')}</p>
         )}
@@ -121,7 +157,7 @@ export function NotifyStep({ channels: source, onFinish }: { channels: AlertingS
           source={source}
           mode={{ kind: 'create' }}
           onClose={() => { setAdding(false); }}
-          onSaved={(c) => { setAdding(false); setNotice(t('notifyAdded', { name: c.name })); }}
+          onSaved={(c) => { setAdding(false); route.mutate({ id: c.id, name: c.name }); }}
         />
       )}
     </section>

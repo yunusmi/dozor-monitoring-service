@@ -9,7 +9,8 @@
 //  - a name is resolved ONCE, every answer is checked (one forbidden address refuses the whole name) and only a checked address is
 //    dialled (the dialer refuses a second resolution and a peer that is not the address it dialled): no DNS rebinding;
 //  - every redirect of an HTTP check goes through the same gate again (the checker), its headers are dropped on another origin;
-//  - the data checkers (postgres, redis, rabbitmq) connect only to the address `guardedDial` approved.
+//  - the data checkers (postgres, redis, rabbitmq) connect only to the address `guardedDial` approved, the infrastructure checkers
+//    (kafka, k8s, node) only to the address `guardedApprove` approved, also for every broker a Kafka cluster advertises (T-384).
 // A refused internal address and a name that does not exist give the SAME answer (`NOT_FOUND`), byte for byte: `hideForbiddenNames`
 // of the checkers for names, `toTestResponse` for the rest (an IP literal, a redirect to one, a data checker that was refused).
 import {
@@ -47,6 +48,9 @@ import {
   type TcpCheckResult,
 } from '@dozor/checkers/cloud';
 import type { Dial } from '@dozor/checkers/data-shared';
+import { type K8sRules, runK8s } from '@dozor/checkers/k8s';
+import { type KafkaRules, runKafka } from '@dozor/checkers/kafka';
+import { type ApproveAddress, type CheckRun, type NodeRules, type OutcomeRules, runNode } from '@dozor/checkers/node';
 import { runPostgres } from '@dozor/checkers/postgres';
 import { runRabbit } from '@dozor/checkers/rabbitmq';
 import { runRedis } from '@dozor/checkers/redis';
@@ -158,6 +162,65 @@ export const CLOUD_RULES = {
   rabbit: { policy: { queuesWithoutStats: 'ignore', emptyQueuesWithoutConsumers: 'ignore', brokerAlarm: 'fail' }, maxQueues: 499, maxResponseBytes: 2 * MiB },
 } as const;
 
+/**
+ * Q-86 is OPEN: may the cloud send a credential without TLS? Interim: refuse, the rule of the worker (apps/worker/src/checks/rules.ts
+ * CLEARTEXT_CREDENTIALS). A test runs from the cloud, so it follows it (T-384): cleartextCredentials below, and Kafka SASL PLAIN.
+ */
+export type CleartextRule = 'refuse' | 'allow';
+// widened on purpose: the code is written for both answers
+export const CLEARTEXT_CREDENTIALS = 'refuse' as CleartextRule;
+
+/**
+ * Q-59 is OPEN: the rule sets of the infrastructure checkers (T-384), the same provisional values the worker's cloud runner uses
+ * (apps/worker/src/checks/rules.ts OUTCOME_RULES, KAFKA_RULES, K8S_RULES, NODE_RULES), so that a test judges as the saved check will;
+ * checks.test.ts pins them to the worker's. Kafka SASL without TLS follows CLEARTEXT_CREDENTIALS (PLAIN) and is never allowed for
+ * SCRAM, as in the worker; cleartextCredentials refuses such a draft before it runs, the checker would refuse it before it connects.
+ */
+const CLOUD_OUTCOMES: OutcomeRules = Object.freeze({
+  denied: 'fail',
+  partlyDenied: 'fail',
+  addressRefused: 'no_data',
+  partlyUnreachable: 'fail',
+  overLimit: 'no_data',
+  unsupported: 'no_data',
+});
+
+export const CLOUD_INFRA_RULES: { readonly kafka: KafkaRules; readonly k8s: K8sRules; readonly node: Omit<NodeRules, 'maxSampleAgeMs'> } = Object.freeze({
+  kafka: Object.freeze({
+    atThreshold: 'fails',
+    underReplicated: 'warning',
+    expiredOffsets: 'count',
+    missingOffset: 'no_data',
+    groupsWithoutOffsets: 'no_data',
+    noGroups: 'fail',
+    allowPlainWithoutTls: CLEARTEXT_CREDENTIALS === 'allow',
+    allowScramWithoutTls: false,
+    outcomes: CLOUD_OUTCOMES,
+  }),
+  k8s: Object.freeze({
+    readyScope: 'each',
+    restartScope: 'pod',
+    restartsAtLimit: 'passes',
+    withoutDeployments: 'pods',
+    scaledToZero: 'ok',
+    nothingSelected: 'fail',
+    deploymentSelector: null,
+    failedPods: 'ignore',
+    succeededPods: 'ignore',
+    terminatingPods: 'ignore',
+    ephemeralContainers: 'ignore',
+    outcomes: CLOUD_OUTCOMES,
+  }),
+  node: Object.freeze({
+    ignoredFsTypes: Object.freeze(['tmpfs', 'devtmpfs', 'overlay', 'squashfs', 'ramfs', 'autofs', 'proc', 'sysfs', 'cgroup', 'cgroup2', 'nsfs', 'fuse.lxcfs', 'iso9660']),
+    cpuIdleModes: Object.freeze(['idle', 'iowait']),
+    cpuStepBackS: 1,
+    // A test is a first run: there is no earlier sample to take the CPU from, so it is judged without the CPU (as the worker's first run).
+    withoutPreviousSample: 'skip_cpu',
+    outcomes: CLOUD_OUTCOMES,
+  }),
+});
+
 /** The answer for a refused internal address and for a name that does not exist alike. Nothing in it depends on which it was. */
 export function notFoundAnswer(assertions: readonly string[]): TestAnswer {
   return {
@@ -260,6 +323,30 @@ export function dataToTestResponse(result: { readonly ok: boolean; readonly late
   return { ok: result.ok, status: null, latency_ms: result.latency_ms, phases: NO_PHASES, body_preview: null, assertions: [], error: result.error?.code ?? null };
 }
 
+/** Codes of the infrastructure checkers that mean "this address cannot be reached here": a refusal of the policy must look like them. */
+const INFRA_NOT_FOUND: ReadonlySet<string> = new Set(['address_refused', 'address_unavailable']);
+/** What the contract lets the answer carry: 50 assertions of 200 characters. */
+const MAX_ASSERTIONS = 50;
+const ASSERTION_CHARS = 200;
+
+/**
+ * A run of an infrastructure checker (kafka, k8s, node). Only codes and the fixed names of the conditions leave it: never the params
+ * of an error or a condition, never the payload (it is data of the customer and the checker's texts, never needed by a test).
+ * `ok` is the outcome of the run; a condition that could not be judged (no_data) is not `ok` either.
+ */
+export function infraToTestResponse(run: Pick<CheckRun<unknown>, 'outcome' | 'latencyMs' | 'error' | 'conditions'>): TestAnswer {
+  if (run.error !== null && INFRA_NOT_FOUND.has(run.error.code)) return notFoundAnswer([]);
+  return {
+    ok: run.outcome === 'ok',
+    status: null,
+    latency_ms: run.latencyMs,
+    phases: NO_PHASES,
+    body_preview: null,
+    assertions: run.conditions.slice(0, MAX_ASSERTIONS).map((c) => ({ name: clip(c.name, ASSERTION_CHARS), ok: c.level === 'ok' })),
+    error: run.error?.code ?? null,
+  };
+}
+
 class Unreachable extends Error {
   constructor() {
     super('unreachable');
@@ -299,6 +386,14 @@ export function guardedDial(tools: ProbeTools, timeoutMs: number): Dial {
   return async (target, signal) => ({ ok: true, address: await guardedAddress(tools, target.host, target.port, timeoutMs, signal) });
 }
 
+/**
+ * The address an infrastructure checker may connect to (guardedAddress). A refusal is a rejection, never null: a forbidden address and
+ * a name that does not exist are the same `address_unavailable` of the checker (null would be `address_refused`, which tells them apart).
+ */
+export function guardedApprove(tools: ProbeTools, timeoutMs: number): ApproveAddress {
+  return (target, signal) => guardedAddress(tools, target.host, target.port, timeoutMs, signal);
+}
+
 export function probeEnv(tools: ProbeTools): ProbeEnv {
   return { clock: tools.clock, dns: tools.dns, dialer: tools.dialer, policy: tools.policy, families: tools.families, hideForbiddenNames: true, trust: { kind: 'system' } };
 }
@@ -312,16 +407,85 @@ export interface Run {
   readonly signal?: AbortSignal;
 }
 
-const KINDS_FROM_THE_CLOUD = ['http', 'ssl', 'dns', 'tcp', 'postgres', 'redis', 'rabbitmq'] as const;
+/** The worker runs every one of these from the cloud (apps/worker/src/checks/execute.ts), so a test of each runs from the cloud too. */
+const KINDS_FROM_THE_CLOUD = ['http', 'ssl', 'dns', 'tcp', 'postgres', 'redis', 'rabbitmq', 'kafka', 'k8s', 'node'] as const;
 export const runsFromTheCloud = (kind: string): boolean => (KINDS_FROM_THE_CLOUD as readonly string[]).includes(kind);
 
 const secretOf = (run: Run, ref: { readonly secret: string } | undefined): string | undefined => (ref === undefined ? undefined : run.secrets.get(ref.secret)?.expose());
+/**
+ * kafka, k8s, node take null exactly when the config names no secret. A reference without a value was refused before the run
+ * (secrets.ts valuesForRun); were it not, the empty value is refused by the checker, never sent.
+ */
+const secretOrNull = (run: Run, ref: { readonly secret: string } | undefined): string | null => (ref === undefined ? null : (secretOf(run, ref) ?? ''));
 
-/** Runs the draft. Never throws for anything the target does; the kinds outside KINDS_FROM_THE_CLOUD answer `unsupported`. */
+const missingSecret = (): TestAnswer => ({ ok: false, status: null, latency_ms: null, phases: NO_PHASES, body_preview: null, assertions: [], error: 'secret_missing' });
+
+/** The field of a config whose secret would travel unencrypted. */
+export type CleartextField = 'password' | 'auth' | 'headers';
+
+const configField = (config: unknown, name: string): unknown =>
+  typeof config === 'object' && config !== null && !Array.isArray(config) ? Reflect.get(config, name) : undefined;
+// Fail closed: only an explicit `true` TLS flag or an https:// address counts as encrypted. A missing, unknown or malformed value
+// counts as cleartext.
+const encrypted = (flag: unknown): boolean => flag === true;
+const httpsUrl = (url: unknown): boolean => typeof url === 'string' && url.toLowerCase().startsWith('https://');
+
+/**
+ * The field whose secret a run of this config would send over the internet in clear text, or null. The SAME rule as the worker's
+ * cleartextCredentials (apps/worker/src/checks/cleartext.ts), mirrored because an app does not import another; checks.test.ts pins
+ * both to the same answers. `config`: the contract-parsed config.
+ */
+export function cleartextCredentials(kind: string, config: unknown, baseUrl: string | null): CleartextField | null {
+  switch (kind) {
+    case 'postgres':
+      // the password is required; without ssl the login exchange (cleartext or md5 by the server's choice) is in the open
+      return encrypted(configField(config, 'ssl')) ? null : 'password';
+    case 'redis':
+      return configField(config, 'password') !== undefined && !encrypted(configField(config, 'tls')) ? 'password' : null;
+    case 'rabbitmq':
+      // the management API takes HTTP basic auth: unless https://, the login is in every request
+      return configField(config, 'auth') !== undefined && !httpsUrl(configField(config, 'mgmt_url')) ? 'auth' : null;
+    case 'kafka':
+      return configField(config, 'sasl') !== undefined && !encrypted(configField(config, 'tls')) ? 'auth' : null;
+    case 'http': {
+      const headers = configField(config, 'headers');
+      const sendsSecret = Array.isArray(headers) && headers.some((header: unknown) => typeof header === 'object' && header !== null && 'secret' in header);
+      // a missing base address is not known to be https: refused too
+      return sendsSecret && !httpsUrl(baseUrl) ? 'headers' : null;
+    }
+    default:
+      // ssl, dns, tcp: no credential; k8s: https only; node: a CA is not a secret on the wire; heartbeat: nothing is reached
+      return null;
+  }
+}
+
+/**
+ * The answer of a run refused because it would send `field` in clear text: the code and text of the worker's result
+ * (`cleartext_credentials (field=password)`). Nothing in it depends on the network or on the value of the secret.
+ */
+export function cleartextAnswer(field: CleartextField): TestAnswer {
+  return { ok: false, status: null, latency_ms: null, phases: NO_PHASES, body_preview: null, assertions: [], error: `cleartext_credentials (field=${field})` };
+}
+
+/** The refusal of a draft that would send a credential in clear text under CLEARTEXT_CREDENTIALS, or null when it may run. */
+export function refusedAsCleartext(draft: TestDraft, baseUrl: string | null): TestAnswer | null {
+  if (CLEARTEXT_CREDENTIALS !== 'refuse') return null;
+  const field = cleartextCredentials(draft.kind, draft.config, baseUrl);
+  return field === null ? null : cleartextAnswer(field);
+}
+
+/**
+ * Runs the draft. Never throws for anything the target does; the kinds outside KINDS_FROM_THE_CLOUD (a heartbeat: nothing is reached)
+ * answer `unsupported`.
+ */
 export async function runTest(tools: ProbeTools, run: Run): Promise<TestAnswer> {
-  const env = probeEnv(tools);
   const { draft, signal } = run;
+  // Q-86: before anything is resolved or dialled (the controller refuses it already before the secrets are read; this is the second wall).
+  const cleartext = refusedAsCleartext(draft, run.baseUrl);
+  if (cleartext !== null) return cleartext;
+  const env = probeEnv(tools);
   const data = { ...(signal === undefined ? {} : { signal }), clock: { now: () => tools.clock.epochMs() }, dial: guardedDial(tools, run.timeoutMs), timeoutMs: run.timeoutMs, tlsMinVersion: CLOUD_RULES.tlsMinVersion };
+  const infra = { ...(signal === undefined ? {} : { signal }), approve: guardedApprove(tools, run.timeoutMs), timeoutMs: run.timeoutMs };
   switch (draft.kind) {
     case 'http': {
       const names = httpAssertionNames(draft.config.expect);
@@ -354,6 +518,33 @@ export async function runTest(tools: ProbeTools, run: Run): Promise<TestAnswer> 
             state: null,
           },
         ),
+      );
+    case 'kafka':
+      return infraToTestResponse(
+        await runKafka(draft.config, {
+          ...infra,
+          auth: secretOrNull(run, draft.config.auth),
+          ca: secretOrNull(run, draft.config.ca),
+          rules: CLOUD_INFRA_RULES.kafka,
+        }),
+      );
+    case 'k8s': {
+      const token = secretOf(run, draft.config.token);
+      if (token === undefined || token === '') return missingSecret();
+      return infraToTestResponse(
+        await runK8s(draft.config, { ...infra, token, ca: secretOrNull(run, draft.config.ca), nowMs: tools.clock.epochMs(), previous: null, rules: CLOUD_INFRA_RULES.k8s }),
+      );
+    }
+    case 'node':
+      return infraToTestResponse(
+        await runNode(draft.config, {
+          ...infra,
+          ca: secretOrNull(run, draft.config.ca),
+          nowMs: tools.clock.epochMs(),
+          previous: null,
+          // The age of a previous CPU sample: a test has none, the bound only has to be valid (as rabbitmq's maxStateGapMs above).
+          rules: { ...CLOUD_INFRA_RULES.node, maxSampleAgeMs: run.timeoutMs * 2 },
+        }),
       );
     default:
       return { ok: false, status: null, latency_ms: null, phases: NO_PHASES, body_preview: null, assertions: [], error: 'unsupported' };

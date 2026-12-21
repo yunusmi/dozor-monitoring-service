@@ -14583,7 +14583,8 @@
       "deps": [],
       "owns": [
         "apps/api/src/modules/ws/gateway.test.ts",
-        "apps/web/src/features/status/status.test.tsx"
+        "apps/web/src/features/status/status.test.tsx",
+        "apps/api/src/modules/push/authenticator.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

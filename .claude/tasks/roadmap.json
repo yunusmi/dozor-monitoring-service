@@ -13358,11 +13358,9 @@
         "apps/web/src/app/**",
         "apps/api/src/modules/me/**",
         "packages/contracts/src/me/**",
-        "packages/contracts/src/endpoint-table.ts",
-        "packages/contracts/src/contract.test.ts",
         "e2e/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "e2e contract project green without the bridge",
         "reviewed endpoint-table row",
@@ -13376,8 +13374,8 @@
         "Q-46: owner answer pending (recommendation: the web follows the API as built and the API adds GET /me/orgs)"
       ],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T10:49:37.529Z"
     },
     {
       "id": "T-375",

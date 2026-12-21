@@ -65,6 +65,8 @@ class AlertsGraph(
     private val tokenSource: PushTokenSource = PushTokenSource.NONE,
     /** Fixed lines only (outcome codes): never an id, a token or a text. */
     private val log: (String) -> Unit = {},
+    /** Removes every notification of the app (a sign-out, an account switch). Injectable: the JVM tests have no NotificationManager. */
+    private val cancelNotifications: () -> Unit = { notifier.cancelAll() },
 ) : PushSink {
     private val _closed = MutableSharedFlow<String>(extraBufferCapacity = 16)
 
@@ -158,9 +160,19 @@ class AlertsGraph(
     fun deviceOwner(): DeviceOwner? = store.lastSent?.owner
 
     private fun clearShade() {
-        notifier.cancelAll()
+        cancelNotifications()
         IncidentLinks.clear()
         _closed.tryEmit(ALL)
+    }
+
+    /**
+     * The session turned out signed out. SessionManager announces no end when a restore finds no stored session (the Keystore lost
+     * its key, the store was wiped), so the account of the last session start ([AlertPrefs.sessionUser]) would stay, and a later
+     * cold start by a push would draw that account's pages with buttons while the session is read. It is ended here like a
+     * sign-out instead (record cleared, shade cleared, D1 closed, links dropped). Nothing to do when no account is recorded.
+     */
+    suspend fun onSignedOut() {
+        if (store.sessionUser != null) sessionObserver.ended()
     }
 
     val sessionObserver: SessionObserver = object : SessionObserver {
@@ -251,7 +263,7 @@ class AlertsGraph(
                 }
             }
             val log: (String) -> Unit = { DozorLog.d(TAG, it) }
-            return AlertsGraph(
+            val graph = AlertsGraph(
                 app = app,
                 handler = AlertActionHandler(tokens, ContainerSessionActions(c, origin), spent, deviceOwner = { prefs.lastSent?.owner }),
                 notifier = AlertNotifier(app),
@@ -272,6 +284,12 @@ class AlertsGraph(
                 tokenSource = if (c.isDemo) PushTokenSource.NONE else FirebasePushTokenSource(log),
                 log = log,
             )
+            // Every time the session is known to be signed out (a restore that found nothing included): see onSignedOut. Runs on the
+            // graph's scope, so the session is read only after this graph exists (the session's observer list holds it).
+            graph.scope.launch {
+                c.session.state.collect { if (it is SessionState.SignedOut) graph.onSignedOut() }
+            }
+            return graph
         }
 
         private const val TAG = "DozorPush"

@@ -78,6 +78,32 @@ class AlertRoutingTest {
     }
 
     @Test
+    fun aShiftReminderGoesToTheShiftRemindersChannelWithoutButtons() {
+        // The worker's FCM data of a shift reminder (notifier/oncall texts.ts + push/payload.ts fcmMessage): a notice, no incident.
+        val wire = mapOf(
+            "severity" to "warning",
+            "recipient" to "aaaaaaaa-0000-4000-8000-000000000001",
+            "event" to "shift_reminder",
+            "alert_title" to "Смена через 24 ч",
+            "alert_body" to "Основная линия · пн 09:00",
+        )
+        val push = PushParser.parse(wire)
+        assertTrue(push is NoticePush)
+        val plan = AlertRouting.plan(push!!)
+        assertEquals(AlertChannel.SHIFT_REMINDERS, plan.channel)
+        assertFalse(plan.fullScreen)
+        assertTrue(plan.actions.isEmpty())
+        assertFalse(plan.publicOnLockScreen)
+        assertEquals(AlertRouting.noticeId("shift_reminder"), plan.notificationId)
+        // the recipient guard still applies: another account's reminder is only the sign-in notice
+        assertEquals(PageIntake.SIGN_IN_NOTICE, PageIntake.of(push, "bbbbbbbb-0000-4000-8000-000000000002", HashedSpentTokens()))
+        assertEquals(PageIntake.SHOW, PageIntake.of(push, "aaaaaaaa-0000-4000-8000-000000000001", HashedSpentTokens()))
+        // other notices stay ordinary
+        assertEquals(AlertChannel.WARNINGS, AlertRouting.plan(NoticePush(Severity.WARNING, "digest", "t", "b")).channel)
+        assertEquals(AlertChannel.WARNINGS, AlertRouting.plan(NoticePush(Severity.WARNING, "shift_reminder_x", "t", "b")).channel)
+    }
+
+    @Test
     fun oneNotificationPerIncidentAndNeverTheIdOfANotice() {
         val a = AlertRouting.plan(push()).notificationId
         assertEquals(a, AlertRouting.plan(push(event = "recovery", token = null)).notificationId)

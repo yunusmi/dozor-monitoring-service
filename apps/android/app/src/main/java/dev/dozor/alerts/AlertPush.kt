@@ -92,6 +92,9 @@ object PushKeys {
     const val EVENT_RECOVERY = "recovery"
     const val EVENT_ESCALATION = "escalation"
 
+    /** A notice 24 h before a shift (worker notifier/oncall texts.ts): no incident, routed to the D5 shift-reminders channel. */
+    const val EVENT_SHIFT_REMINDER = "shift_reminder"
+
     /** The prefix of an action token (crypto TOKEN_PREFIXES.ack). */
     const val TOKEN_PREFIX = "dz_ack_"
 }

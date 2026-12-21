@@ -131,6 +131,27 @@ class RecipientTest {
         assertFalse(g.graph.isForThisAccount(PushParser.parse(page(recipient = userB))!!))
     }
 
+    @Test
+    fun aStaleAccountOfTheLastSessionStartIsEndedWhenTheSessionTurnsOutSignedOut() = runBlocking {
+        // A was signed in; the stored session vanished (Keystore key lost), and a restore found nothing: SessionManager announces no
+        // end, so the record of A stays and a cold start would draw A's pages, with buttons, while the session is read.
+        val g = FcmBridgeTest.Graph(signedIn = userA, sessionLoading = true)
+        val ofA = PushParser.parse(page(recipient = userA))!!
+        assertTrue(g.graph.isForThisAccount(ofA)) // the hazard
+        IncidentLinks.sessionUser(userA)
+        g.graph.onSignedOut()
+        assertNull(g.prefs.sessionUser)
+        assertEquals(1, g.shadeCleared) // a page of A drawn meanwhile goes too
+        assertFalse(g.graph.isForThisAccount(ofA))
+        assertEquals(PageIntake.SIGN_IN_NOTICE, PageIntake.of(ofA, g.prefs.sessionUser, HashedSpentTokens()))
+        IncidentLinks.offer(link, userA)
+        assertNull(IncidentLinks.pending.value) // links of A no longer open either
+        // nothing recorded: nothing to end, nothing touched
+        g.graph.onSignedOut()
+        assertNull(g.prefs.sessionUser)
+        assertEquals(1, g.shadeCleared)
+    }
+
     // ---- a tap opens the incident only in the recipient's session ----
 
     private val link = IncidentLink(id, 147)

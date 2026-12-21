@@ -239,10 +239,12 @@ class FcmBridgeTest {
         }
     }
 
-    internal class Graph(signedIn: String?, tokenSource: PushTokenSource = PushTokenSource.NONE) {
+    /** [sessionLoading]: the session is still being read, so pages are judged by the account of the last session start (as on a cold start). */
+    internal class Graph(signedIn: String?, tokenSource: PushTokenSource = PushTokenSource.NONE, sessionLoading: Boolean = false) {
         val registered = mutableListOf<RegisterDeviceBody>()
         val prefs = AlertPrefs(MemoryPrefs())
         var user: String? = signedIn
+        var shadeCleared = 0
         val graph: AlertsGraph
 
         init {
@@ -270,6 +272,8 @@ class FcmBridgeTest {
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
                 criticalAllowed = { true },
                 tokenSource = tokenSource,
+                pageUser = if (sessionLoading) ({ prefs.sessionUser }) else ({ user }),
+                cancelNotifications = { shadeCleared++ },
             )
         }
     }

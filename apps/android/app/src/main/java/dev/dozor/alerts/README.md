@@ -19,7 +19,11 @@ account; a page without a recipient (or with a malformed one), or with nobody si
   notice "Войдите в приложение, чтобы ответить на алерт" (Warnings channel, one notice for all such pages, sounds once while it is in
   the shade): no texts, no incident number, no buttons, no full-screen alert, a tap opens the app without an incident, and it closes
   nothing. In a cold process started by a push, while the stored session is still being read, "signed in" is the account of the last
-  session start (`AlertPrefs.sessionUser`).
+  session start (`AlertPrefs.sessionUser`). Whenever the session turns out signed out, also when a restore finds no stored session
+  (SessionManager announces no end then), `AlertsGraph.onSignedOut` ends that record like a sign-out, so later cold starts draw
+  nothing of that account (until then, a press still reads the session itself and fails closed).
+- A shift reminder (`event: shift_reminder`, a notice without an incident) goes to the D5 "Напоминания о смене" channel, without
+  buttons or a full-screen alert; the recipient rule applies to it like to any page.
 - **Buttons** (`AlertActionHandler`): the session is read first; a page that is not that account's sends nothing at all, not even
   its own one-time token (which stays unspent), and answers "sign in". The receiver and D1 check before that too.
 - **Tap / "Открыть инцидент"**: the intent carries the recipient (`AlertIntents.EXTRA_RECIPIENT`); `IncidentLinks` hands the link to

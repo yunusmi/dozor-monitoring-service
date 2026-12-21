@@ -38,8 +38,8 @@ Group controls (Segmented, RadioGroup, CodeInput, Toggle) take the props that `F
   (Card and Dialog bodies are plain; use `CardText` / `DialogText` for the softened paragraph). The children of a Card are items of
   the card itself (gap 5.6px as in the mockups); the parts of a Dialog body are 14px apart. There is no dialog entrance animation
   (the mockup's 0.2s fade would make a stacking context while it runs).
-- State is not colour alone for the main pairs: a problem status dot has a ring and a down uptime bar is 3px taller (`cue="shape"`,
-  the default; `cue="none"` is exactly the mockup). Degraded is as in the mockups (accent-600 dot, accent-700 bar).
+- State is not colour alone for the main pairs: a problem status dot has a ring, a down uptime bar is 3px taller and a degraded bar
+  is 60% high (`cue="shape"`, the default; `cue="none"` is exactly the mockup). Degraded colours: accent-600 dot, accent-700 bar.
 - Forced colours (Windows high contrast): dots, bars, toggles, segmented, checkbox/radio, progress, meter and the focus ring have
   `@media (forced-colors: active)` rules (they are checked as rules in the parsed stylesheet, not rendered in a forced-colours view).
 - Motion (pulse, toast, progress, spinner) stops under `prefers-reduced-motion` (global rule in `tokens/base.css` plus local ones).
@@ -56,24 +56,31 @@ Group controls (Segmented, RadioGroup, CodeInput, Toggle) take the props that `F
 - `CodeInput`: `onComplete` fires when the code BECOMES complete or a whole code is put in at once, never per keystroke over a
   complete code; a pasted message yields a code only when it holds exactly one separate run of the right length; `getValueLabel`
   announces the whole value.
-- Extra tokens not in the handoff: `--glow-problem` and `--glow-dot` (README "Тени"), `--font-mono`.
+- Extra tokens not in the handoff: `--glow-problem` and `--glow-dot` (README "Тени"), `--font-mono`, `--color-accent-text` (accent as
+  text), and for AA (T-376) `--color-text-muted` (hints, notes, placeholders, card meta, table header, `.dz-text-muted`),
+  `--color-text-label` (field labels, tabs, empty-state text), `--color-border-control` and `--color-border-control-hover` (input,
+  checkbox, radio and code cell borders). Use them instead of `color-mix(... var(--color-text) N% ...)`: the light theme needs
+  other strengths than the dark one.
 
 ## Open product points (Q-45, for the owner; the kit has NOT silently decided them)
 
 The defaults below are what the code does today; each is a prop or a one-line change.
 
-- `cue="shape"` is the default of StatusDot and UptimeBars (a ring on a problem dot, a 3px taller down bar). `cue="none"` is the mockup.
+- `cue="shape"` is the default of StatusDot and UptimeBars (a ring on a problem dot, a 3px taller down bar, a 60% high degraded bar). `cue="none"` is the mockup.
 - Toasts stack (up to 3, each for 2.4 s); the prototype replaces the current toast.
 - The last timeline row has no connecting line; in the A2 mockup every row has one.
 - Small differences from the mockups: Banner gap 16.8px (mockup 16), Banner dot 8px (mockup 10), Sidebar gap 5.6px (mockup 4 and 2).
 - In the light theme the handoff's accent-800 (tag and avatar ground) is almost the page ground; accent tags and avatars nearly
-  disappear. Tokens are the handoff's and are not changed.
-- Contrast: the pairs of the handoff that fail WCAG AA are listed in `contrast/contrast.test.ts` (`KNOWN_FAILURES`), as a report.
+  disappear (the tag text itself keeps 11.6:1). Not changed by T-376.
+- Contrast (answered 2026-12-21: retune): `contrast/contrast.test.ts` reads `tokens/tokens.css` and fails when any text/background
+  pair of the kit or the panel drops below WCAG AA in either theme (4.5:1 text, 3:1 large text and marks). Every token that differs
+  from the handoff is listed with its handoff value in `testing/retunedTokens.ts` (hue kept, lightness changed); the pairs not held
+  to 3:1 (decorative rules, the no-data stub, the progress track) are listed in the test with the reason.
 
 ## Tests
 
 Vitest + Testing Library + jsdom for semantics, keyboard, ARIA and state logic; `ssr.test.ts` runs in the node environment (no DOM)
-and `hydrate.test.tsx` hydrates the server HTML. The contrast report needs no browser.
+and `hydrate.test.tsx` hydrates the server HTML. The contrast test needs no browser.
 
 **Browser tests (`*.browser.test.*`: `kit.browser.test.tsx`, `tokens/tokens.browser.test.ts`) need the Chromium that Playwright
 installed** (for example `playwright install chromium`, or an existing `ms-playwright` folder). Without it they are RED, not skipped

@@ -1,23 +1,34 @@
 /* Nocturne tokens. Dark is the default (:root), light is <html data-theme="light">.
-   Values are copied from the handoff (the Nocturne styles.css in designs/_ds and designs/dozor-theme.css); tokens.test.ts pins them. */
+   Values are copied from the handoff (the Nocturne styles.css in designs/_ds and designs/dozor-theme.css), except the ones retuned
+   for WCAG AA (Q-45, T-376): the hue is kept, the lightness changes (light accent 500..700 also take the accent's saturation, the
+   pastel 93% would glow at mid lightness); each one is listed with its handoff value in testing/retunedTokens.ts.
+   contrast/contrast.test.ts reads this file and fails when a text/background pair drops below AA. */
 :root {
   --color-bg: #161826;
   --color-surface: #232532;
   --color-text: #e9e9ed;
   --color-accent: #9184d9;
   --color-accent-2: #a7a1db;
-  /* accent as TEXT colour (ghost/primary button, outline tag, card kicker): equals the accent in dark; light uses accent-300 for AA 4.5:1 */
-  --color-accent-text: var(--color-accent);
+  /* accent as TEXT colour (ghost/primary button, outline tag, card kicker, links): the accent made lighter (same hue) so it keeps
+     4.5:1 also on the hover and pressed tints of a button (the accent itself: 3.4:1 there) */
+  --color-accent-text: #aba1e2;
   --color-divider: color-mix(in srgb, #e9e9ed 16%, transparent);
+  /* kit tokens beyond the handoff (T-376): secondary text, labels and control borders. They stay translucent (a mix of the text
+     colour with transparent, so they follow the ground they sit on), but each theme sets its own strength so that every ground the
+     panel uses keeps AA (contrast.test.ts) */
+  --color-text-muted: color-mix(in srgb, #e9e9ed 62%, transparent);
+  --color-text-label: color-mix(in srgb, #e9e9ed 70%, transparent);
+  --color-border-control: color-mix(in srgb, #e9e9ed 40%, transparent);
+  --color-border-control-hover: color-mix(in srgb, #e9e9ed 60%, transparent);
 
   --color-neutral-100: #f3f5fe;
   --color-neutral-200: #e4e7f5;
   --color-neutral-300: #cfd3e5;
-  --color-neutral-400: #b2b6ca;
+  --color-neutral-400: #c3c6d5;
   --color-neutral-500: #9397ab;
   --color-neutral-600: #75798c;
   --color-neutral-700: #595d6c;
-  --color-neutral-800: #3f424d;
+  --color-neutral-800: #3a3d47;
   --color-neutral-900: #292b31;
 
   --color-accent-100: #f5f4ff;
@@ -26,7 +37,7 @@
   --color-accent-400: #b5abfc;
   --color-accent-500: #968ae0;
   --color-accent-600: #796cbf;
-  --color-accent-700: #5d5294;
+  --color-accent-700: #7267ab;
   --color-accent-800: #423a6a;
   --color-accent-900: #2b2741;
 
@@ -76,27 +87,33 @@
   --color-bg: #e4e7f5;
   --color-surface: #f3f5fe;
   --color-text: #292b31;
-  --color-accent: #796cbf;
+  --color-accent: #6354b5;
   --color-accent-text: var(--color-accent-300);
   --color-divider: color-mix(in srgb, #292b31 14%, transparent);
+  --color-text-muted: color-mix(in srgb, #292b31 74%, transparent);
+  --color-text-label: color-mix(in srgb, #292b31 80%, transparent);
+  --color-border-control: color-mix(in srgb, #292b31 55%, transparent);
+  --color-border-control-hover: color-mix(in srgb, #292b31 74%, transparent);
 
+  /* the light ramps run from the dark end (100) to the light end (900); 400..600 of neutral and 300..700 of accent are darker than
+     the mirrored dark ramp so that captions keep 4.5:1 and the degraded/healthy marks keep 3:1 on the light ground */
   --color-neutral-100: #292b31;
   --color-neutral-200: #292b31;
   --color-neutral-300: #3f424d;
-  --color-neutral-400: #595d6c;
-  --color-neutral-500: #75798c;
-  --color-neutral-600: #9397ab;
+  --color-neutral-400: #4a4d59;
+  --color-neutral-500: #5a5d6c;
+  --color-neutral-600: #7d829a;
   --color-neutral-700: #b2b6ca;
   --color-neutral-800: #cfd3e5;
   --color-neutral-900: #e4e7f5;
 
   --color-accent-100: #2b2741;
   --color-accent-200: #423a6a;
-  --color-accent-300: #5d5294;
-  --color-accent-400: #796cbf;
-  --color-accent-500: #968ae0;
-  --color-accent-600: #b5abfc;
-  --color-accent-700: #d2cefd;
+  --color-accent-300: #584e8d;
+  --color-accent-400: #6354b5;
+  --color-accent-500: #695db9;
+  --color-accent-600: #7268be;
+  --color-accent-700: #7e78c4;
   --color-accent-800: #e7e5fe;
   --color-accent-900: #f5f4ff;
 

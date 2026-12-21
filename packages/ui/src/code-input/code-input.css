@@ -3,11 +3,11 @@
 .dz-code-cell {
   flex: none; width: 52px; height: 60px; padding: 0; text-align: center; font: inherit; font-size: 24px;
   font-variant-numeric: tabular-nums; color: var(--color-text); caret-color: var(--color-accent);
-  background: var(--color-surface); border: 1px solid var(--color-divider); border-radius: var(--radius-md);
+  background: var(--color-surface); border: 1px solid var(--color-border-control); border-radius: var(--radius-md);
 }
 .dz-code-input-md { gap: 8px; }
 .dz-code-input-md .dz-code-cell { width: 40px; height: 50px; font-size: 20px; }
-.dz-code-cell:hover:not(:disabled) { border-color: color-mix(in srgb, var(--color-text) 45%, transparent); }
+.dz-code-cell:hover:not(:disabled) { border-color: var(--color-border-control-hover); }
 .dz-code-cell-next { border-color: var(--color-accent); }
 .dz-code-cell:focus-visible { border-color: var(--color-accent); outline-offset: 0; }
 .dz-code-cell[aria-invalid="true"] { border-color: var(--color-accent); }

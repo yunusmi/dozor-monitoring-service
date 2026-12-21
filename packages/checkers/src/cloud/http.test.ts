@@ -1,6 +1,7 @@
 import type { HttpExpect } from '@dozor/core/checks';
 import { type IncomingMessage, type ServerResponse, createServer } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
+import type { Socket } from 'node:net';
 import { type TLSSocket, createServer as createRawTls } from 'node:tls';
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -653,36 +654,68 @@ describe('hostile servers', () => {
     await waitFor(() => openConnections() === 0, 'the connection is closed');
   });
 
+  // The servers of these cases answer the request: one that speaks first is a case of its own (Node 26 refuses its socket).
   it('slow headers end at the timeout', async () => {
-    const port = await listenRaw((socket) => {
-      socket.write('HTTP/1.1 200 OK\r\n');
-      const timer = setInterval(() => socket.write('x-a: b\r\n'), 20);
-      socket.on('close', () => clearInterval(timer));
-    });
+    const port = await listenRaw((socket) =>
+      socket.once('data', () => {
+        socket.write('HTTP/1.1 200 OK\r\n');
+        const timer = setInterval(() => socket.write('x-a: b\r\n'), 20);
+        socket.on('close', () => clearInterval(timer));
+      }),
+    );
     const result = await runHttpCheck(localEnv(), { ...CONFIG, baseUrl: `http://127.0.0.1:${port}` }, { ...OPTIONS, timeoutMs: 250 });
     expect(result).toMatchObject({ kind: 'failed', cause: 'timeout' });
   });
 
   it('endless informational answers end at the timeout', async () => {
-    const port = await listenRaw((socket) => {
-      const timer = setInterval(() => socket.write('HTTP/1.1 103 Early Hints\r\n\r\n'), 10);
-      socket.on('close', () => clearInterval(timer));
-    });
+    const port = await listenRaw((socket) =>
+      socket.once('data', () => {
+        const timer = setInterval(() => socket.write('HTTP/1.1 103 Early Hints\r\n\r\n'), 10);
+        socket.on('close', () => clearInterval(timer));
+      }),
+    );
     const result = await runHttpCheck(localEnv(), { ...CONFIG, baseUrl: `http://127.0.0.1:${port}` }, { ...OPTIONS, timeoutMs: 250 });
     expect(result).toMatchObject({ kind: 'failed', cause: 'timeout' });
   });
 
-  it('endless headers are cut off', async () => {
-    const port = await listenRaw((socket) => {
-      const send = (): void => {
-        while (!socket.destroyed && socket.write(`x-${'a'.repeat(1000)}: b\r\n`));
-      };
-      socket.write('HTTP/1.1 200 OK\r\n');
-      socket.on('drain', send);
-      send();
-    });
+  // Headers without end, as fast as the client reads them; `sent` counts what the server could write.
+  const endlessHeaders = (sent: { bytes: number; closed: boolean }) => (socket: Socket) => {
+    const send = (): void => {
+      const line = `x-${'a'.repeat(1000)}: b\r\n`;
+      while (!socket.destroyed && socket.write(line)) sent.bytes += line.length;
+    };
+    socket.on('error', () => undefined);
+    socket.on('close', () => (sent.closed = true));
+    socket.write('HTTP/1.1 200 OK\r\n');
+    socket.on('drain', send);
+    send();
+  };
+
+  it('endless headers are cut off at the limit and the connection is closed', async () => {
+    const sent = { bytes: 0, closed: false };
+    const port = await listenRaw((socket) => void socket.once('data', () => endlessHeaders(sent)(socket)));
     const result = await runHttpCheck(localEnv(), { ...CONFIG, baseUrl: `http://127.0.0.1:${port}` }, OPTIONS);
-    expect(result).toMatchObject({ kind: 'failed', cause: 'network_error', code: 'HPE_HEADER_OVERFLOW' });
+    expect(result).toMatchObject({ kind: 'failed', cause: 'network_error', code: 'HPE_HEADER_OVERFLOW', error: { text: 'HPE_HEADER_OVERFLOW' } });
+    // cut off long before the timeout, not read on until it
+    expect(result.kind === 'failed' ? result.latencyMs : Infinity).toBeLessThan(OPTIONS.timeoutMs / 2);
+    await waitFor(() => sent.closed && openConnections() === 0, 'the connection is closed');
+    // what the server got rid of is the limit plus what the buffers of both sides hold, not an endless stream
+    expect(sent.bytes).toBeLessThan(16 * 1024 * 1024);
+  });
+
+  // A server that floods headers before it has the request. If they wait unread when node:http would send the request,
+  // Node 26 refuses the socket (ECONNRESET, the request is never sent); if they were read already, or on Node 22, the
+  // parser cuts them off. Which one happens is a race of the loopback; either way the check fails at once and closes.
+  it.each([1, 2, 3, 4, 5])('endless headers of a server that speaks first fail at once, whatever Node does with them (%i)', async () => {
+    const sent = { bytes: 0, closed: false };
+    const port = await listenRaw(endlessHeaders(sent));
+    const result = await runHttpCheck(localEnv(), { ...CONFIG, baseUrl: `http://127.0.0.1:${port}` }, OPTIONS);
+    expect(result).toMatchObject({ kind: 'failed', ok: false, cause: 'network_error', judgesTarget: true });
+    const code = result.kind === 'failed' ? result.code : null;
+    expect(['HPE_HEADER_OVERFLOW', 'ECONNRESET']).toContain(code);
+    expect(result).toMatchObject({ error: { text: code } });
+    expect(result.kind === 'failed' ? result.latencyMs : Infinity).toBeLessThan(OPTIONS.timeoutMs / 2);
+    await waitFor(() => sent.closed && openConnections() === 0, 'the connection is closed');
   });
 
   it('an endless body is cut at the limit and the connection is closed', async () => {

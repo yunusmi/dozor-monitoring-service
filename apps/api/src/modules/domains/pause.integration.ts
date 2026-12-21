@@ -99,7 +99,7 @@ async function checks(c: Company, entries: readonly { host: string; interval: nu
     await models.ServiceEnv.create({ orgId, serviceId: svc.id, envId: c.envId, baseUrl: null, enabled: true }, { transaction });
     const ids: string[] = [];
     for (const entry of entries) {
-      const row = await models.Check.create({ orgId, serviceId: svc.id, kind: 'tcp', config: { host: entry.host, port: 443 }, intervalS: entry.interval, runFrom: entry.runFrom ?? ['fra'] }, { transaction });
+      const row = await models.Check.create({ orgId, serviceId: svc.id, kind: 'tcp', config: { host: entry.host, port: 443 }, intervalS: entry.interval, runFrom: entry.runFrom ?? ['fra'], minLocations: 1 }, { transaction });
       ids.push(row.id);
     }
     return ids;

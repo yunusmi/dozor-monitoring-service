@@ -51,6 +51,13 @@ async function addServices(tenant: Tenant, services: Map<string, StoredService>,
 export const PAUSE_PENDING = 'pending';
 
 /**
+ * The keys added to the after-part of the outcome entry of such a look: the mark and the domain it is about. The name and the method are
+ * repeated under keys of their own (the entry keeps only the keys that changed), so the sweep finds the pause even when the row is
+ * deleted before it (apps/worker domains/pause.ts PENDING_SQL reads the entries alone).
+ */
+export const pendingMark = (domain: StoredDomain): Record<string, string> => ({ checks_pause: PAUSE_PENDING, pause_domain: domain.domain, pause_method: domain.method });
+
+/**
  * After `ended` lost its confirmation in this transaction (the caller wrote `verified_at = NULL`): pauses the cloud runs of the checks
  * the plan names and returns their ids. `remaining` are the confirmed domains of the company after the change (read under the locks of
  * the domain rows). The checks a revoke may pause are read in one page of at most `page` (COUNT_SCAN_LIMIT); a company with more of them

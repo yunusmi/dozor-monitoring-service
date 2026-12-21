@@ -9,8 +9,10 @@
 // (`after.checks_pause = 'pending'`: the sweep's `domains.reverify.released`, the API looks' `domains.verify.outcome` /
 // `statusPages.verifyDomain.outcome`), and the pause runs in a transaction of its own that writes `domains.checks_paused` on the domain row
 // when it is done. A pause that failed (a crash between the two, a time-out, more checks than MAX_PAUSE_CHECKS) stays pending, and the
-// sweep takes it again in the pass of the company on every tick (pendingPauses) until it is done, the domain is confirmed again or its row
-// is deleted (README: the gap of a deleted row). The API pauses in the transaction of its look when it can (apps/api domains/pause.ts),
+// sweep takes it again in the pass of the company on every tick (PENDING_SQL, pausePending) until it is done. The pending read is driven
+// by the audit entries alone (they carry the name and the method of the revoked domain, `pause_domain` / `pause_method`), so a revoked
+// row deleted before its pause still has it done; a domain confirmed again meanwhile makes nothing unconfirmed and the pause is marked done
+// with nothing paused. Entries older than PENDING_HORIZON_MS (database time) are not read any more. The API pauses in the transaction of its look when it can (apps/api domains/pause.ts),
 // writing `domains.checks_paused` there; a look whose company has too many checks leaves it pending for the sweep.
 //
 // Locks: the company NO KEY UPDATE first (the lock of every save of a check: no save passes the count meanwhile), then every domain row of
@@ -40,6 +42,11 @@ export const CLOUD_PAUSED_ACTION = 'checks.cloud_paused';
 export const PAUSE_DONE_ACTION = 'domains.checks_paused';
 /** The value of `after.checks_pause` in the entry of a revoke: the pause of its checks is still to be done. */
 export const PAUSE_PENDING = 'pending';
+/**
+ * How far back the pending revokes are read: a pause is retried on every pass of its company until it is done, so one still pending after
+ * a day failed a whole day (logged on every pass). It bounds the read of the audit log of a company on each pass.
+ */
+export const PENDING_HORIZON_MS = 86_400_000;
 /** The entries of a revoke that may carry PAUSE_PENDING. */
 export const REVOKE_ACTIONS: readonly string[] = Object.freeze([REVERIFY_ACTIONS.released, ...API_OUTCOME_ACTIONS]);
 export const PAUSE_REASON = 'domain_revoked';
@@ -53,17 +60,21 @@ const RULES: SubjectRules = Object.freeze({ cloudLocations: CLOUD_REGIONS, agent
 export const PAUSE_COMPANY_SQL = 'SELECT id FROM orgs WHERE id = $1 FOR NO KEY UPDATE';
 export const PAUSE_ROWS_SQL = 'SELECT id, domain, method, verified_at FROM domain_verifications WHERE org_id = $1 ORDER BY id FOR NO KEY UPDATE';
 /**
- * $1 company, $2 REVOKE_ACTIONS, $3 PAUSE_DONE_ACTION: the rows that are not confirmed whose latest pending revoke has no done entry at or
- * after it, by the time of that revoke. The audit time is the database's (one transaction: the same instant).
+ * $1 company, $2 REVOKE_ACTIONS, $3 PAUSE_DONE_ACTION, $4 PENDING_HORIZON_MS: the revoke entries of the last $4 ms marked pending that
+ * have no done entry on their row at or after them, oldest first, with the name and the method they carry (the row may be gone). The
+ * audit time is the database's (one transaction: the same instant).
  */
 export const PENDING_SQL = `SELECT id, domain, method, revoked_at FROM (
-    SELECT d.id, d.domain, d.method,
-      (SELECT max(r.at) FROM audit_log r WHERE r.org_id = $1 AND r.object_type = 'domain' AND r.object_id = d.id::text
-         AND r.action = ANY ($2::text[]) AND r.diff -> 'after' ->> 'checks_pause' = 'pending') AS revoked_at,
-      (SELECT max(c.at) FROM audit_log c WHERE c.org_id = $1 AND c.object_type = 'domain' AND c.object_id = d.id::text AND c.action = $3) AS done_at
-    FROM domain_verifications d WHERE d.org_id = $1 AND d.verified_at IS NULL) AS rows
-  WHERE revoked_at IS NOT NULL AND (done_at IS NULL OR done_at < revoked_at)
+    SELECT r.object_id AS id, r.diff -> 'after' ->> 'pause_domain' AS domain, r.diff -> 'after' ->> 'pause_method' AS method, r.at AS revoked_at,
+      (SELECT max(c.at) FROM audit_log c WHERE c.org_id = $1 AND c.object_type = 'domain' AND c.object_id = r.object_id AND c.action = $3) AS done_at
+    FROM audit_log r
+    WHERE r.org_id = $1 AND r.at >= now() - $4::int * interval '1 millisecond' AND r.object_type = 'domain' AND r.action = ANY ($2::text[])
+      AND r.diff -> 'after' ->> 'checks_pause' = 'pending' AND r.diff -> 'after' ->> 'pause_domain' IS NOT NULL
+      AND r.diff -> 'after' ->> 'pause_method' IN ('dns', 'file')) AS revokes
+  WHERE done_at IS NULL OR done_at < revoked_at
   ORDER BY revoked_at, id`;
+/** The keys of the after-part of a revoke entry marked pending: the domain the pause is about. */
+export const pendingMark = (domain: string, method: 'dns' | 'file'): Record<string, string> => ({ checks_pause: PAUSE_PENDING, pause_domain: domain, pause_method: method });
 const SUBJECT = `org_id = $1 AND kind <> 'heartbeat' AND run_from && $2::text[] AND cloud_paused_reason IS NULL`;
 /** $1 company, $2 the cloud locations, $3 the bound + 1. */
 export const SUBJECT_COUNT_SQL = `SELECT count(*)::int AS n FROM (SELECT 1 FROM checks WHERE ${SUBJECT} LIMIT $3) AS subject`;
@@ -180,7 +191,7 @@ export async function pausePending(query: Query, orgId: string, options: PauseOp
   if (!Number.isSafeInteger(max) || max <= 0) throw new RangeError('domain pause: the most checks must be a positive integer');
   await query(PAUSE_COMPANY_SQL, [orgId]);
   const rows = (await query(PAUSE_ROWS_SQL, [orgId])).map((row) => DomainRow.parse(row));
-  const pending = (await query(PENDING_SQL, [orgId, REVOKE_ACTIONS, PAUSE_DONE_ACTION])).map((row) => PendingRow.parse(row));
+  const pending = (await query(PENDING_SQL, [orgId, REVOKE_ACTIONS, PAUSE_DONE_ACTION, PENDING_HORIZON_MS])).map((row) => PendingRow.parse(row));
   if (pending.length === 0) return { domains: 0, paused: [] };
   const confirmed: ConfirmedDomain[] = rows.filter((row) => row.verified_at !== null).map((row) => ({ domain: row.domain, method: row.method }));
   const all = await candidates(query, orgId, page, max);

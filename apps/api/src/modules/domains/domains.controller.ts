@@ -13,7 +13,7 @@ import { type Claim, confirmedOf, lockCoveredClaims, releaseClaims, uncoveredCla
 import { domainsCreate, domainsDelete, domainsList, domainsVerify, MAX_DOMAINS } from './descriptors.ts';
 import { PROBE_GATE, type ProbeGate } from './gate.ts';
 import { DOMAIN_RULES, MAX_DOMAIN_LENGTH, parseDomain } from './name.ts';
-import { PAUSE_PENDING, pauseOnRevoke, resumeOnConfirm } from './pause.ts';
+import { pauseOnRevoke, pendingMark, resumeOnConfirm } from './pause.ts';
 import { afterLook, cooldownLeft, VERIFY_CAPS_OF, VERIFY_POLICY } from './policy.ts';
 import { loadDomain, loadDomains, lockDomains, serialiseCompany, shareCompany, type StoredDomain, type Tenant } from './store.ts';
 import { DOMAIN_VERIFIER, type DomainVerifier, type VerifyOutcome } from './verifier.ts';
@@ -89,7 +89,7 @@ export async function settleLook(id: string, stamp: Date, end: ProbeEnd<VerifyOu
     // A company with more checks a revoke may pause than `page`: the worker's sweep pauses them, marked in the entry of the outcome.
     pending = (await pauseOnRevoke(tenant, step.audit, row, confirmedOf(others), stamp, page)) === 'deferred';
   }
-  await step.audit.record(pending ? { ...entry, after: { ...entry.after, checks_pause: PAUSE_PENDING } } : entry);
+  await step.audit.record(pending ? { ...entry, after: { ...entry.after, ...pendingMark(row) } } : entry);
   if (row.verifiedAt === null && after.verifiedAt !== null) {
     if (!mayConfirm) throw new FoundationError('a look confirmed a domain without the lock of its company');
     await resumeOnConfirm(tenant, step.audit, after, confirmedOf(await loadDomains(tenant)));

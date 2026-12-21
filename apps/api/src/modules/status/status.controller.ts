@@ -37,7 +37,7 @@ import { COUNT_SCAN, COUNT_SCAN_LIMIT } from '../checks/unverified.ts';
 import { type Claim, confirmedOf, lockCoveredClaims, releaseClaims, uncoveredClaims } from '../domains/claims.ts';
 import { DOMAIN_RULES, isHostVerified, type VerifiedDomain } from '../domains/name.ts';
 import { afterLook, cooldownLeft, VERIFY_CAPS_OF, VERIFY_POLICY } from '../domains/policy.ts';
-import { PAUSE_PENDING, pauseOnRevoke, resumeOnConfirm } from '../domains/pause.ts';
+import { pauseOnRevoke, pendingMark, resumeOnConfirm } from '../domains/pause.ts';
 import { loadDomain, lockDomains, serialiseCompany, type StoredDomain } from '../domains/store.ts';
 import { DOMAIN_VERIFIER, type DomainVerifier, type VerifyOutcome } from '../domains/verifier.ts';
 import { PROBE_GATE, type ProbeGate } from '../domains/gate.ts';
@@ -349,7 +349,7 @@ export class StatusPagesController {
       // The cloud checks over the limits of unconfirmed domains pause, as after a revoke of the domains screen (T-353, domains/pause.ts);
       // a company with too many of them leaves the pause to the worker's sweep, marked in the entry of the outcome.
       const paused = await pauseOnRevoke(tenant, step.audit, stored, confirmedOf(others), stamp, this.scanLimit);
-      await step.audit.record(paused === 'deferred' ? { ...outcome, after: { ...outcome.after, checks_pause: PAUSE_PENDING } } : outcome);
+      await step.audit.record(paused === 'deferred' ? { ...outcome, after: { ...outcome.after, ...pendingMark(stored) } } : outcome);
       // The page keeps what the release left it: a page another confirmed domain covers stays confirmed.
       const current = await reloadPage(tenant, pageId);
       return this.#movePage(tenant, step, current, changed, current.domainVerifiedAt !== null, look, stamp);

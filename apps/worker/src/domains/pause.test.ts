@@ -13,7 +13,10 @@ import {
   PAUSE_ROWS_SQL,
   PAUSE_SQL,
   pausePending,
+  PENDING_HORIZON_MS,
   PENDING_SQL,
+  pendingMark,
+  REVOKE_ACTIONS,
   SUBJECT_COUNT_SQL,
 } from './pause.ts';
 
@@ -100,6 +103,45 @@ describe('pausePending: revokes replayed in their order', () => {
       ['domain', A, 1],
       ['domain', B, 1],
     ]);
+  });
+
+  it('a revoked row deleted before its pause: the pending read is the audit entries alone, and the pause is done', async () => {
+    // the statement reads the name and the method from the entry, never from domain_verifications (a deleted row is not there)
+    expect(PENDING_SQL).not.toMatch(/domain_verifications/);
+    expect(PENDING_SQL).toMatch(/'pause_domain'/);
+    expect(PENDING_SQL).toMatch(/'pause_method'/);
+    const paused: string[] = [];
+    const query = (sql: string, values: readonly unknown[] = []): Promise<Row[]> => {
+      // the row of A is gone: only a confirmed other domain is left
+      if (sql === PAUSE_ROWS_SQL) return Promise.resolve([{ id: '00000000-0000-7000-8000-0000000000d3', domain: 'kept.example', method: 'dns', verified_at: new Date() }]);
+      if (sql === PENDING_SQL) return Promise.resolve([{ id: A, domain: 'a.example', method: 'dns', revoked_at: new Date(Date.UTC(2026, 11, 10)) }]);
+      if (sql === SUBJECT_COUNT_SQL) return Promise.resolve([{ n: checks.length }]);
+      if (sql === CHECKS_PAGE_SQL) return Promise.resolve(values[2] === null ? checks : []);
+      if (sql === LOCK_RUNNING_SQL) return Promise.resolve((values[1] as string[]).map((id) => ({ id })));
+      if (sql === PAUSE_SQL) {
+        paused.push(...(values[1] as string[]));
+        return Promise.resolve((values[1] as string[]).map((id) => ({ id })));
+      }
+      return Promise.resolve([]);
+    };
+    const done: string[] = [];
+    await pausePending(query, ORG, { at: new Date() }, (action, _type, id) => {
+      if (action === PAUSE_DONE_ACTION) done.push(id);
+      return Promise.resolve();
+    });
+    expect(paused).toEqual(['00000000-0000-7000-8000-0000000000c1']);
+    expect(done).toEqual([A]);
+  });
+
+  it('the pending read is bounded by its horizon and asks for a domain name and a method', async () => {
+    const seen: (readonly unknown[])[] = [];
+    const query = (sql: string, values: readonly unknown[] = []): Promise<Row[]> => {
+      if (sql === PENDING_SQL) seen.push(values);
+      return Promise.resolve([]);
+    };
+    await pausePending(query, ORG, { at: new Date() }, () => Promise.resolve());
+    expect(seen).toEqual([[ORG, REVOKE_ACTIONS, PAUSE_DONE_ACTION, PENDING_HORIZON_MS]]);
+    expect(pendingMark('a.example', 'file')).toEqual({ checks_pause: 'pending', pause_domain: 'a.example', pause_method: 'file' });
   });
 
   it('nothing pending: the locks and one read, no check is read', async () => {

@@ -28,7 +28,7 @@ import { z } from 'zod';
 import type { Logger } from '../logger.ts';
 import { API_OUTCOME_ACTIONS, type ConfirmedDomain, covers, COVERAGE, type Decision, decide, REVERIFY_ACTIONS, STREAK_ACTIONS, streakOf } from './decide.ts';
 import { INTERIM_REVERIFY_PARAMS, type ReverifyParams, validParams } from './params.ts';
-import { CHECKS_PAGE, PAUSE_DONE_ACTION, PAUSE_PENDING, pausePending, PENDING_SQL, REVOKE_ACTIONS, TooManyChecksError } from './pause.ts';
+import { CHECKS_PAGE, PAUSE_DONE_ACTION, pausePending, PENDING_HORIZON_MS, PENDING_SQL, pendingMark, REVOKE_ACTIONS, TooManyChecksError } from './pause.ts';
 import type { ProofOutcome, ProofProbe, ProofRequest } from './probe.ts';
 
 /** A job of the worker (Q-62 answer 5, T-152): needs migration 0003-99 (audit_log_source_check with `system`) deployed first. */
@@ -335,7 +335,7 @@ export class ReverifySweep {
       const pagesReleased = await this.#releaseUncovered(scope);
       const due = (await scope.query(DUE_SQL, [orgId, before, limit])).map((row) => IdRow.parse(row).id);
       // A plain read: the locks are taken only when a revoke still waits for its pause.
-      const pending = (await scope.query(PENDING_SQL, [orgId, REVOKE_ACTIONS, PAUSE_DONE_ACTION])).length > 0;
+      const pending = (await scope.query(PENDING_SQL, [orgId, REVOKE_ACTIONS, PAUSE_DONE_ACTION, PENDING_HORIZON_MS])).length > 0;
       return { due, pagesReleased, pending };
     });
     if (pass.pagesReleased > 0) this.#o.logger.info('domains.reverify_uncovered_pages_released', { orgId, pagesReleased: pass.pagesReleased });
@@ -488,7 +488,7 @@ export class ReverifySweep {
             proof_missing_since: iso(decision.since),
             released_at: iso(stamp.getTime()),
             // T-353: the pause of the checks follows after the commit (pause.ts); pending until `domains.checks_paused` is written.
-            checks_pause: PAUSE_PENDING,
+            ...pendingMark(row.domain, row.method),
           },
         });
         const others = confirmedOf(rows.filter((entry) => entry.id !== row.id));

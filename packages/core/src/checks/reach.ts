@@ -13,6 +13,9 @@ export const UNCONFIRMED_DOMAIN_LIMITS: Readonly<{ minIntervalSeconds: number; m
  * Q-06 (open): a check that runs only through agents sits inside the customer network and reaches nothing of the public internet
  * from Dozor, so it is exempt from the limits of unconfirmed domains. A PLACEHOLDER decision: false makes agent checks subject to the
  * same limits (their hosts judged as they are written). The one place to change it.
+ * The pause of a revoke (T-353) relies on it being true: the API and the worker read only checks with a cloud location as candidates
+ * (`run_from && <cloud locations>`, apps/api checks/store.ts pauseCandidates, apps/worker domains/pause.ts SUBJECT), so with false
+ * agent-only checks would be left out of the count and never paused. Change those filters with it.
  */
 export const AGENT_CHECKS_EXEMPT = true;
 

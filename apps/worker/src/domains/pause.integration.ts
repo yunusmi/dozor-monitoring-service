@@ -11,7 +11,7 @@ import { type App, appDatabase, createCompany, dueOf, removeAllChecks, type Syst
 import { decodeJob } from '../jobs/job.ts';
 import { silentLogger } from '../logger.ts';
 import { Scheduler } from '../schedule/scheduler.ts';
-import { CLOUD_PAUSED_ACTION, PAUSE_DONE_ACTION, PAUSE_PENDING } from './pause.ts';
+import { CLOUD_PAUSED_ACTION, PAUSE_DONE_ACTION, pendingMark } from './pause.ts';
 import { DomainProofProbe, TXT_PREFIX } from './probe.ts';
 import { AUDIT_SOURCE, AUDIT_SQL, ReverifySweep, type ReverifySweepOptions } from './sweep.ts';
 
@@ -216,7 +216,10 @@ describe('a release of the sweep', () => {
     expect(await pausesOf(c, ids)).toEqual(['domain_revoked', null, 'domain_revoked', null, 'domain_revoked']);
   });
 
-  it('a pause left pending (an API look over the bound, or a crash after a release) is done by the next company pass, once', async () => {
+  it.each([
+    ['kept', false],
+    ['deleted before the pause', true],
+  ])('a pause left pending (an API look over the bound, or a crash after a release), the row %s, is done by the next company pass, once', async (_name, deleted) => {
     const c = await company();
     const domain = fresh();
     const row = await confirmedRow(c, domain);
@@ -224,8 +227,10 @@ describe('a release of the sweep', () => {
     // what an API look whose company had too many candidates commits: the row revoked, its outcome entry marked pending
     await app.tenant(c.orgId, async ({ query }) => {
       await query('UPDATE domain_verifications SET verified_at = NULL WHERE org_id = $1 AND id = $2', [c.orgId, row]);
-      await query(AUDIT_SQL, [c.orgId, uuidv7(), 'domains.verify.outcome', 'domain', row, JSON.stringify({ after: { verified_at: null, outcome: 'not_found', checks_pause: PAUSE_PENDING } }), AUDIT_SOURCE]);
+      const after = { verified_at: null, outcome: 'not_found', ...pendingMark(domain, 'dns') };
+      await query(AUDIT_SQL, [c.orgId, uuidv7(), 'domains.verify.outcome', 'domain', row, JSON.stringify({ after }), AUDIT_SOURCE]);
     });
+    if (deleted) await app.tenant(c.orgId, ({ query }) => query('DELETE FROM domain_verifications WHERE org_id = $1 AND id = $2', [c.orgId, row]));
     const s = sweep();
     expect(await s.companyPass(c.orgId, 5)).toMatchObject({ checksPaused: 1 });
     expect(await pausesOf(c, [fast ?? ''])).toEqual(['domain_revoked']);

@@ -287,7 +287,8 @@ describe('ReverifySweep audit rows', () => {
       // the release entry is the mark of a pending pause
       const entries = audits(calls);
       const release = entries.find((call) => call.values[2] === REVERIFY_ACTIONS.released);
-      expect((JSON.parse(String(release?.values[5])) as { after: Record<string, unknown> }).after['checks_pause']).toBe('pending');
+      // with the name and the method of the domain: a pause still pending is found even after the row is deleted
+      expect((JSON.parse(String(release?.values[5])) as { after: Record<string, unknown> }).after).toMatchObject({ checks_pause: 'pending', pause_domain: 'example.com', pause_method: 'dns' });
       // the pause: the company NO KEY UPDATE, the domain rows, the pending revokes, the checks, then the check rows
       const at = (sql: string): number => order.indexOf(sql);
       expect(released).toBeLessThan(at(PAUSE_COMPANY_SQL));

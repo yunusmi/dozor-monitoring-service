@@ -1,5 +1,6 @@
 // Everything the gateway reads and writes, each call in ONE tenant scope of the agent's company (dozor_app, RLS): an agent never reads
 // a row of another company, and every statement names the agent, so it never reads the checks or secrets of another agent.
+import { randomUUID } from 'node:crypto';
 import { CHECK_KINDS } from '@dozor/contracts/common';
 import { AgentCheck, MAX_AGENT_CHECKS } from '@dozor/contracts/agent-protocol';
 import { MAX_AGENT_RESULT_PAYLOAD_BYTES } from '@dozor/contracts/agents';
@@ -11,6 +12,7 @@ import type { ApiDatabase } from '../../app/index.ts';
 import { hasOnlyIdentifierKeys } from './bounded-json.ts';
 import { closeOnline, markOffline, type OfflineReport, type Query } from './incidents.ts';
 import type { Discovery } from './discoveries.ts';
+import { edgeKey, matchedServices, MAX_TRAFFIC_EDGES_PER_DISCOVERY, newTrafficEdges, TRAFFIC_DEP_ACTION, TRAFFIC_DEP_OBJECT } from './traffic-deps.ts';
 import type { AgentParams } from './params.ts';
 import { agentLocation, readResult, type ResultMessage, roundOf } from './results.ts';
 
@@ -55,6 +57,12 @@ export type WriteOutcome =
  * removed).
  */
 export type DiscoveryOutcome = 'written' | 'unchanged' | 'stale' | 'gone';
+
+/** Edges found by the agent (T-401): how many were written now, and whether pairs were left for a later list by the bound. */
+export interface TrafficDepsOutcome {
+  readonly written: number;
+  readonly more: boolean;
+}
 
 const discoveryKey = (kind: unknown, host: unknown, port: unknown): string => `${String(kind)}\u0000${String(host)}\u0000${String(port)}`;
 
@@ -334,6 +342,77 @@ export class AgentStore {
         );
       }
       return 'written';
+    });
+  }
+
+  /**
+   * Dependencies found by the agent (T-401, traffic-deps.ts): from the stored list of the agent, unconfirmed `traffic` edges from each
+   * service checked through the agent to each service at a discovered address, at most MAX_TRAFFIC_EDGES_PER_DISCOVERY, each pair once
+   * (an existing edge is never touched, a pair suggested before never again). Its own transaction, after the list was written: the row
+   * of the company is locked first (FOR NO KEY UPDATE, as every writer of dependencies, services/store.ts serialiseCompany), the agent
+   * row is not locked at all, so the order of locks never meets the one of writeDiscoveries. Every written edge has its audit entry.
+   */
+  async suggestTrafficDeps(agent: AgentPrincipal): Promise<TrafficDepsOutcome> {
+    return this.db.tenant(agent.orgId, async ({ query }): Promise<TrafficDepsOutcome> => {
+      const orgId = agent.orgId;
+      const [org] = await query('SELECT id FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [orgId]);
+      if (org === undefined) return { written: 0, more: false };
+      const fromRows = await query('SELECT DISTINCT service_id FROM checks WHERE org_id = $1 AND $2 = ANY (run_from)', [orgId, `agent:${agent.agentId.toLowerCase()}`]);
+      const from = fromRows.map((row) => str(row['service_id'])).filter((id) => id !== '');
+      if (from.length === 0) return { written: 0, more: false };
+      const found = await query('SELECT host, port FROM agent_discoveries WHERE org_id = $1 AND agent_id = $2', [orgId, agent.agentId]);
+      const discovered = found.flatMap((row) => (typeof row['host'] === 'string' && typeof row['port'] === 'number' ? [{ host: row['host'], port: row['port'] }] : []));
+      if (discovered.length === 0) return { written: 0, more: false };
+      const addressRows = await query(
+        `SELECT se.service_id, s.type, se.base_url FROM service_envs se
+           JOIN services s ON s.org_id = se.org_id AND s.id = se.service_id
+          WHERE se.org_id = $1 AND se.base_url IS NOT NULL`,
+        [orgId],
+      );
+      const addresses = addressRows.map((row) => ({ serviceId: str(row['service_id']), type: str(row['type']), baseUrl: str(row['base_url']) }));
+      const matched = matchedServices(discovered, addresses).filter((id) => id !== '');
+      if (matched.length === 0) return { written: 0, more: false };
+
+      // What is known already: every edge of these services (any source or state) and every pair suggested before (its audit entry).
+      const known = new Set<string>();
+      const existing = await query('SELECT service_id, depends_on_id FROM service_deps WHERE org_id = $1 AND service_id = ANY ($2::uuid[])', [orgId, from]);
+      for (const row of existing) known.add(edgeKey(str(row['service_id']), str(row['depends_on_id'])));
+      const suggested = await query(
+        'SELECT object_id FROM audit_log WHERE org_id = $1 AND object_type = $2 AND action = $3 AND left(object_id, 36) = ANY ($4::text[])',
+        [orgId, TRAFFIC_DEP_OBJECT, TRAFFIC_DEP_ACTION, from],
+      );
+      for (const row of suggested) known.add(str(row['object_id']));
+      const picked = newTrafficEdges({ from, matched, known, max: MAX_TRAFFIC_EDGES_PER_DISCOVERY });
+      if (picked.edges.length === 0) return { written: 0, more: picked.more };
+
+      // KEY SHARE on both ends: a service deleted meanwhile is left out instead of failing the insert on its foreign key.
+      const ids = [...new Set(picked.edges.flatMap((e) => [e.from, e.to]))].sort();
+      const alive = new Set((await query('SELECT id FROM services WHERE org_id = $1 AND id = ANY ($2::uuid[]) ORDER BY id FOR KEY SHARE', [orgId, ids])).map((row) => str(row['id'])));
+      const edges = picked.edges.filter((e) => alive.has(e.from) && alive.has(e.to));
+      if (edges.length === 0) return { written: 0, more: picked.more };
+      const inserted = await query(
+        `INSERT INTO service_deps (org_id, service_id, depends_on_id, source)
+         SELECT $1, (e ->> 'from')::uuid, (e ->> 'to')::uuid, 'traffic' FROM jsonb_array_elements($2::jsonb) AS e
+         ON CONFLICT (org_id, service_id, depends_on_id) DO NOTHING
+         RETURNING service_id, depends_on_id`,
+        [orgId, JSON.stringify(edges)],
+      );
+      if (inserted.length > 0) {
+        const entries = inserted.map((row) => {
+          const edge = { from: str(row['service_id']), to: str(row['depends_on_id']) };
+          return {
+            id: randomUUID(),
+            key: edgeKey(edge.from, edge.to),
+            diff: { after: { service_id: edge.from, depends_on_id: edge.to, source: 'traffic', confirmed: false, agent_id: agent.agentId } },
+          };
+        });
+        await query(
+          `INSERT INTO audit_log (org_id, id, actor_type, action, object_type, object_id, diff, source)
+           SELECT $1, (e ->> 'id')::uuid, 'system', $2, $3, e ->> 'key', e -> 'diff', 'system' FROM jsonb_array_elements($4::jsonb) AS e`,
+          [orgId, TRAFFIC_DEP_ACTION, TRAFFIC_DEP_OBJECT, JSON.stringify(entries)],
+        );
+      }
+      return { written: inserted.length, more: picked.more };
     });
   }
 

@@ -3,6 +3,7 @@
 | File | What |
 |---|---|
 | `discoveries.ts` | discover.result items as stored (T-252): host in lower case, an item the table refuses left out, repeats merged, ordered, at most 1000 |
+| `traffic-deps.ts` | dependencies found by the agent (T-401, pure): addresses of a base_url, services at a discovered host:port, the unconfirmed `traffic` edges to write (once per pair, at most 100 per list); the store writes them with an audit entry |
 | `agents.controller.ts` | `GET /api/v1/agents/{id}/discoveries` (T-252, viewer, company reach); `GET/POST /api/v1/agents`, `DELETE /api/v1/agents/{id}`: the token `dz_agent_...` is answered once, only its SHA-256 is stored; audited; removing closes the agent's open offline incidents (core) and its live connection after the COMMIT (4401) |
 | `install.ts` | install commands (Docker, Helm, file) after infra/agent/README.md, never with the token; registry and download URL are placeholders until decided (`DOZOR_AGENT_IMAGE`, `DOZOR_AGENT_DOWNLOAD`) |
 | `gateway.ts` | the Nest gateway on the ws adapter: token checked before the upgrade (401), address and caller limits (429), `maxPayload` 512 KiB (1009), no compression, `autoPong: false`; the adapter's JSON.parse of frames is shut off for agent clients |
@@ -227,6 +228,30 @@ same list; 404 for an agent that is not one of this company. The agent's rows go
 stolen agent token) said, checked here only for its form. Such code must validate the host itself, like any address a user types (the
 SSRF rule of the backend rules: the resolved address, also after redirects), and never trust it because it came from the company's own
 agent.
+
+## Dependencies found by the agent (BL 2 / K2, Q-125, T-401)
+
+The discovery is a port scan (no packet capture): it knows what listens, not who talks to whom. After a list is stored (`written` or
+`unchanged`) the session calls `store.suggestTrafficDeps` in its OWN tenant transaction (`traffic-deps.ts` holds the pure rules):
+
+- **from** = every service with a check that runs through this agent (`checks.run_from` has `agent:<id>`). The data model links an
+  agent to environments only, so this is the decision of T-401 for "the service the discovery belongs to". A side effect: two services
+  both checked through the agent and both discovered get edges both ways (unconfirmed edges count for no cycle; confirming the second
+  is refused as a cycle).
+- **to** = every service of the company with a `base_url` (any environment) whose host:port is in the stored list; never the service
+  itself. Hosts compare as lower-case text (IPv6 without brackets); a URL without a port takes 80/443, a host list without a port takes
+  the standard port of the service type (postgres 5432, redis 6379, rabbitmq 5672, kafka 9092), other types match only with a port.
+- The edge is `source = 'traffic'`, `confirmed_at = NULL`, inserted `ON CONFLICT DO NOTHING`: an existing edge (manual, confirmed or
+  not) is never touched. Each written edge gets an audit entry (actor `system`, source `system`, action `agents.trafficDep`,
+  object_type `service_dep`, object_id `<from>/<to>`). That entry is also the memory: a pair with one is never suggested again, so an
+  edge a person removed (the only "reject" of the data model) does not come back. This relies on audit_log keeping the entries; if
+  they were ever purged, a removed suggestion could return once.
+- At most `MAX_TRAFFIC_EDGES_PER_DISCOVERY` (100) per call, ordered by (from, to); the rest come with later lists.
+- Locks: the row of the company first (`FOR NO KEY UPDATE`, as every writer of dependencies), then `FOR KEY SHARE` on both ends of the
+  chosen edges (a service deleted meanwhile is left out). The agent row is not locked here, so the lock order never meets
+  writeDiscoveries'.
+- A failure never closes the connection: it is logged as `agents.traffic_deps_failed` (the redacted error), the next stored list tries
+  again. Success with something written logs `agents.traffic_deps` with counts only, never hosts.
 
 ## Removing an agent
 

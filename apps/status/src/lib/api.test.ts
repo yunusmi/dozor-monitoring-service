@@ -83,7 +83,7 @@ describe('read cache', () => {
     let clock = 0;
     const cache = new ReadCache(30_000, 10, () => clock, 600_000);
     await cache.get('x', () => Promise.resolve({ ok: true as const, data: 'good' }));
-    for (const status of [0, 503, 429]) {
+    for (const status of [429, 0, 503]) {
       clock += 30_000;
       expect(await cache.get('x', failing(status))).toEqual({ ok: true, data: 'good', stale: true });
     }
@@ -98,6 +98,41 @@ describe('read cache', () => {
     expect(retried).toBe(false);
     clock += 20_000;
     expect(await cache.get('x', () => Promise.resolve({ ok: true as const, data: 'new' }))).toEqual({ ok: true, data: 'new' });
+  });
+
+  it('a 429 (one visitor out of budget, T-408) is served stale but not counted: the next visitor tries again at once', async () => {
+    let clock = 0;
+    const cache = new ReadCache(30_000, 10, () => clock, 600_000);
+    await cache.get('x', () => Promise.resolve({ ok: true as const, data: 'good' }));
+    clock = 30_000;
+    // the rate-limited client's refresh, and a read coalesced with it, get the stale answer
+    let release: () => void = () => undefined;
+    const limited = new Promise<{ ok: false; status: number; code: null; field: null }>((resolve) => {
+      release = () => resolve({ ok: false, status: 429, code: null, field: null });
+    });
+    const first = cache.get('x', () => limited);
+    const waiter = cache.get('x', () => Promise.resolve({ ok: true as const, data: 'not asked' }));
+    release();
+    expect(await first).toEqual({ ok: true, data: 'good', stale: true });
+    expect(await waiter).toEqual({ ok: true, data: 'good', stale: true });
+    // the same client again, still limited, a moment later: still stale, and it does not hold the page there
+    clock += 1;
+    expect(await cache.get('x', failing(429))).toEqual({ ok: true, data: 'good', stale: true });
+    // the next visitor (own address, own budget) reads at once, without waiting a TTL
+    clock += 1;
+    let loads = 0;
+    const fresh = () => {
+      loads += 1;
+      return Promise.resolve({ ok: true as const, data: 'new' });
+    };
+    expect(await cache.get('x', fresh)).toEqual({ ok: true, data: 'new' });
+    expect(loads).toBe(1);
+    // a 5xx still backs off for a TTL
+    clock += 30_000;
+    expect(await cache.get('x', failing(503))).toEqual({ ok: true, data: 'new', stale: true });
+    clock += 1;
+    expect(await cache.get('x', fresh)).toEqual({ ok: true, data: 'new', stale: true });
+    expect(loads).toBe(1);
   });
 
   it('stops serving stale answers after the bound, and never for a 404 or a 400', async () => {

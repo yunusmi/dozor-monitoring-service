@@ -61,7 +61,8 @@ export class TrustedProxies {
   ) {}
 
   /**
-   * Comma-separated addresses and CIDR blocks of at least /8 (IPv4) or /32 (IPv6), at most 64. Unset or blank: none. A wrong entry is
+   * Comma-separated addresses and CIDR blocks of at least /8 (IPv4) or /32 (IPv6), at most 64; an IPv6 block may not overlap the
+   * ranges with embedded IPv4 addresses (embedsIPv4). Unset or blank: none. A wrong entry is
    * a ConfigError naming its position, never its text.
    */
   static parse(value: string | undefined): TrustedProxies {
@@ -71,7 +72,7 @@ export class TrustedProxies {
     const list = new BlockList();
     for (const [index, entry] of entries.entries()) {
       if (!addEntry(list, entry)) {
-        throw new ConfigError(`${TRUSTED_PROXIES_VAR}: entry ${index + 1} is not an address or a CIDR block of at least /8 (IPv4) or /32 (IPv6)`);
+        throw new ConfigError(`${TRUSTED_PROXIES_VAR}: entry ${index + 1} is not an address or a CIDR block of at least /8 (IPv4) or /32 (IPv6) outside ::/96, ::ffff:0:0/96 and 64:ff9b::/96`);
       }
     }
     return new TrustedProxies(list, entries.length);
@@ -105,8 +106,37 @@ function addEntry(list: BlockList, entry: string): boolean {
   if (bits < MIN_PREFIX[version] || bits > (version === 4 ? 32 : 128)) return false;
   const address = normalizeAddress(rawAddress);
   if (address === null || isIP(address) !== version) return false;
+  if (version === 6 && bits < 128 && embedsIPv4(address, bits)) return false;
   list.addSubnet(address, bits, version === 4 ? 'ipv4' : 'ipv6');
   return true;
+}
+
+/**
+ * The IPv6 ranges that carry an IPv4 address in their low 32 bits: IPv4-compatible (::/96), IPv4-mapped (::ffff:0:0/96) and the
+ * NAT64 prefix (64:ff9b::/96).
+ */
+const EMBEDDED_IPV4: readonly (readonly [string, number])[] = [
+  ['::', 96],
+  ['::ffff:0:0', 96],
+  ['64:ff9b::', 96],
+];
+
+/**
+ * Does the IPv6 block overlap a range with embedded IPv4 addresses. BlockList matches an IPv4 address against an IPv6 block that
+ * covers the IPv4-mapped range (`::/32` would trust EVERY IPv4 peer), so such blocks are refused, as is any block that BlockList
+ * would match an IPv4 address against.
+ */
+function embedsIPv4(address: string, bits: number): boolean {
+  const block = new BlockList();
+  block.addSubnet(address, bits, 'ipv6');
+  if (block.check('0.0.0.0', 'ipv4') || block.check('255.255.255.255', 'ipv4')) return true;
+  return EMBEDDED_IPV4.some(([network, prefix]) => {
+    // the wider of the two contains the network address of the other exactly when they overlap
+    if (bits <= prefix) return block.check(network, 'ipv6');
+    const range = new BlockList();
+    range.addSubnet(network, prefix, 'ipv6');
+    return range.check(address, 'ipv6');
+  });
 }
 
 /** The right-most entries of X-Forwarded-For, nearest first, bounded in characters and count. */

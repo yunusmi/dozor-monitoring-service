@@ -89,7 +89,9 @@ Every visitor of every page reaches the API from this server's address. The API 
   the header and all visitors share this server's bucket.
 - **`STATUS_TRUSTED_PROXIES` lists the reverse proxy in front of this app.** The value is comma-separated IPv4/IPv6 addresses and CIDR
   blocks of at least /8 (IPv4) or /32 (IPv6), at most 64 entries. The names `loopback`, `linklocal` and `uniquelocal` of the API's
-  setting are not accepted. Prefer the proxy's exact address or the narrowest block.
+  setting are not accepted. Neither is an IPv6 block that overlaps a range with embedded IPv4 addresses (`::/96`, `::ffff:0:0/96`,
+  `64:ff9b::/96`): Node's `BlockList` would match IPv4 peers against such a block, so `::/32` would trust every IPv4 client. Prefer the
+  proxy's exact address or the narrowest block.
   Without the setting the visitor is the socket address, which behind a proxy is the proxy's: all visitors of all pages share one budget.
   With it, and only for a request whose socket address is listed, `X-Forwarded-For` is walked from the right. Listed proxies are
   skipped, and the first address that is not listed is the visitor. Entries to its left (written by the visitor) are never read.
@@ -104,9 +106,11 @@ Every visitor of every page reaches the API from this server's address. The API 
 - **`security.allowedDomains` stays unset in `astro.config.mjs`.** With it, Astro's `clientAddress` becomes the LEFT-most
   `X-Forwarded-For` entry, which any client writes; `src/lib/visitor.test.ts` fails if it is set.
 
-**Remaining risk (stale on a cache miss):** a shared read-cache miss is fetched with the address of the visitor who caused it. A client that has used up its
-own budget and requests a real page just as its cache expires makes that refresh fail with 429. Every visitor then gets the stale
-answer ("Данные могут запаздывать", up to 10 minutes), or an error page while there is no earlier answer yet, until the next refresh.
+**Remaining risk (stale on a cache miss):** a shared read-cache miss is fetched with the address of the visitor who caused it. A client
+that has used up its own budget and requests a real page just as its cache expires makes that refresh fail with 429. That read, and the
+reads coalesced with it, get the stale answer ("Данные могут запаздывать"), or an error page while there is no earlier answer yet. A 429
+is not counted as an attempt, though: the next visitor's read tries again at once with their own address, so a rate-limited client
+cannot hold a page stale.
 
 The read cache (`ReadCache` in `src/lib/api.ts`, per process):
 
@@ -115,7 +119,8 @@ The read cache (`ReadCache` in `src/lib/api.ts`, per process):
   components and incidents only when the page exists, so a made-up name costs one API read. The 404 page itself is `public, max-age=30` for the CDN.
 - Parallel misses of one path share one API request.
 - When a refresh fails (network, 5xx or 429), the last good answer is served for up to 10 minutes (`STALE_MS`), with the notice
-  "Данные могут запаздывать". The next attempt waits another 30 s. A 400 or 404 is never covered by stale data.
+  "Данные могут запаздывать". After a network failure or a 5xx the next attempt waits another 30 s; after a 429 (one visitor's budget,
+  see above) the next read tries again at once. A 400 or 404 is never covered by stale data.
   Custom-domain look-ups are the exception: they are never served stale (see "Custom domains").
 - A page built from stale data, or with a part that failed (components or history), is `public, max-age=5`. A whole, fresh page is
   `max-age=30`. An API failure with no snapshot gives 503 `no-store`.
@@ -160,8 +165,8 @@ attribute values, which Astro escapes; never `set:html`. The header mark is the 
   certificates are not issued here (Q-67); a domain changed in the editor can be served for up to 30 s more (the caches of the API and
   of this app); the `https://` of the RSS address assumes TLS on custom domains (Q-67).
 - **Rate limits**: each visitor has their own API bucket only with both the API's `TRUSTED_PROXIES` and `STATUS_TRUSTED_PROXIES` set
-  and a proxy that appends to `X-Forwarded-For`. A refresh caused by a rate-limited client can still serve stale data to everyone
-  (see "API budget, caching and stale data").
+  and a proxy that appends to `X-Forwarded-For`. A refresh caused by a rate-limited client serves stale data to the reads
+  coalesced with it, until the next visitor's read (see "API budget, caching and stale data").
 - **Old browsers behind a proxy**: form POSTs without `Sec-Fetch-Site` can get 403 (`allowedDomains` stays unset, see above).
 - Inter is not loaded (system fallback), as in apps/site.
 

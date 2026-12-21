@@ -110,6 +110,17 @@ describe('TrustedProxies.parse (STATUS_TRUSTED_PROXIES)', () => {
       ['fe80::1%eth0', 1],
       ['::ffff:10.0.0.0/104', 1],
       ['[::1]', 1],
+      // IPv6 blocks over the ranges with embedded IPv4 (BlockList would match every IPv4 peer against ::/32)
+      ['::/32', 1],
+      ['10.0.0.5, ::/64', 2],
+      ['::/80', 1],
+      ['::ffff:0:0/96', 1],
+      ['0:0:0:0:0:ffff::/80', 1],
+      ['::/96', 1],
+      ['::/127', 1],
+      ['64:ff9b::/96', 1],
+      ['64:ff9b::/64', 1],
+      ['64:ff9b::1:0/112', 1],
     ] as const) {
       let caught: unknown = null;
       try {
@@ -123,6 +134,16 @@ describe('TrustedProxies.parse (STATUS_TRUSTED_PROXIES)', () => {
       expect(message).toContain(`entry ${position} `);
       expect(message).not.toContain('s3cret');
     }
+  });
+
+  it('a legitimate IPv6 block never trusts an IPv4 peer, mapped or not', () => {
+    for (const value of ['2001:db8::/32', 'fd00::/32', '2001:db8:aa::/48', '::1', '2001:db8::1/128']) {
+      const list = TrustedProxies.parse(value);
+      for (const peer of ['1.2.3.4', '0.0.0.0', '255.255.255.255', '10.0.0.5']) expect(list.trusts(peer), `${value} ${peer}`).toBe(false);
+      expect(visitorAddress('::ffff:1.2.3.4', '203.0.113.7', list), value).toBe('1.2.3.4');
+    }
+    expect(TrustedProxies.parse('2001:db8::/32').trusts('2001:db8:1::1')).toBe(true);
+    expect(TrustedProxies.parse('::1').trusts('::1')).toBe(true);
   });
 
   it(`at most ${MAX_PROXY_ENTRIES} entries`, () => {

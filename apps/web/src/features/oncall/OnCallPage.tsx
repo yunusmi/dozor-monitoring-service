@@ -10,14 +10,16 @@ import { CaretRight } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { Moon } from '@phosphor-icons/react/dist/ssr/Moon';
 import { Airplane } from '@phosphor-icons/react/dist/ssr/Airplane';
 import { Bell } from '@phosphor-icons/react/dist/ssr/Bell';
+import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { UserSwitch } from '@phosphor-icons/react/dist/ssr/UserSwitch';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ErrorScreen, ListEmpty, isAbort, isApiError, queryKey, useApi, useFormat, useI18n, useSession } from '../../app/public';
 import { Avatar } from './Avatar';
 import { OverrideDialog, mayHaveBeenApplied } from './OverrideDialog';
 import { Rotation } from './Rotation';
+import { ScheduleDialog } from './ScheduleDialog';
 import { messages, type MessageKey } from './messages';
 import { DAYS_SHOWN, ORDER_CHECK_DAYS, blockAt, computeRows, shiftSpan, dayHours, initials, makeGrid, orderProblem, positionOf, problemsOf, toCoreSchedule, weekStart, gridFrom, gridTo, type Block, type Grid } from './model';
 import { clockShort, criticalWindow, formatDay, formatDayHead, formatInstant, weekdayName } from './present';
@@ -156,6 +158,15 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
   const [reorderFailure, setReorderFailure] = useState<MessageKey | null>(null);
   const [reorderBusy, setReorderBusy] = useState<LayerRow['kind'] | null>(null);
   const [drafts, setDrafts] = useState<Partial<Record<LayerRow['kind'], readonly string[]>>>({});
+  const [creating, setCreating] = useState(false);
+  // after a schedule is created the opener may be gone (the empty state): the focus then goes to the title, never to the page
+  const [created, setCreated] = useState(0);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (created === 0) return;
+    const at = document.activeElement;
+    if (at === null || at === document.body || !at.isConnected) titleRef.current?.focus();
+  }, [created]);
 
   const list = schedules.data ?? [];
   const row: ScheduleRow | undefined = list.find((s) => s.id === chosen) ?? list[0];
@@ -248,28 +259,67 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
     return false;
   };
 
-  if (schedules.isError) return isApiError(schedules.error, 'forbidden') ? <ErrorScreen kind="forbidden" /> : <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void schedules.refetch(); }} />;
+  // A failed RE-read keeps the data shown (and an open new-schedule dialog with its key and draft, see `frame` below): only a first read
+  // that failed is an error screen.
+  if (schedules.isError && schedules.data === undefined) return isApiError(schedules.error, 'forbidden') ? <ErrorScreen kind="forbidden" /> : <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void schedules.refetch(); }} />;
   if (schedules.isPending || people.isPending) return <p role="status" className="oncall-quiet oncall-pad">{t('loading')}</p>;
-  if (people.isError) return <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void people.refetch(); }} />;
+  if (people.isError && people.data === undefined) return <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void people.refetch(); }} />;
 
+  // R1 mockup: «Подмена» (ghost) and «+ Расписание» (primary) at the right of the title. With no schedule at all the empty state's own
+  // «Создать расписание» is the one step, so the header does not repeat it.
   const header = (
     <div className="oncall-head">
-      <h1 className="oncall-title">{t('title')}</h1>
+      <h1 className="oncall-title" tabIndex={-1} ref={titleRef}>{t('title')}</h1>
       <span className="oncall-tab">{t('tabSchedules')}</span>
       <Link to="/settings/escalation" className="dz-btn dz-btn-ghost">{t('tabPolicies')}</Link>
       {canEdit && row !== undefined && (
-        <Button variant="ghost" className="oncall-add" icon={<UserSwitch size={16} aria-hidden="true" />} onClick={() => { setDialog('blank'); }}>{t('override')}</Button>
+        <span className="oncall-add">
+          <Button variant="ghost" icon={<UserSwitch size={16} aria-hidden="true" />} onClick={() => { setDialog('blank'); }}>{t('override')}</Button>
+          <Button variant="primary" icon={<Plus size={16} aria-hidden="true" />} aria-label={t('newScheduleLabel')} onClick={() => { setCreating(true); }}>{t('newSchedule')}</Button>
+        </span>
       )}
+    </div>
+  );
+  const status = <p role="status" className="dz-sr-only">{notice}</p>;
+  const createDialog = creating && (
+    <ScheduleDialog
+      source={source}
+      people={peopleList}
+      timeZone={viewerZone}
+      now={clock}
+      onClose={() => { setCreating(false); }}
+      onStale={refresh}
+      onDone={(saved) => {
+        // the answer is the schedule as stored: it is shown at once (chosen), the refresh brings the rest
+        client.setQueryData<readonly ScheduleRow[]>(schedulesKey, (old) => [...(old ?? []).filter((s) => s.id !== saved.id), saved]);
+        setChosen(saved.id);
+        setPage(0);
+        setDrafts({});
+        setReorderFailure(null);
+        setCreating(false);
+        setNotice(t('created', { name: saved.name }));
+        setCreated((n) => n + 1);
+        refresh();
+      }}
+    />
+  );
+
+  // The one frame of both views (no schedule / a schedule): the new-schedule dialog stands at the SAME place in both, so it is not
+  // remounted when its own create (or a refresh after an unknown outcome) brings the first schedule and the view switches. A remount
+  // would lose the Idempotency-Key of the action, the draft and the "may already be created" banner, and a retry could create a second
+  // schedule.
+  const frame = (body: React.ReactNode) => (
+    <div className="oncall-page">
+      {header}
+      {status}
+      {body}
+      {createDialog}
     </div>
   );
 
   if (row === undefined) {
-    return (
-      <div className="oncall-page">
-        {header}
-        <ListEmpty kind="schedules" note={t('emptyHint')} />
-      </div>
-    );
+    // ListEmpty shows the button only to a member who may create (engineer and above, no environment limit)
+    return frame(canEdit ? <ListEmpty kind="schedules" note={t('emptyHint')} onAction={() => { setCreating(true); }} /> : <ListEmpty kind="schedules" note={t('emptyHint')} />);
   }
 
   const primary = row.layers.find((l) => l.kind === 'primary');
@@ -305,6 +355,8 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
       hint={canEdit ? t('rotationHint', { days: layer.rotationDays, day: dayText, time: timeText }) : t('rotationHintReadOnly', { days: layer.rotationDays, day: dayText, time: timeText })}
       canEdit={canEdit}
       busy={reorderBusy !== null}
+      people={peopleList}
+      addLabel={reserve === undefined ? t('addPerson') : t('addPersonLayer', { layer: layerName(layer.kind) })}
       problem={(() => {
         const draft = drafts[layer.kind];
         if (draft === undefined) return null;
@@ -381,10 +433,8 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
 
   const firstDay = grid?.firstDay ?? 0;
   const rangeText = grid === null ? '' : t('range', { from: formatDay(locale, firstDay), to: formatDay(locale, firstDay + DAYS_SHOWN - 1) });
-  return (
-    <div className="oncall-page">
-      {header}
-      <p role="status" className="dz-sr-only">{notice}</p>
+  return frame(
+    <>
       <div className="oncall-bar">
         {list.length > 1 ? (
           <span className="oncall-pick">
@@ -471,7 +521,7 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
           onDone={(_row, name) => { setDialog(null); setNotice(t('overrideSaved', { name })); refresh(); }}
         />
       )}
-    </div>
+    </>,
   );
 }
 

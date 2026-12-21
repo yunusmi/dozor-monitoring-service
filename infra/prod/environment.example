@@ -1,0 +1,192 @@
+# Файл окружения Dozor для одного сервера (T-406). Скопируйте в infra/prod/environment (он в .gitignore, никогда не коммитьте),
+# заполните и выставьте права: chmod 600 environment. Читают его docker compose (через ./dozor.sh) и больше никто.
+# Каждой службе передаются только нужные ей переменные (compose.yml). Значения без кавычек; если в значении есть символ $,
+# заключите всё значение в одинарные кавычки, иначе compose подставит переменную.
+# Пароли и ключи генерируйте на сервере, команды указаны у каждой переменной. Пароли — только hex (openssl rand -hex 32):
+# они входят в адреса подключений, и другие символы пришлось бы экранировать.
+
+# ======================== Сборка и запуск ========================
+# Тег образов, который печатает ./dozor.sh build (короткий хеш коммита). Откат = вернуть прежний тег и ./dozor.sh up.
+DOZOR_VERSION=
+# Адрес, на котором публикуются web и status для вашего reverse proxy. По умолчанию 127.0.0.1 (только с этого сервера).
+DOZOR_BIND=
+# Порт панели (web) на DOZOR_BIND. По умолчанию 8080.
+DOZOR_WEB_PORT=
+# Порт публичной страницы статуса (status) на DOZOR_BIND. По умолчанию 8081.
+DOZOR_STATUS_PORT=
+# Порт панели оператора (профиль admin, по умолчанию выключен). По умолчанию 8082.
+DOZOR_ADMIN_PORT=
+# Порт лендинга (профиль site, по умолчанию выключен). По умолчанию 8083.
+DOZOR_SITE_PORT=
+# Подсеть внутренней сети compose; должна не пересекаться с другими сетями сервера. По умолчанию 172.29.73.0/24.
+DOZOR_SUBNET=
+# Сборка лендинга (профиль site): адрес панели для кнопок «Войти» и «Регистрация», например https://app.example.ru. Пусто: https://dozor.dev.
+PUBLIC_APP_URL=
+# Сборка лендинга: собственный адрес сайта (canonical и hreflang), например https://example.ru. Пусто: https://dozor.dev.
+PUBLIC_SITE_URL=
+
+# ======================== Секреты хранилищ (обязательны) ========================
+# Пароль суперпользователя postgres (только служебные задачи: инициализация, резервные копии). Сгенерировать: openssl rand -hex 32
+DOZOR_PG_SUPERUSER_PASSWORD=
+# Пароль роли dozor_owner (владелец схемы, только миграции). Сгенерировать: openssl rand -hex 32
+DOZOR_PG_OWNER_PASSWORD=
+# Пароль роли dozor_app (API и worker, всегда под RLS). Сгенерировать: openssl rand -hex 32
+DOZOR_PG_APP_PASSWORD=
+# Пароль роли dozor_system (только worker: планировщик и outbox, видит все компании). Сгенерировать: openssl rand -hex 32
+DOZOR_PG_SYSTEM_PASSWORD=
+# Пароль Redis. Сгенерировать: openssl rand -hex 32
+DOZOR_REDIS_PASSWORD=
+# Лимит памяти Redis (maxmemory), например 256mb. По умолчанию 256mb; при заполнении Redis отказывает в записи, а не теряет ключи.
+DOZOR_REDIS_MAXMEMORY=
+# Пароль администратора RabbitMQ dozor_admin (только обслуживание, приложения его не используют). Сгенерировать: openssl rand -hex 32
+DOZOR_RABBITMQ_ADMIN_PASSWORD=
+# Пароль пользователя RabbitMQ dozor_api (API). Сгенерировать: openssl rand -hex 32
+DOZOR_RABBITMQ_API_PASSWORD=
+# Пароль пользователя RabbitMQ dozor_worker (worker). Сгенерировать: openssl rand -hex 32
+DOZOR_RABBITMQ_WORKER_PASSWORD=
+
+# ======================== Ключи приложения (обязательны) ========================
+# Связка ключей шифрования секретов (API и worker, одно значение): k1:active:<ключ>. Ключ: openssl rand -base64 32
+# Потеря ключа = потеря всех зашифрованных секретов компаний. Храните копию отдельно от сервера (README.md, «Резервные копии»).
+ENCRYPTION_KEY=
+# Сети самого Dozor, куда проверки и вебхуки клиентов не должны ходить, хотя адреса публичные: публичный IP этого сервера в виде
+# CIDR, например 203.0.113.10/32 (несколько — через запятую). Без неё API и worker в production не запускаются.
+CLOUD_PROBE_DENY_CIDRS=
+# Публичные DNS-резолверы для проверок (не более 4, через запятую, ip или ip:port). Пусто: 1.1.1.1 и 1.0.0.1.
+CLOUD_PROBE_RESOLVERS=
+
+# ======================== Адреса ========================
+# Адрес панели (origin, https), например https://app.example.ru. Нужен для ссылок в письмах, OAuth и кнопок Telegram.
+PUBLIC_URL=
+# Адрес публичных страниц статуса (origin, https), например https://status.example.ru. Задаётся вместе с STATUS_LINK_KEYS.
+STATUS_PUBLIC_URL=
+# Свои имена приложения статуса через запятую, например status.example.ru. Пусто: имя из STATUS_PUBLIC_URL.
+STATUS_OWN_HOSTS=
+# Прокси, чьему X-Forwarded-For верит API. Пусто: подсеть DOZOR_SUBNET (web, status и ваш прокси на этом сервере).
+TRUSTED_PROXIES=
+
+# ======================== Почта ========================
+# Почта API (регистрация по коду, сброс пароля, письма подписчикам): smtps://логин:пароль@smtp.example.ru:465 или
+# smtp://логин:пароль@smtp.example.ru:587 (STARTTLS). Без неё первую учётную запись не создать: код подтверждения приходит письмом.
+SMTP_URL=
+# Адрес отправителя писем API, например no-reply@example.ru. Пусто: no-reply@dozor.dev.
+MAIL_FROM=
+# Почта worker (оповещения, приглашения, письма подписчикам): сервер SMTP, например smtp.example.ru.
+SMTP_HOST=
+# Порт SMTP worker: 465 для tls, 587 для starttls.
+SMTP_PORT=
+# Режим TLS worker: tls (порт 465) или starttls (порт 587).
+SMTP_TLS=
+# Логин SMTP worker (вместе с паролем или оба пустые).
+SMTP_USER=
+# Пароль SMTP worker.
+SMTP_PASSWORD=
+# Адрес отправителя оповещений, например alerts@example.ru.
+SMTP_FROM=
+# Домен Message-ID писем, например notify.example.ru (не меньше двух частей). Он же имя EHLO, если SMTP_CLIENT_NAME пуст.
+NOTIFIER_MESSAGE_ID_DOMAIN=
+# Имя EHLO для SMTP. Пусто: NOTIFIER_MESSAGE_ID_DOMAIN.
+SMTP_CLIENT_NAME=
+# Ключи ссылок подписки на статус (не больше 4, через запятую, первый создаёт ссылки). Ключ: openssl rand -base64 32
+# Задаётся вместе с STATUS_PUBLIC_URL. Пусто: подписка по почте отвечает 503. При смене ключа старый держите вторым.
+STATUS_LINK_KEYS=
+
+# ======================== Worker ========================
+# Облачные локации, проверки которых выполняет этот сервер, через запятую: fra, hel, msk. Пусто: облачные проверки не выполняются.
+WORKER_LOCATIONS=
+# Планировщик, уборщик и перепроверка доменов в этом процессе: on или off. Пусто: on.
+WORKER_SCHEDULER=
+# Неподтверждённых запусков на локацию, 1..256. Пусто: 16.
+WORKER_PREFETCH=
+# Доставка оповещений (outbox и потребитель): on или off, обязательно (без значения worker не запускается). Для одного сервера: on.
+WORKER_NOTIFIER=
+# Плановые отправки (дайджест, напоминания о сменах, SLO): on или off. Пусто: off. Нужен WORKER_NOTIFIER=on.
+WORKER_SCHEDULED_SENDS=
+# Отправка email этим worker: on или off, обязательно при WORKER_NOTIFIER=on (on требует SMTP_* выше).
+NOTIFIER_EMAIL=
+# Отправка вебхуков этим worker: on или off, обязательно при WORKER_NOTIFIER=on.
+NOTIFIER_WEBHOOK=
+# Отправка в Telegram этим worker: on или off, обязательно при WORKER_NOTIFIER=on.
+NOTIFIER_TELEGRAM=
+# Схемы адресов вебхуков: https или https,http. Пусто: https.
+NOTIFIER_WEBHOOK_SCHEMES=
+# Порты вебхуков: any или список вида 443,8443,9000-9100. Пусто: any.
+NOTIFIER_WEBHOOK_PORTS=
+# Дополнительные сети, куда вебхуки не ходят, CIDR через запятую. Пусто: только встроенный список и CLOUD_PROBE_DENY_CIDRS.
+NOTIFIER_WEBHOOK_DENY_CIDRS=
+# Сколько дней хранить сигналы heartbeat, 1..3650. Пусто: 30 (временное значение, вопрос Q-120 открыт).
+JANITOR_HEARTBEAT_RUNS_DAYS=
+# Компаний за один запрос уборщика, 1..10000. Пусто: 100.
+JANITOR_COMPANIES_PER_TICK=
+# Через сколько часов перепроверять подтверждённый домен, 1..720. Пусто: 6 (временное значение).
+DOMAIN_REVERIFY_INTERVAL_HOURS=
+# Сколько часов домен может быть без подтверждения до снятия, 0..2160. Пусто: 72 (временное значение).
+DOMAIN_REVERIFY_GRACE_HOURS=
+# Дополнительные сети, куда проверка домена не ходит, CIDR через запятую. Пусто: только встроенный список.
+DOMAIN_REVERIFY_DENY_CIDRS=
+
+# ======================== Push (необязательно; без них push-оповещения сразу отменяются) ========================
+# APNs (iOS): Key ID, 10 символов. Задаются все четыре APNS_* или ни одного.
+APNS_KEY_ID=
+# APNs: Team ID, 10 символов.
+APNS_TEAM_ID=
+# APNs: bundle id приложения (apns-topic).
+APNS_BUNDLE_ID=
+# APNs: ключ .p8 (PEM в одну строку с \n, в одинарных кавычках).
+APNS_PRIVATE_KEY=
+# APNs: production или sandbox. Пусто допустимо только без APNs; с APNs укажите значение явно.
+APNS_ENVIRONMENT=
+# FCM (Android): JSON-ключ сервисного аккаунта Firebase в одну строку, в одинарных кавычках.
+FCM_SERVICE_ACCOUNT=
+
+# ======================== Telegram (необязательно) ========================
+# Общий бот Dozor <id>:<secret> от BotFather (worker). Пока Q-114 открыт, не используется: пишут только собственные боты компаний.
+TELEGRAM_BOT_TOKEN=
+# Секрет вебхука общего бота (API), 32..256 символов A-Z a-z 0-9 _ -. Сгенерировать: openssl rand -hex 32
+TELEGRAM_WEBHOOK_SECRET=
+# Имя общего бота без @, оканчивается на bot (API). Нужно вместе с TELEGRAM_WEBHOOK_SECRET.
+TELEGRAM_BOT_USERNAME=
+# Устаревшие ключи кнопок «Беру» (T-053), только проверка. На новом сервере оставьте пустым.
+TELEGRAM_CALLBACK_KEYS=
+
+# ======================== Вход через OAuth (необязательно; нужен PUBLIC_URL) ========================
+# GitHub OAuth App: Client ID (вместе с секретом или оба пустые).
+OAUTH_GITHUB_CLIENT_ID=
+# GitHub OAuth App: Client secret.
+OAUTH_GITHUB_CLIENT_SECRET=
+# Google OAuth: Client ID (вместе с секретом или оба пустые).
+OAUTH_GOOGLE_CLIENT_ID=
+# Google OAuth: Client secret.
+OAUTH_GOOGLE_CLIENT_SECRET=
+
+# ======================== Агенты (необязательно) ========================
+# Образ агента для команд установки, например registry.example.ru/dozor/agent:1.0.0. Пусто: заглушка <registry>/agent:<version>.
+DOZOR_AGENT_IMAGE=
+# Где опубликованы файлы релиза агента (URL). Пусто: заглушка <release-url>.
+DOZOR_AGENT_DOWNLOAD=
+
+# ======================== Лимиты API (необязательно; значения одного процесса) ========================
+# Запросов в минуту с одного адреса, 1..1000000. Пусто: 1200.
+RATE_LIMIT_ADDRESS_PER_MINUTE=
+# Запросов в минуту от одного пользователя или токена, 1..1000000. Пусто: 600.
+RATE_LIMIT_CALLER_PER_MINUTE=
+# Одновременных запросов одного пользователя, 1..1000. Пусто: 16.
+CALLER_MAX_IN_FLIGHT=
+# Одновременных запросов одного агента или heartbeat-адреса, 1..1000. Пусто: 32.
+MACHINE_MAX_IN_FLIGHT=
+
+# ======================== Резервные копии ========================
+# Каталог копий на сервере. По умолчанию infra/prod/backups (владелец 70:70, см. README.md).
+DOZOR_BACKUP_DIR=
+# Интервал копий в часах. По умолчанию 24.
+DOZOR_BACKUP_INTERVAL_HOURS=
+# Сколько дней хранить копии в каталоге. По умолчанию 14.
+DOZOR_BACKUP_KEEP_DAYS=
+
+# ======================== Профиль proxy (Caddy, по умолчанию выключен) ========================
+# Имя панели, например app.example.ru (DNS-запись A/AAAA на этот сервер).
+DOZOR_APP_DOMAIN=
+# Имя страниц статуса, например status.example.ru.
+DOZOR_STATUS_DOMAIN=
+# Почта для Let's Encrypt (уведомления о сертификатах).
+DOZOR_ACME_EMAIL=

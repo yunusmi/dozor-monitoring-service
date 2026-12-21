@@ -1,0 +1,3 @@
+# The filled environment file and the backups of a server never enter git.
+/environment
+/backups/

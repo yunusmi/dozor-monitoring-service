@@ -1,0 +1,415 @@
+# Dozor on one server (T-406). Run it through infra/prod/dozor.sh (it adds the project name and the environment file):
+#   ./dozor.sh build && ./dozor.sh up        README.md (Russian) is the runbook.
+#
+# Start order: certs -> postgres, redis, rabbitmq -> rabbitmq-init, migrate -> api -> worker; web and status after api.
+# One-shot jobs (certs, rabbitmq-init, migrate) run again at every `up`; each is idempotent.
+# Backends talk TLS with a private CA (certs job); only web and status are published, on DOZOR_BIND (127.0.0.1 by default) for the
+# owner's reverse proxy, which terminates TLS. The optional profile `proxy` (Caddy) does that instead; `admin` and `site` are optional too.
+# Secrets come only from the environment file (environment.example lists every variable); each service gets only the ones it needs.
+name: dozor
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '5'
+
+x-app: &app
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+  logging: *logging
+  networks: [dozor]
+
+x-ca: &ca
+  type: volume
+  source: certs
+  target: /certs/ca
+  read_only: true
+  volume:
+    subpath: ca
+
+services:
+  # ---- one-shot: private CA and server certificates (README.md, "Сертификаты") ---------------------------------------------------
+  certs:
+    image: rabbitmq:4.1.0-management
+    entrypoint: ['sh', '/etc/dozor/certs/make-certs.sh']
+    user: root
+    network_mode: none
+    restart: 'no'
+    volumes:
+      - ca:/ca
+      - certs:/certs
+      - ./certs:/etc/dozor/certs:ro
+    logging: *logging
+
+  postgres:
+    image: timescale/timescaledb:2.17.2-pg16
+    restart: unless-stopped
+    depends_on:
+      certs: { condition: service_completed_successfully }
+    # The image's tuning script rewrites postgresql.conf; command-line settings win. hba_file: postgres/pg_hba.conf.
+    command:
+      - postgres
+      - -c
+      - max_connections=200
+      - -c
+      - listen_addresses=*
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/certs/server/server.crt
+      - -c
+      - ssl_key_file=/certs/server/server.key
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - hba_file=/etc/dozor/postgres/pg_hba.conf
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DOZOR_PG_SUPERUSER_PASSWORD:?set DOZOR_PG_SUPERUSER_PASSWORD in the environment file}
+      POSTGRES_DB: dozor
+      DOZOR_PG_OWNER_PASSWORD: ${DOZOR_PG_OWNER_PASSWORD:?set DOZOR_PG_OWNER_PASSWORD in the environment file}
+      DOZOR_PG_APP_PASSWORD: ${DOZOR_PG_APP_PASSWORD:?set DOZOR_PG_APP_PASSWORD in the environment file}
+      DOZOR_PG_SYSTEM_PASSWORD: ${DOZOR_PG_SYSTEM_PASSWORD:?set DOZOR_PG_SYSTEM_PASSWORD in the environment file}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres:/etc/dozor/postgres:ro
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
+      - type: volume
+        source: certs
+        target: /certs/server
+        read_only: true
+        volume: { subpath: postgres }
+      - *ca
+    shm_size: 256m
+    healthcheck:
+      test: ['CMD', 'sh', '/etc/dozor/postgres/health.sh']
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    logging: *logging
+    networks: [dozor]
+
+  redis:
+    image: redis:7.4.1-alpine
+    restart: unless-stopped
+    depends_on:
+      certs: { condition: service_completed_successfully }
+    user: '999:1000'
+    entrypoint: ['sh', '/etc/dozor/redis/start.sh']
+    environment:
+      REDIS_PASSWORD: ${DOZOR_REDIS_PASSWORD:?set DOZOR_REDIS_PASSWORD in the environment file}
+      REDIS_MAXMEMORY: ${DOZOR_REDIS_MAXMEMORY:-256mb}
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - redisdata:/data
+      - ./redis:/etc/dozor/redis:ro
+      - type: volume
+        source: certs
+        target: /certs/server
+        read_only: true
+        volume: { subpath: redis }
+      - *ca
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli --tls --cacert /certs/ca/ca.crt --sni redis -h 127.0.0.1 ping | grep -q PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    logging: *logging
+    networks: [dozor]
+
+  rabbitmq:
+    image: rabbitmq:4.1.0-management
+    restart: unless-stopped
+    hostname: rabbitmq
+    depends_on:
+      certs: { condition: service_completed_successfully }
+    environment:
+      # The administrator (replaces the built-in guest); the apps get their own users from rabbitmq-init.
+      RABBITMQ_DEFAULT_USER: dozor_admin
+      RABBITMQ_DEFAULT_PASS: ${DOZOR_RABBITMQ_ADMIN_PASSWORD:?set DOZOR_RABBITMQ_ADMIN_PASSWORD in the environment file}
+      RABBITMQ_DEFAULT_VHOST: dozor
+      # read on the node by rabbitmq-init (rabbitmq/provision.sh), so they never appear on a command line
+      DOZOR_RABBITMQ_API_PASSWORD: ${DOZOR_RABBITMQ_API_PASSWORD:?set DOZOR_RABBITMQ_API_PASSWORD in the environment file}
+      DOZOR_RABBITMQ_WORKER_PASSWORD: ${DOZOR_RABBITMQ_WORKER_PASSWORD:?set DOZOR_RABBITMQ_WORKER_PASSWORD in the environment file}
+    volumes:
+      - rabbitmqdata:/var/lib/rabbitmq
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/90-dozor.conf:ro
+      - type: volume
+        source: certs
+        target: /certs/server
+        read_only: true
+        volume: { subpath: rabbitmq }
+      - *ca
+    healthcheck:
+      # The TLS listener accepts connections = fully booted (rabbitmq-diagnostics is too slow on a busy machine).
+      test: ['CMD', 'bash', '-c', 'exec 3<>/dev/tcp/127.0.0.1/5671']
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 30s
+    logging: *logging
+    networks: [dozor]
+
+  # ---- one-shot: application users and permissions of RabbitMQ (rabbitmq/provision.sh) ----------------------------------------
+  rabbitmq-init:
+    image: rabbitmq:4.1.0-management
+    user: rabbitmq
+    entrypoint: ['sh', '/etc/dozor/rabbitmq/provision.sh']
+    restart: 'no'
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+    environment:
+      HOME: /var/lib/rabbitmq
+    volumes:
+      # only for the Erlang cookie of the node
+      - rabbitmqdata:/var/lib/rabbitmq:ro
+      - ./rabbitmq:/etc/dozor/rabbitmq:ro
+    logging: *logging
+    networks: [dozor]
+
+  # ---- one-shot: migrations as dozor_owner (migrate/migrate.sh); `dozor.sh migrate status|rollback` runs the other commands ----
+  migrate:
+    image: dozor/migrate:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build)}
+    restart: 'no'
+    depends_on:
+      postgres: { condition: service_healthy }
+    # The db:* scripts accept a local database only: this job shares the network namespace of postgres and connects to 127.0.0.1.
+    network_mode: service:postgres
+    command: ['migrate']
+    environment:
+      DATABASE_MIGRATION_URL: postgresql://dozor_owner:${DOZOR_PG_OWNER_PASSWORD}@127.0.0.1:5432/dozor
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    logging: *logging
+
+  api:
+    <<: *app
+    image: dozor/api:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build)}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq-init: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    volumes: [*ca]
+    environment:
+      - DATABASE_URL=postgresql://dozor_app:${DOZOR_PG_APP_PASSWORD}@postgres:5432/dozor
+      - DATABASE_CA_FILE=/certs/ca/ca.crt
+      - NODE_EXTRA_CA_CERTS=/certs/ca/ca.crt
+      - AMQP_URL=amqps://dozor_api:${DOZOR_RABBITMQ_API_PASSWORD}@rabbitmq:5671/dozor
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-${DOZOR_SUBNET:-172.29.73.0/24}}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:?set ENCRYPTION_KEY in the environment file}
+      - CLOUD_PROBE_DENY_CIDRS=${CLOUD_PROBE_DENY_CIDRS:?set CLOUD_PROBE_DENY_CIDRS in the environment file}
+      - CLOUD_PROBE_RESOLVERS
+      - PUBLIC_URL
+      - SMTP_URL
+      - MAIL_FROM
+      - OAUTH_GITHUB_CLIENT_ID
+      - OAUTH_GITHUB_CLIENT_SECRET
+      - OAUTH_GOOGLE_CLIENT_ID
+      - OAUTH_GOOGLE_CLIENT_SECRET
+      - STATUS_LINK_KEYS
+      - STATUS_PUBLIC_URL
+      - TELEGRAM_WEBHOOK_SECRET
+      - TELEGRAM_CALLBACK_KEYS
+      - TELEGRAM_BOT_USERNAME
+      - DOZOR_AGENT_IMAGE
+      - DOZOR_AGENT_DOWNLOAD
+      - RATE_LIMIT_ADDRESS_PER_MINUTE
+      - RATE_LIMIT_CALLER_PER_MINUTE
+      - CALLER_MAX_IN_FLIGHT
+      - MACHINE_MAX_IN_FLIGHT
+    healthcheck:
+      # Liveness only: the API has no readiness route yet (the openapi document is answered without the database).
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/api/v1/openapi.json').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  worker:
+    <<: *app
+    image: dozor/worker:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build)}
+    # Deploy order migration -> API -> worker (docs/STATUS.md).
+    depends_on:
+      api: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+      rabbitmq-init: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    volumes: [*ca]
+    environment:
+      - DATABASE_URL=postgresql://dozor_app:${DOZOR_PG_APP_PASSWORD}@postgres:5432/dozor
+      - DATABASE_SYSTEM_URL=postgresql://dozor_system:${DOZOR_PG_SYSTEM_PASSWORD}@postgres:5432/dozor
+      - NODE_EXTRA_CA_CERTS=/certs/ca/ca.crt
+      - AMQP_URL=amqps://dozor_worker:${DOZOR_RABBITMQ_WORKER_PASSWORD}@rabbitmq:5671/dozor
+      - REDIS_URL=rediss://:${DOZOR_REDIS_PASSWORD}@redis:6379
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:?set ENCRYPTION_KEY in the environment file}
+      - CLOUD_PROBE_DENY_CIDRS=${CLOUD_PROBE_DENY_CIDRS:?set CLOUD_PROBE_DENY_CIDRS in the environment file}
+      - CLOUD_PROBE_RESOLVERS
+      - WORKER_LOCATIONS
+      - WORKER_SCHEDULER
+      - WORKER_PREFETCH
+      - WORKER_NOTIFIER
+      - WORKER_SCHEDULED_SENDS
+      - NOTIFIER_EMAIL
+      - NOTIFIER_WEBHOOK
+      - NOTIFIER_TELEGRAM
+      - SMTP_HOST
+      - SMTP_PORT
+      - SMTP_TLS
+      - SMTP_USER
+      - SMTP_PASSWORD
+      - SMTP_FROM
+      - SMTP_CLIENT_NAME
+      - NOTIFIER_MESSAGE_ID_DOMAIN
+      - NOTIFIER_WEBHOOK_SCHEMES
+      - NOTIFIER_WEBHOOK_PORTS
+      - NOTIFIER_WEBHOOK_DENY_CIDRS
+      - STATUS_LINK_KEYS
+      - STATUS_PUBLIC_URL
+      - PUBLIC_URL
+      - APNS_KEY_ID
+      - APNS_TEAM_ID
+      - APNS_BUNDLE_ID
+      - APNS_PRIVATE_KEY
+      - APNS_ENVIRONMENT
+      - FCM_SERVICE_ACCOUNT
+      - TELEGRAM_BOT_TOKEN
+      - JANITOR_HEARTBEAT_RUNS_DAYS
+      - JANITOR_COMPANIES_PER_TICK
+      - DOMAIN_REVERIFY_INTERVAL_HOURS
+      - DOMAIN_REVERIFY_GRACE_HOURS
+      - DOMAIN_REVERIFY_DENY_CIDRS
+
+  web:
+    <<: *app
+    image: dozor/web:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build)}
+    depends_on:
+      api: { condition: service_started }
+    environment:
+      PROXY_TARGET: http://api:3000
+      PROXY_PREFIXES: /api/,/public/
+      WS_PREFIXES: /ws,/agent
+    ports:
+      - '${DOZOR_BIND:-127.0.0.1}:${DOZOR_WEB_PORT:-8080}:8080'
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:8080/').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  status:
+    <<: *app
+    image: dozor/status:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build)}
+    depends_on:
+      api: { condition: service_started }
+    environment:
+      - STATUS_API_URL=http://api:3000
+      - STATUS_PUBLIC_URL
+      - STATUS_OWN_HOSTS
+    ports:
+      - '${DOZOR_BIND:-127.0.0.1}:${DOZOR_STATUS_PORT:-8081}:4321'
+    healthcheck:
+      # `/` is the 404 page of the app itself (no API call): any answer below 500 means the server runs.
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:4321/').then((r) => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # ---- optional: the operator panel (its API routes are not built yet, apps/api/src/modules/admin/README.md) ---------------------
+  admin:
+    <<: *app
+    profiles: [admin]
+    image: dozor/admin:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build)}
+    depends_on:
+      api: { condition: service_started }
+    environment:
+      PROXY_TARGET: http://api:3000
+      PROXY_PREFIXES: /api/admin/
+      # the operator panel never carries the tenant cookie and opens no WebSocket (apps/admin/vite.config.ts)
+      STRIP_COOKIES: 'on'
+    ports:
+      - '${DOZOR_BIND:-127.0.0.1}:${DOZOR_ADMIN_PORT:-8082}:8080'
+
+  # ---- optional: the landing and docs site (static) ------------------------------------------------------------------------------
+  site:
+    <<: *app
+    profiles: [site]
+    image: dozor/site:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build)}
+    ports:
+      - '${DOZOR_BIND:-127.0.0.1}:${DOZOR_SITE_PORT:-8083}:8080'
+
+  # ---- backups: pg_dump on a schedule into DOZOR_BACKUP_DIR (backup/backup.sh) ---------------------------------------------------
+  backup:
+    image: timescale/timescaledb:2.17.2-pg16
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      # the first backup is taken right at the start: after the migrations, never of an empty schema
+      migrate: { condition: service_completed_successfully }
+    network_mode: service:postgres
+    user: '70:70'
+    entrypoint: ['sh', '/etc/dozor/backup/backup.sh']
+    command: ['loop']
+    environment:
+      PGPASSWORD: ${DOZOR_PG_SUPERUSER_PASSWORD:?set DOZOR_PG_SUPERUSER_PASSWORD in the environment file}
+      DOZOR_BACKUP_INTERVAL_HOURS: ${DOZOR_BACKUP_INTERVAL_HOURS:-24}
+      DOZOR_BACKUP_KEEP_DAYS: ${DOZOR_BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ${DOZOR_BACKUP_DIR:-./backups}:/backups
+      - ./backup:/etc/dozor/backup:ro
+      - ./postgres:/etc/dozor/postgres:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    logging: *logging
+
+  # ---- optional: TLS in front (Caddy, automatic certificates). An open choice of the owner; default off -------------------------
+  proxy:
+    profiles: [proxy]
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    depends_on:
+      web: { condition: service_started }
+      status: { condition: service_started }
+    environment:
+      DOZOR_APP_DOMAIN: ${DOZOR_APP_DOMAIN:-}
+      DOZOR_STATUS_DOMAIN: ${DOZOR_STATUS_DOMAIN:-}
+      DOZOR_ACME_EMAIL: ${DOZOR_ACME_EMAIL:-}
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    logging: *logging
+    networks: [dozor]
+
+networks:
+  dozor:
+    ipam:
+      config:
+        - subnet: ${DOZOR_SUBNET:-172.29.73.0/24}
+
+volumes:
+  pgdata:
+  redisdata:
+  rabbitmqdata:
+  ca:
+  certs:
+  caddydata:
+  caddyconfig:

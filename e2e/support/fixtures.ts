@@ -1,17 +1,15 @@
-// Fixtures of the e2e suite: theme, the contract bridge (a TEST SHIM for D1-D3, task T-374, see README.md), console and network
-// capture, a screen check (full-page screenshot + axe), known-defect bookkeeping, and helpers that sign a fresh person up.
+// Fixtures of the e2e suite: theme, console and network capture, a screen check (full-page screenshot + axe), known-defect bookkeeping,
+// and helpers that sign a fresh person up. The panel runs as it ships against the real API (the contract bridge is gone, T-374).
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
-import { type BrowserContext, expect, type Page, type Response, test as base } from '@playwright/test';
+import { expect, type Page, test as base } from '@playwright/test';
 import { MAILPIT_URL, WEB_URL } from './env';
 
 export interface Options {
   theme: 'dark' | 'light';
-  /** On: the shim of README.md "Contract bridge" (D1-D3, T-374). Off (default): the panel exactly as it ships. */
-  bridge: boolean;
 }
 
 export interface Org {
@@ -20,12 +18,9 @@ export interface Org {
   slug: string;
 }
 
-export interface BridgeState {
+/** The company a test made through the API: its own API calls name it in `X-Dozor-Org` (the panel sends the header itself). */
+export interface CompanyState {
   org: Org | null;
-  /** The answer of a `POST /orgs` being read; requests wait for it before they decide on the company header. */
-  pending: Promise<void> | null;
-  /** What the bridge could not do (an upstream error of `/me/orgs`): fails the test. */
-  errors: string[];
 }
 
 export interface Problem {
@@ -39,81 +34,25 @@ export interface Problem {
 export const PASSWORD = 'Correct-Horse-Battery-77';
 const ARTIFACTS = process.env['DOZOR_E2E_ARTIFACTS'] ?? join(tmpdir(), 'dozor-e2e-artifacts');
 
+/** A defect of the tracker the run still meets: the description names its task; matches() recognises it (kind, screens, elements). */
+export interface KnownDefect {
+  description: string;
+  matches(problem: Problem): boolean;
+}
+
 /**
  * Defects already in the tracker. A problem that matches one, on the screens and elements where it was found, is recorded as an
- * annotation, not as a failure; the same kind of problem anywhere else fails the test. D12 (T-376) and D13 (T-375) are in the
- * tracker but are kept red on purpose (README.md).
+ * annotation, not as a failure; the same kind of problem anywhere else fails the test. None is open now: D1-D15 are fixed and asserted
+ * (README.md); a new entry names its task and the selectors it was seen on (`onlyOn`).
  */
-export const KNOWN = {
-  D1: 'T-374 D1: the panel sends no unsafe request without a dozor_csrf cookie, the API never sets one',
-  D2: 'T-374 D2: GET /api/v1/me/orgs answers 404, the panel cannot load the account',
-  D3: 'T-374 D3: the panel sends no X-Dozor-Org on paths without {org}',
-  D4: 'T-375 D4: ForbiddenError logged by the router guard on first sign-in, before the company exists',
-  D5: 'T-375 D5: on-call empty state "Создать расписание" links to /schedules/new, a 404',
-  D7: 'T-375 D7: GET /services/{id}/checks?limit=100 answers 400, the SLO dialog offers no checks',
-  D8: 'T-375 D8: axe label-content-name-mismatch (scope switcher trigger, archive button)',
-  D9: 'T-376 D9: light theme colour contrast below WCAG AA',
-  D11: 'T-375 D11: axe link-in-text-block on the sign-up page',
-} as const;
+export const KNOWN: readonly KnownDefect[] = [];
 
-/** The elements each axe finding was seen on (selectors as axe prints them). */
-const D8_NODES = [/^#_r_\w+_-trigger$/, /^button\[aria-label="Архивировать окружение [^"]+"\]$/];
-const D11_NODES = [/^a\[href\$="accept"\]$/, /^\.auth-link$/];
-// light theme only; button[form="env-name-form"] is D12 and stays red on purpose
-const D9_NODES = [
-  /^\.app-switcher-env$/,
-  /^\.inc-note$/,
-  /^\.states-code$/,
-  /^(#_r_\w+_ > )?\.dz-text-muted(:nth-child\(\d+\))?$/,
-  /^(#_r_\w+_ > )?\.dz-seg-opt(:nth-child\(\d+\))?$/,
-  /^#_r_\w+_-hint$/,
-  /^#ob-(need-one|prod-note)$/,
-  /^\.ob-(count|lead|hint)$/,
-  /^\.ob-note\.dz-text-muted(:nth-child\(\d+\))?$/,
-  /^\.ob-row-head > span(:nth-child\(\d+\))?$/,
-  /^\.ob-add > \.dz-text-muted$/,
-  /^\.auth-divider$/,
-  /^\.policies-(sub|notice)$/,
-  /^(section(\[aria-labelledby="policies-applies-title"\])? > |\.policies-sim-(box|head) > )?\.policies-quiet(\.dz-text-muted)?(\[role="status"\])?(:nth-child\(\d+\))?$/,
-  /^(ul > )?li(:nth-child\(\d+\))?$/,
-  /^p(:nth-child\(\d+\))?$/,
-];
-/** Screens of the first sign-in, where the guard logs D4 (the company does not exist yet). */
-/** The SLO screens: the dialog loads the checks while the empty state is still the current screen. */
-const D7_SCREENS = new Set(['slo-empty', 'slo-new']);
-const D4_SCREENS = new Set(['verify-email', 'onboarding-company']);
-
-const onlyOn = (p: Problem, allowed: RegExp[]): boolean =>
+/** Every element of an axe finding is one of the allowed selectors (as axe prints them). */
+export const onlyOn = (p: Problem, allowed: RegExp[]): boolean =>
   p.nodes.length > 0 && p.nodes.every((n) => allowed.some((r) => r.test(n)));
 
-function knownDefect(p: Problem, all: readonly Problem[], theme: Options['theme'], bridge: boolean): keyof typeof KNOWN | null {
-  if (p.kind === 'axe') {
-    if (/label-content-name-mismatch/.test(p.text) && onlyOn(p, D8_NODES)) return 'D8';
-    if (/link-in-text-block/.test(p.text) && onlyOn(p, D11_NODES)) return 'D11';
-    if (theme === 'light' && /color-contrast/.test(p.text) && onlyOn(p, D9_NODES)) return 'D9';
-    return null;
-  }
-  if (/ForbiddenError/.test(p.text) && D4_SCREENS.has(p.screen)) return 'D4';
-  const d7 = (t: string): boolean => /\/checks\?limit=100/.test(t);
-  if (
-    D7_SCREENS.has(p.screen) &&
-    (d7(p.text) ||
-      (p.kind === 'console' &&
-        /status of 400 \(Bad Request\)/.test(p.text) &&
-        all.some((o) => o.screen === p.screen && d7(o.text))))
-  )
-    return 'D7';
-  // D2 only where the panel runs as it ships (with the bridge /me/orgs is answered by the test)
-  const d2 = (t: string): boolean => /\/me\/orgs/.test(t) || /SessionLoadError/.test(t);
-  if (
-    !bridge &&
-    (d2(p.text) ||
-      (p.kind === 'console' &&
-        /status of 404 \(Not Found\)/.test(p.text) &&
-        all.some((o) => o.screen === p.screen && d2(o.text))))
-  )
-    return 'D2';
-  return null;
+function knownDefect(p: Problem): KnownDefect | undefined {
+  return KNOWN.find((k) => k.matches(p));
 }
 
 /** Expected noise: the anonymous session probe before sign-in answers 401 by design (the browser logs it as a console error). */
@@ -124,8 +63,8 @@ function expected(problem: Problem): boolean {
 }
 
 /** Records a known defect of the tracker on the current test (shown in the report; a new regression has no such line). */
-export function noteKnown(id: keyof typeof KNOWN): void {
-  const description = KNOWN[id];
+export function noteKnown(defect: KnownDefect): void {
+  const { description } = defect;
   const annotations = test.info().annotations;
   if (!annotations.some((a) => a.type === 'known-defect' && a.description === description))
     annotations.push({ type: 'known-defect', description });
@@ -135,90 +74,22 @@ export function uniqueEmail(tag: string): string {
   return `qa-${tag}-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}@e2e.dozor.test`;
 }
 
-const ORG_PATH = /^\/api\/v1\/orgs\/?$/;
-
-/**
- * The contract bridge (T-374): the API sets no `dozor_csrf` cookie (D1), has no `GET /me/orgs` (D2) and needs `X-Dozor-Org` on
- * paths without `{org}`, which the panel never sends (D3). The bridge
- *  - sets the cookie;
- *  - lets every request go on in the browser's own network stack (route.continue: cookies, Sec-Fetch-*, redirects are real), adding
- *    `X-Dozor-Org` only when the request has none and the company is known;
- *  - learns the company from the answer of the panel's own `POST /orgs`;
- *  - answers `GET /me/orgs` (the only request it fulfils) from `GET /orgs/{id}` and `GET /environments`; an upstream answer that
- *    is not 2xx is passed through with its status, and the error is recorded so the test fails.
- */
-async function installBridge(context: BrowserContext, state: BridgeState): Promise<void> {
-  const host = new URL(WEB_URL).hostname;
-  await context.addCookies([{ name: 'dozor_csrf', value: 'e2e-bridge', domain: host, path: '/' }]);
-  context.on('response', (response: Response) => {
-    const request = response.request();
-    if (request.method() !== 'POST' || !ORG_PATH.test(new URL(request.url()).pathname) || !response.ok()) return;
-    state.pending = response.json().then(
-      (org: unknown) => {
-        state.org = org as Org;
-      },
-      (error: unknown) => {
-        state.errors.push(`bridge: the answer of POST /orgs is not JSON (${String(error)})`);
-      },
-    );
-  });
-  await context.route(/\/api\/v1\//, async (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
-    if (state.pending !== null) await state.pending;
-    if (url.pathname === '/api/v1/me/orgs' && request.method() === 'GET') {
-      if (state.org === null) return route.fulfill({ json: { items: [] } });
-      try {
-        const headers = { 'X-Dozor-Org': state.org.id, Accept: 'application/json' };
-        const timeout = 15_000;
-        const org = await context.request.get(`${url.origin}/api/v1/orgs/${state.org.id}`, { headers, timeout });
-        const envs = await context.request.get(`${url.origin}/api/v1/environments`, { headers, timeout });
-        for (const upstream of [org, envs]) {
-          if (!upstream.ok()) {
-            state.errors.push(`bridge: ${upstream.url()} answered ${upstream.status()} while building /me/orgs`);
-            return route.fulfill({ status: upstream.status(), body: await upstream.body(), headers: upstream.headers() });
-          }
-        }
-        const o = (await org.json()) as Record<string, unknown>;
-        const e = (await envs.json()) as { items?: unknown[] } | unknown[];
-        const list = (Array.isArray(e) ? e : (e.items ?? [])) as { id: string; key: string; name: string }[];
-        const item = { id: o['id'], name: o['name'], slug: o['slug'], timezone: o['timezone'], role: 'owner', env_scope: null };
-        return route.fulfill({
-          json: { items: [{ ...item, environments: list.map((x) => ({ id: x.id, key: x.key, name: x.name })) }] },
-        });
-      } catch (error) {
-        state.errors.push(`bridge: /me/orgs could not be built (${String(error)})`);
-        return route.fulfill({
-          status: 502,
-          json: { error: { code: 'e2e_bridge', message: 'the bridge could not build /me/orgs' } },
-        });
-      }
-    }
-    const headers = request.headers();
-    const absent = !Object.keys(headers).some((k) => k.toLowerCase() === 'x-dozor-org');
-    if (state.org === null || !absent) return route.continue();
-    return route.continue({ headers: { ...headers, 'x-dozor-org': state.org.id } });
-  });
-}
-
 export interface Qa {
   /** Full-page screenshot and an axe scan of the current state, named after the screen. */
   screen(name: string): Promise<void>;
   problems: Problem[];
 }
 
-export const test = base.extend<Options & { bridgeState: BridgeState; qa: Qa }>({
+export const test = base.extend<Options & { companyState: CompanyState; qa: Qa }>({
   theme: ['dark', { option: true }],
-  bridge: [false, { option: true }],
-  bridgeState: async ({}, use) => {
-    await use({ org: null, pending: null, errors: [] });
+  companyState: async ({}, use) => {
+    await use({ org: null });
   },
-  context: async ({ context, theme, bridge, bridgeState }, use) => {
+  context: async ({ context, theme }, use) => {
     if (theme === 'light') await context.addInitScript(() => window.localStorage.setItem('dozor.theme', 'light'));
-    if (bridge) await installBridge(context, bridgeState);
     await use(context);
   },
-  qa: async ({ page, theme, bridge, bridgeState }, use, testInfo) => {
+  qa: async ({ page, theme }, use, testInfo) => {
     const problems: Problem[] = [];
     const minor: { screen: string; impact: string | null | undefined; id: string; nodes: number }[] = [];
     let current = 'start';
@@ -269,14 +140,13 @@ export const test = base.extend<Options & { bridgeState: BridgeState; qa: Qa }>(
     const real = problems.filter((p) => !expected(p));
     const unknown: Problem[] = [];
     for (const p of real) {
-      const id = knownDefect(p, real, theme, bridge);
-      if (id === null) unknown.push(p);
-      else noteKnown(id);
+      const known = knownDefect(p);
+      if (known === undefined) unknown.push(p);
+      else noteKnown(known);
     }
     await testInfo.attach('problems.json', { body: JSON.stringify(real, null, 2), contentType: 'application/json' });
     await testInfo.attach('axe-moderate-minor.json', { body: JSON.stringify(minor, null, 2), contentType: 'application/json' });
     // Soft: the journey runs to its end; the test still fails on an UNKNOWN console error, failed request or serious axe violation.
-    expect.soft(bridgeState.errors, 'contract bridge errors').toEqual([]);
     expect
       .soft(
         unknown.filter((p) => p.kind !== 'axe'),
@@ -328,7 +198,13 @@ export async function emailCode(email: string): Promise<string> {
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 /** A JSON call of the API through the web origin, with the session cookie of the page and the company header. */
-export async function api<T = unknown>(page: Page, state: BridgeState, method: Method, path: string, body?: unknown): Promise<T> {
+export async function api<T = unknown>(
+  page: Page,
+  state: CompanyState,
+  method: Method,
+  path: string,
+  body?: unknown,
+): Promise<T> {
   const headers: Record<string, string> = { Origin: WEB_URL, Accept: 'application/json' };
   if (state.org !== null) headers['X-Dozor-Org'] = state.org.id;
   if (method === 'POST') headers['Idempotency-Key'] = randomUUID();
@@ -348,7 +224,7 @@ export function itemsOf<T>(raw: { items?: T[] } | T[]): T[] {
 }
 
 /** Sign-up, code and a company through the API (the screens of the sign-up are covered by prototype2.spec.ts). */
-export async function signUpWithCompany(page: Page, state: BridgeState, tag: string): Promise<{ email: string; org: Org }> {
+export async function signUpWithCompany(page: Page, state: CompanyState, tag: string): Promise<{ email: string; org: Org }> {
   const email = uniqueEmail(tag);
   await api(page, state, 'POST', '/auth/signup', { email, password: PASSWORD });
   const code = await emailCode(email);
@@ -367,7 +243,7 @@ export async function signUpWithCompany(page: Page, state: BridgeState, tag: str
 }
 
 /** The production environment of the company. */
-export async function productionEnv(page: Page, state: BridgeState): Promise<{ id: string; key: string }> {
+export async function productionEnv(page: Page, state: CompanyState): Promise<{ id: string; key: string }> {
   const list = itemsOf(
     await api<{ items?: { id: string; key: string }[] } | { id: string; key: string }[]>(page, state, 'GET', '/environments'),
   );
@@ -379,7 +255,7 @@ export async function productionEnv(page: Page, state: BridgeState): Promise<{ i
 /** A service (base URL in production) with a heartbeat check (cron every minute, no grace); the check id and its ping path. */
 export async function heartbeatCheck(
   page: Page,
-  state: BridgeState,
+  state: CompanyState,
   name: string,
   baseUrl: string | null = null,
 ): Promise<{ serviceId: string; checkId: string; pingPath: string }> {

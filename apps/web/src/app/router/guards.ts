@@ -50,9 +50,18 @@ export function safeNextPath(value: unknown, origin: string = window.location.or
   return result.startsWith('//') ? null : result;
 }
 
+/** The wizard where an account without a company creates or joins one (O2-O4), when a feature registers it (signed-in access). */
+export const ONBOARDING_PATH = '/onboarding';
+
 export interface GuardOptions {
   /** Path of the public sign-in route, when a feature provides one. */
   loginPath: string | null;
+  /**
+   * Path of the onboarding wizard, when a feature provides one (ONBOARDING_PATH with `signed-in` access): an account WITHOUT a company
+   * that opens a page needing a role in one (a reload of `/`, a bookmark) is sent there by the guard instead of failing with
+   * ForbiddenError (T-375 D4, T-374). A user with a company is never sent there: a role denial stays a denial.
+   */
+  onboardingPath: string | null;
 }
 
 /** No session: to the sign-in route (with a safe return address) or, without one, the built-in screen. A failed bootstrap: a retry screen. */
@@ -82,5 +91,10 @@ export async function requireAccess(services: AppServices, access: RouteAccess, 
   if (access.kind === 'public') return;
   const state = await services.session.ready();
   if (state.status !== 'authenticated') noSession(state, location, options);
-  if (!canAccess(access, state)) throw new ForbiddenError();
+  if (canAccess(access, state)) return;
+  if (state.company === null && access.kind === 'role' && options.onboardingPath !== null) {
+    // eslint-disable-next-line @typescript-eslint/only-throw-error -- redirect() is thrown by design of the router
+    throw redirect({ href: options.onboardingPath, replace: true });
+  }
+  throw new ForbiddenError();
 }

@@ -6365,7 +6365,7 @@
       ]
     },
     {
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "notes": [],
       "id": "T-167",
       "title": "Web screens of T-038, T-039, T-040, T-041, T-064, T-076 against the real services/checks endpoints (split from T-032)",
@@ -6395,7 +6395,9 @@
         "heartbeat and graph stop importing QueryState, ActionError and listQueryTexts from features/agents/shared.tsx: move them to app/public (or an app/actor.ts re-exported by it) or @dozor/ui (T-168 review)",
         "the check test form sends service_id (an HTTP test without it is validation_failed since T-166)",
         "the T-076 heartbeat fake matches the real API: answers {ok:true}, unknown tokens a uniform 404, POST only, token from the check (T-074)"
-      ]
+      ],
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-21T18:10:35.984Z"
     },
     {
       "id": "T-168",
@@ -13633,18 +13635,30 @@
         "apps/worker/src/results/writer.statements.integration.ts",
         "apps/api/src/modules/deploys/link.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "the engine links at opening using the existing findDeployLink rule",
         "the API backward link stays",
         "tests incl. the 30-min boundary"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 6d33db57; worker incidents 113, core 29, api deploys 58; IT deploy-link + writer.statements 16/16 on t379a; main gate GREEN"
+      ],
+      "review": "reviewer ACCEPT (no blockers), lock order checked",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-21T15:26:55.023Z"
+      "claimedAt": "2026-12-21T15:26:55.023Z",
+      "verification": {
+        "gate": null,
+        "waived": "manual Android and prod compose checks do not apply to this backend change; main gate GREEN",
+        "review": "reviewer ACCEPT (no blockers), lock order checked",
+        "skipped": [
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-21T18:10:16.898Z"
+      }
     },
     {
       "id": "T-380",
@@ -13663,7 +13677,8 @@
         "packages/database/src/models/ops/ops.test.ts",
         "apps/api/src/modules/slo/slo.integration.ts",
         "apps/worker/src/notifier/**",
-        "packages/database/migrations/0004-16*"
+        "packages/database/migrations/0004-16*",
+        "packages/database/src/models/ops/area.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -14050,7 +14065,9 @@
       "owns": [
         "packages/contracts/src/search/**",
         "apps/api/src/modules/search/**",
-        "apps/web/src/features/search/source.ts"
+        "apps/web/src/features/search/source.ts",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/all-endpoints.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -14632,7 +14649,7 @@
         "apps/api/src/modules/ws/address.test.ts",
         "apps/web/src/features/states/DozorNotices.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the test is deterministic (no wall-clock waits that scale with load) and passes 20 runs in a row under the full gate",
         "behaviour under test unchanged",

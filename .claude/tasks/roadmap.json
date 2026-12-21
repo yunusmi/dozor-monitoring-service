@@ -14162,7 +14162,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a discovered host:port equal to another service address of the same company (any environment base_url host and port) adds an unconfirmed dependency edge with source traffic, once (idempotent on repeated discoveries)",
         "no edge across companies, no edge to the service itself",
@@ -14174,8 +14174,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T12:09:44.840Z"
     },
     {
       "id": "T-402",

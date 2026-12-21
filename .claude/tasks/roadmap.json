@@ -14303,7 +14303,7 @@
         "apps/android/app/src/testDemo/java/dev/dozor/profile/**",
         "apps/android/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "screens per mockup against the real API",
         "unit tests; builds"

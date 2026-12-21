@@ -13746,7 +13746,7 @@
       "id": "T-384",
       "phase": 1,
       "priority": "P2",
-      "title": "POST /checks/test through an agent (relay like run-now) and for kafka, k8s and node kinds (handoff gap, coverage re-audit 2026-12-21)",
+      "title": "POST /checks/test for kafka, k8s and node kinds from the cloud (the agent location moved to T-410) (handoff gap, coverage re-audit 2026-12-21)",
       "agent": "backend",
       "model": "opus",
       "deps": [],
@@ -13758,8 +13758,9 @@
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
-        "a test of an agent location runs on the agent and returns its result or a clear timeout",
-        "kafka/k8s/node tests run",
+        "kafka/k8s/node tests run from the cloud under the cloud address policy",
+        "a test through an agent stays a clear 409 until T-410",
+        "from the T-384 run: the test path refuses to send postgres, redis and rabbitmq passwords without TLS from the cloud, like the worker (Q-86 interim refuse)",
         "tests"
       ],
       "evidence": [],
@@ -14507,6 +14508,40 @@
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-21T15:26:55.966Z"
+    },
+    {
+      "id": "T-410",
+      "phase": 1,
+      "priority": "P2",
+      "title": "POST /checks/test through an agent: agent protocol check.test / test.result with a request id, agent runs a draft once, API relays and waits (split from T-384; the run_now relay cannot carry a draft)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-384"
+      ],
+      "owns": [
+        "packages/contracts/src/agent-protocol/**",
+        "apps/agent/src/**",
+        "apps/api/src/modules/agents/**",
+        "apps/api/src/modules/checks/probe.ts",
+        "apps/api/src/modules/checks/checks.controller.ts",
+        "apps/api/src/modules/checks/checks.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a test of an agent location runs on the agent and returns its result or a clear timeout or agent_offline",
+        "a late result is dropped",
+        "another company's agent result is never accepted",
+        "secret values only from what the agent already holds via config.sync (otherwise secret_missing), never through RabbitMQ in clear",
+        "bounded per agent",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

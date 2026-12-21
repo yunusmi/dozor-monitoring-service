@@ -6,5 +6,7 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+# The Firebase config is per deployment and never committed: see README.md ("Push (FCM, T-373)").
+google-services.json
 # The wrapper jar is not committed: see README.md ("Gradle wrapper").
 gradle/wrapper/gradle-wrapper.jar

@@ -1,9 +1,11 @@
 // Where secrets are used, read from the configs of the checks. A check references a secret only as `{secret: name}` (contracts,
 // check-config.ts), at any depth of its config (password, ca, auth, token, headers[*]). `used_by` is DERIVED from these references
 // on every read, so it is right whoever wrote the check; the column secrets.used_by of DATA_MODEL is not read (T-033 report).
+// Channels of the alerting module that name a secret (webhook `hmac_secret`, telegram `bot_token`) are uses too (T-177, T-370):
+// `channelUses`, read when a value is written and before a rename, retype or deletion; they are not in `used_by` (check ids).
 import type { TenantScope } from '@dozor/database/client';
 import { type ApiModels, FoundationError } from '../../app/index.ts';
-import { webhookChannelsSigningWith } from '../alerting/store.ts';
+import { channelsNamingSecret, type SecretChannel } from '../alerting/store.ts';
 import type { CheckUse } from './access.ts';
 import type { HeaderUse } from './values.ts';
 
@@ -54,17 +56,49 @@ export async function headerUses(tenant: Tenant, name: string): Promise<HeaderUs
   });
 }
 
-/**
- * Webhook channels that sign with the secret of this name (`hmac_secret: {secret}` of a channel config; the alerting module, T-310).
- * The channels API checks every value with webhookSecretProblem when it saves the reference; this count makes a value written later
- * (create, rotation, rename onto the name) pass the same rule, and keeps a deletion, a rename or a new type from breaking the channel.
- */
-export async function webhookUses(tenant: Tenant, name: string): Promise<number> {
-  return channelCount(await webhookChannelsSigningWith(tenant, name));
+/** How many of the channels that name a secret a refusal names (the message stays short; the rest is "and N more"). */
+export const MAX_NAMED_CHANNELS = 5;
+/** The longest channel name a refusal repeats; a longer stored one is cut. */
+const MAX_SHOWN_CHANNEL_NAME = 100;
+
+/** The channels that name a secret (T-177 webhooks, T-370 telegram bots): the first MAX_NAMED_CHANNELS by name, and the totals. */
+export interface ChannelUses {
+  readonly named: readonly SecretChannel[];
+  /** Webhook channels that sign with the secret (`hmac_secret`). */
+  readonly webhooks: number;
+  /** Telegram channels whose company bot it is (`bot_token`). */
+  readonly telegrams: number;
 }
+
+/**
+ * The channels of the alerting module that name the secret of this name: webhook channels that sign with it (`hmac_secret: {secret}`,
+ * T-310) and telegram channels whose company bot it is (`bot_token: {secret}`, INTERIM Q-11; counted since T-370). The channels API checks
+ * every value when it saves the reference (webhookSecretProblem, the BotFather form); these counts make a value written later (create,
+ * rotation, rename onto the name) pass the same rule, and keep a deletion, a rename or a new type from breaking the channel.
+ */
+export async function channelUses(tenant: Tenant, name: string): Promise<ChannelUses> {
+  const found = await channelsNamingSecret(tenant, name, MAX_NAMED_CHANNELS);
+  return { named: found.named, webhooks: channelCount(found.webhooks), telegrams: channelCount(found.telegrams) };
+}
+
+/** Whether any channel names the secret. */
+export const channelsUse = (uses: ChannelUses): boolean => uses.webhooks + uses.telegrams > 0;
 
 /** A count that is not a count (NaN, negative, fractional) would read as "no channel" and let any value through: fail closed. */
 export function channelCount(value: number): number {
-  if (!Number.isSafeInteger(value) || value < 0) throw new FoundationError('the webhook channels of a secret cannot be counted');
+  if (!Number.isSafeInteger(value) || value < 0) throw new FoundationError('the channels of a secret cannot be counted');
   return value;
+}
+
+const shownName = (name: string): string => (name.length > MAX_SHOWN_CHANNEL_NAME ? `${name.slice(0, MAX_SHOWN_CHANNEL_NAME)}…` : name);
+
+/**
+ * The sentence of a 409: the channels by their stored name and kind, and how many more there are. Never a config (a webhook URL, a chat
+ * id) nor a value of the secret (a signing key, a bot token): only the labels the company gave its channels.
+ */
+export function channelsRefusal(uses: ChannelUses): string {
+  const total = uses.webhooks + uses.telegrams;
+  const names = uses.named.map((channel) => `"${shownName(channel.name)}" (${channel.type})`).join(', ');
+  const more = total > uses.named.length ? ` and ${String(total - uses.named.length)} more` : '';
+  return `notification channels use this secret: ${names}${more}; change them first`;
 }

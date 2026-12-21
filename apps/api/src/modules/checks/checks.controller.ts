@@ -21,12 +21,13 @@ import { companyEnvIds, loadService, serialiseCompany, shareCompany, type Stored
 import { assertMayChangeCheck, callerScope, checkNotFound, checkObject, checkView as seeCheck, serviceEnvIdsOf } from './access.ts';
 import { TEST_RUNS, type TestRuns } from './gate.ts';
 import { notRunningReason, runEnvIdsOf } from './not-running.ts';
+import { resumeCloudRuns } from './pause.ts';
 import { readResults } from './results.ts';
 import { type AgentRun, RUN_NOW_CAPS, RUN_NOW_GATE, RunNowGate, runNowAnswer, runNowTimedOut } from './run-now.ts';
 import { PROBE_TOOLS, type ProbeTools, type TestDraft, runsFromTheCloud, TEST_DEFAULT_TIMEOUT_MS, TEST_MAX_TIMEOUT_MS, TEST_PROBE_CAPS, testProbe } from './probe.ts';
 import { assertHeadersUsable, assertLimitedMayUse, lockReferenced, secretRefs, valuesForRun } from './secrets.ts';
 import { plannedSslChecks, SSL_DEFAULTS } from './ssl.ts';
-import { type CheckKind, countChecksOf, loadAgents, loadAllChecks, loadCheck, loadChecksOf, loadServicesForReasons, type StoredCheck, type Tenant } from './store.ts';
+import { type CheckKind, countChecksOf, loadAgents, loadAllChecks, loadCloudPaused, loadCheck, loadChecksOf, loadServicesForReasons, type StoredCheck, type Tenant } from './store.ts';
 import { agentIdsOf, checkAddresses, checkHeartbeat, checkHttpEndpoints, checkTiming, hostOrThrow, viaOf } from './validate.ts';
 import { COUNT_SCAN_LIMIT, enforceLimits, subjectToLimits } from './unverified.ts';
 import { checkAudit, checkLabel, checkView } from './view.ts';
@@ -174,11 +175,13 @@ export class NotRunningController {
     // One statement for every service the checks belong to, with only what the reasons and the label need.
     const services = await loadServicesForReasons(tenant, [...new Set(checks.map((check) => check.serviceId))]);
     const agents = await loadAgents(tenant, [...new Set(checks.flatMap((check) => agentIdsOf(check.runFrom)))]);
+    // T-353: checks whose cloud runs are paused (domain_revoked).
+    const paused = await loadCloudPaused(tenant);
     const items: unknown[] = [];
     for (const check of checks.slice(0, NOT_RUNNING_SCAN)) {
       const service = services.get(check.serviceId);
       if (service === undefined) continue;
-      const reason = notRunningReason(check, service, envIds, agents);
+      const reason = notRunningReason(check, service, envIds, agents, paused.has(check.id));
       if (reason === null || !seeCheck(ctx, check.envIds, serviceEnvIdsOf(service), envIds).visible) continue;
       items.push({ id: check.id, kind: check.kind, name: checkLabel(check), service_id: service.id, service_name: service.name, reason });
     }
@@ -467,6 +470,9 @@ export class ChecksController {
     const after = await loadCheck(tenant, stored.id);
     if (after === null) throw new FoundationError('a check written in this transaction is missing');
     await ctx.audit.record({ objectType: 'check', objectId: stored.id, before: checkAudit(stored), after: checkAudit(after) });
+    // A paused check (T-353) the limits allowed as saved now is not over them any more: its cloud runs resume (audited, cause check_saved).
+    // Judged only when the reach changed, under the company row; any other save leaves the pause as it is.
+    if (reach) await resumeCloudRuns(tenant, ctx.audit, [stored.id], { cause: 'check_saved' });
     // The SSL checks of the https hosts are judged against the limits, so only when the reach changed (and the company row is held).
     if (reach) await this.addSslChecks(ctx, tenant, after, service, envIds);
     return this.shown(ctx, after, service, envIds);

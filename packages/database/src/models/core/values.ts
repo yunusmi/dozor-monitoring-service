@@ -57,6 +57,8 @@ export const COLUMN_VALUES: Readonly<Record<string, readonly string[]>> = {
   'service_deps.source': DEP_SOURCES,
   'checks.kind': CHECK_KINDS,
   'checks.severity': SEVERITIES,
+  // 0004-13 (T-353): why the cloud runs of a check are paused
+  'checks.cloud_paused_reason': ['domain_revoked'],
   'secrets.type': SECRET_TYPES,
   'idempotency_keys.actor_type': IDEMPOTENCY_ACTORS,
 };

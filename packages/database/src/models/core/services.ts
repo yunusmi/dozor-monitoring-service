@@ -113,6 +113,10 @@ export function defineCheck(sequelize: Sequelize) {
     declare heartbeatTokenHash: CreationOptional<Buffer | null>;
     /** Envelope of @dozor/crypto, purpose `heartbeat-token`. */
     declare heartbeatTokenEnc: CreationOptional<Buffer | null>;
+    /** T-353 (0004-13): why its cloud runs are paused (core CLOUD_PAUSE_REASONS), null while they run; never inserted. */
+    declare cloudPausedReason: CreationOptional<'domain_revoked' | null>;
+    /** Since when they are paused; set exactly with the reason. */
+    declare cloudPausedAt: CreationOptional<Date | null>;
     declare createdAt: CreationOptional<Date>;
     declare updatedAt: CreationOptional<Date>;
   }
@@ -133,6 +137,8 @@ export function defineCheck(sequelize: Sequelize) {
       minLocations: integer('min_locations', 2),
       heartbeatTokenHash: bytesOrNull('heartbeat_token_hash'),
       heartbeatTokenEnc: bytesOrNull('heartbeat_token_enc'),
+      cloudPausedReason: textOrNull('cloud_paused_reason'),
+      cloudPausedAt: timeOrNull('cloud_paused_at'),
       createdAt: filled('created_at'),
       updatedAt: filled('updated_at'),
     },

@@ -8461,7 +8461,7 @@
         "apps/android/app/src/main/res/values/strings.xml",
         "apps/android/app/src/main/res/values-en/strings.xml"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "both apps show tries left from the header",
         "pairing QR life follows expires_at",
@@ -8472,7 +8472,8 @@
         "remember is not sent by the apps"
       ],
       "evidence": [
-        "Android part e241262e: Gradle demo+live test/assemble OK (ErrorMapper 19, AuthUiState 6, HttpAuthSource 16, FakeAuthSource 14), mutations 3/3 caught, check-diff OK 13 files; pairing QR life moved to T-403, no OAuth on Android, iOS in T-399"
+        "Android part e241262e: Gradle demo+live test/assemble OK (ErrorMapper 19, AuthUiState 6, HttpAuthSource 16, FakeAuthSource 14), mutations 3/3 caught, check-diff OK 13 files; pairing QR life moved to T-403, no OAuth on Android, iOS in T-399",
+        "Android part: review r1 ACCEPT; e241262e Gradle demo+live test/assemble OK, mutations 3/3; pairing QR life in T-403, iOS in T-399"
       ],
       "review": null,
       "blockers": [],

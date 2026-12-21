@@ -13464,19 +13464,20 @@
         "packages/ui/**",
         "apps/web/src/features/**/*.css"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "axe color-contrast clean in the light theme on every e2e screen",
         "dark theme unchanged or better"
       ],
       "evidence": [
-        "ccb7f3e2: ui contrast/tokens/kit browser tests 128 pass, web 2306/2306, lint/typecheck, check-diff OK 20 files, gate GREEN; E2E axe run pending (stand)"
+        "ccb7f3e2: ui contrast/tokens/kit browser tests 128 pass, web 2306/2306, lint/typecheck, check-diff OK 20 files, gate GREEN; E2E axe run pending (stand)",
+        "r1: app-switcher env line hover 4.10 light / 3.64 dark; missing muted-on-neutral-800 pairs; degraded vs up bars luminance"
       ],
       "review": null,
       "blockers": [
         "Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA)"
       ],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-21T10:49:52.243Z"
     },

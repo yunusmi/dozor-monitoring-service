@@ -9,7 +9,6 @@ import dev.dozor.auth.SessionObserver
 import dev.dozor.auth.SessionState
 import dev.dozor.core.api.ApiClient
 import dev.dozor.core.api.ApiConfig
-import dev.dozor.core.api.ApiException
 import dev.dozor.core.api.OkHttpTransport
 import dev.dozor.core.api.Region
 import dev.dozor.core.log.DozorLog
@@ -38,7 +37,9 @@ class Press internal constructor(val result: Deferred<AlertResult>, internal val
  *  - [onPage] / [onNewPushToken]: from the FCM service (`DozorMessagingService` through [FcmBridge], see [PushEntry]);
  *  - [act]: a button of the notification ([AlertActionReceiver]) or of D1 ([CriticalAlertActivity]);
  *  - [sessionObserver]: in the container's CompositeSessionObserver. A sign-out, or a session of another account, clears the
- *    shade, closes D1 and drops a pending incident link; a session start registers the device for that account.
+ *    shade, closes D1 and drops a pending incident link; a session start registers the device for that account (asking FCM for
+ *    its token once) and lets [IncidentLinks] open links of that account's pages.
+ * A page is drawn, opened and acted on only for the account it was sent to ([RecipientGuard], T-317).
  * Work runs on [scope], which outlives a receiver and a screen.
  */
 class AlertsGraph(
@@ -55,6 +56,15 @@ class AlertsGraph(
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     /** `critical_allowed` of the registration: the D5 state of this phone. Injectable for the JVM tests. */
     private val criticalAllowed: () -> Boolean = { AlertReadiness.criticalAllowed(AlertSystem.state(app)) },
+    /**
+     * Whose pages are shown here ([PageIntake]): the session's account, null when signed out. While the stored session is still being
+     * read (a push started the process), the account of the last session start ([AlertPrefs.sessionUser]).
+     */
+    private val pageUser: () -> String? = userId,
+    /** The FCM token, asked once per session start ([PushTokenSource]). */
+    private val tokenSource: PushTokenSource = PushTokenSource.NONE,
+    /** Fixed lines only (outcome codes): never an id, a token or a text. */
+    private val log: (String) -> Unit = {},
 ) : PushSink {
     private val _closed = MutableSharedFlow<String>(extraBufferCapacity = 16)
 
@@ -73,21 +83,37 @@ class AlertsGraph(
         onPage(PushParser.parseIncoming(data, clock()) ?: return)
     }
 
-    /** A page already parsed and stamped with its receive time ([PushParser.parseIncoming]; the FCM service via [FcmBridge]). */
+    /**
+     * A page already parsed and stamped with its receive time ([PushParser.parseIncoming]; the FCM service via [FcmBridge]).
+     * Only a page addressed to the signed-in account is drawn; any other one becomes the sign-in notice ([PageIntake]).
+     */
     override fun onPage(push: AlertPush) {
-        if (push is IncidentPush) {
-            // FCM may deliver twice; a page whose token was already pressed is old news.
-            if (push.actionToken != null && spent.contains(push.actionToken)) return
-            if (push.event == PushKeys.EVENT_RECOVERY) _closed.tryEmit(push.incidentId)
+        when (PageIntake.of(push, pageUser(), spent)) {
+            PageIntake.SIGN_IN_NOTICE -> {
+                log("push not_for_this_account")
+                notifier.showSignInNotice()
+            }
+            PageIntake.ALREADY_ANSWERED -> Unit // FCM may deliver twice; a page whose token was already pressed is old news
+            PageIntake.SHOW -> {
+                if (push is IncidentPush && push.event == PushKeys.EVENT_RECOVERY) _closed.tryEmit(push.incidentId)
+                notifier.show(push)
+            }
         }
-        notifier.show(push)
     }
+
+    /** May D1 show (and act on) [push] now? The same rule as for drawing it: only for the account it was sent to. */
+    fun isForThisAccount(push: AlertPush): Boolean = RecipientGuard.mine(push.recipient, pageUser())
 
     /** A new FCM registration token: stored, then the device registration runs for the signed-in account. */
     override fun onNewPushToken(token: String) {
         store.pushToken = token.trim().takeIf { it.isNotEmpty() }
         scope.launch { syncRegistration() }
     }
+
+    /** One FCM path for tokens: the service's ([PushEntry]) and the one asked at a session start check them the same way. */
+    private val bridge = FcmBridge(sink = this, clock = clock, log = log)
+
+    private val registration = RegistrationSync(registrar, store, origin, criticalAllowed, clock)
 
     /** One press. The notification shows "sending" at once and the outcome when it is known. */
     fun act(target: ActionTarget, action: AlertAction): Press {
@@ -121,26 +147,11 @@ class AlertsGraph(
     }
 
     /**
-     * `POST /me/devices` for [user] when the token, the account, the origin or `critical_allowed` changed since the server last
-     * accepted it. A failure is retried at the next chance (a session start, a new token, the D5 card coming back to the screen).
-     * [user] comes from the caller when it knows it: a session start fires before the session state says SignedIn.
+     * `POST /me/devices` for [user] when something changed since the server last accepted it; one at a time, in order
+     * ([RegistrationSync]). [user] comes from the caller when it knows it: a session start fires before the session state says SignedIn.
      */
     suspend fun syncRegistration(user: String? = userId()) {
-        val at = origin()
-        val token = store.pushToken
-        val critical = criticalAllowed()
-        val last = store.lastSent
-        if (user == null || at == null || token == null) return
-        if (!RegistrationPolicy.needed(user, at, token, critical, last)) return
-        val body = RegisterDeviceBody.of(token, critical) ?: return
-        try {
-            registrar.register(body)
-            store.lastSent = RegistrationPolicy.accepted(user, at, body.pushToken, critical, last, clock())
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: ApiException) {
-            // next chance
-        }
+        registration.sync(user)
     }
 
     /** Whom the device is registered to: the session fallback acts only for this owner ([FallbackGuard]). */
@@ -154,19 +165,27 @@ class AlertsGraph(
 
     val sessionObserver: SessionObserver = object : SessionObserver {
         override suspend fun started(region: String?, userId: String) {
-            if (startedUser == userId) return
+            if (startedUser == userId) {
+                IncidentLinks.sessionUser(userId)
+                return
+            }
             startedUser = userId
             // A session of another account than the last one (a sign-out that never reached us, a restored store): nothing of the
             // previous account stays on the screen.
             val previous = store.sessionUser
             if (previous != null && previous != userId) clearShade()
             store.sessionUser = userId
+            // A link tapped before the session was known opens now, and only if its page was sent to this account.
+            IncidentLinks.sessionUser(userId)
             scope.launch { syncRegistration(userId) }
+            // Once per session start: a token whose onNewToken was missed still gets registered (checked like the service's).
+            tokenSource.fetch { token -> bridge.onNewToken(token) }
         }
 
         override suspend fun ended() {
             startedUser = null
             store.sessionUser = null
+            IncidentLinks.sessionUser(null)
             // Spent hashes stay: a token used before the sign-out is still used. The registration record stays too: it says whom
             // the server sends this device's pushes to until another account registers it.
             clearShade()
@@ -231,6 +250,7 @@ class AlertsGraph(
                     null
                 }
             }
+            val log: (String) -> Unit = { DozorLog.d(TAG, it) }
             return AlertsGraph(
                 app = app,
                 handler = AlertActionHandler(tokens, ContainerSessionActions(c, origin), spent, deviceOwner = { prefs.lastSent?.owner }),
@@ -240,8 +260,21 @@ class AlertsGraph(
                 store = prefs,
                 userId = { (c.session.state.value as? SessionState.SignedIn)?.user?.id },
                 origin = origin,
+                pageUser = {
+                    when (val s = c.session.state.value) {
+                        is SessionState.SignedIn -> s.user.id
+                        SessionState.SignedOut -> null
+                        // A push started the process and the stored session is not read yet: the account of the last session
+                        // start. A press still needs the session itself (AlertActionHandler reads it).
+                        SessionState.Loading -> prefs.sessionUser
+                    }
+                },
+                tokenSource = if (c.isDemo) PushTokenSource.NONE else FirebasePushTokenSource(log),
+                log = log,
             )
         }
+
+        private const val TAG = "DozorPush"
 
         /** About 4 s: the token step of a press must end inside the receiver's 9 s (see [AlertActionHandler.STEP_TIMEOUT_MILLIS]). */
         const val TOKEN_CALL_TIMEOUT_SECONDS = 4L
@@ -273,7 +306,7 @@ private class ContainerSessionActions(private val c: AppContainer, private val o
             // A button can run before the app's first screen read the stored session. If the UI is reading it right now, wait for
             // it; otherwise read it ourselves, once per process, so a second restore does not announce the session start twice.
             withTimeoutOrNull(RESTORE_WAIT_MILLIS) { c.session.state.first { it !is SessionState.Loading } }
-            if (c.session.state.value is SessionState.Loading && restoreStarted.compareAndSet(false, true)) c.session.restore()
+            if (c.session.state.value is SessionState.Loading) restore.runOnce { c.session.restore() }
         }
         val user = (c.session.state.value as? SessionState.SignedIn)?.user ?: return null
         return SessionOwner(user.id, origin() ?: return null)
@@ -295,8 +328,33 @@ private class ContainerSessionActions(private val c: AppContainer, private val o
     companion object {
         private const val RESTORE_WAIT_MILLIS = 500L
 
-        /** Once per process: a restore from here never runs twice (SessionManager itself is outside T-112). */
-        private val restoreStarted = AtomicBoolean(false)
+        /**
+         * Once per process: a restore from here never runs twice (SessionManager itself is outside T-112). A restore that throws (a
+         * Keystore error) does not count, so the next press reads the session again instead of answering "sign in" until the
+         * process dies.
+         */
+        private val restore = OnceUntilDone()
+    }
+}
+
+/**
+ * Runs a block at most once, counting only a run that finished: a run that threw (or was cancelled) lets the next caller try again.
+ * Callers that come while a run is in progress skip it. Pure: unit-tested.
+ */
+class OnceUntilDone {
+    private val started = AtomicBoolean(false)
+
+    /** True when this call ran [block] to the end. */
+    suspend fun runOnce(block: suspend () -> Unit): Boolean {
+        if (!started.compareAndSet(false, true)) return false
+        var done = false
+        try {
+            block()
+            done = true
+        } finally {
+            if (!done) started.set(false)
+        }
+        return true
     }
 }
 
@@ -305,16 +363,16 @@ private class ContainerSessionActions(private val c: AppContainer, private val o
  * the server last accepted (with its owner), the account of the last session, and hashes of spent action tokens. Never an action
  * token itself.
  */
-class AlertPrefs(private val prefs: SharedPreferences) {
-    var pushToken: String?
+class AlertPrefs(private val prefs: SharedPreferences) : RegistrationStore {
+    override var pushToken: String?
         get() = prefs.getString(KEY_PUSH_TOKEN, null)
         set(value) = putOrRemove(KEY_PUSH_TOKEN, value)
 
-    var sessionUser: String?
+    override var sessionUser: String?
         get() = prefs.getString(KEY_SESSION_USER, null)
         set(value) = putOrRemove(KEY_SESSION_USER, value)
 
-    var lastSent: RegistrationPolicy.Sent?
+    override var lastSent: RegistrationPolicy.Sent?
         get() {
             val user = prefs.getString(KEY_SENT_USER, null) ?: return null
             val origin = prefs.getString(KEY_SENT_ORIGIN, null) ?: return null

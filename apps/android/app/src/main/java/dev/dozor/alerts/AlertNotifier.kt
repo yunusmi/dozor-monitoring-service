@@ -51,7 +51,11 @@ class AlertNotifier(private val context: Context, private val clock: () -> Long 
             .setPublicVersion(publicVersion(plan.channel, kicker))
             .setAutoCancel(!critical)
             .setContentIntent(
-                if (critical) AlertIntents.fullScreenPending(context, push) else AlertIntents.openAppPending(context, push.incidentId, push.number),
+                if (critical) {
+                    AlertIntents.fullScreenPending(context, push)
+                } else {
+                    AlertIntents.openAppPending(context, push.incidentId, push.number, push.recipient)
+                },
             )
         if (critical) b.setCategory(NotificationCompat.CATEGORY_ALARM)
         // The system decides: the D1 screen when the phone is locked or idle and the app may use full-screen intents, else a heads-up.
@@ -77,6 +81,24 @@ class AlertNotifier(private val context: Context, private val clock: () -> Long 
             .setAutoCancel(true)
             .setContentIntent(AlertIntents.openAppPending(context, null))
             .build()
+
+    /**
+     * A page that is not the signed-in account's ([PageIntake.SIGN_IN_NOTICE]): "sign in to answer" and nothing of the page, no
+     * texts, no number, no buttons, no full-screen alert, and a tap opens the app without an incident. One notice for all such pages
+     * ([AlertRouting.SIGN_IN_NOTICE_ID]), on the Warnings channel; it sounds once while it stays in the shade.
+     */
+    fun showSignInNotice() {
+        ensureChannels()
+        val n = baseBuilder(AlertChannel.WARNINGS)
+            .setContentTitle(context.getString(R.string.app_name))
+            .setContentText(context.getString(R.string.alert_sign_in))
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC) // nothing private in it
+            .setContentIntent(AlertIntents.openAppPending(context, null))
+            .build()
+        post(AlertRouting.SIGN_IN_NOTICE_ID, n)
+    }
 
     /**
      * A press is on its way: the buttons go away at once, so the spent token cannot be pressed twice. Bounded: if the process dies
@@ -132,7 +154,7 @@ class AlertNotifier(private val context: Context, private val clock: () -> Long 
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setContentIntent(AlertIntents.openAppPending(context, target.incidentId, target.number))
+            .setContentIntent(AlertIntents.openAppPending(context, target.incidentId, target.number, target.recipient))
         if (timeoutMillis != null) b.setTimeoutAfter(timeoutMillis)
         return b.build()
     }

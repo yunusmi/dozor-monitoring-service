@@ -91,19 +91,20 @@ class CriticalAlertActivity : ComponentActivity() {
         showOverLockScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        push = AlertIntents.pushOf(intent)
-        val first = push
+        val graph = AlertsRuntime.graph(this)
+        // Only the account the page was sent to sees it here (T-317): a page of another account shows nothing and acts on nothing.
+        val first = AlertIntents.pushOf(intent)?.takeIf { graph.isForThisAccount(it) }
         if (first == null) {
             finish()
             return
         }
+        push = first
         keepScreenOnFor(first)
-        val graph = AlertsRuntime.graph(this)
         setContent {
             DozorTheme(dark = true) {
                 val current = push
                 if (current != null) {
-                    CriticalAlertRoute(current, graph, onFinish = { finish() }, onOpenApp = { openApp(current.incidentId, current.number) })
+                    CriticalAlertRoute(current, graph, onFinish = { finish() }, onOpenApp = { openApp(current) })
                 }
             }
         }
@@ -112,7 +113,8 @@ class CriticalAlertActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        AlertIntents.pushOf(intent)?.let {
+        val graph = AlertsRuntime.graph(this)
+        AlertIntents.pushOf(intent)?.takeIf { graph.isForThisAccount(it) }?.let {
             push = it
             keepScreenOnFor(it)
         }
@@ -158,10 +160,10 @@ class CriticalAlertActivity : ComponentActivity() {
         const val TOKEN_LIFETIME_MILLIS = 30 * 60_000L
     }
 
-    /** The incident screen holds more than a lock screen may show: unlock first. */
-    private fun openApp(incidentId: String, number: Long) {
+    /** The incident screen holds more than a lock screen may show: unlock first. It opens only in the page recipient's session. */
+    private fun openApp(page: IncidentPush) {
         val start = {
-            startActivity(AlertIntents.openAppIntent(this, incidentId, number))
+            startActivity(AlertIntents.openAppIntent(this, page.incidentId, page.number, page.recipient))
             finish()
         }
         val keyguard = getSystemService(KeyguardManager::class.java)

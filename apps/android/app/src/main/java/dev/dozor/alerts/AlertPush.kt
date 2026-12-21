@@ -16,6 +16,12 @@ sealed interface AlertPush {
     val event: String
     val alertTitle: String
     val alertBody: String
+
+    /**
+     * The user id of the person paged (contracts PushData.recipient, T-314), lower-cased. Null when absent or not a user id: such a
+     * page is not this account's ([RecipientGuard]), so it is never acted on or opened; only a sign-in notice is shown.
+     */
+    val recipient: String?
 }
 
 data class IncidentPush(
@@ -44,6 +50,7 @@ data class IncidentPush(
      * fallback of a button only acts for pages that arrived after the signed-in owner registered the device ([FallbackGuard]).
      */
     val receivedAtMillis: Long? = null,
+    override val recipient: String? = null,
 ) : AlertPush {
     /** The token never reaches a log or a crash report. */
     override fun toString(): String = "IncidentPush($event, ${severity.wire}, token=${if (actionToken != null) "***" else "none"})"
@@ -54,7 +61,11 @@ data class NoticePush(
     override val event: String,
     override val alertTitle: String,
     override val alertBody: String,
-) : AlertPush
+    override val recipient: String? = null,
+) : AlertPush {
+    /** The texts and the recipient never reach a log or a crash report. */
+    override fun toString(): String = "NoticePush($event, ${severity.wire})"
+}
 
 /** Wire names of the data keys and the values the app switches on. */
 object PushKeys {
@@ -70,6 +81,7 @@ object PushKeys {
     const val ALERT_BODY = "alert_body"
     const val CHANNEL = "channel"
     const val ESCALATION_LEVEL = "escalation_level"
+    const val RECIPIENT = "recipient"
 
     /** Local only: the receive time carried in our own intent extras. A value with this key from the wire is overwritten. */
     const val RECEIVED_AT = "dz_received_at"
@@ -112,11 +124,13 @@ object PushParser {
         val alertTitle = clean(data[PushKeys.ALERT_TITLE], ALERT_TITLE_MAX)
         val alertBody = clean(data[PushKeys.ALERT_BODY], ALERT_BODY_MAX, keepLines = true)
 
+        // Anything but a user id counts as no recipient: the page is then nobody's here (fails closed, RecipientGuard).
+        val recipient = data[PushKeys.RECIPIENT]?.takeIf { UUID.matches(it) }?.lowercase()
         val id = data[PushKeys.INCIDENT_ID]?.takeIf { UUID.matches(it) }?.lowercase()
         val number = data[PushKeys.NUMBER]?.takeIf { NUMBER.matches(it) }?.toLongOrNull()
         if (id == null || number == null) {
             if (alertTitle.isEmpty() && alertBody.isEmpty()) return null
-            return NoticePush(severity, event, alertTitle, alertBody)
+            return NoticePush(severity, event, alertTitle, alertBody, recipient)
         }
         val title = clean(data[PushKeys.TITLE], TITLE_MAX)
         val token = data[PushKeys.ACTION_TOKEN]?.takeIf { TOKEN.matches(it) }
@@ -135,6 +149,7 @@ object PushParser {
             criticalChannel = data[PushKeys.CHANNEL] == PushKeys.CRITICAL_CHANNEL && event != PushKeys.EVENT_RECOVERY,
             escalationLevel = data[PushKeys.ESCALATION_LEVEL]?.toIntOrNull()?.takeIf { it >= 0 },
             receivedAtMillis = data[PushKeys.RECEIVED_AT]?.toLongOrNull()?.takeIf { it > 0 },
+            recipient = recipient,
         )
     }
 
@@ -157,6 +172,7 @@ object PushParser {
         if (push.criticalChannel) put(PushKeys.CHANNEL, PushKeys.CRITICAL_CHANNEL)
         push.escalationLevel?.let { put(PushKeys.ESCALATION_LEVEL, it.toString()) }
         push.receivedAtMillis?.let { put(PushKeys.RECEIVED_AT, it.toString()) }
+        push.recipient?.let { put(PushKeys.RECIPIENT, it) }
     }
 
     /** Control and bidi characters become spaces (line ends kept in a body); trimmed; at most [max] chars, never a split pair. */

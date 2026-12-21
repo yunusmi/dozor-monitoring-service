@@ -72,8 +72,12 @@ object AlertRouting {
         else -> AlertChannel.WARNINGS
     }
 
+    /** The one "sign in to answer" notice of pages for another account (T-317). Neither an incident (odd) nor a notice (even, > 0). */
+    const val SIGN_IN_NOTICE_ID = 0
+
     /** Stable, positive, and never the id of a notice (odd ids are incidents, even ones notices). */
     fun incidentId(incidentId: String): Int = (incidentId.lowercase().hashCode() and 0x3FFFFFFF) * 2 + 1
 
-    fun noticeId(event: String): Int = (event.hashCode() and 0x3FFFFFFF) * 2
+    /** Even and never [SIGN_IN_NOTICE_ID]. */
+    fun noticeId(event: String): Int = ((event.hashCode() and 0x3FFFFFFF) * 2).takeIf { it != SIGN_IN_NOTICE_ID } ?: 2
 }

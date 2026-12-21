@@ -14374,14 +14374,16 @@
       "owns": [
         "packages/checkers/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the three failing tests pass under Node 26.15 and still pass under Node 22 semantics where the behaviour differs (assert the safety property, not one Node's error code: headers are cut off, no throw outside the run, no loop block, bounded memory, nothing left open)",
         "if Node 26 changes what a probe reports to users (error kind or message), the change is explicit and tested",
         "no new dependencies",
         "full @dozor/checkers suite green under Node 26"
       ],
-      "evidence": [],
+      "evidence": [
+        "edd3e75d: checkers 3246/3246 twice on Node 26.15.1, hostile block 6x 40/40, lint/typecheck, check-diff OK 7 files, gate --base main GREEN 12/12"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

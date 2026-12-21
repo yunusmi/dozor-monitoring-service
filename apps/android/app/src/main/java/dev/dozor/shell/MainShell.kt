@@ -34,6 +34,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.dozor.R
 import dev.dozor.alerts.IncidentLinks
 import dev.dozor.core.api.ApiUser
+import dev.dozor.core.company.Company
 import dev.dozor.core.design.Dozor
 import dev.dozor.core.design.DozorSpacing
 import dev.dozor.core.design.DozorTopBar
@@ -67,6 +68,11 @@ enum class MainTab(@StringRes val label: Int, @DrawableRes val icon: Int) {
 @Composable
 fun MainShell(
     user: ApiUser,
+    /** The company of the session; null: the person is in none (company tabs show a notice and ask nothing of the server). */
+    company: Company?,
+    /** All companies of the person (the Profile switcher appears when there are several). */
+    companies: List<Company>,
+    onPickCompany: (String) -> Unit,
     incidents: IncidentsRepository,
     deps: ShellDeps,
     clock: () -> Long,
@@ -102,15 +108,28 @@ fun MainShell(
         RejectionsDialog(shown, onDismiss = { incidents.consumeRejections(shown.map { it.key }.toSet()) })
     }
 
-    val listVm = viewModel<IncidentsListViewModel>(
-        key = "incidents-list-${user.id}",
-        factory = factory { IncidentsListViewModel(incidents, user.id, deps.widgets, clock) },
+    // View models of company data: keyed by the user AND the company (T-394), and reset by the scope generation, so another company
+    // never sees what this one loaded. None without a company.
+    val scopeKey = "${user.id}-${company?.id}"
+    val onScopeMissing = { deps.companies.recheckSoon() }
+    val listVm = if (company == null) null else viewModel<IncidentsListViewModel>(
+        key = "incidents-list-$scopeKey",
+        factory = factory {
+            IncidentsListViewModel(
+                incidents, user.id, deps.widgets, clock,
+                scopeGeneration = deps.scopeGeneration,
+                names = deps.members::names,
+                onScopeMissing = onScopeMissing,
+            )
+        },
     )
-    val servicesVm = viewModel<ServicesViewModel>(
-        key = "services-${user.id}",
-        factory = factory { ServicesViewModel(deps.services, deps.sessionGeneration, user.id, deps.widgets, clock) },
+    val servicesVm = if (company == null) null else viewModel<ServicesViewModel>(
+        key = "services-$scopeKey",
+        factory = factory { ServicesViewModel(deps.services, deps.scopeGeneration, user.id, deps.widgets, clock, onScopeMissing) },
     )
-    val servicesState by servicesVm.state.collectAsState()
+    val servicesState = servicesVm?.state?.collectAsState()?.value
+    val servicesItems = servicesState?.items.orEmpty()
+    val servicesEnvironments = servicesState?.environments.orEmpty()
     val viewerMe by deps.viewer.me.collectAsState()
     val viewerZone = viewerMe?.timezone ?: user.timezone
 
@@ -119,7 +138,7 @@ fun MainShell(
         topBar = {
             val title = when {
                 inDetail -> stringResource(R.string.incident_number, openNumber)
-                inServiceDetail -> servicesState.items.firstOrNull { it.id == serviceId }?.name ?: stringResource(tab.label)
+                inServiceDetail -> servicesItems.firstOrNull { it.id == serviceId }?.name ?: stringResource(tab.label)
                 else -> stringResource(tab.label)
             }
             DozorTopBar(
@@ -152,23 +171,27 @@ fun MainShell(
             Column(Modifier.contentWidth().fillMaxWidth().padding(horizontal = DozorSpacing.s6)) {
                 when (tab) {
                     MainTab.Profile -> {
+                        // The account is not company data: the profile follows the session only.
                         val vm = viewModel<ProfileViewModel>(
                             key = "profile-${user.id}",
                             factory = factory { ProfileViewModel(deps.profile, deps.sessionGeneration, deps.viewer, user) },
                         )
-                        ProfileScreen(vm, onOpenMfaSetup, onSignOut)
+                        ProfileScreen(vm, company, companies, onPickCompany, onOpenMfaSetup, onSignOut)
                     }
                     MainTab.Incidents -> {
                         val id = openId
-                        if (id != null) {
+                        if (listVm == null) {
+                            NoCompanyNotice()
+                        } else if (id != null) {
                             val vm = viewModel<IncidentDetailViewModel>(
-                                key = "incident-${user.id}-$id",
-                                factory = factory { IncidentDetailViewModel(incidents, id) { listVm.refreshWidgets() } },
+                                key = "incident-$scopeKey-$id",
+                                factory = factory {
+                                    IncidentDetailViewModel(incidents, id, onActed = { listVm.refreshWidgets() }, scopeGeneration = deps.scopeGeneration)
+                                },
                             )
                             IncidentDetailScreen(vm, user.id, clock, onBack = { openId = null })
                         } else {
-                            val vm = listVm
-                            IncidentsListScreen(vm, user.id, clock, queued.size, onOpen = {
+                            IncidentsListScreen(listVm, user.id, clock, queued.size, onOpen = {
                                 openNumber = it.number
                                 openId = it.id
                             })
@@ -176,18 +199,26 @@ fun MainShell(
                     }
                     MainTab.Services -> {
                         val id = serviceId
-                        if (id != null) {
-                            ServiceDetailScreen(servicesState.items.firstOrNull { it.id == id }, servicesState.items, servicesState.environments)
+                        if (servicesVm == null) {
+                            NoCompanyNotice()
+                        } else if (id != null) {
+                            ServiceDetailScreen(servicesItems.firstOrNull { it.id == id }, servicesItems, servicesEnvironments)
                         } else {
                             ServicesScreen(servicesVm, onOpen = { serviceId = it.id })
                         }
                     }
                     MainTab.OnCall -> {
-                        val vm = viewModel<OnCallViewModel>(
-                            key = "oncall-${user.id}",
-                            factory = factory { OnCallViewModel(deps.onCall, deps.sessionGeneration, user.id, deps.widgets, clock) },
-                        )
-                        OnCallScreen(vm, user.id, viewerZone, clock)
+                        if (company == null) {
+                            NoCompanyNotice()
+                        } else {
+                            val vm = viewModel<OnCallViewModel>(
+                                key = "oncall-$scopeKey",
+                                factory = factory {
+                                    OnCallViewModel(deps.onCall, deps.scopeGeneration, user.id, deps.widgets, clock, onScopeMissing)
+                                },
+                            )
+                            OnCallScreen(vm, user.id, viewerZone, clock)
+                        }
                     }
                 }
             }

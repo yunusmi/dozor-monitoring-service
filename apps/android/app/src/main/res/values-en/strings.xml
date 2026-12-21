@@ -318,4 +318,24 @@
     <string name="alert_setup_battery_title">Turn off battery optimization</string>
     <string name="alert_setup_battery_body">Otherwise some firmware delays pushes by minutes.</string>
     <string name="alert_setup_open_settings">Open settings</string>
+    <!-- T-394: company (X-Dozor-Org), picker, member names and role -->
+    <string name="state_taken_by">%1$s is on it</string>
+    <string name="company_title">Company</string>
+    <string name="company_change">Change</string>
+    <string name="company_role_line">%1$s · %2$s</string>
+    <string name="company_pick_title">Choose a company</string>
+    <string name="company_pick_body">You are a member of several companies. You can change this in your profile.</string>
+    <string name="company_none_title">No company yet</string>
+    <string name="company_none_body">Create a company or accept an invite in the web panel, then come back here.</string>
+    <string name="company_load_failed">Could not load your companies.</string>
+    <string name="company_retry">Retry</string>
+    <string name="company_lost_title">No access to the company</string>
+    <string name="company_lost_body">You are no longer a member of “%1$s”.</string>
+    <string name="company_lost_body_unnamed">You are no longer a member of the chosen company.</string>
+    <string name="company_lost_ok">OK</string>
+    <string name="role_owner">Owner</string>
+    <string name="role_admin">Admin</string>
+    <string name="role_engineer">Engineer</string>
+    <string name="role_viewer">Viewer</string>
+    <string name="role_unknown">Member</string>
 </resources>

@@ -4,7 +4,7 @@
 .oncall-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .oncall-title { margin: 0; font-size: 24px; font-weight: 500; letter-spacing: normal; }
 .oncall-tab { padding: 6px 10px; border-radius: var(--radius-md); background: var(--color-neutral-800); font-size: 13px; }
-.oncall-add { margin-left: auto; }
+.oncall-add { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .oncall-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .oncall-name { font-size: 17px; font-weight: 500; }
 .oncall-pick { min-width: 200px; }
@@ -66,3 +66,11 @@
   .oncall-board { --label: 96px; }
   .oncall-chip-btn { min-width: 36px; min-height: 36px; }
 }
+
+/* T-386: adding a person to a layer, the new-schedule form */
+.oncall-add-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.oncall-add-row > .dz-field { flex: 1 1 200px; min-width: 0; }
+.oncall-fieldset { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--color-neutral-800); border-radius: var(--radius-md); }
+.oncall-fieldset > legend { padding: 0 4px; font-size: 13px; color: var(--color-neutral-300); }
+.dz-dialog.oncall-create { width: min(560px, 100%); }
+@media (max-width: 767px) { .oncall-create .oncall-form-row { grid-template-columns: minmax(0, 1fr); } }

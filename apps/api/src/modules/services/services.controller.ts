@@ -33,6 +33,7 @@ import {
   type Tenant,
   withChildren,
 } from './store.ts';
+import { type ServiceSummary, serviceSummaries, subjectOf } from './summary.ts';
 import { depView, serviceAudit, serviceEnvView, serviceView } from './view.ts';
 
 async function reload(tenant: Tenant, id: string): Promise<StoredService> {
@@ -44,9 +45,13 @@ async function reload(tenant: Tenant, id: string): Promise<StoredService> {
 const cycleError = (field: string): ApiError => new ApiError('dependency_cycle', 'the dependency would close a cycle', { field });
 
 /** The visible part of a service for the caller of this request. */
-function shown(ctx: RequestContext, service: StoredService, envIds: readonly string[]): unknown {
+function shown(ctx: RequestContext, service: StoredService, envIds: readonly string[]): ReturnType<typeof serviceView> {
   return serviceView(service, seeService(ctx, service, envIds).envIds);
 }
+
+/** A row of a read with its summary (T-413); a service the summary did not cover has none, never a made-up one. */
+const withSummary = <T extends object>(view: T, summary: ServiceSummary | undefined): T | (T & { summary: ServiceSummary }) =>
+  summary === undefined ? view : { ...view, summary };
 
 @Controller()
 export class ServicesController {
@@ -79,16 +84,24 @@ export class ServicesController {
     const services = await withChildren(tenant, rows);
     // Every row is seen through the same scope: only the addresses of the environments in it, never of an archived one.
     const visible = scope ?? envIds;
-    return toPage(services, ctx.query.limit, (s) => ({ at: s.createdAt, id: s.id }), (s) => serviceView(s, s.envs.map((e) => e.envId).filter((id) => visible.includes(id))));
+    // T-413: the summary of the rows of this page (not the one read ahead for the cursor), over the environments of the list: the
+    // asked one inside the scope, else every one in scope (as GET /overview). Members only: a token gets none (Q-58).
+    const subject = subjectOf(ctx);
+    const listed = services.slice(0, ctx.query.limit);
+    const summaries = subject === null ? new Map<string, ServiceSummary>() : await serviceSummaries(tenant, subject, listed, visible.filter((id) => env === undefined || id === env), envIds, ctx.now);
+    return toPage(services, ctx.query.limit, (s) => ({ at: s.createdAt, id: s.id }), (s) => withSummary(serviceView(s, s.envs.map((e) => e.envId).filter((id) => visible.includes(id))), summaries.get(s.id)));
   }
 
   @Route(servicesGet)
   async get(@Ctx() ctx: RequestContext<typeof servicesGet>): Promise<unknown> {
     const tenant = tenantOf(ctx);
     const envIds = await companyEnvIds(tenant);
-    listScope(ctx, envIds);
+    const scope = listScope(ctx, envIds);
     const service = assertSees(ctx, await loadService(tenant, ctx.params.id), envIds);
-    return shown(ctx, service, envIds);
+    // T-413: the same summary as its row of the list without `env` (every environment in scope); a token gets none (Q-58).
+    const subject = subjectOf(ctx);
+    const summaries = subject === null ? new Map<string, ServiceSummary>() : await serviceSummaries(tenant, subject, [service], scope ?? envIds, envIds, ctx.now);
+    return withSummary(shown(ctx, service, envIds), summaries.get(service.id));
   }
 
   @Route(servicesCreate)

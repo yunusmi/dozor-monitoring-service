@@ -6,7 +6,7 @@ run nowhere (Q-62). The web wiring is T-167.
 ## API (API.md style)
 
 ```
-GET    /services/{id}/checks?env=            → Check[]                 checks.view (objects)
+GET    /services/{id}/checks?env=            → (Check + {stats{p95_ms, recent[]}})[]   checks.view (objects)
 POST   /services/{id}/checks {kind, config, ...} → 201 Check           checks.manage (engineer, or token checks:write)
 GET    /checks/{id}                          → Check                   checks.view (objects)
 PATCH  /checks/{id} {kind, ...}              → Check                   checks.manage
@@ -24,6 +24,13 @@ the scope of the caller, live ones only, so an archived environment grants nothi
 empty page. Without `step` raw points (check_results_of_org), newest first, with `outcome` (`ok`|`fail`|`no_data`); with `step` one
 point per bucket over the environments in view (1m: check_results_1m, no p95; 1h and 1d: histograms added up). Windows: raw and 1m up
 to 30 days (default 1 day), 1h up to 400 days (default 7), 1d up to 400 (default 30). Every endpoint of this module is in `@dozor/contracts/checks`.
+
+`stats` of the list (S3/G1, T-413, `stats.ts`): over the environments the row is shown in (`env`, else every one the caller sees the
+check in), from `check_results_1h_of_org` of the last 24 hours (`RECENT_WINDOW_MS` of services/overview.ts, the window of the overview).
+`p95_ms` adds the hours up as the overview does (`addHour`, `p95Of`: answers with a latency only, T-323). `recent`: one bar per
+hourly bucket (`RECENT_BUCKET_MS`), oldest first, at most `RECENT_BARS` (24): `down` with a failure, `up` with results with data and
+none failed, no bar for an hour of only no_data or without results. A check without any hour gets `{p95_ms: null, recent: []}`. One
+statement for the whole list, the (check, environment) pairs kept in SQL. Members only: an API token gets no `stats` (Q-58). The "degraded" bar of the mockup is not served (open).
 
 ## Rules
 

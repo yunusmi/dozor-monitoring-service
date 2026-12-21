@@ -335,4 +335,24 @@
     <string name="alert_setup_battery_title">Отключите оптимизацию батареи</string>
     <string name="alert_setup_battery_body">Иначе некоторые прошивки задерживают push на минуты.</string>
     <string name="alert_setup_open_settings">Открыть настройки</string>
+    <!-- T-394: company (X-Dozor-Org), picker, member names and role -->
+    <string name="state_taken_by">ведёт %1$s</string>
+    <string name="company_title">Компания</string>
+    <string name="company_change">Сменить</string>
+    <string name="company_role_line">%1$s · %2$s</string>
+    <string name="company_pick_title">Выберите компанию</string>
+    <string name="company_pick_body">Вы состоите в нескольких компаниях. Выбор можно изменить в профиле.</string>
+    <string name="company_none_title">Компании пока нет</string>
+    <string name="company_none_body">Создайте компанию или примите приглашение в веб-панели, затем вернитесь сюда.</string>
+    <string name="company_load_failed">Не удалось загрузить список компаний.</string>
+    <string name="company_retry">Повторить</string>
+    <string name="company_lost_title">Нет доступа к компании</string>
+    <string name="company_lost_body">Вы больше не состоите в компании «%1$s».</string>
+    <string name="company_lost_body_unnamed">Вы больше не состоите в выбранной компании.</string>
+    <string name="company_lost_ok">Понятно</string>
+    <string name="role_owner">Владелец</string>
+    <string name="role_admin">Администратор</string>
+    <string name="role_engineer">Инженер</string>
+    <string name="role_viewer">Наблюдатель</string>
+    <string name="role_unknown">Участник</string>
 </resources>

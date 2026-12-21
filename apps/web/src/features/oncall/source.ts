@@ -5,7 +5,7 @@ import type { LayerKind, NobodyReason, Restriction } from '@dozor/core/oncall';
 import type { useApi } from '../../app/public';
 
 /**
- * API of R1 = `packages/contracts/src/oncall` (GET /schedules, GET /schedules/{id}/timeline, POST /schedules/{id}/overrides) and
+ * API of R1 = `packages/contracts/src/oncall` (GET and POST /schedules, GET /schedules/{id}/timeline, POST /schedules/{id}/overrides) and
  * `orgs` (GET /orgs/{org}/members); paths are relative to the api base. Three more endpoints are SERVED by the API through its local
  * descriptors (apps/api/src/modules/oncall/descriptors.ts, TODO-contracts there) and read here as the controller answers them
  * (schedules.controller.ts):
@@ -109,8 +109,56 @@ export interface OverrideInput {
   readonly endsAt: number;
 }
 
+/** A layer of a new schedule (`POST /schedules`, contract LayerInput). */
+export interface NewLayerInput {
+  readonly kind: LayerKind;
+  readonly rotationDays: number;
+  /** In rotation order, user ids. */
+  readonly members: readonly string[];
+  readonly offsetDays: number;
+  /** null: none. */
+  readonly restrictions: readonly Restriction[] | null;
+}
+
+/** A new schedule (`POST /schedules`, contract CreateScheduleRequest). */
+export interface NewScheduleInput {
+  readonly name: string;
+  readonly team: string | null;
+  readonly timezone: string;
+  /** Local date `YYYY-MM-DD` of the first shift, on the handoff weekday (Q-32). */
+  readonly anchorDate: string;
+  readonly handoffDow: number;
+  /** `HH:MM`. */
+  readonly handoffTime: string;
+  readonly layers: readonly NewLayerInput[];
+}
+
+/** The body of `POST /schedules` as the contract has it (snake_case). */
+export function createScheduleBody(input: NewScheduleInput): Record<string, unknown> {
+  return {
+    name: input.name,
+    team: input.team,
+    timezone: input.timezone,
+    anchor_date: input.anchorDate,
+    handoff_dow: input.handoffDow,
+    handoff_time: input.handoffTime,
+    layers: input.layers.map((l) => ({
+      kind: l.kind,
+      rotation_days: l.rotationDays,
+      members: [...l.members],
+      offset_days: l.offsetDays,
+      restrictions: l.restrictions === null ? null : l.restrictions.map((r) => ({ type: r.type, from: r.from, to: r.to })),
+    })),
+  };
+}
+
 export interface OnCallSource {
   list(signal: AbortSignal): Promise<readonly ScheduleRow[]>;
+  /**
+   * `POST /schedules` (engineer and above without an environment limit, schedules.manage); answers the schedule as stored. The
+   * Idempotency-Key belongs to the user action (kept across retries of it), so a retry after a lost answer does not create a second one.
+   */
+  createSchedule(input: NewScheduleInput, idempotencyKey: string): Promise<ScheduleRow>;
   people(signal: AbortSignal): Promise<readonly PersonRow[]>;
   /** Overrides and vacations that touch [from, to). */
   window(scheduleId: string, from: number, to: number, signal: AbortSignal): Promise<WindowData>;
@@ -189,7 +237,10 @@ export function parseWindow(raw: unknown): WindowData {
   return { overrides, vacations: [], complete: false, server: { primary: seg(primary), reserve: secondary === undefined ? null : seg(secondary) } };
 }
 
-/** The answer of the PATCH of a layer: a schedule this client cannot read is an unreadable answer (the change may be stored). */
+/**
+ * The answer of the PATCH of a layer and of `POST /schedules`: a schedule this client cannot read is an unreadable answer (the change
+ * may be stored).
+ */
 export function parseReorderAnswer(raw: unknown): ScheduleRow {
   const row = parseSchedule(raw);
   if (row === null) throw new TypeError('schedule: unreadable answer');
@@ -240,6 +291,7 @@ export function createHttpOnCallSource(api: ReturnType<typeof useApi>, orgId: st
   const id = encodeURIComponent;
   return {
     list: (signal) => api.request({ path: '/schedules', signal, parse: parseScheduleList }),
+    createSchedule: (input, idempotencyKey) => api.request({ method: 'POST', path: '/schedules', idempotencyKey, body: createScheduleBody(input), parse: parseReorderAnswer }),
     people: (signal) => api.request({ path: `/orgs/${id(orgId)}/members`, signal, parse: parsePeople }),
     window: (scheduleId, from, to, signal) => api.request({ path: `/schedules/${id(scheduleId)}/timeline`, query: { from: iso(from), to: iso(to) }, signal, parse: parseWindow }),
     createOverride: (scheduleId, input, idempotencyKey) =>

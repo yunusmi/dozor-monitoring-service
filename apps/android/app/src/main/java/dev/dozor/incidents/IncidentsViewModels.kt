@@ -22,6 +22,8 @@ data class IncidentsListState(
     val loadingMore: Boolean = false,
     /** The last load failed. With items on screen this is only a small notice; without, the full error. */
     val error: ApiErrorCode? = null,
+    /** Display names by user id of the company (who took an incident). */
+    val names: Map<String, String> = emptyMap(),
 )
 
 /** D3: the list of incidents behind the three chips. */
@@ -30,6 +32,12 @@ class IncidentsListViewModel(
     private val userId: String,
     private val sink: WidgetSink = WidgetSink.None,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Moves when the session or the company changes (T-394): what is shown belongs to the old one and is dropped. */
+    private val scopeGeneration: StateFlow<Long> = repo.sessionGeneration,
+    /** Names of the people of the company ("Ведёт Аня К."); decoration, never fails the list. */
+    private val names: suspend () -> Map<String, String> = { emptyMap() },
+    /** A list call answered "not found": the company itself may be gone for this person (T-394), the shell re-reads the companies. */
+    private val onScopeMissing: () -> Unit = {},
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(IncidentsListState())
@@ -42,8 +50,8 @@ class IncidentsListViewModel(
     init {
         // Sign-out or another account: what this view model shows belongs to the old session, drop it at once.
         viewModelScope.launch {
-            var seen = repo.sessionGeneration.value
-            repo.sessionGeneration.collect { g ->
+            var seen = scopeGeneration.value
+            scopeGeneration.collect { g ->
                 if (g != seen) {
                     seen = g
                     requestId += 1
@@ -71,18 +79,20 @@ class IncidentsListViewModel(
         if (!silent) _state.update { it.copy(loading = true, loadingMore = false, error = null) }
         job = viewModelScope.launch {
             try {
-                val generation = repo.sessionGeneration.value
+                val generation = scopeGeneration.value
                 val page = repo.list(filter, userId, null)
+                val people = peopleOf(page.items)
                 if (id != requestId) return@launch
                 // The open list is the source of the home-screen widgets (D6); only while this session is still the one that asked.
-                if (filter == IncidentFilter.OPEN && generation == repo.sessionGeneration.value) publishWidgets(page.items)
+                if (filter == IncidentFilter.OPEN && generation == scopeGeneration.value) publishWidgets(page.items)
                 pages = 1
-                _state.update { it.copy(items = page.items, nextCursor = page.nextCursor, loading = false, error = null) }
+                _state.update { it.copy(items = page.items, nextCursor = page.nextCursor, loading = false, error = null, names = people ?: it.names) }
                 repo.connectionRestored()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
                 if (id == requestId) _state.update { it.copy(loading = false, error = e.code) }
+                if (e.code == ApiErrorCode.NOT_FOUND) onScopeMissing()
             }
         }
     }
@@ -91,14 +101,26 @@ class IncidentsListViewModel(
     fun refreshWidgets() {
         viewModelScope.launch {
             try {
-                val generation = repo.sessionGeneration.value
+                val generation = scopeGeneration.value
                 val page = repo.list(IncidentFilter.OPEN, userId, null)
-                if (generation == repo.sessionGeneration.value) publishWidgets(page.items)
+                if (generation == scopeGeneration.value) publishWidgets(page.items)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
                 // the widgets keep what they have
             }
+        }
+    }
+
+    /** Names only when someone else took an incident (the only place the list names a person); null: nothing to ask. */
+    private suspend fun peopleOf(items: List<Incident>): Map<String, String>? {
+        if (items.none { it.ackedBy != null && it.ackedBy != userId }) return null
+        return try {
+            names()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            null
         }
     }
 
@@ -129,9 +151,12 @@ class IncidentsListViewModel(
         viewModelScope.launch {
             try {
                 val page = repo.list(s.filter, userId, cursor)
+                val people = peopleOf(page.items)
                 if (id != requestId) return@launch
                 pages += 1
-                _state.update { it.copy(items = it.items + page.items, nextCursor = page.nextCursor, loadingMore = false, error = null) }
+                _state.update {
+                    it.copy(items = it.items + page.items, nextCursor = page.nextCursor, loadingMore = false, error = null, names = people ?: it.names)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
@@ -168,6 +193,8 @@ class IncidentDetailViewModel(
     private val incidentId: String,
     /** Called after an action that reached the server or the queue, so the widgets follow (the take tile counts untaken incidents). */
     private val onActed: () -> Unit = {},
+    /** Moves when the session or the company changes (T-394). */
+    private val scopeGeneration: StateFlow<Long> = repo.sessionGeneration,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(IncidentDetailState())
@@ -185,8 +212,8 @@ class IncidentDetailViewModel(
     init {
         load(silent = false)
         viewModelScope.launch {
-            var seen = repo.sessionGeneration.value
-            repo.sessionGeneration.collect { g ->
+            var seen = scopeGeneration.value
+            scopeGeneration.collect { g ->
                 if (g != seen) {
                     seen = g
                     job?.cancel()

@@ -38,9 +38,10 @@ interface KindDef {
 // agents = administrator, schedules = engineer (BUSINESS_LOGIC 1) and they need an unrestricted scope like every company-level setting (Q-39). Notification channels of the
 // person and incident history are for everybody.
 // T-375 D5: no route `/schedules/new`, `/agents/new` or `/incidents/history` exists. An agent is connected by the dialog of the agents page
-// (its «Подключить агента»), so the step opens that page (company-level: unrestricted scope, like the route). The web app has no way to
-// create a schedule yet (POST /schedules is in the API, no screen uses it): no button until one exists. The incident history is a view of
-// the incidents page, switched by that page itself (`onAction`).
+// (its «Подключить агента»), so the step opens that page (company-level: unrestricted scope, like the route). A schedule is created by
+// the new-schedule dialog of the on-call page (T-386, POST /schedules), which is not a route: that page passes `onAction` (no `to` here,
+// so a caller without the dialog shows no button). The incident history is a view of the incidents page, switched by that page itself
+// (`onAction`).
 export const EMPTY_KINDS: Readonly<Record<EmptyKind, KindDef>> = {
   services: { icon: <Cube size={30} />, title: 'emptyServicesTitle', text: 'emptyServicesText', cta: 'emptyServicesCta', noRight: 'emptyServicesNoRight', minRole: 'engineer', to: '/services/new' },
   incidents: { icon: <Sun size={30} />, title: 'emptyIncidentsTitle', text: 'emptyIncidentsText', cta: 'emptyIncidentsCta', minRole: 'viewer' },

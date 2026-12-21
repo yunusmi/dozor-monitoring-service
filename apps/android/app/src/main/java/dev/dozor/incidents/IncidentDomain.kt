@@ -108,3 +108,17 @@ object IncidentRules {
 
 /** The list filters of the D3 chips. */
 enum class IncidentFilter { OPEN, MINE, ALL }
+
+/** Who is named on an incident row (D3: "ведёт Аня К."). */
+object IncidentPeople {
+    /**
+     * The name of the person who took an open incident, when it is someone else and the company directory knows them; null otherwise
+     * (the row then says "taken", "you are on it" or "not taken" as before). A resolved incident names nobody.
+     */
+    fun takenBy(incident: Incident, me: String, names: Map<String, String>): String? {
+        if (incident.status != IncidentStatus.ACKNOWLEDGED) return null
+        val who = incident.ackedBy ?: return null
+        if (who == me) return null
+        return names[who]?.trim()?.takeIf { it.isNotEmpty() }
+    }
+}

@@ -13799,7 +13799,7 @@
         "packages/contracts/src/auth/**",
         "apps/web/src/features/company/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "only the owner switches it, audited",
         "a member without 2FA is sent to set it up and cannot use the company until then",
@@ -13809,8 +13809,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T21:19:52.584Z"
     },
     {
       "id": "T-383",
@@ -13942,7 +13942,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-21T17:53:20.657Z"
     },
@@ -14117,7 +14117,7 @@
         "packages/contracts/src/me/**",
         "apps/api/src/modules/me/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "rules editable",
         "recovery switch in the contract and the worker reads it",
@@ -14129,8 +14129,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T21:19:56.360Z"
     },
     {
       "id": "T-393",
@@ -14153,7 +14153,7 @@
         "apps/web/src/features/search/messages.ts",
         "apps/web/src/features/search/useSearchRows.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reviewed endpoint-table row (after T-179/T-374 free the table)",
         "scope tested",
@@ -14191,9 +14191,17 @@
         "apps/android/app/src/test/java/dev/dozor/profile/**",
         "apps/android/app/src/test/java/dev/dozor/oncall/**",
         "apps/android/app/src/test/java/dev/dozor/incidents/**",
-        "apps/android/app/src/test/java/dev/dozor/services/**"
+        "apps/android/app/src/test/java/dev/dozor/services/**",
+        "apps/android/app/src/main/java/dev/dozor/AppContainer.kt",
+        "apps/android/app/src/live/java/dev/dozor/SourceFactory.kt",
+        "apps/android/app/src/demo/java/dev/dozor/SourceFactory.kt",
+        "apps/android/app/src/demo/java/dev/dozor/core/company/**",
+        "apps/android/app/src/main/res/values/strings.xml",
+        "apps/android/app/src/main/res/values-en/strings.xml",
+        "apps/android/README.md",
+        "apps/android/app/src/testDemo/java/dev/dozor/core/company/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every company call carries X-Dozor-Org",
         "company picker when the user has several",
@@ -14778,7 +14786,7 @@
         "apps/api/src/modules/agents/agents.controller.ts",
         "apps/api/src/modules/agents/agents.controller.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "O4 offers the consent and a subnet as in the mockup",
         "the returned install enables discovery with that subnet only when allowed",
@@ -14841,6 +14849,34 @@
       "acceptance": [
         "T3 refuses what the agent refuses, with the same messages as O4",
         "the agent uses the same validator",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-415",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Pushes carry the company id and Android alert actions use it (found during T-394): a session-path Ack/Escalate/Snooze on a page from another company goes to the currently chosen company and gets 404",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-394"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/push/**",
+        "apps/android/app/src/main/java/dev/dozor/alerts/**",
+        "apps/android/app/src/test/java/dev/dozor/alerts/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "push payload carries org id (no other new personal data)",
+        "Android alert actions on the session path send X-Dozor-Org of the page's company",
         "tests"
       ],
       "evidence": [],

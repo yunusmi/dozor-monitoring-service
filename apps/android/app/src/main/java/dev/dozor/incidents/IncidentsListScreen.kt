@@ -107,7 +107,7 @@ fun IncidentsListScreen(
                     }
                 }
                 items(state.items, key = { it.id }) { incident ->
-                    IncidentRow(incident, me, now) { onOpen(incident) }
+                    IncidentRow(incident, me, state.names, now) { onOpen(incident) }
                 }
                 if (state.nextCursor != null) {
                     item(key = "more") {
@@ -157,7 +157,7 @@ private fun FilterChip(labelRes: Int, iconRes: Int, selected: Boolean, onClick: 
 }
 
 @Composable
-private fun IncidentRow(incident: Incident, me: String, now: Long, onClick: () -> Unit) {
+private fun IncidentRow(incident: Incident, me: String, names: Map<String, String>, now: Long, onClick: () -> Unit) {
     val c = Dozor.colors
     val critical = incident.severity == Severity.CRITICAL && incident.isOpen
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
@@ -191,7 +191,7 @@ private fun IncidentRow(incident: Incident, me: String, now: Long, onClick: () -
                 color = if (incident.isOpen) c.text else c.textSecondary,
                 maxLines = 2,
             )
-            Text(rowSub(incident, me), style = Dozor.type.caption.copy(fontSize = 13.sp), color = c.textMuted, maxLines = 2)
+            Text(rowSub(incident, me, names), style = Dozor.type.caption.copy(fontSize = 13.sp), color = c.textMuted, maxLines = 2)
         }
         val age = Ages.of(if (incident.isOpen) incident.startedAtMillis else incident.resolvedAtMillis ?: incident.startedAtMillis, now)
         if (age != null) Text(age.text(), style = Dozor.type.caption, color = c.textMuted)
@@ -199,14 +199,19 @@ private fun IncidentRow(incident: Incident, me: String, now: Long, onClick: () -
 }
 
 @Composable
-private fun rowSub(incident: Incident, me: String): String {
+private fun rowSub(incident: Incident, me: String, names: Map<String, String>): String {
     val severity = stringResource(if (incident.severity == Severity.CRITICAL) R.string.severity_critical else R.string.severity_warning)
-    val state = stringResource(
-        when (incident.status) {
-            IncidentStatus.RESOLVED -> R.string.state_resolved
-            IncidentStatus.ACKNOWLEDGED -> if (incident.ackedBy != null && incident.ackedBy == me) R.string.state_mine else R.string.state_taken
-            IncidentStatus.TRIGGERED -> R.string.state_untaken
-        },
-    )
+    val takenBy = IncidentPeople.takenBy(incident, me, names)
+    val state = if (takenBy != null) {
+        stringResource(R.string.state_taken_by, takenBy)
+    } else {
+        stringResource(
+            when (incident.status) {
+                IncidentStatus.RESOLVED -> R.string.state_resolved
+                IncidentStatus.ACKNOWLEDGED -> if (incident.ackedBy != null && incident.ackedBy == me) R.string.state_mine else R.string.state_taken
+                IncidentStatus.TRIGGERED -> R.string.state_untaken
+            },
+        )
+    }
     return stringResource(R.string.row_sub, severity, state)
 }

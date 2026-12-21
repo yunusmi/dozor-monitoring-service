@@ -1,4 +1,5 @@
 import type { useApi } from '../../app/public';
+import type { messages } from './messages';
 
 /**
  * X6 reads GET /search of the API (T-393, contract `@dozor/contracts/search` `searchGet`):
@@ -14,6 +15,8 @@ import type { useApi } from '../../app/public';
  */
 export const SEARCH_KINDS = ['service', 'incident', 'check', 'schedule'] as const;
 export type SearchKind = (typeof SEARCH_KINDS)[number];
+export const INCIDENT_STATUSES = ['triggered', 'acknowledged', 'resolved'] as const;
+export type IncidentStatus = (typeof INCIDENT_STATUSES)[number];
 
 export interface SearchHit {
   readonly kind: SearchKind;
@@ -25,6 +28,8 @@ export interface SearchHit {
   readonly serviceId?: string | null;
   /** The environment of the hit; null for a schedule and an object in no environment. */
   readonly envId?: string | null;
+  /** The state of an incident (X6: «открыт»); absent or null for the other kinds and for a status this client does not know. */
+  readonly status?: IncidentStatus | null;
 }
 
 export interface SearchRequest {
@@ -50,6 +55,10 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 function isKind(v: unknown): v is SearchKind {
   return (SEARCH_KINDS as readonly unknown[]).includes(v);
+}
+
+function statusOf(v: unknown): IncidentStatus | null {
+  return INCIDENT_STATUSES.find((s) => s === v) ?? null;
 }
 
 /** A non-empty string cut to `TEXT_MAX`, else null. */
@@ -88,9 +97,29 @@ export function parseSearchResponse(raw: unknown): SearchHit[] {
       hint: hintOf(type, row),
       serviceId: type === 'check' ? textOf(row['service_id']) : null,
       envId: textOf(row['env_id']),
+      status: type === 'incident' ? statusOf(row['status']) : null,
     });
   }
   return hits.slice(0, SEARCH_LIMIT);
+}
+
+type MessageKey = Parameters<ReturnType<typeof messages.useT>>[0];
+
+/** The message of an incident status in the quiet column (X6: «открыт»). */
+export const STATUS_MESSAGE: Readonly<Record<IncidentStatus, MessageKey>> = {
+  triggered: 'statusTriggered',
+  acknowledged: 'statusAcknowledged',
+  resolved: 'statusResolved',
+};
+
+/**
+ * The quiet column as shown: the status of an incident first («открыт · production»), then the hint of the source. `statusLabel` words
+ * a status in the language of the interface (the caller's translation of STATUS_MESSAGE).
+ */
+export function shownHint(hit: SearchHit, statusLabel: (status: IncidentStatus) => string): string | null {
+  const status = hit.kind === 'incident' && hit.status !== undefined && hit.status !== null ? statusLabel(hit.status) : null;
+  const parts = [status, hit.hint].filter((p): p is string => p !== null && p !== '');
+  return parts.length === 0 ? null : parts.join(HINT_SEPARATOR).slice(0, TEXT_MAX);
 }
 
 export function createHttpSearchSource(api: ReturnType<typeof useApi>, path: string = DEFAULT_SEARCH_PATH): SearchSource {

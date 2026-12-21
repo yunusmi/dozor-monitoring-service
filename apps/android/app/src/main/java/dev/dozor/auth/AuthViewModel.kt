@@ -33,6 +33,8 @@ data class AuthUiState(
     val issues: Map<Field, AuthValidation.Issue> = emptyMap(),
     /** The server (or the network) refused the last action. */
     val error: ApiErrorCode? = null,
+    /** Tries left that the server reported with the last wrong second factor; null when it said nothing usable. */
+    val attemptsLeft: Int? = null,
 )
 
 /** The signed-out flow: sign in, sign up, email code, second factor. On success the session goes to [SessionManager]. */
@@ -112,12 +114,12 @@ class AuthViewModel(
         pairs.mapNotNull { (f, i) -> i?.let { f to it } }.toMap()
 
     private fun reject(issues: Map<Field, AuthValidation.Issue>) {
-        _state.update { it.copy(issues = issues, error = null) }
+        _state.update { it.rejected(issues) }
     }
 
     private fun launchAction(block: suspend () -> Unit) {
         if (_state.value.busy) return
-        _state.update { it.copy(busy = true, issues = emptyMap(), error = null) }
+        _state.update { it.started() }
         viewModelScope.launch {
             try {
                 block()
@@ -125,10 +127,23 @@ class AuthViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
-                _state.update { it.copy(busy = false, error = e.code) }
+                _state.update { it.failedWith(e) }
             } catch (e: Exception) {
-                _state.update { it.copy(busy = false, error = ApiErrorCode.UNKNOWN) }
+                _state.update { it.copy(busy = false, error = ApiErrorCode.UNKNOWN, attemptsLeft = null) }
             }
         }
     }
 }
+
+// State steps of the flow, pure so they are unit-tested without a main dispatcher.
+
+/** Local validation refused the input: no server error and no counter from an earlier try stay on screen. */
+internal fun AuthUiState.rejected(issues: Map<Field, AuthValidation.Issue>): AuthUiState =
+    copy(issues = issues, error = null, attemptsLeft = null)
+
+/** A request starts: the last answer (error and tries left) is cleared, so a stale counter is never shown. */
+internal fun AuthUiState.started(): AuthUiState = copy(busy = true, issues = emptyMap(), error = null, attemptsLeft = null)
+
+/** The server refused. Tries left are kept only with `invalid_code` (the mapper sets them there only; checked again here). */
+internal fun AuthUiState.failedWith(e: ApiException): AuthUiState =
+    copy(busy = false, error = e.code, attemptsLeft = if (e.code == ApiErrorCode.INVALID_CODE) e.attemptsLeft else null)

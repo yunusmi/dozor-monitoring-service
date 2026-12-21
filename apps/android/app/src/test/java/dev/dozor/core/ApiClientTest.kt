@@ -68,6 +68,21 @@ class ApiClientTest {
     }
 
     @Test
+    fun putSendsTheBodyWithTheBearerAndAnIdempotencyKeyAndReadsTheAnswer() {
+        val t = FakeTransport { reply(200, SESSION_JSON) }
+        val answer = runBlocking {
+            client(t, token = "tok").put("/api/v1/me", LoginRequest("a@b.test", "pw"), LoginRequest.serializer(), SessionResponse.serializer(), idempotencyKey = "k")
+        }
+        val r = t.requests.single()
+        assertEquals("PUT", r.method)
+        assertEquals("https://eu.dozor.dev/api/v1/me", r.url)
+        assertEquals("""{"email":"a@b.test","password":"pw"}""", r.body)
+        assertEquals("Bearer tok", r.headers["Authorization"])
+        assertEquals("k", r.headers["Idempotency-Key"])
+        assertNotNull(answer.user)
+    }
+
+    @Test
     fun unauthenticatedCallsNeverSendABearerToken() {
         val t = FakeTransport { reply(200, SESSION_JSON) }
         login(client(t, token = "secret-token"))

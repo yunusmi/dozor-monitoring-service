@@ -355,4 +355,64 @@
     <string name="role_engineer">Инженер</string>
     <string name="role_viewer">Наблюдатель</string>
     <string name="role_unknown">Участник</string>
+
+    <!-- M5 notification switches (T-395): personal rules of the current company. -->
+    <string name="notif_title">Уведомления</string>
+    <string name="notif_critical">Критичные алерты</string>
+    <string name="notif_critical_sub">звук даже в «Не беспокоить»</string>
+    <string name="notif_warning">Warning</string>
+    <string name="notif_warning_sub">обычные push</string>
+    <string name="notif_shift">Только в мою смену</string>
+    <string name="notif_shift_sub">вне смены — тишина</string>
+    <string name="notif_quiet">Тихие часы %1$s</string>
+    <string name="notif_quiet_sub">кроме Critical</string>
+    <string name="notif_recovery">Recovery</string>
+    <string name="notif_recovery_sub">когда сервис поднялся</string>
+    <string name="notif_hint_quiet">Тихие часы не действуют на Critical: сначала включите Warning.</string>
+    <string name="notif_hint_shift">Сначала включите Критичные алерты или Warning.</string>
+    <string name="notif_hint_limit">Правил уже десять, новое добавить нельзя.</string>
+    <string name="notif_load_failed">Не удалось загрузить правила уведомлений.</string>
+    <string name="notif_save_failed">Изменение не сохранено.</string>
+    <string name="notif_maybe_saved">Ответ сервера не пришёл: изменение могло сохраниться. Правила загружены заново.</string>
+    <string name="notif_no_company">Правила уведомлений появятся, когда вы будете в компании.</string>
+    <!-- M5 test alert card, Telegram and server rows. -->
+    <string name="test_alert_title">Тестовый алерт</string>
+    <string name="test_alert_body">Проверьте, что звук пробивает «Не беспокоить», до начала смены</string>
+    <string name="test_alert_send">Отправить себе</string>
+    <string name="profile_telegram">Telegram</string>
+    <string name="profile_telegram_connect">Подключить</string>
+    <string name="profile_telegram_hint">Откроется бот Dozor: нажмите «Start», и алерты будут приходить в Telegram.</string>
+    <string name="profile_telegram_unavailable">Telegram на этом сервере не настроен.</string>
+    <string name="profile_telegram_no_app">Не нашлось приложения, чтобы открыть ссылку Telegram.</string>
+    <string name="profile_server">Сервер</string>
+    <!-- M7 permissions and M8 test alert after sign-in (T-395). -->
+    <string name="onboarding_step">Шаг %1$d из %2$d</string>
+    <string name="onboarding_state_done">готово</string>
+    <string name="onboarding_state_pending">ещё нет</string>
+    <string name="onboarding_state_failed">не удалось</string>
+    <string name="onboarding_perm_title">Чтобы алерт разбудил даже ночью</string>
+    <string name="onboarding_perm_body">Нужны два разрешения. Без них приложение работает, но может не дозваться.</string>
+    <string name="onboarding_perm_critical">Критичные алерты</string>
+    <string name="onboarding_perm_critical_sub">звук даже в «Не беспокоить» и беззвучном режиме</string>
+    <string name="onboarding_perm_notifications">Уведомления</string>
+    <string name="onboarding_perm_notifications_sub">Warning, восстановление, напоминания о смене</string>
+    <string name="onboarding_perm_allow">Разрешить критичные алерты</string>
+    <string name="onboarding_perm_later_hint">Можно изменить позже в Профиле</string>
+    <string name="onboarding_next">Дальше</string>
+    <string name="onboarding_later">Позже</string>
+    <string name="test_title">Проверим на деле</string>
+    <string name="test_body">Заблокируйте телефон и включите «Не беспокоить». Через %1$d секунд придёт тестовый алерт.</string>
+    <string name="test_seconds_left">Осталось секунд: %1$d</string>
+    <string name="test_step_locked">Телефон заблокирован</string>
+    <string name="test_step_dnd">«Не беспокоить» включён</string>
+    <string name="test_step_wait">Ждём алерт…</string>
+    <string name="test_step_delivered">Алерт отправлен на этот телефон</string>
+    <string name="test_step_failed_notifications">Алерт не показан: уведомления выключены</string>
+    <string name="test_step_failed_channel">Алерт не показан: канал «Критичные» выключен</string>
+    <string name="test_heard">Если звука не было, включите в канале «Критичные» обход режима «Не беспокоить».</string>
+    <string name="test_skip">Пропустить</string>
+    <string name="test_done">Готово</string>
+    <string name="test_again">Ещё раз</string>
+    <string name="test_notification_title">Тестовый алерт Dozor</string>
+    <string name="test_notification_body">Так звучит критичный алерт. Ничего делать не нужно.</string>
 </resources>

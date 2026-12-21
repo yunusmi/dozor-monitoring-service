@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import { Controller, Inject, Res } from '@nestjs/common';
-import { meDevicesRegister, meGet, meMfaBackupCodes, meMfaDisable, meMfaEnable, meMfaSetup, meOrgsList, mePairingCode, mePasswordChange, meSessionsList, meSessionsRevoke, meSessionsRevokeOthers, meUpdate } from '@dozor/contracts/me';
+import { MAX_ME_DEVICES, meDevicesDelete, meDevicesList, meDevicesRegister, meGet, meMfaBackupCodes, meMfaDisable, meMfaEnable, meMfaSetup, meOrgsList, mePairingCode, mePasswordChange, meSessionsList, meSessionsRevoke, meSessionsRevokeOthers, meUpdate } from '@dozor/contracts/me';
 import type { Keyring } from '@dozor/crypto/keyring';
 import type { PasswordHasher } from '@dozor/crypto/password';
 import { issueToken } from '@dozor/crypto/tokens';
@@ -20,6 +20,7 @@ import { clearSessionCookie, invalidCode, lockedError } from '../auth/respond.ts
 import { SessionService, voidPendingProofs } from '../auth/sessions.ts';
 import { AUTH_LIMITS, type AuthSettings, TOTP } from '../auth/settings.ts';
 import { AUTH_MAIL, AUTH_SETTINGS, PASSWORD_HASHER } from '../auth/tokens.ts';
+import { deviceAnswer } from './devices.ts';
 import { loadCompanies } from './orgs.ts';
 
 function accountOf(ctx: RequestContext): { scope: UserScope<ApiModels>; sessionId: string | null; via: 'session' | 'bearer' } {
@@ -282,6 +283,36 @@ export class MeController {
       },
     });
     return { id: saved['id'], platform: saved['platform'], critical_allowed: saved['critical_allowed'], last_seen_at: new Date(saved['last_seen_at'] as string | Date).toISOString() };
+  }
+
+  /**
+   * The devices of the caller (T-392, X1 / M5), newest first, at most MAX_ME_DEVICES. Read only, nothing audited. The token is not
+   * selected, so it cannot leak into the answer or a log.
+   */
+  @Route(meDevicesList, { action: null })
+  async listDevices(@Ctx() ctx: RequestContext<typeof meDevicesList>): Promise<unknown> {
+    const { scope } = accountOf(ctx);
+    const rows = await scope.query(
+      'SELECT id, platform, critical_allowed, last_seen_at FROM devices WHERE user_id = $1 ORDER BY last_seen_at DESC NULLS LAST, created_at DESC, id DESC LIMIT $2',
+      [scope.userId, MAX_ME_DEVICES],
+    );
+    return rows.map(deviceAnswer);
+  }
+
+  /**
+   * Removes one device of the caller (T-392). The DELETE locks the row it removes (backend rules: only a deleted row takes FOR UPDATE);
+   * a registration of the same token waits for it and then inserts a new row, which is what that phone asked for. Another person's
+   * device is out of the scope (RLS and `user_id = $1`), so it is the same 404 as one already removed: nothing tells whether it exists.
+   */
+  @Route(meDevicesDelete, { action: null })
+  async deleteDevice(@Ctx() ctx: RequestContext<typeof meDevicesDelete>): Promise<unknown> {
+    const { scope } = accountOf(ctx);
+    const target = ctx.params.id.toLowerCase();
+    const gone = await scope.query('DELETE FROM devices WHERE user_id = $1 AND id = $2 RETURNING platform, critical_allowed', [scope.userId, target]);
+    const [row] = gone;
+    if (row === undefined) throw new ApiError('not_found', 'no such device');
+    await ctx.audit.record({ objectType: 'device', objectId: target, before: { platform: row['platform'], critical_allowed: row['critical_allowed'] }, after: null });
+    return undefined;
   }
 
   // ---- pairing of the mobile app ----

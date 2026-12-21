@@ -93,6 +93,14 @@ export const Device = z.object({
   last_seen_at: Timestamp.nullable(),
 });
 
+/**
+ * `GET /me/devices` (T-392, X1 «Подключено», M5): the push devices of the person, newest first (last_seen_at, then the newest row).
+ * Registration keeps 20 of them (apps/api me.controller DEVICES_KEPT); the bound of the answer leaves room for rows of before that
+ * trim, so every row stays visible and removable. No token, no model name (the table stores none).
+ */
+export const MAX_ME_DEVICES = 100;
+export const DevicesList = list(Device, MAX_ME_DEVICES);
+
 /** `expires_at`: until when `auth.pairing` takes the code (single use). Always sent by the server; optional here so older clients parse. */
 export const PairingCode = z.object({ qr_payload: text(4096, 1), expires_at: Timestamp.optional() });
 
@@ -119,8 +127,23 @@ export const UserRule = (m: Mode) =>
     quiet_hours: QuietHours(m).nullable(),
     only_on_shift: z.boolean(),
   });
-export const UserRulesBody = z.strictObject({ rules: z.array(UserRule('req')).max(10) });
-export const UserRulesResponse = z.object({ rules: list(UserRule('res'), 10) });
+/**
+ * `recovery` (T-392, M5 «Recovery — когда сервис поднялся»): whether a recovery message reaches this member through their personal
+ * contacts when they were among the people paged (company channels of the recovery routes are not affected). One switch per member of
+ * the company, not per severity.
+ *  - request: absent = the stored choice is kept (a client of before T-392 replaces the rules and never touches the switch);
+ *  - response: the value in force (the stored choice, or the server's default for a member who never chose: an open product question,
+ *    see the T-392 report). Absent = this server does not store the switch yet; a client then hides it and never sends it.
+ */
+export const UserRulesBody = z.strictObject({ rules: z.array(UserRule('req')).max(10), recovery: z.boolean().optional() });
+export const UserRulesResponse = z.object({ rules: list(UserRule('res'), 10), recovery: z.boolean().optional() });
+
+/**
+ * Q-52 (owner 2026-12-01): the limits the API checks a personal rule against on save (apps/api alerting/documents.ts PERSONAL_LIMITS)
+ * and the worker reads with (notifier core/params.ts). KEEP IN STEP with both; clients check them before sending. The schemas above
+ * stay wider (86 400 s) so that no stored rule of before Q-52 stops parsing.
+ */
+export const PERSONAL_RULE_LIMITS = Object.freeze({ maxSteps: 10, maxDelayS: 60 * 60 });
 
 
 /** Current user */
@@ -182,4 +205,14 @@ export const meTelegramLink = defineEndpoint({ ...NONE, id: 'me.telegram.link', 
  */
 export const meOrgsList = defineEndpoint({ ...NONE, id: 'me.orgs.list', minRole: 'user', method: 'GET', path: '/api/v1/me/orgs', auth: USER, response: MeOrgsResponse, summary: 'Companies of the user with role and environments' });
 
-export const endpoints = [meGet, meUpdate, meSessionsList, meSessionsRevoke, meMfaSetup, meMfaEnable, meDevicesRegister, mePairingCode, meNotificationRulesGet, meNotificationRulesPut, meSessionsRevokeOthers, mePasswordChange, meMfaBackupCodes, meMfaDisable, meTelegramLink, meOrgsList] as const;
+/**
+ * The push devices of the person (T-392, X1 / M5). Account routes (`user`): a device belongs to the account, not to a company. Removing
+ * one stops pushes to it at once (the sender reads the rows at delivery); the app registers it again on its next start while it is
+ * still signed in, so ending its session (`DELETE /me/sessions/{id}`) is what keeps a phone out.
+ */
+export const meDevicesList = defineEndpoint({ ...NONE, id: 'me.devices.list', minRole: 'user', method: 'GET', path: '/api/v1/me/devices', auth: USER, response: DevicesList, summary: 'Push devices of the person' });
+
+/** Remove a push device of the own account; another person's device and a removed one are the same 404. */
+export const meDevicesDelete = defineEndpoint({ ...NONE, id: 'me.devices.delete', minRole: 'user', method: 'DELETE', path: '/api/v1/me/devices/{id}', auth: USER, params: z.strictObject({ id: Uuid }), response: NoContent, status: 204, summary: 'Remove a push device' });
+
+export const endpoints = [meGet, meUpdate, meSessionsList, meSessionsRevoke, meMfaSetup, meMfaEnable, meDevicesRegister, mePairingCode, meNotificationRulesGet, meNotificationRulesPut, meSessionsRevokeOthers, mePasswordChange, meMfaBackupCodes, meMfaDisable, meTelegramLink, meOrgsList, meDevicesList, meDevicesDelete] as const;

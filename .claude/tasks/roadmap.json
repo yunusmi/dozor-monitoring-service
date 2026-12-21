@@ -14433,6 +14433,32 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-21T14:09:56.705Z"
+    },
+    {
+      "id": "T-409",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: palette silence action targets an unregistered route /maintenance/new (found during T-377)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-377"
+      ],
+      "owns": [
+        "apps/web/src/features/search/actions.ts",
+        "apps/web/src/features/search/search.test.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "silence action opens a registered maintenance route with the service preselected or is removed",
+        "test asserts all palette action targets are registered routes"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

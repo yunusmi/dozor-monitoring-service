@@ -1,0 +1,340 @@
+// T-392 on the page: the rules editor with the M5 recovery switch, the connected devices, the Telegram link.
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../app/public';
+import { takeUnexpectedErrors } from '../../app/test/helpers';
+import { renderProbe, type RoleOptions } from '../search/probe.test-utils';
+import { createFakeDesktopApi, createFakeProfileSource, SAMPLE_DEVICES, SAMPLE_ME, type FakeOptions } from './fake';
+import { ProfileView } from './ProfilePage';
+import { TELEGRAM_LINK_TTL_MS } from './source';
+
+const OWNER: RoleOptions = { role: 'owner', unrestrictedScope: true };
+type Code = ConstructorParameters<typeof ApiError>[0]['code'];
+const fail = (code: Code, status: number) => new ApiError({ code, status, message: 'x' });
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  expect(takeUnexpectedErrors()).toEqual([]);
+});
+
+async function mount(options: FakeOptions = {}, role: RoleOptions = OWNER) {
+  const source = createFakeProfileSource(SAMPLE_ME, options);
+  const app = await renderProbe(<ProfileView source={source} desktop={createFakeDesktopApi('default')} />, role);
+  return { source, app };
+}
+
+const rulesSection = () => screen.findByRole('region', { name: 'Мои правила оповещения' });
+const devicesSection = () => screen.findByRole('region', { name: 'Подключённые устройства' });
+
+async function openEditor() {
+  const section = await rulesSection();
+  fireEvent.click(await within(section).findByRole('button', { name: 'Изменить' }));
+  return section;
+}
+const severity = (section: HTMLElement, name: 'Критичные алерты' | 'Предупреждения') => within(section).getByRole('group', { name });
+
+describe('X1 / M5 personal rules: editing', () => {
+  it('changes a delay and saves the whole set; the page shows the saved rules', async () => {
+    const { source } = await mount();
+    const section = await openEditor();
+    const critical = severity(section, 'Критичные алерты');
+    const second = within(critical).getByRole('group', { name: 'Шаг 2' });
+    expect(within(second).getByLabelText<HTMLSelectElement>('Канал').value).toBe('telegram');
+    const delay = within(second).getByLabelText<HTMLInputElement>('Через, мин');
+    expect(delay.value).toBe('2');
+    fireEvent.change(delay, { target: { value: '1' } });
+    fireEvent.click(within(section).getByRole('button', { name: 'Сохранить правила' }));
+    await waitFor(() => { expect(source.savedRules).toHaveLength(1); });
+    const sent = source.savedRules[0];
+    expect(sent?.rules.map((r) => r.severity)).toEqual(['critical', 'warning']);
+    expect(sent?.rules[0]?.steps).toEqual([{ channel: 'push', delaySeconds: 0 }, { channel: 'telegram', delaySeconds: 60 }, { channel: 'email', delaySeconds: 600 }]);
+    // the warning rule went back unchanged, quiet hours and shift included
+    expect(sent?.rules[1]).toEqual({ severity: 'warning', steps: [{ channel: 'push', delaySeconds: 0 }, { channel: 'email', delaySeconds: 900 }], quietHours: { from: '23:00', to: '07:00' }, onlyOnShift: true });
+    expect(sent?.recovery).toBe(true);
+    expect(await within(section).findByText('Telegram через 1 мин')).toBeTruthy();
+    expect(within(section).getByRole('status').textContent).toBe('Правила сохранены.');
+    expect(within(section).queryByRole('button', { name: 'Сохранить правила' })).toBeNull();
+  });
+
+  it('M5: the recovery switch is shown and sent', async () => {
+    const { source } = await mount({ recovery: true });
+    const section = await rulesSection();
+    expect(await within(section).findByText('Recovery: приходит, когда сервис поднялся')).toBeTruthy();
+    fireEvent.click(within(section).getByRole('button', { name: 'Изменить' }));
+    const toggle = within(section).getByRole('switch', { name: /Recovery/ });
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(toggle);
+    fireEvent.click(within(section).getByRole('button', { name: 'Сохранить правила' }));
+    await waitFor(() => { expect(source.savedRules).toHaveLength(1); });
+    expect(source.savedRules[0]?.recovery).toBe(false);
+    expect(await within(section).findByText('Recovery: не приходит')).toBeTruthy();
+  });
+
+  it('a server that does not report the switch: it is neither shown nor sent', async () => {
+    const { source } = await mount({ recovery: null });
+    const section = await openEditor();
+    expect(within(section).queryByRole('switch', { name: /Recovery/ })).toBeNull();
+    fireEvent.click(within(section).getByRole('button', { name: 'Сохранить правила' }));
+    await waitFor(() => { expect(source.savedRules).toHaveLength(1); });
+    expect(source.savedRules[0] !== undefined && 'recovery' in source.savedRules[0]).toBe(false);
+  });
+
+  it('switching off the own warning rule removes it; adding steps stops at ten', async () => {
+    const { source } = await mount();
+    const section = await openEditor();
+    const warning = severity(section, 'Предупреждения');
+    fireEvent.click(within(warning).getByRole('switch', { name: 'Свои шаги оповещения' }));
+    expect(within(warning).getByText('Выключено — оповещения идут по правилам компании.')).toBeTruthy();
+    const critical = severity(section, 'Критичные алерты');
+    const add = within(critical).getByRole('button', { name: 'Добавить шаг' });
+    for (let i = 0; i < 7; i += 1) fireEvent.click(add);
+    expect(within(critical).getAllByRole('group', { name: /^Шаг \d+$/ })).toHaveLength(10);
+    expect(add.hasAttribute('disabled')).toBe(true);
+    // the remove of each step is named by its number
+    fireEvent.click(within(critical).getByRole('button', { name: 'Убрать шаг 10' }));
+    expect(add.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(within(section).getByRole('button', { name: 'Сохранить правила' }));
+    await waitFor(() => { expect(source.savedRules).toHaveLength(1); });
+    expect(source.savedRules[0]?.rules.map((r) => r.severity)).toEqual(['critical']);
+    expect(source.savedRules[0]?.rules[0]?.steps).toHaveLength(9);
+  });
+
+  it('the last step cannot be removed', async () => {
+    await mount({ rules: [{ severity: 'critical', steps: [{ channel: 'push', delaySeconds: 0 }], quietHours: null, onlyOnShift: false }] });
+    const section = await openEditor();
+    expect(within(severity(section, 'Критичные алерты')).getByRole('button', { name: 'Убрать шаг 1' }).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('quiet hours and only-on-shift are switched on with the times of M5 and sent', async () => {
+    const { source } = await mount({ rules: [{ severity: 'critical', steps: [{ channel: 'push', delaySeconds: 0 }], quietHours: null, onlyOnShift: false }] });
+    const section = await openEditor();
+    const critical = severity(section, 'Критичные алерты');
+    fireEvent.click(within(critical).getByRole('switch', { name: 'Тихие часы' }));
+    fireEvent.click(within(critical).getByRole('switch', { name: /Только в мою смену/ }));
+    expect(within(critical).getByLabelText<HTMLInputElement>('С').value).toBe('00:00');
+    fireEvent.change(within(critical).getByLabelText('До'), { target: { value: '07:30' } });
+    fireEvent.click(within(section).getByRole('button', { name: 'Сохранить правила' }));
+    await waitFor(() => { expect(source.savedRules).toHaveLength(1); });
+    expect(source.savedRules[0]?.rules[0]).toMatchObject({ quietHours: { from: '00:00', to: '07:30' }, onlyOnShift: true });
+  });
+
+  it('a wrong field is marked and nothing is sent', async () => {
+    const { source } = await mount();
+    const section = await openEditor();
+    const critical = severity(section, 'Критичные алерты');
+    fireEvent.change(within(within(critical).getByRole('group', { name: 'Шаг 1' })).getByLabelText('Через, мин'), { target: { value: '90' } });
+    fireEvent.click(within(section).getByRole('button', { name: 'Сохранить правила' }));
+    expect(await within(section).findByText('Исправьте отмеченные поля.')).toBeTruthy();
+    expect(within(critical).getByText('Число минут от 0 до 60.')).toBeTruthy();
+    expect(within(within(critical).getByRole('group', { name: 'Шаг 1' })).getByLabelText('Через, мин').getAttribute('aria-invalid')).toBe('true');
+    expect(source.calls).not.toContain('saveRules');
+  });
+
+  it('quiet hours that start and end at the same time are refused before sending', async () => {
+    const { source } = await mount();
+    const section = await openEditor();
+    const warning = severity(section, 'Предупреждения');
+    fireEvent.change(within(warning).getByLabelText('До'), { target: { value: '23:00' } });
+    fireEvent.click(within(section).getByRole('button', { name: 'Сохранить правила' }));
+    expect(await within(warning).findByText('Начало и конец совпадают.')).toBeTruthy();
+    expect(source.calls).not.toContain('saveRules');
+  });
+
+  it('cancel drops the draft', async () => {
+    const { source } = await mount();
+    const section = await openEditor();
+    fireEvent.click(within(severity(section, 'Предупреждения')).getByRole('switch', { name: 'Свои шаги оповещения' }));
+    fireEvent.click(within(section).getByRole('button', { name: 'Отмена' }));
+    expect(within(section).getAllByText('Push сразу')).toHaveLength(2);
+    fireEvent.click(within(section).getByRole('button', { name: 'Изменить' }));
+    expect(within(severity(section, 'Предупреждения')).getByRole('switch', { name: 'Свои шаги оповещения' }).getAttribute('aria-checked')).toBe('true');
+    expect(source.calls).not.toContain('saveRules');
+  });
+
+  it('an unknown outcome says the rules may be saved and reloads them; the draft stays', async () => {
+    const { source } = await mount({ fail: (a) => (a === 'saveRules' ? fail('internal', 503) : null) });
+    const section = await openEditor();
+    fireEvent.click(within(section).getByRole('button', { name: 'Сохранить правила' }));
+    expect(await within(section).findByText(/правила могли уже сохраниться/)).toBeTruthy();
+    await waitFor(() => { expect(source.calls.filter((c) => c === 'rules')).toHaveLength(2); });
+    expect(within(section).getByRole('button', { name: 'Сохранить правила' })).toBeTruthy();
+  });
+
+  it('a refusal of the server is explained; a forbidden change too', async () => {
+    let code: Code = 'validation_failed';
+    await mount({ fail: (a) => (a === 'saveRules' ? fail(code, code === 'forbidden' ? 403 : 400) : null) });
+    const section = await openEditor();
+    fireEvent.click(within(section).getByRole('button', { name: 'Сохранить правила' }));
+    expect(await within(section).findByText('Сервер не принял правила. Проверьте шаги и тихие часы.')).toBeTruthy();
+    code = 'forbidden';
+    fireEvent.click(within(section).getByRole('button', { name: 'Сохранить правила' }));
+    expect(await within(section).findByText('Нет прав менять правила в этой компании.')).toBeTruthy();
+  });
+
+  it('rules this client cannot read fully are shown but not editable (a save would drop them)', async () => {
+    await mount({ unreadable: 1 });
+    const section = await rulesSection();
+    expect(await within(section).findByText(/здесь их можно только посмотреть/)).toBeTruthy();
+    expect(within(section).queryByRole('button', { name: 'Изменить' })).toBeNull();
+  });
+
+  it('no rules yet: the editor creates the first one', async () => {
+    const { source } = await mount({ rules: [] });
+    const section = await rulesSection();
+    expect(await within(section).findByText('Правил пока нет: оповещения идут по правилам компании.')).toBeTruthy();
+    fireEvent.click(within(section).getByRole('button', { name: 'Изменить' }));
+    fireEvent.click(within(severity(section, 'Критичные алерты')).getByRole('switch', { name: 'Свои шаги оповещения' }));
+    fireEvent.click(within(section).getByRole('button', { name: 'Сохранить правила' }));
+    await waitFor(() => { expect(source.savedRules).toHaveLength(1); });
+    expect(source.savedRules[0]?.rules).toEqual([{ severity: 'critical', steps: [{ channel: 'push', delaySeconds: 0 }], quietHours: null, onlyOnShift: false }]);
+  });
+
+  it('in English', async () => {
+    await mount({}, { ...OWNER, locale: 'en' });
+    const section = await screen.findByRole('region', { name: 'My alert rules' });
+    fireEvent.click(await within(section).findByRole('button', { name: 'Edit' }));
+    expect(within(section).getByRole('group', { name: 'Critical alerts' })).toBeTruthy();
+    expect(within(section).getByRole('switch', { name: /Recovery/ })).toBeTruthy();
+  });
+});
+
+describe('X1 connected devices', () => {
+  it('lists the devices with their platform and critical permission', async () => {
+    await mount();
+    const section = await devicesSection();
+    const items = await within(section).findAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(within(items[0] as HTMLElement).getByText('iPhone или iPad')).toBeTruthy();
+    expect(within(items[0] as HTMLElement).getByText(/critical разрешены · был в сети/)).toBeTruthy();
+    expect(within(items[1] as HTMLElement).getByText('Android')).toBeTruthy();
+    expect(within(items[1] as HTMLElement).getByText('critical не разрешены')).toBeTruthy();
+    expect(within(section).getByRole('link', { name: 'Сессии и устройства' }).getAttribute('href')).toBe('/settings/sessions');
+  });
+
+  it('removes a device after a confirmation', async () => {
+    const { source } = await mount();
+    const section = await devicesSection();
+    fireEvent.click(await within(section).findByRole('button', { name: 'Отключить: iPhone или iPad' }));
+    const confirm = within(section).getByRole('group', { name: 'Отключить: iPhone или iPad' });
+    expect(within(confirm).getByText('Push на это устройство перестанут приходить. Отключить?')).toBeTruthy();
+    expect(source.calls).not.toContain('removeDevice');
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Да, отключить' }));
+    await waitFor(() => { expect(within(section).getAllByRole('listitem')).toHaveLength(1); });
+    expect(source.devices().map((d) => d.id)).toEqual([SAMPLE_DEVICES[1]?.id]);
+    expect(within(section).getByRole('status').textContent).toBe('Устройство отключено.');
+  });
+
+  it('cancelling the confirmation removes nothing', async () => {
+    const { source } = await mount();
+    const section = await devicesSection();
+    fireEvent.click(await within(section).findByRole('button', { name: 'Отключить: Android' }));
+    fireEvent.click(within(section).getByRole('button', { name: 'Отмена' }));
+    expect(within(section).getAllByRole('listitem')).toHaveLength(2);
+    expect(source.calls).not.toContain('removeDevice');
+  });
+
+  it('a failed removal is explained and the device stays; an unknown outcome reloads the list', async () => {
+    let failure: Error = fail('forbidden', 403);
+    const { source } = await mount({ fail: (a) => (a === 'removeDevice' ? failure : null) });
+    const section = await devicesSection();
+    fireEvent.click(await within(section).findByRole('button', { name: 'Отключить: Android' }));
+    fireEvent.click(within(section).getByRole('button', { name: 'Да, отключить' }));
+    expect(await within(section).findByText('Не получилось отключить. Попробуйте ещё раз.')).toBeTruthy();
+    expect(within(section).getAllByRole('listitem')).toHaveLength(2);
+    failure = fail('internal', 502);
+    const before = source.calls.filter((c) => c === 'devices').length;
+    fireEvent.click(within(section).getByRole('button', { name: 'Да, отключить' }));
+    expect(await within(section).findByText(/устройство могло уже отключиться/)).toBeTruthy();
+    await waitFor(() => { expect(source.calls.filter((c) => c === 'devices').length).toBeGreaterThan(before); });
+  });
+
+  it('no devices: says how to connect one', async () => {
+    await mount({ devices: [] });
+    const section = await devicesSection();
+    expect(await within(section).findByText('Пока ни одного. Покажите QR-код и отсканируйте его в приложении Dozor.')).toBeTruthy();
+  });
+
+  it('a list that does not load can be retried; the rest of the page works', async () => {
+    let broken = true;
+    await mount({ fail: (a) => (a === 'devices' && broken ? fail('internal', 500) : null) });
+    const section = await devicesSection();
+    expect(await within(section).findByText(/Список устройств не загрузился/, {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Показать QR-код' })).toBeTruthy();
+    broken = false;
+    fireEvent.click(within(section).getByRole('button', { name: 'Повторить' }));
+    expect(await within(section).findAllByRole('listitem')).toHaveLength(2);
+  });
+});
+
+describe('X1 Telegram link', () => {
+  const LINK = /FAKELINK/;
+  const contacts = () => screen.findByRole('region', { name: 'Как со мной связаться' });
+
+  it('gets a link of the bot and opens it in a new tab, without writing it anywhere else', async () => {
+    const { source, app } = await mount();
+    const section = await contacts();
+    fireEvent.click(within(section).getByRole('button', { name: 'Подключить Telegram' }));
+    const open = await within(section).findByRole('link', { name: 'Открыть Telegram' });
+    expect(open.getAttribute('href')).toMatch(/^https:\/\/t\.me\/dozor_demo_bot\?start=FAKELINK0001$/);
+    expect(open.getAttribute('target')).toBe('_blank');
+    expect(open.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(within(section).getByText(/Ссылка действует до \d{1,2}:\d{2} и работает один раз/)).toBeTruthy();
+    expect(source.telegramLinks()).toBe(1);
+    // the link is in the href only: not as text, not in the stores, not in the caches
+    expect(section.textContent).not.toMatch(LINK);
+    const elsewhere = [
+      document.title,
+      JSON.stringify({ ...localStorage }),
+      JSON.stringify({ ...sessionStorage }),
+      window.location.href,
+      ...app.app.queryClient.getQueryCache().getAll().map((q) => JSON.stringify(q.state.data)),
+    ].join('\n');
+    expect(elsewhere).not.toMatch(LINK);
+  });
+
+  it('hiding drops the link; it is gone after leaving the page', async () => {
+    const { app } = await mount();
+    const section = await contacts();
+    fireEvent.click(within(section).getByRole('button', { name: 'Подключить Telegram' }));
+    await within(section).findByRole('link', { name: 'Открыть Telegram' });
+    fireEvent.click(within(section).getByRole('button', { name: 'Скрыть' }));
+    expect(within(section).queryByRole('link', { name: 'Открыть Telegram' })).toBeNull();
+    expect(document.body.innerHTML).not.toMatch(LINK);
+    fireEvent.click(within(section).getByRole('button', { name: 'Подключить Telegram' }));
+    await within(section).findByRole('link', { name: 'Открыть Telegram' });
+    app.unmount();
+    expect(document.body.innerHTML).not.toMatch(LINK);
+  });
+
+  it('erases the link when it expires', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await mount({ telegramExpiresAt: () => null });
+    const section = await contacts();
+    fireEvent.click(within(section).getByRole('button', { name: 'Подключить Telegram' }));
+    await within(section).findByRole('link', { name: 'Открыть Telegram' });
+    await vi.advanceTimersByTimeAsync(TELEGRAM_LINK_TTL_MS - 5000);
+    expect(within(section).getByRole('link', { name: 'Открыть Telegram' })).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await waitFor(() => { expect(within(section).queryByRole('link', { name: 'Открыть Telegram' })).toBeNull(); });
+    expect(within(section).getByText('Ссылка истекла и стёрта. Получите новую.')).toBeTruthy();
+    expect(document.body.innerHTML).not.toMatch(LINK);
+  });
+
+  it('a server without the bot says so; another failure asks to retry', async () => {
+    let failure = fail('unavailable', 503);
+    await mount({ fail: (a) => (a === 'telegram' ? failure : null) });
+    const section = await contacts();
+    fireEvent.click(within(section).getByRole('button', { name: 'Подключить Telegram' }));
+    expect(await within(section).findByText('Подключение Telegram на этом сервере не настроено.')).toBeTruthy();
+    failure = fail('internal', 500);
+    fireEvent.click(within(section).getByRole('button', { name: 'Подключить Telegram' }));
+    expect(await within(section).findByText('Не получилось получить ссылку. Попробуйте ещё раз.')).toBeTruthy();
+    expect(within(section).queryByRole('link', { name: 'Открыть Telegram' })).toBeNull();
+  });
+});

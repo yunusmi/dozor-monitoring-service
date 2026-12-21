@@ -284,9 +284,9 @@
 | T-383 | BL 1: owner transfers company ownership (core org.transfer_ownership exists; no contract, route or screen) (handoff gap, coverage re-audit 2026-12-21) | backend | T-382 | ⬜ TODO |  |  |
 | T-385 | Snooze mutes only non-critical notices (owner answer Q-40); SNOOZE_INTERIM mutes critical repeats and escalation too (handoff gap, coverage re-audit 2026-12-21) | backend | T-369 | ⚙️ CONFIGURED | review r1 ACCEPT; 115b1460 worker unit 1371, escalation IT 19/19 on t385a, gate --base main GREEN |  |
 | T-387 | On-call: edit layer settings (rotation length, handover time, restrictions) - API endpoint and web R1 (handoff gap, coverage re-audit 2026-12-21) | backend | T-386, T-367 | ⬜ TODO |  |  |
-| T-390 | Web G1/A1: create a check from the checks list and the overview (/checks/new with a service picker); the overview link no longer 404s (handoff gap, coverage re-audit 2026-12-21) | frontend | T-389 | 🟡 IN_PROGRESS |  |  |
-| T-392 | Web X1 / M5: edit personal notification rules (PUT /me/notification-rules, plus the M5 "Recovery" switch field), link Telegram (POST /me/telegram/link), list connected phones (GET /me/devices) (hando… | backend | T-374 | 🟡 IN_PROGRESS |  |  |
-| T-395 | Android M5/M7/M8: notification-rule switches, sign-in permission onboarding, test alert, Telegram row (handoff gap, coverage re-audit 2026-12-21) | mobile | T-394 | 🟡 IN_PROGRESS |  |  |
+| T-390 | Web G1/A1: create a check from the checks list and the overview (/checks/new with a service picker); the overview link no longer 404s (handoff gap, coverage re-audit 2026-12-21) | frontend | T-389 | 🔍 IN_REVIEW |  |  |
+| T-392 | Web X1 / M5: edit personal notification rules (PUT /me/notification-rules, plus the M5 "Recovery" switch field), link Telegram (POST /me/telegram/link), list connected phones (GET /me/devices) (hando… | backend | T-374 | 🔍 IN_REVIEW |  |  |
+| T-395 | Android M5/M7/M8: notification-rule switches, sign-in permission onboarding, test alert, Telegram row (handoff gap, coverage re-audit 2026-12-21) | mobile | T-394 | 🔍 IN_REVIEW |  |  |
 | T-396 | Android M4: checks list of a service, "Тишина 1 ч" (POST /maintenance), "Проверить сейчас" (POST /checks/{id}/run, hidden for cloud-only) (handoff gap, coverage re-audit 2026-12-21) | mobile | T-395 | ⬜ TODO |  |  |
 | T-397 | Android offline: cache that survives a restart and the "Нет связи · данные на HH:MM" banner (handoff gap, coverage re-audit 2026-12-21) | mobile | T-396 | ⬜ TODO |  |  |
 | T-398 | Android: status-page update from the incident, incident sparkline and M4 24 h chart (p95, uptime), shift export to calendar (handoff gap, coverage re-audit 2026-12-21) | mobile | T-397 | ⬜ TODO |  |  |
@@ -301,6 +301,7 @@
 | T-414 | T3 agents page and the agent read discovery networks through the shared contracts validator (found during T-412): T3 web accepts IPv6, host bits and ranges over 4096 addresses that the agent refuses … | frontend | T-412 | 🟡 IN_PROGRESS |  |  |
 | T-415 | Pushes carry the company id and Android alert actions use it (found during T-394): a session-path Ack/Escalate/Snooze on a page from another company goes to the currently chosen company and gets 404 | mobile | T-394 | 🟡 IN_PROGRESS |  |  |
 | T-416 | Store and honour the personal M5 Recovery switch (found during T-392): table user_notification_settings (migration 0004-17), GET/PUT /me/notification-rules read and write recovery with audit, the wor… | backend | T-392 | ⬜ TODO |  |  |
+| T-417 | Flaky O1 focus test under load (found during the main gate after T-392): onboarding.test.tsx 'each step puts the focus on its heading' checks document.activeElement right after findByRole, before the… | frontend |  | 🔍 IN_REVIEW |  |  |
 
 ## Phase 2 — Foundation
 

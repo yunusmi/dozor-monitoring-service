@@ -13801,7 +13801,18 @@
         "apps/api/src/app/pipeline.ts",
         "apps/api/src/app/company-mfa.test.ts",
         "apps/api/src/app/company-mfa.integration.ts",
-        "apps/web/src/app/**"
+        "apps/web/src/app/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/api/src/app/http.test.ts",
+        "apps/api/src/modules/alerting/rules.http.test.ts",
+        "apps/api/src/modules/analytics/analytics.test.ts",
+        "apps/api/src/modules/deploys/http.test.ts",
+        "apps/api/src/modules/maintenance/http.test.ts",
+        "apps/api/src/modules/oncall/oncall.http.test.ts",
+        "apps/api/src/modules/slo/slo.test.ts",
+        "apps/api/test/http.ts",
+        "apps/api/test/vitest.integration.config.ts",
+        "apps/api/src/modules/ws/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -14082,7 +14093,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/overview/OverviewPage.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "G1 \"Новая проверка\" works",
         "A1 wide-layout button opens it",
@@ -14149,7 +14160,7 @@
         "packages/contracts/src/me/**",
         "apps/api/src/modules/me/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "rules editable",
         "recovery switch in the contract and the worker reads it",
@@ -14289,9 +14300,20 @@
         "apps/android/app/src/main/java/dev/dozor/profile/**",
         "apps/android/app/src/main/java/dev/dozor/shell/**",
         "apps/android/app/src/test/java/dev/dozor/profile/**",
-        "apps/android/app/src/test/java/dev/dozor/shell/**"
+        "apps/android/app/src/test/java/dev/dozor/shell/**",
+        "apps/android/app/src/main/res/values/strings.xml",
+        "apps/android/app/src/main/res/values-en/strings.xml",
+        "apps/android/app/src/main/res/drawable/ph_bell_ringing.xml",
+        "apps/android/app/src/main/res/drawable/ph_bell.xml",
+        "apps/android/app/src/main/res/drawable/ph_telegram_logo.xml",
+        "apps/android/app/src/main/res/drawable/ph_hard_drives.xml",
+        "apps/android/app/src/main/java/dev/dozor/core/api/ApiClient.kt",
+        "apps/android/app/src/test/java/dev/dozor/core/ApiClientTest.kt",
+        "apps/android/app/src/demo/java/dev/dozor/profile/FakeProfileSource.kt",
+        "apps/android/app/src/testDemo/java/dev/dozor/profile/**",
+        "apps/android/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "screens per mockup against the real API",
         "unit tests; builds"
@@ -14959,7 +14981,15 @@
       "owns": [
         "apps/worker/src/notifier/push/**",
         "apps/android/app/src/main/java/dev/dozor/alerts/**",
-        "apps/android/app/src/test/java/dev/dozor/alerts/**"
+        "apps/android/app/src/test/java/dev/dozor/alerts/**",
+        "apps/android/app/src/main/java/dev/dozor/incidents/IncidentsRepository.kt",
+        "apps/android/app/src/main/java/dev/dozor/incidents/IncidentsSource.kt",
+        "apps/android/app/src/demo/java/dev/dozor/incidents/FakeIncidentsSource.kt",
+        "apps/android/app/src/testDemo/java/dev/dozor/incidents/IncidentsRepositoryTest.kt",
+        "apps/android/app/src/test/java/dev/dozor/incidents/CompanyScopeTest.kt",
+        "apps/android/app/src/main/java/dev/dozor/core/company/CompanyStore.kt",
+        "packages/contracts/src/push/index.ts",
+        "packages/contracts/src/push/push.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -15005,6 +15035,29 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-417",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Flaky O1 focus test under load (found during the main gate after T-392): onboarding.test.tsx 'each step puts the focus on its heading' checks document.activeElement right after findByRole, before the focus effect ran",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/onboarding/onboarding.test.tsx"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "the focus assertions wait for the effect",
+        "the test still fails when the step heading is not focused"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-21T23:34:19.504Z"
     }
   ]
 }

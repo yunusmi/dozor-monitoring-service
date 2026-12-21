@@ -114,3 +114,49 @@ describe('me.orgs.list (T-374, Q-46)', () => {
     expect(MeOrgsResponse.safeParse({ items: [company({ environments: envs(LIMITS.environments + 1) })], truncated: false }).success).toBe(false);
   });
 });
+
+describe('X1 / M5 personal settings (T-392)', () => {
+  const RULE = { severity: 'critical', steps: [{ channel: 'push', delay_s: 0 }], quiet_hours: null, only_on_shift: false };
+
+  it('the recovery switch is optional both ways: an old client and an old server still parse, garbage does not', async () => {
+    const { UserRulesBody, UserRulesResponse } = await import('./index.ts');
+    expect(UserRulesBody.safeParse({ rules: [RULE] }).success).toBe(true);
+    expect(UserRulesBody.safeParse({ rules: [RULE], recovery: false }).success).toBe(true);
+    expect(UserRulesBody.safeParse({ rules: [], recovery: true }).success).toBe(true);
+    expect(UserRulesBody.safeParse({ rules: [RULE], recovery: 'false' }).success).toBe(false);
+    expect(UserRulesBody.safeParse({ rules: [RULE], recovery: null }).success).toBe(false);
+    expect(UserRulesBody.safeParse({ rules: [RULE], recovery: 0 }).success).toBe(false);
+    // still a strict body: an unknown key is refused
+    expect(UserRulesBody.safeParse({ rules: [RULE], recovery: true, digest: true }).success).toBe(false);
+    expect(UserRulesResponse.safeParse({ rules: [RULE] }).success).toBe(true);
+    const answer = UserRulesResponse.safeParse({ rules: [RULE], recovery: false });
+    expect(answer.success && answer.data.recovery).toBe(false);
+    expect(UserRulesResponse.safeParse({ rules: [RULE], recovery: 'off' }).success).toBe(false);
+  });
+
+  it('the limits of Q-52 are inside what the schemas take', async () => {
+    const { PERSONAL_RULE_LIMITS, UserRulesBody } = await import('./index.ts');
+    expect(PERSONAL_RULE_LIMITS).toEqual({ maxSteps: 10, maxDelayS: 3600 });
+    expect(Object.isFrozen(PERSONAL_RULE_LIMITS)).toBe(true);
+    const steps = Array.from({ length: PERSONAL_RULE_LIMITS.maxSteps }, () => ({ channel: 'email', delay_s: PERSONAL_RULE_LIMITS.maxDelayS }));
+    expect(UserRulesBody.safeParse({ rules: [{ ...RULE, steps }] }).success).toBe(true);
+  });
+
+  it('GET /me/devices and DELETE /me/devices/{id} are account routes, listed, the list bounded and token free', async () => {
+    const { DevicesList, MAX_ME_DEVICES, meDevicesDelete, meDevicesList } = await import('./index.ts');
+    expect(meDevicesList).toMatchObject({ method: 'GET', path: '/api/v1/me/devices', minRole: 'user', action: null, audited: false });
+    expect(meDevicesDelete).toMatchObject({ method: 'DELETE', path: '/api/v1/me/devices/{id}', minRole: 'user', action: null, status: 204, audited: true });
+    const ids = endpoints.map((e) => e.id);
+    expect(ids).toContain('me.devices.list');
+    expect(ids).toContain('me.devices.delete');
+    expect(meDevicesDelete.params.safeParse({ id: 'not-a-uuid' }).success).toBe(false);
+    const device = { id: '0193b3a0-0000-7000-8000-000000000003', platform: 'ios', critical_allowed: true, last_seen_at: '2026-12-21T10:00:00Z' };
+    expect(DevicesList.safeParse([device, { ...device, platform: 'android', last_seen_at: null }]).success).toBe(true);
+    expect(DevicesList.safeParse(Array.from({ length: MAX_ME_DEVICES }, () => device)).success).toBe(true);
+    expect(DevicesList.safeParse(Array.from({ length: MAX_ME_DEVICES + 1 }, () => device)).success).toBe(false);
+    expect(DevicesList.safeParse([{ ...device, platform: 'blackberry' }]).success).toBe(false);
+    // the token is never part of the answer: a key the schema does not know is dropped
+    const parsed = DevicesList.safeParse([{ ...device, push_token: 'secret-token' }]);
+    expect(parsed.success && JSON.stringify(parsed.data)).not.toContain('secret-token');
+  });
+});

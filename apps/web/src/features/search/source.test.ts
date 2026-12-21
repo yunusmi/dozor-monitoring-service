@@ -1,13 +1,25 @@
+// @vitest-environment jsdom
 // T-393: X6 reads the real GET /search. The answer is data (environment, service of a check, incident number); the row is labelled
 // here, and every hit opens a route that is registered and open to a viewer.
-import { describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
+import { createElement } from 'react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { featureLoaders } from '../../app/discover';
 import type { RouteAccess } from '../../app/features/contract';
 import { validateFeature } from '../../app/features/registry';
 import { appMessages } from '../../app/i18n/app-messages';
 import { hasRole } from '../../app/session/types';
+import { createFakeSearchSource } from './fake';
 import { messages } from './messages';
+import { renderProbe } from './probe.test-utils';
+import { SearchBox } from './SearchBox';
 import { INCIDENT_STATUSES, STATUS_MESSAGE, hitPath, parseSearchResponse, shownHint, type SearchHit } from './source';
+
+afterEach(() => {
+  cleanup();
+  expect(takeUnexpectedErrors()).toEqual([]);
+});
 
 const SVC = '0190a5b0-0000-7000-8000-0000000000a1';
 const ENV = '0190a5b0-0000-7000-8000-00000000000a';
@@ -122,5 +134,32 @@ describe('the status of an incident in the quiet column (X6: «открыт»)',
     expect(shownHint({ ...incident, status: null }, label)).toBe('production');
     expect(shownHint({ kind: 'incident', id: 'i', title: 't', hint: null }, label)).toBeNull();
     expect(shownHint({ kind: 'service', id: 's', title: 't', hint: 'production', status: 'triggered' }, label)).toBe('production');
+  });
+});
+
+describe('the row of an incident in the search box', () => {
+  const answer = {
+    items: [
+      row({ type: 'incident', id: 'i1', title: 'gateway: /push-api/health → 503', number: 147, status: 'triggered' }),
+      row({ type: 'incident', id: 'i2', title: 'gateway slow', number: 146, status: 'resolved', env_name: null }),
+      row({ type: 'service', id: SVC, title: 'gateway' }),
+    ],
+  };
+
+  async function rows(locale: 'ru' | 'en'): Promise<string[]> {
+    const source = createFakeSearchSource(parseSearchResponse(answer));
+    await renderProbe(createElement(SearchBox, { source, debounceMs: 0 }), { role: 'viewer', locale });
+    const input = await screen.findByRole<HTMLInputElement>('combobox');
+    fireEvent.change(input, { target: { value: 'gateway' } });
+    const options = await screen.findAllByRole('option');
+    return options.map((o) => o.querySelector('.search-item-hint')?.textContent ?? '-');
+  }
+
+  it('shows the status first, then the environment, as X6 («открыт»)', async () => {
+    expect((await rows('ru')).slice(0, 3)).toEqual(['production', 'открыт · production', 'решён']);
+  });
+
+  it('in English too', async () => {
+    expect((await rows('en')).slice(0, 3)).toEqual(['production', 'open · production', 'resolved']);
   });
 });

@@ -131,8 +131,8 @@ export interface IncidentPlanInput {
   readonly senders: ReadonlySet<DeliveryChannel>;
   readonly policy: NotifierPolicy;
   /**
-   * T-268: users who snoozed the incident, still snoozed now, when the audience of the message is one a snooze mutes (fan-out
-   * SnoozePolicy); empty or missing otherwise. They are left out of the people (reported as `notifier.person_snoozed`); company channels
+   * T-268: users who snoozed the incident, still snoozed now, when the audience and the severity of the message are ones a snooze mutes
+   * (fan-out SnoozePolicy; Q-40, T-385: never a critical message); empty or missing otherwise. They are left out of the people (reported as `notifier.person_snoozed`); company channels
    * and every other person are paged as before.
    */
   readonly snoozed?: ReadonlySet<string>;
@@ -300,7 +300,7 @@ function personSteps(input: IncidentPlanInput, recipient: Extract<Recipient, { t
     for (const contact of list.filter(verifiedContact)) byChannel.set(contact.type, [...(byChannel.get(contact.type) ?? []), contact]);
     const steps = [...byChannel].map(([channel, contacts], index) => ({
       index,
-      step: { channel, delayS: 0, sendAtMs: input.atMs, postponed: false, contacts },
+      step: { index, channel, delayS: 0, sendAtMs: input.atMs, postponed: false, contacts },
     }));
     if (steps.length === 0) out.problems.add('notifier.person_without_contact');
     return { userId: recipient.userId, steps, ids };

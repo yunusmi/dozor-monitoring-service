@@ -124,6 +124,15 @@ describe('N3: bad data does not stop an alert', () => {
     const p = plan({ contacts: contacts.slice(1), rules: [rule({ steps: [steps[0], null, steps[1], steps[0], null] })] });
     assert.deepEqual(p.skipped.map((s) => [s.index, s.reason]), [[0, 'no_contact'], [1, 'invalid_step'], [3, 'no_contact'], [4, 'invalid_step']]);
   });
+  it('T-369: a planned step keeps its position in the rule when earlier steps are left out', () => {
+    assert.deepEqual(plan({}).steps.map((s) => [s.index, s.channel]), [[0, 'push'], [1, 'telegram'], [2, 'email']]);
+    const p = plan({ contacts: contacts.slice(1), rules: [rule({ steps: [steps[0], null, steps[1], steps[2]] })] });
+    assert.deepEqual(p.steps.map((s) => [s.index, s.channel]), [[2, 'telegram'], [3, 'email']]);
+    // postponed (spread) steps keep it too
+    const quietPlan = plan({ rules: [rule({ quietHours: quiet })] });
+    assert.ok(quietPlan.steps.every((s) => s.postponed));
+    assert.deepEqual(quietPlan.steps.map((s) => s.index), [0, 1, 2]);
+  });
   it('every error of a step is reported, also when the step is wrong twice', () => {
     const p = plan({ rules: [rule({ steps: [{ channel: 'sms', delayS: -1 }, steps[0], { channel: 'email', delayS: 4000 }] })] });
     assert.deepEqual(p.ruleErrors, [{ code: 'rule.step.invalid_delay', index: 0 }, { code: 'rule.step.unknown_channel', index: 0 }, { code: 'rule.step.delay_too_large', index: 2 }]);

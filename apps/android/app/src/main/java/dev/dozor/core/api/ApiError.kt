@@ -72,6 +72,8 @@ class ApiException(
     val rawCode: String? = null,
     val retryAfterSeconds: Long? = null,
     cause: Throwable? = null,
+    /** Tries left after a wrong second factor ([ATTEMPTS_LEFT_HEADER]); set only on [ApiErrorCode.INVALID_CODE], null when unknown. */
+    val attemptsLeft: Int? = null,
 ) : Exception("api error: ${code.name} (HTTP $httpStatus)", cause) {
 
     /** A repeat of the same request may succeed without the user changing anything. */
@@ -97,11 +99,23 @@ private data class ErrorEnvelope(val error: ErrorBody? = null)
 @Serializable
 private data class ErrorBody(val code: String? = null, val message: String? = null, val field: String? = null)
 
+/**
+ * Tries left after a wrong second factor (T-162, DECISIONS 2026-12-05): a response header of the `invalid_code` answer, never a
+ * field of the error body. Lower-case, as the transport keys headers (contracts: ATTEMPTS_LEFT_HEADER). A lock answers 423
+ * `account_locked` with `Retry-After` instead.
+ */
+const val ATTEMPTS_LEFT_HEADER = "x-dozor-attempts-left"
+
 /** `{error:{code,message,field?}}` plus the HTTP status to a typed [ApiException]. Pure: unit-tested. */
 object ErrorMapper {
     private val json = Json { ignoreUnknownKeys = true; isLenient = false }
 
-    fun map(status: Int, body: String?, retryAfterHeader: String? = null): ApiException {
+    /** The most tries a person can be told about (same as the web); anything larger is not a counter of this server. */
+    const val ATTEMPTS_LEFT_MAX = 20
+
+    private val PLAIN_SMALL_INT = Regex("^[0-9]{1,2}$")
+
+    fun map(status: Int, body: String?, retryAfterHeader: String? = null, attemptsLeftHeader: String? = null): ApiException {
         val parsed = parseBody(body)
         val known = ApiErrorCode.fromWire(parsed?.code)
         val code = known ?: fallbackFor(status)
@@ -112,7 +126,19 @@ object ErrorMapper {
             field = parsed?.field?.take(200),
             rawCode = if (known == null) parsed?.code?.take(64) else null,
             retryAfterSeconds = parseRetryAfter(retryAfterHeader),
+            // Only the wrong-code answer carries a counter; on any other error the header means nothing to the person.
+            attemptsLeft = if (code == ApiErrorCode.INVALID_CODE) parseAttemptsLeft(attemptsLeftHeader) else null,
         )
+    }
+
+    /**
+     * Same rule as the web's `attemptsLeftOf`: only one or two ASCII digits up to [ATTEMPTS_LEFT_MAX] count; a missing, blank,
+     * signed, spaced, non-ASCII or absurd value gives null and nothing is shown, never a guess.
+     */
+    fun parseAttemptsLeft(value: String?): Int? {
+        if (value == null || !PLAIN_SMALL_INT.matches(value)) return null
+        val left = value.toInt()
+        return if (left <= ATTEMPTS_LEFT_MAX) left else null
     }
 
     /** Status to a code when the body gives none this release knows. */

@@ -57,6 +57,13 @@
     <string name="mfa_button">Войти</string>
     <string name="mfa_use_backup">Использовать резервный код</string>
     <string name="mfa_use_totp">Использовать код из приложения</string>
+    <!-- Tries left after a wrong second factor (header x-dozor-attempts-left, T-230); follows error_invalid_code. -->
+    <plurals name="mfa_attempts_left">
+        <item quantity="one">Осталась %d попытка.</item>
+        <item quantity="few">Осталось %d попытки.</item>
+        <item quantity="many">Осталось %d попыток.</item>
+        <item quantity="other">Осталось %d попытки.</item>
+    </plurals>
 
     <!-- 2FA setup (secret screens: FLAG_SECURE) -->
     <string name="mfa_setup_title">Двухфакторная защита</string>

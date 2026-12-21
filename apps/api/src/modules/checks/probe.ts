@@ -163,10 +163,18 @@ export const CLOUD_RULES = {
 } as const;
 
 /**
+ * Q-86 is OPEN: may the cloud send a credential without TLS? Interim: refuse, the rule of the worker (apps/worker/src/checks/rules.ts
+ * CLEARTEXT_CREDENTIALS). A test runs from the cloud, so it follows it (T-384): cleartextCredentials below, and Kafka SASL PLAIN.
+ */
+export type CleartextRule = 'refuse' | 'allow';
+// widened on purpose: the code is written for both answers
+export const CLEARTEXT_CREDENTIALS = 'refuse' as CleartextRule;
+
+/**
  * Q-59 is OPEN: the rule sets of the infrastructure checkers (T-384), the same provisional values the worker's cloud runner uses
- * (apps/worker/src/checks/rules.ts OUTCOME_RULES, KAFKA_RULES, K8S_RULES, NODE_RULES), so that a test judges as the saved check will.
- * Q-86 is OPEN (interim: refuse): SASL is never sent without TLS from the cloud, neither PLAIN nor SCRAM. cleartextCredentials refuses
- * such a draft before it runs; the checker would refuse it too, before it connects (`plaintext_refused`).
+ * (apps/worker/src/checks/rules.ts OUTCOME_RULES, KAFKA_RULES, K8S_RULES, NODE_RULES), so that a test judges as the saved check will;
+ * checks.test.ts pins them to the worker's. Kafka SASL without TLS follows CLEARTEXT_CREDENTIALS (PLAIN) and is never allowed for
+ * SCRAM, as in the worker; cleartextCredentials refuses such a draft before it runs, the checker would refuse it before it connects.
  */
 const CLOUD_OUTCOMES: OutcomeRules = Object.freeze({
   denied: 'fail',
@@ -185,7 +193,7 @@ export const CLOUD_INFRA_RULES: { readonly kafka: KafkaRules; readonly k8s: K8sR
     missingOffset: 'no_data',
     groupsWithoutOffsets: 'no_data',
     noGroups: 'fail',
-    allowPlainWithoutTls: false,
+    allowPlainWithoutTls: CLEARTEXT_CREDENTIALS === 'allow',
     allowScramWithoutTls: false,
     outcomes: CLOUD_OUTCOMES,
   }),
@@ -411,14 +419,6 @@ const secretOf = (run: Run, ref: { readonly secret: string } | undefined): strin
 const secretOrNull = (run: Run, ref: { readonly secret: string } | undefined): string | null => (ref === undefined ? null : (secretOf(run, ref) ?? ''));
 
 const missingSecret = (): TestAnswer => ({ ok: false, status: null, latency_ms: null, phases: NO_PHASES, body_preview: null, assertions: [], error: 'secret_missing' });
-
-/**
- * Q-86 is OPEN: may the cloud send a credential without TLS? Interim: refuse, the rule of the worker (apps/worker/src/checks/rules.ts
- * CLEARTEXT_CREDENTIALS). A test runs from the cloud, so it follows it (T-384).
- */
-export type CleartextRule = 'refuse' | 'allow';
-// widened on purpose: the code is written for both answers
-export const CLEARTEXT_CREDENTIALS = 'refuse' as CleartextRule;
 
 /** The field of a config whose secret would travel unencrypted. */
 export type CleartextField = 'password' | 'auth' | 'headers';

@@ -8,7 +8,7 @@ import { Secret as Hidden } from '@dozor/crypto/redact';
 import type { StoredService } from '../services/store.ts';
 // The worker's rule, to pin the API's mirror of it to the same answers (Q-86). Test code only: apps never import each other.
 import { cleartextCredentials as workerCleartext } from '../../../../worker/src/checks/cleartext.ts';
-import { CLEARTEXT_CREDENTIALS as WORKER_CLEARTEXT_RULE } from '../../../../worker/src/checks/rules.ts';
+import { CLEARTEXT_CREDENTIALS as WORKER_CLEARTEXT_RULE, K8S_RULES, KAFKA_RULES, NODE_RULES } from '../../../../worker/src/checks/rules.ts';
 import type { CloudKind } from '../../../../worker/src/checks/task.ts';
 import { normalisedBrokers } from './checks.controller.ts';
 import { notRunningReason, runEnvIdsOf } from './not-running.ts';
@@ -17,6 +17,7 @@ import {
   CLEARTEXT_CREDENTIALS,
   cleartextAnswer,
   cleartextCredentials,
+  CLOUD_INFRA_RULES,
   cloudPolicy,
   guardedAddress,
   guardedApprove,
@@ -523,6 +524,11 @@ describe('POST /checks/test: kafka, k8s and node from the cloud (T-384)', () => 
     it('the rule of the API is the rule of the worker, case by case (both stay "refuse" until Q-86 is answered)', () => {
       expect(CLEARTEXT_CREDENTIALS).toBe('refuse');
       expect(WORKER_CLEARTEXT_RULE).toBe(CLEARTEXT_CREDENTIALS);
+      // Q-59: a test judges as the saved check will run in the worker; Kafka PLAIN without TLS follows Q-86 in both.
+      expect(CLOUD_INFRA_RULES.kafka).toEqual(KAFKA_RULES);
+      expect(CLOUD_INFRA_RULES.k8s).toEqual(K8S_RULES);
+      expect(CLOUD_INFRA_RULES.node).toEqual(NODE_RULES);
+      expect(CLOUD_INFRA_RULES.kafka.allowPlainWithoutTls).toBe(CLEARTEXT_CREDENTIALS === 'allow');
       const secret = { secret: 's' };
       const cases: [CloudKind, unknown, string | null][] = [];
       for (const ssl of [true, false, 'true', 1, null, undefined]) cases.push(['postgres', { host, port: 5432, password: secret, ssl }, null]);

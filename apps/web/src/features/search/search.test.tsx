@@ -1,5 +1,10 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { featureLoaders } from '../../app/discover';
+import type { RouteAccess } from '../../app/features/contract';
+import { validateFeature } from '../../app/features/registry';
+import { appMessages } from '../../app/i18n/app-messages';
+import { hasRole } from '../../app/session/types';
 import { renderApp, snapshotWithRole, takeUnexpectedErrors } from '../../app/test/helpers';
 import { offeredActions } from './actions';
 import { createFakeSearchSource, SAMPLE_HITS } from './fake';
@@ -381,5 +386,40 @@ describe('order, staleness, ids, Escape and the hint (review round 1)', () => {
     const input = await screen.findByRole<HTMLInputElement>('combobox', { name: 'Что вы ищете' });
     type(input, 'zzz');
     expect(await screen.findByText(/по всем окружениям, которые вам доступны/)).toBeTruthy();
+  });
+});
+
+// T-377 (from T-375): the palette led to `/incidents/history` (matched by `/incidents/$incidentId`: "no such incident") and to
+// `/schedules` (nobody registers it). The targets are checked against the REAL feature set, loaded by the app's own discovery, as
+// exact paths (a route with a parameter does not count) that every member offered the action may open.
+describe('palette actions lead to registered routes', () => {
+  async function realRoutes(): Promise<{ path: string; access: RouteAccess }[]> {
+    const out: { path: string; access: RouteAccess }[] = [];
+    for (const [file, load] of Object.entries(featureLoaders)) {
+      const dir = /\/features\/([^/]+)\/feature\.ts$/.exec(file)?.[1] ?? file;
+      const { feature } = validateFeature(dir, await load(), appMessages);
+      for (const r of feature?.routes ?? []) out.push({ path: r.path, access: r.access });
+    }
+    return out;
+  }
+
+  it('history opens the incidents page and schedules the on-call page, for a viewer too', async () => {
+    const routes = await realRoutes();
+    // not vacuous: the routes are there, the old targets are not
+    expect(routes.map((r) => r.path)).toEqual(expect.arrayContaining(['/incidents', '/oncall', '/incidents/$incidentId']));
+    for (const dead of ['/incidents/history', '/schedules']) expect(routes.some((r) => r.path === dead), dead).toBe(false);
+
+    const byId = new Map(offeredActions({ role: 'viewer', unrestrictedScope: false }, null).map((a) => [a.id, a.target]));
+    expect(byId.get('history')).toEqual({ to: '/incidents' });
+    expect(byId.get('schedules')).toEqual({ to: '/oncall' });
+    for (const id of ['history', 'schedules']) {
+      const to = byId.get(id)?.to;
+      const route = routes.find((r) => r.path === to);
+      expect(route, `${id}: ${to ?? '?'} is not a route`).toBeDefined();
+      const access = route?.access;
+      // the actions are offered from the viewer up, also to a member limited to some environments
+      const opens = access === undefined || access.kind !== 'role' || (hasRole('viewer', access.minRole) && access.unrestrictedScope !== true);
+      expect(opens, `${id}: ${to ?? '?'} is closed to a viewer`).toBe(true);
+    }
   });
 });

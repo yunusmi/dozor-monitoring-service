@@ -13183,7 +13183,9 @@
         "package.json",
         ".github/workflows/ci.yml",
         ".github/workflows/harness.yml",
-        ".nvmrc"
+        ".nvmrc",
+        "infra/agent/Dockerfile",
+        "packages/checkers/src/node/shared/http.test.ts"
       ],
       "status": "TODO",
       "acceptance": [

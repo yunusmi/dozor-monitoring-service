@@ -306,6 +306,7 @@
 | T-410 | POST /checks/test through an agent: agent protocol check.test / test.result with a request id, agent runs a draft once, API relays and waits (split from T-384; the run_now relay cannot carry a draft) | backend | T-384 | ⬜ TODO |  |  |
 | T-412 | O4 discovery consent and subnet (found during T-391): the O4 mockup says the agent scans standard ports in the given subnet 'если разрешите', but the install commands onboarding gets do not enable di… | backend | T-391 | 🟡 IN_PROGRESS |  |  |
 | T-413 | API fills the optional list fields the web screens show (found during T-167): S2 service rows summary {state, checks}, S3/G1 check rows stats {p95_ms, recent}, K2 graph node state, per the contracts … | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-414 | T3 agents page and the agent read discovery networks through the shared contracts validator (found during T-412): T3 web accepts IPv6, host bits and ranges over 4096 addresses that the agent refuses … | frontend | T-412 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

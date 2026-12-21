@@ -14736,7 +14736,9 @@
         "apps/api/src/modules/agents/install.ts",
         "apps/api/src/modules/agents/install.test.ts",
         "packages/contracts/src/agents/**",
-        "apps/web/src/features/onboarding/**"
+        "apps/web/src/features/onboarding/**",
+        "apps/api/src/modules/agents/agents.controller.ts",
+        "apps/api/src/modules/agents/agents.controller.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -14780,6 +14782,35 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-21T19:30:10.328Z"
+    },
+    {
+      "id": "T-414",
+      "phase": 1,
+      "priority": "P2",
+      "title": "T3 agents page and the agent read discovery networks through the shared contracts validator (found during T-412): T3 web accepts IPv6, host bits and ranges over 4096 addresses that the agent refuses at start (the agent then exits)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-412"
+      ],
+      "owns": [
+        "apps/web/src/features/agents/install.ts",
+        "apps/web/src/features/agents/install.test.ts",
+        "apps/agent/src/settings.ts",
+        "apps/agent/src/settings.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "T3 refuses what the agent refuses, with the same messages as O4",
+        "the agent uses the same validator",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

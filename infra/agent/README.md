@@ -44,7 +44,7 @@ DOZOR_CA_FILE=/run/secrets/dozor_ca` for a private CA.
 
 The image only packages the signed release file (see "Producing a release"); nothing is built or downloaded inside the build:
 `docker build -f infra/agent/Dockerfile --build-arg VERSION=X.Y.Z -t <registry>/agent:X.Y.Z release` (the context is the
-`release` directory holding `dozor-agent-X.Y.Z.cjs`). It is one stage on distroless `nodejs22` (no shell) pinned by digest
+`release` directory holding `dozor-agent-X.Y.Z.cjs`). It is one stage on distroless `nodejs26-debian13` (Node 26.15.1, no shell) pinned by digest
 (refresh it in the release pipeline, `--build-arg RUN_IMAGE=...@sha256:...`), runs as `65532:65532`, writes nothing to disk (works
 with `--read-only`), has no `EXPOSE` and no `HEALTHCHECK` (nothing listens; the restart policy is the liveness check).
 

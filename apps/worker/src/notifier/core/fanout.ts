@@ -13,6 +13,7 @@ import { AUTO_UPDATE_PARAMS, type AutoUpdateParams } from '../status/params.ts';
 import { ADMINS_PAGE_INTERIM_Q103, type AdminsPagePolicy, type NotifierPolicy, type Plan, planAdminPage, planIncident } from './audience.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from './consumer.ts';
 import { loadAdmins, loadChannels, loadIncident, loadPeople, loadRoutes, loadSchedules, membersAmong } from './load.ts';
+import { isPage, plannedPages, recordPages } from './pages.ts';
 import { SCOPE_TIMEOUT_MS } from './params.ts';
 import { type Audience, type Delivery, type DeliveryChannel, type IncidentNotify, kindOf, type Notice, type NoticeHold, type RoundInvalid } from './payload.ts';
 import type { Query, TenantRunner } from './rows.ts';
@@ -116,7 +117,16 @@ export class FanoutHandler implements MessageHandler {
       const where = { orgId: row.orgId, outboxId: row.id, kind: message.kind };
       if (plan.problems.length > 0) this.#o.logger.warn('notifier.fanout_problems', { ...where, problems: plan.problems });
       const written = await writeChildren(query, row, plan);
-      this.#o.logger.info('notifier.fanout', { ...where, deliveries: plan.deliveries.length, written });
+      // T-380: who was paged, in the same transaction as the deliveries (the analytics count the on-call load from it).
+      const paged = message.kind === 'incident' && isPage(message.payload.audience)
+        ? await recordPages(query, {
+            orgId: row.orgId,
+            messageId: row.id,
+            incidentId: message.payload.incidentId,
+            pages: plannedPages(plan.deliveries, message.payload.at ?? row.createdAtMs),
+          })
+        : 0;
+      this.#o.logger.info('notifier.fanout', { ...where, deliveries: plan.deliveries.length, written, paged });
       return { kind: 'sent' as const };
     });
     // The people are paged (committed) before the status page is touched: a status page problem never holds back a page. A failure here

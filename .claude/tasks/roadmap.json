@@ -13756,7 +13756,9 @@
         "apps/api/src/modules/checks/probe.ts",
         "apps/api/src/modules/checks/checks.controller.ts",
         "apps/api/src/modules/checks/checks.test.ts",
-        "apps/api/src/modules/agents/**"
+        "apps/api/src/modules/agents/**",
+        "apps/api/src/modules/checks/README.md",
+        "apps/api/src/modules/checks/checks.integration.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

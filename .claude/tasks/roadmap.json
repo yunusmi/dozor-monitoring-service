@@ -13190,7 +13190,8 @@
         "engines and CI require >= 22.23",
         "local node upgraded",
         "unit, harness and gate green on the new Node",
-        "owner 2026-12-21: the development laptop runs Node 26.15; move engines, CI, the agent image and the production images (T-406) to Node 26 after T-407"
+        "owner 2026-12-21: the development laptop runs Node 26.15; move engines, CI, the agent image and the production images (T-406) to Node 26 after T-407",
+        "from the T-407 review: before CI moves to Node 26, a @dozor/checkers test reaches cutByClose on Node 26 and the hostile one-byte-chunk case is strict per runtime (CI on Node 22 is their only guard today)"
       ],
       "evidence": [],
       "review": null,
@@ -13244,7 +13245,7 @@
         "apps/web/src/features/onboarding/**",
         "apps/web/src/features/agents/source.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each change tested",
         "no API change unless reported first",
@@ -13254,8 +13255,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-21T14:08:06.912Z"
     },
     {
       "id": "T-369",
@@ -13515,7 +13516,10 @@
         "apps/web/src/features/oncall/**",
         "apps/web/src/features/environments/EnvironmentsPage.tsx",
         "apps/web/src/features/environments/messages.ts",
-        "apps/web/src/features/search/actions.ts"
+        "apps/web/src/features/search/actions.ts",
+        "apps/web/src/features/environments/environments.test.tsx",
+        "apps/web/src/features/environments/served.test.tsx",
+        "apps/web/src/features/search/search.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -13546,7 +13550,15 @@
         "apps/worker/src/escalation/**",
         "apps/worker/src/checks/heartbeat/**",
         "apps/worker/src/jobs/janitor/tasks.ts",
-        "apps/worker/src/notifier/realtime/**"
+        "apps/worker/src/notifier/realtime/**",
+        "apps/worker/src/jobs/janitor/janitor.ts",
+        "apps/worker/src/jobs/janitor/tasks.test.ts",
+        "apps/worker/src/jobs/janitor/janitor.integration.ts",
+        "apps/worker/src/agents/sweep.ts",
+        "apps/worker/src/agents/sweep.test.ts",
+        "apps/worker/src/agents/sweep.integration.ts",
+        "apps/worker/src/notifier/email/email*.ts",
+        "apps/worker/src/notifier/status/auto*.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -13831,15 +13843,17 @@
       "owns": [
         "apps/web/src/features/policies/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "bindings editable on create and edit",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "698a67c4: web policies 64 tests, web typecheck/lint, check-diff OK 11 files, gate --base main GREEN (web 2329)"
+      ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-21T13:31:00.894Z"
     },
@@ -14195,7 +14209,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "a discovered host:port equal to another service address of the same company (any environment base_url host and port) adds an unconfirmed dependency edge with source traffic, once (idempotent on repeated discoveries)",
         "no edge across companies, no edge to the service itself",
@@ -14205,7 +14219,8 @@
       ],
       "evidence": [
         "cc5c5127: api unit 1473/1473, agents IT 36/36 on t401a/b, lint/tsc OK, check-diff OK 7 files; gate red only on @dozor/checkers under Node 26 (T-407)",
-        "r1: the never-suggest-again memory lives only in audit_log, which T-329 prunes after 365 days (Q-62); constraint moved to T-329; README to fix; removed manual edges and confirmed reverse edges"
+        "r1: the never-suggest-again memory lives only in audit_log, which T-329 prunes after 365 days (Q-62); constraint moved to T-329; README to fix; removed manual edges and confirmed reverse edges",
+        "review r1 changes, r2 CONFIRMED; 425d3dee api unit 1475, agents IT 38/38 on t401a/b, gate --base main GREEN"
       ],
       "review": null,
       "blockers": [],
@@ -14356,10 +14371,13 @@
         "runbook infra/prod/README.md in Russian for the owner: server requirements, first install, update, backup, restore, rollback",
         "images build locally with docker build"
       ],
-      "evidence": [],
+      "evidence": [
+        "cd4c6fe5: 7 images build on node 26.15.1 (non-root, no npm/pnpm), rehearsal in project dozor-prodtest: all healthy, 34 migrations, backend TLS 1.3, smoke 5/5, ws 101, backup + restore into dozor_check matches (69 tables, hypertable, 3 caggs, 90 policies, grants), server.test.mjs 11/11, check-diff OK 24 files",
+        "r1: Redis 7.4.1 CVEs (and rabbitmq/timescale patch levels), restore races the backup loop, rollback order wrong, TRUSTED_PROXIES/DOZOR_BIND guidance, db password rotation order; status rate-limit bucket moved to T-408"
+      ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-21T12:12:22.632Z"
     },
@@ -14374,19 +14392,73 @@
       "owns": [
         "packages/checkers/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "the three failing tests pass under Node 26.15 and still pass under Node 22 semantics where the behaviour differs (assert the safety property, not one Node's error code: headers are cut off, no throw outside the run, no loop block, bounded memory, nothing left open)",
         "if Node 26 changes what a probe reports to users (error kind or message), the change is explicit and tested",
         "no new dependencies",
         "full @dozor/checkers suite green under Node 26"
       ],
-      "evidence": [],
+      "evidence": [
+        "edd3e75d: checkers 3246/3246 twice on Node 26.15.1, hostile block 6x 40/40, lint/typecheck, check-diff OK 7 files, gate --base main GREEN 12/12",
+        "review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-21T12:49:33.302Z"
+    },
+    {
+      "id": "T-408",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status page passes the real visitor address to the API (found during T-406 review): Astro clientAddress is the proxy socket, so every status-page visitor shares one API rate-limit bucket",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/status/src/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "the status app forwards the visitor address taken from a trusted proxy header only when the request comes from a configured trusted proxy (Astro security.allowedDomains or an explicit trusted-proxy setting), never from an untrusted client",
+        "one client hammering random slugs cannot exhaust other visitors' rate limit",
+        "tests",
+        "infra/prod README notes which proxy settings overwrite X-Forwarded-For"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T14:09:56.705Z"
+    },
+    {
+      "id": "T-409",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: palette silence action targets an unregistered route /maintenance/new (found during T-377)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-377"
+      ],
+      "owns": [
+        "apps/web/src/features/search/actions.ts",
+        "apps/web/src/features/search/search.test.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "silence action opens a registered maintenance route with the service preselected or is removed",
+        "test asserts all palette action targets are registered routes"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

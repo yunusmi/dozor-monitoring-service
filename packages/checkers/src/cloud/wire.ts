@@ -140,6 +140,9 @@ export function exchange(socket: Socket, request: WireRequest, onHeaders: () => 
       for (const bodyFailed of failures) bodyFailed(error);
       socket.destroy();
     };
+    // From Node 26 on node:http refuses a socket that has unread bytes or a reset waiting when it would send the request (a
+    // server that speaks first): the request is not sent and the exchange fails with ECONNRESET. Node cannot tell these bytes
+    // from a reset, nor can this code. Bytes that come later, or that were read already, are parsed as the answer, as in Node 22.
     const req = httpRequest({
       // the checked connection; without an agent nothing is kept alive and nothing else is ever opened
       createConnection: () => socket,

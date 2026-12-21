@@ -87,6 +87,7 @@ function fakeStore(log: string[], overrides: Partial<SessionStore> = {}): Sessio
       log.push(`discovered ${items.length} @${connectedAt}`);
       return 'written';
     },
+    suggestTrafficDeps: () => Promise.resolve({ written: 0, more: false }),
     ...overrides,
   };
 }
@@ -1181,6 +1182,57 @@ describe('discover.result (T-252)', () => {
     expect(logged.join('\n')).not.toContain('db.local');
     expect(logged.join('\n')).not.toContain('10.0.0.9');
     expect(socket.closedWith).toBeNull();
+  });
+
+  it('dependencies are suggested after a written or unchanged list, before the pong; never after a stale one or a removed agent (T-401)', async () => {
+    const run = async (outcome: DiscoveryOutcome) => {
+      const log: string[] = [];
+      const logged: string[] = [];
+      const store = fakeStore(log, {
+        writeDiscoveries: () => Promise.resolve(outcome),
+        suggestTrafficDeps: () => {
+          log.push('suggest');
+          return Promise.resolve({ written: 3, more: true });
+        },
+      });
+      const { socket, session } = start(store, Date.now, new AgentRegistry(), log, logged);
+      socket.emit('message', discoverFrame([{ kind: 'postgres', host: '10.0.0.5', port: 5432 }]), false);
+      socket.emit('ping', Buffer.from([0, 0, 0, 7]));
+      await session.idle();
+      return { log, logged: logged.join('\n') };
+    };
+    for (const outcome of ['written', 'unchanged'] as const) {
+      const { log, logged } = await run(outcome);
+      expect(log).toEqual(['sync', 'suggest', 'pong 00000007']);
+      expect(logged).toContain('agents.traffic_deps');
+      expect(logged).toContain('"written":3');
+      expect(logged).not.toContain('10.0.0.5');
+    }
+    expect((await run('stale')).log).toEqual(['sync', 'pong 00000007']);
+    expect((await run('gone')).log).not.toContain('suggest');
+  });
+
+  it('a failed suggestion is logged under a fixed event and the connection stays open; the list is acknowledged (T-401)', async () => {
+    const log: string[] = [];
+    const logged: string[] = [];
+    const store = fakeStore(log, { suggestTrafficDeps: () => Promise.reject(Object.assign(new Error('deadlock detected'), { code: '40P01' })) });
+    const { socket, session } = start(store, Date.now, new AgentRegistry(), log, logged);
+    socket.emit('message', discoverFrame([{ kind: 'postgres', host: '10.0.0.5', port: 5432 }]), false);
+    socket.emit('ping', Buffer.from([0, 0, 0, 7]));
+    await session.idle();
+    expect(log).toEqual(['sync', 'discovered 1 @5000', 'pong 00000007']);
+    expect(socket.closedWith).toBeNull();
+    const line = logged.find((l) => l.includes('agents.traffic_deps_failed')) ?? '';
+    expect(line).toContain('40P01');
+    expect(logged.join('\n')).not.toContain('10.0.0.5');
+  });
+
+  it('nothing written and nothing left: no log line for the suggestion (T-401)', async () => {
+    const logged: string[] = [];
+    const { socket, session } = start(fakeStore([]), Date.now, new AgentRegistry(), [], logged);
+    socket.emit('message', discoverFrame([]), false);
+    await session.idle();
+    expect(logged.some((l) => l.includes('agents.traffic_deps'))).toBe(false);
   });
 
   it('a list of an older connection is not stored and still acknowledged', async () => {

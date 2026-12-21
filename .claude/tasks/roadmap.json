@@ -13318,7 +13318,7 @@
         "packages/contracts/src/me/**",
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/contract.test.ts",
-        "e2e/support/fixtures.ts"
+        "e2e/**"
       ],
       "status": "TODO",
       "acceptance": [

@@ -72,22 +72,47 @@ describe('X7 empty states: the right next step per role', () => {
     expect(screen.queryByRole('button', { name: 'Подключить агента' })).toBeNull();
     cleanup();
 
+    // CHANGED (T-375 D5): agents are company-level like their route, so a limited administrator is told whom to ask
     await renderProbe(node, role('admin', false));
     await screen.findByRole('heading', { name: 'Агентов нет' });
     expect(screen.queryByRole('button', { name: 'Создать расписание' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Подключить агента' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Подключить агента' })).toBeNull();
+    expect(screen.getByText('Агента подключает администратор компании.')).toBeTruthy();
     cleanup();
 
-    const app = await renderProbe(node, role('engineer', true));
+    // CHANGED (T-375 D5, was: a button to `/schedules/new`, a route nobody registers): no screen creates a schedule yet, so no button;
+    // a caller with its own way to create one passes `onAction`
+    await renderProbe(node, role('engineer', true));
+    await screen.findByRole('heading', { name: 'Дежурства не настроены' });
+    expect(screen.queryByRole('button', { name: 'Создать расписание' })).toBeNull();
+    expect(screen.getByText(/Создайте ротацию, чтобы будить только одного/)).toBeTruthy();
+    cleanup();
+
+    const create = vi.fn();
+    await renderProbe(<ListEmpty kind="schedules" onAction={create} />, role('engineer', true));
     fireEvent.click(await screen.findByRole('button', { name: 'Создать расписание' }));
-    await waitFor(() => { expect(path(app)).toBe('/schedules/new'); });
+    expect(create).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    // CHANGED (T-375 D5, was: `/agents/new`, not a route): the agents page, whose own «Подключить агента» opens the dialog
+    const app = await renderProbe(node, role('admin', true));
+    fireEvent.click(await screen.findByRole('button', { name: 'Подключить агента' }));
+    await waitFor(() => { expect(path(app)).toBe('/agents'); });
   });
 
   it('incidents and notification channels: every role gets the step', async () => {
-    const app = await renderProbe(<><ListEmpty kind="incidents" headingLevel={3} /><ListEmpty kind="channels" headingLevel={3} /></>, role('viewer', false));
-    expect(await screen.findByRole('button', { name: 'История инцидентов' })).toBeTruthy();
+    const history = vi.fn();
+    const app = await renderProbe(<><ListEmpty kind="incidents" headingLevel={3} onAction={history} /><ListEmpty kind="channels" headingLevel={3} /></>, role('viewer', false));
+    fireEvent.click(await screen.findByRole('button', { name: 'История инцидентов' }));
+    expect(history).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Настроить уведомления' }));
     await waitFor(() => { expect(path(app)).toBe('/profile'); });
+  });
+
+  it('incidents without a caller: no button (CHANGED T-375 D5: was `/incidents/history`, not a route; the history is a view of the incidents page)', async () => {
+    await renderProbe(<ListEmpty kind="incidents" />, role('viewer'));
+    await screen.findByRole('heading', { name: 'Открытых инцидентов нет' });
+    expect(within(screen.getByRole('main')).queryByRole('button')).toBeNull();
   });
 
   it('search: the button resets the filters through the caller; without a caller there is no button; a note is shown', async () => {

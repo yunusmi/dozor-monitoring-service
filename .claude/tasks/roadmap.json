@@ -681,6 +681,11 @@
       "status": "answered",
       "text": "T-353 pause of checks on a revoked domain (Q-06 a), details: (1) pause only checks over the unconfirmed limits (interval < 300 s or beyond 20 per company) or every cloud check on the host? (2) a check with cloud and agent locations: pause only its cloud runs (agent checks are exempt) or the whole check? (3) re-confirmation resumes automatically or the user resumes? (4) an open incident of a paused check: left as is, resolved, or no_data? Recommendation: (1) only over the limits, (2) only cloud runs, (3) automatic resume, (4) left as is, the check shows not running: domain_revoked like agent_offline.",
       "answer": "Owner, 2026-12-21: recommendation accepted: (1) pause only checks over the unconfirmed limits, (2) only cloud runs (agent locations keep running), (3) automatic resume on re-confirmation, (4) an open incident is left as is; the check shows not running: domain_revoked."
+    },
+    {
+      "id": "Q-124",
+      "status": "open",
+      "text": "Terraform (T-324): (1) the registry namespace of the provider (provisional registry.terraform.io/dozor/dozor); (2) should the API itself refuse panel edits of a service or check marked managed_by=terraform (today only the provider restores the mark)? Recommendation: (1) decide at publication, keep provisional; (2) the panel shows a \"managed by Terraform\" note and asks for confirmation, no hard refusal (a hard refusal locks people out when the Terraform state is lost)."
     }
   ],
   "tasks": [
@@ -6764,14 +6769,16 @@
         "packages/contracts/src/environments/index.ts",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "copy.rules copies the alert rules of the source environment as the spec says",
         "the dry run lists them",
         "schedules follow the spec or are reported as not copied",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "df7eef9c: services unit 25/25, contracts 373/373, check-diff OK, gate GREEN; services IT pending (Docker down)"
+      ],
       "review": null,
       "blockers": [
         "waits for T-183 (environments.controller.ts) and Q-84; owns extended to controller, contracts environments, services tests and README; proposed: notCopied(flags) in the dry-run preview and audit"
@@ -11452,7 +11459,7 @@
         "apps/android/app/src/main/java/dev/dozor/alerts/**",
         "apps/android/app/src/test/java/dev/dozor/alerts/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a page whose recipient differs from the signed-in user (or arrives with no recipient after T-314 ships) sends nothing and shows the sign-in notice on iOS and Android",
         "tests for a page of the previous account arriving after the new registration",
@@ -11463,14 +11470,18 @@
         "tapping a page of another account does not open it in the new session",
         "Android T-112 minors: AlertActionReceiver comment about finishing in the queue inside 9 s made honest (session.perform is unbounded by design; do not wrap it in a timeout)",
         "AlertsGraph restoreStarted is not set when restore() throws, so a Keystore error does not leave presses on SignInNeeded for the process lifetime",
-        "first Android build confirms fun interface TokenActionSender/DeviceRegistrar with a suspend method compiles, else plain interface"
+        "first Android build confirms fun interface TokenActionSender/DeviceRegistrar with a suspend method compiles, else plain interface",
+        "from the T-373 review: AlertsGraph.syncRegistration under a Mutex (onNewToken/onRegistered/session start race can write deviceOwner out of order)",
+        "from the T-373 review: onDeletedMessages handled (fixed log line and the incident list marked stale)",
+        "from the T-373 review: the FCM token is fetched once at session start so a missed onNewToken does not leave the device unregistered",
+        "Android part first (no Mac): iOS items stay for a Mac"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-21T10:38:00.040Z"
     },
     {
       "id": "T-318",
@@ -11673,7 +11684,7 @@
         "apps/api/src/modules/openapi/**",
         "apps/api/src/app/modules.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "blocked by Q-119 (Go toolchain and terraform-plugin-framework are new dependencies) until answered",
         "resources service, check, environment, alert_route, channel, status_page, maintenance per Q2 (names dozor_check vs dozor_http_check decided)",
@@ -11681,11 +11692,13 @@
         "the API serves the generated document (auth of the full variant decided)"
       ],
       "evidence": [
-        "365db1f7: terraform/ Go provider (dozor_service, dozor_check), go vet/gofmt/test + contract test vs public doc pass, 35 mutations caught; API openapi module 12/12 unit, IT 5/5; api unit 1442; check-diff OK; gate red only on uncovered terraform/** (gate check added on main)"
+        "365db1f7: terraform/ Go provider (dozor_service, dozor_check), go vet/gofmt/test + contract test vs public doc pass, 35 mutations caught; API openapi module 12/12 unit, IT 5/5; api unit 1442; check-diff OK; gate red only on uncovered terraform/** (gate check added on main)",
+        "0f1ed3f4: envs removal keeps base_url, redirects refused, create-out-of-attempts note; go vet/test + contract test pass, 6 mutations caught, check-diff OK, gate GREEN (with terraform checks)",
+        "0f1ed3f4; go vet/test + contract test pass, API openapi unit 12/12 and IT 5/5, gate GREEN with terraform checks"
       ],
-      "review": null,
+      "review": "r1 ACCEPT + 2 fixes, r2 CONFIRMED (ac12d6f4a1f5bef42); minors in MINORS.md; Q-124 open",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-20T17:10:16.831Z"
     },
@@ -12694,7 +12707,8 @@
         "apps/api/src/modules/checks/**",
         "packages/core/src/checks/**",
         "apps/api/src/modules/status/status.controller.ts",
-        "apps/api/src/modules/status/status.integration.ts"
+        "apps/api/src/modules/status/status.integration.ts",
+        "packages/database/src/models/core/values.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -13176,12 +13190,14 @@
         "apps/web/src/features/states/**",
         "apps/web/src/features/checks/**",
         "apps/web/src/features/heartbeat/**",
-        "apps/web/src/features/onboarding/**"
+        "apps/web/src/features/onboarding/**",
+        "apps/web/src/features/agents/source.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "each change tested",
-        "no API change unless reported first"
+        "no API change unless reported first",
+        "from T-353: the not-running reason domain_revoked has a ru/en label (features/agents/source.ts lists reasons)"
       ],
       "evidence": [],
       "review": null,
@@ -13202,7 +13218,7 @@
         "apps/worker/src/notifier/**",
         "packages/core/src/notify/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a swap request inside quiet hours arrives when they end",
         "still no notice for shifts started more than 60 min ago",
@@ -13212,8 +13228,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T10:30:36.624Z"
     },
     {
       "id": "T-370",
@@ -13227,14 +13243,17 @@
         "apps/api/src/modules/secrets/**",
         "apps/api/src/modules/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "uses list shows Telegram channels",
         "delete, rename and retype refused with 409 naming the channels",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "1e0451bf: api unit 1434, secrets+alerting unit 120, IT secrets+alerting 81/81 (t370a/b), 3 mutations caught, check-diff OK, gate GREEN",
+        "1e0451bf; unit 120/120 (reviewer, merged with main), IT secrets+alerting 81/81 (executor), gate GREEN in WT"
+      ],
+      "review": "r1 ACCEPT (a2885d72db80e4dd9), no blockers; minors in MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
@@ -13312,15 +13331,18 @@
       "owns": [
         "apps/android/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "builds",
         "the service hands pushes to the T-112 alerts package",
         "the Firebase config file stays out of git (placeholder and instructions)",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "70c44569: first Android build on this laptop; demo 364 tests 0 fail (FcmBridgeTest 19), live tests+assemble OK; 9 mutations caught; check-diff OK; gate GREEN (Android manual)",
+        "70c44569; demo unit 364 / 0 fail, live tests+assemble OK (executor, this laptop); check-diff OK; gate GREEN"
+      ],
+      "review": "r1 ACCEPT (a0b087c0db1f2a528), no blockers; cross-account gap tracked by T-317 (do not configure Firebase in production before it), three AlertsGraph items moved into T-317, rest in MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "mobile",
@@ -13338,16 +13360,15 @@
         "apps/web/src/app/**",
         "apps/api/src/modules/me/**",
         "packages/contracts/src/me/**",
-        "packages/contracts/src/endpoint-table.ts",
-        "packages/contracts/src/contract.test.ts",
         "e2e/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "e2e contract project green without the bridge",
         "reviewed endpoint-table row",
         "sign-up to signed-in panel works against the real API",
-        "tests"
+        "tests",
+        "from T-375: an account without a company opening a role-guarded page directly (reload of /) is redirected to /onboarding by the guard (app/router/guards.ts requireAccess) instead of a ForbiddenError"
       ],
       "evidence": [],
       "review": null,
@@ -13355,8 +13376,8 @@
         "Q-46: owner answer pending (recommendation: the web follows the API as built and the API adds GET /me/orgs)"
       ],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T10:49:37.529Z"
     },
     {
       "id": "T-375",
@@ -13375,13 +13396,16 @@
         "apps/web/src/features/overview/**",
         "apps/web/src/app/shell/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "each defect fixed with a test",
         "the matching e2e steps pass"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "bc99cd60: web unit 2306 (87 files), lint/typecheck clean, check-diff OK, gate GREEN; E2E pending (Docker down); D8 archive + palette -> T-377, D4 guard -> T-374",
+        "bc99cd60; web unit 2306, reviewer targeted 490/490 on the merged branch; check-diff OK; gate GREEN"
+      ],
+      "review": "r1 ACCEPT (a27342f2696aa1a85), no blockers; minors in MINORS.md; E2E steps rerun with T-374 when the stand is up",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -13397,9 +13421,9 @@
       "deps": [],
       "owns": [
         "packages/ui/**",
-        "apps/web/src/**/*.css"
+        "apps/web/src/features/**/*.css"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "axe color-contrast clean in the light theme on every e2e screen",
         "dark theme unchanged or better"
@@ -13410,8 +13434,8 @@
         "Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA)"
       ],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-21T10:49:52.243Z"
     },
     {
       "id": "T-377",
@@ -13424,12 +13448,17 @@
         "T-375"
       ],
       "owns": [
-        "apps/web/src/features/oncall/**"
+        "apps/web/src/features/oncall/**",
+        "apps/web/src/features/environments/EnvironmentsPage.tsx",
+        "apps/web/src/features/environments/messages.ts",
+        "apps/web/src/features/search/actions.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "accessible name of the current on-call block contains its visible text",
-        "e2e R1 API schedule test green in all 6 web projects"
+        "e2e R1 API schedule test green in all 6 web projects",
+        "from T-375: D8 archive button (EnvironmentsPage.tsx:126) accessible name contains the visible «В архив»",
+        "from T-375: the search palette targets /incidents/history and /schedules (search/actions.ts:38-39) point at registered routes or are removed"
       ],
       "evidence": [],
       "review": null,

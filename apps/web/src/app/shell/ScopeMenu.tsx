@@ -51,15 +51,17 @@ export function Switcher() {
   const items = useScopeItems();
   const company = state.company?.name ?? '';
   const env = state.environment?.name ?? '';
+  // The name comes from the content, not from an aria-label: an aria-label replaced the visible "Acme production" with a text that did
+  // not contain it as it reads (axe label-content-name-mismatch, T-375 D8). The purpose and the comma are for screen readers only.
   return (
     <Menu
-      label={`${t('switcher')}: ${company}, ${env}`}
       items={items}
       triggerClassName="app-switcher"
       trigger={
         <>
           <span className="app-switcher-text">
-            <span>{company}</span>
+            <span><span className="dz-sr-only">{`${t('switcher')}:`}</span> {company}<span className="dz-sr-only">,</span></span>
+            {' '}
             <span className="app-switcher-env">{env}</span>
           </span>
           <CaretUpDown size={16} aria-hidden="true" className="app-switcher-caret" />

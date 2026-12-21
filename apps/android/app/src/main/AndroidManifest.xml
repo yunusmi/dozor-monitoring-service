@@ -43,6 +43,15 @@
             android:name=".alerts.AlertActionReceiver"
             android:exported="false" />
 
+        <!-- FCM (T-373): pages of the notifier. Not exported; the FCM library delivers through its own receiver. -->
+        <service
+            android:name=".alerts.DozorMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name=".widgets.StatusWidgetProvider"
             android:exported="true"

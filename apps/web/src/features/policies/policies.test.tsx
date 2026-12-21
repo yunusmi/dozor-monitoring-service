@@ -202,6 +202,9 @@ describe("the live simulation is the engine's simulate", () => {
         { key: 'a', delayMin: '5', targets: [{ type: 'schedule', scheduleId: 'sch-backend', layer: 'primary' }] },
         { key: 'b', delayMin: '5', targets: [{ type: 'schedule', scheduleId: 'sch-backend', layer: 'secondary' }] },
       ],
+      // where it applies does not matter to the simulation: no bindings and no choice yet still simulates
+      bindings: [],
+      appliesNowhere: false,
     };
     const result = runSimulation(draft, dir, NOW, 'critical');
     expect(result.kind).toBe('ok');
@@ -243,7 +246,7 @@ describe('validation is validatePolicy plus the name and the pause', () => {
     const base = draftOf(CRITICAL);
     expect(base.levels.map((l) => l.delayMin)).toEqual(['5', '10', '5']);
     expect(enginePolicy(base, 'p', 1).levels.map((l) => l.delayMin)).toEqual([5, 10, 0]);
-    expect(wireBody({ name: 'n', repeatTimes: 1, repeatPauseMin: 15, levels: [{ delayMin: 5, targets: [{ type: 'schedule', scheduleId: 's', layer: 'primary' }] }] }).steps[0]?.targets).toEqual([{ type: 'schedule', id: 's', layer: 'primary' }]);
+    expect(wireBody({ name: 'n', repeatTimes: 1, repeatPauseMin: 15, levels: [{ delayMin: 5, targets: [{ type: 'schedule', scheduleId: 's', layer: 'primary' }] }], bindings: [] }).steps[0]?.targets).toEqual([{ type: 'schedule', id: 's', layer: 'primary' }]);
     expect(wholeNumber('')).toBeNaN();
     expect(wholeNumber(' 12 ')).toBe(12);
     expect(wholeNumber('1.5')).toBeNaN();
@@ -324,9 +327,11 @@ describe('saving', () => {
     type(screen.getByLabelText('Название'), 'Новая');
     fireEvent.change(screen.getByLabelText('Добавить получателя на уровень 1'), { target: { value: 'channel:ch-tg' } });
     fireEvent.click(screen.getByRole('button', { name: 'Добавить' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Правило' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Правило 1 Серьёзность' }), { target: { value: 'critical' } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
     expect((await screen.findAllByText(/Политика «Новая» сохранена\. Правка коснётся только новых инцидентов\./)).length).toBeGreaterThan(0);
-    expect(s.writes).toEqual([{ name: 'Новая', repeatTimes: 2, repeatPauseMin: 15, levels: [{ delayMin: 0, targets: [{ type: 'channel', channelId: 'ch-tg' }] }] }]);
+    expect(s.writes).toEqual([{ name: 'Новая', repeatTimes: 2, repeatPauseMin: 15, levels: [{ delayMin: 0, targets: [{ type: 'channel', channelId: 'ch-tg' }] }], bindings: [{ serviceId: null, checkKind: null, severity: 'critical' }] }]);
     // the next save of the same form is an update, not a second policy
     type(screen.getByLabelText('Название'), 'Новая 2');
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
@@ -364,7 +369,7 @@ describe('the directory and the data of the server', () => {
     const s = source({ fail: (a) => (a === 'directory' && fail ? new ApiError({ code: 'unknown_code', status: 500, message: 'x' }) : null) });
     await mount(s);
     fireEvent.click(await screen.findByRole('button', { name: 'Открыть политику Backend · критичные' }));
-    expect(await screen.findByText('Не удалось загрузить получателей', {}, { timeout: 4000 })).toBeTruthy();
+    expect(await screen.findByText('Не удалось загрузить получателей и сервисы', {}, { timeout: 4000 })).toBeTruthy();
     fail = false;
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     expect(await screen.findByRole('list', { name: 'Уровни политики' })).toBeTruthy();
@@ -540,6 +545,7 @@ describe('what a failed save means', () => {
     type(screen.getByLabelText('Название'), 'Новая');
     fireEvent.change(screen.getByLabelText('Добавить получателя на уровень 1'), { target: { value: 'channel:ch-tg' } });
     fireEvent.click(screen.getByRole('button', { name: 'Добавить' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Пока нигде не применять' }));
   }
 
   it('409 idempotency_in_progress is an unknown outcome: "may already be saved", and the retry reuses the key', async () => {

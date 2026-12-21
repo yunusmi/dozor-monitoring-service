@@ -14024,7 +14024,7 @@
         "apps/web/src/features/services/**",
         "apps/web/src/features/checks/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "actions with confirmation and role checks",
         "tests"
@@ -14033,8 +14033,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-21T20:37:39.893Z"
     },
     {
       "id": "T-390",
@@ -14193,7 +14193,7 @@
         "apps/android/app/src/test/java/dev/dozor/incidents/**",
         "apps/android/app/src/test/java/dev/dozor/services/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every company call carries X-Dozor-Org",
         "company picker when the user has several",
@@ -14204,8 +14204,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-21T20:37:40.346Z"
     },
     {
       "id": "T-395",

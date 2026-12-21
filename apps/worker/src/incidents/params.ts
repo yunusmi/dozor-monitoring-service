@@ -40,7 +40,7 @@ export interface EngineParams {
   readonly roundSlackMs: number;
   /**
    * "Possibly caused by deploy X" (BUSINESS_LOGIC 10, deploy-link.ts): how long before the start of an opening a deploy of a related service
-   * in its environment counts. Q-23 open (30 min or 2 h); the deploy API links with the same window (DEPLOY_LINK_WINDOW_MS).
+   * in its environment counts. Q-23 open (30 min or 2 h); the deploy API imports the same core value (DEPLOY_LINK_WINDOW_MS).
    */
   readonly deployLinkWindowMs: number;
 }

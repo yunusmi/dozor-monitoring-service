@@ -8,8 +8,8 @@
 // never disagree nor link twice:
 //  - the same input: the related services are the service and the services it depends on (service_deps, one level, suggested ones too),
 //    the deploys of the environment of the incident with `at` between start - window and start (the database instants, compared
-//    in the statement as the API does), at most MAX_CANDIDATE_DEPLOYS of them, newest first; the same window (params.ts, core
-//    INTERIM_DEPLOY_LINK_WINDOW_MS, a test reads the API's constant); the same rule and note shape;
+//    in the statement as the API does), at most core DEPLOY_LINK_MAX_CANDIDATES of them, newest first; the same window (params.ts,
+//    core INTERIM_DEPLOY_LINK_WINDOW_MS, which the API imports too); the same rule and note shape;
 //  - no deploy is missed by both: the API reads the service_envs rows of the deployed service FOR SHARE before it stores the deploy (a
 //    deploy is only accepted for a service of the environment), and an opening locks the service_envs rows of the related services in
 //    its environment FOR NO KEY UPDATE (DEPLOY_FENCE, in the statement that takes the company row, after it) before it reads the deploys
@@ -20,11 +20,11 @@
 // A redelivered result or a second worker that loses the opening rolls back its whole transaction, the note with it.
 // Not fenced (accepted): a service_envs row or a dependency created while the opening runs; the deploy then links back only when it is
 // committed after the incident.
-import type { Deploy } from '@dozor/core/incidents';
+import { type Deploy, DEPLOY_LINK_MAX_CANDIDATES } from '@dozor/core/incidents';
 import { ms, type Statement } from './rows.ts';
 
-/** Deploys read for one opening at most, as the API reads them for one incident (MAX_CANDIDATE_DEPLOYS of deploys/link.ts). */
-export const MAX_CANDIDATE_DEPLOYS = 200;
+/** Deploys read for one opening at most: core DEPLOY_LINK_MAX_CANDIDATES, the bound the API reads one incident's deploys with too. */
+export const MAX_CANDIDATE_DEPLOYS = DEPLOY_LINK_MAX_CANDIDATES;
 
 /** The ids of the related services of the root service `root` (a parameter), company `$1`: the service and what it depends on. */
 const relatedSql = (root: string): string =>

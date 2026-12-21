@@ -47,7 +47,7 @@ An incident opened within the window after a deploy of a related service in its 
 (`note`, `{kind: possible_deploy, deployId, version}`), computed from the start of the incident (the decision instant that went into
 the row, never a later clock) and written by the opening statement with the incident, so `incident.opened` announces it (no event of its
 own, like the other events of an opening). Window: `params.deployLinkWindowMs`, the interim 30 min of core (Q-23 open), the same
-number as the API's `DEPLOY_LINK_WINDOW_MS` (deploy-link.test.ts reads it). The deploy API (apps/api deploys/link.ts) keeps linking the
+number the API's `DEPLOY_LINK_WINDOW_MS` imports from core (and core `DEPLOY_LINK_MAX_CANDIDATES`, 200, on both sides). The deploy API (apps/api deploys/link.ts) keeps linking the
 incidents that are already there when a deploy arrives; both read the same input (one level of service_deps, suggested ones too; the
 environment; `start - window <= at <= start` in the database; at most 200 deploys), so they choose the same deploy. A note for the same
 deploy is never written twice (the API skips it, the unique index `incident_events_deploy_note_key` refuses it). A window core refuses

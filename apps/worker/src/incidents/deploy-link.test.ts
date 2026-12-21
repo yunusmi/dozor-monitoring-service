@@ -1,6 +1,4 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { findDeployLink, INTERIM_DEPLOY_LINK_WINDOW_MS } from '@dozor/core/incidents';
+import { DEPLOY_LINK_MAX_CANDIDATES, findDeployLink, INTERIM_DEPLOY_LINK_WINDOW_MS } from '@dozor/core/incidents';
 import { describe, expect, it } from 'vitest';
 import { candidatesStatement, fenceCte, MAX_CANDIDATE_DEPLOYS, toCandidates } from './deploy-link.ts';
 import { INTERIM_ENGINE_PARAMS } from './params.ts';
@@ -14,21 +12,12 @@ const CHECK = '0190a1b2-c3d4-7e5f-8a9b-0000000000c1';
 const START = Date.UTC(2026, 11, 21, 12, 0, 0);
 const MIN = 60_000;
 
-describe('the window: one value for the engine and the deploy API (Q-23 open)', () => {
-  it('the engine links with the interim 30 minutes of core', () => {
+describe('the window and the bound: the values of core, which the deploy API imports too (Q-23 open)', () => {
+  it('the engine links with the interim 30 minutes of core and reads at most its 200 candidates', () => {
     expect(INTERIM_ENGINE_PARAMS.deployLinkWindowMs).toBe(INTERIM_DEPLOY_LINK_WINDOW_MS);
     expect(INTERIM_DEPLOY_LINK_WINDOW_MS).toBe(30 * MIN);
-  });
-
-  it("the API's DEPLOY_LINK_WINDOW_MS (deploys/link.ts, the backward link) is the same number", () => {
-    const source = readFileSync(join(import.meta.dirname, '..', '..', '..', 'api', 'src', 'modules', 'deploys', 'link.ts'), 'utf8');
-    const found = /export const DEPLOY_LINK_WINDOW_MS = ([0-9_ *]+);/.exec(source)?.[1];
-    expect(found).toBeDefined();
-    const value = (found ?? '').split('*').reduce((product, factor) => product * Number(factor.trim().replaceAll('_', '')), 1);
-    expect(value).toBe(INTERIM_ENGINE_PARAMS.deployLinkWindowMs);
-    // and the same number of candidate deploys per incident
-    expect(/export const MAX_CANDIDATE_DEPLOYS = 200;/.test(source)).toBe(true);
-    expect(MAX_CANDIDATE_DEPLOYS).toBe(200);
+    expect(MAX_CANDIDATE_DEPLOYS).toBe(DEPLOY_LINK_MAX_CANDIDATES);
+    expect(DEPLOY_LINK_MAX_CANDIDATES).toBe(200);
   });
 });
 

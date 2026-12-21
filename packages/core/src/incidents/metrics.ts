@@ -40,10 +40,15 @@ export interface DeployLink {
 
 /**
  * The window of `findDeployLink` as BUSINESS_LOGIC 10 says it: 30 minutes. INTERIM: Q-23 (30 min or 2 h) is open. Both paths that link
- * use it: the incident engine at the opening (worker) and the deploy API for the incidents already there (its DEPLOY_LINK_WINDOW_MS
- * must stay equal, a test of the worker reads it).
+ * use it: the incident engine at the opening (worker) and the deploy API for the incidents already there (its DEPLOY_LINK_WINDOW_MS).
  */
 export const INTERIM_DEPLOY_LINK_WINDOW_MS = 30 * 60_000;
+
+/**
+ * The most deploys both paths read for one incident before `findDeployLink` picks (the newest first): the latest wins, and nobody deploys
+ * related services hundreds of times within the window. The same bound on both sides, so they choose from the same list.
+ */
+export const DEPLOY_LINK_MAX_CANDIDATES = 200;
 
 export type DeployLinkResult =
   { readonly status: 'linked'; readonly link: DeployLink } | { readonly status: 'none' } | { readonly status: 'invalid_params' };

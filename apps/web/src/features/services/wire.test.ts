@@ -86,6 +86,49 @@ describe('the services screens speak the contract', () => {
     expect(calls.map((c) => [c.endpoint, c.idempotencyKey === null ? null : 'key'])).toEqual([['services.create', 'key'], ['services.update', null], ['checks.test', 'key']]);
   });
 
+  it('T-389: S3 deletes the service and a check (204, no key) and puts the address of one environment', async () => {
+    const { source, calls } = open((call) => {
+      if (call.endpoint === 'services.setEnv') return { body: { env_id: PROD, base_url: 'https://api.example.com', enabled: false } };
+      return { status: 204 };
+    });
+    const saved = await source.setEnv(SVC, PROD, { base_url: 'https://api.example.com', enabled: false });
+    expect(saved).toEqual({ env_id: PROD, base_url: 'https://api.example.com', enabled: false });
+    await source.setEnv(SVC, PROD, { base_url: null, enabled: true });
+    await expect(source.removeCheck(CHECK)).resolves.toBeUndefined();
+    await expect(source.remove(SVC)).resolves.toBeUndefined();
+    expect(calls.map((c) => [c.endpoint, c.method, c.params, c.body, c.idempotencyKey])).toEqual([
+      ['services.setEnv', 'PUT', { id: SVC, env: PROD }, { base_url: 'https://api.example.com', enabled: false }, null],
+      ['services.setEnv', 'PUT', { id: SVC, env: PROD }, { base_url: null, enabled: true }, null],
+      ['checks.delete', 'DELETE', { id: CHECK }, undefined, null],
+      ['services.delete', 'DELETE', { id: SVC }, undefined, null],
+    ]);
+  });
+
+  it('T-389: the refusals come back as the API sends them; an unreadable 2xx of a delete may have been applied', async () => {
+    const replies: WireReply[] = [
+      { status: 400, error: { code: 'validation_failed', message: 'address: base_url_https_required', field: 'body.base_url' } },
+      { status: 409, error: { code: 'domain_not_verified', message: 'too often for an unconfirmed domain', field: 'body.interval_s' } },
+      { status: 404, error: { code: 'not_found', message: 'no such environment' } },
+      { status: 403, error: { code: 'env_scope_denied', message: 'outside your environments' } },
+      { status: 404, error: { code: 'not_found', message: 'not found' } },
+    ];
+    const { source } = open(() => replies.shift() ?? { status: 500, error: { code: 'internal', message: 'x' } });
+    const put = () => source.setEnv(SVC, PROD, { base_url: 'https://api.example.com', enabled: true });
+    await expect(put()).rejects.toMatchObject({ code: 'validation_failed', field: 'body.base_url' });
+    await expect(put()).rejects.toMatchObject({ code: 'domain_not_verified' });
+    await expect(put()).rejects.toMatchObject({ code: 'not_found' });
+    await expect(source.remove(SVC)).rejects.toMatchObject({ code: 'env_scope_denied', status: 403 });
+    await expect(source.removeCheck(CHECK)).rejects.toMatchObject({ code: 'not_found', status: 404 });
+    await expect(source.remove(SVC)).rejects.toMatchObject({ code: 'internal', status: 500 });
+  });
+
+  it('T-389: a 200 with a body where the contract says 204 is not read as done', async () => {
+    // the helper refuses such a fixture itself (a problem), so this runs on its own server
+    const own = contractServer(ENDPOINTS, ErrorResponse, () => ({ status: 200, body: { deleted: true } }));
+    await expect(createHttpServicesSource(own.api).remove(SVC)).rejects.toMatchObject({ code: 'invalid_response', mayHaveBeenApplied: true });
+    expect(own.problems).toEqual(['services.delete: 200 is not an answer of the contract']);
+  });
+
   it('a taken name is 409 conflict on body.name', async () => {
     const { source } = open(() => ({ status: 409, error: { code: 'conflict', message: 'a service with this name exists', field: 'body.name' } }));
     await expect(source.create({ name: 'gateway', type: 'http', envs: [] }, 'create-key-0002')).rejects.toMatchObject({ code: 'conflict', field: 'body.name' });

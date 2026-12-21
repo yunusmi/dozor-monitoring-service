@@ -1,7 +1,7 @@
 import { ApiError } from '../../app/public';
 import { latestOf } from '../checks/cert';
 import type { RawResult } from '../checks/contract';
-import type { CreateRequest, ProbeAnswer, ProbeRequest, ServiceRecord, UpdateRequest } from './contract';
+import type { CreateRequest, ProbeAnswer, ProbeRequest, ServiceRecord, SetEnvRequest, UpdateRequest } from './contract';
 import type { CheckRow, HistoryDay, HistoryItem, HistoryPage, ServiceRow, ServicesSource } from './source';
 
 export interface FakeServices extends ServicesSource {
@@ -9,6 +9,9 @@ export interface FakeServices extends ServicesSource {
     readonly list: { envId: string | null }[];
     readonly creates: { request: CreateRequest; key: string }[];
     readonly updates: { id: string; request: UpdateRequest }[];
+    readonly removes: string[];
+    readonly setEnvs: { id: string; envId: string; request: SetEnvRequest }[];
+    readonly removeChecks: string[];
     readonly probes: ProbeRequest[];
     readonly history: { serviceId: string; envId: string | null; cursor: string | null }[];
     readonly latest: { checkId: string; envId: string; locations: readonly string[] }[];
@@ -17,7 +20,7 @@ export interface FakeServices extends ServicesSource {
   rows(): readonly ServiceRow[];
 }
 
-export type FakeCall = 'list' | 'get' | 'checks' | 'history' | 'create' | 'update' | 'probe' | 'latest';
+export type FakeCall = 'list' | 'get' | 'checks' | 'history' | 'create' | 'update' | 'remove' | 'setEnv' | 'removeCheck' | 'probe' | 'latest';
 
 export interface FakeOptions {
   /** Called before every call; return an Error to fail it. */
@@ -171,12 +174,13 @@ const same = (a: string, b: string): boolean => a.normalize('NFC').trim().replac
 export function createFakeServicesSource(initial?: readonly ServiceRow[], options: FakeOptions = {}): FakeServices {
   const envs = options.envs ?? FAKE_ENVS;
   let rows: ServiceRow[] = [...(initial ?? sampleServices(envs))];
-  const checks = options.checks ?? sampleChecks();
+  // a copy: deleting a check or a service changes it
+  const checks = new Map<string, readonly CheckRow[]>(Object.entries(options.checks ?? sampleChecks()));
   const history = options.history ?? { [uuid(2)]: sampleHistory() };
   const results = options.results ?? sampleResults(options.now);
   const reachable = options.reachable ?? ((host) => !host.endsWith('.internal') && !host.includes('down'));
   let next = 1000;
-  const calls: FakeServices['calls'] = { list: [], creates: [], updates: [], probes: [], history: [], latest: [] };
+  const calls: FakeServices['calls'] = { list: [], creates: [], updates: [], removes: [], setEnvs: [], removeChecks: [], probes: [], history: [], latest: [] };
 
   const gate = async (call: FakeCall): Promise<void> => {
     if (options.delayMs !== undefined) await new Promise((resolve) => setTimeout(resolve, options.delayMs));
@@ -207,7 +211,7 @@ export function createFakeServicesSource(initial?: readonly ServiceRow[], option
     async checks(serviceId) {
       await gate('checks');
       find(serviceId);
-      return checks[serviceId] ?? [];
+      return checks.get(serviceId) ?? [];
     },
     async history(serviceId, envId, cursor) {
       calls.history.push({ serviceId, envId, cursor });
@@ -248,6 +252,32 @@ export function createFakeServicesSource(initial?: readonly ServiceRow[], option
       const updated: ServiceRow = { ...row, name: request.name ?? row.name, owner_team: request.owner_team === undefined ? row.owner_team : request.owner_team };
       rows = rows.map((r) => (r.id === id ? updated : r));
       return record(updated);
+    },
+    async remove(id) {
+      calls.removes.push(id);
+      await gate('remove');
+      find(id);
+      // the cascade of the database: its checks go with it, and the edges of other services to it
+      rows = rows.filter((r) => r.id !== id).map((r) => (r.deps.some((d) => d.depends_on_id === id) ? { ...r, deps: r.deps.filter((d) => d.depends_on_id !== id) } : r));
+      checks.delete(id);
+    },
+    async setEnv(id, envId, request) {
+      calls.setEnvs.push({ id, envId, request });
+      await gate('setEnv');
+      const row = find(id);
+      if (!envs.some((e) => e.id === envId)) throw new ApiError({ code: 'not_found', status: 404, message: 'no such environment' });
+      const entry = { env_id: envId, base_url: request.base_url, enabled: request.enabled };
+      const known = row.envs.some((e) => e.env_id === envId);
+      const updated: ServiceRow = { ...row, envs: known ? row.envs.map((e) => (e.env_id === envId ? entry : e)) : [...row.envs, entry] };
+      rows = rows.map((r) => (r.id === id ? updated : r));
+      return entry;
+    },
+    async removeCheck(id) {
+      calls.removeChecks.push(id);
+      await gate('removeCheck');
+      const owner = [...checks].find(([, list]) => list.some((c) => c.id === id))?.[0];
+      if (owner === undefined) throw new ApiError({ code: 'not_found', status: 404, message: 'no such check' });
+      checks.set(owner, (checks.get(owner) ?? []).filter((c) => c.id !== id));
     },
     async probe(request): Promise<ProbeAnswer> {
       calls.probes.push(request);

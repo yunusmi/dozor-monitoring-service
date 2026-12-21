@@ -1,9 +1,10 @@
 // The only file of this feature that imports @dozor/contracts (services, checks, common). Everything else imports from here.
 import { CHECK_KINDS, MAX_PAGE_LIMIT, Page, SERVICE_TYPES, isKnown, list, toClient } from '@dozor/contracts/common';
 import { Check, TestCheckRequest, TestCheckResponse } from '@dozor/contracts/checks';
-import { BaseUrl, CreateServiceRequest, HistoryItem, MAX_HISTORY_DAYS, Service, ServiceHistory, UpdateServiceRequest } from '@dozor/contracts/services';
+import { BaseUrl, CreateServiceRequest, HistoryItem, MAX_HISTORY_DAYS, Service, ServiceEnv, ServiceHistory, SetServiceEnvRequest, UpdateServiceRequest } from '@dozor/contracts/services';
 
 const CLIENT_SERVICE = toClient(Service);
+const CLIENT_SERVICE_ENV = toClient(ServiceEnv);
 const CLIENT_SERVICE_PAGE = toClient(Page(Service));
 const CLIENT_CHECKS = toClient(list(Check, 1000));
 const CLIENT_PROBE = toClient(TestCheckResponse);
@@ -36,6 +37,12 @@ export const isEditableCheckKind = (kind: string): boolean => (CHECK_KINDS as re
 
 export function parseService(raw: unknown) {
   const parsed = CLIENT_SERVICE.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+/** The answer of `PUT /services/{id}/envs/{env}`; null when it does not match. */
+export function parseServiceEnv(raw: unknown) {
+  const parsed = CLIENT_SERVICE_ENV.safeParse(raw);
   return parsed.success ? parsed.data : null;
 }
 
@@ -153,6 +160,13 @@ export const baseUrlIsValid = (v: string): boolean => BaseUrl.safeParse(v).succe
 export const createRequestIsValid = (r: unknown): boolean => CreateServiceRequest.safeParse(r).success;
 export const updateRequestIsValid = (r: unknown): boolean => UpdateServiceRequest.safeParse(r).success;
 export const probeRequestIsValid = (r: unknown): boolean => TestCheckRequest.safeParse(r).success;
+export const setEnvRequestIsValid = (r: unknown): boolean => SetServiceEnvRequest.safeParse(r).success;
+
+/** Body of `PUT /services/{id}/envs/{env}`: the address of the service in one environment and its on/off switch. */
+export interface SetEnvRequest {
+  readonly base_url: string | null;
+  readonly enabled: boolean;
+}
 
 export interface CreateEnvInput {
   readonly env_id: string;

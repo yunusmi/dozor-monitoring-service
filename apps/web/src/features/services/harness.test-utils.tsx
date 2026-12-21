@@ -19,7 +19,7 @@ const holder: { source: ServicesSource | null; deploys: ServiceOpsSource; now?: 
 function One() {
   const params: unknown = useParams({ strict: false });
   const serviceId = typeof params === 'object' && params !== null && 'serviceId' in params && typeof params.serviceId === 'string' ? params.serviceId : null;
-  return holder.source === null || serviceId === null ? null : <ServiceView source={holder.source} deploys={holder.deploys} serviceId={serviceId} {...(holder.now === undefined ? {} : { now: holder.now })} />;
+  return holder.source === null || serviceId === null ? null : <ServiceView source={holder.source} deploys={holder.deploys} serviceId={serviceId} listPath="/probe" {...(holder.now === undefined ? {} : { now: holder.now })} />;
 }
 
 const loaders: ModuleLoaders = {

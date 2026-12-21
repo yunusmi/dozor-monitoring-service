@@ -8,12 +8,15 @@ import {
   parseHistoryAnswer,
   parseProbe,
   parseService,
+  parseServiceEnv,
   parseServicePage,
   type CheckRecord,
   type CreateRequest,
   type ProbeAnswer,
   type ProbeRequest,
+  type ServiceEnvRecord,
   type ServiceRecord,
+  type SetEnvRequest,
   type UpdateRequest,
 } from './contract';
 
@@ -45,6 +48,18 @@ import {
  *
  * A POST (create) takes the Idempotency-Key of the user ACTION (useActionKey); PATCH is idempotent by nature; the probe is a read-like POST
  * that gets a fresh key per call.
+ *
+ * T-389, from the contract (services.delete, services.setEnv, checks.delete) and the API as built (services.controller, checks.controller):
+ *   - `DELETE /services/{id}` -> 204, `services.manage` (engineer and up, every environment of the service in the member's scope). No
+ *     Idempotency-Key (the contract takes one only for POST): a repeat after an unknown outcome answers 204 or 404, and 404 means "gone",
+ *     which is what was wanted. The database removes with the service (ON DELETE CASCADE): its addresses, its dependencies both ways,
+ *     its checks with their results, its deploys and the bindings of escalation policies. Incidents have no foreign key and stay (an open
+ *     one is closed by hand or by the orphan janitor); status components, SLOs and maintenance windows keep the id, which then matches nothing.
+ *   - `DELETE /checks/{id}` -> 204, `checks.manage`; the results go with the check, its incidents stay as above.
+ *   - `PUT /services/{id}/envs/{env}` `{base_url, enabled}` -> ServiceEnv, `services.manage`. Creates the entry when the service had none
+ *     there. Idempotent by nature (no key). Refusals: 400 `validation_failed` on `body.base_url` (an http(s) URL that fails the cloud rule
+ *     of core), 404 (service or environment), 409 `domain_not_verified` / `limit_reached` (a check of the service would now reach an
+ *     unconfirmed host, or the SSL check a new https address needs does not fit), 403 / `env_scope_denied`.
  */
 export type ServiceStateValue = string;
 
@@ -116,6 +131,12 @@ export interface ServicesEndpoints {
   history(serviceId: string, envId: string | null, cursor: string | null, signal: AbortSignal): Promise<HistoryPage>;
   create(request: CreateRequest, idempotencyKey: string): Promise<ServiceRecord>;
   update(id: string, request: UpdateRequest): Promise<ServiceRecord>;
+  /** `DELETE /services/{id}`: the service with everything that cascades (see above). */
+  remove(id: string): Promise<void>;
+  /** `PUT /services/{id}/envs/{env}`: the address and the switch of the service in one environment. */
+  setEnv(id: string, envId: string, request: SetEnvRequest): Promise<ServiceEnvRecord>;
+  /** `DELETE /checks/{id}`: one check of the service, in every environment it runs in, with its results. */
+  removeCheck(id: string): Promise<void>;
   /** Live reachability of an address. Rejects on a transport problem; a refused connection is an ANSWER with `ok: false`. */
   probe(request: ProbeRequest, signal: AbortSignal): Promise<ProbeAnswer>;
 }
@@ -241,6 +262,17 @@ export function parseHistory(raw: unknown): HistoryPage {
   };
 }
 
+function parseOneEnv(raw: unknown): ServiceEnvRecord {
+  const env = parseServiceEnv(raw);
+  if (env === null) throw new TypeError('services: the address answer does not match the contract');
+  return env;
+}
+
+/** A 204 has no body; anything else is not the answer of the contract (for a DELETE the client then reports "may have been applied"). */
+export function parseNoContent(raw: unknown): void {
+  if (raw !== undefined) throw new TypeError('the answer of a delete has a body');
+}
+
 function parseOneProbe(raw: unknown): ProbeAnswer {
   const answer = parseProbe(raw);
   if (answer === null) throw new TypeError('services: the probe answer does not match the contract');
@@ -288,6 +320,9 @@ export function createHttpServicesSource(api: ReturnType<typeof useApi>): Servic
     }),
     create: (request, idempotencyKey) => api.request({ method: 'POST', path: SERVICES_PATH, body: request, idempotencyKey, parse: parseOneService }),
     update: (id, request) => api.request({ method: 'PATCH', path: one(id), body: request, parse: parseOneService }),
+    remove: (id) => api.request({ method: 'DELETE', path: one(id), parse: parseNoContent }),
+    setEnv: (id, envId, request) => api.request({ method: 'PUT', path: `${one(id)}/envs/${encodeURIComponent(envId)}`, body: request, parse: parseOneEnv }),
+    removeCheck: (id) => api.request({ method: 'DELETE', path: `/checks/${encodeURIComponent(id)}`, parse: parseNoContent }),
     probe: (request, signal) => api.request({ method: 'POST', path: '/checks/test', body: request, idempotencyKey: api.newIdempotencyKey(), signal, parse: parseOneProbe }),
   };
 }

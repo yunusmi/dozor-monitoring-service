@@ -10,6 +10,7 @@ import { useMemo, useState } from 'react';
 import { ErrorScreen, ListEmpty, useSession } from '../../app/public';
 import { canCreate, dotOf, envEntry, groupServices, matchesQuery, rowsOfEnv, type GroupId } from './logic';
 import { messages } from './messages';
+import { useNotice } from './notice';
 import { DOT_LABEL, typeIcon } from './present';
 import type { ServiceRow, ServicesSource } from './source';
 import { useServicesSource } from './useSource';
@@ -27,6 +28,8 @@ export function ServicesView({ source }: { source: ServicesSource }) {
   const [query, setQuery] = useState('');
   const navigate = useNavigate();
   const mayCreate = canCreate(company);
+  // a service deleted on its own screen (S3) is announced here
+  const [notice] = useNotice({ kind: 'services' });
 
   const rows = useMemo(() => rowsOfEnv(list.data ?? [], envId), [list.data, envId]);
   const names = useMemo(() => new Map(rows.map((r) => [r.id, r.name])), [rows]);
@@ -93,6 +96,8 @@ export function ServicesView({ source }: { source: ServicesSource }) {
           <Button variant="primary" icon={<Plus size={16} aria-hidden="true" />} onClick={() => { void navigate({ to: '/services/new' }); }}>{t('addService')}</Button>
         )}
       </header>
+
+      <p role="status" className="svc-notice svc-notice-float">{notice}</p>
 
       {!mayCreate && list.isSuccess && rows.length > 0 && <p className="svc-quiet">{t('readOnlyNote')}</p>}
 

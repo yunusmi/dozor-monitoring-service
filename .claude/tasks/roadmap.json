@@ -14225,7 +14225,7 @@
         "README.md",
         "package.json"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "README per the handoff architecture page",
         "pnpm dev starts api, worker and web against the dev stand"

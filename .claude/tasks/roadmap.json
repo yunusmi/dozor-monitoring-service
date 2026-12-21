@@ -14222,7 +14222,7 @@
         "README.md",
         "package.json"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "README per the handoff architecture page",
         "pnpm dev starts api, worker and web against the dev stand"
@@ -14231,8 +14231,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-21T15:56:45.062Z"
     },
     {
       "id": "T-401",

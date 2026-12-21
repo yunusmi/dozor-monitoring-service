@@ -72,6 +72,12 @@ fun ProfileScreen(
     onPickCompany: (String) -> Unit,
     onOpenMfaSetup: () -> Unit,
     onSignOut: () -> Unit,
+    /** M5 switches of the current company; null without a company. */
+    rulesVm: NotificationRulesViewModel? = null,
+    /** M5 "Сервер": the host this session talks to; null hides the row. */
+    serverHost: String? = null,
+    /** M5 "Тестовый алерт · Отправить себе": opens M8. */
+    onOpenTestAlert: () -> Unit = {},
 ) {
     val c = Dozor.colors
     val state by vm.state.collectAsState()
@@ -86,6 +92,11 @@ fun ProfileScreen(
     ) {
         Header(state.me, company)
         if (company != null && companies.size > 1) CompanyRow(company, onChange = { pickCompany = true })
+
+        // M5 in the mockup's order: switches, test alert, Telegram and server.
+        NotificationSwitchesSection(rulesVm)
+        TestAlertCard(onOpenTestAlert)
+        ContactRows(vm, state, serverHost)
 
         Column(
             Modifier.fillMaxWidth().border(1.dp, c.outline, Dozor.shapes.md).padding(DozorSpacing.s6),

@@ -47,6 +47,7 @@ import dev.dozor.incidents.IncidentsRepository
 import dev.dozor.incidents.RejectionsDialog
 import dev.dozor.oncall.OnCallScreen
 import dev.dozor.oncall.OnCallViewModel
+import dev.dozor.profile.NotificationRulesViewModel
 import dev.dozor.profile.ProfileScreen
 import dev.dozor.profile.ProfileViewModel
 import dev.dozor.services.ServiceDetailScreen
@@ -78,6 +79,10 @@ fun MainShell(
     clock: () -> Long,
     onOpenMfaSetup: () -> Unit,
     onSignOut: () -> Unit,
+    /** M5 "Сервер": the host of the session's API; null hides the row. */
+    serverHost: String? = null,
+    /** M5 "Тестовый алерт": opens M8. */
+    onOpenTestAlert: () -> Unit = {},
 ) {
     val c = Dozor.colors
     var tabName by rememberSaveable { mutableStateOf(MainTab.Incidents.name) }
@@ -176,7 +181,25 @@ fun MainShell(
                             key = "profile-${user.id}",
                             factory = factory { ProfileViewModel(deps.profile, deps.sessionGeneration, deps.viewer, user) },
                         )
-                        ProfileScreen(vm, company, companies, onPickCompany, onOpenMfaSetup, onSignOut)
+                        // The personal rules ARE company data (user_rules has org_id): keyed by the company and reset by the scope.
+                        val rulesVm = if (company == null) null else viewModel<NotificationRulesViewModel>(
+                            key = "rules-$scopeKey",
+                            factory = factory {
+                                NotificationRulesViewModel(
+                                    deps.profile,
+                                    company.id,
+                                    deps.scopeGeneration,
+                                    timezone = { deps.viewer.me.value?.timezone ?: user.timezone },
+                                    onScopeMissing = onScopeMissing,
+                                )
+                            },
+                        )
+                        ProfileScreen(
+                            vm, company, companies, onPickCompany, onOpenMfaSetup, onSignOut,
+                            rulesVm = rulesVm,
+                            serverHost = serverHost,
+                            onOpenTestAlert = onOpenTestAlert,
+                        )
                     }
                     MainTab.Incidents -> {
                         val id = openId

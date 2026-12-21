@@ -26,9 +26,24 @@ data class ProfileState(
     /** The last load or save failed. */
     val error: ApiErrorCode? = null,
     val saved: Boolean = false,
+    /** M5 Telegram row: a link is being asked for. */
+    val telegramBusy: Boolean = false,
+    /** The link to open now (one shot: the screen opens it and calls [ProfileViewModel.telegramHandled]); never kept longer. */
+    val telegramOpen: TelegramLink? = null,
+    val telegramError: ApiErrorCode? = null,
+    /** The phone has nothing that opens a t.me link (no Telegram, no browser). */
+    val telegramNoApp: Boolean = false,
 ) {
     val change: ProfileChange get() = ProfileValidation.diff(me, nameDraft, localeDraft, timezoneDraft)
     val dirty: Boolean get() = !change.isEmpty
+
+    /** A reloaded or saved form keeps the Telegram row as it was (a link request may still be running). */
+    fun withTelegramOf(other: ProfileState) = copy(
+        telegramBusy = other.telegramBusy,
+        telegramOpen = other.telegramOpen,
+        telegramError = other.telegramError,
+        telegramNoApp = other.telegramNoApp,
+    )
 
     companion object {
         fun of(me: ProfileMe) = ProfileState(me, me.name ?: "", me.locale, me.timezone)
@@ -48,6 +63,7 @@ class ProfileViewModel(
 
     private var loadJob: Job? = null
     private var saveJob: Job? = null
+    private var telegramJob: Job? = null
     private var loadId = 0
     private var saveId = 0
 
@@ -62,6 +78,7 @@ class ProfileViewModel(
                     saveId += 1
                     loadJob?.cancel()
                     saveJob?.cancel()
+                    telegramJob?.cancel()
                     _state.value = ProfileState.of(user.toProfile())
                 }
             }
@@ -85,7 +102,7 @@ class ProfileViewModel(
                 val me = source.me()
                 if (id != loadId || generation != sessionGeneration.value) return@launch
                 viewer.set(me)
-                _state.update { if (it.dirty) it.copy(me = me, loading = false) else ProfileState.of(me).copy(saved = it.saved) }
+                _state.update { if (it.dirty) it.copy(me = me, loading = false) else ProfileState.of(me).copy(saved = it.saved).withTelegramOf(it) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
@@ -93,6 +110,30 @@ class ProfileViewModel(
             }
         }
     }
+
+    /**
+     * M5 "Telegram · Подключить": a fresh one-time link (`POST /me/telegram/link`), handed to the screen to open at once. Each press
+     * asks for a new one (only the newest link works); the link is never logged or stored.
+     */
+    fun connectTelegram() {
+        if (_state.value.telegramBusy) return
+        val generation = sessionGeneration.value
+        _state.update { it.copy(telegramBusy = true, telegramError = null, telegramNoApp = false, telegramOpen = null) }
+        telegramJob = viewModelScope.launch {
+            try {
+                val link = source.telegramLink()
+                if (generation != sessionGeneration.value) return@launch
+                _state.update { it.copy(telegramBusy = false, telegramOpen = link) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                if (generation == sessionGeneration.value) _state.update { it.copy(telegramBusy = false, telegramError = e.code) }
+            }
+        }
+    }
+
+    /** The screen opened the link ([opened]) or found nothing to open it with; either way the link is dropped. */
+    fun telegramHandled(opened: Boolean) = _state.update { it.copy(telegramOpen = null, telegramNoApp = !opened) }
 
     fun save() {
         val s = _state.value
@@ -117,7 +158,7 @@ class ProfileViewModel(
                 val me = source.update(change)
                 if (generation != sessionGeneration.value) return@launch
                 viewer.set(me)
-                _state.value = ProfileState.of(me).copy(saved = true)
+                _state.update { ProfileState.of(me).copy(saved = true).withTelegramOf(it) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {

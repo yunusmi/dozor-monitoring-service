@@ -65,6 +65,11 @@ export interface CheckFormProps {
   readonly backTo?: string;
   /** The clock (tests inject it): the schedule of a heartbeat is judged against it. */
   readonly now?: () => number;
+  /**
+   * The form sits in the frame of its caller (T-390: `/checks/new`, whose own crumbs, heading and service picker stand above it): no
+   * crumbs and no heading of its own. Default: the form is the whole screen.
+   */
+  readonly embedded?: boolean;
 }
 
 type Done = { readonly outcome: TestOutcome; readonly sig: string };
@@ -72,7 +77,7 @@ type Done = { readonly outcome: TestOutcome; readonly sig: string };
 const CREATE: FormMode = { kind: 'create' };
 
 /** S4 / G1 / K1: a new or a saved check of a service. A new check is saved only after a successful test of exactly these settings. */
-export function CheckFormView({ source, serviceId, mode = CREATE, backTo, now = Date.now }: CheckFormProps) {
+export function CheckFormView({ source, serviceId, mode = CREATE, backTo, now = Date.now, embedded = false }: CheckFormProps) {
   const t = messages.useT();
   const { company } = useSession();
   const orgId = company?.id ?? '';
@@ -164,6 +169,7 @@ export function CheckFormView({ source, serviceId, mode = CREATE, backTo, now = 
       secrets={secretsState}
       agents={agentsState}
       now={now}
+      embedded={embedded}
       onReload={() => { void reload(); }}
     />
   );
@@ -192,6 +198,8 @@ interface FormProps {
   readonly now: () => number;
   /** The last refresh of the service failed; the data on screen is the last good one. */
   readonly stale: boolean;
+  /** No crumbs and no heading: the caller's frame has them (CheckFormProps). */
+  readonly embedded: boolean;
   readonly onReload: () => void;
 }
 
@@ -215,7 +223,7 @@ function firstDraft(check: StoredCheck | null, service: FormProps['service'], ti
   return newDraft('http', service, { timezone }, ['fra', 'hel']);
 }
 
-function CheckForm({ source, serviceId, service, check, back, secrets, agents, now, stale, onReload }: FormProps) {
+function CheckForm({ source, serviceId, service, check, back, secrets, agents, now, stale, embedded, onReload }: FormProps) {
   const t = messages.useT();
   const { company } = useSession();
   const navigate = useNavigate();
@@ -485,22 +493,26 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
 
   return (
     <div className="chk-page">
-      <nav className="chk-crumbs" aria-label={t(editing ? 'titleEdit' : 'title')}>
-        <Link to={back} className="chk-back">
-          <ArrowLeft size={16} aria-hidden="true" />
-          <span>{back.startsWith('/services/') ? t('crumbService', { name: service.name }) : t('crumbAll')}</span>
-        </Link>
-      </nav>
-      <div className="chk-head">
-        <h1 className="chk-title">{t(editing ? 'headingEdit' : 'heading')}</h1>
-        <span className="chk-sub">{t('headingFor', { name: service.name })}</span>
-        {/* T-389: not in the mockups (S4 shows a new check); the same rights as editing (the route and the scope check above) */}
-        {check !== null && !gone && (
-          <Button variant="secondary" className="chk-delete" icon={<Trash size={16} aria-hidden="true" />} disabled={saving} onClick={() => { setDeleting(true); }}>
-            {t('deleteCheck')}
-          </Button>
-        )}
-      </div>
+      {!embedded && (
+        <>
+          <nav className="chk-crumbs" aria-label={t(editing ? 'titleEdit' : 'title')}>
+            <Link to={back} className="chk-back">
+              <ArrowLeft size={16} aria-hidden="true" />
+              <span>{back.startsWith('/services/') ? t('crumbService', { name: service.name }) : t('crumbAll')}</span>
+            </Link>
+          </nav>
+          <div className="chk-head">
+            <h1 className="chk-title">{t(editing ? 'headingEdit' : 'heading')}</h1>
+            <span className="chk-sub">{t('headingFor', { name: service.name })}</span>
+            {/* T-389: not in the mockups (S4 shows a new check); the same rights as editing (the route and the scope check above) */}
+            {check !== null && !gone && (
+              <Button variant="secondary" className="chk-delete" icon={<Trash size={16} aria-hidden="true" />} disabled={saving} onClick={() => { setDeleting(true); }}>
+                {t('deleteCheck')}
+              </Button>
+            )}
+          </div>
+        </>
+      )}
       {check !== null && deleting && (
         <DeleteCheckDialog name={checkName(check, t)} remove={() => source.remove(check.id)} onClose={() => { setDeleting(false); }} onDone={onDeleted} />
       )}
@@ -646,10 +658,15 @@ function stringParam(params: unknown, name: string): string | undefined {
 
 /** `?from=all`: the form was opened from G1 and goes back there; anything else goes back to the service. */
 export const ALL_CHECKS_PATH = '/settings/checks';
-export function backPath(serviceId: string, searchStr: string): string {
+/** The overview A1: `/checks/new` without `?from=all` goes back there (its wide-layout button "Проверка" links to it, T-390). */
+export const OVERVIEW_PATH = '/';
+export function fromAll(searchStr: string): boolean {
   // the router may write a string search value JSON-quoted
   const from = new URLSearchParams(searchStr).get('from');
-  return from === 'all' || from === '"all"' ? ALL_CHECKS_PATH : `/services/${encodeURIComponent(serviceId)}`;
+  return from === 'all' || from === '"all"';
+}
+export function backPath(serviceId: string, searchStr: string): string {
+  return fromAll(searchStr) ? ALL_CHECKS_PATH : `/services/${encodeURIComponent(serviceId)}`;
 }
 
 export default function CheckFormPage() {

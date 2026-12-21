@@ -13799,7 +13799,7 @@
         "packages/contracts/src/auth/**",
         "apps/web/src/features/company/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "only the owner switches it, audited",
         "a member without 2FA is sent to set it up and cannot use the company until then",
@@ -13809,8 +13809,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T21:19:52.584Z"
     },
     {
       "id": "T-383",
@@ -14117,7 +14117,7 @@
         "packages/contracts/src/me/**",
         "apps/api/src/modules/me/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "rules editable",
         "recovery switch in the contract and the worker reads it",
@@ -14129,8 +14129,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T21:19:56.360Z"
     },
     {
       "id": "T-393",

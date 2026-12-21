@@ -13656,16 +13656,16 @@
       "deps": [],
       "owns": [
         "apps/api/src/modules/analytics/**",
-        "packages/database/migrations/0004-14*",
         "packages/database/src/models/ops/notifications.ts",
         "packages/database/src/models/ops/recorded.ts",
         "packages/database/src/models/ops/access.ts",
         "packages/database/src/models/ops/index.ts",
         "packages/database/src/models/ops/ops.test.ts",
         "apps/api/src/modules/slo/slo.integration.ts",
-        "apps/worker/src/notifier/**"
+        "apps/worker/src/notifier/**",
+        "packages/database/migrations/0004-16*"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reversible migration with catalog",
         "oncall_load no longer null: pages per person and period",
@@ -13676,8 +13676,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T17:53:40.423Z"
     },
     {
       "id": "T-381",

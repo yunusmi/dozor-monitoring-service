@@ -1,5 +1,6 @@
 package dev.dozor.core
 
+import dev.dozor.core.api.ATTEMPTS_LEFT_HEADER
 import dev.dozor.core.api.ApiErrorCode
 import dev.dozor.core.api.ErrorMapper
 import org.junit.Assert.assertEquals
@@ -83,6 +84,64 @@ class ErrorMapperTest {
         assertNull(ErrorMapper.map(429, body("rate_limited"), "Wed, 21 Oct 2026 07:28:00 GMT").retryAfterSeconds)
         assertNull(ErrorMapper.map(429, body("rate_limited"), "-5").retryAfterSeconds)
         assertNull(ErrorMapper.map(429, body("rate_limited"), null).retryAfterSeconds)
+    }
+
+    @Test
+    fun theAttemptsLeftHeaderNameMatchesTheContract() {
+        assertEquals("x-dozor-attempts-left", ATTEMPTS_LEFT_HEADER)
+    }
+
+    @Test
+    fun attemptsLeftIsReadOnAWrongCode() {
+        assertEquals(3, ErrorMapper.map(400, body("invalid_code"), null, "3").attemptsLeft)
+        assertEquals(1, ErrorMapper.map(400, body("invalid_code", field = "body.backup_code"), null, "1").attemptsLeft)
+        assertNull(ErrorMapper.map(400, body("invalid_code"), null, null).attemptsLeft)
+    }
+
+    @Test
+    fun attemptsLeftIsIgnoredOnEveryOtherError() {
+        for (code in listOf("account_locked", "invalid_credentials", "token_invalid", "validation_failed", "code_expired")) {
+            assertNull(code, ErrorMapper.map(400, body(code), null, "3").attemptsLeft)
+        }
+        // A body without a code: the status fallback is never invalid_code, so nothing is shown.
+        assertNull(ErrorMapper.map(400, null, null, "3").attemptsLeft)
+        assertNull(ErrorMapper.map(400, body("brand_new_code"), null, "3").attemptsLeft)
+    }
+
+    @Test
+    fun attemptsLeftPlainSmallIntegersAreRead() {
+        assertEquals(0, ErrorMapper.parseAttemptsLeft("0"))
+        assertEquals(4, ErrorMapper.parseAttemptsLeft("4"))
+        assertEquals(4, ErrorMapper.parseAttemptsLeft("04"))
+        assertEquals(19, ErrorMapper.parseAttemptsLeft("19"))
+    }
+
+    @Test
+    fun attemptsLeftMaximumIsInclusiveAndOneMoreIsDropped() {
+        assertEquals(20, ErrorMapper.parseAttemptsLeft("20"))
+        assertNull(ErrorMapper.parseAttemptsLeft("21"))
+        assertNull(ErrorMapper.parseAttemptsLeft("99"))
+    }
+
+    @Test
+    fun attemptsLeftMissingOrBlankGivesNothing() {
+        assertNull(ErrorMapper.parseAttemptsLeft(null))
+        assertNull(ErrorMapper.parseAttemptsLeft(""))
+        assertNull(ErrorMapper.parseAttemptsLeft(" "))
+    }
+
+    @Test
+    fun attemptsLeftAnythingButPlainAsciiDigitsGivesNothing() {
+        for (raw in listOf("-1", "+3", " 3", "3 ", "3.0", "3,5", "1e1", "0x3", "three", "NaN", "Infinity", "3\n", "4, 4", "\u0663", "\uFF13")) {
+            assertNull(raw, ErrorMapper.parseAttemptsLeft(raw))
+        }
+    }
+
+    @Test
+    fun attemptsLeftOverLongValuesAreRejectedWithoutOverflow() {
+        assertNull(ErrorMapper.parseAttemptsLeft("100"))
+        assertNull(ErrorMapper.parseAttemptsLeft("000"))
+        assertNull(ErrorMapper.parseAttemptsLeft("9".repeat(40)))
     }
 
     @Test

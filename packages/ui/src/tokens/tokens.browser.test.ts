@@ -6,11 +6,16 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DARK, LIGHT } from '../testing/handoffTokens';
 import { cleanupRun, runPage } from '../testing/chromium';
+import { RETUNED } from '../testing/retunedTokens';
+import { readTokenSheet } from '../testing/tokenSheet';
 
 // a cold browser start on a loaded machine is slow; no assertion below is about speed
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
 const KIT_EXTRA = ['--glow-problem', '--glow-dot', '--font-mono', '--color-accent-text'];
+// what tokens.css says, as the contrast test reads it (testing/tokenSheet.ts); Chromium must compute the same
+const sheet = readTokenSheet();
+const retuned = (theme: 'dark' | 'light', name: string): boolean => RETUNED.some((r) => r.theme === theme && r.token === name);
 
 /** Computed custom properties of <html> in both themes, read by Chromium after it parsed tokens.css and base.css. */
 let dark: Record<string, string> = {};
@@ -33,7 +38,7 @@ function readTheme(theme: 'dark' | 'light', names: string[]): Record<string, str
 }
 
 beforeAll(() => {
-  const names = [...new Set([...Object.keys(DARK), ...Object.keys(LIGHT), ...KIT_EXTRA])];
+  const names = [...new Set([...Object.keys(DARK), ...Object.keys(LIGHT), ...KIT_EXTRA, ...Object.keys(sheet.light)])];
   dark = readTheme('dark', names);
   light = readTheme('light', names);
   const probe = runPage('tokens-sheets', {
@@ -50,31 +55,42 @@ beforeAll(() => {
 
 afterAll(() => { cleanupRun(); });
 
-describe('tokens equal the handoff, as Chromium computes them', () => {
+describe('tokens equal the handoff (or its listed retune, Q-45), as Chromium computes them', () => {
   it('the :root rule survives parsing (the comment must not end early)', () => {
     expect(selectors).toContain(':root');
     expect(selectors.some((n) => n.includes('data-theme'))).toBe(true);
     expect(dark['--color-bg']).toBe('#161826');
   });
 
-  it('dark theme (default)', () => {
-    for (const [name, value] of Object.entries(DARK)) expect(dark[name], name).toBe(value);
+  it('Chromium computes what the contrast test reads from the file', () => {
+    for (const [name, value] of Object.entries(sheet.dark)) {
+      if (!value.includes('var(')) expect(dark[name], `dark ${name}`).toBe(value);
+    }
+    for (const [name, value] of Object.entries(sheet.light)) {
+      if (!value.includes('var(')) expect(light[name], `light ${name}`).toBe(value);
+    }
+  });
+
+  it('dark theme (default): the handoff values, except the listed retunes', () => {
+    for (const [name, value] of Object.entries(DARK)) if (!retuned('dark', name)) expect(dark[name], name).toBe(value);
   });
 
   it('light theme: the values of the light file, the rest inherited from dark', () => {
-    for (const [name, value] of Object.entries(LIGHT)) expect(light[name], name).toBe(value);
-    for (const [name, value] of Object.entries(DARK)) {
-      if (!(name in LIGHT)) expect(light[name], `${name} falls through to dark`).toBe(value);
+    for (const [name, value] of Object.entries(LIGHT)) if (!retuned('light', name)) expect(light[name], name).toBe(value);
+    for (const name of Object.keys(DARK)) {
+      if (!(name in LIGHT)) expect(light[name], `${name} falls through to dark`).toBe(dark[name]);
     }
   });
 
-  it('the light ramps are the dark ramps read from the other end', () => {
+  it('the light ramps are the dark ramps read from the other end, where they are not retuned', () => {
     for (let i = 1; i <= 9; i += 1) {
-      expect(light[`--color-accent-${(10 - i) * 100}`], `accent-${i * 100}`).toBe(dark[`--color-accent-${i * 100}`]);
+      const name = `--color-accent-${(10 - i) * 100}`;
+      if (!retuned('light', name) && !retuned('dark', `--color-accent-${i * 100}`)) expect(light[name], `accent-${i * 100}`).toBe(dark[`--color-accent-${i * 100}`]);
     }
     // neutral: light 300..900 = dark 800..200; light 100 and 200 are both #292b31 (the dark end) in the handoff
     for (let k = 3; k <= 9; k += 1) {
-      expect(light[`--color-neutral-${k * 100}`], `neutral-${k * 100}`).toBe(dark[`--color-neutral-${(11 - k) * 100}`]);
+      const name = `--color-neutral-${k * 100}`;
+      if (!retuned('light', name) && !retuned('dark', `--color-neutral-${(11 - k) * 100}`)) expect(light[name], `neutral-${k * 100}`).toBe(dark[`--color-neutral-${(11 - k) * 100}`]);
     }
     expect(light['--color-neutral-100']).toBe(light['--color-neutral-200']);
   });
@@ -83,9 +99,10 @@ describe('tokens equal the handoff, as Chromium computes them', () => {
     expect(dark['--glow-problem']).toContain('24px');
     expect(dark['--glow-dot']).toBe('0 0 10px #9184d9'); // var() is resolved at computed-value time
     expect(dark['--font-mono']).toContain('monospace');
-    // accent as text: the accent itself in dark (unchanged), accent-300 in light (AA 4.5:1, T-119)
-    expect(dark['--color-accent-text']).toBe(dark['--color-accent']);
-    expect(light['--color-accent-text']).toBe('#5d5294');
+    // accent as text: a lighter accent in dark (AA on the button tints, T-376), accent-300 in light (AA 4.5:1, T-119)
+    expect(dark['--color-accent-text']).toBe('#aba1e2');
+    expect(light['--color-accent-text']).toBe(light['--color-accent-300']);
+    expect(light['--color-accent-text']).toBe('#584e8d');
   });
 });
 

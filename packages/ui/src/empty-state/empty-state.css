@@ -4,5 +4,5 @@
 }
 .dz-empty-icon { display: flex; color: var(--color-accent); }
 .dz-empty-title { margin: 0; font-size: 17px; letter-spacing: normal; }
-.dz-empty-desc { margin: 0; font-size: 13px; color: color-mix(in srgb, var(--color-text) 70%, transparent); }
+.dz-empty-desc { margin: 0; font-size: 13px; color: var(--color-text-label); }
 @media (forced-colors: active) { .dz-empty { border-color: CanvasText; } }

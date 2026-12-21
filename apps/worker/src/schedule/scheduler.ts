@@ -9,6 +9,9 @@
 //
 // Rows are added for checks that have none (a check made by any path is scheduled), at the first point of the check's jittered grid.
 // Heartbeat checks are not scheduled here (they have no location; T-171 evaluates them). Agent locations are not published here.
+// A check whose cloud runs are paused (T-353, checks.cloud_paused_reason: the confirmation of its domain ended and it is over the limits of
+// unconfirmed domains) keeps its due row and its grid: the row is claimed and moved as any other, no job is published. When it is resumed
+// the next claim publishes its slot again (a row late by more than one interval runs its latest grid point once).
 import type { Scope, SystemDatabase } from '@dozor/database/client';
 import { z } from 'zod';
 import { type Broker, BrokerUnavailableError, type OutgoingMessage } from '../amqp/broker.ts';
@@ -44,7 +47,7 @@ export interface TickReport {
   readonly published: number;
 }
 
-const CLAIM_SQL = `SELECT d.org_id, d.check_id, d.due_at, c.service_id, c.kind, c.interval_s, c.timeout_ms, c.run_from, c.env_ids
+const CLAIM_SQL = `SELECT d.org_id, d.check_id, d.due_at, c.service_id, c.kind, c.interval_s, c.timeout_ms, c.run_from, c.env_ids, c.cloud_paused_reason
   FROM check_due d JOIN checks c ON c.org_id = d.org_id AND c.id = d.check_id
   WHERE d.due_at <= $1 AND c.kind <> 'heartbeat'
   ORDER BY d.due_at LIMIT $2
@@ -76,6 +79,8 @@ const ClaimedRow = z.object({
   timeout_ms: z.number().int().positive(),
   run_from: z.array(z.string()),
   env_ids: z.array(z.string()).nullable(),
+  // Any value but null is a pause (a reason a later version adds is a pause as well: fail closed).
+  cloud_paused_reason: z.string().nullable(),
 });
 
 const ServiceEnv = z.object({
@@ -217,7 +222,7 @@ export class Scheduler {
         for (const row of rows) {
           const plan = planSlot(row.check_id, row.interval_s, row.due_at.getTime(), now);
           moves.push({ orgId: row.org_id, checkId: row.check_id, dueAt: new Date(plan.nextDueAt) });
-          if (!isRunnable(row.kind)) continue;
+          if (!isRunnable(row.kind) || row.cloud_paused_reason !== null) continue;
           const envIds = cloudEnvironments(row.env_ids, envs.get(`${row.org_id}/${row.service_id}`) ?? []);
           for (const envId of envIds) {
             for (const location of cloudLocations(row.run_from)) {

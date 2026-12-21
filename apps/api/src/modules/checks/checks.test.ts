@@ -342,6 +342,13 @@ describe('not running (Q-62)', () => {
     expect(notRunningReason(check({ runFrom: ['agent:a0000000-0000-4000-8000-00000000000a'] }), svc, [E1], online)).toBeNull();
     expect(notRunningReason(check({ kind: 'heartbeat', runFrom: [] }), svc, [E1], agents)).toBeNull();
   });
+
+  it('domain_revoked (T-353): a paused cloud run, after the environments, before the agents', () => {
+    expect(notRunningReason(check({}), svc, [E1], agents, true)).toBe('domain_revoked');
+    expect(notRunningReason(check({ runFrom: ['fra', 'agent:b0000000-0000-4000-8000-00000000000b'] }), svc, [E1], agents, true)).toBe('domain_revoked');
+    expect(notRunningReason(check({ envIds: [E2] }), svc, [E1, E2], agents, true)).toBe('no_environments');
+    expect(notRunningReason(check({}), svc, [E1], agents, false)).toBeNull();
+  });
 });
 
 describe('not running: services are loaded in one statement', () => {

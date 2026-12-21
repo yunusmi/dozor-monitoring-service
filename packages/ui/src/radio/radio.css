@@ -1,4 +1,4 @@
-.dz-radio .dz-radio-dot { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 1.5px solid var(--color-divider); }
+.dz-radio .dz-radio-dot { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 1.5px solid var(--color-border-control); }
 .dz-radio:hover .dz-radio-dot { border-color: var(--color-accent); }
 .dz-radio input:checked + .dz-radio-dot {
   border-color: var(--color-accent); background: var(--color-accent); box-shadow: inset 0 0 0 4px var(--color-bg);

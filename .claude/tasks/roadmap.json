@@ -8461,7 +8461,7 @@
         "apps/android/app/src/main/res/values/strings.xml",
         "apps/android/app/src/main/res/values-en/strings.xml"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "both apps show tries left from the header",
         "pairing QR life follows expires_at",
@@ -8471,7 +8471,10 @@
         "an over-long or unsafe OAuth next is treated as absent and the sign-in kept (T-224)",
         "remember is not sent by the apps"
       ],
-      "evidence": [],
+      "evidence": [
+        "Android part e241262e: Gradle demo+live test/assemble OK (ErrorMapper 19, AuthUiState 6, HttpAuthSource 16, FakeAuthSource 14), mutations 3/3 caught, check-diff OK 13 files; pairing QR life moved to T-403, no OAuth on Android, iOS in T-399",
+        "Android part: review r1 ACCEPT; e241262e Gradle demo+live test/assemble OK, mutations 3/3; pairing QR life in T-403, iOS in T-399"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -11895,7 +11898,8 @@
         "janitor deletes expired account tokens and archived-environment deploys at the boundary (tests)",
         "the janitor writes audit rows with source system",
         "delivered outbox rows older than the retention are pruned",
-        "from the 2026-12-21 re-audit: the audit log is pruned after 365 days (Q-62 item 3)"
+        "from the 2026-12-21 re-audit: the audit log is pruned after 365 days (Q-62 item 3)",
+        "from the T-401 review: the audit pruning keeps the newest audit_log row per object_id with object_type service_dep and action agents.trafficDep (it is the only memory that a removed traffic suggestion must not return), with a test"
       ],
       "evidence": [],
       "review": null,
@@ -12752,13 +12756,15 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "owner decision recorded under Q-06",
         "the chosen behaviour implemented for both the API look and the worker sweep",
         "integration tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "review r2 CONFIRMED; b58a85a8: DB 0004-13 + models/catalog 993/993, api domains/pause 9/9 (+checks/status), worker domains/schedule/incidents 52/52, unit api 198 worker 250 contracts 373; turbo 38/39 on Node 26, only @dozor/checkers fails (Node 26, T-407)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -13408,7 +13414,12 @@
         "apps/web/src/app/**",
         "apps/api/src/modules/me/**",
         "packages/contracts/src/me/**",
-        "e2e/**"
+        "e2e/**",
+        "packages/database/migrations/0004-14-*",
+        "packages/database/src/models/core/recorded.ts",
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/contract.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -13472,14 +13483,15 @@
         "packages/ui/**",
         "apps/web/src/features/**/*.css"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "axe color-contrast clean in the light theme on every e2e screen",
         "dark theme unchanged or better"
       ],
       "evidence": [
         "ccb7f3e2: ui contrast/tokens/kit browser tests 128 pass, web 2306/2306, lint/typecheck, check-diff OK 20 files, gate GREEN; E2E axe run pending (stand)",
-        "r1: app-switcher env line hover 4.10 light / 3.64 dark; missing muted-on-neutral-800 pairs; degraded vs up bars luminance"
+        "r1: app-switcher env line hover 4.10 light / 3.64 dark; missing muted-on-neutral-800 pairs; degraded vs up bars luminance",
+        "review r1 changes, r2 CONFIRMED; 10256358: ui 128 browser + contrast 18, web 2306, admin 56, site 23, status 115; E2E desktop-light/dark on t376a: no color-contrast violation (6 failures are D14 axe on on-call, T-377, and T-375 symptom assertions owned by T-374)"
       ],
       "review": null,
       "blockers": [
@@ -13505,7 +13517,7 @@
         "apps/web/src/features/environments/messages.ts",
         "apps/web/src/features/search/actions.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "accessible name of the current on-call block contains its visible text",
         "e2e R1 API schedule test green in all 6 web projects",
@@ -13516,8 +13528,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-21T13:31:00.619Z"
     },
     {
       "id": "T-378",
@@ -13536,7 +13548,7 @@
         "apps/worker/src/jobs/janitor/tasks.ts",
         "apps/worker/src/notifier/realtime/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every incident state change made by the worker reaches the company WebSocket with the API.md event shape",
         "env scope respected",
@@ -13547,8 +13559,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T13:28:19.217Z"
     },
     {
       "id": "T-379",
@@ -13729,15 +13741,21 @@
         "T-369"
       ],
       "owns": [
-        "apps/worker/src/notifier/core/**"
+        "apps/worker/src/notifier/core/**",
+        "apps/worker/src/escalation/escalation.integration.ts",
+        "apps/worker/src/escalation/README.md",
+        "apps/api/src/modules/incidents/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "critical repeats and escalation are not muted by snooze",
         "non-critical notices are",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "266527cc+115b1460: worker unit 1371/1371, escalation.integration.ts 19/19 on t385a, lint/typecheck OK, check-diff OK 6 files, gate --base main GREEN",
+        "review r1 ACCEPT; 115b1460 worker unit 1371, escalation IT 19/19 on t385a, gate --base main GREEN"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -13813,7 +13831,7 @@
       "owns": [
         "apps/web/src/features/policies/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "bindings editable on create and edit",
         "tests"
@@ -13822,8 +13840,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-21T13:31:00.894Z"
     },
     {
       "id": "T-389",
@@ -14185,10 +14203,13 @@
         "no packet capture",
         "unit and integration tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "cc5c5127: api unit 1473/1473, agents IT 36/36 on t401a/b, lint/tsc OK, check-diff OK 7 files; gate red only on @dozor/checkers under Node 26 (T-407)",
+        "r1: the never-suggest-again memory lives only in audit_log, which T-329 prunes after 365 days (Q-62); constraint moved to T-329; README to fix; removed manual edges and confirmed reverse edges"
+      ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-21T12:09:44.840Z"
     },
@@ -14353,14 +14374,16 @@
       "owns": [
         "packages/checkers/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the three failing tests pass under Node 26.15 and still pass under Node 22 semantics where the behaviour differs (assert the safety property, not one Node's error code: headers are cut off, no throw outside the run, no loop block, bounded memory, nothing left open)",
         "if Node 26 changes what a probe reports to users (error kind or message), the change is explicit and tested",
         "no new dependencies",
         "full @dozor/checkers suite green under Node 26"
       ],
-      "evidence": [],
+      "evidence": [
+        "edd3e75d: checkers 3246/3246 twice on Node 26.15.1, hostile block 6x 40/40, lint/typecheck, check-diff OK 7 files, gate --base main GREEN 12/12"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

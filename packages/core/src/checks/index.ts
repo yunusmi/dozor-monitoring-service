@@ -39,3 +39,7 @@ export {
   validateHeartbeatConfig,
 } from './config.ts';
 export { jitterMs, nextRunAt } from './jitter.ts';
+export type { SubjectRules, ReachEnv, ReachTarget } from './reach.ts';
+export { UNCONFIRMED_DOMAIN_LIMITS, AGENT_CHECKS_EXEMPT, runsFromCloud, subjectToLimits, runEnvIdsOf, hostsOf } from './reach.ts';
+export type { CloudPauseReason, PauseCandidate, RevokeCoverage, LimitJudge } from './pause.ts';
+export { CLOUD_PAUSE_REASONS, planRevokePauses, planResumes } from './pause.ts';

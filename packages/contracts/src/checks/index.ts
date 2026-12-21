@@ -193,8 +193,12 @@ export const ResultsResponse = z.object({
 });
 
 // ---- checks that run nowhere (GET /checks/not-running, Q-62) ----
-/** Why a check runs nowhere: it is kept and shown, never deleted. */
-export const NOT_RUNNING_REASONS = ['no_environments', 'agent_removed', 'agent_offline'] as const;
+/**
+ * Why a check runs nowhere: it is kept and shown, never deleted. `domain_revoked` (T-353, Q-123): the confirmation of its domain ended
+ * and the check is over the limits of unconfirmed domains, so its cloud runs are paused until a confirmation covers it again (agent
+ * locations of it, if any, keep running). Added after the others: a client that knows only those shows an unknown reason.
+ */
+export const NOT_RUNNING_REASONS = ['no_environments', 'agent_removed', 'agent_offline', 'domain_revoked'] as const;
 export const NotRunningReason = z.enum(NOT_RUNNING_REASONS);
 /** At most this many rows; `truncated` says there are more. */
 export const MAX_NOT_RUNNING = 1000;

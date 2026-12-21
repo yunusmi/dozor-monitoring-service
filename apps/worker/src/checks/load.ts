@@ -30,7 +30,7 @@ export interface PreparedTask {
 /** Ready to run, or a result decided without running (the check is gone, not runnable here, or misconfigured). */
 export type Prepared = { readonly kind: 'task'; readonly task: PreparedTask } | { readonly kind: 'result'; readonly result: RunResult };
 
-const CHECK_SQL = `SELECT c.kind, c.config, c.interval_s, c.timeout_ms, c.run_from, c.env_ids, se.base_url, se.enabled, se.address_via, e.archived_at,
+const CHECK_SQL = `SELECT c.kind, c.config, c.interval_s, c.timeout_ms, c.run_from, c.env_ids, c.cloud_paused_reason, se.base_url, se.enabled, se.address_via, e.archived_at,
     (e.id IS NOT NULL) AS env_found, (se.env_id IS NOT NULL) AS service_env_found
   FROM checks c
   LEFT JOIN service_envs se ON se.org_id = c.org_id AND se.service_id = c.service_id AND se.env_id = $2
@@ -75,6 +75,8 @@ export class CheckLoader {
     // every run the runner does not make (the writer stores it; a round ignores a location it does not expect).
     const runFrom = row['run_from'];
     if (!Array.isArray(runFrom) || !runFrom.includes(job.location)) return result(kind, 'check_not_runnable', { reason: 'location' });
+    // Its cloud runs were paused after the job was published (T-353: the confirmation of its domain ended); any reason is a pause.
+    if (row['cloud_paused_reason'] !== null) return result(kind, 'check_not_runnable', { reason: 'cloud_paused' });
     const envIds = row['env_ids'];
     if (envIds !== null && (!Array.isArray(envIds) || !envIds.includes(job.envId))) return result(kind, 'check_not_runnable', { reason: 'environment_removed' });
     if (row['env_found'] !== true || row['archived_at'] !== null) return result(kind, 'check_not_runnable', { reason: 'environment' });

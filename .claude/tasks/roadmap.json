@@ -11488,7 +11488,7 @@
         "apps/android/app/src/main/java/dev/dozor/alerts/**",
         "apps/android/app/src/test/java/dev/dozor/alerts/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a page whose recipient differs from the signed-in user (or arrives with no recipient after T-314 ships) sends nothing and shows the sign-in notice on iOS and Android",
         "tests for a page of the previous account arriving after the new registration",
@@ -11507,7 +11507,8 @@
         "from the 2026-12-21 re-audit: Android D5 routes the shift_reminder push event to the shift-reminders channel (AlertRouting.kt)"
       ],
       "evidence": [
-        "b3304ac7 + 9f83f76f (Android part; iOS items stay for T-399): Gradle demo 394 / live 330 tests, assemble both OK; mutation runs 11+2 caught; check-diff OK 19 files; gate GREEN"
+        "b3304ac7 + 9f83f76f (Android part; iOS items stay for T-399): Gradle demo 394 / live 330 tests, assemble both OK; mutation runs 11+2 caught; check-diff OK 19 files; gate GREEN",
+        "Android part: review r1 ACCEPT; b3304ac7+9f83f76f Gradle demo 394 / live 330, assemble both, gate GREEN; onDeletedMessages stale-mark waived (no hook, list refreshes every 30 s); iOS items moved to T-399"
       ],
       "review": null,
       "blockers": [],
@@ -13254,14 +13255,15 @@
         "apps/worker/src/notifier/**",
         "packages/core/src/notify/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "a swap request inside quiet hours arrives when they end",
         "still no notice for shifts started more than 60 min ago",
         "tests"
       ],
       "evidence": [
-        "ead9151f: worker unit 1369/1369 (hold.test.ts 30), core pass, worker IT on t369a 15/15 (notifier, oncall worker, expiry), check-diff OK, gate GREEN (2nd run; 1st had ws/cluster.test.ts timing flake)"
+        "ead9151f: worker unit 1369/1369 (hold.test.ts 30), core pass, worker IT on t369a 15/15 (notifier, oncall worker, expiry), check-diff OK, gate GREEN (2nd run; 1st had ws/cluster.test.ts timing flake)",
+        "review r1 ACCEPT (no blockers); ead9151f worker unit 1369, IT t369a 15/15, gate GREEN; minors in docs/MINORS.md"
       ],
       "review": null,
       "blockers": [],
@@ -14119,7 +14121,8 @@
       ],
       "status": "BLOCKED",
       "acceptance": [
-        "blocked until the owner has a Mac"
+        "blocked until the owner has a Mac",
+        "from T-317 (Android part done 2026-12-21): iOS recipient guard and sign-in notice, iOS README Owner guard / Pages after sign-out, each action try raced against the deadline, retry key only from local notices, clear delivered notices and Live Activities when the device owner changes"
       ],
       "evidence": [],
       "review": null,

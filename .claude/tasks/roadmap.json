@@ -13183,7 +13183,9 @@
         "package.json",
         ".github/workflows/ci.yml",
         ".github/workflows/harness.yml",
-        ".nvmrc"
+        ".nvmrc",
+        "infra/agent/Dockerfile",
+        "packages/checkers/src/node/shared/http.test.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -13249,18 +13251,30 @@
         "apps/web/src/features/agents/messages.ts",
         "apps/web/src/features/agents/agents.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "each change tested",
         "no API change unless reported first",
         "from T-353: the not-running reason domain_revoked has a ru/en label (features/agents/source.ts lists reasons)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web 2353 tests on branch; merged d63c003c; main gate GREEN (rerun; first run hit the flaky status focus test, T-411)"
+      ],
+      "review": "reviewer r1 ACCEPT: /routes read-modify-write keeps every row, adds only critical x new channel",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-21T14:08:06.912Z"
+      "claimedAt": "2026-12-21T14:08:06.912Z",
+      "verification": {
+        "gate": null,
+        "waived": "skipped checks are the manual Android build and prod compose and images, both untouched by this change",
+        "review": "reviewer r1 ACCEPT: /routes read-modify-write keeps every row, adds only critical x new channel",
+        "skipped": [
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-21T17:19:36.119Z"
+      }
     },
     {
       "id": "T-369",
@@ -13617,7 +13631,7 @@
         "apps/worker/src/results/writer.statements.integration.ts",
         "apps/api/src/modules/deploys/link.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the engine links at opening using the existing findDeployLink rule",
         "the API backward link stays",
@@ -14472,19 +14486,31 @@
         "apps/status/src/**",
         "apps/status/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "the status app forwards the visitor address taken from a trusted proxy header only when the request comes from a configured trusted proxy (Astro security.allowedDomains or an explicit trusted-proxy setting), never from an untrusted client",
         "one client hammering random slugs cannot exhaust other visitors' rate limit",
         "tests",
         "infra/prod README notes which proxy settings overwrite X-Forwarded-For"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "status 147/147; 13 mutants killed; merged 7762c04f; main gate GREEN"
+      ],
+      "review": "reviewer r2 ACCEPT: IPv6 blocks over embedded IPv4 refused; 429 retry without stampede",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-21T14:09:56.705Z"
+      "claimedAt": "2026-12-21T14:09:56.705Z",
+      "verification": {
+        "gate": null,
+        "waived": "skipped checks are the manual Android build and prod compose and images, both untouched by this change",
+        "review": "reviewer r2 ACCEPT: IPv6 blocks over embedded IPv4 refused; 429 retry without stampede",
+        "skipped": [
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-21T17:19:39.580Z"
+      }
     },
     {
       "id": "T-409",
@@ -14501,7 +14527,7 @@
         "apps/web/src/features/search/search.test.tsx",
         "apps/web/src/features/maintenance/**"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the palette silence action (X6 mockup: «Тишина для {name} на 1 час») opens the maintenance create dialog with that service preselected and a 1-hour window, on a registered route",
         "test asserts all palette action targets are registered routes"
@@ -14509,7 +14535,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-21T15:26:55.966Z"
     },

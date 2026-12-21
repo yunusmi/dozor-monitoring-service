@@ -11,6 +11,7 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "build": "turbo run build",
+    "dev": "node --env-file-if-exists=.env node_modules/turbo/bin/turbo run dev --env-mode=loose --filter=@dozor/api --filter=@dozor/worker --filter=@dozor/web",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "harness:test": "node --test .claude/hooks/tests/*.test.mjs scripts/harness/tests/*.test.mjs"

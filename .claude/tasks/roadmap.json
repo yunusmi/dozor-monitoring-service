@@ -14991,7 +14991,7 @@
         "packages/contracts/src/push/index.ts",
         "packages/contracts/src/push/push.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "push payload carries org id (no other new personal data)",
         "Android alert actions on the session path send X-Dozor-Org of the page's company",

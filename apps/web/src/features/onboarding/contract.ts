@@ -4,8 +4,9 @@ import { Agent, CreateAgentRequest, CreatedAgent } from '@dozor/contracts/agents
 import { CreateCheckRequest, TestCheckRequest, TestCheckResponse } from '@dozor/contracts/checks';
 import { CreateOrgRequest, MAX_ENVIRONMENTS_AT_CREATE, Org, PRODUCTION_KEY } from '@dozor/contracts/orgs';
 import { CreateServiceRequest, Service } from '@dozor/contracts/services';
+import { MAX_ROUTES } from '@dozor/contracts/routes';
 
-export { PRODUCTION_KEY, MAX_ENVIRONMENTS_AT_CREATE };
+export { PRODUCTION_KEY, MAX_ENVIRONMENTS_AT_CREATE, MAX_ROUTES };
 
 export type Region = (typeof REGIONS)[number];
 export const KNOWN_REGIONS: readonly Region[] = REGIONS;

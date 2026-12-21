@@ -12708,7 +12708,8 @@
         "packages/core/src/checks/**",
         "apps/api/src/modules/status/status.controller.ts",
         "apps/api/src/modules/status/status.integration.ts",
-        "packages/database/src/models/core/values.ts"
+        "packages/database/src/models/core/values.ts",
+        "apps/worker/src/incidents/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

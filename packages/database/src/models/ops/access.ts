@@ -150,9 +150,12 @@ export const access: AreaAccess = {
     subscribers: tenant(
       siud(
         ['org_id', 'id', 'page_id', 'type', 'value', 'component_ids', 'confirmed_at'],
-        ['component_ids', 'confirmed_at', 'unsubscribed_at'],
+        // T-270 (0004-12): the hash of the confirmation link, written by the API.
+        ['component_ids', 'confirmed_at', 'unsubscribed_at', 'confirm_hash', 'confirm_issued_at'],
       ),
     ),
+    // T-270 (0004-12): the hashes of the unsubscribe links, written by the API and the worker before a mail; the newest 8 are kept.
+    unsubscribe_links: tenant(sid(['org_id', 'subscriber_id', 'link_hash'])),
     slos: tenant(siud(['org_id', 'id', 'name', 'service_ids', 'sli', 'target', 'window_days'], ['name', 'service_ids', 'sli', 'target', 'window_days'])),
     deploys: tenant(si(['org_id', 'id', 'env_id', 'service_id', 'version', 'deployed_by', 'source'])),
     // ---- alert rules, digest, snoozes, once-only sends (T-310) ----

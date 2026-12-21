@@ -1,7 +1,7 @@
 // The form of a new schedule (`POST /schedules`): the draft as typed, what is wrong with it (the same rules the server applies: the
 // contract, core validateSchedule, Q-32 anchor on the handoff weekday, Q-40 one person never on both layers), the input to send, and
 // what a refusal of the server says about which field. Pure: the dialog only draws it.
-import { CreateScheduleRequest, MAX_LAYER_MEMBERS } from '@dozor/contracts/oncall';
+import { CreateScheduleRequest, MAX_LAYER_MEMBERS } from './contract';
 import { DAY } from '@dozor/core/oncall';
 import type { LayerKind } from '@dozor/core/oncall';
 import { isApiError } from '../../app/public';

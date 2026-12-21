@@ -3,7 +3,7 @@ import { ArrowLeft } from '@phosphor-icons/react/dist/ssr/ArrowLeft';
 import { ArrowRight } from '@phosphor-icons/react/dist/ssr/ArrowRight';
 import { DotsSixVertical } from '@phosphor-icons/react/dist/ssr/DotsSixVertical';
 import { X } from '@phosphor-icons/react/dist/ssr/X';
-import { MAX_LAYER_MEMBERS } from '@dozor/contracts/oncall';
+import { MAX_LAYER_MEMBERS } from './contract';
 import { useEffect, useId, useRef, useState, type DragEvent } from 'react';
 import { Avatar } from './Avatar';
 import { AddMember } from './Members';

@@ -10,7 +10,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { isAbort, isApiError, queryKey, useActionKey, useSession, useSessionActions, useSessionState, type QueryScope } from '../../app/public';
 import { messages, type CompanyT } from './messages';
-import { canEditCompany, canExport, canLeave, canViewCompany, isValidZone, leaveVerdict, mustCountOwners, nameProblem, NAME_MAX, type Actor } from './rules';
+import { canEditCompany, canExport, canLeave, canRequireMfa, canViewCompany, isValidZone, leaveVerdict, mustCountOwners, nameProblem, NAME_MAX, type Actor } from './rules';
 import { exportHref, type CompanyInfo, type CompanySource, type CompanyUsage } from './source';
 import { useCompanySource } from './useCompanySource';
 import './company.css';
@@ -87,9 +87,11 @@ function PlanAndUsage({ source }: { source: CompanySource }) {
 
 // ---- the company form -------------------------------------------------------------------------------------------------------
 
-type Problem = 'forbidden' | 'unknown' | 'other';
+type Problem = 'forbidden' | 'ownMfa' | 'unknown' | 'other';
 function problemOf(error: unknown): Problem {
   if (isApiError(error)) {
+    // T-382: switching the requirement on needs the owner's own second factor first (a rule of the server).
+    if (error.code === 'invalid_state' && error.field === 'body.mfa_required') return 'ownMfa';
     if (error.status === 403 || error.code === 'forbidden') return 'forbidden';
     if (error.mayHaveBeenApplied || error.status >= 500 || error.status === 408 || error.code === 'invalid_response') return 'unknown';
     return 'other';
@@ -97,23 +99,26 @@ function problemOf(error: unknown): Problem {
   return 'unknown';
 }
 
-function CompanyForm({ source, info, editable, saved, setSaved }: { source: CompanySource; info: CompanyInfo; editable: boolean; saved: boolean; setSaved: (v: boolean) => void }) {
+function CompanyForm({ source, info, editable, mfaEditable, saved, setSaved }: { source: CompanySource; info: CompanyInfo; editable: boolean; mfaEditable: boolean; saved: boolean; setSaved: (v: boolean) => void }) {
   const t = messages.useT();
   const client = useQueryClient();
   const scope = useScope();
   const [name, setName] = useState(info.name);
   const [zone, setZone] = useState(info.timezone);
   const [ai, setAi] = useState(info.ai_enabled);
+  const [mfa, setMfa] = useState(info.mfa_required);
+  // Sent only when it changed: the server refuses the field to anyone but the owner, even with the stored value.
+  const mfaChanged = mfa !== info.mfa_required;
   const [submitted, setSubmitted] = useState(false);
   const mutation = useMutation({
-    mutationFn: () => source.update({ name: name.trim(), timezone: zone.trim(), aiEnabled: ai }),
+    mutationFn: () => source.update({ name: name.trim(), timezone: zone.trim(), aiEnabled: ai, ...(mfaChanged ? { mfaRequired: mfa } : {}) }),
     onSuccess: () => { setSaved(true); },
     onSettled: async () => { await client.invalidateQueries({ queryKey: queryKey(scope, 'company') }); },
   });
   const nameIssue = nameProblem(name);
   const zoneIssue = isValidZone(zone) ? null : 'zone';
   const nameError = nameIssue === 'empty' ? t('nameEmpty') : nameIssue === 'tooLong' ? t('nameTooLong', { count: NAME_MAX }) : null;
-  const dirty = name.trim() !== info.name || zone.trim() !== info.timezone || ai !== info.ai_enabled;
+  const dirty = name.trim() !== info.name || zone.trim() !== info.timezone || ai !== info.ai_enabled || mfaChanged;
   const submit = (event: FormEvent): void => {
     event.preventDefault();
     setSubmitted(true);
@@ -141,6 +146,10 @@ function CompanyForm({ source, info, editable, saved, setSaved }: { source: Comp
         </Field>
       </div>
       <Toggle checked={ai} onChange={(next) => { setAi(next); setSaved(false); }} label={t('aiLabel')} disabled={!editable} />
+      <div className="company-mfa">
+        <Toggle checked={mfa} onChange={(next) => { setMfa(next); setSaved(false); }} label={t('mfaLabel')} disabled={!editable || !mfaEditable} aria-describedby="company-mfa-hint" />
+        <span id="company-mfa-hint" className="company-row-sub dz-text-muted">{mfa && !info.mfa_required ? t('mfaTurningOn') : t('mfaHint')}{mfaEditable ? '' : ` ${t('mfaOwnerOnly')}`}</span>
+      </div>
       {editable ? (
         <div className="company-actions">
           <Button type="submit" variant="primary" loading={mutation.isPending} disabled={!dirty}>{t('save')}</Button>
@@ -156,20 +165,20 @@ function CompanyForm({ source, info, editable, saved, setSaved }: { source: Comp
           icon={<WarningCircle size={18} />}
           title={problem === 'unknown' ? t('maybeSavedTitle') : t('saveFailedTitle')}
         >
-          {problem === 'unknown' ? t('maybeSavedText') : problem === 'forbidden' ? t('forbiddenText') : t('saveFailedText')}
+          {problem === 'unknown' ? t('maybeSavedText') : problem === 'forbidden' ? t('forbiddenText') : problem === 'ownMfa' ? t('mfaOwnFirst') : t('saveFailedText')}
         </Banner>
       )}
     </form>
   );
 }
 
-function CompanyCard({ source, editable }: { source: CompanySource; editable: boolean }) {
+function CompanyCard({ source, editable, mfaEditable }: { source: CompanySource; editable: boolean; mfaEditable: boolean }) {
   const scope = useScope();
   const info = useQuery({ queryKey: queryKey(scope, 'company'), queryFn: ({ signal }) => source.get(signal), retry: retryOnce });
   // the form is keyed by the saved values: a refresh after an unknown outcome shows what the server holds
-  const key = info.data === undefined ? 'none' : `${info.data.name}|${info.data.timezone}|${String(info.data.ai_enabled)}`;
+  const key = info.data === undefined ? 'none' : `${info.data.name}|${info.data.timezone}|${String(info.data.ai_enabled)}|${String(info.data.mfa_required)}`;
   const [saved, setSaved] = useState(false);
-  return <QueryState query={info}>{info.data !== undefined && <CompanyForm key={key} source={source} info={info.data} editable={editable} saved={saved} setSaved={setSaved} />}</QueryState>;
+  return <QueryState query={info}>{info.data !== undefined && <CompanyForm key={key} source={source} info={info.data} editable={editable} mfaEditable={mfaEditable} saved={saved} setSaved={setSaved} />}</QueryState>;
 }
 
 // ---- leaving ----------------------------------------------------------------------------------------------------------------
@@ -318,7 +327,7 @@ export function CompanyView({ source }: { source: CompanySource }) {
     <div className="company-page">
       <header className="company-head"><h1 className="company-h1">{t('title')}</h1></header>
       {view && <PlanAndUsage source={source} />}
-      {view && <section className="company-section"><CompanyCard source={source} editable={canEditCompany(actor)} /></section>}
+      {view && <section className="company-section"><CompanyCard source={source} editable={canEditCompany(actor)} mfaEditable={canRequireMfa(actor)} /></section>}
       <DangerZone source={source} actor={actor} />
     </div>
   );

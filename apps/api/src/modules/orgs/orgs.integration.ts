@@ -9,20 +9,24 @@ import { ErrorResponse } from '@dozor/contracts/common';
 import { Invite, InvitePreview, Member, Org } from '@dozor/contracts/orgs';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { decrypt } from '@dozor/crypto/envelope';
+import { enrolTotp } from '@dozor/crypto/totp';
 import { issueToken, parseToken, verifyToken } from '@dozor/crypto/tokens';
 import { type TenantScope, uuidv7 } from '@dozor/database/client';
 import { findInviteByHash } from '@dozor/database/models/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AuditRecorder } from '../../app/audit.ts';
+import { ApiError } from '../../app/errors.ts';
 import type { AuthRequest, Authenticator, Principal } from '../../app/auth.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import { createLogger } from '../../app/logger.ts';
 import type { ApiDatabase, ApiModels } from '../../app/tokens.ts';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
+import { assertCompanySecondFactor, SHIPPED_COMPANY_MFA } from '../auth/company-mfa.ts';
 import { defineAuthCore } from '../auth/core.ts';
 import { SETTINGS } from '../auth/integration-support.ts';
 import { defineAuthModules } from '../auth/module.ts';
 import { SessionService } from '../auth/sessions.ts';
+import { TOTP } from '../auth/settings.ts';
 import { acceptInvite, noInvite } from './accept.ts';
 import { ACCEPT_THROTTLE } from './accept.controller.ts';
 import type { LoginThrottle } from '../auth/throttle.ts';
@@ -69,7 +73,7 @@ function withHeaderAuth(orgs: Type<unknown>): Type<unknown> {
 const testCore = defineAuthCore({ settings: SETTINGS, mailer: { send: () => undefined } });
 /** Small enough to reach in a test: 6 letters a company a day, 3 an address across companies, the real 60 s per address. */
 const TEST_LIMITS: InviteMailLimits = { cooldownMs: 60_000, dailyPerCompany: 6, dailyPerAddress: 3, windowMs: 24 * 3600 * 1000 };
-const CapturingOrgs = withHeaderAuth(defineOrgsModule(testCore, { delivery: capture, inviteLimits: TEST_LIMITS, previewEmail: 'full' }));
+const CapturingOrgs = withHeaderAuth(defineOrgsModule(testCore, { delivery: capture, inviteLimits: TEST_LIMITS, previewEmail: 'full', mfaSwitch: 'own_second_factor' }));
 /** The clock of the apps with the stub authenticator; `later` moves it past the cooldown of an address. */
 let offset = 0;
 const clock = (): Date => new Date(Date.now() + offset);
@@ -77,7 +81,7 @@ const later = (ms = 60_000): void => {
   offset += ms;
 };
 /** The module as shipped (the default delivery: the outbox row of the letter) with the stub authenticator. */
-const ShippedOrgs = withHeaderAuth(defineOrgsModule(testCore, { previewEmail: 'full' }));
+const ShippedOrgs = withHeaderAuth(defineOrgsModule(testCore, { previewEmail: 'full', mfaSwitch: 'own_second_factor' }));
 
 let db: ApiDatabase;
 let app: INestApplication;
@@ -113,7 +117,7 @@ async function startSignin(): Promise<{ app: INestApplication; base: string }> {
       database: db,
       keyring: parseKeyring(KEY),
       logger: createLogger(() => undefined),
-      modules: [auth.auth, { name: 'orgs', module: defineOrgsModule(auth.core, { delivery: capture, previewEmail: 'full' }) }],
+      modules: [auth.auth, { name: 'orgs', module: defineOrgsModule(auth.core, { delivery: capture, previewEmail: 'full', mfaSwitch: 'own_second_factor' }) }],
       trustedProxies: ['127.0.0.1'],
       limits: { address: { limit: 100_000, windowMs: 60_000 }, caller: { limit: 100_000, windowMs: 60_000 } },
     }),
@@ -1285,5 +1289,111 @@ describe('invites', () => {
     for (const token of presented) expect(logged).not.toContain(token);
     expect(logged).not.toContain(address);
     expect(logged).not.toContain('dz_inv_');
+  });
+});
+
+describe('company-required second factor (T-382)', () => {
+  /** The person's TOTP switched on, as /me/mfa/enable leaves it (a sealed secret and the time). */
+  async function withSecondFactor(person: Person): Promise<void> {
+    const totp = enrolTotp(parseKeyring(KEY), { userId: person.userId, issuer: TOTP.issuer, accountName: person.email, digits: TOTP.digits, periodSeconds: TOTP.periodSeconds });
+    await db.user(person.userId, ({ models, transaction }) => models.UserCredential.create({ userId: person.userId, totpSecretEnc: totp.envelope, totpEnabledAt: new Date() }, { transaction }));
+  }
+
+  const settingsOf = (company: Company) =>
+    db.tenant(company.orgId, ({ models, transaction }) => models.OrgSettings.findAll({ attributes: ['orgId', 'mfaRequired'], transaction }));
+
+  const checked = (company: Company, scopeUser: string | null, member: Person, role: string) =>
+    db.tenant(company.orgId, scopeUser === null ? {} : { userId: scopeUser }, async (scope) => {
+      try {
+        await assertCompanySecondFactor(scope, { userId: member.userId, role }, SHIPPED_COMPANY_MFA);
+        return 'passes';
+      } catch (error) {
+        if (error instanceof ApiError) return `${error.code} ${String(error.status)}`;
+        throw error;
+      }
+    });
+
+  it('every member reads it; a company without a settings row is not required', async () => {
+    const t = await team();
+    expect(await settingsOf(t.company)).toEqual([]);
+    expect(Org.parse((await call(t.org, t.viewer)).body).mfa_required).toBe(false);
+  });
+
+  it('the owner with a second factor switches it on and off: answered, stored (the missing row is made), audited with before and after', async () => {
+    const t = await team();
+    await withSecondFactor(t.owner);
+    const on = await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: true } });
+    expect(on.status).toBe(200);
+    expect(Org.parse(on.body).mfa_required).toBe(true);
+    expect((await settingsOf(t.company)).map((row) => row.mfaRequired)).toEqual([true]);
+    expect(Org.parse((await call(t.org, t.engineer)).body).mfa_required).toBe(true);
+    const off = await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: false } });
+    expect(Org.parse(off.body).mfa_required).toBe(false);
+    const entries = await audit(t.company, 'orgs.update');
+    expect(entries.map((entry) => entry.diff)).toEqual([
+      { before: { mfaRequired: false }, after: { mfaRequired: true } },
+      { before: { mfaRequired: true }, after: { mfaRequired: false } },
+    ]);
+    expect(entries.every((entry) => entry.actorId === t.owner.userId && entry.objectType === 'org')).toBe(true);
+  });
+
+  it('only the owner: an admin is refused on body.mfa_required, also with the stored value and beside other fields; nothing changes', async () => {
+    const t = await team();
+    await withSecondFactor(t.admin);
+    for (const body of [{ mfa_required: true }, { mfa_required: false }, { name: 'Renamed', mfa_required: true }]) {
+      expect(errorOf(await call(t.org, t.admin, { method: 'PATCH', body }))).toEqual({ code: 'forbidden', field: 'body.mfa_required' });
+    }
+    expect(errorOf(await call(t.org, t.engineer, { method: 'PATCH', body: { mfa_required: true } })).code).toBe('forbidden');
+    expect(errorOf(await call(t.org, t.limited, { method: 'PATCH', body: { mfa_required: true } })).code).toBe('env_scope_denied');
+    expect(Org.parse((await call(t.org, t.owner)).body)).toMatchObject({ name: 'IT', mfa_required: false });
+    expect(await settingsOf(t.company)).toEqual([]);
+    expect(await audit(t.company, 'orgs.update')).toEqual([]);
+    // The admin keeps every other field.
+    expect((await call(t.org, t.admin, { method: 'PATCH', body: { name: 'Renamed' } })).status).toBe(200);
+  });
+
+  it('own_second_factor: an owner without one cannot switch it on (409 on body.mfa_required, nothing written); off and the stored value pass', async () => {
+    const t = await team();
+    expect(errorOf(await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: true, name: 'Renamed' } }))).toEqual({ code: 'invalid_state', field: 'body.mfa_required' });
+    expect(Org.parse((await call(t.org, t.owner)).body)).toMatchObject({ name: 'IT', mfa_required: false });
+    expect(await settingsOf(t.company)).toEqual([]);
+    expect((await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: false } })).status).toBe(200);
+    // Switched on by another owner who has one: this owner may still send the stored value and switch it off.
+    const second = await createPerson(db);
+    await makeOwner(t.company, second);
+    await withSecondFactor(second);
+    expect((await call(t.org, second, { method: 'PATCH', body: { mfa_required: true } })).status).toBe(200);
+    expect((await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: true, name: 'Kept on' } })).status).toBe(200);
+    expect(Org.parse((await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: false } })).body).mfa_required).toBe(false);
+  });
+
+  it('two owners switching it on at once in companies without a settings row: both answered, one row (serialised on the company row)', async () => {
+    for (let round = 0; round < 5; round += 1) {
+      const t = await team();
+      const second = await createPerson(db);
+      await makeOwner(t.company, second);
+      await withSecondFactor(t.owner);
+      await withSecondFactor(second);
+      const answers = await Promise.all([t.owner, second].map((owner) => call(t.org, owner, { method: 'PATCH', body: { mfa_required: true } })));
+      expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+      expect((await settingsOf(t.company)).map((row) => row.mfaRequired)).toEqual([true]);
+    }
+  });
+
+  it('the check of a request on the real policies: without TOTP refused (owners too), with it passes; a scope of another person or of nobody sees no credentials and refuses', async () => {
+    const t = await team();
+    await withSecondFactor(t.engineer);
+    await withSecondFactor(t.owner);
+    // Not required yet: everyone passes.
+    expect(await checked(t.company, t.viewer.userId, t.viewer, 'viewer')).toBe('passes');
+    expect((await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: true } })).status).toBe(200);
+    expect(await checked(t.company, t.viewer.userId, t.viewer, 'viewer')).toBe('mfa_required 403');
+    expect(await checked(t.company, t.engineer.userId, t.engineer, 'engineer')).toBe('passes');
+    expect(await checked(t.company, t.owner.userId, t.owner, 'owner')).toBe('passes');
+    const bareOwner = await createPerson(db);
+    await makeOwner(t.company, bareOwner);
+    expect(await checked(t.company, bareOwner.userId, bareOwner, 'owner')).toBe('mfa_required 403');
+    expect(await checked(t.company, t.viewer.userId, t.engineer, 'engineer')).toBe('mfa_required 403');
+    expect(await checked(t.company, null, t.engineer, 'engineer')).toBe('mfa_required 403');
   });
 });

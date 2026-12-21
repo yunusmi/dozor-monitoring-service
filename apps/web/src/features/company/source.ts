@@ -9,7 +9,9 @@ import type { useApi } from '../../app/public';
  *
  * What the contract has:
  *   GET   /orgs/{org}               -> Org                        any member
- *   PATCH /orgs/{org}               {name?, timezone?, ai_enabled?} -> Org   admin (org.settings, org.ai)
+ *   PATCH /orgs/{org}               {name?, timezone?, ai_enabled?, mfa_required?} -> Org   admin (org.settings, org.ai);
+ *                                   mfa_required owner only (org.mfa_policy, T-382): sent only when the owner changed it, because the
+ *                                   server refuses the field to anyone else even with the stored value
  *   GET   /orgs/{org}/members       -> Member[]                   any member (used to count owners before leaving)
  *   POST  /orgs/{org}/leave         -> 204                        any member (Q-39 16); the last owner is refused by the server
  *   GET   /orgs/{org}/export        -> zip                        owner (a plain download link: the ApiClient reads JSON only)
@@ -45,6 +47,8 @@ export interface CompanyPatch {
   readonly name?: string;
   readonly timezone?: string;
   readonly aiEnabled?: boolean;
+  /** T-382: the company-required second factor; owner only. Left out unless it changes. */
+  readonly mfaRequired?: boolean;
 }
 
 export interface CompanySource {
@@ -102,6 +106,7 @@ export function createHttpCompanySource(api: ReturnType<typeof useApi>, orgId: s
           ...(patch.name === undefined ? {} : { name: patch.name }),
           ...(patch.timezone === undefined ? {} : { timezone: patch.timezone }),
           ...(patch.aiEnabled === undefined ? {} : { ai_enabled: patch.aiEnabled }),
+          ...(patch.mfaRequired === undefined ? {} : { mfa_required: patch.mfaRequired }),
         },
         parse: (raw) => ORG.parse(raw),
       }),

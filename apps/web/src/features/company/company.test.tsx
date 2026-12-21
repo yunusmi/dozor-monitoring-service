@@ -4,10 +4,10 @@ import { ApiError } from '../../app/public';
 import { FAKE_SNAPSHOT } from '../../app/session/fake';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { CompanyView } from './CompanyPage';
-import { ME, SAMPLE_MEMBERS, createFakeCompanySource, type FakeCompany } from './fake';
+import { ME, SAMPLE_INFO, SAMPLE_MEMBERS, createFakeCompanySource, type FakeCompany } from './fake';
 import { mount, type Who } from './harness.test-utils';
-import { canEditCompany, canExport, canLeave, canViewCompany, isValidZone, leaveVerdict, nameProblem } from './rules';
-import { parseUsage } from './source';
+import { canEditCompany, canExport, canLeave, canRequireMfa, canViewCompany, isValidZone, leaveVerdict, nameProblem } from './rules';
+import { createHttpCompanySource, parseUsage } from './source';
 
 afterEach(() => {
   cleanup();
@@ -267,5 +267,98 @@ describe('rules', () => {
     expect(isValidZone('Nope/Nope')).toBe(false);
     expect(() => parseUsage({ members: -1 })).toThrow();
     expect(parseUsage({ members: 1, pending_invites: 0, services: 2, checks: 3, environments: 1, status_pages: 0 }).checks).toBe(3);
+  });
+});
+
+describe('company-required two-factor authentication (T-382)', () => {
+  const MFA = 'Требовать двухфакторную защиту от всех участников';
+  const toggle = async (): Promise<HTMLElement> => screen.findByRole('switch', { name: MFA });
+
+  it('the owner switches it on: a warning before saving, the patch carries only the change, the card shows it on', async () => {
+    const source = createFakeCompanySource();
+    await page(source);
+    const sw = await toggle();
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    expect(sw.hasAttribute('disabled')).toBe(false);
+    expect(screen.getByText(/не сможет работать в компании/)).toBeTruthy();
+    click(sw);
+    expect(screen.getByText(/сразу потеряют доступ/)).toBeTruthy();
+    click(screen.getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => { expect(source.info().mfa_required).toBe(true); });
+    expect(source.patches).toEqual([{ name: 'PadelApp', timezone: 'Europe/Moscow', aiEnabled: true, mfaRequired: true }]);
+    await waitFor(async () => { expect((await toggle()).getAttribute('aria-checked')).toBe('true'); });
+    expect(screen.queryByText(/сразу потеряют доступ/)).toBeNull();
+  });
+
+  it('a save that leaves it alone does not send it (the server refuses the field to anyone but the owner)', async () => {
+    const source = createFakeCompanySource();
+    await page(source);
+    click(await toggle());
+    click(await toggle());
+    fireEvent.change(screen.getByDisplayValue('PadelApp'), { target: { value: 'PadelApp Club' } });
+    click(screen.getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => { expect(source.patches.length).toBe(1); });
+    expect(source.patches[0]).not.toHaveProperty('mfaRequired');
+  });
+
+  it('only the toggle changed is a change: Save is enabled by it alone', async () => {
+    await page(createFakeCompanySource());
+    const save = await screen.findByRole('button', { name: 'Сохранить' });
+    expect(save.hasAttribute('disabled')).toBe(true);
+    click(await toggle());
+    expect(save.hasAttribute('disabled')).toBe(false);
+  });
+
+  it('an admin edits the form but not the requirement, and never sends it; a viewer sees the state read-only', async () => {
+    const source = createFakeCompanySource({ info: { ...SAMPLE_INFO, mfa_required: true } });
+    await page(source, { role: 'admin' });
+    const sw = await toggle();
+    expect(sw.hasAttribute('disabled')).toBe(true);
+    expect(sw.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText(/Меняет только владелец\./)).toBeTruthy();
+    fireEvent.change(screen.getByDisplayValue('PadelApp'), { target: { value: 'Renamed' } });
+    click(screen.getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => { expect(source.patches.length).toBe(1); });
+    expect(source.patches[0]).not.toHaveProperty('mfaRequired');
+    cleanup();
+    await page(createFakeCompanySource({ info: { ...SAMPLE_INFO, mfa_required: true } }), { role: 'viewer' });
+    const read = await toggle();
+    expect([read.hasAttribute('disabled'), read.getAttribute('aria-checked')]).toEqual([true, 'true']);
+  });
+
+  it('the server refusal "own second factor first" is explained; another 409 is not taken for it', async () => {
+    let field: string | undefined = 'body.mfa_required';
+    const source = createFakeCompanySource({ fail: (c) => (c === 'update' ? new ApiError({ code: 'invalid_state', status: 409, message: 'x', field }) : null) });
+    await page(source);
+    click(await toggle());
+    click(screen.getByRole('button', { name: 'Сохранить' }));
+    expect(await screen.findByText(/Сначала включите двухфакторную защиту для себя/)).toBeTruthy();
+    expect(source.info().mfa_required).toBe(false);
+    field = undefined;
+    click(screen.getByRole('button', { name: 'Сохранить' }));
+    await waitFor(() => { expect(source.patches.length).toBe(2); });
+    expect(await screen.findByText('Данные не изменены. Попробуйте ещё раз.')).toBeTruthy();
+    expect(screen.queryByText(/Сначала включите двухфакторную защиту для себя/)).toBeNull();
+  });
+
+  it('speaks English', async () => {
+    await page(createFakeCompanySource(), { role: 'admin', locale: 'en' });
+    expect(await screen.findByRole('switch', { name: 'Require two-factor authentication from every member' })).toBeTruthy();
+    expect(screen.getByText(/Only the owner changes it\./)).toBeTruthy();
+  });
+
+  it('rules: the owner of every environment only; an unknown role, a limited owner and the others never', () => {
+    expect(canRequireMfa({ role: 'owner', unrestrictedScope: true })).toBe(true);
+    for (const role of ['admin', 'engineer', 'viewer', 'root', '']) expect(canRequireMfa({ role, unrestrictedScope: true })).toBe(false);
+    expect(canRequireMfa({ role: 'owner', unrestrictedScope: false })).toBe(false);
+  });
+
+  it('the HTTP source sends mfa_required only when the patch names it', async () => {
+    const bodies: unknown[] = [];
+    const api = { request: (options: { body?: unknown; parse: (raw: unknown) => unknown }) => { bodies.push(options.body); return Promise.resolve(options.parse({ ...SAMPLE_INFO, mfa_required: true })); } };
+    const http = createHttpCompanySource(api as unknown as Parameters<typeof createHttpCompanySource>[0], SAMPLE_INFO.id);
+    expect((await http.update({ name: 'A' })).mfa_required).toBe(true);
+    await http.update({ mfaRequired: false });
+    expect(bodies).toEqual([{ name: 'A' }, { mfa_required: false }]);
   });
 });

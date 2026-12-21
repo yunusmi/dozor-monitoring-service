@@ -57,6 +57,23 @@ which the core imports (`mail` of the core options; the shipped module passes `p
 One transport, one limit of concurrent sends, closed once at shutdown. Without SMTP_URL the kind of each mail is logged
 (`auth.mail_not_configured`). Invite letters are the worker's (outbox kind `invite_email`, `orgs/README.md`).
 
+## Company-required second factor (T-382)
+
+`company-mfa.ts`: the check of one request of a member to a company that requires a second factor (`org_settings.mfa_required`,
+switched by the owner in the orgs module). It reuses what sign-in has: TOTP of /me/mfa (`user_credentials.totp_enabled_at`) and the
+error code `mfa_required`, answered 403 (the session is valid; the company is closed to it until A3). Account routes (/me/mfa/setup,
+/me/mfa/enable) are never company routes, so the person can always switch TOTP on.
+
+- Reads in the tenant scope of the request: org_settings (tenant policy) and user_credentials (`self` policy: only the row of
+  app.user_id). The pipeline opens a tenant scope WITHOUT app.user_id unless the route sets `accountRows`; such a scope sees no
+  credentials and is refused (fail closed), so the caller must open it with the person.
+- Parameters without a default (open product points): `owners` `required` | `exempt`; `grace` for sessions that exist when the
+  requirement is switched on: only `none` can be built (no column keeps the time of the switch). Shipped `SHIPPED_COMPANY_MFA`
+  (INTERIM): owners included, no grace.
+- NOT WIRED (T-382): the call after the member is read belongs to the request pipeline (`app/pipeline.ts`, `#inScope` and
+  `#recheck`), which is outside this module. Until then nothing refuses a member: the requirement is stored, shown and audited only.
+  Sign-in itself cannot tell that a company requires it either: org_settings has no policy for the account scope of login.
+
 ## Left (see the T-030 report)
 
 Equal work for known and unknown addresses in resend and forgot (a known address writes a code or a link; an unknown one does not),

@@ -5,15 +5,25 @@ import { orgsCreate, orgsGet, orgsLeave, orgsUpdate } from '@dozor/contracts/org
 import { fromEnvScope, toEnvScope } from '@dozor/database/models/core';
 import { ApiError, auditSnapshot, Ctx, FoundationError, Route, type RequestContext } from '../../app/index.ts';
 import { ACCESS_CHANGES, type AccessChanges, announceAccessChange } from './access-changes.ts';
-import { findMembership, loadOrg, memberOf, memberSnapshot, orgResponse, ownerCount, tenantOf } from './data.ts';
+import { hasSecondFactor, loadMfaRequired } from '../auth/company-mfa.ts';
+import { findMembership, loadOrg, memberOf, memberSnapshot, orgResponse, ownerCount, storeMfaRequired, tenantOf } from './data.ts';
 import { environmentSetError, refuse } from './errors.ts';
+import { MFA_SWITCH, type MfaSwitchRule, mfaSwitchRefusal } from './mfa-policy.ts';
 import { withFreeSlug } from './slug.ts';
 
 const ORG_AUDIT = ['id', 'name', 'slug', 'region', 'timezone', 'aiEnabled'] as const;
 
+/** The audit snapshot of the company: its row and the company-required second factor of org_settings (T-382). */
+function orgSnapshot(row: Parameters<typeof auditSnapshot>[0], mfaRequired: boolean): Record<string, unknown> {
+  return { ...auditSnapshot(row, ORG_AUDIT), mfaRequired };
+}
+
 @Controller()
 export class OrgsController {
-  constructor(@Inject(ACCESS_CHANGES) private readonly access: AccessChanges) {}
+  constructor(
+    @Inject(ACCESS_CHANGES) private readonly access: AccessChanges,
+    @Inject(MFA_SWITCH) private readonly mfaSwitch: MfaSwitchRule,
+  ) {}
 
   /**
    * A new company in ONE transaction: the company with a free slug, its settings, the environments (production mandatory), the creator
@@ -33,41 +43,62 @@ export class OrgsController {
     await models.OrgSettings.create({ orgId }, { transaction });
     const owner = await models.Membership.create({ orgId, userId, role: 'owner', ...fromEnvScope(null) }, { transaction });
     const org = await loadOrg(scope, 'none');
-    await ctx.audit.record({ objectType: 'org', objectId: orgId, after: auditSnapshot(org, ORG_AUDIT) });
+    const mfaRequired = await loadMfaRequired(scope);
+    await ctx.audit.record({ objectType: 'org', objectId: orgId, after: orgSnapshot(org, mfaRequired) });
     for (const env of environments) {
       // On-call is on for production only; the others are switched on in the environment settings (T-032).
       const row = await models.Environment.create({ orgId, name: env.name, key: env.key, oncallEnabled: isProductionEnvironment(env) }, { transaction });
       await ctx.audit.record({ objectType: 'environment', objectId: row.id, envId: row.id, after: auditSnapshot(row, ['id', 'name', 'key', 'oncallEnabled']) });
     }
     await ctx.audit.record({ objectType: 'member', objectId: userId, after: memberSnapshot(owner) });
-    return orgResponse(org);
+    return orgResponse(org, mfaRequired);
   }
 
   @Route(orgsGet)
   async get(@Ctx() ctx: RequestContext<typeof orgsGet>): Promise<unknown> {
-    return orgResponse(await loadOrg(tenantOf(ctx), 'none'));
+    const scope = tenantOf(ctx);
+    return orgResponse(await loadOrg(scope, 'none'), await loadMfaRequired(scope));
   }
 
-  /** Name and time zone: org.settings; the AI switch also needs org.ai (both owner and admin today, checked apart all the same). */
-  @Route(orgsUpdate)
+  /**
+   * Name and time zone: org.settings; the AI switch also needs org.ai (both owner and admin today, checked apart all the same); the
+   * company-required second factor needs org.mfa_policy (owner only, T-382), whatever value is sent. Every check of a field comes
+   * before any write. The company row is locked first (NO KEY UPDATE), which also serialises the changes of org_settings.
+   * `accountRows`: the scope carries app.user_id, so the owner's own credentials are visible for the switch-on rule (mfa-policy.ts).
+   */
+  @Route(orgsUpdate, { accountRows: true })
   async update(@Ctx() ctx: RequestContext<typeof orgsUpdate>): Promise<unknown> {
     const scope = tenantOf(ctx);
     const member = memberOf(ctx);
-    const { name, timezone, ai_enabled: aiEnabled } = ctx.body;
+    const { name, timezone, ai_enabled: aiEnabled, mfa_required: mfaRequired } = ctx.body;
     if (aiEnabled !== undefined && !can(member, 'org.ai')) {
       throw new ApiError('forbidden', 'your role does not allow changing this field', { field: 'body.ai_enabled' });
     }
+    if (mfaRequired !== undefined && !can(member, 'org.mfa_policy')) {
+      throw new ApiError('forbidden', 'only the owner changes the second-factor requirement', { field: 'body.mfa_required' });
+    }
     const { models, transaction, orgId } = scope;
-    const before = auditSnapshot(await loadOrg(scope, 'change'), ORG_AUDIT);
+    const stored = await loadOrg(scope, 'change');
+    const storedMfa = await loadMfaRequired(scope);
+    const before = orgSnapshot(stored, storedMfa);
+    if (mfaRequired !== undefined) {
+      const turningOn = mfaRequired && !storedMfa;
+      const refusal = mfaSwitchRefusal(this.mfaSwitch, turningOn, turningOn && (await hasSecondFactor(scope, member.userId)));
+      if (refusal !== null) {
+        throw new ApiError('invalid_state', 'switch on your own second factor before requiring it from the company', { field: 'body.mfa_required' });
+      }
+    }
     const changes = {
       ...(name === undefined ? {} : { name }),
       ...(timezone === undefined ? {} : { timezone }),
       ...(aiEnabled === undefined ? {} : { aiEnabled }),
     };
     if (Object.keys(changes).length > 0) await models.Org.update(changes, { where: { id: orgId }, transaction });
+    if (mfaRequired !== undefined && mfaRequired !== storedMfa) await storeMfaRequired(scope, mfaRequired);
     const org = await loadOrg(scope, 'none');
-    await ctx.audit.record({ objectType: 'org', objectId: orgId, before, after: auditSnapshot(org, ORG_AUDIT) });
-    return orgResponse(org);
+    const nowMfa = await loadMfaRequired(scope);
+    await ctx.audit.record({ objectType: 'org', objectId: orgId, before, after: orgSnapshot(org, nowMfa) });
+    return orgResponse(org, nowMfa);
   }
 
   /**

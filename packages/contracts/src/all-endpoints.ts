@@ -25,6 +25,7 @@ import { endpoints as statusPages } from './status-pages/index.ts';
 import { endpoints as publicApi } from './public/index.ts';
 import { endpoints as imports } from './imports/index.ts';
 import { endpoints as telegram } from './telegram/index.ts';
+import { endpoints as search } from './search/index.ts';
 
 export const endpoints: readonly Endpoint[] = [
   ...auth,
@@ -52,4 +53,5 @@ export const endpoints: readonly Endpoint[] = [
   ...publicApi,
   ...imports,
   ...telegram,
+  ...search,
 ];

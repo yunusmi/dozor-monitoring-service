@@ -9,13 +9,14 @@ countdown and the offline action queue. T-113 adds the Services, On call and Pro
 Demo code never ships in release: the `live` flavor contains no `FakeAuthSource` (it exists only in `src/demo`).
 `AppContainer` gets its source and token store from the flavor-specific `SourceFactory`.
 
-> **Never compiled.** This code was written on a machine with no JDK, so nothing here has been built, run or unit-tested
-> yet. Treat the first build as the first review. See "What was never compiled" below.
+> **First compiled in T-373 (2026-12-21, Windows, JDK 21 of Android Studio, Gradle 8.13):** `:app:assembleDemoDebug` builds and
+> `:app:testDemoDebugUnitTest` passes. Nothing has run on an emulator or a device yet, and no release build was tried, so the
+> runtime risks listed in "What was never compiled" below still stand.
 
 ## Requirements
 
 - Android Studio (current stable; it brings its own JDK 17+, use it as the Gradle JDK).
-- Android SDK Platform 35 (Studio offers to install it on first sync).
+- Android SDK Platform 36 and build tools 36.0.0 (Studio offers to install them on first sync).
 - Gradle 8.13 or newer (needed by AGP 8.13). Studio downloads it once the wrapper exists, see below.
 - An emulator (API 26+; API 34 or 35 is the best default) or a device.
 
@@ -69,6 +70,41 @@ Cleartext HTTP is allowed only for `10.0.2.2`, by `app/src/debug/res/xml/network
 `app/src/main/res/xml/` (used by release) allows no cleartext at all. `release` has no configurable URL: it talks to
 `https://ru.dozor.dev` or `https://eu.dozor.dev`, chosen by the region picker on the sign-in screen.
 
+## Push (FCM, T-373)
+
+Pages arrive as FCM data messages (owner approved `firebase-messaging` through the Firebase BoM and the Google services Gradle
+plugin, Q-115). `alerts/DozorMessagingService.kt` is a thin shell: `alerts/FcmBridge.kt` decides everything and hands a page to the
+T-112 alerts package (`AlertsGraph.onPage`) and a new token to its device registration (`AlertsGraph.onNewPushToken`, then
+`POST /me/devices` for the signed-in account, or at the next sign-in).
+
+**The Firebase config file is never committed.** `google-services.json` is git-ignored here (`apps/android/.gitignore`) and the
+build works without it: the Google services plugin is applied only when the file exists, so a build without it has no Firebase
+resources, Firebase is not initialised at start, the service is never called and no push arrives (everything else works).
+
+To receive pushes (owner step, once per Firebase project):
+
+1. Firebase console > the project of the deployment (the one whose service account the worker uses for FCM HTTP v1) >
+   Project settings > Add app > Android. Register the package names you build: `dev.dozor.app` (liveRelease), `dev.dozor.app.debug`
+   (liveDebug) and, if wanted, `dev.dozor.app.demo.debug` (demoDebug; its pushes go to nobody, the demo has no backend).
+2. Download the config file and put it at `apps/android/app/google-services.json` (all variants; the committed
+   `google-services.json.example` next to it shows the shape, every value in it is a placeholder), or at
+   `apps/android/app/src/<flavor or variant>/google-services.json` for one variant only. A variant without a matching file builds
+   with a warning and gets no push (`missingGoogleServicesStrategy = WARN`).
+3. Rebuild. The file holds no server secret (API key and project ids of the app), but keep it out of git anyway: it is per
+   deployment and the repository is shared.
+
+A debug build talks only to the local backend, so its token is registered there; the local worker needs FCM credentials of the
+same Firebase project to send to it.
+
+What the bridge drops (nothing is shown, one log line with a fixed code, never a value from the message): a message without data
+(notification messages, e.g. a test from the Firebase console), a topic message (the app subscribes to none), more than 32 keys or
+4096 characters, and data that is no Dozor page (no incident and no text). A page whose incident fields are broken is still shown,
+as text without buttons; a malformed action token is dropped (no buttons). Unknown keys are ignored. An `event` the app does not
+know is still shown: a page must reach the person. A token the server would refuse (`^[A-Za-z0-9_:\-.]{20,4096}$`) is neither
+stored nor sent.
+
+`compileSdk` is 36 with build tools 36.0.0 (the SDK installed on the build machine); `targetSdk` stays 35.
+
 ## Unit tests
 
 ```sh
@@ -78,7 +114,8 @@ cd apps/android
 ./gradlew :app:testDemoDebugUnitTest      # shared tests + the fake source and session manager tests (src/testDemo)
 ```
 
-JUnit 4 only (no Android runtime needed). T-111 adds: `OfflineQueueTest` (owner binding, late writes, idempotency keys,
+JUnit 4 only (no Android runtime needed). T-373 adds `FcmBridgeTest` (what reaches the alerts package, what is dropped, bounds
+exactly at the limit, log lines without message content, the token through the real `AlertsGraph` to `POST /me/devices`). T-111 adds: `OfflineQueueTest` (owner binding, late writes, idempotency keys,
 bound, rejection reported once, attempt cap, age cap, FIFO per incident, classification), `CountdownTest` (rounding,
 format, the injectable clock, ages), `IncidentMappingTest` (wire to types, unknown enum values, paths, bodies, the
 `android` action source, 2xx with a garbage body, the Q-40 action rules), and in `testDemo` `IncidentsRepositoryTest`

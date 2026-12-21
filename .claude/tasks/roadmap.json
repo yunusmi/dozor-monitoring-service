@@ -14365,9 +14365,14 @@
       ],
       "owns": [
         "apps/android/app/src/main/java/dev/dozor/services/**",
-        "apps/android/app/src/test/java/dev/dozor/services/**"
+        "apps/android/app/src/test/java/dev/dozor/services/**",
+        "apps/android/app/src/main/res/values/strings.xml",
+        "apps/android/app/src/main/res/values-en/strings.xml",
+        "apps/android/app/src/demo/java/dev/dozor/services/**",
+        "apps/android/app/src/testDemo/java/dev/dozor/services/**",
+        "apps/android/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "per mockup",
         "unit tests; builds"
@@ -14376,8 +14381,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-21T23:54:55.971Z"
     },
     {
       "id": "T-397",

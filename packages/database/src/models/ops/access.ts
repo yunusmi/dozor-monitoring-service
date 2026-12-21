@@ -175,6 +175,9 @@ export const access: AreaAccess = {
     // ---- Telegram (T-300) ----
     // The X8 banner: the worker's Telegram sender marks a chat that refuses (upsert) and deletes the row when it takes a message again.
     telegram_chat_problems: tenant(siud(['org_id', 'channel_id', 'problem', 'since', 'last_seen_at'], ['problem', 'since', 'last_seen_at'])),
+    // ---- on-call load (T-380) ----
+    // The notifier's fan-out records who was paged (INSERT ... ON CONFLICT DO NOTHING), the analytics read it; never changed or deleted.
+    incident_pages: tenant(si(['org_id', 'message_id', 'user_id', 'incident_id', 'at'])),
   },
   withoutRls: { check_results: RESULT },
   views: {

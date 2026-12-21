@@ -6365,7 +6365,7 @@
       ]
     },
     {
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "notes": [],
       "id": "T-167",
       "title": "Web screens of T-038, T-039, T-040, T-041, T-064, T-076 against the real services/checks endpoints (split from T-032)",
@@ -6381,7 +6381,11 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/overview/**",
         "apps/web/src/features/agents/**",
-        "apps/web/src/features/graph/**"
+        "apps/web/src/features/graph/**",
+        "apps/web/src/app/public/query-state.tsx",
+        "apps/web/src/app/public.ts",
+        "apps/web/src/features/heartbeat/**",
+        "apps/web/src/features/alerting/**"
       ],
       "acceptance": [
         "the web environments screens of T-041 (built against a fake) work against the real endpoints",
@@ -13708,7 +13712,7 @@
         "packages/database/migrations/0004-16*",
         "packages/database/src/models/ops/area.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reversible migration with catalog",
         "oncall_load no longer null: pages per person and period",
@@ -14040,17 +14044,31 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "discoveries listed and offered as checks",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 24d1d867; onboarding 141, web lint/typecheck; main gate GREEN"
+      ],
+      "review": "reviewer ACCEPT (no blockers; XSS, roles, polling, two-step create checked)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-21T17:53:21.023Z"
+      "claimedAt": "2026-12-21T17:53:21.023Z",
+      "verification": {
+        "gate": null,
+        "waived": "manual Android and prod compose checks are not touched; main gate GREEN",
+        "review": "reviewer ACCEPT (no blockers; XSS, roles, polling, two-step create checked)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-21T19:30:09.748Z"
+      }
     },
     {
       "id": "T-392",
@@ -14095,7 +14113,12 @@
         "apps/api/src/modules/search/**",
         "apps/web/src/features/search/source.ts",
         "packages/contracts/src/endpoint-table.ts",
-        "packages/contracts/src/all-endpoints.ts"
+        "packages/contracts/src/all-endpoints.ts",
+        "packages/contracts/src/contract.test.ts",
+        "packages/contracts/src/actions.test.ts",
+        "packages/openapi/src/endpoints/index.ts",
+        "apps/web/src/features/search/source.test.ts",
+        "apps/web/src/features/search/messages.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -14703,6 +14726,96 @@
         ],
         "at": "2026-12-21T18:58:23.886Z"
       }
+    },
+    {
+      "id": "T-412",
+      "phase": 1,
+      "priority": "P2",
+      "title": "O4 discovery consent and subnet (found during T-391): the O4 mockup says the agent scans standard ports in the given subnet 'если разрешите', but the install commands onboarding gets do not enable discovery or carry subnets; add the consent and subnet to O4 and to the install the server returns",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-391"
+      ],
+      "owns": [
+        "apps/api/src/modules/agents/install.ts",
+        "apps/api/src/modules/agents/install.test.ts",
+        "packages/contracts/src/agents/**",
+        "apps/web/src/features/onboarding/**",
+        "apps/api/src/modules/agents/agents.controller.ts",
+        "apps/api/src/modules/agents/agents.controller.test.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "O4 offers the consent and a subnet as in the mockup",
+        "the returned install enables discovery with that subnet only when allowed",
+        "validated like the T3 agents fields",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T19:30:10.051Z"
+    },
+    {
+      "id": "T-413",
+      "phase": 1,
+      "priority": "P2",
+      "title": "API fills the optional list fields the web screens show (found during T-167): S2 service rows summary {state, checks}, S3/G1 check rows stats {p95_ms, recent}, K2 graph node state, per the contracts and the mockups",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/services/**",
+        "apps/api/src/modules/checks/**",
+        "apps/api/src/modules/graph/**",
+        "packages/contracts/src/services/index.ts",
+        "packages/contracts/src/checks/index.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "fields filled from the stored results with the same rules as /overview (p95 ignores null latencies, archived env rules)",
+        "scope and cross-company tests",
+        "bounded queries",
+        "web shows real states without changes or with a small follow-up"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T19:30:10.328Z"
+    },
+    {
+      "id": "T-414",
+      "phase": 1,
+      "priority": "P2",
+      "title": "T3 agents page and the agent read discovery networks through the shared contracts validator (found during T-412): T3 web accepts IPv6, host bits and ranges over 4096 addresses that the agent refuses at start (the agent then exits)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-412"
+      ],
+      "owns": [
+        "apps/web/src/features/agents/install.ts",
+        "apps/web/src/features/agents/install.test.ts",
+        "apps/agent/src/settings.ts",
+        "apps/agent/src/settings.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "T3 refuses what the agent refuses, with the same messages as O4",
+        "the agent uses the same validator",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

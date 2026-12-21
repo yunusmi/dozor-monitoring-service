@@ -1,6 +1,7 @@
-// The incidents and grouped alerts of a period, and the names they mention. The tables of T-023 (incidents, incident_alerts) have no
-// model in ApiModels yet, so these are raw statements in the scope of the request (sql-guard of @dozor/database), with app.org_id set
-// and `org_id = $1` said again; environments, checks, services and people go through their models in the same transaction.
+// The incidents, grouped alerts and pages of a period, and the names they mention. The tables of T-023 (incidents, incident_alerts) have no
+// model in ApiModels yet and incident_pages (T-380) is read with them, so these are raw statements in the scope of the request (sql-guard of
+// @dozor/database), with app.org_id set and `org_id = $1` said again; environments, checks, services and people go through their models
+// in the same transaction.
 import type { TenantScope } from '@dozor/database/client';
 import type { ApiModels } from '../../app/index.ts';
 
@@ -24,6 +25,13 @@ export interface AlertRow {
   readonly suppressed: boolean;
 }
 
+/** A person paged about an incident (T-380, incident_pages written by the notifier's fan-out): one row per person and message. */
+export interface PageRow {
+  readonly userId: string;
+  readonly incidentId: string;
+  readonly at: Date;
+}
+
 export interface PeriodQuery {
   readonly fromMs: number;
   readonly toMs: number;
@@ -38,6 +46,11 @@ export interface AnalyticsStore {
   incidents(t: Tenant, q: PeriodQuery): Promise<IncidentRow[]>;
   /** Grouped alerts (one row of incident_alerts each) first seen in [from, to). */
   alerts(t: Tenant, q: PeriodQuery): Promise<AlertRow[]>;
+  /**
+   * Pages (who was paged, T-380) of [from, to), of the incidents of the environments asked for, archived ones left out like the incidents;
+   * a page of an incident grouped into another one counts (the person was called).
+   */
+  pages(t: Tenant, q: PeriodQuery): Promise<PageRow[]>;
   /** The existing environments of the company that are not archived. */
   companyEnvIds(t: Tenant): Promise<string[]>;
   /** "<service> · <kind>" of each check among `ids` that exists. */
@@ -78,6 +91,12 @@ function alertOf(row: Record<string, unknown>): AlertRow {
   return { checkId, firstAt, suppressed };
 }
 
+function pageOf(row: Record<string, unknown>): PageRow {
+  const { user_id: userId, incident_id: incidentId, at } = row;
+  if (typeof userId !== 'string' || typeof incidentId !== 'string' || !isDate(at)) throw new StoredDataError('incident_pages: a row of an unexpected shape');
+  return { userId, incidentId, at };
+}
+
 /**
  * Incidents of an archived environment count for nobody (Q-65, T-177), an unlimited caller included: the archive resolved them, and
  * the environment is hidden until it is restored.
@@ -116,6 +135,18 @@ export const sqlAnalyticsStore: AnalyticsStore = {
       values,
     );
     return rows.map(alertOf);
+  },
+
+  async pages(t, q) {
+    const { values, env } = params(t, q);
+    const rows = await t.query(
+      `SELECT p.user_id, p.incident_id, p.at
+         FROM incident_pages AS p JOIN incidents AS i ON i.org_id = p.org_id AND i.id = p.incident_id
+        WHERE p.org_id = $1 AND p.at >= $2 AND p.at < $3${env}
+        ORDER BY p.at, p.user_id, p.message_id LIMIT $4`,
+      values,
+    );
+    return rows.map(pageOf);
   },
 
   async companyEnvIds(t) {

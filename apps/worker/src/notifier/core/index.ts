@@ -17,7 +17,7 @@ import { DeliveryConsumer, type DeliveryOutcome, type InviteHandler, type Messag
 import { FanoutHandler } from './fanout.ts';
 import { DELIVERY_CHANNELS, type DeliveryChannel, type NoticeChannel } from './payload.ts';
 import { OutboxRelay } from './relay.ts';
-import type { SystemRunner, TenantRunner } from './rows.ts';
+import type { SavepointTenantRunner, SystemRunner } from './rows.ts';
 
 export type { NotifierPolicy } from './audience.ts';
 export type { PersonNoticePolicy } from '../oncall/params.ts';
@@ -25,7 +25,8 @@ export { roundInvalidPayload } from './payload.ts';
 export { normaliseTemplate } from './render.ts';
 
 export interface NotifierDeps {
-  readonly app: TenantRunner;
+  /** The scope of a company with a savepoint (the fan-out records who was paged in one, T-380); an AppDatabase is one. */
+  readonly app: SavepointTenantRunner;
   readonly system: SystemRunner;
   readonly broker: Pick<Broker, 'onConnect' | 'publish' | 'connected'>;
   readonly logger: Logger;

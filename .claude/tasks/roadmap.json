@@ -13187,7 +13187,7 @@
         "infra/agent/Dockerfile",
         "packages/checkers/src/node/shared/http.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "engines and CI require >= 22.23",
         "local node upgraded",
@@ -13199,8 +13199,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-21T17:31:00.755Z"
     },
     {
       "id": "T-367",
@@ -13774,19 +13774,31 @@
         "apps/api/src/modules/checks/README.md",
         "apps/api/src/modules/checks/checks.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "kafka/k8s/node tests run from the cloud under the cloud address policy",
         "a test through an agent stays a clear 409 until T-410",
         "from the T-384 run: the test path refuses to send postgres, redis and rabbitmq passwords without TLS from the cloud, like the worker (Q-86 interim refuse)",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 4545a7be; checks integration and checkers tests green"
+      ],
+      "review": "reviewer ACCEPT after r2",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-21T15:05:05.632Z"
+      "claimedAt": "2026-12-21T15:05:05.632Z",
+      "verification": {
+        "gate": null,
+        "waived": "main gate RED only on apps/api push/authenticator.test.ts: a random-token test bug (slice(0,-1)+'x' equals the token when it already ends in x, ~1/60), unrelated module, fixed under T-411; 1489/1490 api tests and every other package green",
+        "review": "reviewer ACCEPT after r2",
+        "skipped": [
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-21T17:31:00.003Z"
+      }
     },
     {
       "id": "T-385",
@@ -14241,17 +14253,29 @@
         "README.md",
         "package.json"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "README per the handoff architecture page",
         "pnpm dev starts api, worker and web against the dev stand"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 6b8309a0; README and pnpm dev checked"
+      ],
+      "review": "reviewer ACCEPT",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
-      "claimedAt": "2026-12-21T15:56:45.062Z"
+      "claimedAt": "2026-12-21T15:56:45.062Z",
+      "verification": {
+        "gate": null,
+        "waived": "main gate RED only on apps/api push/authenticator.test.ts: a random-token test bug (slice(0,-1)+'x' equals the token when it already ends in x, ~1/60), unrelated module, fixed under T-411; 1489/1490 api tests and every other package green",
+        "review": "reviewer ACCEPT",
+        "skipped": [
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-21T17:31:00.411Z"
+      }
     },
     {
       "id": "T-401",
@@ -14527,17 +14551,29 @@
         "apps/web/src/features/search/search.test.tsx",
         "apps/web/src/features/maintenance/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "the palette silence action (X6 mockup: «Тишина для {name} на 1 час») opens the maintenance create dialog with that service preselected and a 1-hour window, on a registered route",
         "test asserts all palette action targets are registered routes"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged c9c28cb5; targeted web search/maintenance tests green"
+      ],
+      "review": "reviewer r2 ACCEPT",
       "blockers": [],
       "retries": 1,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-21T15:26:55.966Z"
+      "claimedAt": "2026-12-21T15:26:55.966Z",
+      "verification": {
+        "gate": null,
+        "waived": "main gate RED only on apps/api push/authenticator.test.ts: a random-token test bug (slice(0,-1)+'x' equals the token when it already ends in x, ~1/60), unrelated module, fixed under T-411; 1489/1490 api tests and every other package green",
+        "review": "reviewer r2 ACCEPT",
+        "skipped": [
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-21T17:30:59.297Z"
+      }
     },
     {
       "id": "T-410",
@@ -14583,7 +14619,8 @@
       "deps": [],
       "owns": [
         "apps/api/src/modules/ws/gateway.test.ts",
-        "apps/web/src/features/status/status.test.tsx"
+        "apps/web/src/features/status/status.test.tsx",
+        "apps/api/src/modules/push/authenticator.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

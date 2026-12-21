@@ -678,8 +678,9 @@
     },
     {
       "id": "Q-123",
-      "status": "open",
-      "text": "T-353 pause of checks on a revoked domain (Q-06 a), details: (1) pause only checks over the unconfirmed limits (interval < 300 s or beyond 20 per company) or every cloud check on the host? (2) a check with cloud and agent locations: pause only its cloud runs (agent checks are exempt) or the whole check? (3) re-confirmation resumes automatically or the user resumes? (4) an open incident of a paused check: left as is, resolved, or no_data? Recommendation: (1) only over the limits, (2) only cloud runs, (3) automatic resume, (4) left as is, the check shows not running: domain_revoked like agent_offline."
+      "status": "answered",
+      "text": "T-353 pause of checks on a revoked domain (Q-06 a), details: (1) pause only checks over the unconfirmed limits (interval < 300 s or beyond 20 per company) or every cloud check on the host? (2) a check with cloud and agent locations: pause only its cloud runs (agent checks are exempt) or the whole check? (3) re-confirmation resumes automatically or the user resumes? (4) an open incident of a paused check: left as is, resolved, or no_data? Recommendation: (1) only over the limits, (2) only cloud runs, (3) automatic resume, (4) left as is, the check shows not running: domain_revoked like agent_offline.",
+      "answer": "Owner, 2026-12-21: recommendation accepted: (1) pause only checks over the unconfirmed limits, (2) only cloud runs (agent locations keep running), (3) automatic resume on re-confirmation, (4) an open incident is left as is; the check shows not running: domain_revoked."
     }
   ],
   "tasks": [
@@ -12677,9 +12678,22 @@
       ],
       "owns": [
         "apps/api/src/modules/domains/**",
-        "apps/worker/src/domains/**"
+        "apps/worker/src/domains/**",
+        "packages/database/migrations/0004-13-*",
+        "packages/database/src/models/core/services.ts",
+        "packages/database/src/models/core/access.ts",
+        "packages/database/src/models/core/recorded.ts",
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "apps/worker/src/schedule/**",
+        "apps/worker/src/checks/load.ts",
+        "apps/worker/src/checks/load.test.ts",
+        "packages/contracts/src/checks/**",
+        "apps/api/src/modules/checks/**",
+        "packages/core/src/checks/**",
+        "apps/api/src/modules/status/status.controller.ts",
+        "apps/api/src/modules/status/status.integration.ts"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "owner decision recorded under Q-06",
         "the chosen behaviour implemented for both the API look and the worker sweep",
@@ -12690,8 +12704,7 @@
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-21T09:36:42.778Z",
-      "blocker": "Q-123: pause details; needs a checks pause column (migration), scheduler skip, contracts not-running reason, hostsOf to core, status-page revoke path (outside owns)"
+      "claimedAt": "2026-12-21T09:46:30.855Z"
     },
     {
       "id": "T-354",

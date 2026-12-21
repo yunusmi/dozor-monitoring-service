@@ -14542,6 +14542,29 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-411",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Flaky gate test: apps/api ws/gateway.test.ts 'behind TRUSTED_PROXIES the bucket is the forwarded client' hits its 60 s timeout under parallel turbo load (found during T-374; turns the main gate red at random)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/ws/gateway.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the test is deterministic (no wall-clock waits that scale with load) and passes 20 runs in a row under the full gate",
+        "behaviour under test unchanged"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

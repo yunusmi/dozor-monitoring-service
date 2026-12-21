@@ -1,7 +1,8 @@
 import type { Layer, Schedule } from '@dozor/core/oncall';
 import type { useApi } from '../../app/public';
-import { CLIENT_CHANNEL, CLIENT_MEMBER, CLIENT_POLICY, CLIENT_SCHEDULE, CLIENT_SIMULATION, DEFAULT_REPEAT_PAUSE_MIN, type CreateWire, type UpdateWire } from './contract';
-import { type ChannelOption, type Directory, type PersonOption, type PolicyBinding, type PolicyRow, type PolicyWrite, type ScheduleOption, type Target } from './model';
+import { createHttpServicesSource } from '../services/source';
+import { CLIENT_CHANNEL, CLIENT_MEMBER, CLIENT_POLICY, CLIENT_SCHEDULE, CLIENT_SIMULATION, DEFAULT_REPEAT_PAUSE_MIN, isBindingSeverity, isCheckKind, type CreateWire, type UpdateWire } from './contract';
+import { type ChannelOption, type Directory, type PersonOption, type PolicyBinding, type PolicyRow, type PolicyWrite, type ScheduleOption, type ServiceOption, type Target } from './model';
 
 /**
  * API of R2 = `packages/contracts/src/policies` (`/escalation-policies`), plus the people, schedules and channels the editor picks from;
@@ -15,7 +16,12 @@ import { type ChannelOption, type Directory, type PersonOption, type PolicyBindi
  *    reads them as empty and as Q-40 "forbid"; the server's own simulate is the check (the "test incident" button compares the two).
  *  - People = `GET /orgs/{org}/members`; channels = `GET /channels` (a disabled channel is listed but marked).
  *  - `POST /escalation-policies/{id}/simulate {start_at}` answers [{at, targets}] and is used only to cross-check the local simulation.
- *  - Bindings are shown read-only ("where it applies"); editing them is another screen.
+ *  - Bindings ("where it applies", T-388) are edited here: create and every update send the WHOLE list (`bindings` replaces the stored
+ *    one). Only a member without a scope limit edits, and only such a member gets every binding back (a limited one gets the bindings of
+ *    the services they see), so the list sent is never a partial view: the editor freezes its right to edit at open (rights widened
+ *    while it is open leave it read-only), and the list is cached per view ('full' / 'scoped'), so a widened scope reads it again. A binding of a kind or severity this client does not know makes
+ *    the policy read-only, like an unknown target.
+ *  - Services a binding may name = `GET /services` (every page, features/services `list`).
  */
 export interface SimulatedStepRow {
   readonly at: number;
@@ -48,10 +54,25 @@ export function readTarget(raw: unknown): Target | null {
   return null;
 }
 
-function readBindings(raw: unknown): PolicyBinding[] {
-  if (!Array.isArray(raw)) return [];
-  const str = (x: unknown): string | null => (typeof x === 'string' ? x : null);
-  return (raw as unknown[]).flatMap((b) => (isObject(b) ? [{ serviceId: str(b['service_id']), checkKind: str(b['check_kind']), severity: str(b['severity']) }] : []));
+/** `complete: false`: something in the list is not a binding this client can write back as it is. */
+function readBindings(raw: unknown): { bindings: PolicyBinding[]; complete: boolean } {
+  if (!Array.isArray(raw)) return { bindings: [], complete: false };
+  let complete = true;
+  const bindings = (raw as unknown[]).flatMap((b): PolicyBinding[] => {
+    if (!isObject(b)) { complete = false; return []; }
+    const field = (x: unknown, known: (s: string) => boolean): string | null => {
+      if (x === null || x === undefined) return null;
+      if (typeof x === 'string' && known(x)) return x;
+      complete = false;
+      return typeof x === 'string' ? x : null;
+    };
+    return [{
+      serviceId: field(b['service_id'], (s) => s !== ''),
+      checkKind: field(b['check_kind'], isCheckKind),
+      severity: field(b['severity'], isBindingSeverity),
+    }];
+  });
+  return { bindings, complete };
 }
 
 /** Tolerant reading of one policy; null when it is not a policy at all. An unknown target makes it read-only (never rewritten from a partial view). */
@@ -71,6 +92,8 @@ export function parsePolicy(raw: unknown): PolicyRow | null {
     }
     return { delayMin: s.delay_min, targets };
   });
+  const bound = readBindings(p.bindings);
+  if (!bound.complete) editable = false;
   return {
     id: p.id,
     version: p.version ?? 1,
@@ -78,7 +101,7 @@ export function parsePolicy(raw: unknown): PolicyRow | null {
     repeatTimes: p.repeat_times,
     repeatPauseMin: pause !== undefined && Number.isInteger(pause) && pause >= 0 ? pause : DEFAULT_REPEAT_PAUSE_MIN,
     levels,
-    bindings: readBindings(p.bindings),
+    bindings: bound.bindings,
     editable,
   };
 }
@@ -144,10 +167,19 @@ export function wireTarget(t: Target): CreateWire['steps'][number]['targets'][nu
   return { type: 'schedule', id: t.scheduleId, layer: t.layer };
 }
 
-/** The body of a create without the bindings; the pause is always sent, never left to the server default. */
-export type PolicyBody = Omit<CreateWire, 'bindings'> & Required<Pick<CreateWire, 'repeat_pause_min'>>;
+/** The body of a create, also of every change (the whole policy, bindings included); the pause is always sent, never left to the server default. */
+export type PolicyBody = CreateWire & Required<Pick<CreateWire, 'repeat_pause_min'>>;
 /** Compile-time check: the same body is also a valid change. */
 export const asUpdate = (b: PolicyBody): UpdateWire => b;
+
+/** A binding in the contract's words. A value outside the contract is a defect of the caller (validation refuses it first): never sent. */
+export function wireBinding(b: PolicyBinding): CreateWire['bindings'][number] {
+  const kind = b.checkKind;
+  const severity = b.severity;
+  if (kind !== null && !isCheckKind(kind)) throw new TypeError('policies: a binding with an unknown kind of check');
+  if (severity !== null && !isBindingSeverity(severity)) throw new TypeError('policies: a binding with an unknown severity');
+  return { service_id: b.serviceId, check_kind: kind, severity };
+}
 
 export function wireBody(input: PolicyWrite): PolicyBody {
   return {
@@ -155,23 +187,30 @@ export function wireBody(input: PolicyWrite): PolicyBody {
     repeat_times: input.repeatTimes,
     repeat_pause_min: input.repeatPauseMin,
     steps: input.levels.map((lv) => ({ delay_min: lv.delayMin, targets: lv.targets.map(wireTarget) })),
+    bindings: input.bindings.map(wireBinding),
   };
 }
 
+function byName(a: ServiceOption, b: ServiceOption): number {
+  return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+}
+
 export function createHttpPoliciesSource(api: ReturnType<typeof useApi>, orgId: string): PoliciesSource {
+  const services = createHttpServicesSource(api);
   return {
     list: (signal) => api.request({ path: '/escalation-policies', signal, parse: parsePolicyList }),
     async directory(signal) {
-      const [people, schedules, channels] = await Promise.all([
+      const [people, schedules, channels, serviceRows] = await Promise.all([
         api.request({ path: `/orgs/${encodeURIComponent(orgId)}/members`, signal, parse: (raw) => list(raw, readPerson, 'members') }),
         api.request({ path: '/schedules', signal, parse: (raw) => list(raw, engineSchedule, 'schedules') }),
         api.request({ path: '/channels', signal, parse: (raw) => list(raw, readChannel, 'channels') }),
+        // every page; a list too long to read fails, never a silently short one
+        services.list(null, signal),
       ]);
-      const out: Directory = { people, schedules, channels };
+      const out: Directory = { people, schedules, channels, services: serviceRows.map((s) => ({ id: s.id, name: s.name })).sort(byName) };
       return out;
     },
-    // a new policy has no bindings yet: the contract asks for the field, an empty list is "applies nowhere until bound"
-    create: (input, idempotencyKey) => api.request({ method: 'POST', path: '/escalation-policies', idempotencyKey, body: { ...wireBody(input), bindings: [] }, parse: parseOne }),
+    create: (input, idempotencyKey) => api.request({ method: 'POST', path: '/escalation-policies', idempotencyKey, body: wireBody(input), parse: parseOne }),
     update: (id, input) => api.request({ method: 'PATCH', path: `/escalation-policies/${encodeURIComponent(id)}`, body: wireBody(input), parse: parseOne }),
     simulate: (id, startAt, signal) =>
       api.request({

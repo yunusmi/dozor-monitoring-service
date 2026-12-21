@@ -6791,7 +6791,7 @@
         "packages/contracts/src/environments/index.ts",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "copy.rules copies the alert rules of the source environment as the spec says",
         "the dry run lists them",
@@ -6799,7 +6799,8 @@
         "tests"
       ],
       "evidence": [
-        "df7eef9c: services unit 25/25, contracts 373/373, check-diff OK, gate GREEN; services IT pending (Docker down)"
+        "df7eef9c: services unit 25/25, contracts 373/373, check-diff OK, gate GREEN; services IT pending (Docker down)",
+        "services IT 54/54 on the healthy stand (after Docker 4.103); unit 25/25, contracts 373/373, gate GREEN at df7eef9c; review r1 accepted, minors in docs/MINORS.md"
       ],
       "review": null,
       "blockers": [

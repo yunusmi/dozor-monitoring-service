@@ -73,6 +73,8 @@ describe('rulesBody', () => {
       rules: [{ severity: 'critical', steps: [{ channel: 'push', delay_s: 0 }, { channel: 'telegram', delay_s: 90 }], quiet_hours: { from: '22:00', to: '08:00' }, only_on_shift: true }],
     });
     expect(rulesBody({ rules: [], recovery: false })).toEqual({ rules: [], recovery: false });
+    const zoned = parseRules({ rules: [{ ...RULE, quiet_hours: { from: '22:00', to: '08:00', timezone: 'Asia/Omsk' } }] }).rules;
+    expect(rulesBody({ rules: zoned })).toEqual({ rules: [{ ...RULE, quiet_hours: { from: '22:00', to: '08:00', timezone: 'Asia/Omsk' } }] });
   });
 });
 
@@ -80,7 +82,7 @@ describe('the draft of the editor', () => {
   let n = 0;
   const key = (): number => { n += 1; return n; };
   const stored = (over: Partial<PersonalRules> = {}): PersonalRules => ({ ...parseRules({ rules: [RULE], recovery: true }), ...over });
-  const step = (delayText: string, original: DraftStep['original'] = null): DraftStep => ({ key: key(), channel: 'push', delayText, original });
+  const step = (delayText: string): DraftStep => ({ key: key(), channel: 'push', delayText });
 
   it('an untouched draft sends back exactly what was stored (90 s stays 90 s), with the switch', () => {
     const result = writeOf(draftOf(stored(), key));
@@ -135,11 +137,15 @@ describe('the draft of the editor', () => {
     expect(delaySeconds(step(text))).toBeNull();
   });
 
-  it('an untouched stored delay keeps its seconds; a stored delay over the Q-52 limit must be fixed before saving', () => {
-    expect(delaySeconds(step('1.67', { text: '1.67', seconds: 100 }))).toBe(100);
-    // an edited field is read from the text
-    expect(delaySeconds(step('1.65', { text: '1.67', seconds: 100 }))).toBe(99);
-    expect(delaySeconds(step('120', { text: '120', seconds: 7200 }))).toBeNull();
+  it('every stored delay up to the limit is shown so that it reads back to exactly its seconds', () => {
+    for (let seconds = 0; seconds <= 3600; seconds += 1) expect(delaySeconds(step(minutesText(seconds)))).toBe(seconds);
+  });
+
+  it('a stored delay over the Q-52 limit must be fixed before saving', () => {
+    const draft = draftOf(stored({ rules: parseRules({ rules: [{ ...RULE, steps: [{ channel: 'push', delay_s: 7200 }] }] }).rules }), key);
+    expect(draft.rules.critical.steps[0]?.delayText).toBe('120');
+    const result = writeOf(draft);
+    expect('errors' in result && Object.values(result.errors.steps)).toEqual(['delayInvalid']);
   });
 
   it('nothing is sent while a field is wrong; the errors name the field', () => {

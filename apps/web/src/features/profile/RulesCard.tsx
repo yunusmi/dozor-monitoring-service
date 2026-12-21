@@ -24,10 +24,8 @@ const NEW_QUIET = { from: '00:00', to: '08:00' } as const;
 export interface DraftStep {
   readonly key: number;
   readonly channel: PersonalChannel;
-  /** Minutes as typed ("0", "1.5"). */
+  /** Minutes as typed ("0", "1.5"). A stored delay is shown by minutesText, which reads back to exactly the stored seconds. */
   readonly delayText: string;
-  /** The stored delay and how it was shown: an untouched field sends back exactly the stored seconds. */
-  readonly original: { readonly text: string; readonly seconds: number } | null;
 }
 
 export interface DraftRule {
@@ -47,6 +45,7 @@ export interface Draft {
   readonly recovery: boolean | null;
 }
 
+/** Whole minutes plainly, others to two decimals: off by at most 0.3 s, so readMinutes gives back the same whole seconds. */
 export function minutesText(seconds: number): string {
   return seconds % 60 === 0 ? String(seconds / 60) : String(Math.round((seconds / 60) * 100) / 100);
 }
@@ -56,12 +55,11 @@ export function draftOf(current: PersonalRules, nextKey: () => number): Draft {
     const stored = current.rules.find((r) => r.severity === severity);
     const steps = (stored?.steps ?? []).flatMap((s): DraftStep[] => {
       if (!isPersonalChannel(s.channel)) return [];
-      const text = minutesText(s.delaySeconds);
-      return [{ key: nextKey(), channel: s.channel, delayText: text, original: { text, seconds: s.delaySeconds } }];
+      return [{ key: nextKey(), channel: s.channel, delayText: minutesText(s.delaySeconds) }];
     });
     return {
       own: stored !== undefined,
-      steps: steps.length > 0 ? steps : [{ key: nextKey(), channel: NEW_STEP_CHANNEL, delayText: '0', original: null }],
+      steps: steps.length > 0 ? steps : [{ key: nextKey(), channel: NEW_STEP_CHANNEL, delayText: '0' }],
       onlyOnShift: stored?.onlyOnShift ?? false,
       quiet: (stored?.quietHours ?? null) !== null,
       from: stored?.quietHours?.from ?? NEW_QUIET.from,
@@ -76,7 +74,7 @@ const DELAY = /^\d{1,2}(?:\.\d{1,2})?$/;
 
 /** Seconds of a step, or null when the text is not 0..RULE_LIMITS.maxDelayS seconds of whole or decimal minutes. */
 export function delaySeconds(step: DraftStep): number | null {
-  const seconds = step.original !== null && step.delayText === step.original.text ? step.original.seconds : readMinutes(step.delayText);
+  const seconds = readMinutes(step.delayText);
   return seconds !== null && Number.isInteger(seconds) && seconds >= 0 && seconds <= RULE_LIMITS.maxDelayS ? seconds : null;
 }
 
@@ -306,7 +304,7 @@ function RulesEditor({ current, source, onSaved, onStale, onCancel }: EditorProp
                   <Button
                     variant="ghost"
                     disabled={rule.steps.length >= RULE_LIMITS.maxSteps}
-                    onClick={() => { change(severity, (r) => ({ ...r, steps: [...r.steps, { key: nextKey(), channel: NEW_STEP_CHANNEL, delayText: '0', original: null }] })); }}
+                    onClick={() => { change(severity, (r) => ({ ...r, steps: [...r.steps, { key: nextKey(), channel: NEW_STEP_CHANNEL, delayText: '0' }] })); }}
                   >
                     {t('stepAdd')}
                   </Button>

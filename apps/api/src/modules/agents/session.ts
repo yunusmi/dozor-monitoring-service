@@ -77,7 +77,7 @@ const SEEN_EVERY_MS = 10_000;
 const DROP_LOG_EVERY_MS = 60_000;
 
 /** What a session needs of the store. */
-export type SessionStore = Pick<AgentStore, 'connected' | 'seen' | 'configSync' | 'writeResult' | 'markOffline' | 'writeDiscoveries'>;
+export type SessionStore = Pick<AgentStore, 'connected' | 'seen' | 'configSync' | 'writeResult' | 'markOffline' | 'writeDiscoveries' | 'suggestTrafficDeps'>;
 
 export interface SessionDeps {
   readonly store: SessionStore;
@@ -497,6 +497,21 @@ export class AgentSession implements LiveConnection {
       items: list.items.length,
       dropped: droppedByContract + list.dropped,
     });
+    if (outcome === 'written' || outcome === 'unchanged') await this.suggestTrafficDeps();
+  }
+
+  /**
+   * Dependencies found by the agent from the list now stored (T-401, store.suggestTrafficDeps). A suggestion, never a reason to close
+   * the connection: a failure is logged under a fixed event (the logger keeps name, code and message, redacted; never hosts or rows)
+   * and the next stored list tries again.
+   */
+  private async suggestTrafficDeps(): Promise<void> {
+    try {
+      const { written, more } = await this.deps.store.suggestTrafficDeps(this.agent);
+      if (written > 0 || more) this.deps.logger.info('agents.traffic_deps', { agentId: this.agent.agentId, written, more });
+    } catch (error: unknown) {
+      this.deps.logger.error('agents.traffic_deps_failed', error);
+    }
   }
 
   private async seen(at: number): Promise<void> {

@@ -55,7 +55,8 @@ describe('response headers', () => {
 });
 
 describe('a body in many small chunks', () => {
-  // `size` one-byte chunks, chunked encoding: every chunk is a 'data' event of its own
+  // `size` one-byte chunks, chunked encoding: up to Node 22 every chunk is a 'data' event of its own, from Node 26 on the
+  // chunks of one socket read are one event
   const oneByteChunks = (size: number): string => `HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n${'1\r\nx\r\n'.repeat(size)}0\r\n\r\n`;
 
   it.each([8192, 65_536])('limit %i: each chunk is copied once, nothing is joined again after the limit', async (limit) => {

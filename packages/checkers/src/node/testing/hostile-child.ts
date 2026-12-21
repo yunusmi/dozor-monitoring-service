@@ -47,8 +47,17 @@ for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
     'no_data',
   );
 }
+// 400,000 one-byte chunks and no last chunk. Up to Node 22 each chunk is a piece of its own and the limit of pieces ends the
+// run (bad_response); from Node 26 on the parser joins the chunks of one socket read, the limit is not reached and the body
+// is cut by the end of the connection (connection_closed). The limit itself: shared/http.test.ts.
 const tiny = Buffer.from('1\r\na\r\n'.repeat(400_000));
-await one('one-byte chunks', 20_000, (s) => s.end(Buffer.concat([Buffer.from('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n'), tiny])), 'bad_response');
+const chunkedHead = Buffer.from('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n');
+await one('one-byte chunks', 20_000, (s) => s.end(Buffer.concat([chunkedHead, tiny])), 'bad_response|connection_closed');
+// With the last chunk the body is complete: refused on either Node, by the limit or as no page of metrics.
+await one('one-byte chunks with an end', 20_000, (s) => s.end(Buffer.concat([chunkedHead, tiny, Buffer.from('0\r\n\r\n')])), 'bad_response');
+// A right answer in one-byte chunks, fewer than the limit: read on either Node.
+const byByte = Buffer.from([...Buffer.from(body)].map((b) => `1\r\n${String.fromCharCode(b)}\r\n`).join('') + '0\r\n\r\n', 'latin1');
+await one('a scrape in one-byte chunks', 20_000, (s) => s.end(Buffer.concat([chunkedHead, byByte])), 'no_data');
 await one('switching protocols', 2000, (s) => s.end('HTTP/1.1 101 X\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\nrest'), 'bad_response');
 await one('switching protocols without headers', 2000, (s) => s.end('HTTP/1.1 101 X\r\n\r\n'), 'bad_response|connection_closed|http_status');
 await one('informational flood', 600, (s) => {

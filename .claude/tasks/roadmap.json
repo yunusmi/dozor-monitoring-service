@@ -13246,13 +13246,15 @@
         "apps/worker/src/notifier/**",
         "packages/core/src/notify/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a swap request inside quiet hours arrives when they end",
         "still no notice for shifts started more than 60 min ago",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "ead9151f: worker unit 1369/1369 (hold.test.ts 30), core pass, worker IT on t369a 15/15 (notifier, oncall worker, expiry), check-diff OK, gate GREEN (2nd run; 1st had ws/cluster.test.ts timing flake)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

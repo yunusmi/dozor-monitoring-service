@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { contractServer, type ContractServer, type WireCall, type WireReply } from '../services/wire.test-utils';
 import { createHttpAllChecksSource, loadAllChecks } from './allSource';
 import { build, newDraft, testBody } from './model';
+import { createHttpServicePickSource } from './pick';
 import { createHttpCheckFormSource } from './source';
 
 const PROD = '00000000-0000-4000-8000-0000000000e1';
@@ -103,6 +104,22 @@ describe('G1 composes the list from the contract', () => {
     expect(calls.map((c) => [c.endpoint, c.query])).toEqual([
       ['services.list', { limit: '200', env: PROD }],
       ['checks.list', { env: PROD }],
+    ]);
+  });
+});
+
+describe('T-390: the service picker of /checks/new reads the contract', () => {
+  it('every page of every service, in no environment, with the environments each lives in', async () => {
+    const other = { ...service, id: '00000000-0000-4000-8000-000000000a02', name: 'auth', envs: [] };
+    const pages: WireReply[] = [{ body: { items: [service], next_cursor: 'page-2' } }, { body: { items: [other], next_cursor: null } }];
+    const { api, calls } = open(() => pages.shift() ?? { status: 500, error: { code: 'internal', message: 'x' } });
+    expect(await createHttpServicePickSource(api).services(signal())).toEqual([
+      { id: SVC, name: 'gateway', envIds: [PROD] },
+      { id: '00000000-0000-4000-8000-000000000a02', name: 'auth', envIds: [] },
+    ]);
+    expect(calls.map((c) => [c.endpoint, c.query])).toEqual([
+      ['services.list', { limit: '200' }],
+      ['services.list', { limit: '200', cursor: 'page-2' }],
     ]);
   });
 });

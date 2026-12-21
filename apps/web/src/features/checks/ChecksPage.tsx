@@ -5,6 +5,7 @@ import { StatusDot, type DotStatus } from '@dozor/ui/status-dot';
 import { Table, Td, Th } from '@dozor/ui/table';
 import { Tag } from '@dozor/ui/tag';
 import { PencilSimple } from '@phosphor-icons/react/dist/ssr/PencilSimple';
+import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Pulse } from '@phosphor-icons/react/dist/ssr/Pulse';
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -161,6 +162,12 @@ export function AllChecksView({ source }: { source: AllChecksSource }) {
         <h1 className="chk-title">{t('allHeading')}</h1>
         {envs.length > 1 && envId !== null && (
           <Segmented label={t('allEnvLabel')} value={envId} options={envs.map((e) => ({ value: e.id, label: e.name }))} onChange={(v) => { setEnvPick(v); }} />
+        )}
+        {/* T-390: the drawer "Новая проверка" of the G1 mockup is the screen /checks/new; it asks for the service first */}
+        {mayEdit && (
+          <Link to="/checks/new" search={{ from: 'all' }} className="dz-btn dz-btn-primary chk-all-new">
+            <Plus size={16} aria-hidden="true" />{t('allNew')}
+          </Link>
         )}
       </div>
       <p role="status" className="chk-notice">{notice}</p>

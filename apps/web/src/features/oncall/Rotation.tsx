@@ -2,10 +2,14 @@ import { Button } from '@dozor/ui/button';
 import { ArrowLeft } from '@phosphor-icons/react/dist/ssr/ArrowLeft';
 import { ArrowRight } from '@phosphor-icons/react/dist/ssr/ArrowRight';
 import { DotsSixVertical } from '@phosphor-icons/react/dist/ssr/DotsSixVertical';
+import { X } from '@phosphor-icons/react/dist/ssr/X';
+import { MAX_LAYER_MEMBERS } from '@dozor/contracts/oncall';
 import { useEffect, useId, useRef, useState, type DragEvent } from 'react';
 import { Avatar } from './Avatar';
+import { AddMember } from './Members';
 import { messages } from './messages';
 import { initials, move } from './model';
+import type { PersonRow } from './source';
 
 export interface RotationProps {
   readonly heading: string;
@@ -19,6 +23,10 @@ export interface RotationProps {
    */
   readonly problem: { readonly text: string; readonly blocking: boolean } | null;
   readonly busy: boolean;
+  /** The members of the company; those not in the layer may be added (an editor only). */
+  readonly people: readonly PersonRow[];
+  /** The label of the add picker (already translated). */
+  readonly addLabel: string;
   readonly onDraft: (members: readonly string[] | null) => void;
   /** Resolves true when the order was saved. */
   readonly onSave: (members: readonly string[]) => Promise<boolean>;
@@ -41,12 +49,13 @@ export function chipKeys(order: readonly string[]): string[] {
 }
 
 /**
- * The order of a rotation. Drag and drop with the mouse; the same with two buttons per person (keyboard, touch, screen reader).
- * A new order is a draft until "Save order": nothing is sent by a stray drop.
+ * The order and the people of a rotation. Drag and drop with the mouse; the same with two buttons per person (keyboard, touch, screen
+ * reader); a remove button per person and a picker to add one at the end (T-386). A change is a draft until "Save rotation": nothing is
+ * sent by a stray drop. The whole list goes in one PATCH /schedules/{id}/layers/{kind}.
  * The API has no version of the order (the last save wins): when the saved order changes under an unsaved draft (somebody else saved,
  * seen on a refresh), the draft is dropped and the screen says so, rather than quietly sending an order built on the old one.
  */
-export function Rotation({ heading, members, nameOf, hint, canEdit, problem, busy, onDraft, onSave }: RotationProps) {
+export function Rotation({ heading, members, nameOf, hint, canEdit, problem, busy, people, addLabel, onDraft, onSave }: RotationProps) {
   const t = messages.useT();
   const listId = useId();
   const [draft, setDraft] = useState<readonly string[]>(members);
@@ -56,15 +65,18 @@ export function Rotation({ heading, members, nameOf, hint, canEdit, problem, bus
   const [replaced, setReplaced] = useState(false);
   const heading_ = useRef<HTMLSpanElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
-  // after a move the pressed arrow may be disabled now (the person reached an end): focus goes to the other arrow of the same chip
-  const [refocus, setRefocus] = useState<{ index: number; want: 'earlier' | 'later' } | null>(null);
+  // after a move the pressed arrow may be disabled now (the person reached an end): focus goes to the other arrow of the same chip;
+  // after a removal it goes to the remove button of the person now in that place (or the last one), never to the page
+  const [refocus, setRefocus] = useState<{ index: number; want: 'earlier' | 'later' | 'remove' } | null>(null);
   useEffect(() => {
     if (refocus === null) return;
-    const chip = listRef.current?.children.item(refocus.index) ?? null;
-    const pick = (w: string) => chip?.querySelector<HTMLButtonElement>(`[data-move="${w}"]`);
-    const first = pick(refocus.want);
-    const target = first && !first.disabled ? first : pick(refocus.want === 'earlier' ? 'later' : 'earlier');
-    target?.focus();
+    const items = listRef.current?.children;
+    const chip = items?.item(Math.min(refocus.index, items.length - 1)) ?? null;
+    const pick = (w: string) => chip?.querySelector<HTMLButtonElement>(`[data-move="${w}"]`) ?? null;
+    const order = refocus.want === 'remove' ? ['remove', 'earlier', 'later'] : refocus.want === 'earlier' ? ['earlier', 'later'] : ['later', 'earlier'];
+    const target = order.map(pick).find((b) => b !== null && !b.disabled);
+    if (target !== undefined && target !== null) target.focus();
+    else heading_.current?.focus();
     setRefocus(null);
   }, [refocus, draft]);
 
@@ -78,17 +90,31 @@ export function Rotation({ heading, members, nameOf, hint, canEdit, problem, bus
   }
 
   const dirty = !sameOrder(draft, members);
-  const change = (next: readonly string[], from: number, to: number): void => {
+  const change = (next: readonly string[], said: string): void => {
     setDraft(next);
     setReplaced(false);
     onDraft(sameOrder(next, members) ? null : next);
-    const id = draft[from];
-    if (id !== undefined) setAnnounce(t('moved', { name: nameOf(id), position: to + 1, total: next.length }));
+    setAnnounce(said);
   };
   const shift = (from: number, to: number, via?: 'earlier' | 'later'): void => {
-    change(move(draft, from, to), from, to);
+    const id = draft[from];
+    const next = move(draft, from, to);
+    change(next, id === undefined ? '' : t('moved', { name: nameOf(id), position: to + 1, total: next.length }));
     if (via !== undefined) setRefocus({ index: to, want: via });
   };
+  // A layer keeps at least one person (the API refuses an empty list); a person is added once (the picker offers only the others).
+  const remove = (index: number): void => {
+    const id = draft[index];
+    if (id === undefined || draft.length <= 1) return;
+    change(draft.filter((_, i) => i !== index), t('removed', { name: nameOf(id) }));
+    setRefocus({ index, want: 'remove' });
+  };
+  const add = (id: string): void => {
+    if (draft.length >= MAX_LAYER_MEMBERS || draft.includes(id)) return;
+    change([...draft, id], t('added', { name: nameOf(id) }));
+  };
+  const candidates = people.filter((p) => !draft.includes(p.id));
+  const full = draft.length >= MAX_LAYER_MEMBERS;
   const reset = (): void => { setDraft(members); setReplaced(false); onDraft(null); setAnnounce(''); heading_.current?.focus(); };
   const save = async (): Promise<void> => {
     if (await onSave(draft)) heading_.current?.focus();
@@ -131,6 +157,7 @@ export function Rotation({ heading, members, nameOf, hint, canEdit, problem, bus
                 <span className="oncall-chip-tools">
                   <Button variant="ghost" className="oncall-chip-btn" data-move="earlier" icon={<ArrowLeft size={14} aria-hidden="true" />} aria-label={t('moveEarlier', { name })} disabled={busy || i === 0} onClick={() => { shift(i, i - 1, 'earlier'); }} />
                   <Button variant="ghost" className="oncall-chip-btn" data-move="later" icon={<ArrowRight size={14} aria-hidden="true" />} aria-label={t('moveLater', { name })} disabled={busy || i === draft.length - 1} onClick={() => { shift(i, i + 1, 'later'); }} />
+                  <Button variant="ghost" className="oncall-chip-btn" data-move="remove" icon={<X size={14} aria-hidden="true" />} aria-label={t('removeMember', { name })} disabled={busy || draft.length <= 1} onClick={() => { remove(i); }} />
                   <span className="oncall-grip" aria-hidden="true" title={t('dragHandle', { name })}><DotsSixVertical size={16} /></span>
                 </span>
               ) : null}
@@ -139,6 +166,10 @@ export function Rotation({ heading, members, nameOf, hint, canEdit, problem, bus
         })}
       </ol>
       <span className="oncall-quiet">{hint}</span>
+      {canEdit && draft.length <= 1 && <span className="oncall-quiet">{t('lastMember')}</span>}
+      {canEdit && (candidates.length > 0 || full) && (
+        <AddMember label={addLabel} candidates={candidates} disabled={busy || full} hint={full ? t('membersFull', { max: MAX_LAYER_MEMBERS }) : undefined} onAdd={add} />
+      )}
       <p role="status" className="dz-sr-only">{announce}</p>
       {replaced && canEdit && <p role="alert" className="oncall-problem">{t('orderReplaced')}</p>}
       {dirty && canEdit && <span className="oncall-quiet">{t('rotationNow')}</span>}

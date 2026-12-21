@@ -332,7 +332,7 @@ describe('rotation: drag and drop with a keyboard alternative', () => {
     // Anna and "You" trade weeks in the primary layer; the reserve lags a week and would hit the same person
     fireEvent.click(screen.getAllByRole('button', { name: 'Сдвинуть Аня Ковалёва позже' })[0] as HTMLElement);
     // the screen saw every override (fake) and, once read, the vacations ahead: then it is sure and blocks
-    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить порядок' }).disabled).toBe(true));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить ротацию' }).disabled).toBe(true));
     expect(screen.getByText(/^С таким порядком один человек окажется и в основном, и в резервном/)).toBeTruthy();
     expect(source.calls).not.toContain('reorder');
   });
@@ -344,10 +344,10 @@ describe('rotation: drag and drop with a keyboard alternative', () => {
     await screen.findByRole('list', { name: 'Итог' });
     expect(screen.queryByRole('list', { name: 'Резервный' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Сдвинуть Аня Ковалёва позже' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Сохранить порядок' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Сохранить ротацию' }));
     await waitFor(() => expect(source.calls).toContain('reorder'));
     expect(source.state().schedules[0]?.layers[0]?.members.slice(0, 2)).toEqual(['u-you', 'u-anna']);
-    await screen.findByText('Порядок ротации сохранён.', { selector: 'p' });
+    await screen.findByText('Ротация сохранена.', { selector: 'p' });
   });
 });
 
@@ -470,10 +470,10 @@ describe('rotation: focus', () => {
     await screen.findByRole('list', { name: 'Итог' });
     fireEvent.click(screen.getByRole('button', { name: 'Сдвинуть Аня Ковалёва позже' }));
     expect(screen.getByText(/Новый порядок меняет и текущую смену/)).toBeTruthy();
-    const save = await screen.findByRole('button', { name: 'Сохранить порядок' });
+    const save = await screen.findByRole('button', { name: 'Сохранить ротацию' });
     save.focus();
     fireEvent.click(save);
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Сохранить порядок' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Сохранить ротацию' })).toBeNull());
     await waitFor(() => expect(document.activeElement?.textContent).toBe('Ротация'));
   });
 

@@ -14499,7 +14499,7 @@
         "apps/web/src/features/search/search.test.tsx",
         "apps/web/src/features/maintenance/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the palette silence action (X6 mockup: «Тишина для {name} на 1 час») opens the maintenance create dialog with that service preselected and a 1-hour window, on a registered route",
         "test asserts all palette action targets are registered routes"

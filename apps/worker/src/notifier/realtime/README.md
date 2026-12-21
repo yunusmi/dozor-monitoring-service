@@ -31,21 +31,33 @@ await app.tenant(orgId, { timeoutMs }, async ({ query }) => {
 - The row is `INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'realtime', $2::jsonb)`, payload `{v: 1, event}` (T-310 schema,
   `outbox_kind_check` with `realtime`). `dozor_app` may insert exactly these columns.
 
-### For the incident engine and the escalation timer (T-339, T-268 or a later round)
+### Incident changes of the worker (T-378)
 
-Their emission points are not written yet. When they are:
+Written by `incidents/realtime.ts` **inside the statement of the change** (a CTE of the conditional UPDATE `changeWithEvent`, of the
+opening `IncidentStore.openIncident`, of `insertIncident` when it is given a stamp): the row is inserted only when the change matched,
+it takes the stored `number` of the incident (the payload is checked with a placeholder number, `NUMBER_PLACEHOLDER`, the largest one,
+and the statement puts the real one in with `jsonb_set`), and no statement is added to any transaction (the statement budgets of
+T-222 hold). One committed change = one event; a conflict, a rollback or a redelivered result that changes nothing = none. env_id =
+the incident's environment (never null: a member limited to other environments never gets it), `at` = the decision instant that went
+into the rows, `data: {incident_id, number, status, severity}` as stored after the change. A payload the contract refuses is logged
+(`realtime.event_refused {code, type}`) and left out; the change goes on (a hint never costs a page or a closing).
 
 | Change | Event | Where |
 |---|---|---|
-| incident opened | `incident.opened` | engine, with the opening (incidents/store.ts insertIncident) |
-| severity, maintenance label, other fields | `incident.updated` | engine, with the conditional update |
-| acknowledged | `incident.acked` | API (already via `realtime.publish`) |
-| escalation step sent | `incident.escalated` | escalation timer, with the step |
-| resolved | `incident.resolved` | engine, with the closing |
-| timeline entry | `incident.event` (`event_type` text of 32) | wherever an incident event row is appended, if the panel shall see it live |
+| incident opened | `incident.opened` | engine (openIncident); agent offline: `insertIncident(n, stamp)`, NOT passed by agents/sweep.ts yet |
+| closed (round, janitor orphan or age closing) | `incident.resolved` | engine (closure); janitor `closeOrphans`/`closeOverAge` with `realtime: logger` (NOT passed by janitor.ts yet) |
+| escalation step sent (timer or a person) | `incident.escalated` | escalation/escalator.ts `#write` |
+| any other change of the row: last alert and alert count of a failing round, severity raise, label lift, grouping, release, repeat, timer rearm or stop | `incident.updated` | engine `#apply`, escalator `#write` |
+| acknowledged | `incident.acked` | API (`realtime.publish`); the worker never acknowledges (`changeEventType` maps it anyway) |
+| note to the admins about a timer that cannot be decided | `incident.event` (`event_type` `note`, `event_id` of the note) | escalator `#timerInvalid`, `writeRealtimeHints` after the note |
 
-Use `writeRealtime` in the same transaction (or `writeRealtimeHints` where a broken hint must not cost the change), env_id = the
-incident's environment, `data: {incident_id, number, status, severity}` as stored after the change.
+A recovery `notified` entry that follows a closing is part of the closing (one event, `incident.resolved`). The heartbeat sweep and the
+round sweep reach incidents only through the engine, so they need nothing of their own. Not emitted yet (outside T-378): the
+timeline entries of notifier/email (`note`) and notifier/status (`status_page`), and the agent sweep's openings (above).
+
+Volume: a failing round of an open incident touches its row (`last_alert_at`, the alert count of the detail), so an open incident
+writes one `incident.updated` per decided failing round, the same rate as its `service.state` rows (one per result writer change):
+1 000 open incidents at 30 s are about 33 rows/s, next to 167 to 500 `check.result` rows/s.
 
 ## What the worker emits today
 
@@ -57,7 +69,8 @@ incident's environment, `data: {incident_id, number, status, severity}` as store
 - `service.state` (same writers): when the engine opened, changed or closed an incident in the transaction; the state of the check's
   service in the result's environment by the API's rule (worst open incident, else `ok` with data in the last 24 hours, else
   `no_data`), `at` = the engine's decision instant. Not emitted: the change of an incident of another service that the check feeds
-  (the incident events above cover it once they exist), and `ok -> no_data` after 24 silent hours (nobody commits anything then).
+  (the incident events above cover it), and `ok -> no_data` after 24 silent hours (nobody commits anything then).
+- `incident.*` (T-378): see "Incident changes of the worker" above.
 
 ## Publishing: the realtime relay (`relay.ts`)
 

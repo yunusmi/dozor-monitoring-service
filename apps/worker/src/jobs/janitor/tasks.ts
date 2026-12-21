@@ -3,7 +3,9 @@
 // The caller (janitor.ts) computes every cutoff from the clock of the database and repeats a step while it comes back full.
 import type { Row } from '@dozor/database/client';
 import { type AckOnResolve, type Closure, decideOrphanClosures, type OrphanCandidate } from '@dozor/core/incidents';
-import { changeStatement, eventsStatement, ms, toIncident } from '../../incidents/rows.ts';
+import { changeStatementWithEvent } from '../../incidents/realtime.ts';
+import { eventsStatement, ms, toIncident } from '../../incidents/rows.ts';
+import type { Logger } from '../../logger.ts';
 import { type AlertRules, INTERIM_ALERT_RULES, type ParsedPart, parseRulesPart, resolveRules, type RulesProblem } from '../../incidents/alert-rules.ts';
 import {
   ARCHIVED_ENV_VALUES_LEFT_SQL,
@@ -143,13 +145,18 @@ export interface OrphanInput {
   readonly newId: () => string;
   /** Only incidents after this id (the walk of the caller, T-330); null or absent: from the first. */
   readonly after?: string | null;
+  /**
+   * T-378: the logger of the realtime events. Given: every closing writes its `incident.resolved` event for the panel in the statement of
+   * the closing (incidents/realtime.ts, stamped `at`); absent: no event (the caller decides, janitor.ts passes it).
+   */
+  readonly realtime?: Logger;
 }
 
 /**
  * Closes the open incidents of company `orgId` whose check went away at least `orphanDays` ago (statements.ts ORPHANS_SQL: the last sign
  * of the check), through core decideOrphanClosures: status resolved, a `resolved` event with reason `orphaned`, every timer cancelled,
- * and no outbox row. Each change is the one conditional UPDATE of the engine (incidents/rows.ts); the rows are locked by the read, so a
- * change that matches nothing is a defect and rolls the step back.
+ * and no notify outbox row (with `realtime`, T-378: one realtime row per closing). Each change is the one conditional UPDATE of the
+ * engine (incidents/rows.ts); the rows are locked by the read, so a change that matches nothing is a defect and rolls the step back.
  */
 export async function closeOrphans(query: Query, orgId: string, input: OrphanInput): Promise<OrphanStep> {
   return stepOf(await closeOrphanPage(query, orgId, input));
@@ -182,13 +189,14 @@ export async function closeOrphanPage(query: Query, orgId: string, input: Orphan
 
 /**
  * The candidates closed by core decideOrphanClosures, one call per number of days (core takes one): status resolved, a `resolved` event
- * with reason `orphaned`, every timer cancelled, no outbox row. Each change is the one conditional UPDATE of the engine; the rows are
- * locked by the read, so a change that matches nothing is a defect and rolls the step back.
+ * with reason `orphaned`, every timer cancelled, no notify outbox row (with `realtime`: one realtime row per closing, in its UPDATE).
+ * Each change is the one conditional UPDATE of the engine; the rows are locked by the read, so a change that matches nothing is a defect
+ * and rolls the step back.
  */
 async function closeByCore(
   query: Query,
   orgId: string,
-  input: Pick<OrphanInput, 'at' | 'ackOnResolve' | 'newId'>,
+  input: Pick<OrphanInput, 'at' | 'ackOnResolve' | 'newId' | 'realtime'>,
   candidates: readonly OrphanCandidate[],
   daysOf: (envId: string) => number,
 ): Promise<OrphanPage> {
@@ -206,8 +214,10 @@ async function closeByCore(
     corruptIds.push(...decision.corruptIncidentIds);
   }
   closed.sort((a, b) => (a.incidentId < b.incidentId ? -1 : a.incidentId > b.incidentId ? 1 : 0));
+  // T-378: with a logger, the incident.resolved event of each closing goes with its UPDATE (one statement, nothing added).
+  const stamp = input.realtime === undefined ? null : { at: input.at, logger: input.realtime };
   for (const change of closed) {
-    const update = changeStatement(orgId, change);
+    const update = changeStatementWithEvent(orgId, change, stamp);
     if ((await query(update.sql, update.values)).length === 0) throw new Error('an incident changed under its lock');
     const events = eventsStatement(orgId, change.incidentId, change.events, input.newId);
     if (events !== null) await query(events.sql, events.values);
@@ -229,6 +239,8 @@ export interface OverAgeInput {
   readonly newId: () => string;
   /** Only incidents after this id (the walk of the caller, T-330); null or absent: from the first. */
   readonly after?: string | null;
+  /** T-378: as OrphanInput.realtime. */
+  readonly realtime?: Logger;
 }
 
 /**

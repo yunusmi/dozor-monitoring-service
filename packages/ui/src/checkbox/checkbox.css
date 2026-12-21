@@ -3,7 +3,7 @@
 .dz-check:has(input:disabled), .dz-radio:has(input:disabled) { opacity: 0.45; cursor: not-allowed; }
 .dz-check-box {
   display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none;
-  border-radius: var(--radius-sm); border: 1.5px solid var(--color-divider); color: var(--color-accent);
+  border-radius: var(--radius-sm); border: 1.5px solid var(--color-border-control); color: var(--color-accent);
 }
 .dz-check-box svg { display: none; }
 .dz-check:hover .dz-check-box { border-color: var(--color-accent); }

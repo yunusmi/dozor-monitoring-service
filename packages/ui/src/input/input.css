@@ -2,10 +2,10 @@
   width: 100%; min-height: 36px; padding: 6px 10px; font: inherit;
   font-size: 14px; color: var(--color-text); caret-color: var(--color-accent);
   background: var(--color-surface);
-  border: 1px solid var(--color-divider); border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-control); border-radius: var(--radius-md);
 }
-.dz-input::placeholder { color: color-mix(in srgb, var(--color-text) 55%, transparent); }
-.dz-input:hover:not(:disabled) { border-color: color-mix(in srgb, var(--color-text) 45%, transparent); }
+.dz-input::placeholder { color: var(--color-text-muted); }
+.dz-input:hover:not(:disabled) { border-color: var(--color-border-control-hover); }
 .dz-input:focus-visible { border-color: var(--color-accent); outline-offset: 0; }
 .dz-input:disabled { opacity: 0.45; cursor: not-allowed; }
 .dz-input[aria-invalid="true"] { border-color: var(--color-accent); }

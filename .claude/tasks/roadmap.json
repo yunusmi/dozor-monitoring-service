@@ -13844,7 +13844,7 @@
       "owns": [
         "apps/web/src/features/policies/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "bindings editable on create and edit",
         "tests"
@@ -13852,11 +13852,20 @@
       "evidence": [
         "698a67c4: web policies 64 tests, web typecheck/lint, check-diff OK 11 files, gate --base main GREEN (web 2329)"
       ],
-      "review": null,
+      "review": "reviewer r2 ACCEPT: B1 fixed by freezing the edit right at open; 66/66 policies tests",
       "blockers": [],
       "retries": 1,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-21T13:31:00.894Z"
+      "claimedAt": "2026-12-21T13:31:00.894Z",
+      "verification": {
+        "gate": null,
+        "waived": "web-only change; the only skipped check is the manual Android build, untouched",
+        "review": "reviewer r2 ACCEPT: B1 fixed by freezing the edit right at open; 66/66 policies tests",
+        "skipped": [
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)"
+        ],
+        "at": "2026-12-21T15:04:36.214Z"
+      }
     },
     {
       "id": "T-389",

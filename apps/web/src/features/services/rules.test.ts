@@ -107,7 +107,10 @@ describe('pure rules', () => {
   });
 
   it('server problems: the code decides; an unknown outcome is not a refusal', () => {
+    // the API names the field by its dotted path (services.controller: `body.name`); the bare name is read too
+    expect(readServerProblem(new ApiError({ code: 'conflict', status: 409, message: '', field: 'body.name' }))).toEqual({ kind: 'conflict', field: 'name' });
     expect(readServerProblem(new ApiError({ code: 'conflict', status: 409, message: '', field: 'name' }))).toEqual({ kind: 'conflict', field: 'name' });
+    expect(readServerProblem(new ApiError({ code: 'conflict', status: 409, message: '', field: 'body.type' })).kind).toBe('other');
     expect(readServerProblem(new ApiError({ code: 'conflict', status: 409, message: '' })).kind).toBe('other');
     expect(readServerProblem(new ApiError({ code: 'conflict', status: 409, message: '', field: 'key' })).kind).toBe('other');
     expect(readServerProblem(new ApiError({ code: 'idempotency_conflict', status: 409, message: '' })).kind).toBe('unknown');

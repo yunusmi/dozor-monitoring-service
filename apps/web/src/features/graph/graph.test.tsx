@@ -1,7 +1,10 @@
+import { ErrorResponse, NONE, USER, defineEndpoint } from '@dozor/contracts/common';
+import { ServiceDep, endpoints, servicesSetEnv } from '@dozor/contracts/services';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { mount, type Who } from '../agents/harness.test-utils';
+import { contractServer, type ContractServer, type WireCall, type WireReply } from '../services/wire.test-utils';
 import { createFakeGraphSource, ID, sampleGraph } from './fake';
 import { GraphView } from './GraphPage';
 import { MAX_DRAWN_NODES, layoutGraph, neighbour } from './layout';
@@ -76,28 +79,44 @@ describe('source and rules', () => {
   });
 });
 
-describe('confirming through the HTTP source', () => {
-  const dep = (to: string, source: 'manual' | 'traffic', confirmed: boolean) => ({ depends_on_id: to, source, confirmed });
-  const service = { id: ID.ext, name: 'external', type: 'http', owner_team: null, managed_by: null, envs: [], deps: [dep(ID.gc, 'traffic', true), dep(ID.pg, 'traffic', false), dep(ID.mail, 'manual', true)], created_at: '2026-01-01T00:00:00Z' };
-  function http(found: object) {
-    const calls: { method?: string; path: string; body?: unknown }[] = [];
-    const api = { request: (o: { method?: string; path: string; body?: unknown; parse: (raw: unknown) => unknown }) => { calls.push(o); return Promise.resolve(o.method === 'PUT' ? undefined : o.parse(found)); } };
-    return { source: createHttpGraphSource(api as never), calls };
-  }
-  it('sends back every other dependency as it is and confirms only the one edge', async () => {
-    const { source, calls } = http(service);
-    await source.confirmEdge(ID.ext, ID.pg);
-    expect(calls[1]).toMatchObject({ method: 'PUT', path: `/services/${ID.ext}/deps` });
-    expect(calls[1]?.body).toEqual([
-      { depends_on_id: ID.gc, confirmed: true },
-      { depends_on_id: ID.pg, confirmed: true },
-      { depends_on_id: ID.mail, confirmed: true },
-    ]);
+describe('the HTTP source against the API as served (T-167)', () => {
+  // services.updateDep is served from the API's local descriptor (apps/api/src/modules/services/descriptors.ts); mirrored here
+  const updateDep = defineEndpoint({ ...NONE, id: 'services.updateDep', method: 'PATCH', path: '/api/v1/services/{id}/deps/{to}', auth: USER, params: servicesSetEnv.params.pick({ id: true }).extend({ to: servicesSetEnv.params.shape.env }), body: ServiceDep.pick({ confirmed: true }).strict(), response: ServiceDep, summary: 'mirror' });
+  let server: ContractServer | null = null;
+  const open = (answer: (call: WireCall) => WireReply) => {
+    server = contractServer([...endpoints, updateDep], ErrorResponse, answer);
+    return { source: createHttpGraphSource(server.api), calls: server.calls };
+  };
+  afterEach(() => {
+    expect(server?.problems ?? []).toEqual([]);
+    server = null;
   });
-  it('a dependency that is gone is an error, never "confirmed"', async () => {
-    const { source, calls } = http({ ...service, deps: [dep(ID.gc, 'traffic', true)] });
+
+  it('reads the graph of the environment; the API sends no node state, which reads as unknown', async () => {
+    const { source, calls } = open(() => ({ body: { nodes: [{ id: ID.ext, name: 'external', type: 'http' }, { id: ID.pg, name: 'postgresql', type: 'postgres' }], edges: [{ from: ID.ext, to: ID.pg, source: 'traffic', confirmed: false }] } }));
+    const data = await source.load(ENV.id, new AbortController().signal);
+    expect(data.nodes.map((n) => n.state)).toEqual([undefined, undefined]);
+    expect(data.edges).toEqual([{ from: ID.ext, to: ID.pg, source: 'traffic', confirmed: false }]);
+    expect(calls.map((c) => [c.endpoint, c.query])).toEqual([['services.graph', { env: ENV.id }]]);
+  });
+
+  it('confirms ONE edge with PATCH /services/{from}/deps/{to}, never by sending the whole list back', async () => {
+    const { source, calls } = open(() => ({ body: { depends_on_id: ID.pg, source: 'traffic', confirmed: true } }));
+    await source.confirmEdge(ID.ext, ID.pg);
+    expect(calls.map((c) => [c.endpoint, c.method, c.params, c.body])).toEqual([['services.updateDep', 'PATCH', { id: ID.ext, to: ID.pg }, { confirmed: true }]]);
+  });
+
+  it('a gone edge, a cycle, or an answer that is not the confirmed edge is never "confirmed"', async () => {
+    const replies: WireReply[] = [
+      { status: 404, error: { code: 'not_found', message: 'no such dependency' } },
+      { status: 409, error: { code: 'dependency_cycle', message: 'cycle', field: 'params.to' } },
+      { body: { depends_on_id: ID.pg, source: 'traffic', confirmed: false } },
+    ];
+    const { source } = open(() => replies.shift() ?? { status: 500, error: { code: 'internal', message: 'x' } });
     await expect(source.confirmEdge(ID.ext, ID.pg)).rejects.toMatchObject({ code: 'not_found' });
-    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    await expect(source.confirmEdge(ID.ext, ID.pg)).rejects.toMatchObject({ code: 'dependency_cycle' });
+    // the change may have happened: the screen says so (mayHaveBeenApplied), never "done"
+    await expect(source.confirmEdge(ID.ext, ID.pg)).rejects.toMatchObject({ code: 'invalid_response', mayHaveBeenApplied: true });
   });
 });
 

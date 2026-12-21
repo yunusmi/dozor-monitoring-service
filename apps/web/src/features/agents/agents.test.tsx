@@ -147,6 +147,17 @@ describe('T3 agents', () => {
     expect(within(within(table).getByText('GET /health').closest('tr') as HTMLElement).getByText('domain confirmation revoked')).toBeTruthy();
   });
 
+  it('T-167: when the server has more checks that run nowhere than it sent, the list says only the first are shown', async () => {
+    const notRunning = [{ id: 'c1000000-0000-4000-8000-000000000001', name: 'GET /health', serviceName: 'shop', reason: 'agent_offline' }];
+    await page(createFakeAgentsSource({ notRunning, notRunningTruncated: true }));
+    await screen.findByRole('table', { name: 'Проверки без агента' });
+    expect(screen.getByText('Показаны первые 1: остальные появятся в списке, когда эти снова заработают.')).toBeTruthy();
+    cleanup();
+    await page(createFakeAgentsSource({ notRunning }));
+    await screen.findByRole('table', { name: 'Проверки без агента' });
+    expect(screen.queryByText(/Показаны первые/)).toBeNull();
+  });
+
   it('removing an agent asks, keeps Cancel first, and the checks appear as not running', async () => {
     const source = createFakeAgentsSource({ notRunning: [] });
     await page(source);

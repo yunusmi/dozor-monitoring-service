@@ -1,6 +1,7 @@
 import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
 import { ArrowCircleUp } from '@phosphor-icons/react/dist/ssr/ArrowCircleUp';
+import { BellSimpleSlash } from '@phosphor-icons/react/dist/ssr/BellSimpleSlash';
 import { Cpu } from '@phosphor-icons/react/dist/ssr/Cpu';
 import { Lock } from '@phosphor-icons/react/dist/ssr/Lock';
 import { TelegramLogo } from '@phosphor-icons/react/dist/ssr/TelegramLogo';
@@ -52,6 +53,8 @@ export type NoticeBannerProps =
   | { kind: 'channel'; channelId?: string; name: string; problem: string; queued: number; minutes: number | null; to?: string }
   /** `days` left (0 or less: expired); `checks` that use it (`used_by` of GET /secrets). */
   | { kind: 'secret'; name: string; days: number; checks: number; to?: string }
+  /** No company channel would deliver an alert (BUSINESS_LOGIC 13): `total` channels exist, none enabled (0: none at all). */
+  | { kind: 'nochannel'; total: number; to?: string }
   | { kind: 'updated'; version: string; text: string; to?: string };
 
 type T = ReturnType<typeof messages.useT>;
@@ -87,16 +90,17 @@ function channelQueue(t: T, queued: number, minutes: number | null): string {
 }
 
 /** Lowest role that may follow the banner's button; below it the banner informs and offers nothing (the server checks again). */
-const CTA_ROLE = { agent: 'admin', channel: 'admin', secret: 'admin', updated: 'viewer' } as const;
-const DEFAULT_TO = { agent: '/agents', channel: '/settings/notifications', secret: '/settings/secrets', updated: '/changelog' } as const;
+export const NOTICE_CTA_ROLES = { agent: 'admin', channel: 'admin', secret: 'admin', nochannel: 'admin', updated: 'viewer' } as const;
+/** Where the button of a banner leads. `updated` is not wired (no version endpoint) and `/changelog` is no route of the panel yet. */
+export const NOTICE_TARGETS = { agent: '/agents', channel: '/settings/notifications', secret: '/settings/secrets', nochannel: '/settings/notifications', updated: '/changelog' } as const;
 
 /** X8, left column: degradation of what Dozor watches or depends on. A problem (agent, channel) is accented, the rest stays quiet. */
 export function NoticeBanner(props: NoticeBannerProps) {
   const t = messages.useT();
   const navigate = useNavigate();
   const { company } = useSession();
-  const to = props.to ?? DEFAULT_TO[props.kind];
-  const cta = hasRole(company?.role, CTA_ROLE[props.kind])
+  const to = props.to ?? NOTICE_TARGETS[props.kind];
+  const cta = hasRole(company?.role, NOTICE_CTA_ROLES[props.kind])
     ? (label: string) => <Button variant="ghost" onClick={() => { void navigate({ to }); }}>{label}</Button>
     : () => undefined;
   switch (props.kind) {
@@ -110,6 +114,13 @@ export function NoticeBanner(props: NoticeBannerProps) {
       return (
         <Banner tone="problem" icon={<TelegramLogo size={22} />} title={t('channelTitle', { name: props.name })} action={cta(t('channelCta'))}>
           {`${channelProblem(t, props.problem)} ${channelQueue(t, props.queued, props.minutes)}`}
+        </Banner>
+      );
+    case 'nochannel':
+      // a problem: an alert of an incident goes nowhere (accent); with no channel at all the X7 texts, else the channels are only off
+      return (
+        <Banner tone="problem" icon={<BellSimpleSlash size={22} />} title={props.total === 0 ? t('emptyChannelsTitle') : t('noChannelsOffTitle')} action={cta(t('emptyChannelsCta'))}>
+          {props.total === 0 ? t('emptyChannelsText') : t('noChannelsOffText')}
         </Banner>
       );
     case 'secret':

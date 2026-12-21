@@ -180,6 +180,23 @@ function readCheck(raw: unknown, service: ServiceRef): CheckOption | null {
   return id === null || kind === null ? null : { id, serviceId: service.id, serviceName: service.name, kind };
 }
 
+/** The longest list `GET /services/{id}/checks` answers (contract `checksList`: `list(Check, 1000)`). */
+export const MAX_SERVICE_CHECKS = 1000;
+
+/**
+ * `GET /services/{id}/checks` answers a plain array, not a page: it takes no `limit`/`cursor` (its query is only `{ env }`, and a strict
+ * one, so a page query is a 400). An answer that is not an array is an error; a row that does not read is dropped.
+ */
+export function readServiceChecks(raw: unknown, service: ServiceRef): CheckOption[] {
+  if (!Array.isArray(raw)) throw new TypeError('checks of a service: the answer is not a list');
+  const out: CheckOption[] = [];
+  for (const row of (raw as unknown[]).slice(0, MAX_SERVICE_CHECKS)) {
+    const check = readCheck(row, service);
+    if (check !== null) out.push(check);
+  }
+  return out;
+}
+
 export function createHttpSloSource(api: Api): SloSource {
   const one = (raw: unknown): SloRow => {
     const row = parseSlo(raw);
@@ -204,7 +221,8 @@ export function createHttpSloSource(api: Api): SloSource {
     series: (id, signal) => api.request({ path: `/slos/${encodeURIComponent(id)}/series`, signal, parse: parseSeries }),
     async checks(signal) {
       const services = await listServiceRefs(api, signal);
-      const lists = await mapLimit(services, REQUEST_CONCURRENCY, (s) => readPages(api, `/services/${encodeURIComponent(s.id)}/checks`, signal, (raw) => readCheck(raw, s)));
+      // every check of every environment: no `env`, and no page query (the endpoint is not paginated)
+      const lists = await mapLimit(services, REQUEST_CONCURRENCY, (s) => api.request({ path: `/services/${encodeURIComponent(s.id)}/checks`, signal, parse: (raw) => readServiceChecks(raw, s) }));
       return lists.flat();
     },
     create: (input, idempotencyKey) => api.request({ method: 'POST', path: '/slos', idempotencyKey, body: toBody(input), parse: one }),

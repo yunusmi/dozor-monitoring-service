@@ -38,6 +38,17 @@ companies may confirm the same one, each with its own challenge).
   (`services/reach.ts`): `domain_not_verified` (an interval under the limit) or `limit_reached` keeps the domain (Q-06 open: refused,
   never paused). More checks than `COUNT_SCAN_LIMIT` (`domainsModule(..., scanLimit)`): refused, fail closed. A domain never confirmed
   is deleted without a judgement. A confirmed domain revoked by a look (proof gone) is not judged: that is not a request to refuse.
+  A row a look revoked earlier is deleted without a judgement too: its checks were already paused by the revoke (below), so nothing new
+  becomes unconfirmed, and the pauses stay.
+- Pause of the cloud runs on a revoke (T-353, Q-123 of 2026-12-21): a look that revokes a confirmed row (here and in the status page
+  verify-domain) reads every check of the company in pages of `COUNT_SCAN_LIMIT` (`pause.ts`, `pauseOnRevoke`) and plans with
+  `planRevokePauses` of `@dozor/core/checks`: the cloud checks that reached the ended domain and now reach a host no confirmed domain
+  covers are taken oldest first; one the limits still allow (`allowedUnconfirmed`: interval >= 300 s and under 20 per company) is counted
+  and runs, one over them gets `cloud_paused_reason = 'domain_revoked'` (agent locations keep running; an open incident is left as is).
+  Audit `checks.cloud_paused` per check (`{cloud_paused_reason, cloud_paused_at, domain, domain_id, cause: proof_gone}`). A look that
+  confirms a row (from null) resumes every paused check whose hosts are all covered now (`resumeOnConfirm`, `planResumes`, audit
+  `checks.cloud_resumed`, cause `domain_confirmed`). The revoke takes the company NO KEY UPDATE after the pages and before the domain rows
+  (`serialiseCompany`), a confirm before its row: a concurrent check save (which takes the company row first) is waited for and read.
 - Status page claims (`claims.ts`, T-356): when a look revokes a confirmed row (`settleLook`) or a confirmed row is deleted, every status
   page of the company whose `domain_verified_at` that row covered and no other confirmed domain covers loses it in the same transaction
   (audited with the action the worker's sweep uses, `statusPages.domain.released`; the entry has `before.domain_verified_at` and
@@ -53,7 +64,8 @@ companies may confirm the same one, each with its own challenge).
   it) is not among the locked pages, and the status editor judges "covered" on unlocked domain rows (status/domain.ts
   `coveredByConfirmed`), so it can be confirmed by the domain that is ending and keep that claim; the worker's sweep releases it (T-277).
 
-Open questions as parameters (one place each): Q-06 limits `UNVERIFIED_DOMAIN_LIMITS` (300 s, 20); Q-67 and coverage `DOMAIN_RULES`
+Open questions as parameters (one place each): Q-06 limits `UNVERIFIED_DOMAIN_LIMITS` (300 s, 20; the values live in
+`@dozor/core/checks` `UNCONFIRMED_DOMAIN_LIMITS`, shared with the worker); Q-67 and coverage `DOMAIN_RULES`
 (no IDN; DNS covers subdomains, a file only its host); `VERIFY_POLICY` (cooldown 30 s, a proof that is gone revokes, 2 at once, 1 per company, 10 per minute per company);
 `PROBE_SETTINGS` (5 s, `denyCidrs` of Dozor itself empty until Q-24); `DOMAINS_MANAGE` (owner and admin); `MAX_DOMAINS` 100.
 

@@ -2,7 +2,7 @@
 // `status_page.view` (shown to members limited to some environments), changes `status_page.manage` (engineer; the custom domain is an
 // admin field of the descriptor), the domain check `status_page.domain` (admin). Every change is audited in the request transaction
 // (the outcome of a domain look-up in the short transaction that writes it).
-import { Controller, Inject } from '@nestjs/common';
+import { Controller, Inject, Optional } from '@nestjs/common';
 import { DbError } from '@dozor/database/client';
 import {
   StatusPageServerOptions,
@@ -33,10 +33,12 @@ import {
   tokenViewScope,
   viewScope,
 } from '../../app/index.ts';
+import { COUNT_SCAN, COUNT_SCAN_LIMIT } from '../checks/unverified.ts';
 import { type Claim, confirmedOf, lockCoveredClaims, releaseClaims, uncoveredClaims } from '../domains/claims.ts';
 import { DOMAIN_RULES, isHostVerified, type VerifiedDomain } from '../domains/name.ts';
 import { afterLook, cooldownLeft, VERIFY_CAPS_OF, VERIFY_POLICY } from '../domains/policy.ts';
-import { loadDomain, lockDomains, type StoredDomain } from '../domains/store.ts';
+import { pauseOnRevoke, resumeOnConfirm } from '../domains/pause.ts';
+import { loadDomain, lockDomains, serialiseCompany, type StoredDomain } from '../domains/store.ts';
 import { DOMAIN_VERIFIER, type DomainVerifier, type VerifyOutcome } from '../domains/verifier.ts';
 import { PROBE_GATE, type ProbeGate } from '../domains/gate.ts';
 import { domainAudit } from '../domains/view.ts';
@@ -132,11 +134,16 @@ interface SettleLocks {
   readonly others: readonly StoredDomain[];
 }
 
-/** Locks of a look that cannot revoke (`verified`, `unreachable`, or `onProofGone: keep`): the page, then its row. */
-async function lockPageAndRow(tenant: Tenant, pageId: string, domain: string, rowId: string): Promise<SettleLocks> {
+/**
+ * Locks of a look that cannot revoke (`verified`, `unreachable`, or `onProofGone: keep`): the page, then for a look that may confirm
+ * the company NO KEY UPDATE (T-353: a confirmation resumes paused checks, a change of the count of unconfirmed checks; after the page, as
+ * the editor takes it), then its row.
+ */
+async function lockPageAndRow(tenant: Tenant, pageId: string, domain: string, rowId: string, mayConfirm: boolean): Promise<SettleLocks> {
   const page = await loadPage(tenant, pageId, 'change');
   if (page === null) throw pageNotFound();
   if (page.customDomain !== domain) throw pageMoved();
+  if (mayConfirm) await serialiseCompany(tenant);
   const stored = await loadDomain(tenant, rowId, 'check');
   if (stored === null || stored.domain !== domain) throw domainNotFound();
   return { page, stored, claims: [], others: [] };
@@ -146,6 +153,7 @@ async function lockPageAndRow(tenant: Tenant, pageId: string, domain: string, ro
  * Locks of a look that may revoke its row (T-357), the order of T-277 and of the domains screen (domains/claims.ts): every page the
  * row covers, confirmed or not, in id order (the page of the look among them, never locked ahead of the others: a page with a smaller
  * id taken after it would close a cycle with a revoke or a DELETE of the domains screen, which lock the same pages in id order), then
+ * the company NO KEY UPDATE (T-353: the pause of checks a revoke plans; after the pages, as a DELETE of the domains screen takes it), then
  * every domain row of the company in id order. Step 3 runs in a transaction of its own: nothing of step 1 is held here.
  */
 async function lockForRevoke(tenant: Tenant, pageId: string, domain: string, rowId: string): Promise<SettleLocks> {
@@ -165,6 +173,7 @@ async function lockForRevoke(tenant: Tenant, pageId: string, domain: string, row
   // Locked above (NO KEY UPDATE as a page under the row): this read is the latest committed version.
   const page = await loadPage(tenant, pageId, 'none');
   if (page === null) throw new FoundationError('a locked status page is missing');
+  await serialiseCompany(tenant);
   const rows = await lockDomains(tenant);
   const stored = rows.find((row) => row.id === rowId);
   if (stored === undefined) throw domainNotFound();
@@ -192,6 +201,8 @@ export class StatusPagesController {
     @Inject(PUBLIC_FEED) private readonly feed: PublicFeed,
     @Inject(PROBE_SLOTS) private readonly slots: ProbeSlots,
     @Inject(VERIFY_CAPS_OF) private readonly caps: ProbeCaps,
+    // The checks read at a time when a revoke plans its pauses (T-353); the module of the status pages does not provide it.
+    @Optional() @Inject(COUNT_SCAN_LIMIT) private readonly scanLimit: number = COUNT_SCAN,
   ) {}
 
   @Route(statusPagesList)
@@ -317,7 +328,8 @@ export class StatusPagesController {
     await shareCompany(tenant);
     // An outcome that would end a confirmation takes the lock order of T-277 (lockForRevoke); any other locks the page and its row.
     const mayRevoke = afterLook({ verifiedAt: stamp }, look, stamp, VERIFY_POLICY).verifiedAt === null;
-    const { page, stored, claims, others } = mayRevoke ? await lockForRevoke(tenant, pageId, domain, rowId) : await lockPageAndRow(tenant, pageId, domain, rowId);
+    const mayConfirm = look === 'verified';
+    const { page, stored, claims, others } = mayRevoke ? await lockForRevoke(tenant, pageId, domain, rowId) : await lockPageAndRow(tenant, pageId, domain, rowId, mayConfirm);
     if (stored.lastCheckedAt === null || stored.lastCheckedAt.getTime() !== stamp.getTime()) {
       throw new ApiError('conflict', 'the domain was looked at again meanwhile, see its latest look');
     }
@@ -334,6 +346,8 @@ export class StatusPagesController {
       // company covers is released, this page too (audited `statusPages.domain.released`); its names leave the look-up after the COMMIT.
       const released = await releaseClaims(tenant, step.audit, uncoveredClaims(claims, stored, confirmedOf(others), DOMAIN_RULES), { domainId: rowId, reason: 'proof_gone' });
       if (released.length > 0) step.afterCommit(() => evictDomains(released));
+      // The cloud checks over the limits of unconfirmed domains pause, as after a revoke of the domains screen (T-353, domains/pause.ts).
+      await pauseOnRevoke(tenant, step.audit, stored, confirmedOf(others), stamp, this.scanLimit);
       // The page keeps what the release left it: a page another confirmed domain covers stays confirmed.
       const current = await reloadPage(tenant, pageId);
       return this.#movePage(tenant, step, current, changed, current.domainVerifiedAt !== null, look, stamp);
@@ -344,6 +358,11 @@ export class StatusPagesController {
     // domain row is locked; otherwise the rows are read unlocked, which is safe under the lock of this page: every change that ends a
     // confirmation (a revoke or DELETE of the domains screen, this settle, the worker's sweep) locks the pages it covers, this one
     // among them, before it writes its row, so it either committed before this page was locked or re-reads the page after this COMMIT.
+    if (stored.verifiedAt === null && changed.verifiedAt !== null) {
+      if (!mayConfirm) throw new FoundationError('a look confirmed a domain without the lock of its company');
+      // Paused checks this confirmation covers again resume (T-353, domains/pause.ts).
+      await resumeOnConfirm(tenant, step.audit, changed, confirmedOf([...(await domainsByName(tenant)).values()]));
+    }
     const kept = changed.verifiedAt === null && page.domainVerifiedAt !== null && isHostVerified(await otherConfirmed(tenant, rowId, mayRevoke ? others : null), domain, DOMAIN_RULES);
     return this.#movePage(tenant, step, page, changed, changed.verifiedAt !== null || kept, look, stamp);
   }

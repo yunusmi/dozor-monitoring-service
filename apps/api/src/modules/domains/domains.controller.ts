@@ -13,6 +13,7 @@ import { type Claim, confirmedOf, lockCoveredClaims, releaseClaims, uncoveredCla
 import { domainsCreate, domainsDelete, domainsList, domainsVerify, MAX_DOMAINS } from './descriptors.ts';
 import { PROBE_GATE, type ProbeGate } from './gate.ts';
 import { DOMAIN_RULES, MAX_DOMAIN_LENGTH, parseDomain } from './name.ts';
+import { pauseOnRevoke, resumeOnConfirm } from './pause.ts';
 import { afterLook, cooldownLeft, VERIFY_CAPS_OF, VERIFY_POLICY } from './policy.ts';
 import { loadDomain, loadDomains, lockDomains, serialiseCompany, shareCompany, type StoredDomain, type Tenant } from './store.ts';
 import { DOMAIN_VERIFIER, type DomainVerifier, type VerifyOutcome } from './verifier.ts';
@@ -42,15 +43,20 @@ export const OUTCOME_ACTION = 'domains.verify.outcome';
 
 /**
  * Step 3 of a look: compare-and-set on the stamp of step 1. A row deleted meanwhile is not found (nothing written); a row stamped
- * again by a later look belongs to that look (409, nothing written). A look-up that ran out of time is `unreachable`.
+ * again by a later look belongs to that look (409, nothing written). A look-up that ran out of time is `unreachable`. A look that
+ * revokes the row pauses the cloud checks over the limits of unconfirmed domains, one that confirms it resumes the paused checks it
+ * covers again (T-353, pause.ts); `page` is the number of checks read at a time (COUNT_SCAN_LIMIT).
  */
-export async function settleLook(id: string, stamp: Date, end: ProbeEnd<VerifyOutcome>, step: SettleStep): Promise<unknown> {
+export async function settleLook(id: string, stamp: Date, end: ProbeEnd<VerifyOutcome>, step: SettleStep, page: number): Promise<unknown> {
   const outcome: VerifyOutcome = end.kind === 'done' ? end.value : 'unreachable';
   const { tenant } = step;
   await shareCompany(tenant);
-  // An outcome that would end a confirmation takes the lock order of T-277 (claims.ts): the pages the row covers, then every domain
-  // row of the company. Any other outcome changes no page and locks the row alone.
+  // An outcome that would end a confirmation takes the lock order of T-277 (claims.ts): the pages the row covers, the company NO KEY
+  // UPDATE (as a DELETE takes it, after the pages: no save of a check passes the count of unconfirmed checks while the pause is
+  // planned), then every domain row of the company. One that may confirm takes the company NO KEY UPDATE and then the row (resuming
+  // checks is a change of the count as well). `unreachable` changes nothing and locks the row alone.
   const mayRevoke = afterLook({ verifiedAt: stamp }, outcome, stamp, VERIFY_POLICY).verifiedAt === null;
+  const mayConfirm = outcome === 'verified';
   let row: StoredDomain | null;
   let claims: Claim[] = [];
   let others: StoredDomain[] = [];
@@ -59,10 +65,12 @@ export async function settleLook(id: string, stamp: Date, end: ProbeEnd<VerifyOu
     const named = await loadDomain(tenant, id, 'none');
     if (named === null) throw notFound();
     claims = await lockCoveredClaims(tenant, named, DOMAIN_RULES);
+    await serialiseCompany(tenant);
     const rows = await lockDomains(tenant);
     row = rows.find((entry) => entry.id === id) ?? null;
     others = rows.filter((entry) => entry.id !== id);
   } else {
+    if (mayConfirm) await serialiseCompany(tenant);
     row = await loadDomain(tenant, id, 'check');
   }
   if (row === null) throw notFound();
@@ -77,6 +85,11 @@ export async function settleLook(id: string, stamp: Date, end: ProbeEnd<VerifyOu
     if (!mayRevoke) throw new FoundationError('a look revoked a domain without the locks of its pages');
     const released = await releaseClaims(tenant, step.audit, uncoveredClaims(claims, row, confirmedOf(others), DOMAIN_RULES), { domainId: id, reason: 'proof_gone' });
     if (released.length > 0) step.afterCommit(() => evictDomains(released));
+    await pauseOnRevoke(tenant, step.audit, row, confirmedOf(others), stamp, page);
+  }
+  if (row.verifiedAt === null && after.verifiedAt !== null) {
+    if (!mayConfirm) throw new FoundationError('a look confirmed a domain without the lock of its company');
+    await resumeOnConfirm(tenant, step.audit, after, confirmedOf(await loadDomains(tenant)));
   }
   return { outcome, domain: domainView(after) };
 }
@@ -150,7 +163,7 @@ export class DomainsController {
       return detached<VerifyOutcome>({
         caps: this.caps,
         probe: (signal) => this.verifier.verify(request, signal),
-        settle: { kind: 'transaction', run: (end, step) => settleLook(stored.id, stamp, end, step) },
+        settle: { kind: 'transaction', run: (end, step) => settleLook(stored.id, stamp, end, step, this.scanLimit) },
       });
     });
   }
@@ -162,7 +175,9 @@ export class DomainsController {
    * company KEY SHARE, the pages the row covers, then the company NO KEY UPDATE (as a save of a check takes it, so that no save can
    * pass the count meanwhile), every domain row of the company, and the deleted row FOR UPDATE. The company is serialised only after
    * the pages: the status editor holds a page and then takes the company NO KEY UPDATE (status/domain.ts ensureDomainRow), so the
-   * other way round the two would deadlock.
+   * other way round the two would deadlock. A row that is not confirmed (never, or revoked by a look or the worker's sweep) is deleted
+   * without a judgement: it covers nothing, and the checks over the limits its revoke left were paused then (T-353, pause.ts); a
+   * confirmation of any domain that covers them resumes them.
    */
   @Route(domainsDelete)
   async remove(@Ctx() ctx: RequestContext<typeof domainsDelete>): Promise<undefined> {

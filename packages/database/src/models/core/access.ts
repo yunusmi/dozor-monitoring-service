@@ -175,9 +175,11 @@ export const access: AreaAccess = {
     }),
     service_envs: tenant(siud('all', ['base_url', 'address_via', 'enabled']), { select: 'all' }),
     service_deps: tenant(siud(['org_id', 'service_id', 'depends_on_id', 'source', 'confirmed_at'], ['source', 'confirmed_at'])),
+    // T-353 (0004-13): the pause of the cloud runs, written by the API and the worker's sweep (never inserted: a new check runs); the
+    // scheduler reads the reason.
     checks: tenant(
-      siud(['org_id', 'id', 'kind', ...checkColumns], checkColumns),
-      { select: ['org_id', 'id', 'service_id', 'kind', 'interval_s', 'timeout_ms', 'run_from', 'env_ids', 'updated_at'] },
+      siud(['org_id', 'id', 'kind', ...checkColumns], [...checkColumns, 'cloud_paused_reason', 'cloud_paused_at']),
+      { select: ['org_id', 'id', 'service_id', 'kind', 'interval_s', 'timeout_ms', 'run_from', 'env_ids', 'updated_at', 'cloud_paused_reason'] },
       { lookup_hash: byHash },
     ),
     secrets: tenant(siud(['org_id', 'id', 'name', 'type', 'used_by'], ['name', 'type', 'used_by'])),

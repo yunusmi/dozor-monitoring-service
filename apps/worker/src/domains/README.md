@@ -16,9 +16,11 @@ look in between (of the sweep or of the API) that found it; `unreachable` (SERVF
 refused connection, a TLS failure) never starts, continues or ends the wait. A release clears `verified_at` of the row and
 `domain_verified_at` of every page of the company the row covered and no other confirmed domain of the company covers. A page claim that
 no confirmed domain of the company covers at all (the API revoked the row after a look, or the row was deleted) is released on the
-next company pass, without a wait. All audited with actor `system`, source `system` (a job of the worker, Q-62 answer 5; deploy migration 0003-99 first). Cloud checks of a
-released domain keep running: the limits of unconfirmed domains are judged when a check is saved (API), the same as after an API look
-that revokes; re-judging existing checks is T-213.
+next company pass, without a wait. All audited with actor `system`, source `system` (a job of the worker, Q-62 answer 5; deploy migration 0003-99 first). A release pauses the cloud
+runs of the checks over the limits of unconfirmed domains in the same transaction (T-353, `pause.ts`, the same plan as the API look:
+`planRevokePauses` of `@dozor/core/checks`; the company NO KEY UPDATE after the pages and before the rows, so a check save is waited
+for; audit `checks.cloud_paused` by system); the scheduler then moves their due rows but publishes no cloud job, agent locations keep running.
+A later confirmation by the API resumes them.
 
 Open questions: the two values of `params.ts`; Q-24: a file-confirmed host that now resolves only to denied addresses (private, or
 Dozor's own, e.g. a CNAME to the Dozor pages host) stays `unreachable` and is never released.

@@ -1720,6 +1720,132 @@ describe('0004-12: hashes of the subscriber mail links (T-270)', () => {
   });
 });
 
+describe('0004-13: the pause of the cloud runs of a check (T-353)', () => {
+  const FILE = '0004-13-check-cloud-pause.cjs';
+  const step = frame.migration(FILE, stepsOf(FILE));
+  const org = '00000000-0000-4000-8000-000000000353';
+  const service = '00000000-0000-4000-8000-000000003531';
+  const check = (n: number): string => `00000000-0000-4000-8000-0000000035${n.toString().padStart(2, '0')}`;
+  /** Runs `work` in one transaction of `role` with the company of the test as context. */
+  const scoped = async <T>(work: (client: pg.Client) => Promise<T>, role: 'dozor_app' | 'dozor_system' = 'dozor_app'): Promise<T> =>
+    withClient(role, async (client) => {
+      await client.query('BEGIN');
+      try {
+        if (role === 'dozor_app') await client.query(`SELECT set_config('app.org_id', $1, true)`, [org]);
+        const result = await work(client);
+        await client.query('COMMIT');
+        return result;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      }
+    });
+  const code = (promise: Promise<unknown>): Promise<string | null> =>
+    promise.then(
+      () => null,
+      (error: unknown) => String(Reflect.get(error as object, 'code')),
+    );
+  /** A cloud check n as the code of before T-353 inserts it: without the new columns. */
+  const insert = (n: number): Promise<string | null> =>
+    code(
+      scoped((app) =>
+        app.query(`INSERT INTO public.checks (org_id, id, service_id, kind, config, interval_s, run_from) VALUES ($1, $2, $3, 'tcp', '{"host": "a.example.com", "port": 443}', 60, '{fra}')`, [
+          org,
+          check(n),
+          service,
+        ]),
+      ),
+    );
+  const update = (n: number, set: string, values: readonly unknown[]): Promise<string | null> =>
+    code(scoped((app) => app.query(`UPDATE public.checks SET ${set} WHERE org_id = $1 AND id = $2`, [org, check(n), ...values])));
+  const paused = (): Promise<Record<string, unknown>> =>
+    scoped(async (app) => {
+      const { rows } = await app.query<{ id: string; reason: unknown }>('SELECT id, cloud_paused_reason AS reason FROM public.checks WHERE org_id = $1 ORDER BY id', [org]);
+      return Object.fromEntries(rows.map((row) => [row.id, row.reason]));
+    });
+  const columns = (): Promise<string[]> =>
+    withClient('dozor_owner', async (owner) =>
+      (
+        await owner.query<{ name: string }>(
+          `SELECT attname AS name FROM pg_attribute WHERE attrelid = 'public.checks'::regclass AND attname IN ('cloud_paused_reason', 'cloud_paused_at')
+            AND NOT attisdropped ORDER BY attname`,
+        )
+      ).rows.map((row) => row.name),
+    );
+  /** The company of the test with one service, deleted afterwards with its checks (the slot stays empty). */
+  async function withService(work: () => Promise<void>): Promise<void> {
+    await scoped(async (app) => {
+      await app.query(`INSERT INTO public.orgs (id, name, slug, region, timezone) VALUES ($1, 'T-353', 'test-t353-pause', 'ru', 'UTC')`, [org]);
+      await app.query(`INSERT INTO public.services (org_id, id, name, type) VALUES ($1, $2, 'shop', 'http')`, [org, service]);
+    });
+    try {
+      await work();
+    } finally {
+      await asOwnerWithoutForce(['orgs'], [`DELETE FROM public.orgs WHERE id = '${org}'`]);
+    }
+  }
+
+  it('the migration names checks only', () => {
+    const tables = [...new Set([...JSON.stringify(stepsOf(FILE)).matchAll(/public\.([a-z_]+)/g)].map((m) => m[1] ?? ''))].sort();
+    expect(tables).toEqual(['checks']);
+  });
+
+  it('up: a reason of the list with its time, both or neither, written by the app only, read by the scheduler; down and up again', async () => {
+    await withService(async () => {
+      // the code of before T-353 inserts checks without the columns: they run
+      expect(await insert(1)).toBeNull();
+      expect(await insert(2)).toBeNull();
+      expect(await paused()).toEqual({ [check(1)]: null, [check(2)]: null });
+      const now = new Date();
+      expect(await update(1, 'cloud_paused_reason = $3, cloud_paused_at = $4', ['domain_revoked', now])).toBeNull();
+      // a reason not on the list, a reason without its time, a time without a reason
+      expect(await update(2, 'cloud_paused_reason = $3, cloud_paused_at = $4', ['maintenance', now])).toBe('23514');
+      expect(await update(2, 'cloud_paused_reason = $3', ['domain_revoked'])).toBe('23514');
+      expect(await update(2, 'cloud_paused_at = $3', [now])).toBe('23514');
+      expect(await paused()).toEqual({ [check(1)]: 'domain_revoked', [check(2)]: null });
+      // a resume clears both together
+      expect(await update(1, 'cloud_paused_reason = NULL, cloud_paused_at = NULL', [])).toBeNull();
+      // never inserted: a new check runs
+      expect(
+        await code(
+          scoped((app) =>
+            app.query(
+              `INSERT INTO public.checks (org_id, id, service_id, kind, config, interval_s, run_from, cloud_paused_reason, cloud_paused_at)
+               VALUES ($1, $2, $3, 'tcp', '{"host": "a.example.com", "port": 443}', 60, '{fra}', 'domain_revoked', now())`,
+              [org, check(3), service],
+            ),
+          ),
+        ),
+      ).toBe('42501');
+      // the scheduler reads the reason, not the time, and writes neither
+      expect(await code(scoped((system) => system.query('SELECT id, cloud_paused_reason FROM public.checks WHERE org_id = $1', [org]), 'dozor_system'))).toBeNull();
+      expect(await code(scoped((system) => system.query('SELECT cloud_paused_at FROM public.checks WHERE org_id = $1', [org]), 'dozor_system'))).toBe('42501');
+      expect(await code(scoped((system) => system.query(`UPDATE public.checks SET cloud_paused_reason = NULL WHERE org_id = $1`, [org]), 'dozor_system'))).toBe('42501');
+      expect(await update(2, 'cloud_paused_reason = $3, cloud_paused_at = $4', ['domain_revoked', now])).toBeNull();
+
+      const up1 = await catalog();
+      const qi = queryInterface();
+      await step.down(qi);
+      try {
+        expect(await catalog()).not.toEqual(up1);
+        expect(await columns()).toEqual([]);
+        // the code of before works on the schema of before
+        expect(await insert(4)).toBeNull();
+        expect(await update(4, 'interval_s = 300', [])).toBeNull();
+        expect(await update(4, 'cloud_paused_reason = $3', ['domain_revoked'])).toBe('42703');
+      } finally {
+        await step.up(qi);
+      }
+      expect(await columns()).toEqual(['cloud_paused_at', 'cloud_paused_reason']);
+      // up, down, up: the same catalog (columns, CHECKs, grants), the dropped columns normalised away
+      expect(await catalog()).toEqual(up1);
+      // the pauses of before the down are gone: every check runs (see the rollback note of the migration)
+      expect(await paused()).toEqual({ [check(1)]: null, [check(2)]: null, [check(4)]: null });
+    });
+    expect(await applied()).toContain(FILE);
+  });
+});
+
 describe('what a migration runs', () => {
   it.each(migrationFiles())('%s is what was recorded', (file) => {
     const recorded = AREAS.flatMap(({ area }) => area.migrations[file] ?? []);

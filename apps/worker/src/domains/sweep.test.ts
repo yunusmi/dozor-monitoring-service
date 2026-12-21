@@ -10,10 +10,16 @@ import {
   PAGE_RELEASED_ACTION,
   ReverifySweep,
   type ReverifySweepOptions,
+  COVERED_PAGES_SQL,
+  RELEASE_SQL,
   ROWS_LOCK_SQL,
+  SERIALISE_COMPANY_SQL,
+  SHARE_COMPANY_SQL,
   STAMP_LOCK_SQL,
   STAMP_SQL,
+  STREAK_SQL,
 } from './sweep.ts';
+import { CHECKS_PAGE_SQL, CLOUD_PAUSED_ACTION, LIVE_ENVS_SQL, LOCK_RUNNING_SQL, PAUSE_SQL, SERVICE_ENVS_SQL } from './pause.ts';
 
 // The databases are never reached: the company list (the `companies` seam) is empty or blocked by the test.
 const system = { system: () => Promise.reject(new Error('not in this test')) } as unknown as SystemDatabase<unknown>;
@@ -176,9 +182,100 @@ describe('ReverifySweep audit rows', () => {
     });
     const gone = { look: () => Promise.resolve('not_found' as const) };
     const result = await sweepWith({ app: db, probe: gone, clock: () => NOW }).reverify(ORG, DOMAIN);
-    expect(result).toEqual({ status: 'looked', look: 'not_found', decision: 'missing', pagesReleased: 0 });
+    expect(result).toEqual({ status: 'looked', look: 'not_found', decision: 'missing', pagesReleased: 0, checksPaused: 0 });
     const rows = audits(calls);
     expect(rows.map((call) => [call.values[2], call.values[3], call.values[4], call.values[6]])).toEqual([[REVERIFY_ACTIONS.missing, 'domain', DOMAIN, 'system']]);
+  });
+
+  describe('a release pauses the cloud checks over the limits (T-353)', () => {
+    const SERVICE = '00000000-0000-7000-8000-0000000000e1';
+    const ENV = '00000000-0000-7000-8000-0000000000e2';
+    const FAST = '00000000-0000-7000-8000-0000000000c1';
+    const SLOW = '00000000-0000-7000-8000-0000000000c2';
+    const ELSEWHERE = '00000000-0000-7000-8000-0000000000c3';
+    const check = (id: string, host: string, interval: number, minute: number): Record<string, unknown> => ({
+      id,
+      service_id: SERVICE,
+      kind: 'tcp',
+      config: { host, port: 443 },
+      interval_s: interval,
+      run_from: ['fra'],
+      env_ids: null,
+      created_at: new Date(NOW - 86_400_000 + minute * 60_000),
+      cloud_paused_reason: null,
+    });
+
+    function released(page = 20_000): { result: Promise<unknown>; calls: Call[] } {
+      let stamp: Date | null = null;
+      const row = (): Record<string, unknown> => ({
+        id: DOMAIN,
+        domain: 'example.com',
+        method: 'dns',
+        challenge: 'dozor-verify-0123456789abcdef',
+        verified_at: CONFIRMED_AT,
+        last_checked_at: stamp,
+      });
+      const checks = [check(FAST, 'db.example.com', 60, 1), check(SLOW, 'api.example.com', 300, 2), check(ELSEWHERE, 'other.example.org', 60, 3)];
+      const { app: db, calls } = recording((sql, values) => {
+        if (sql === STAMP_SQL) stamp = values[2] instanceof Date ? values[2] : null;
+        if (sql === STAMP_LOCK_SQL || sql === ROWS_LOCK_SQL) return [row()];
+        // a streak opened four days ago: past the grace of 72 h, the look releases
+        if (sql === STREAK_SQL) return [{ action: REVERIFY_ACTIONS.missing, since: new Date(NOW - 4 * 86_400_000).toISOString() }];
+        if (sql === RELEASE_SQL) return [{ id: DOMAIN }];
+        if (sql === LIVE_ENVS_SQL) return [{ id: ENV }];
+        if (sql === CHECKS_PAGE_SQL) {
+          const after = values[1] instanceof Date ? values[1].getTime() : null;
+          const limit = Number(values[3]);
+          return checks.filter((entry) => after === null || (entry['created_at'] as Date).getTime() > after).slice(0, limit);
+        }
+        if (sql === SERVICE_ENVS_SQL) return [];
+        if (sql === LOCK_RUNNING_SQL || sql === PAUSE_SQL) return (values[1] as string[]).map((id) => ({ id }));
+        return [];
+      });
+      const gone = { look: () => Promise.resolve('not_found' as const) };
+      return { result: sweepWith({ app: db, probe: gone, clock: () => NOW, checksPage: page }).reverify(ORG, DOMAIN), calls };
+    }
+
+    it('only the check under the minimum interval on the released host is paused, audited by system; the lock order holds', async () => {
+      const { result, calls } = released();
+      await expect(result).resolves.toEqual({ status: 'looked', look: 'not_found', decision: 'release', pagesReleased: 0, checksPaused: 1 });
+      const paused = calls.find((call) => call.sql === PAUSE_SQL);
+      expect(paused?.values.slice(0, 3)).toEqual([ORG, [FAST], 'domain_revoked']);
+      const entries = audits(calls).filter((call) => call.values[2] === CLOUD_PAUSED_ACTION);
+      expect(entries.map((call) => [call.values[3], call.values[4], call.values[6]])).toEqual([['check', FAST, 'system']]);
+      const diff = JSON.parse(String(entries[0]?.values[5])) as { before: unknown; after: Record<string, unknown> };
+      expect(diff.before).toEqual({ cloud_paused_reason: null, cloud_paused_at: null });
+      expect(diff.after).toMatchObject({ cloud_paused_reason: 'domain_revoked', domain: 'example.com', domain_id: DOMAIN, cause: 'proof_gone' });
+      // the company KEY SHARE, the pages, the company NO KEY UPDATE, then the domain rows; the checks only after the release
+      const order = calls.map((call) => call.sql);
+      const at = (sql: string): number => order.lastIndexOf(sql);
+      expect(at(SHARE_COMPANY_SQL)).toBeLessThan(at(COVERED_PAGES_SQL));
+      expect(at(COVERED_PAGES_SQL)).toBeLessThan(at(SERIALISE_COMPANY_SQL));
+      expect(at(SERIALISE_COMPANY_SQL)).toBeLessThan(at(ROWS_LOCK_SQL));
+      expect(at(RELEASE_SQL)).toBeLessThan(order.indexOf(CHECKS_PAGE_SQL));
+      expect(at(LOCK_RUNNING_SQL)).toBeLessThan(at(PAUSE_SQL));
+    });
+
+    it('every check is read, a page at a time: the same plan with pages of one', async () => {
+      const { result, calls } = released(1);
+      await expect(result).resolves.toMatchObject({ decision: 'release', checksPaused: 1 });
+      expect(calls.filter((call) => call.sql === CHECKS_PAGE_SQL)).toHaveLength(4);
+      expect(calls.find((call) => call.sql === PAUSE_SQL)?.values[1]).toEqual([FAST]);
+    });
+
+    it('a look that keeps the confirmation takes no company lock and pauses nothing', async () => {
+      let stamp: Date | null = null;
+      const { app: db, calls } = recording((sql, values) => {
+        if (sql === STAMP_SQL) stamp = values[2] instanceof Date ? values[2] : null;
+        return sql === STAMP_LOCK_SQL || sql === ROWS_LOCK_SQL
+          ? [{ id: DOMAIN, domain: 'example.com', method: 'dns', challenge: 'dozor-verify-0123456789abcdef', verified_at: CONFIRMED_AT, last_checked_at: stamp }]
+          : [];
+      });
+      const found = { look: () => Promise.resolve('verified' as const) };
+      await expect(sweepWith({ app: db, probe: found, clock: () => NOW }).reverify(ORG, DOMAIN)).resolves.toMatchObject({ decision: 'keep', checksPaused: 0 });
+      expect(calls.map((call) => call.sql)).not.toContain(SERIALISE_COMPANY_SQL);
+      expect(calls.map((call) => call.sql)).not.toContain(CHECKS_PAGE_SQL);
+    });
   });
 });
 

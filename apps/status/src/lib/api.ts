@@ -7,7 +7,9 @@
 //      fresh answers for PUBLIC_CACHE_SECONDS (30 s, the contract), an unknown page (404) for the same time, parallel misses of one
 //      path share one request, and when a refresh fails (network, 5xx, 429) the last good answer is served for up to STALE_MS,
 //      marked `stale` so the page can say the data may be delayed.
-//  - Reads and writes pass the visitor's address on as X-Forwarded-For (used by the API only from a trusted proxy).
+//  - Reads and writes pass the visitor's address on as X-Forwarded-For (used by the API only from a trusted proxy). The callers give
+//    `visitorAddressOf` (visitor.ts): the socket's address, or behind a proxy listed in STATUS_TRUSTED_PROXIES the nearest forwarded
+//    address that is not a listed proxy, so each visitor has its own bucket of the API's address limit.
 import { ErrorResponseTolerant, Slug } from '@dozor/contracts/common';
 import {
   PUBLIC_CACHE_SECONDS,
@@ -113,7 +115,7 @@ const notFound: ApiFailure = { ok: false, status: 404, code: 'not_found', field:
 
 function headersFor(accept: string, clientAddress: string | null): Record<string, string> {
   const headers: Record<string, string> = { accept };
-  // Only the visitor's own address (not a chain the visitor could have written): Astro's clientAddress is the socket's.
+  // Only the visitor's own address (visitor.ts), never a chain the visitor could have written.
   if (clientAddress !== null && clientAddress !== '') headers['x-forwarded-for'] = clientAddress;
   return headers;
 }

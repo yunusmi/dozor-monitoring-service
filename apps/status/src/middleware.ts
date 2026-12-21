@@ -5,10 +5,12 @@
 // `/feed.rss` are served by the routes of that page (an Astro rewrite: `Astro.url` keeps the server's own origin); anything else, and
 // any unknown or unverified host, is the 404 page. The Host is read from the request as the visitor sent it. X-Forwarded-Host is
 // never read and `security.allowedDomains` stays unset, so no request header can choose the origin Astro builds URLs from (README).
+// X-Forwarded-For is read only from a proxy listed in STATUS_TRUSTED_PROXIES (lib/visitor.ts), for the visitor address sent to the API.
 import { defineMiddleware } from 'astro:middleware';
 import { t } from './i18n';
 import { apiBase, customHostPath, getDomainPage, markCustomHost, markRewritten, ownHosts, routeOfHost, wasRewritten } from './lib/api';
 import { viewStateOf } from './lib/view-state';
+import { trustedProxiesFromEnv, visitorAddressOf } from './lib/visitor';
 
 // Check STATUS_API_URL when the server loads its middleware: a broken value is logged once here instead of hiding behind 503 pages.
 try {
@@ -16,6 +18,8 @@ try {
 } catch {
   // logged by apiBase; every page then answers 503 until the setting is fixed
 }
+// The same for STATUS_TRUSTED_PROXIES: a broken value is logged once at start (lib/visitor.ts) and no proxy is trusted.
+trustedProxiesFromEnv();
 
 /** Read once at start, like STATUS_API_URL; null: custom domains are off (no own host configured), every host as before. */
 const OWN_HOSTS = ownHosts();
@@ -45,15 +49,6 @@ interface RouteContext {
   rewrite(payload: string): Promise<Response>;
 }
 
-function clientAddressOf(context: RouteContext): string | null {
-  try {
-    return context.clientAddress;
-  } catch {
-    // not known to the adapter: nothing is forwarded
-    return null;
-  }
-}
-
 /** The API could not say which page a host shows (and has no earlier answer): not cached, try again later. */
 function unavailable(url: URL): Response {
   return new Response(t(viewStateOf(url).locale, 'error.text'), {
@@ -70,7 +65,7 @@ async function route(context: RouteContext, next: Next): Promise<Response> {
   // Built assets, should the adapter ever pass them on (the standalone server answers them before any middleware).
   if (context.url.pathname.startsWith('/_astro/')) return next();
   if (host.kind === 'unknown') return next('/404');
-  const found = await getDomainPage(host.host, clientAddressOf(context));
+  const found = await getDomainPage(host.host, visitorAddressOf(context));
   if (!found.ok) return found.status === 404 ? next('/404') : unavailable(context.url);
   const target = customHostPath(context.url.pathname, found.data.page);
   if (target === null) return next('/404');

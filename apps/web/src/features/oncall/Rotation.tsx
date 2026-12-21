@@ -3,6 +3,7 @@ import { ArrowLeft } from '@phosphor-icons/react/dist/ssr/ArrowLeft';
 import { ArrowRight } from '@phosphor-icons/react/dist/ssr/ArrowRight';
 import { DotsSixVertical } from '@phosphor-icons/react/dist/ssr/DotsSixVertical';
 import { useEffect, useId, useRef, useState, type DragEvent } from 'react';
+import { Avatar } from './Avatar';
 import { messages } from './messages';
 import { initials, move } from './model';
 
@@ -124,7 +125,7 @@ export function Rotation({ heading, members, nameOf, hint, canEdit, problem, bus
               onDrop={canEdit ? drop(i) : undefined}
               onDragEnd={() => { setDrag(null); setOver(null); }}
             >
-              <span className="oncall-avatar" aria-hidden="true">{initials(name)}</span>
+              <Avatar initials={initials(name)} />
               <span className="oncall-chip-name">{name}</span>
               {canEdit ? (
                 <span className="oncall-chip-tools">

@@ -12,7 +12,7 @@ import type { ApiDatabase } from '../../app/index.ts';
 import { hasOnlyIdentifierKeys } from './bounded-json.ts';
 import { closeOnline, markOffline, type OfflineReport, type Query } from './incidents.ts';
 import type { Discovery } from './discoveries.ts';
-import { edgeKey, matchedServices, MAX_TRAFFIC_EDGES_PER_DISCOVERY, newTrafficEdges, TRAFFIC_DEP_ACTION, TRAFFIC_DEP_OBJECT } from './traffic-deps.ts';
+import { edgeKey, matchedServices, MAX_TRAFFIC_EDGES_PER_DISCOVERY, newTrafficEdges, TRAFFIC_DEP_ACTION, TRAFFIC_DEP_OBJECT, type TrafficEdge } from './traffic-deps.ts';
 import type { AgentParams } from './params.ts';
 import { agentLocation, readResult, type ResultMessage, roundOf } from './results.ts';
 
@@ -347,8 +347,9 @@ export class AgentStore {
 
   /**
    * Dependencies found by the agent (T-401, traffic-deps.ts): from the stored list of the agent, unconfirmed `traffic` edges from each
-   * service checked through the agent to each service at a discovered address, at most MAX_TRAFFIC_EDGES_PER_DISCOVERY, each pair once
-   * (an existing edge is never touched, a pair suggested before never again). Its own transaction, after the list was written: the row
+   * service checked through the agent to each service at a discovered address, at most MAX_TRAFFIC_EDGES_PER_DISCOVERY pairs, each pair
+   * once (an existing edge is never touched but remembered, a pair whose reverse edge counts is skipped, a remembered pair never again;
+   * the memory is audit_log, kept by the pruning of T-329). Its own transaction, after the list was written: the row
    * of the company is locked first (FOR NO KEY UPDATE, as every writer of dependencies, services/store.ts serialiseCompany), the agent
    * row is not locked at all, so the order of locks never meets the one of writeDiscoveries. Every written edge has its audit entry.
    */
@@ -373,39 +374,56 @@ export class AgentStore {
       const matched = matchedServices(discovered, addresses).filter((id) => id !== '');
       if (matched.length === 0) return { written: 0, more: false };
 
-      // What is known already: every edge of these services (any source or state) and every pair suggested before (its audit entry).
-      const known = new Set<string>();
-      const existing = await query('SELECT service_id, depends_on_id FROM service_deps WHERE org_id = $1 AND service_id = ANY ($2::uuid[])', [orgId, from]);
-      for (const row of existing) known.add(edgeKey(str(row['service_id']), str(row['depends_on_id'])));
-      const suggested = await query(
+      // What is known already: the edges from or to these services (any source or state; the reverse ones for "already counts the other
+      // way") and every pair with a memory entry (TRAFFIC_DEP_ACTION in audit_log).
+      const existing = new Set<string>();
+      const confirmed = new Set<string>();
+      const edgeRows = await query(
+        `SELECT service_id, depends_on_id, (source = 'manual' OR confirmed_at IS NOT NULL) AS counts FROM service_deps
+          WHERE org_id = $1 AND (service_id = ANY ($2::uuid[]) OR depends_on_id = ANY ($2::uuid[]))`,
+        [orgId, from],
+      );
+      for (const row of edgeRows) {
+        const key = edgeKey(str(row['service_id']), str(row['depends_on_id']));
+        existing.add(key);
+        if (row['counts'] === true) confirmed.add(key);
+      }
+      const remembered = new Set<string>();
+      const memory = await query(
         'SELECT object_id FROM audit_log WHERE org_id = $1 AND object_type = $2 AND action = $3 AND left(object_id, 36) = ANY ($4::text[])',
         [orgId, TRAFFIC_DEP_OBJECT, TRAFFIC_DEP_ACTION, from],
       );
-      for (const row of suggested) known.add(str(row['object_id']));
-      const picked = newTrafficEdges({ from, matched, known, max: MAX_TRAFFIC_EDGES_PER_DISCOVERY });
-      if (picked.edges.length === 0) return { written: 0, more: picked.more };
+      for (const row of memory) remembered.add(str(row['object_id']));
+      const picked = newTrafficEdges({ from, matched, known: { remembered, existing, confirmed }, max: MAX_TRAFFIC_EDGES_PER_DISCOVERY });
+      if (picked.edges.length === 0 && picked.noted.length === 0) return { written: 0, more: picked.more };
 
       // KEY SHARE on both ends: a service deleted meanwhile is left out instead of failing the insert on its foreign key.
-      const ids = [...new Set(picked.edges.flatMap((e) => [e.from, e.to]))].sort();
-      const alive = new Set((await query('SELECT id FROM services WHERE org_id = $1 AND id = ANY ($2::uuid[]) ORDER BY id FOR KEY SHARE', [orgId, ids])).map((row) => str(row['id'])));
-      const edges = picked.edges.filter((e) => alive.has(e.from) && alive.has(e.to));
-      if (edges.length === 0) return { written: 0, more: picked.more };
-      const inserted = await query(
-        `INSERT INTO service_deps (org_id, service_id, depends_on_id, source)
-         SELECT $1, (e ->> 'from')::uuid, (e ->> 'to')::uuid, 'traffic' FROM jsonb_array_elements($2::jsonb) AS e
-         ON CONFLICT (org_id, service_id, depends_on_id) DO NOTHING
-         RETURNING service_id, depends_on_id`,
-        [orgId, JSON.stringify(edges)],
-      );
-      if (inserted.length > 0) {
-        const entries = inserted.map((row) => {
-          const edge = { from: str(row['service_id']), to: str(row['depends_on_id']) };
-          return {
-            id: randomUUID(),
-            key: edgeKey(edge.from, edge.to),
-            diff: { after: { service_id: edge.from, depends_on_id: edge.to, source: 'traffic', confirmed: false, agent_id: agent.agentId } },
-          };
-        });
+      let edges = picked.edges;
+      let inserted: TrafficEdge[] = [];
+      if (edges.length > 0) {
+        const ids = [...new Set(edges.flatMap((e) => [e.from, e.to]))].sort();
+        const alive = new Set((await query('SELECT id FROM services WHERE org_id = $1 AND id = ANY ($2::uuid[]) ORDER BY id FOR KEY SHARE', [orgId, ids])).map((row) => str(row['id'])));
+        edges = edges.filter((e) => alive.has(e.from) && alive.has(e.to));
+      }
+      if (edges.length > 0) {
+        const rows = await query(
+          `INSERT INTO service_deps (org_id, service_id, depends_on_id, source)
+           SELECT $1, (e ->> 'from')::uuid, (e ->> 'to')::uuid, 'traffic' FROM jsonb_array_elements($2::jsonb) AS e
+           ON CONFLICT (org_id, service_id, depends_on_id) DO NOTHING
+           RETURNING service_id, depends_on_id`,
+          [orgId, JSON.stringify(edges)],
+        );
+        inserted = rows.map((row) => ({ from: str(row['service_id']), to: str(row['depends_on_id']) }));
+      }
+      // One memory entry per pair: a written edge says what it wrote; a pair whose edge was there already (read above, or an insert
+      // that met one) says so, nothing of the edge changed.
+      const written = new Set(inserted.map((e) => edgeKey(e.from, e.to)));
+      const unchanged = [...picked.noted, ...edges.filter((e) => !written.has(edgeKey(e.from, e.to)))];
+      const entries = [
+        ...inserted.map((e) => ({ e, after: { service_id: e.from, depends_on_id: e.to, source: 'traffic', confirmed: false, agent_id: agent.agentId } })),
+        ...unchanged.map((e) => ({ e, after: { service_id: e.from, depends_on_id: e.to, edge_existed: true, agent_id: agent.agentId } })),
+      ].map(({ e, after }) => ({ id: randomUUID(), key: edgeKey(e.from, e.to), diff: { after } }));
+      if (entries.length > 0) {
         await query(
           `INSERT INTO audit_log (org_id, id, actor_type, action, object_type, object_id, diff, source)
            SELECT $1, (e ->> 'id')::uuid, 'system', $2, $3, e ->> 'key', e -> 'diff', 'system' FROM jsonb_array_elements($4::jsonb) AS e`,

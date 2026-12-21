@@ -200,13 +200,65 @@ describe('dependencies found by the agent (T-401)', () => {
         { from: api, to: removed, source: 'traffic', confirmedAt: null },
       ]),
     );
-    // existing edges got no audit entry of a suggestion
-    expect((await suggestionsOf(a)).filter((row) => String(row['object_id']).startsWith(api)).map((row) => row['object_id'])).toEqual([edgeKey(api, removed)]);
+    // one memory entry per matched pair: the written edge, and "the edge existed" for the three that were there
+    const memory = (await suggestionsOf(a)).filter((row) => String(row['object_id']).startsWith(api));
+    expect(memory.map((row) => row['object_id']).sort()).toEqual([edgeKey(api, manual), edgeKey(api, confirmed), edgeKey(api, unconfirmed), edgeKey(api, removed)].sort());
+    expect(memory.find((row) => row['object_id'] === edgeKey(api, manual))?.['diff']).toEqual({
+      after: { service_id: api, depends_on_id: manual, edge_existed: true, agent_id: agent.agentId },
+    });
     // a person removes (rejects) the suggestion: later lists never bring it back
     await db.tenant(a.orgId, ({ query }) => query('DELETE FROM service_deps WHERE org_id = $1 AND service_id = $2 AND depends_on_id = $3', [a.orgId, api, removed]));
     await discover(agent, list);
     expect(await store.suggestTrafficDeps(agent)).toEqual({ written: 0, more: false });
     expect((await edgesOf(a)).some((e) => e.from === api && e.to === removed)).toBe(false);
+    // and no second memory entry for any pair
+    expect((await suggestionsOf(a)).filter((row) => String(row['object_id']).startsWith(api))).toHaveLength(4);
+  });
+
+  it('a manual edge the agent matched and a person then removed never comes back as a suggestion (review r1)', async () => {
+    const agent = await agentOf(a);
+    const api = await service(a, 'http', 'http://10.47.0.1:8080');
+    const target = await service(a, 'postgres', '10.47.0.5');
+    await checkThrough(a, api, [agent.agentId]);
+    await db.tenant(a.orgId, ({ models, transaction, orgId }) =>
+      models.ServiceDep.create({ orgId, serviceId: api, dependsOnId: target, source: 'manual', confirmedAt: new Date() }, { transaction }),
+    );
+    await discover(agent, [pg('10.47.0.5')]);
+    expect(await store.suggestTrafficDeps(agent)).toEqual({ written: 0, more: false });
+    expect((await suggestionsOf(a)).map((row) => row['object_id'])).toContain(edgeKey(api, target));
+    await db.tenant(a.orgId, ({ query }) => query('DELETE FROM service_deps WHERE org_id = $1 AND service_id = $2 AND depends_on_id = $3', [a.orgId, api, target]));
+    await discover(agent, [pg('10.47.0.5')]);
+    expect(await store.suggestTrafficDeps(agent)).toEqual({ written: 0, more: false });
+    expect((await edgesOf(a)).some((e) => e.from === api)).toBe(false);
+  });
+
+  it('a pair whose reverse edge counts (manual or confirmed) is skipped; an unconfirmed reverse edge does not stop it (review r1)', async () => {
+    const agent = await agentOf(a);
+    const api = await service(a, 'http', 'http://10.48.0.1:8080');
+    const worker = await service(a, 'http', 'http://10.48.0.2:8080');
+    const db1 = await service(a, 'postgres', '10.48.0.5');
+    const cache = await service(a, 'redis', '10.48.0.6');
+    const queue = await service(a, 'kafka', '10.48.0.7');
+    await checkThrough(a, api, [agent.agentId]);
+    await db.tenant(a.orgId, async ({ models, transaction, orgId }) => {
+      // db1 -> api confirmed traffic, worker -> api manual, cache -> api unconfirmed traffic
+      await models.ServiceDep.create({ orgId, serviceId: db1, dependsOnId: api, source: 'traffic', confirmedAt: new Date() }, { transaction });
+      await models.ServiceDep.create({ orgId, serviceId: worker, dependsOnId: api, source: 'manual', confirmedAt: new Date() }, { transaction });
+      await models.ServiceDep.create({ orgId, serviceId: cache, dependsOnId: api, source: 'traffic', confirmedAt: null }, { transaction });
+    });
+    await discover(agent, [pg('10.48.0.5'), http('10.48.0.2', 8080), { kind: 'redis', host: '10.48.0.6', port: 6379 }, { kind: 'kafka', host: '10.48.0.7', port: 9092 }]);
+    expect(await store.suggestTrafficDeps(agent)).toEqual({ written: 2, more: false });
+    expect(sorted((await edgesOf(a)).filter((e) => e.from === api))).toEqual(
+      sorted([
+        { from: api, to: cache, source: 'traffic', confirmedAt: null },
+        { from: api, to: queue, source: 'traffic', confirmedAt: null },
+      ]),
+    );
+    // the skipped pairs get no memory: once the reverse edge is gone, they may be suggested
+    expect((await suggestionsOf(a)).map((row) => row['object_id'])).not.toContain(edgeKey(api, db1));
+    await db.tenant(a.orgId, ({ query }) => query('DELETE FROM service_deps WHERE org_id = $1 AND service_id = $2 AND depends_on_id = $3', [a.orgId, db1, api]));
+    expect(await store.suggestTrafficDeps(agent)).toEqual({ written: 1, more: false });
+    expect((await edgesOf(a)).some((e) => e.from === api && e.to === db1)).toBe(true);
   });
 
   it(`at most ${MAX_TRAFFIC_EDGES_PER_DISCOVERY} edges per list; the rest with the next ones, each once`, async () => {

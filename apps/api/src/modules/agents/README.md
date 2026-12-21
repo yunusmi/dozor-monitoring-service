@@ -242,11 +242,16 @@ The discovery is a port scan (no packet capture): it knows what listens, not who
   itself. Hosts compare as lower-case text (IPv6 without brackets); a URL without a port takes 80/443, a host list without a port takes
   the standard port of the service type (postgres 5432, redis 6379, rabbitmq 5672, kafka 9092), other types match only with a port.
 - The edge is `source = 'traffic'`, `confirmed_at = NULL`, inserted `ON CONFLICT DO NOTHING`: an existing edge (manual, confirmed or
-  not) is never touched. Each written edge gets an audit entry (actor `system`, source `system`, action `agents.trafficDep`,
-  object_type `service_dep`, object_id `<from>/<to>`). That entry is also the memory: a pair with one is never suggested again, so an
-  edge a person removed (the only "reject" of the data model) does not come back. This relies on audit_log keeping the entries; if
-  they were ever purged, a removed suggestion could return once.
-- At most `MAX_TRAFFIC_EDGES_PER_DISCOVERY` (100) per call, ordered by (from, to); the rest come with later lists.
+  not) is never touched. A pair whose reverse edge counts (B->A manual or confirmed) is skipped: the person already said which way
+  the dependency goes.
+- Memory: every pair the agent matched gets ONE audit entry (actor `system`, source `system`, action `agents.trafficDep`, object_type
+  `service_dep`, object_id `<from>/<to>`): `after` is the written edge, or `edge_existed: true` when an edge of that pair was there
+  already (nothing of it changed). A pair with an entry is never suggested again, so an edge a person removed (the only "reject" of the
+  data model), a manual one too, does not come back.
+- The memory depends on the audit pruning of T-329 (Q-62, 365 days): its acceptance keeps the newest `service_dep` /
+  `agents.trafficDep` row per object_id. Pruning those rows without that rule would let a removed edge be suggested again.
+- At most `MAX_TRAFFIC_EDGES_PER_DISCOVERY` (100) pairs per call (written edges and memory entries together), ordered by (from, to); the
+  rest come with later lists.
 - Locks: the row of the company first (`FOR NO KEY UPDATE`, as every writer of dependencies), then `FOR KEY SHARE` on both ends of the
   chosen edges (a service deleted meanwhile is left out). The agent row is not locked here, so the lock order never meets
   writeDiscoveries'.

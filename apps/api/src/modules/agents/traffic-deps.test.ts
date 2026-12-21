@@ -92,46 +92,70 @@ describe('services at a discovered address (T-401)', () => {
   });
 });
 
-describe('the edges to write (T-401)', () => {
+describe('the edges to write and the pairs to remember (T-401)', () => {
+  const none = (): { remembered: Set<string>; existing: Set<string>; confirmed: Set<string> } => ({ remembered: new Set(), existing: new Set(), confirmed: new Set() });
+  const keys = (...pairs: [string, string][]): Set<string> => new Set(pairs.map(([f, t]) => edgeKey(f, t)));
+
   it('every pair from × matched, ordered, never a service to itself', () => {
-    expect(newTrafficEdges({ from: ['b', 'a'], matched: ['c', 'a', 'b'], known: new Set(), max: 10 })).toEqual({
+    expect(newTrafficEdges({ from: ['b', 'a'], matched: ['c', 'a', 'b'], known: none(), max: 10 })).toEqual({
       edges: [
         { from: 'a', to: 'b' },
         { from: 'a', to: 'c' },
         { from: 'b', to: 'a' },
         { from: 'b', to: 'c' },
       ],
+      noted: [],
       more: false,
     });
-    expect(newTrafficEdges({ from: ['a'], matched: ['a'], known: new Set(), max: 10 })).toEqual({ edges: [], more: false });
+    expect(newTrafficEdges({ from: ['a'], matched: ['a'], known: none(), max: 10 })).toEqual({ edges: [], noted: [], more: false });
   });
 
-  it('a known pair (an edge of any state, or one suggested before) is left out; repeats are merged', () => {
-    expect(newTrafficEdges({ from: ['a', 'a'], matched: ['b', 'c', 'c'], known: new Set([edgeKey('a', 'b')]), max: 10 })).toEqual({
-      edges: [{ from: 'a', to: 'c' }],
+  it('a remembered pair: nothing at all, whatever the edge is now; repeats are merged', () => {
+    const known = { ...none(), remembered: keys(['a', 'b']) };
+    expect(newTrafficEdges({ from: ['a', 'a'], matched: ['b', 'c', 'c'], known, max: 10 })).toEqual({ edges: [{ from: 'a', to: 'c' }], noted: [], more: false });
+    const alsoThere = { ...none(), remembered: keys(['a', 'b']), existing: keys(['a', 'b']), confirmed: keys(['a', 'b']) };
+    expect(newTrafficEdges({ from: ['a'], matched: ['b'], known: alsoThere, max: 10 })).toEqual({ edges: [], noted: [], more: false });
+  });
+
+  it('an existing edge without memory (manual, confirmed or not): not written, only noted, so its removal is never undone', () => {
+    const known = { ...none(), existing: keys(['a', 'b'], ['a', 'c']), confirmed: keys(['a', 'b']) };
+    expect(newTrafficEdges({ from: ['a'], matched: ['b', 'c', 'd'], known, max: 10 })).toEqual({
+      edges: [{ from: 'a', to: 'd' }],
+      noted: [
+        { from: 'a', to: 'b' },
+        { from: 'a', to: 'c' },
+      ],
       more: false,
     });
-    expect(newTrafficEdges({ from: ['a'], matched: ['b'], known: new Set([edgeKey('a', 'b')]), max: 10 })).toEqual({ edges: [], more: false });
-    // the reverse pair is another edge
-    expect(newTrafficEdges({ from: ['b'], matched: ['a'], known: new Set([edgeKey('a', 'b')]), max: 10 }).edges).toEqual([{ from: 'b', to: 'a' }]);
   });
 
-  it('at most max: exactly max is not "more"; one over is; the next call with the written ones known goes on', () => {
+  it('the reverse edge counts (B->A manual or confirmed): A->B is skipped; an unconfirmed reverse edge does not stop it', () => {
+    const counted = { ...none(), existing: keys(['b', 'a']), confirmed: keys(['b', 'a']) };
+    expect(newTrafficEdges({ from: ['a'], matched: ['b'], known: counted, max: 10 })).toEqual({ edges: [], noted: [], more: false });
+    const unconfirmed = { ...none(), existing: keys(['b', 'a']) };
+    expect(newTrafficEdges({ from: ['a'], matched: ['b'], known: unconfirmed, max: 10 }).edges).toEqual([{ from: 'a', to: 'b' }]);
+    // a confirmed edge of another pair is no reason
+    const other = { ...none(), existing: keys(['b', 'c']), confirmed: keys(['b', 'c']) };
+    expect(newTrafficEdges({ from: ['a'], matched: ['b'], known: other, max: 10 }).edges).toEqual([{ from: 'a', to: 'b' }]);
+  });
+
+  it('at most max pairs, edges and notes together: exactly max is not "more"; one over is; the next call goes on', () => {
     const from = ['f'];
     const matched = Array.from({ length: 5 }, (_, i) => `t${String(i)}`);
-    expect(newTrafficEdges({ from, matched, known: new Set(), max: 5 })).toMatchObject({ more: false });
-    const first = newTrafficEdges({ from, matched, known: new Set(), max: 3 });
-    expect(first.edges.map((e) => e.to)).toEqual(['t0', 't1', 't2']);
-    expect(first.more).toBe(true);
-    const next = newTrafficEdges({ from, matched, known: new Set(first.edges.map((e) => edgeKey(e.from, e.to))), max: 3 });
-    expect(next).toEqual({ edges: [{ from: 'f', to: 't3' }, { from: 'f', to: 't4' }], more: false });
-    expect(newTrafficEdges({ from, matched, known: new Set(), max: 0 })).toEqual({ edges: [], more: true });
+    expect(newTrafficEdges({ from, matched, known: none(), max: 5 })).toMatchObject({ more: false });
+    const known = { ...none(), existing: keys(['f', 't0']) };
+    const first = newTrafficEdges({ from, matched, known, max: 3 });
+    expect(first).toEqual({ edges: [{ from: 'f', to: 't1' }, { from: 'f', to: 't2' }], noted: [{ from: 'f', to: 't0' }], more: true });
+    const remembered = new Set([...first.edges, ...first.noted].map((e) => edgeKey(e.from, e.to)));
+    const next = newTrafficEdges({ from, matched, known: { ...known, remembered }, max: 3 });
+    expect(next).toEqual({ edges: [{ from: 'f', to: 't3' }, { from: 'f', to: 't4' }], noted: [], more: false });
+    expect(newTrafficEdges({ from, matched, known: none(), max: 0 })).toEqual({ edges: [], noted: [], more: true });
     expect(MAX_TRAFFIC_EDGES_PER_DISCOVERY).toBe(100);
   });
 
   it('a max that is not a count is refused, never treated as unbounded', () => {
     for (const max of [Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY]) {
-      expect(() => newTrafficEdges({ from: ['a'], matched: ['b'], known: new Set(), max })).toThrow(RangeError);
+      expect(() => newTrafficEdges({ from: ['a'], matched: ['b'], known: none(), max })).toThrow(RangeError);
     }
   });
 });

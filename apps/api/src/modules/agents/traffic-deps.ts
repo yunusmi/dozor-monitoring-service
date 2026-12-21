@@ -6,8 +6,10 @@
 //          is not stored), so this is the "service the discovery belongs to" (decision of T-401).
 //   to   = each service whose address is a discovered host:port; never the service itself.
 // The edge is source `traffic`, unconfirmed (it does not count for root cause or cycles until a person confirms it, Q-39). It is
-// suggested ONCE per pair: an existing edge of any source or state is never touched, and a pair suggested before (its audit entry) is
-// not suggested again, so an edge a person removed (rejected) does not come back. Pure: no I/O, the store reads and writes.
+// suggested ONCE per pair: an existing edge of any source or state is never touched, a pair whose reverse edge counts is skipped, and
+// every pair the agent matched gets one audit entry (written edge, or an edge that existed then) that is its memory, so an edge a
+// person removed (rejected, a manual one too) does not come back. The memory lives in audit_log; the pruning of T-329 (Q-62) keeps
+// the newest entry of TRAFFIC_DEP_OBJECT / TRAFFIC_DEP_ACTION per object_id. Pure: no I/O, the store reads and writes.
 import type { SERVICE_TYPES } from '@dozor/contracts/common';
 
 type ServiceType = (typeof SERVICE_TYPES)[number];
@@ -15,7 +17,11 @@ type ServiceType = (typeof SERVICE_TYPES)[number];
 /** At most this many edges are written for one discover.result; the rest follow with later lists (ordered, so the same ones first). */
 export const MAX_TRAFFIC_EDGES_PER_DISCOVERY = 100;
 
-/** The audit entry of a suggested edge, also the memory of "suggested once" (object_id is `<from>/<to>`). */
+/**
+ * The audit entry of a pair the agent matched, also the memory of "suggested once" (object_id is `<from>/<to>`). T-329 must keep the
+ * newest entry of this object type and action per object_id when it prunes audit_log (its acceptance); otherwise a removed edge could
+ * be suggested again after the pruning.
+ */
 export const TRAFFIC_DEP_ACTION = 'agents.trafficDep';
 export const TRAFFIC_DEP_OBJECT = 'service_dep';
 
@@ -108,28 +114,46 @@ export function matchedServices(discovered: readonly Endpoint[], addresses: read
   return [...matched].sort();
 }
 
+/** What is known of the pairs, as edgeKey sets. */
+export interface PairsKnown {
+  /** Pairs with a memory entry (an audit entry of TRAFFIC_DEP_ACTION): done for good, whatever happened to the edge since. */
+  readonly remembered: ReadonlySet<string>;
+  /** Edges that exist now, any source or state. */
+  readonly existing: ReadonlySet<string>;
+  /** Edges that count (manual, or traffic confirmed by a person). */
+  readonly confirmed: ReadonlySet<string>;
+}
+
 /**
- * The edges to write: every pair from × matched (ordered by from, then to), without the service itself and without a pair in `known`
- * (an edge that exists, whatever its source or state, or one suggested before); at most `max`. `more`: pairs were left for later.
- * Walks the pairs without building them all, so a large company costs time in proportion, not memory.
+ * What to do with every pair from × matched (ordered by from, then to; never a service to itself), at most `max` pairs in all:
+ *  - remembered: nothing (suggested, or seen as an edge, before; a person may have removed it since);
+ *  - existing (no memory yet): `noted`, only the memory entry is written, so that a person who removes that edge later (a manual one
+ *    too) never gets it back as a suggestion;
+ *  - its reverse edge counts (B->A confirmed or manual): nothing, the person already said which way the dependency goes;
+ *  - otherwise `edges`: written as an unconfirmed traffic edge, with its memory entry.
+ * `more`: pairs were left for a later list. Walks the pairs without building them all.
  */
 export function newTrafficEdges(input: {
   readonly from: readonly string[];
   readonly matched: readonly string[];
-  readonly known: ReadonlySet<string>;
+  readonly known: PairsKnown;
   readonly max: number;
-}): { readonly edges: TrafficEdge[]; readonly more: boolean } {
+}): { readonly edges: TrafficEdge[]; readonly noted: TrafficEdge[]; readonly more: boolean } {
   const { known, max } = input;
   if (!Number.isInteger(max) || max < 0) throw new RangeError('max is not a count');
   const from = [...new Set(input.from)].sort();
   const matched = [...new Set(input.matched)].sort();
   const edges: TrafficEdge[] = [];
+  const noted: TrafficEdge[] = [];
   for (const source of from) {
     for (const target of matched) {
-      if (source === target || known.has(edgeKey(source, target))) continue;
-      if (edges.length >= max) return { edges, more: true };
-      edges.push({ from: source, to: target });
+      const key = edgeKey(source, target);
+      if (source === target || known.remembered.has(key)) continue;
+      const exists = known.existing.has(key);
+      if (!exists && known.confirmed.has(edgeKey(target, source))) continue;
+      if (edges.length + noted.length >= max) return { edges, noted, more: true };
+      (exists ? noted : edges).push({ from: source, to: target });
     }
   }
-  return { edges, more: false };
+  return { edges, noted, more: false };
 }

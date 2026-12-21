@@ -13797,7 +13797,11 @@
         "apps/api/src/modules/auth/**",
         "packages/contracts/src/orgs/**",
         "packages/contracts/src/auth/**",
-        "apps/web/src/features/company/**"
+        "apps/web/src/features/company/**",
+        "apps/api/src/app/pipeline.ts",
+        "apps/api/src/app/company-mfa.test.ts",
+        "apps/api/src/app/company-mfa.integration.ts",
+        "apps/web/src/app/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

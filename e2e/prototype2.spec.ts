@@ -1,21 +1,21 @@
 // Prototype 2 of the handoff (screenshots 24-31, "Dozor - прототип 2.dc.html"): sign-up and onboarding, then the setup screens:
 // environment, on-call, escalation policy, SLO, settings (alert rules). Every screen: screenshot + axe, console and network.
-// Runs with the contract bridge (README.md, D1-D3, T-374). Each test makes its own person and company, so the specs rerun on any slot.
-// Not covered here: the on-call swap/override of screen 28 (blocked by D5, T-375, and it needs a second member).
+// The panel runs as it ships against the real API (T-374 removed the contract bridge). Each test makes its own person and company,
+// so the specs rerun on any slot.
+// Not covered here: the on-call swap/override of screen 28 (the web app has no schedule-create screen yet, and it needs a second member).
 import {
   api,
   emailCode,
   expect,
   heartbeatCheck,
   itemsOf,
-  noteKnown,
   PASSWORD,
   signUpWithCompany,
   test,
   uniqueEmail,
 } from './support/fixtures';
 
-test('sign-up, email code and onboarding (24, 25, 26)', async ({ page, qa, bridgeState }) => {
+test('sign-up, email code and onboarding (24, 25, 26)', async ({ page, qa, companyState }) => {
   const email = uniqueEmail('p2');
   await page.goto('/signup');
   const form = page.getByRole('region', { name: 'Создать аккаунт' });
@@ -49,7 +49,9 @@ test('sign-up, email code and onboarding (24, 25, 26)', async ({ page, qa, bridg
     await expect(page.getByRole('checkbox', { name: 'production' })).toBeDisabled();
     await page.getByRole('button', { name: 'Дальше' }).click();
     await expect(page.getByRole('heading', { name: 'Что будем проверять?' })).toBeVisible();
-    expect(bridgeState.org?.name).toBe('QA Padel');
+    // the company the wizard created is the account's, as GET /me/orgs answers it (the panel loads the same call, T-374)
+    const orgs = await api<{ items: { name: string; role: string }[] }>(page, companyState, 'GET', '/me/orgs');
+    expect(orgs.items.map((o) => [o.name, o.role])).toEqual([['QA Padel', 'owner']]);
   });
 
   await test.step('O3 services (25): http:// is refused with "нужен https"; nothing is saved until an address answers', async () => {
@@ -92,10 +94,10 @@ test('sign-up, email code and onboarding (24, 25, 26)', async ({ page, qa, bridg
 test('S1 environments: a new one is created, a duplicate name is refused, a copy rewrites the addresses (27)', async ({
   page,
   qa,
-  bridgeState,
+  companyState,
 }) => {
-  await signUpWithCompany(page, bridgeState, 'env');
-  await heartbeatCheck(page, bridgeState, 'gateway', 'https://gateway.padel.e2e.test/api');
+  await signUpWithCompany(page, companyState, 'env');
+  await heartbeatCheck(page, companyState, 'gateway', 'https://gateway.padel.e2e.test/api');
   await page.goto('/settings/environments');
   const list = page.getByRole('list', { name: 'Окружения компании' });
   await expect(list.getByRole('listitem')).toHaveCount(2);
@@ -144,35 +146,32 @@ test('S1 environments: a new one is created, a duplicate name is refused, a copy
   });
 });
 
-test('R1 on-call: the empty state and its call to action (28; T-375 D5: the CTA leads to a 404)', async ({
+test('R1 on-call: the empty state, without a call to action while no schedule screen exists (28; T-375 D5)', async ({
   page,
   qa,
-  bridgeState,
+  companyState,
 }) => {
-  await signUpWithCompany(page, bridgeState, 'oncall');
+  await signUpWithCompany(page, companyState, 'oncall');
   await page.goto('/oncall');
   await expect(page.getByRole('heading', { name: 'Дежурства', level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Дежурства не настроены' })).toBeVisible();
   await expect(page.getByText('Без расписания алерты получают все')).toBeVisible();
-  const cta = page.getByRole('button', { name: 'Создать расписание' });
-  await expect(cta).toBeEnabled();
+  // T-375 D5: the dead link to /schedules/new is gone; a button comes back with a schedule-create screen (a schedule is made through
+  // the API in the next test)
+  await expect(page.getByRole('button', { name: 'Создать расписание' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Создать расписание' })).toHaveCount(0);
   await qa.screen('oncall-empty');
-  await cta.click();
-  // Symptom of D5: /schedules/new is no route. When T-375 fixes it this assertion turns red: then assert the schedule form here.
-  await expect(page.getByRole('heading', { name: 'Такой страницы нет' }), 'D5 symptom: the CTA opens the 404 page').toBeVisible();
-  await qa.screen('oncall-cta-404');
-  noteKnown('D5');
 });
 
-test('R1 on-call: a schedule (made through the API) shows who is on call now (28)', async ({ page, qa, bridgeState }) => {
-  await signUpWithCompany(page, bridgeState, 'oncall-api');
-  await api(page, bridgeState, 'PATCH', '/me', { name: 'Аня Ковалёва' });
-  const me = await api<{ id: string }>(page, bridgeState, 'GET', '/me');
+test('R1 on-call: a schedule (made through the API) shows who is on call now (28)', async ({ page, qa, companyState }) => {
+  await signUpWithCompany(page, companyState, 'oncall-api');
+  await api(page, companyState, 'PATCH', '/me', { name: 'Аня Ковалёва' });
+  const me = await api<{ id: string }>(page, companyState, 'GET', '/me');
   // the rotation counts from today in Moscow, and the handover weekday must be the anchor's own (anchor_dow_mismatch otherwise)
   const moscow = new Date(Date.now() + 3 * 3_600_000);
   const today = moscow.toISOString().slice(0, 10);
   const isoDow = moscow.getUTCDay() === 0 ? 7 : moscow.getUTCDay();
-  await api(page, bridgeState, 'POST', '/schedules', {
+  await api(page, companyState, 'POST', '/schedules', {
     name: 'Backend',
     team: null,
     timezone: 'Europe/Moscow',
@@ -189,8 +188,8 @@ test('R1 on-call: a schedule (made through the API) shows who is on call now (28
   await qa.screen('oncall-schedule');
 });
 
-test('R2 escalation policy: created with a level and a recipient (29)', async ({ page, qa, bridgeState }) => {
-  await signUpWithCompany(page, bridgeState, 'policy');
+test('R2 escalation policy: created with a level and a recipient (29)', async ({ page, qa, companyState }) => {
+  await signUpWithCompany(page, companyState, 'policy');
   await page.goto('/settings/escalation');
   await expect(page.getByRole('heading', { name: 'Политик эскалации пока нет' })).toBeVisible();
   await qa.screen('policies-empty');
@@ -206,22 +205,26 @@ test('R2 escalation policy: created with a level and a recipient (29)', async ({
   await expect(page.getByRole('list', { name: 'Получатели уровня 1' }).getByRole('listitem')).not.toContainText(
     'Получателей пока нет',
   );
+  // T-388: a policy names where it applies, or says explicitly that it applies nowhere yet (the checkbox is visually hidden: its label)
+  const nowhere = page.getByRole('checkbox', { name: 'Пока нигде не применять' });
+  await page.getByText('Пока нигде не применять', { exact: true }).click();
+  await expect(nowhere).toBeChecked();
   await page.getByRole('button', { name: 'Сохранить' }).click();
   await expect(page.getByText('Backend критичные').first()).toBeVisible();
   const policies = itemsOf(
-    await api<{ items?: { name: string }[] } | { name: string }[]>(page, bridgeState, 'GET', '/escalation-policies'),
+    await api<{ items?: { name: string }[] } | { name: string }[]>(page, companyState, 'GET', '/escalation-policies'),
   );
   expect(policies.map((p) => p.name)).toContain('Backend критичные');
   await qa.screen('policy-saved');
 });
 
-test('N1 SLO: the empty state and the new-SLO dialog (30; T-375 D7: the dialog offers no checks)', async ({
+test('N1 SLO: the empty state and the new-SLO dialog, which offers the check of the company and saves (30; T-375 D7)', async ({
   page,
   qa,
-  bridgeState,
+  companyState,
 }) => {
-  await signUpWithCompany(page, bridgeState, 'slo');
-  await heartbeatCheck(page, bridgeState, 'auth');
+  await signUpWithCompany(page, companyState, 'slo');
+  await heartbeatCheck(page, companyState, 'auth');
   await page.goto('/slo');
   await expect(page.getByRole('heading', { name: 'SLO пока нет' })).toBeVisible();
   await qa.screen('slo-empty');
@@ -233,23 +236,29 @@ test('N1 SLO: the empty state and the new-SLO dialog (30; T-375 D7: the dialog o
   await expect(dialog.getByRole('textbox', { name: 'Цель, %' })).toHaveValue('99.9');
   await expect(dialog.getByRole('textbox', { name: 'Окно, дней' })).toHaveValue('30');
   await qa.screen('slo-new');
-  // Symptom of D7: the company has a check, but the list of checks loads with ?limit=100, which answers 400, so none is offered.
-  // When T-375 fixes it this assertion turns red: then pick the check and save here.
+  // T-375 D7: GET /services/{id}/checks without a query, so the heartbeat check of the company is offered
   const group = dialog.getByRole('group', { name: 'Проверки' });
-  await expect(group.getByRole('alert')).toHaveText('Не удалось загрузить проверки.');
-  await expect(group.getByRole('checkbox'), 'D7 symptom: no check is offered').toHaveCount(0);
-  noteKnown('D7');
+  await expect(group.getByRole('checkbox')).toHaveCount(1);
+  // the box is drawn over a visually hidden input: the label is what a person clicks
+  await group.getByText('auth · heartbeat').click();
+  await expect(group.getByRole('checkbox', { name: 'auth · heartbeat' })).toBeChecked();
+  await dialog.getByRole('button', { name: 'Сохранить' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('Вход в приложение').first()).toBeVisible();
+  const slos = itemsOf(await api<{ items?: { name: string }[] } | { name: string }[]>(page, companyState, 'GET', '/slos'));
+  expect(slos.map((x) => x.name)).toEqual(['Вход в приложение']);
+  await qa.screen('slo-saved');
 });
 
 test('N1 SLO: an SLO (made through the API) shows its error budget, 216 min for 99.5 % over 30 days (30)', async ({
   page,
   qa,
-  bridgeState,
+  companyState,
   request,
 }) => {
-  await signUpWithCompany(page, bridgeState, 'slo-api');
-  const { serviceId, checkId, pingPath } = await heartbeatCheck(page, bridgeState, 'auth');
-  await api(page, bridgeState, 'POST', '/slos', {
+  await signUpWithCompany(page, companyState, 'slo-api');
+  const { serviceId, checkId, pingPath } = await heartbeatCheck(page, companyState, 'auth');
+  await api(page, companyState, 'POST', '/slos', {
     name: 'Вход в приложение',
     service_ids: [serviceId],
     sli: { kind: 'availability', check_ids: [checkId] },
@@ -283,9 +292,9 @@ test('N1 SLO: an SLO (made through the API) shows its error budget, 216 min for 
 test('G2 settings: thresholds validate (Critical > Warning), save only with changes, saved values stay (31)', async ({
   page,
   qa,
-  bridgeState,
+  companyState,
 }) => {
-  await signUpWithCompany(page, bridgeState, 'rules');
+  await signUpWithCompany(page, companyState, 'rules');
   await page.goto('/settings/alert-rules');
   const save = page.getByRole('button', { name: 'Сохранить' });
   const cancel = page.getByRole('button', { name: 'Отменить изменения' });

@@ -13,30 +13,30 @@ interface Incident {
 test('outage: heartbeat fails -> incident on the overview -> alert mail -> «Беру» -> «Решено» (19-22)', async ({
   page,
   qa,
-  bridgeState,
+  companyState,
   request,
 }) => {
-  const { email } = await signUpWithCompany(page, bridgeState, 'outage');
+  const { email } = await signUpWithCompany(page, companyState, 'outage');
 
   const { pingPath } =
     await test.step('setup: service "gateway" with a heartbeat check, flapping 1 of 1, an email channel for alerts', async () => {
-      const check = await heartbeatCheck(page, bridgeState, 'gateway');
+      const check = await heartbeatCheck(page, companyState, 'gateway');
       // G2 "Подавление шума": one failed round opens the incident, so the test waits for one cron fire, not two.
       const rules = await api<{ defaults: Record<string, unknown>; overrides: unknown[] }>(
         page,
-        bridgeState,
+        companyState,
         'GET',
         '/alert-rules',
       );
-      await api(page, bridgeState, 'PUT', '/alert-rules', { ...rules, defaults: { ...rules.defaults, flap_n: 1, flap_m: 1 } });
+      await api(page, companyState, 'PUT', '/alert-rules', { ...rules, defaults: { ...rules.defaults, flap_n: 1, flap_m: 1 } });
       // G3: an email channel to the person, routed for critical events and recoveries (without one nobody is told, D10 of T-375)
-      const channel = await api<{ id: string }>(page, bridgeState, 'POST', '/channels', {
+      const channel = await api<{ id: string }>(page, companyState, 'POST', '/channels', {
         name: 'Дежурная почта',
         type: 'email',
         enabled: true,
         config: { addresses: [email] },
       });
-      await api(page, bridgeState, 'PUT', '/routes', {
+      await api(page, companyState, 'PUT', '/routes', {
         routes: ['critical', 'escalation', 'recovery'].map((event) => ({ event, channel_id: channel.id })),
       });
       return check;
@@ -63,7 +63,7 @@ test('outage: heartbeat fails -> incident on the overview -> alert mail -> «Б�
             lastMinute = minute;
           }
           const open = itemsOf(
-            await api<{ items?: Incident[] } | Incident[]>(page, bridgeState, 'GET', '/incidents?status=triggered'),
+            await api<{ items?: Incident[] } | Incident[]>(page, companyState, 'GET', '/incidents?status=triggered'),
           );
           found = open[0] ?? null;
           return found !== null;
@@ -83,12 +83,9 @@ test('outage: heartbeat fails -> incident on the overview -> alert mail -> «Б�
     await expect(banner).toBeVisible();
     await qa.screen('overview-outage');
     await banner.click();
-    await expect(page).toHaveURL(new RegExp(`/incidents/(INC-\\d+|${incident.id})$`));
-    // D13 (T-375), kept RED on purpose: the banner links to /incidents/INC-n, and that page answers "Такого инцидента нет или у вас
-    // нет доступа". Not a known-defect annotation: the test fails until T-375 fixes it. Soft, so the journey goes on from the
-    // incident's own address.
-    await expect.soft(page.getByRole('heading', { level: 1 }), 'the banner opens the incident page').toContainText('gateway');
-    await page.goto(`/incidents/${incident.id}`);
+    // T-375 D13: the banner links to the incident by its id
+    await expect(page).toHaveURL(new RegExp(`/incidents/${incident.id}$`));
+    await expect(page.getByRole('heading', { level: 1 }), 'the banner opens the incident page').toContainText('gateway');
   });
 
   await test.step('21 (web/mail equivalent of the phone alert) the on-call person gets the alert of "gateway"', async () => {
@@ -102,7 +99,7 @@ test('outage: heartbeat fails -> incident on the overview -> alert mail -> «Б�
     await qa.screen('incident-triggered');
     await page.getByRole('group', { name: 'Действия с инцидентом' }).getByRole('button', { name: 'Беру' }).click();
     await expect
-      .poll(async () => (await api<Incident>(page, bridgeState, 'GET', `/incidents/${incident.id}`)).status)
+      .poll(async () => (await api<Incident>(page, companyState, 'GET', `/incidents/${incident.id}`)).status)
       .toBe('acknowledged');
     await expect(page.getByRole('list', { name: 'Хронология' })).toContainText('Вы подтвердили');
     await expect(page.getByRole('list', { name: 'Хронология' })).toContainText(/MTTA \d+:\d{2}/);
@@ -116,7 +113,7 @@ test('outage: heartbeat fails -> incident on the overview -> alert mail -> «Б�
     await qa.screen('incident-resolve-dialog');
     await confirm.getByRole('button', { name: 'Решено' }).click();
     await expect
-      .poll(async () => (await api<Incident>(page, bridgeState, 'GET', `/incidents/${incident.id}`)).status)
+      .poll(async () => (await api<Incident>(page, companyState, 'GET', `/incidents/${incident.id}`)).status)
       .toBe('resolved');
     await qa.screen('incident-resolved');
   });

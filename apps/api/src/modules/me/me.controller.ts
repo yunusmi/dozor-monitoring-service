@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import { Controller, Inject, Res } from '@nestjs/common';
-import { meDevicesRegister, meGet, meMfaBackupCodes, meMfaDisable, meMfaEnable, meMfaSetup, mePairingCode, mePasswordChange, meSessionsList, meSessionsRevoke, meSessionsRevokeOthers, meUpdate } from '@dozor/contracts/me';
+import { meDevicesRegister, meGet, meMfaBackupCodes, meMfaDisable, meMfaEnable, meMfaSetup, meOrgsList, mePairingCode, mePasswordChange, meSessionsList, meSessionsRevoke, meSessionsRevokeOthers, meUpdate } from '@dozor/contracts/me';
 import type { Keyring } from '@dozor/crypto/keyring';
 import type { PasswordHasher } from '@dozor/crypto/password';
 import { issueToken } from '@dozor/crypto/tokens';
@@ -20,6 +20,7 @@ import { clearSessionCookie, invalidCode, lockedError } from '../auth/respond.ts
 import { SessionService, voidPendingProofs } from '../auth/sessions.ts';
 import { AUTH_LIMITS, type AuthSettings, TOTP } from '../auth/settings.ts';
 import { AUTH_MAIL, AUTH_SETTINGS, PASSWORD_HASHER } from '../auth/tokens.ts';
+import { loadCompanies } from './orgs.ts';
 
 function accountOf(ctx: RequestContext): { scope: UserScope<ApiModels>; sessionId: string | null; via: 'session' | 'bearer' } {
   const principal = ctx.principal;
@@ -74,6 +75,13 @@ export class MeController {
     if (Object.keys(patch).length > 0) await models.User.update(patch, { where: { id: userId }, transaction });
     await ctx.audit.record({ objectType: 'user', objectId: userId, before, after: { ...before, ...patch } });
     return this.#me(scope);
+  }
+
+  /** The companies of the person (T-374, Q-46): read only, so nothing is audited (orgs.ts). */
+  @Route(meOrgsList, { action: null })
+  async orgs(@Ctx() ctx: RequestContext<typeof meOrgsList>): Promise<unknown> {
+    const { scope } = accountOf(ctx);
+    return loadCompanies(scope);
   }
 
   // ---- sessions ----

@@ -18,6 +18,11 @@ export interface ApiClientOptions {
   fetch?: typeof fetch;
   /** Source of `document.cookie`; replaceable in tests. */
   cookies?: () => string;
+  /**
+   * The company of the shell (its id), read when a request starts; null: none yet (a fresh account). Sent as `X-Dozor-Org` on every path
+   * that does not name the company itself (`/orgs/{org}...`), as the API asks (Q-46, T-374; apps/api/src/app/pipeline.ts ORG_HEADER).
+   */
+  company?: () => string | null;
   newId?: () => string;
 }
 
@@ -42,6 +47,17 @@ export type RequestOptions<T> =
   | (BaseRequest<T> & { method: 'POST'; idempotencyKey: string });
 
 export const DEFAULT_TIMEOUT_MS = 15_000;
+
+/** The header that names the company on a path without `{org}` (id or slug; the client sends the id). */
+export const ORG_HEADER = 'X-Dozor-Org';
+/** A path that names the company itself: `/orgs/{org}` and below (`POST /orgs`, which creates one, names none). */
+const NAMES_COMPANY = /^\/orgs\/[^/?#]+(?:[/?#]|$)/;
+
+/** The company header of a request to `path`: the current company on a path without `{org}`, nothing otherwise. */
+export function companyHeaders(path: string, company: string | null): Record<string, string> {
+  if (company === null || company === '' || NAMES_COMPANY.test(path)) return {};
+  return { [ORG_HEADER]: company };
+}
 /**
  * Cap of a response body: 5 MiB. The largest honest answer of the API is a page of a list (tens of KB; the contracts cap pages and
  * the search at 20 rows), so this is two orders of magnitude of headroom; it only stops a runaway or hostile body from filling memory.
@@ -149,25 +165,27 @@ export class ApiClient {
    */
   async request<T>(options: RequestOptions<T>): Promise<T> {
     const epoch = this.epoch;
+    // Read ONCE per call: the single retry below goes to the same company even if the shell switched meanwhile.
+    const company = companyHeaders(options.path, this.opts.company?.() ?? null);
     try {
-      return await this.send(options);
+      return await this.send(options, company);
     } catch (error) {
       const wait = error instanceof ApiError && error.status === 429 && error.code === 'rate_limited' ? rateLimitWait.get(error) : undefined;
       if (wait === undefined || isSafeMethod(options.method ?? 'GET')) throw error;
       await sleep(wait, options.signal);
       if (epoch !== this.epoch) throw new AbortedError();
-      return this.send(options);
+      return this.send(options, company);
     }
   }
 
-  private async send<T>(options: RequestOptions<T>): Promise<T> {
+  private async send<T>(options: RequestOptions<T>, company: Readonly<Record<string, string>>): Promise<T> {
     const method = options.method ?? 'GET';
     const unsafe = !isSafeMethod(method);
     const timeoutMs = options.timeoutMs ?? this.opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     if (!(timeoutMs > 0) || !Number.isFinite(timeoutMs)) throw new RangeError('timeoutMs must be a positive finite number');
     if (options.signal?.aborted === true) throw new AbortedError();
 
-    const headers: Record<string, string> = { Accept: 'application/json' };
+    const headers: Record<string, string> = { Accept: 'application/json', ...company };
     Object.assign(headers, csrfHeaders(this.opts.csrf, method, (this.opts.cookies ?? (() => document.cookie))()));
     let body: string | undefined;
     if (options.body !== undefined) {

@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MeOrgsResponse, meOrgsList } from '@dozor/contracts/me';
+import { API_ASSUMPTIONS } from '../assumptions';
 import { setErrorSink } from '../report';
 import type { ApiClient } from '../api/client';
 import { ApiError, NetworkError } from '../api/errors';
@@ -338,6 +340,27 @@ describe('http bootstrap', () => {
     expect(canAccess({ kind: 'role', minRole: 'admin' }, state(false))).toBe(true);
     expect(canWithRole('admin', state(false), true)).toBe(false);
     expect(canWithRole('admin', state(true), true)).toBe(true);
+  });
+
+  // D2 (T-374): the companies come from GET /me/orgs, whose answer is the contract me.orgs.list
+  it('reads an answer of the contract me.orgs.list: role, env_scope and the environments the member reaches', () => {
+    const ORG = '0193b3a0-0000-7000-8000-00000000000a';
+    const LIMITED = '0193b3a0-0000-7000-8000-00000000000b';
+    const PROD = '0193b3a0-0000-7000-8000-0000000000a1';
+    const STAGE = '0193b3a0-0000-7000-8000-0000000000b2';
+    const answer = MeOrgsResponse.parse({
+      items: [
+        { id: ORG, name: 'Acme', slug: 'acme', timezone: 'Europe/Moscow', role: 'owner', env_scope: null, environments: [{ id: PROD, key: 'production', name: 'Production' }] },
+        { id: LIMITED, name: 'Beta', slug: 'beta', timezone: 'UTC', role: 'viewer', env_scope: [STAGE], environments: [{ id: STAGE, key: 'staging', name: 'Staging' }] },
+      ],
+    });
+    expect(parseCompanies(answer)).toEqual([
+      { id: ORG, name: 'Acme', slug: 'acme', timezone: 'Europe/Moscow', role: 'owner', unrestrictedScope: true, environments: [{ id: PROD, key: 'production', name: 'Production' }] },
+      { id: LIMITED, name: 'Beta', slug: 'beta', timezone: 'UTC', role: 'viewer', unrestrictedScope: false, environments: [{ id: STAGE, key: 'staging', name: 'Staging' }] },
+    ]);
+    expect(parseCompanies(MeOrgsResponse.parse({ items: [] }))).toEqual([]);
+    expect(meOrgsList.path).toBe(`/api/v1${API_ASSUMPTIONS.companiesPath}`);
+    expect(meOrgsList.method).toBe('GET');
   });
 
   it('an unknown role string is kept as is (and then denied by hasRole)', () => {

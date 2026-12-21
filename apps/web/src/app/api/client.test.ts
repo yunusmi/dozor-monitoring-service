@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiClient, isValidIdempotencyKey, type ApiClientOptions } from './client';
+import { ApiClient, ORG_HEADER, companyHeaders, isValidIdempotencyKey, type ApiClientOptions } from './client';
 import { MissingCsrfTokenError, csrfHeaders, readCookie } from './csrf';
 import { keyIsSettled } from './action-key';
+import { API_ASSUMPTIONS } from '../assumptions';
 import { attemptsLeftOf } from '../../features/auth/validation';
 import { AbortedError, ApiError, NetworkError, TimeoutError, apiErrorFrom, isApiError, isRetryable } from './errors';
 
@@ -488,6 +489,24 @@ describe('csrf strategies', () => {
     expect(csrfHeaders({ strategy: 'none' }, 'POST', '')).toEqual({});
   });
 
+  // D1 (T-374): the API checks Sec-Fetch-Site / Origin, which the browser sets on a same-origin fetch; it never sets a CSRF cookie.
+  it('the panel ships with fetch-metadata, the strategy of the API (no dozor_csrf cookie expected)', () => {
+    expect(API_ASSUMPTIONS.csrf).toEqual({ strategy: 'fetch-metadata' });
+  });
+
+  it('fetch-metadata (what the API checks) needs no cookie and adds no header, for every unsafe method', () => {
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'get']) expect(csrfHeaders({ strategy: 'fetch-metadata' }, method, ''), method).toEqual({});
+  });
+
+  it('fetch-metadata: a POST without any cookie is SENT, same-origin with credentials, and carries no CSRF header', async () => {
+    const { client, calls } = setup(() => json(201, { id: 1 }), { csrf: { strategy: 'fetch-metadata' }, cookies: () => '' });
+    await expect(client.request({ method: 'POST', path: '/auth/signup', body: { a: 1 }, idempotencyKey: KEY, parse: identity })).resolves.toEqual({ id: 1 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe('/api/v1/auth/signup');
+    expect(calls[0]?.init.credentials).toBe('same-origin');
+    expect(Object.keys(headersOf(calls[0])).sort()).toEqual(['Accept', 'Content-Type', 'Idempotency-Key']);
+  });
+
   it('readCookie finds the exact name, not a suffix, and survives bad escapes', () => {
     expect(readCookie('x_dozor_csrf=bad; dozor_csrf=ok', 'dozor_csrf')).toBe('ok');
     expect(readCookie('dozor_csrf=%E0%A4%A', 'dozor_csrf')).toBe('%E0%A4%A');
@@ -502,6 +521,56 @@ describe('csrf strategies', () => {
     const e = new ApiError({ code: 'forbidden', status: 403, message: 'm' });
     expect(e).toBeInstanceOf(Error);
     expect(e.code).toBe('forbidden');
+  });
+});
+
+describe('X-Dozor-Org (D3, T-374): the company of the shell on paths without {org}', () => {
+  const ORG = '0193b3a0-0000-7000-8000-00000000000a';
+
+  it('companyHeaders: every path without {org} gets it; /orgs/{org} and below do not; POST /orgs names no company and gets it', () => {
+    for (const path of ['/environments', '/services/s1/checks', '/me/notification-rules', '/me', '/orgs', '/orgs/', '/organisations/x', '/alert-rules']) {
+      expect(companyHeaders(path, ORG), path).toEqual({ [ORG_HEADER]: ORG });
+    }
+    for (const path of ['/orgs/acme', `/orgs/${ORG}`, '/orgs/acme/members', '/orgs/acme/invites/i1/resend']) expect(companyHeaders(path, ORG), path).toEqual({});
+    expect(ORG_HEADER).toBe('X-Dozor-Org');
+  });
+
+  it('no company (a fresh account) or an empty id: no header at all, never an empty one', () => {
+    expect(companyHeaders('/environments', null)).toEqual({});
+    expect(companyHeaders('/environments', '')).toEqual({});
+  });
+
+  it('is sent on GET and unsafe calls from the current company, read when the call starts', async () => {
+    let company: string | null = ORG;
+    const { client, calls } = setup(() => json(200, {}), { company: () => company });
+    await client.request({ path: '/environments', parse: identity });
+    await client.request({ method: 'DELETE', path: '/channels/c1', parse: identity });
+    await client.request({ path: '/orgs/acme/members', parse: identity });
+    company = 'b-company';
+    await client.request({ method: 'POST', path: '/services', idempotencyKey: KEY, parse: identity });
+    company = null;
+    await client.request({ path: '/me', parse: identity });
+    expect(calls.map((c) => headersOf(c)[ORG_HEADER])).toEqual([ORG, ORG, undefined, 'b-company', undefined]);
+  });
+
+  it('without the option (sign-in pages, tests) nothing is sent', async () => {
+    const { client, calls } = setup(() => json(200, {}));
+    await client.request({ path: '/environments', parse: identity });
+    expect(headersOf(calls[0])[ORG_HEADER]).toBeUndefined();
+  });
+
+  it('the single 429 retry keeps the company of the first try, even after a switch', async () => {
+    vi.useFakeTimers();
+    let company = ORG;
+    let n = 0;
+    const limited = new Response(JSON.stringify({ error: { code: 'rate_limited', message: 'm' } }), { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '1' } });
+    const { client, calls } = setup(() => (++n === 1 ? limited : json(200, { ok: 1 })), { company: () => company });
+    const result = client.request({ method: 'POST', path: '/services', idempotencyKey: KEY, parse: identity });
+    await vi.advanceTimersByTimeAsync(0);
+    company = 'b-company';
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(result).resolves.toEqual({ ok: 1 });
+    expect(calls.map((c) => headersOf(c)[ORG_HEADER])).toEqual([ORG, ORG]);
   });
 });
 

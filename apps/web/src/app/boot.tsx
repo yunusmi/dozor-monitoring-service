@@ -25,7 +25,7 @@ export interface BootOptions {
   apiBase: string;
   csrf: CsrfStrategy;
   timeZonePolicy: TimeZonePolicy;
-  /** Paths and the real API are an open question (see http-bootstrap.ts); ignored when `bootstrap` is given. */
+  /** The companies of the user: `/me/orgs` of the API (T-374, see http-bootstrap.ts); ignored when `bootstrap` is given. */
   companiesPath: string;
   /** Replaces the HTTP bootstrap (tests, previews while the API does not exist). */
   bootstrap?: SessionBootstrap;
@@ -61,6 +61,11 @@ export async function createApp(options: BootOptions): Promise<BootResult> {
     csrf: options.csrf,
     ...(options.fetch ? { fetch: options.fetch } : {}),
     onUnauthenticated: () => { session?.markSignedOut(); },
+    // X-Dozor-Org on paths without {org} (Q-46): the company the shell is on, none before the session knows one.
+    company: () => {
+      const state = session?.getState();
+      return state?.status === 'authenticated' ? (state.company?.id ?? null) : null;
+    },
   });
   const bootstrap = options.bootstrap ?? createHttpBootstrap({ client: api, companiesPath: options.companiesPath });
   session = new SessionStore(bootstrap);

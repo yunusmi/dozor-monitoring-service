@@ -25,6 +25,7 @@ export const ENDPOINT_TABLE: readonly string[] = [
   "me.mfa.backupCodes POST /api/v1/me/mfa/backup-codes auth=S+B resp=200:application/json role=user action=- flags=I-A p-q-b3b6081d1 rf90395c1",
   "me.mfa.disable POST /api/v1/me/mfa/disable auth=S+B resp=204:application/json role=user action=- flags=IRA p-q-b3b6081d1 r-",
   "me.telegram.link POST /api/v1/me/telegram/link auth=S+B resp=200:application/json role=user action=- flags=I-A p-q-b- r9068fbef",
+  "me.orgs.list GET /api/v1/me/orgs auth=S+B resp=200:application/json role=user action=- flags=--- p-q-b- r98b7cca4",
   "orgs.create POST /api/v1/orgs auth=S+B resp=201:application/json role=user action=- flags=IRA p-q-b751c6e99 re388b48e",
   "orgs.get GET /api/v1/orgs/{org} auth=S+B resp=200:application/json role=viewer action=view flags=--- p056c48d9q-b- re388b48e",
   "orgs.update PATCH /api/v1/orgs/{org} auth=S+B resp=200:application/json role=admin action=org.settings flags=--A p056c48d9q-b50fdf79c re388b48e",

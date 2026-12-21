@@ -1,4 +1,4 @@
-import { instantToWall } from './time';
+import { instantToWall, wallToInstant } from './time';
 
 /**
  * A prefilled form from a link: `/maintenance?service=<id>&hours=<n>`. The ⌘K palette (X6, «Тишина для {name} на 1 час») sends it.
@@ -42,15 +42,46 @@ export function readPreset(search: unknown): MaintenancePreset | null {
   return { serviceId: service, hours };
 }
 
-/** Latest wall time of a day the form accepts (the form plans within one date). */
-export const LAST_MINUTE = '23:59';
+/** Why the prefilled window is shorter than asked: the end of the date, or a clock change the form cannot express; null: not cut. */
+export type PresetCut = 'day' | 'clock' | null;
+
+export interface PresetWall {
+  readonly date: string;
+  readonly from: string;
+  readonly to: string;
+  readonly cut: PresetCut;
+}
+
+const MINUTE = 60_000;
 
 /**
- * The form's date and times for a window from `nowMs` lasting `hours`, in `timeZone`, to the minute. The form plans within one date
- * (its note says so), so a window that would cross midnight ends at 23:59 of today; the member sees it before saving.
+ * Does the form save exactly `ms` when it holds the wall time of `ms`, on `date`? Not past the date, and not in the second pass of a
+ * repeated hour (fall back): the form reads such a time as its first pass, an hour earlier.
  */
-export function presetWall(nowMs: number, hours: number, timeZone: string): { date: string; from: string; to: string } {
-  const start = instantToWall(nowMs, timeZone);
-  const end = instantToWall(nowMs + hours * 3_600_000, timeZone);
-  return { date: start.date, from: start.time, to: end.date === start.date ? end.time : LAST_MINUTE };
+function expressible(ms: number, timeZone: string, date: string): boolean {
+  const w = instantToWall(ms, timeZone);
+  return w.date === date && wallToInstant(w.date, w.time, timeZone) === ms;
+}
+
+/**
+ * The form's date and times for a window from now (to the minute) lasting `hours`, in `timeZone`. What the form will save is exactly
+ * a part of now..now+hours: the form plans within one date (its note says so) and holds wall times, so the window starts at the first
+ * minute it can express and ends at the last one; `cut` says why it is shorter. A window that cannot be expressed at all (now is 23:59)
+ * is empty (from = to) and cut by the day; the member sees the notice and the times before saving.
+ */
+export function presetWall(nowMs: number, hours: number, timeZone: string): PresetWall {
+  const start = Math.floor(nowMs / MINUTE) * MINUTE;
+  const end = start + hours * 3_600_000;
+  const date = instantToWall(start, timeZone).date;
+  // both loops are bounded by the minutes of the window (60 per hour)
+  let s = start;
+  while (s < end && !expressible(s, timeZone, date)) s += MINUTE;
+  let e = end;
+  while (e > s && !expressible(e, timeZone, date)) e -= MINUTE;
+  const cut: PresetCut = s === start && e === end ? null : instantToWall(end, timeZone).date !== date ? 'day' : 'clock';
+  if (e <= s) {
+    const at = instantToWall(Math.min(s, end), timeZone).time;
+    return { date, from: at, to: at, cut };
+  }
+  return { date, from: instantToWall(s, timeZone).time, to: instantToWall(e, timeZone).time, cut };
 }

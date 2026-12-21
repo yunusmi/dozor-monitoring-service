@@ -11,7 +11,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { isAbort, isApiError, queryKey, useActionKey, useSession } from '../../app/public';
 import { mayHaveBeenApplied, retryOnce } from '../slo/shared';
 import { messages, type MessageKey } from './messages';
-import { presetWall, type MaintenancePreset } from './preset';
+import { presetWall, type MaintenancePreset, type PresetWall } from './preset';
 import { REPEAT_WEEKLY, type MaintenanceSource, type WindowInput, type WindowRow } from './source';
 import { instantToWall, wallToInstant } from './time';
 
@@ -49,7 +49,8 @@ export function MaintenanceDialog({ source, now, onClose, onDone, onStale, prese
   }, []);
   const services = useQuery({ queryKey: queryKey({ orgId: company?.id ?? '', envId: null }, 'maintenance', 'services'), queryFn: ({ signal }) => source.services(signal), retry: retryOnce });
 
-  const [initial] = useState(() => (preset === null ? { date: instantToWall(now() + 24 * 3_600_000, zone).date, from: '02:00', to: '02:30' } : presetWall(now(), preset.hours, zone)));
+  // seeded once: the page keys the dialog on its preset, so a new preset is a new form
+  const [initial] = useState((): PresetWall => (preset === null ? { date: instantToWall(now() + 24 * 3_600_000, zone).date, from: '02:00', to: '02:30', cut: null } : presetWall(now(), preset.hours, zone)));
   const [title, setTitle] = useState('');
   const [date, setDate] = useState(initial.date);
   const [from, setFrom] = useState(initial.from);
@@ -132,6 +133,7 @@ export function MaintenanceDialog({ source, now, onClose, onDone, onStale, prese
     >
       <form id={formId} className="dv-form" onSubmit={(e) => { void submit(e); }} noValidate>
         {failure !== null && <Banner tone="problem" announce="assertive" title={t(failure)} />}
+        {initial.cut !== null && <Banner title={t(initial.cut === 'day' ? 'presetCutDay' : 'presetCutClock')} />}
         <Field label={t('fieldTitle')} error={err(errors.title)} required>
           {(c) => <Input {...c} value={title} maxLength={200} disabled={busy} onChange={(e) => { setTitle(e.target.value); }} />}
         </Field>

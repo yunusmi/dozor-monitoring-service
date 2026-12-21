@@ -119,18 +119,25 @@ export function MaintenanceView({ source, now = Date.now }: { source: Maintenanc
   const list = useQuery({ queryKey: key, queryFn: ({ signal }) => source.list(clock - PAST_DAYS * DAY, signal), retry: retryOnce });
   const servicesQuery = useQuery({ queryKey: queryKey({ orgId, envId: null }, 'maintenance', 'services'), queryFn: ({ signal }) => source.services(signal), retry: retryOnce });
   const names = useMemo(() => new Map((servicesQuery.data ?? []).map((s) => [s.id, s.name])), [servicesQuery.data]);
-  // A link with a preset (the ⌘K palette) opens the form at once, only for a member who may plan; it is read once and the address is
-  // cleaned, so a reload or Back does not open the form again. Anyone else sees the page as it is.
-  // the parsed search is untyped here (no route declares it): read as unknown and checked by readPreset
+  // A link with a preset (the ⌘K palette) opens the form, only for a member who may plan; anyone else sees the page as it is. It is taken
+  // whenever the address gets one, also while this page is already open (the router keeps the page when only the search changes), and
+  // the address is cleaned at once, so a reload or Back does not open the form again. The parsed search is untyped here (no route
+  // declares it): read as unknown and checked by readPreset.
   const search: unknown = useRouterState({ select: (s): unknown => s.location.search });
   const navigate = useNavigate();
-  const [preset, setPreset] = useState<MaintenancePreset | null>(() => (mayPlan ? readPreset(search) : null));
-  const [dialog, setDialog] = useState(preset !== null);
+  const [preset, setPreset] = useState<{ readonly value: MaintenancePreset; readonly seq: number } | null>(null);
+  const [dialog, setDialog] = useState(false);
   const [notice, setNotice] = useState('');
-  const presetInAddress = hasPresetParams(search);
   useEffect(() => {
-    if (presetInAddress) void navigate({ to: '.', search: {}, replace: true });
-  }, [presetInAddress, navigate]);
+    if (!hasPresetParams(search)) return;
+    const value = mayPlan ? readPreset(search) : null;
+    if (value !== null) {
+      // a new form for every preset: the dialog seeds its fields once (it is keyed on `seq`)
+      setPreset((cur) => ({ value, seq: (cur?.seq ?? 0) + 1 }));
+      setDialog(true);
+    }
+    void navigate({ to: '.', search: {}, replace: true });
+  }, [search, mayPlan, navigate]);
   const closeDialog = (): void => { setDialog(false); setPreset(null); };
 
   const zone = company?.timezone ?? 'UTC';
@@ -179,7 +186,8 @@ export function MaintenanceView({ source, now = Date.now }: { source: Maintenanc
           source={source}
           now={() => now()}
           onStale={stale}
-          preset={preset}
+          key={preset === null ? 'plain' : `preset-${String(preset.seq)}`}
+          preset={preset?.value ?? null}
           onClose={closeDialog}
           onDone={(row) => { closeDialog(); setNotice(t('saved', { title: row.title })); stale(); }}
         />

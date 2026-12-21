@@ -13249,7 +13249,7 @@
         "apps/web/src/features/agents/messages.ts",
         "apps/web/src/features/agents/agents.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each change tested",
         "no API change unless reported first",
@@ -13426,7 +13426,7 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "e2e contract project green without the bridge",
         "reviewed endpoint-table row",
@@ -13615,7 +13615,7 @@
         "apps/worker/src/incidents/**",
         "packages/core/src/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the engine links at opening using the existing findDeployLink rule",
         "the API backward link stays",
@@ -13625,8 +13625,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T15:26:55.023Z"
     },
     {
       "id": "T-380",
@@ -13746,7 +13746,7 @@
       "id": "T-384",
       "phase": 1,
       "priority": "P2",
-      "title": "POST /checks/test through an agent (relay like run-now) and for kafka, k8s and node kinds (handoff gap, coverage re-audit 2026-12-21)",
+      "title": "POST /checks/test for kafka, k8s and node kinds from the cloud (the agent location moved to T-410) (handoff gap, coverage re-audit 2026-12-21)",
       "agent": "backend",
       "model": "opus",
       "deps": [],
@@ -13758,8 +13758,9 @@
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
-        "a test of an agent location runs on the agent and returns its result or a clear timeout",
-        "kafka/k8s/node tests run",
+        "kafka/k8s/node tests run from the cloud under the cloud address policy",
+        "a test through an agent stays a clear 409 until T-410",
+        "from the T-384 run: the test path refuses to send postgres, redis and rabbitmq passwords without TLS from the cloud, like the worker (Q-86 interim refuse)",
         "tests"
       ],
       "evidence": [],
@@ -14222,7 +14223,7 @@
         "README.md",
         "package.json"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "README per the handoff architecture page",
         "pnpm dev starts api, worker and web against the dev stand"
@@ -14231,8 +14232,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-21T15:56:45.062Z"
     },
     {
       "id": "T-401",
@@ -14394,7 +14395,7 @@
       "owns": [
         "infra/prod/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "multi-stage images with no secrets, no dev dependencies, non-root user, Node >= 22.23 (Q-38)",
         "one-server compose with healthchecks, named volumes, restart policies, secrets only from an environment file the owner writes (an example file listing every variable with no values)",
@@ -14409,13 +14410,23 @@
       ],
       "evidence": [
         "cd4c6fe5: 7 images build on node 26.15.1 (non-root, no npm/pnpm), rehearsal in project dozor-prodtest: all healthy, 34 migrations, backend TLS 1.3, smoke 5/5, ws 101, backup + restore into dozor_check matches (69 tables, hypertable, 3 caggs, 90 policies, grants), server.test.mjs 11/11, check-diff OK 24 files",
-        "r1: Redis 7.4.1 CVEs (and rabbitmq/timescale patch levels), restore races the backup loop, rollback order wrong, TRUSTED_PROXIES/DOZOR_BIND guidance, db password rotation order; status rate-limit bucket moved to T-408"
+        "r1: Redis 7.4.1 CVEs (and rabbitmq/timescale patch levels), restore races the backup loop, rollback order wrong, TRUSTED_PROXIES/DOZOR_BIND guidance, db password rotation order; status rate-limit bucket moved to T-408",
+        "server.test 13/13 on main; executor rehearsal in dozor-prodtest: build, up healthy, smoke, backup and restore into a separate DB, DB password rotation; branch gate GREEN at 26ebe5e9; merged 3fa44aa5"
       ],
-      "review": null,
+      "review": "reviewer r2 ACCEPT: B1-B6 fixed; B5 fully closed once T-408 merges",
       "blockers": [],
       "retries": 1,
       "claimedBy": "implementer",
-      "claimedAt": "2026-12-21T12:12:22.632Z"
+      "claimedAt": "2026-12-21T12:12:22.632Z",
+      "verification": {
+        "gate": null,
+        "waived": "infra/prod only; skipped checks are the manual Android build (untouched) and prod compose and images (rehearsed by the executor; live restore and rollback not rehearsed because the guard refuses compose stop)",
+        "review": "reviewer r2 ACCEPT: B1-B6 fixed; B5 fully closed once T-408 merges",
+        "skipped": [
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)"
+        ],
+        "at": "2026-12-21T15:56:28.047Z"
+      }
     },
     {
       "id": "T-407",
@@ -14457,7 +14468,7 @@
         "apps/status/src/**",
         "apps/status/README.md"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the status app forwards the visitor address taken from a trusted proxy header only when the request comes from a configured trusted proxy (Astro security.allowedDomains or an explicit trusted-proxy setting), never from an untrusted client",
         "one client hammering random slugs cannot exhaust other visitors' rate limit",
@@ -14467,7 +14478,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-21T14:09:56.705Z"
     },
@@ -14483,12 +14494,47 @@
       ],
       "owns": [
         "apps/web/src/features/search/actions.ts",
-        "apps/web/src/features/search/search.test.tsx"
+        "apps/web/src/features/search/search.test.tsx",
+        "apps/web/src/features/maintenance/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "the palette silence action (X6 mockup: «Тишина для {name} на 1 час») opens the maintenance create dialog with that service preselected and a 1-hour window, on a registered route",
+        "test asserts all palette action targets are registered routes"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-21T15:26:55.966Z"
+    },
+    {
+      "id": "T-410",
+      "phase": 1,
+      "priority": "P2",
+      "title": "POST /checks/test through an agent: agent protocol check.test / test.result with a request id, agent runs a draft once, API relays and waits (split from T-384; the run_now relay cannot carry a draft)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-384"
+      ],
+      "owns": [
+        "packages/contracts/src/agent-protocol/**",
+        "apps/agent/src/**",
+        "apps/api/src/modules/agents/**",
+        "apps/api/src/modules/checks/probe.ts",
+        "apps/api/src/modules/checks/checks.controller.ts",
+        "apps/api/src/modules/checks/checks.test.ts"
       ],
       "status": "TODO",
       "acceptance": [
-        "silence action opens a registered maintenance route with the service preselected or is removed",
-        "test asserts all palette action targets are registered routes"
+        "a test of an agent location runs on the agent and returns its result or a clear timeout or agent_offline",
+        "a late result is dropped",
+        "another company's agent result is never accepted",
+        "secret values only from what the agent already holds via config.sync (otherwise secret_missing), never through RabbitMQ in clear",
+        "bounded per agent",
+        "tests"
       ],
       "evidence": [],
       "review": null,
@@ -14496,6 +14542,29 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-411",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Flaky gate test: apps/api ws/gateway.test.ts 'behind TRUSTED_PROXIES the bucket is the forwarded client' hits its 60 s timeout under parallel turbo load (found during T-374; turns the main gate red at random)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/ws/gateway.test.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "the test is deterministic (no wall-clock waits that scale with load) and passes 20 runs in a row under the full gate",
+        "behaviour under test unchanged"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T16:28:44.821Z"
     }
   ]
 }

@@ -1,0 +1,18 @@
+# Optional TLS front (compose profile `proxy`, an open choice of the owner; default off). Caddy gets certificates from Let's Encrypt
+# for the two names by itself (ports 80 and 443 open, DNS A/AAAA records pointing at this server). No access log on purpose: URLs
+# carry tokens (heartbeat pings, reset links). Custom domains of status pages (Q-67) are not served here.
+{
+	email {$DOZOR_ACME_EMAIL}
+}
+
+{$DOZOR_APP_DOMAIN} {
+	encode zstd gzip
+	# web serves the panel and passes /api/, /public/, /ws and /agent on to the API (WebSocket included)
+	reverse_proxy web:8080
+}
+
+{$DOZOR_STATUS_DOMAIN} {
+	encode zstd gzip
+	# the status app reads the visitor's Host header; Caddy passes it through unchanged
+	reverse_proxy status:4321
+}

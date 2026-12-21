@@ -341,6 +341,17 @@ describe('G4 environments and integrations', () => {
     await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/settings/environments'); });
   });
 
+  it('integrations not served yet (404, Q-122): a quiet note, no retry, no error, no save bar (T-167)', async () => {
+    const get = vi.fn<AlertingSource['getIntegrations']>().mockRejectedValue(new ApiError({ code: 'not_found', status: 404, message: 'no' }));
+    await open('integrations', ADMIN, (s) => ({ ...s, getIntegrations: get }));
+    await screen.findByText('Интеграции и срок хранения истории пока не настраиваются.');
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('list', { name: 'Интеграции' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Сохранить' })).toBeNull();
+    expect(screen.getByLabelText('Пример команды для CI').textContent).toContain('$DOZOR_CI_TOKEN');
+  });
+
   it('shows the deploy example without a token, toggles and saves, and blocks a bad retention', async () => {
     const { source } = await open('integrations');
     const put = vi.spyOn(source, 'putIntegrations');

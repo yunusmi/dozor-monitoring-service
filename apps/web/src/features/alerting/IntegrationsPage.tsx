@@ -6,7 +6,7 @@ import { WarningCircle } from '@phosphor-icons/react/dist/ssr/WarningCircle';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useId, useMemo, useState } from 'react';
-import { isAbort, queryKey, useLeaveGuard, useSession } from '../../app/public';
+import { ApiError, isAbort, queryKey, useLeaveGuard, useSession } from '../../app/public';
 import { messages } from './messages';
 import { LeaveDialog, Loading, LoadError, PageHead, SaveBar, SaveFailure } from './parts';
 import { readSaveProblem, useRights, type SaveProblem } from './problems';
@@ -40,6 +40,9 @@ const KNOWN = ['prometheus', 'grafana', 'opentelemetry', 'github'] as const;
 type Known = (typeof KNOWN)[number];
 const isKnown = (id: string): id is Known => (KNOWN as readonly string[]).includes(id);
 
+/** `/integrations` is in the contract but not served yet (Q-122): the API answers 404. Not a failure to retry, a part that is not there. */
+const isUnserved = (e: unknown): boolean => e instanceof ApiError && e.status === 404;
+
 /** G4 (the part that is not environments: those are features/environments, linked below). */
 export function IntegrationsView({ source }: { source: AlertingSource }) {
   const t = messages.useT();
@@ -49,7 +52,7 @@ export function IntegrationsView({ source }: { source: AlertingSource }) {
   const navigate = useNavigate();
   const scope = useMemo(() => ({ orgId: company?.id ?? '', envId: null }), [company?.id]);
   const key = queryKey(scope, 'integrations');
-  const query = useQuery({ queryKey: key, queryFn: ({ signal }) => source.getIntegrations(signal), retry: (n, e) => !isAbort(e) && n < 1 });
+  const query = useQuery({ queryKey: key, queryFn: ({ signal }) => source.getIntegrations(signal), retry: (n, e) => !isAbort(e) && !isUnserved(e) && n < 1 });
   const [edit, setEdit] = useState<Draft | null>(null);
   const [problem, setProblem] = useState<SaveProblem | null>(null);
   const [notice, setNotice] = useState('');
@@ -75,6 +78,7 @@ export function IntegrationsView({ source }: { source: AlertingSource }) {
 
   const body = ((): React.ReactNode => {
     if (query.isPending) return <Loading />;
+    if (query.isError && isUnserved(query.error)) return <p className="al-quiet">{t('intUnavailable')}</p>;
     if (query.isError || query.data === undefined || draft === null) return <LoadError onRetry={() => { void query.refetch(); }} />;
     const data = query.data;
     const set = (patch: Partial<Draft>): void => { setEdit({ ...draft, ...patch }); setProblem(null); setNotice(''); };

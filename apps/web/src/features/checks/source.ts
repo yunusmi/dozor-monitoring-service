@@ -24,7 +24,10 @@ import {
  *  - `GET /secrets` is admin-only in the contract (Q-54): an engineer may get 403. The form then lets the person type no secret and says
  *    so (a secret is chosen by NAME from a list, never typed). Only names and types are read; a value is never in the answer.
  *  - `POST /checks/test` runs the check once WITHOUT saving: `env_id` is the environment whose `base_url` an HTTP path is joined to,
- *    `run_from` one location. The test of a heartbeat sends only `env_id` (contract) and the server decides what it means.
+ *    `run_from` one location, `service_id` the service of the form (an HTTP test without it is `validation_failed`, T-166). The API
+ *    runs a test from the cloud only: an agent location is 409 `invalid_state` (`body.run_from`) until T-410, so the form tests from a
+ *    cloud location of the check by default. The test of a heartbeat sends no location and the server only judges the schedule.
+ *    Every request and answer here is checked against the contract by wire.test.ts (T-167).
  *  - The test is a read-like POST with a FRESH Idempotency-Key per attempt; the create takes the key of the user ACTION.
  *  - `min_locations` is sent as min(2, number of chosen locations): the contract default is 2, and 2 of 1 location could never be met.
  *    The screens of the mockups have no field for it (Q-36 covers the bounds of timeout and expectations, not this).

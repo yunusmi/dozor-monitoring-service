@@ -106,8 +106,9 @@ const UNKNOWN_CODES: readonly string[] = ['idempotency_conflict', 'idempotency_i
 /** What a failed write means for the form. The code decides, never the message text. */
 export function readServerProblem(error: unknown): ServerProblem {
   if (error instanceof ApiError) {
-    // a conflict is a field error only when the server names the field
-    if (error.code === 'conflict') return error.field === 'name' ? { kind: 'conflict', field: 'name' } : { kind: 'other' };
+    // a conflict is a field error only when the server names the field: the API names it by its dotted path (`body.name`, T-167),
+    // the bare `name` is read too
+    if (error.code === 'conflict') return error.field === 'body.name' || error.field === 'name' ? { kind: 'conflict', field: 'name' } : { kind: 'other' };
     // the same key was used for another body, or the first attempt is still running: an earlier attempt may already be saved
     if (UNKNOWN_CODES.includes(error.code)) return { kind: 'unknown' };
     if (FORBIDDEN_CODES.includes(error.code) || error.status === 403) return { kind: 'forbidden' };

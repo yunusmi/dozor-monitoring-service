@@ -569,9 +569,13 @@ export function build(draft: Draft, service: ServiceInfo | null, ctx: BuildConte
   return { body: Object.keys(errors).length === 0 ? (body as CreateBody) : null, errors, config };
 }
 
-/** The body of `POST /checks/test`: the same config, one environment and one location. */
-export function testBody(body: CreateBody, envId: string, from: string): unknown {
-  const base = { kind: body.kind, config: body.config, env_id: envId };
+/**
+ * The body of `POST /checks/test`: the same config, the service, one environment and one location. `service_id` is always sent (the
+ * form belongs to a service): the API refuses an HTTP test without it (`validation_failed`, `body.service_id`, T-166) and judges the
+ * rights of any test by the environments of that service.
+ */
+export function testBody(body: CreateBody, serviceId: string, envId: string, from: string): unknown {
+  const base = { kind: body.kind, config: body.config, service_id: serviceId, env_id: envId };
   const test = body.kind === 'heartbeat' ? base : { ...base, run_from: from };
   return testBodyIsValid(test) ? test : null;
 }

@@ -13320,14 +13320,16 @@
       "owns": [
         "apps/android/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "builds",
         "the service hands pushes to the T-112 alerts package",
         "the Firebase config file stays out of git (placeholder and instructions)",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "70c44569: first Android build on this laptop; demo 364 tests 0 fail (FcmBridgeTest 19), live tests+assemble OK; 9 mutations caught; check-diff OK; gate GREEN (Android manual)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

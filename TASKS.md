@@ -313,7 +313,7 @@
 | T-408 | Status page passes the real visitor address to the API (found during T-406 review): Astro clientAddress is the proxy socket, so every status-page visitor shares one API rate-limit bucket | backend |  | 🔍 IN_REVIEW |  |  |
 | T-409 | Web: palette silence action targets an unregistered route /maintenance/new (found during T-377) | frontend | T-377 | ♻️ CHANGES_REQUESTED |  |  |
 | T-410 | POST /checks/test through an agent: agent protocol check.test / test.result with a request id, agent runs a draft once, API relays and waits (split from T-384; the run_now relay cannot carry a draft) | backend | T-384 | ⬜ TODO |  |  |
-| T-411 | Flaky gate test: apps/api ws/gateway.test.ts 'behind TRUSTED_PROXIES the bucket is the forwarded client' hits its 60 s timeout under parallel turbo load (found during T-374; turns the main gate red a… | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-411 | Flaky gate tests under parallel turbo load (found during T-374): apps/api ws/gateway.test.ts TRUSTED_PROXIES bucket test hits its 60 s timeout; apps/web status.test.tsx "asks before leaving with unpu… | backend |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

@@ -14549,17 +14549,19 @@
       "id": "T-411",
       "phase": 1,
       "priority": "P2",
-      "title": "Flaky gate test: apps/api ws/gateway.test.ts 'behind TRUSTED_PROXIES the bucket is the forwarded client' hits its 60 s timeout under parallel turbo load (found during T-374; turns the main gate red at random)",
+      "title": "Flaky gate tests under parallel turbo load (found during T-374): apps/api ws/gateway.test.ts TRUSTED_PROXIES bucket test hits its 60 s timeout; apps/web status.test.tsx \"asks before leaving with unpublished changes; Stay is focused\" reads focus before it moves",
       "agent": "backend",
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "apps/api/src/modules/ws/gateway.test.ts"
+        "apps/api/src/modules/ws/gateway.test.ts",
+        "apps/web/src/features/status/status.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
         "the test is deterministic (no wall-clock waits that scale with load) and passes 20 runs in a row under the full gate",
-        "behaviour under test unchanged"
+        "behaviour under test unchanged",
+        "status.test.tsx: the focus assertion waits for the focus move (no synchronous read after an async dialog open) and passes 20 runs in a row under load"
       ],
       "evidence": [],
       "review": null,

@@ -2,16 +2,22 @@
 // (T-166), which calls `enforceUnverifiedDomainLimits` in the transaction of a creation or change of a cloud check, after it counted
 // the other cloud checks of the company whose target no confirmed domain covers (`isHostVerified`). The decision is core's
 // (`evaluateUnverifiedDomainLimits`); this file reads the confirmed domains and turns a refusal into an error of the API.
+import { type LimitJudge, UNCONFIRMED_DOMAIN_LIMITS } from '@dozor/core/checks';
 import { evaluateUnverifiedDomainLimits, type UnverifiedDomainLimits } from '@dozor/core/config';
 import type { TenantScope } from '@dozor/database/client';
 import { type ApiModels, ApiError } from '../../app/index.ts';
 import { DOMAIN_RULES, type DomainRules, isHostVerified, type VerifiedDomain } from './name.ts';
 
 /**
- * Q-06 (open: O1 promises "no limits on checks", BUSINESS_LOGIC 12 sets these numbers). PLACEHOLDER with the numbers of
- * BUSINESS_LOGIC 12: one run per 5 minutes and 20 checks per company. The one place to change them.
+ * Q-06 (O1 promises "no limits on checks", BUSINESS_LOGIC 12 sets these numbers). PLACEHOLDER with the numbers of BUSINESS_LOGIC 12:
+ * one run per 5 minutes and 20 checks per company. The one place to change them is core (@dozor/core/checks UNCONFIRMED_DOMAIN_LIMITS,
+ * T-353), which the worker's pause of revoked domains reads as well.
  */
-export const UNVERIFIED_DOMAIN_LIMITS: UnverifiedDomainLimits = Object.freeze({ minIntervalSeconds: 300, maxChecksPerCompany: 20 });
+export const UNVERIFIED_DOMAIN_LIMITS: UnverifiedDomainLimits = UNCONFIRMED_DOMAIN_LIMITS;
+
+/** The decision of the limits for one unconfirmed check, as core's pause plans take it (T-353): allowed beside `existing` others. */
+export const allowedUnconfirmed: LimitJudge = (intervalSeconds, existing) =>
+  evaluateUnverifiedDomainLimits(UNVERIFIED_DOMAIN_LIMITS, { domainVerified: false, existingUnverifiedChecks: existing, intervalSeconds }).allowed;
 
 /** The confirmed domains of the company, in the transaction of the request. */
 export async function loadVerifiedDomains(tenant: TenantScope<ApiModels>): Promise<VerifiedDomain[]> {

@@ -27,6 +27,7 @@ import {
   incidentValues as sharedIncidentValues,
   notifyOutboxStatement,
 } from '@dozor/database/incidents';
+import { agentOf } from './rounds.ts';
 import { changeStatement, eventsStatement, INCIDENT_COLUMNS, INCIDENT_NULLS, ms, toIncident, toRound } from './rows.ts';
 
 export type Query = (sql: string, values?: readonly unknown[]) => Promise<Row[]>;
@@ -43,7 +44,7 @@ export async function lockCheckDue(query: Query, orgId: string, checkId: string)
 }
 
 const CHECK_COLUMNS = `c.id, c.service_id, s.name AS service_name, c.kind, c.severity, c.run_from, c.interval_s, c.timeout_ms, c.flap_n,
-  c.flap_m, c.min_locations, CASE WHEN c.kind = 'heartbeat' THEN c.config END AS heartbeat_config`;
+  c.flap_m, c.min_locations, c.cloud_paused_reason, CASE WHEN c.kind = 'heartbeat' THEN c.config END AS heartbeat_config`;
 
 /** What the writer holds after the first statement of a result (lockForResult). */
 export interface ResultLock {
@@ -159,6 +160,17 @@ export async function storeResultOnce(
   };
 }
 
+/**
+ * The locations a check runs from now: while its cloud runs are paused (T-353, `cloud_paused_reason` set, the scheduler publishes no cloud
+ * job) only its agent locations. A round then expects only the agents and is judged as an agent-only check is (core quorum.ts: any
+ * one agent confirms, whatever min_locations says), so a mixed check never waits for silent clouds (blind) and an incident it opened
+ * can resolve. A paused cloud-only check has no location left: no round is created. Any reason counts as paused (fail closed, as the
+ * scheduler reads it).
+ */
+export function runFromOf(runFrom: readonly string[], cloudPausedReason: unknown): string[] {
+  return cloudPausedReason === null || cloudPausedReason === undefined ? [...runFrom] : runFrom.filter((location) => agentOf(location) !== null);
+}
+
 function toCheckRow(row: Row): CheckRow {
   return {
     id: String(row['id']),
@@ -166,7 +178,7 @@ function toCheckRow(row: Row): CheckRow {
     serviceName: String(row['service_name']),
     kind: String(row['kind']),
     severity: row['severity'] as CheckRow['severity'],
-    runFrom: strings(row['run_from']),
+    runFrom: runFromOf(strings(row['run_from']), row['cloud_paused_reason']),
     intervalS: Number(row['interval_s']),
     timeoutMs: Number(row['timeout_ms']),
     flapN: Number(row['flap_n']),
@@ -223,6 +235,7 @@ export interface CheckRow {
   readonly serviceName: string;
   readonly kind: string;
   readonly severity: Incident['severity'];
+  /** run_from, without the cloud locations while the cloud runs are paused (runFromOf, T-353). */
   readonly runFrom: readonly string[];
   readonly intervalS: number;
   readonly timeoutMs: number;

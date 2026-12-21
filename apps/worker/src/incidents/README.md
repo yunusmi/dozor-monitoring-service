@@ -35,7 +35,9 @@ Results -> rounds -> incidents, in the transaction of the result writer (`../res
 ## Rounds
 
 `check_rounds` rows are created by the engine with the first result of a round (dozor_system cannot insert them; the scheduler only sets
-`round_at`). Expected = cloud locations and agents of `run_from` at that moment (offline agents as offline); deadline = slot + interval +
+`round_at`). Expected = cloud locations and agents of `run_from` at that moment (offline agents as offline; while the cloud runs of the
+check are paused, T-353 `cloud_paused_reason`, only its agents: store.ts `runFromOf`, so the round is judged as an agent-only check is and
+an incident the check opened can resolve; a paused cloud-only check gets no round); deadline = slot + interval +
 timeout + run margin + write timeout of the consumer (20 s). A round older than the cursor is never created; a cursor further in the
 future than the clock skew is not trusted (core round.ts). A round left undecided behind the cursor is judged as it stands once its
 deadline passed, so the sweep stops finding it. A round core cannot decide (`invalid`) is logged at error level and closed as blind

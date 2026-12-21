@@ -312,7 +312,7 @@
 | T-403 | Android QR sign-in with the Google code scanner (owner answer Q-126, 2026-12-21; new dependency play-services-code-scanner approved) | mobile | T-398 | ⬜ TODO |  |  |
 | T-404 | Android tablet layout (owner answer Q-127, 2026-12-21; M11): two-pane layout on large screens, no new dependency; Wear OS later | mobile | T-403 | ⬜ TODO |  |  |
 | T-405 | Android D4 "Позвать на помощь" pages the next escalation level with a note "help requested by X" (owner answer Q-128, 2026-12-21; no new endpoint) | mobile | T-404 | ⬜ TODO |  |  |
-| T-406 | First deploy on the owner's own server (split from T-122, owner 2026-12-21: right after T-374): production images of api, worker, web, status (and admin, site if they build), one-server compose with … | implementer |  | 🟡 IN_PROGRESS |  |  |
+| T-406 | First deploy on the owner's own server (split from T-122, owner 2026-12-21: right after T-374): production images of api, worker, web, status (and admin, site if they build), one-server compose with … | implementer |  | 🔍 IN_REVIEW | cd4c6fe5: 7 images build on node 26.15.1 (non-root, no npm/pnpm), rehearsal in project dozor-prodtest: all healthy, 34 migrations, backend TLS 1.3, smoke 5/5, ws 101, backup + restore into dozor_chec… |  |
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 
 ## Phase 2 — Foundation

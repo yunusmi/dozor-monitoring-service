@@ -1,5 +1,5 @@
 import { ApiError } from '../../app/public';
-import type { CreatedAgentInfo, DiscoveredEntry, ProbeAnswer } from './contract';
+import type { CreatedAgentInfo, DiscoveredEntry, Discoveries, ProbeAnswer } from './contract';
 import type { OnboardingSource } from './source';
 
 export interface FakeOnboarding extends OnboardingSource {
@@ -19,8 +19,10 @@ export interface FakeOnboardingOptions {
   down?: readonly string[];
   /** The http answer of the http probe of a saved service, by path (default: 200 in 90 ms; null status = no answer). */
   http?: Readonly<Record<string, { readonly status: number | null; readonly latencyMs: number | null }>>;
-  /** Present: the source has the discovery endpoint and answers these items. Absent: like the HTTP source, no discovery. */
+  /** What the agent found (default: nothing). */
   discovered?: readonly DiscoveredEntry[];
+  /** How many reads of the discoveries answer "nothing reported yet" before the list (default 0; Infinity: the agent never reports). */
+  reportedAfter?: number;
   /** Like the API: a probe while another one runs is refused with 429 `rate_limited` (every probe then takes a few ms). */
   oneProbeAtATime?: boolean;
   /** Called before every call (name of the call); returning an error makes the call fail with it. */
@@ -35,7 +37,8 @@ export function createFakeOnboardingSource(options: FakeOnboardingOptions = {}):
   const bodies: unknown[] = [];
   let online = false;
   let serial = 0;
-  const found = options.discovered;
+  const found = options.discovered ?? [];
+  let reads = 0;
   const refused: string[] = [];
   let probing = false;
   const gate = (call: string): void => {
@@ -89,7 +92,7 @@ export function createFakeOnboardingSource(options: FakeOnboardingOptions = {}):
     createCheck(serviceId, body, key) {
       keys.push(key);
       bodies.push(body);
-      gate(`createCheck ${serviceId} ${body.config.path}`);
+      gate(body.kind === 'http' ? `createCheck ${serviceId} ${body.config.path}` : `createCheck ${serviceId} tcp ${body.config.host}:${String(body.config.port)} ${body.run_from.join(",")}`);
       return Promise.resolve();
     },
     createAgent(body, key): Promise<CreatedAgentInfo> {
@@ -99,6 +102,7 @@ export function createFakeOnboardingSource(options: FakeOnboardingOptions = {}):
       return Promise.resolve({
         id: AGENT_ID,
         name: body.name,
+        envIds: [...body.env_ids],
         token: 'dz_agent_fake',
         install: { docker: `docker run -d dozor/agent --name ${body.name}`, helm: `helm install dozor-agent --set name=${body.name}`, binary: `dozor-agent --name ${body.name}` },
       });
@@ -107,14 +111,11 @@ export function createFakeOnboardingSource(options: FakeOnboardingOptions = {}):
       gate('onlineAgents');
       return Promise.resolve(new Set(online ? [AGENT_ID] : []));
     },
-    ...(found === undefined
-      ? {}
-      : {
-          discovered: (agentId: string): Promise<readonly DiscoveredEntry[]> => {
-            gate(`discovered ${agentId}`);
-            return Promise.resolve(found);
-          },
-        }),
+    discovered(agentId): Promise<Discoveries> {
+      gate(`discovered ${agentId}`);
+      reads += 1;
+      return Promise.resolve(reads <= (options.reportedAfter ?? 0) ? { reportedAt: null, items: [] } : { reportedAt: '2026-12-21T10:00:00.000Z', items: found });
+    },
   };
 }
 

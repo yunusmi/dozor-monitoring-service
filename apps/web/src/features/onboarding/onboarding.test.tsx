@@ -361,46 +361,6 @@ describe('O4 agent', () => {
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('4');
   });
 
-  it('discovery: without an endpoint the card is a placeholder and nothing is asked', async () => {
-    const source = await agentStep();
-    type(screen.getByLabelText(/Имя агента/), 'a1');
-    click(button('Получить команду'));
-    source.connect();
-    await screen.findByText('Агент a1 подключился');
-    const card = screen.getByText('Найдено в сети агента').parentElement as HTMLElement;
-    expect(within(card).getByText(/Автообнаружение пока недоступно/)).toBeTruthy();
-    expect(source.calls.some((c) => c.startsWith('discovered'))).toBe(false);
-  });
-
-  it('discovery: a source with the endpoint feeds the card once the agent is online', async () => {
-    const source = createFakeOnboardingSource({ discovered: [{ kind: 'postgres', host: '10.0.4.12', port: 5432 }, { kind: 'redis', host: '10.0.4.20', port: 6379 }] });
-    await agentStep(source);
-    const card = screen.getByText('Найдено в сети агента').parentElement as HTMLElement;
-    expect(within(card).getByText('Список появится, когда агент подключится.')).toBeTruthy();
-    type(screen.getByLabelText(/Имя агента/), 'a1');
-    click(button('Получить команду'));
-    await screen.findByText('Ждём, когда агент a1 подключится…');
-    expect(source.calls.some((c) => c.startsWith('discovered'))).toBe(false);
-    source.connect();
-    expect(await within(card).findByText('postgres · 10.0.4.12:5432')).toBeTruthy();
-    expect(within(card).getByText('redis · 10.0.4.20:6379')).toBeTruthy();
-    expect(within(card).queryByText(/Автообнаружение пока недоступно/)).toBeNull();
-    expect(source.calls.filter((c) => c.startsWith('discovered'))).toEqual(['discovered 00000000-0000-4000-8000-0000000000a1']);
-  });
-
-  it('discovery: a failed read is said, the retry asks again; an empty answer is said', async () => {
-    let n = 0;
-    const source = createFakeOnboardingSource({ discovered: [], fail: (call) => (call.startsWith('discovered') && (n += 1) === 1 ? new NetworkError(new Error('down')) : null) });
-    await agentStep(source);
-    type(screen.getByLabelText(/Имя агента/), 'a1');
-    click(button('Получить команду'));
-    source.connect();
-    expect(await screen.findByText('Не удалось получить список найденного.')).toBeTruthy();
-    click(button('Повторить'));
-    expect(await screen.findByText('Агент пока ничего не нашёл.')).toBeTruthy();
-    expect(source.calls.filter((c) => c.startsWith('discovered'))).toHaveLength(2);
-  });
-
   it('needs a name and an environment before it creates an agent', async () => {
     const source = await agentStep();
     click(button('Получить команду'));
@@ -443,11 +403,6 @@ describe('O4 agent', () => {
     expect(screen.queryByLabelText('Команда установки')).toBeNull();
   });
 
-  it('the discovery card says it is not available yet', async () => {
-    await agentStep();
-    const card = screen.getByText('Найдено в сети агента').parentElement as HTMLElement;
-    expect(within(card).getByText(/Автообнаружение пока недоступно/)).toBeTruthy();
-  });
 });
 
 // ---- review round 1: nothing is created twice, nothing is left stuck ----

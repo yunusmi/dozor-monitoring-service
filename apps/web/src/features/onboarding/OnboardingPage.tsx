@@ -8,6 +8,7 @@ import type { AlertingSource } from '../alerting/source';
 import { useAlertingSource } from '../alerting/useSource';
 import { AgentStep } from './AgentStep';
 import { CompanyStep } from './CompanyStep';
+import type { DiscoveryTiming } from './DiscoveredCard';
 import { messages } from './messages';
 import { NotifyStep } from './NotifyStep';
 import { PRODUCTION_KEY } from './contract';
@@ -42,6 +43,7 @@ export function OnboardingView({
   pollMs,
   maxWaitMs,
   rateLimitWaitMs,
+  discovery,
 }: {
   source: OnboardingSource;
   channels: AlertingSource;
@@ -49,6 +51,8 @@ export function OnboardingView({
   maxWaitMs?: number;
   /** The wait of a probe refused with 429 before it is asked again (tests make it short). */
   rateLimitWaitMs?: number;
+  /** How the discovery card of O4 asks again while the agent has reported nothing (tests make it short). */
+  discovery?: DiscoveryTiming;
 }) {
   const t = messages.useT();
   const { company } = useSession();
@@ -70,7 +74,7 @@ export function OnboardingView({
   } else if (step === 2) {
     body = <ServicesStep source={source} productionId={production?.id ?? null} onDone={() => { setStep(3); }} onSkip={() => { setStep(3); }} {...(rateLimitWaitMs === undefined ? {} : { rateLimitWaitMs })} />;
   } else if (step === 3) {
-    body = <AgentStep source={source} envs={environments} onNext={() => { setStep(4); }} {...(pollMs === undefined ? {} : { pollMs })} {...(maxWaitMs === undefined ? {} : { maxWaitMs })} />;
+    body = <AgentStep source={source} envs={environments} onNext={() => { setStep(4); }} {...(pollMs === undefined ? {} : { pollMs })} {...(maxWaitMs === undefined ? {} : { maxWaitMs })} {...(discovery === undefined ? {} : { discovery })} />;
   } else {
     body = <NotifyStep channels={channels} onFinish={finish} />;
   }

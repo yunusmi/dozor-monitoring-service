@@ -14761,7 +14761,7 @@
         "apps/api/src/modules/agents/agents.controller.ts",
         "apps/api/src/modules/agents/agents.controller.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "O4 offers the consent and a subnet as in the mockup",
         "the returned install enables discovery with that subnet only when allowed",
@@ -14771,7 +14771,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-21T19:30:10.051Z"
     },

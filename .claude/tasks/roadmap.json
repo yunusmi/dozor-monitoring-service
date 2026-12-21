@@ -13737,13 +13737,15 @@
         "apps/worker/src/escalation/README.md",
         "apps/api/src/modules/incidents/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "critical repeats and escalation are not muted by snooze",
         "non-critical notices are",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "266527cc+115b1460: worker unit 1371/1371, escalation.integration.ts 19/19 on t385a, lint/typecheck OK, check-diff OK 6 files, gate --base main GREEN"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

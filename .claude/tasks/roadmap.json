@@ -13516,7 +13516,10 @@
         "apps/web/src/features/oncall/**",
         "apps/web/src/features/environments/EnvironmentsPage.tsx",
         "apps/web/src/features/environments/messages.ts",
-        "apps/web/src/features/search/actions.ts"
+        "apps/web/src/features/search/actions.ts",
+        "apps/web/src/features/environments/environments.test.tsx",
+        "apps/web/src/features/environments/served.test.tsx",
+        "apps/web/src/features/search/search.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -13555,7 +13558,8 @@
         "apps/worker/src/agents/sweep.test.ts",
         "apps/worker/src/agents/sweep.integration.ts",
         "apps/worker/src/notifier/email/email*.ts",
-        "apps/worker/src/notifier/status/auto*.ts"
+        "apps/worker/src/notifier/status/auto*.ts",
+        "apps/worker/src/jobs/janitor/janitor.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -13840,15 +13844,17 @@
       "owns": [
         "apps/web/src/features/policies/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "bindings editable on create and edit",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "698a67c4: web policies 64 tests, web typecheck/lint, check-diff OK 11 files, gate --base main GREEN (web 2329)"
+      ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-21T13:31:00.894Z"
     },
@@ -14428,6 +14434,32 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-21T14:09:56.705Z"
+    },
+    {
+      "id": "T-409",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: palette silence action targets an unregistered route /maintenance/new (found during T-377)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-377"
+      ],
+      "owns": [
+        "apps/web/src/features/search/actions.ts",
+        "apps/web/src/features/search/search.test.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "silence action opens a registered maintenance route with the service preselected or is removed",
+        "test asserts all palette action targets are registered routes"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

@@ -20,15 +20,20 @@ import {
 export { MAX_DELAY_MIN, MAX_LEVELS, MAX_REPEAT_PAUSE_MIN, MAX_REPEAT_TIMES, MAX_TARGETS_PER_LEVEL };
 export type { Target };
 
-import { DEFAULT_REPEAT_PAUSE_MIN, isAdminRole } from './contract';
+import { DEFAULT_REPEAT_PAUSE_MIN, MAX_BINDINGS, isAdminRole, isBindingSeverity, isCheckKind } from './contract';
 
 /** Q-19: the pause before a repeat cycle is per policy, 0..1440 minutes (the default is the contract's). */
-export { DEFAULT_REPEAT_PAUSE_MIN };
+export { DEFAULT_REPEAT_PAUSE_MIN, MAX_BINDINGS };
 /** The delay a new level gets (the prototype's "5 min"). */
 export const DEFAULT_DELAY_MIN = 5;
 /** The contract's `Name` is 1..120 characters. */
 export const MAX_NAME_LENGTH = 120;
 
+/**
+ * "Where it applies" (policy_bindings of DATA_MODEL): which incidents the policy is for. A null field is "any". An incident gets the policy
+ * of its most specific matching binding (service 4, kind of check 2, severity 1: chooseBinding of @dozor/database/incidents); an incident
+ * no binding of any policy matches gets the company admins. Values stay text here, so a kind of a newer server is shown, never rewritten.
+ */
 export interface PolicyBinding {
   readonly serviceId: string | null;
   readonly checkKind: string | null;
@@ -53,6 +58,8 @@ export interface PolicyWrite {
   readonly repeatTimes: number;
   readonly repeatPauseMin: number;
   readonly levels: readonly { readonly delayMin: number; readonly targets: readonly Target[] }[];
+  /** The whole list: the server replaces the bindings with it (an empty list = the policy applies nowhere). */
+  readonly bindings: readonly PolicyBinding[];
 }
 
 /** `role`: of the company (owner, admin, engineer, viewer); the admins are the ones paged when nobody is on call. */
@@ -64,10 +71,13 @@ export interface ScheduleOption {
   /** The schedule as the engine reads it: the SAME object the simulation resolves people from. */
   readonly schedule: Schedule;
 }
+export interface ServiceOption { readonly id: string; readonly name: string }
 export interface Directory {
   readonly people: readonly PersonOption[];
   readonly schedules: readonly ScheduleOption[];
   readonly channels: readonly ChannelOption[];
+  /** The services a binding may name. */
+  readonly services: readonly ServiceOption[];
 }
 
 // ---- the draft: what the form edits (numbers stay text until they are checked, so an empty field is not a silent 0)
@@ -78,11 +88,22 @@ export interface LevelDraft {
   readonly targets: readonly Target[];
 }
 
+export interface BindingDraft extends PolicyBinding {
+  readonly key: string;
+}
+
 export interface PolicyDraft {
   readonly name: string;
   readonly repeatTimes: string;
   readonly repeatPauseMin: string;
   readonly levels: readonly LevelDraft[];
+  readonly bindings: readonly BindingDraft[];
+  /**
+   * The person said in so many words that the policy applies nowhere for now. Neither the spec nor the API decides whether a policy may
+   * have no bindings (the contract allows an empty list): the editor never saves an empty list without this explicit choice. Not part of
+   * the write; it starts false on every open, also for a policy saved without bindings.
+   */
+  readonly appliesNowhere: boolean;
 }
 
 let counter = 0;
@@ -91,8 +112,26 @@ export function levelKey(): string {
   return `lv-${String(counter)}`;
 }
 
+let bindingCounter = 0;
+export function bindingKey(): string {
+  bindingCounter += 1;
+  return `bd-${String(bindingCounter)}`;
+}
+
+/** A new binding: every field "any" until the person narrows it. */
+export function newBinding(): BindingDraft {
+  return { key: bindingKey(), serviceId: null, checkKind: null, severity: null };
+}
+
 export function emptyDraft(): PolicyDraft {
-  return { name: '', repeatTimes: '2', repeatPauseMin: String(DEFAULT_REPEAT_PAUSE_MIN), levels: [{ key: levelKey(), delayMin: String(DEFAULT_DELAY_MIN), targets: [] }] };
+  return {
+    name: '',
+    repeatTimes: '2',
+    repeatPauseMin: String(DEFAULT_REPEAT_PAUSE_MIN),
+    levels: [{ key: levelKey(), delayMin: String(DEFAULT_DELAY_MIN), targets: [] }],
+    bindings: [],
+    appliesNowhere: false,
+  };
 }
 
 export function draftOf(row: PolicyRow): PolicyDraft {
@@ -103,6 +142,8 @@ export function draftOf(row: PolicyRow): PolicyDraft {
     repeatPauseMin: String(row.repeatPauseMin),
     // the last level has no delay (the server stores 0); if it moves up, it needs a real one. A stored value of any other level stays as it is (a 0 there is shown as the error it is)
     levels: row.levels.map((lv, i) => ({ key: levelKey(), delayMin: i === last && lv.delayMin === 0 ? String(DEFAULT_DELAY_MIN) : String(lv.delayMin), targets: lv.targets })),
+    bindings: row.bindings.map((b) => ({ key: bindingKey(), serviceId: b.serviceId, checkKind: b.checkKind, severity: b.severity })),
+    appliesNowhere: false,
   };
 }
 
@@ -120,6 +161,7 @@ export function writeOf(draft: PolicyDraft): PolicyWrite {
     repeatTimes: wholeNumber(draft.repeatTimes),
     repeatPauseMin: wholeNumber(draft.repeatPauseMin),
     levels: draft.levels.map((lv, i) => ({ delayMin: i === last ? 0 : wholeNumber(lv.delayMin), targets: lv.targets })),
+    bindings: draft.bindings.map((b) => ({ serviceId: b.serviceId, checkKind: b.checkKind, severity: b.severity })),
   };
 }
 
@@ -158,6 +200,38 @@ export function problemsOf(draft: PolicyDraft, dir: Directory, id = 'new', versi
   if (!Number.isInteger(pause) || pause < 0 || pause > MAX_REPEAT_PAUSE_MIN) out.push({ path: 'repeatPauseMin', code: 'pause_out_of_range' });
   const issues: readonly Issue[] = validatePolicy(enginePolicy(draft, id, version), validationContext(dir));
   return [...out, ...issues];
+}
+
+/** The identity of a binding: the server refuses the same one twice in a policy (`duplicateBinding` of the API). */
+export function bindingIdentity(b: PolicyBinding): string {
+  return JSON.stringify([b.serviceId, b.checkKind, b.severity]);
+}
+
+/**
+ * What the server would refuse in the bindings (a service it does not know, the same binding twice, more than the contract's 100, a kind
+ * or severity outside the contract), plus the editor's own rule: no bindings only by the explicit "applies nowhere" choice. Kept apart from
+ * problemsOf: the simulation does not depend on where the policy applies.
+ */
+export function bindingProblemsOf(draft: PolicyDraft, dir: Directory): Problem[] {
+  const out: Problem[] = [];
+  if (draft.bindings.length === 0 && !draft.appliesNowhere) out.push({ path: 'bindings', code: 'bindings_none' });
+  if (draft.bindings.length > MAX_BINDINGS) out.push({ path: 'bindings', code: 'bindings_too_many' });
+  const services = new Set(dir.services.map((s) => s.id));
+  const seen = new Set<string>();
+  draft.bindings.forEach((b, i) => {
+    const path = `bindings[${String(i)}]`;
+    if ((b.checkKind !== null && !isCheckKind(b.checkKind)) || (b.severity !== null && !isBindingSeverity(b.severity))) out.push({ path, code: 'binding_bad_value' });
+    if (b.serviceId !== null && !services.has(b.serviceId)) out.push({ path, code: 'binding_unknown_service' });
+    const id = bindingIdentity(b);
+    if (seen.has(id)) out.push({ path, code: 'binding_duplicate' });
+    seen.add(id);
+  });
+  return out;
+}
+
+export function bindingIndexOf(path: string): number | null {
+  const m = /^bindings\[(\d+)\]/.exec(path);
+  return m?.[1] === undefined ? null : Number(m[1]);
 }
 
 export function levelIndexOf(path: string): number | null {

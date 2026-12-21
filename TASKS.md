@@ -294,7 +294,7 @@
 | T-385 | Snooze mutes only non-critical notices (owner answer Q-40); SNOOZE_INTERIM mutes critical repeats and escalation too (handoff gap, coverage re-audit 2026-12-21) | backend | T-369 | ⚙️ CONFIGURED | review r1 ACCEPT; 115b1460 worker unit 1371, escalation IT 19/19 on t385a, gate --base main GREEN |  |
 | T-386 | Web R1: create a schedule (POST /schedules) and add/remove layer members; restore the on-call empty-state CTA (handoff gap, coverage re-audit 2026-12-21) | frontend | T-377 | ⬜ TODO |  |  |
 | T-387 | On-call: edit layer settings (rotation length, handover time, restrictions) - API endpoint and web R1 (handoff gap, coverage re-audit 2026-12-21) | backend | T-386, T-367 | ⬜ TODO |  |  |
-| T-388 | Web R2: edit policy bindings ("Где применяется"); a new policy no longer applies to nothing (handoff gap, coverage re-audit 2026-12-21) | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-388 | Web R2: edit policy bindings ("Где применяется"); a new policy no longer applies to nothing (handoff gap, coverage re-audit 2026-12-21) | frontend |  | 🔍 IN_REVIEW | 698a67c4: web policies 64 tests, web typecheck/lint, check-diff OK 11 files, gate --base main GREEN (web 2329) |  |
 | T-389 | Web S3/S4: delete a service, delete a check, change a service address per environment (PUT /services/{id}/envs/{env}) (handoff gap, coverage re-audit 2026-12-21) | frontend | T-167 | ⬜ TODO |  |  |
 | T-390 | Web G1/A1: create a check from the checks list and the overview (/checks/new with a service picker); the overview link no longer 404s (handoff gap, coverage re-audit 2026-12-21) | frontend | T-389 | ⬜ TODO |  |  |
 | T-391 | Web O4: the agent discovery card reads GET /agents/{id}/discoveries (handoff gap, coverage re-audit 2026-12-21) | frontend | T-368 | ⬜ TODO |  |  |
@@ -315,6 +315,7 @@
 | T-406 | First deploy on the owner's own server (split from T-122, owner 2026-12-21: right after T-374): production images of api, worker, web, status (and admin, site if they build), one-server compose with … | implementer |  | 🟡 IN_PROGRESS | r1: Redis 7.4.1 CVEs (and rabbitmq/timescale patch levels), restore races the backup loop, rollback order wrong, TRUSTED_PROXIES/DOZOR_BIND guidance, db password rotation order; status rate-limit buc… |  |
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 | T-408 | Status page passes the real visitor address to the API (found during T-406 review): Astro clientAddress is the proxy socket, so every status-page visitor shares one API rate-limit bucket | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-409 | Web: palette silence action targets an unregistered route /maintenance/new (found during T-377) | frontend | T-377 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

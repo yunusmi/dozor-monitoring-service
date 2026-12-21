@@ -34,7 +34,7 @@ function actionTexts(t: AgentsT, maybe?: string): ActionTexts {
   return { failed: t('actionFailed'), forbidden: t('actionForbidden'), maybe: maybe ?? t('maybeApplied') };
 }
 
-const REASONS = { agent_removed: 'reasonAgentRemoved', agent_offline: 'reasonAgentOffline', no_environments: 'reasonNoEnvironments' } as const;
+const REASONS = { agent_removed: 'reasonAgentRemoved', agent_offline: 'reasonAgentOffline', no_environments: 'reasonNoEnvironments', domain_revoked: 'reasonDomainRevoked' } as const;
 export function reasonText(t: AgentsT, reason: string): string {
   return Object.hasOwn(REASONS, reason) ? t(REASONS[reason as keyof typeof REASONS]) : t('reasonUnknown');
 }

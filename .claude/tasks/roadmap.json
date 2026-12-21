@@ -13426,7 +13426,7 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "e2e contract project green without the bridge",
         "reviewed endpoint-table row",
@@ -13613,7 +13613,9 @@
       ],
       "owns": [
         "apps/worker/src/incidents/**",
-        "packages/core/src/incidents/**"
+        "packages/core/src/incidents/**",
+        "apps/worker/src/results/writer.statements.integration.ts",
+        "apps/api/src/modules/deploys/link.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -13754,9 +13756,11 @@
         "apps/api/src/modules/checks/probe.ts",
         "apps/api/src/modules/checks/checks.controller.ts",
         "apps/api/src/modules/checks/checks.test.ts",
-        "apps/api/src/modules/agents/**"
+        "apps/api/src/modules/agents/**",
+        "apps/api/src/modules/checks/README.md",
+        "apps/api/src/modules/checks/checks.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "kafka/k8s/node tests run from the cloud under the cloud address policy",
         "a test through an agent stays a clear 409 until T-410",
@@ -14223,7 +14227,7 @@
         "README.md",
         "package.json"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "README per the handoff architecture page",
         "pnpm dev starts api, worker and web against the dev stand"
@@ -14497,7 +14501,7 @@
         "apps/web/src/features/search/search.test.tsx",
         "apps/web/src/features/maintenance/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "the palette silence action (X6 mockup: «Тишина для {name} на 1 час») opens the maintenance create dialog with that service preselected and a 1-hour window, on a registered route",
         "test asserts all palette action targets are registered routes"
@@ -14542,6 +14546,31 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-411",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Flaky gate tests under parallel turbo load (found during T-374): apps/api ws/gateway.test.ts TRUSTED_PROXIES bucket test hits its 60 s timeout; apps/web status.test.tsx \"asks before leaving with unpublished changes; Stay is focused\" reads focus before it moves",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/ws/gateway.test.ts",
+        "apps/web/src/features/status/status.test.tsx"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "the test is deterministic (no wall-clock waits that scale with load) and passes 20 runs in a row under the full gate",
+        "behaviour under test unchanged",
+        "status.test.tsx: the focus assertion waits for the focus move (no synchronous read after an async dialog open) and passes 20 runs in a row under load"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T16:28:44.821Z"
     }
   ]
 }

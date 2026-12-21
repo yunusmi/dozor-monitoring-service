@@ -2,13 +2,14 @@
 import type { APIRoute } from 'astro';
 import { PUBLIC_CACHE_SECONDS } from '@dozor/contracts/public';
 import { getFeed, isSlug } from '../../lib/api';
+import { visitorAddressOf } from '../../lib/visitor';
 
 export const prerender = false;
 
-export const GET: APIRoute = async ({ params, clientAddress }) => {
-  const slug = params['slug'];
+export const GET: APIRoute = async (context) => {
+  const slug = context.params['slug'];
   if (!isSlug(slug)) return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': `public, max-age=${PUBLIC_CACHE_SECONDS}` } });
-  const feed = await getFeed(slug, clientAddress);
+  const feed = await getFeed(slug, visitorAddressOf(context));
   if (feed.ok) {
     const type = /^application\/(?:rss\+)?xml\b/i.test(feed.data.type) ? feed.data.type : 'application/rss+xml; charset=utf-8';
     return new Response(feed.data.body, { status: 200, headers: { 'content-type': type, 'cache-control': `public, max-age=${PUBLIC_CACHE_SECONDS}` } });

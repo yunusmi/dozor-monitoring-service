@@ -38,7 +38,8 @@ import {
  *      discovery is not available; a source that has it feeds the card once the agent is online. When T-252 lands, add it here.
  *   6. The size of the company ("1-5, 6-30, 30+") has no field in `POST /orgs` (Q-102 open): it is shown and kept on the screen only.
  *   7. Step 4 (notifications) uses the channels API through the alerting feature's own source and dialog (`GET|POST /channels`,
- *      `POST /channels/{id}/test`); which events go to a channel (`PUT /routes`) is not set by the wizard.
+ *      `POST /channels/{id}/test`); a channel added there gets critical incidents through `GET` + `PUT /routes` (routing.ts, T-368),
+ *      every other route is set in the settings.
  *
  * Every create takes the Idempotency-Key of the user ACTION; the probe is a read-like POST with a fresh key per call.
  */

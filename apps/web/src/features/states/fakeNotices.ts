@@ -52,7 +52,7 @@ export function createFakeNoticeSource(agents: readonly AgentSignal[] = [], secr
 
 /**
  * The X8 mockup, relative to `now`: dev-box offline for 14 minutes, the Telegram chat that removed the bot with 3 alerts queued for
- * 60 more minutes, yc-root-ca expiring in 20 days and used by two checks.
+ * 60 more minutes, yc-root-ca expiring in 12 days (the mockup's 20 would be outside the 14-day window) and used by two checks.
  */
 export function sampleNotices(now: number, envIds: readonly string[]): { agents: AgentSignal[]; secrets: SecretSignal[]; telegram: ChannelProblemSignal[] } {
   return {
@@ -61,7 +61,7 @@ export function sampleNotices(now: number, envIds: readonly string[]): { agents:
       { id: 'a3333333-3333-4333-8333-333333333333', name: 'dev-box', envIds, lastSeenAt: new Date(now - 14 * 60_000).toISOString(), status: 'offline' },
     ],
     secrets: [
-      { id: 's1111111-1111-4111-8111-111111111111', name: 'yc-root-ca', caExpiresAt: new Date(now + 20 * 86_400_000 + 3_600_000).toISOString(), usedBy: 2 },
+      { id: 's1111111-1111-4111-8111-111111111111', name: 'yc-root-ca', caExpiresAt: new Date(now + 12 * 86_400_000 + 3_600_000).toISOString(), usedBy: 2 },
       { id: 's2222222-2222-4222-8222-222222222222', name: 'pg-password', caExpiresAt: null, usedBy: 3 },
     ],
     telegram: [{ channelId: 'c1111111-1111-4111-8111-111111111111', name: 'Дежурные', problem: 'bot_removed', queued: 3, expiresInMin: 60 }],

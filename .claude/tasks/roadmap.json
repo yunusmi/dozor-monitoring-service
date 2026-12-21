@@ -8456,7 +8456,7 @@
         "apps/ios/**/Auth/**",
         "apps/android/**/auth/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "both apps show tries left from the header",
         "pairing QR life follows expires_at",
@@ -8470,8 +8470,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-21T12:15:59.238Z"
     },
     {
       "id": "T-231",
@@ -13722,7 +13722,7 @@
       "owns": [
         "apps/worker/src/notifier/core/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "critical repeats and escalation are not muted by snooze",
         "non-critical notices are",
@@ -13732,8 +13732,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T12:15:58.390Z"
     },
     {
       "id": "T-386",

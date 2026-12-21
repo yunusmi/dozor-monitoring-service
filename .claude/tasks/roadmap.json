@@ -13663,7 +13663,8 @@
         "packages/database/src/models/ops/ops.test.ts",
         "apps/api/src/modules/slo/slo.integration.ts",
         "apps/worker/src/notifier/**",
-        "packages/database/migrations/0004-16*"
+        "packages/database/migrations/0004-16*",
+        "packages/database/src/models/ops/area.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

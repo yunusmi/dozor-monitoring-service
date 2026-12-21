@@ -165,8 +165,8 @@ export const CLOUD_RULES = {
 /**
  * Q-59 is OPEN: the rule sets of the infrastructure checkers (T-384), the same provisional values the worker's cloud runner uses
  * (apps/worker/src/checks/rules.ts OUTCOME_RULES, KAFKA_RULES, K8S_RULES, NODE_RULES), so that a test judges as the saved check will.
- * Q-86 is OPEN (interim: refuse): SASL is never sent without TLS from the cloud, neither PLAIN nor SCRAM; the checker refuses such a
- * run before it connects (`plaintext_refused`).
+ * Q-86 is OPEN (interim: refuse): SASL is never sent without TLS from the cloud, neither PLAIN nor SCRAM. cleartextCredentials refuses
+ * such a draft before it runs; the checker would refuse it too, before it connects (`plaintext_refused`).
  */
 const CLOUD_OUTCOMES: OutcomeRules = Object.freeze({
   denied: 'fail',
@@ -413,12 +413,77 @@ const secretOrNull = (run: Run, ref: { readonly secret: string } | undefined): s
 const missingSecret = (): TestAnswer => ({ ok: false, status: null, latency_ms: null, phases: NO_PHASES, body_preview: null, assertions: [], error: 'secret_missing' });
 
 /**
+ * Q-86 is OPEN: may the cloud send a credential without TLS? Interim: refuse, the rule of the worker (apps/worker/src/checks/rules.ts
+ * CLEARTEXT_CREDENTIALS). A test runs from the cloud, so it follows it (T-384).
+ */
+export type CleartextRule = 'refuse' | 'allow';
+// widened on purpose: the code is written for both answers
+export const CLEARTEXT_CREDENTIALS = 'refuse' as CleartextRule;
+
+/** The field of a config whose secret would travel unencrypted. */
+export type CleartextField = 'password' | 'auth' | 'headers';
+
+const configField = (config: unknown, name: string): unknown =>
+  typeof config === 'object' && config !== null && !Array.isArray(config) ? Reflect.get(config, name) : undefined;
+// Fail closed: only an explicit `true` TLS flag or an https:// address counts as encrypted. A missing, unknown or malformed value
+// counts as cleartext.
+const encrypted = (flag: unknown): boolean => flag === true;
+const httpsUrl = (url: unknown): boolean => typeof url === 'string' && url.toLowerCase().startsWith('https://');
+
+/**
+ * The field whose secret a run of this config would send over the internet in clear text, or null. The SAME rule as the worker's
+ * cleartextCredentials (apps/worker/src/checks/cleartext.ts), mirrored because an app does not import another; checks.test.ts pins
+ * both to the same answers. `config`: the contract-parsed config.
+ */
+export function cleartextCredentials(kind: string, config: unknown, baseUrl: string | null): CleartextField | null {
+  switch (kind) {
+    case 'postgres':
+      // the password is required; without ssl the login exchange (cleartext or md5 by the server's choice) is in the open
+      return encrypted(configField(config, 'ssl')) ? null : 'password';
+    case 'redis':
+      return configField(config, 'password') !== undefined && !encrypted(configField(config, 'tls')) ? 'password' : null;
+    case 'rabbitmq':
+      // the management API takes HTTP basic auth: unless https://, the login is in every request
+      return configField(config, 'auth') !== undefined && !httpsUrl(configField(config, 'mgmt_url')) ? 'auth' : null;
+    case 'kafka':
+      return configField(config, 'sasl') !== undefined && !encrypted(configField(config, 'tls')) ? 'auth' : null;
+    case 'http': {
+      const headers = configField(config, 'headers');
+      const sendsSecret = Array.isArray(headers) && headers.some((header: unknown) => typeof header === 'object' && header !== null && 'secret' in header);
+      // a missing base address is not known to be https: refused too
+      return sendsSecret && !httpsUrl(baseUrl) ? 'headers' : null;
+    }
+    default:
+      // ssl, dns, tcp: no credential; k8s: https only; node: a CA is not a secret on the wire; heartbeat: nothing is reached
+      return null;
+  }
+}
+
+/**
+ * The answer of a run refused because it would send `field` in clear text: the code and text of the worker's result
+ * (`cleartext_credentials (field=password)`). Nothing in it depends on the network or on the value of the secret.
+ */
+export function cleartextAnswer(field: CleartextField): TestAnswer {
+  return { ok: false, status: null, latency_ms: null, phases: NO_PHASES, body_preview: null, assertions: [], error: `cleartext_credentials (field=${field})` };
+}
+
+/** The refusal of a draft that would send a credential in clear text under CLEARTEXT_CREDENTIALS, or null when it may run. */
+export function refusedAsCleartext(draft: TestDraft, baseUrl: string | null): TestAnswer | null {
+  if (CLEARTEXT_CREDENTIALS !== 'refuse') return null;
+  const field = cleartextCredentials(draft.kind, draft.config, baseUrl);
+  return field === null ? null : cleartextAnswer(field);
+}
+
+/**
  * Runs the draft. Never throws for anything the target does; the kinds outside KINDS_FROM_THE_CLOUD (a heartbeat: nothing is reached)
  * answer `unsupported`.
  */
 export async function runTest(tools: ProbeTools, run: Run): Promise<TestAnswer> {
-  const env = probeEnv(tools);
   const { draft, signal } = run;
+  // Q-86: before anything is resolved or dialled (the controller refuses it already before the secrets are read; this is the second wall).
+  const cleartext = refusedAsCleartext(draft, run.baseUrl);
+  if (cleartext !== null) return cleartext;
+  const env = probeEnv(tools);
   const data = { ...(signal === undefined ? {} : { signal }), clock: { now: () => tools.clock.epochMs() }, dial: guardedDial(tools, run.timeoutMs), timeoutMs: run.timeoutMs, tlsMinVersion: CLOUD_RULES.tlsMinVersion };
   const infra = { ...(signal === undefined ? {} : { signal }), approve: guardedApprove(tools, run.timeoutMs), timeoutMs: run.timeoutMs };
   switch (draft.kind) {

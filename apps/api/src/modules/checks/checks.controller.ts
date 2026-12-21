@@ -24,7 +24,7 @@ import { notRunningReason, runEnvIdsOf } from './not-running.ts';
 import { resumeCloudRuns } from './pause.ts';
 import { readResults } from './results.ts';
 import { type AgentRun, RUN_NOW_CAPS, RUN_NOW_GATE, RunNowGate, runNowAnswer, runNowTimedOut } from './run-now.ts';
-import { PROBE_TOOLS, type ProbeTools, type TestDraft, runsFromTheCloud, TEST_DEFAULT_TIMEOUT_MS, TEST_MAX_TIMEOUT_MS, TEST_PROBE_CAPS, testProbe } from './probe.ts';
+import { PROBE_TOOLS, type ProbeTools, refusedAsCleartext, type TestDraft, runsFromTheCloud, TEST_DEFAULT_TIMEOUT_MS, TEST_MAX_TIMEOUT_MS, TEST_PROBE_CAPS, testProbe } from './probe.ts';
 import { assertHeadersUsable, assertLimitedMayUse, lockReferenced, secretRefs, valuesForRun } from './secrets.ts';
 import { plannedSslChecks, SSL_DEFAULTS } from './ssl.ts';
 import { type CheckKind, countChecksOf, loadAgents, loadAllChecks, loadCloudPaused, loadCheck, loadChecksOf, loadServicesForReasons, type StoredCheck, type Tenant } from './store.ts';
@@ -597,6 +597,10 @@ export class ChecksController {
     const refs = secretRefs(config);
     const secrets = await lockReferenced(tenant, draft.kind, refs);
     assertLimitedMayUse(callerScope(ctx), refs, secrets, [envId]);
+    // Q-86 (interim: refuse, as the worker): a credential that would cross the internet in clear text is refused here, before any
+    // value is decrypted and before anything is resolved or dialled. Nothing is sent, so nothing is audited.
+    const cleartext = refusedAsCleartext(draft, baseUrl);
+    if (cleartext !== null) return cleartext;
     const values = await valuesForRun(tenant, this.keyring, this.logger, refs, secrets, envId);
     // The normalised host is what runs (as core reads it), never the text as typed.
     const run = withNormalisedHost(draft);

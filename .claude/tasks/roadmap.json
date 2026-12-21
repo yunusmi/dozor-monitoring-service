@@ -14790,7 +14790,7 @@
         "packages/contracts/src/services/index.ts",
         "packages/contracts/src/checks/index.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "fields filled from the stored results with the same rules as /overview (p95 ignores null latencies, archived env rules)",
         "scope and cross-company tests",

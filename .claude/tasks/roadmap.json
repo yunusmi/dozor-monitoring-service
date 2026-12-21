@@ -12674,7 +12674,7 @@
         "apps/api/src/modules/domains/**",
         "apps/worker/src/domains/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "owner decision recorded under Q-06",
         "the chosen behaviour implemented for both the API look and the worker sweep",
@@ -12684,8 +12684,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T09:36:42.778Z"
     },
     {
       "id": "T-354",

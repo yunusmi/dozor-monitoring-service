@@ -84,8 +84,15 @@ object ApiPaths {
     const val SERVICES_GRAPH = "/api/v1/services/graph"
     const val SCHEDULES = "/api/v1/schedules"
     const val ME = "/api/v1/me"
+    const val ME_ORGS = "/api/v1/me/orgs"
 
     private val SAFE_ID = Regex("^[A-Za-z0-9-]{1,64}$")
+
+    /** `/api/v1/orgs/{org}/members`: the company id comes from `GET /me/orgs`; anything but a plain id is refused. */
+    fun orgMembers(companyId: String): String {
+        require(SAFE_ID.matches(companyId)) { "bad company id" }
+        return "/api/v1/orgs/$companyId/members"
+    }
 
     /** `/api/v1/schedules/{id}[/suffix]`: ids come from the server, anything but a plain id is refused. */
     fun schedule(id: String, suffix: String = ""): String {

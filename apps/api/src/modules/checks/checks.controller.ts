@@ -27,6 +27,8 @@ import { type AgentRun, RUN_NOW_CAPS, RUN_NOW_GATE, RunNowGate, runNowAnswer, ru
 import { PROBE_TOOLS, type ProbeTools, refusedAsCleartext, type TestDraft, runsFromTheCloud, TEST_DEFAULT_TIMEOUT_MS, TEST_MAX_TIMEOUT_MS, TEST_PROBE_CAPS, testProbe } from './probe.ts';
 import { assertHeadersUsable, assertLimitedMayUse, lockReferenced, secretRefs, valuesForRun } from './secrets.ts';
 import { plannedSslChecks, SSL_DEFAULTS } from './ssl.ts';
+import { readCheckStats, type ShownCheck } from './stats.ts';
+import { subjectOf } from '../services/summary.ts';
 import { type CheckKind, countChecksOf, loadAgents, loadAllChecks, loadCloudPaused, loadCheck, loadChecksOf, loadServicesForReasons, type StoredCheck, type Tenant } from './store.ts';
 import { agentIdsOf, checkAddresses, checkHeartbeat, checkHttpEndpoints, checkTiming, hostOrThrow, viaOf } from './validate.ts';
 import { COUNT_SCAN_LIMIT, enforceLimits, subjectToLimits } from './unverified.ts';
@@ -240,14 +242,21 @@ export class ChecksController {
     listScope(ctx, envIds);
     const service = assertSees(ctx, await loadService(tenant, ctx.params.id.toLowerCase()), envIds);
     const env = ctx.query.env?.toLowerCase();
-    const out: unknown[] = [];
+    const rows: { view: Record<string, unknown>; shown: ShownCheck }[] = [];
     for (const check of await loadChecksOf(tenant, [service.id])) {
       const view = seeCheck(ctx, check.envIds, serviceEnvIdsOf(service), envIds);
       // Every count and filter goes by what the caller sees: a check outside the scope is not there, `env` narrows the visible ones.
       if (!view.visible || (env !== undefined && !view.envIds.includes(env))) continue;
-      out.push(checkView(check, callerScope(ctx) === null ? null : view.envIds));
+      // T-413: the stats of a row come from the environments it is shown in (the asked one, else every one the caller sees it in).
+      rows.push({ view: checkView(check, callerScope(ctx) === null ? null : view.envIds), shown: { checkId: check.id, envIds: env === undefined ? view.envIds : [env] } });
     }
-    return out;
+    // Results are for members only: a token (checks:write) gets no stats, writes do not imply reads (Q-58, T-413 review).
+    if (subjectOf(ctx) === null) return rows.map((row) => row.view);
+    const stats = await readCheckStats(tenant, rows.map((row) => row.shown), ctx.now);
+    return rows.map((row) => {
+      const s = stats.get(row.shown.checkId);
+      return s === undefined ? row.view : { ...row.view, stats: s };
+    });
   }
 
   @Route(checksGet)

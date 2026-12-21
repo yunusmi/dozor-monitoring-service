@@ -13799,7 +13799,7 @@
         "packages/contracts/src/auth/**",
         "apps/web/src/features/company/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "only the owner switches it, audited",
         "a member without 2FA is sent to set it up and cannot use the company until then",
@@ -13809,8 +13809,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T21:19:52.584Z"
     },
     {
       "id": "T-383",
@@ -14117,7 +14117,7 @@
         "packages/contracts/src/me/**",
         "apps/api/src/modules/me/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "rules editable",
         "recovery switch in the contract and the worker reads it",
@@ -14129,8 +14129,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T21:19:56.360Z"
     },
     {
       "id": "T-393",
@@ -14153,7 +14153,7 @@
         "apps/web/src/features/search/messages.ts",
         "apps/web/src/features/search/useSearchRows.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reviewed endpoint-table row (after T-179/T-374 free the table)",
         "scope tested",
@@ -14201,7 +14201,7 @@
         "apps/android/README.md",
         "apps/android/app/src/testDemo/java/dev/dozor/core/company/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every company call carries X-Dozor-Org",
         "company picker when the user has several",
@@ -14786,7 +14786,7 @@
         "apps/api/src/modules/agents/agents.controller.ts",
         "apps/api/src/modules/agents/agents.controller.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "O4 offers the consent and a subnet as in the mockup",
         "the returned install enables discovery with that subnet only when allowed",

@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import dev.dozor.R
 import dev.dozor.alerts.CriticalAlertsSetupCard
 import dev.dozor.core.api.ApiErrorCode
+import dev.dozor.core.company.Company
 import dev.dozor.core.design.Dozor
 import dev.dozor.core.design.DozorButton
 import dev.dozor.core.design.DozorSpacing
@@ -54,6 +55,8 @@ import dev.dozor.core.design.DozorTextButton
 import dev.dozor.core.design.DozorTextField
 import dev.dozor.core.design.ErrorNotice
 import dev.dozor.core.design.Kicker
+import dev.dozor.shell.CompanyPickerDialog
+import dev.dozor.shell.companyLine
 import dev.dozor.shell.generalMessageRes
 
 private const val MAX_ZONES_SHOWN = 80
@@ -61,18 +64,28 @@ private const val MAX_ZONES_SHOWN = 80
 /** M5: who I am, the three editable fields (Q-62), notifications, two-factor, sign-out. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ProfileScreen(vm: ProfileViewModel, onOpenMfaSetup: () -> Unit, onSignOut: () -> Unit) {
+fun ProfileScreen(
+    vm: ProfileViewModel,
+    /** The company of the session (M5: "PadelApp · Инженер" under the name); null: the person is in none. */
+    company: Company?,
+    companies: List<Company>,
+    onPickCompany: (String) -> Unit,
+    onOpenMfaSetup: () -> Unit,
+    onSignOut: () -> Unit,
+) {
     val c = Dozor.colors
     val state by vm.state.collectAsState()
     LaunchedEffect(Unit) { vm.load() }
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
     var pickZone by rememberSaveable { mutableStateOf(false) }
+    var pickCompany by rememberSaveable { mutableStateOf(false) }
 
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = DozorSpacing.s4, bottom = DozorSpacing.s8),
         verticalArrangement = Arrangement.spacedBy(DozorSpacing.s6),
     ) {
-        Header(state.me)
+        Header(state.me, company)
+        if (company != null && companies.size > 1) CompanyRow(company, onChange = { pickCompany = true })
 
         Column(
             Modifier.fillMaxWidth().border(1.dp, c.outline, Dozor.shapes.md).padding(DozorSpacing.s6),
@@ -142,6 +155,18 @@ fun ProfileScreen(vm: ProfileViewModel, onOpenMfaSetup: () -> Unit, onSignOut: (
         DozorTextButton(stringResource(R.string.profile_signout), onClick = { confirmSignOut = true })
     }
 
+    if (pickCompany) {
+        CompanyPickerDialog(
+            companies = companies,
+            currentId = company?.id,
+            onPick = {
+                pickCompany = false
+                if (it != company?.id) onPickCompany(it)
+            },
+            onDismiss = { pickCompany = false },
+        )
+    }
+
     if (pickZone) {
         ZoneDialog(
             current = state.timezoneDraft,
@@ -183,9 +208,9 @@ private fun ProfileValidation.Issue.messageRes(): Int = when (this) {
     ProfileValidation.Issue.LOCALE, ProfileValidation.Issue.TIMEZONE -> R.string.error_validation
 }
 
-/** Two letters of the name (or the email) in a round avatar, then the name and the email. */
+/** Two letters of the name (or the email) in a round avatar, then the name, "company · role" (M5) and the email. */
 @Composable
-private fun Header(me: ProfileMe) {
+private fun Header(me: ProfileMe, company: Company?) {
     val c = Dozor.colors
     Row(horizontalArrangement = Arrangement.spacedBy(DozorSpacing.s6), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(52.dp).clip(CircleShape).background(c.navPill), contentAlignment = Alignment.Center) {
@@ -194,7 +219,29 @@ private fun Header(me: ProfileMe) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Kicker(stringResource(R.string.profile_signed_in_as))
             Text(me.name ?: me.email, style = Dozor.type.section, color = c.text, maxLines = 1)
+            if (company != null) Text(companyLine(company), style = Dozor.type.caption, color = c.textSecondary, maxLines = 2)
             if (me.name != null) Text(me.email, style = Dozor.type.caption, color = c.textMuted, maxLines = 1)
+        }
+    }
+}
+
+/** The switcher, only for a person in several companies. */
+@Composable
+private fun CompanyRow(company: Company, onChange: () -> Unit) {
+    val c = Dozor.colors
+    Column(verticalArrangement = Arrangement.spacedBy(DozorSpacing.s2)) {
+        Text(stringResource(R.string.company_title), style = Dozor.type.caption, color = c.textSecondary)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = DozorSpacing.minTouch)
+                .border(1.dp, c.outline, Dozor.shapes.md)
+                .clickable(role = Role.Button, onClick = onChange)
+                .padding(horizontal = DozorSpacing.s6),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(company.label, style = Dozor.type.body, color = c.text, modifier = Modifier.weight(1f), maxLines = 1)
+            Text(stringResource(R.string.company_change), style = Dozor.type.caption, color = c.link)
         }
     }
 }

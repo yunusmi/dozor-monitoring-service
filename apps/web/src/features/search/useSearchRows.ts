@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { isAbort, queryKey, useSession } from '../../app/public';
 import { offeredActions, type SearchAction } from './actions';
 import { messages } from './messages';
-import { hitPath, type SearchHit, type SearchKind, type SearchSource } from './source';
+import { STATUS_MESSAGE, hitPath, shownHint, type SearchHit, type SearchKind, type SearchSource } from './source';
 
 export type GroupId = SearchKind | 'action';
 export const GROUP_ORDER: readonly GroupId[] = ['service', 'incident', 'check', 'schedule', 'action'];
@@ -58,7 +58,7 @@ export function useSearchRows(source: SearchSource, query: string, debounceMs: n
     if (term === '') return [];
     const hits: readonly SearchHit[] = result.data ?? [];
     const go = (to: string, search?: Readonly<Record<string, string>>) => () => { void navigate(search === undefined ? { to } : { to, search }); };
-    const list: Row[] = hits.map((h) => ({ id: '', group: h.kind, label: h.title, hint: h.hint, go: go(hitPath(h)) }));
+    const list: Row[] = hits.map((h) => ({ id: '', group: h.kind, label: h.title, hint: shownHint(h, (s) => t(STATUS_MESSAGE[s])), go: go(hitPath(h)) }));
     if (hits.length > 0) {
       const topService = hits.find((h) => h.kind === 'service') ?? null;
       const words = term.toLocaleLowerCase().split(/\s+/).filter((w) => w !== '');

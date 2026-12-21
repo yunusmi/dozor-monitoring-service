@@ -54,6 +54,11 @@ class IncidentsRepository(
     private val newKey: () -> String = { UUID.randomUUID().toString() },
     private val retryStartMillis: Long = 15_000,
     private val retryMaxMillis: Long = 120_000,
+    /**
+     * The company that is current when an action is taken (T-394); the action keeps it, see [QueuedAction.org]. Null: this repository
+     * does not follow companies (tests of the queue alone); the app always passes one.
+     */
+    private val company: (() -> String?)? = null,
 ) {
     private val running = AtomicBoolean(false)
     private val incidentLocks = ConcurrentHashMap<String, Mutex>()
@@ -110,6 +115,7 @@ class IncidentsRepository(
             text = if (kind == IncidentAction.NOTE) note else null,
             expectLevel = if (kind == IncidentAction.ESCALATE) expectLevel else null,
             createdAtMillis = clock(),
+            org = company?.invoke(),
         )
         // The session this action belongs to. If the user signs out (or another account signs in) while it is on the wire, a
         // later enqueue is refused instead of landing in the next user's queue.
@@ -148,7 +154,13 @@ class IncidentsRepository(
 
     /** Tries the queue now. A pass that sends nothing doubles the backoff; any progress resets it. */
     suspend fun flushNow(): FlushResult {
-        val result = queue.flush { source.send(it) }
+        val result = queue.flush { action ->
+            // An action of a file written before T-394 has no company and goes out with the current one. Right after a start the
+            // company list may not be read yet: wait like for a connection (not counted, the age cap still applies) instead of
+            // letting the client refuse it, which would drop the action.
+            if (action.org == null && company != null && company.invoke() == null) throw ApiException(ApiErrorCode.NETWORK)
+            source.send(action)
+        }
         if (result is FlushResult.Done && result.remaining > 0 && result.sent == 0) {
             backoffMillis = (backoffMillis * 2).coerceAtMost(retryMaxMillis)
             nextAttemptAt = clock() + backoffMillis

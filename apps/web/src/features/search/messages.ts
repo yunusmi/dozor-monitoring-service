@@ -35,6 +35,10 @@ export const messages = defineMessages('search', {
     keywordsAddService: 'создать новый подключить',
     keywordsHistory: 'архив закрытые',
     keywordsSilence: 'заглушить плановые работы mute',
+    // X6: the state of an incident in the quiet column of its row («открыт»)
+    statusTriggered: 'открыт',
+    statusAcknowledged: 'подтверждён',
+    statusResolved: 'решён',
   },
   en: {
     title: 'Search',
@@ -67,5 +71,8 @@ export const messages = defineMessages('search', {
     keywordsAddService: 'create new connect',
     keywordsHistory: 'archive closed',
     keywordsSilence: 'mute maintenance quiet',
+    statusTriggered: 'open',
+    statusAcknowledged: 'acknowledged',
+    statusResolved: 'resolved',
   },
 });

@@ -413,3 +413,64 @@ func TestRetryAfter(t *testing.T) {
 		}
 	}
 }
+
+func TestARedirectIsNeverFollowedAndTheTokenNeverLeaves(t *testing.T) {
+	var elsewhere []string
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		elsewhere = append(elsewhere, r.Header.Get("Authorization"))
+		jsonAnswer(200, serviceJSON)(w)
+	}))
+	defer target.Close()
+	for _, status := range []int{301, 302, 307, 308} {
+		redirect := func(w http.ResponseWriter) {
+			w.Header().Set("Location", target.URL+"/api/v1/services/0190a5b0-0000-7000-8000-000000000001")
+			w.WriteHeader(status)
+		}
+		rec := &recorder{answers: []func(http.ResponseWriter){redirect}}
+		c := newTestClient(t, rec, nil)
+		_, err := c.GetService(context.Background(), "0190a5b0-0000-7000-8000-000000000001")
+		if err == nil || !strings.Contains(err.Error(), "redirect") || strings.Contains(err.Error(), target.URL) || strings.Contains(err.Error(), testToken) {
+			t.Fatalf("%d: err %v", status, err)
+		}
+		if len(rec.requests) != 1 {
+			t.Fatalf("%d: a redirect is retried: %d requests", status, len(rec.requests))
+		}
+	}
+	if len(elsewhere) != 0 {
+		t.Fatalf("the redirect was followed: %v", elsewhere)
+	}
+}
+
+func TestTheGivenHTTPClientIsNotChanged(t *testing.T) {
+	given := &http.Client{Timeout: time.Second}
+	if _, err := New(Config{Endpoint: "https://dozor.dev", Token: testToken, HTTPClient: given}); err != nil {
+		t.Fatal(err)
+	}
+	if given.CheckRedirect != nil {
+		t.Fatal("New changed the client of the caller")
+	}
+}
+
+func TestACreateThatRunsOutOfAttemptsMayHaveHappened(t *testing.T) {
+	for _, answer := range []func(http.ResponseWriter){
+		jsonAnswer(504, `{"error":{"code":"unavailable","message":"timeout"}}`),
+		jsonAnswer(409, `{"error":{"code":"idempotency_in_progress","message":"running"}}`),
+	} {
+		rec := &recorder{answers: []func(http.ResponseWriter){answer}}
+		c := newTestClient(t, rec, nil)
+		_, err := c.CreateService(context.Background(), CreateServiceRequest{Name: "gateway", Type: "http", ManagedBy: "terraform"})
+		var apiErr *APIError
+		if err == nil || !strings.Contains(err.Error(), "may already exist") || !errors.As(err, &apiErr) || len(rec.requests) != 4 {
+			t.Fatalf("err %v after %d requests", err, len(rec.requests))
+		}
+	}
+	// A read that runs out says nothing of the kind; a create refused outright neither.
+	rec := &recorder{answers: []func(http.ResponseWriter){jsonAnswer(504, `{"error":{"code":"unavailable","message":"timeout"}}`)}}
+	if _, err := newTestClient(t, rec, nil).GetService(context.Background(), "0190a5b0-0000-7000-8000-000000000001"); err == nil || strings.Contains(err.Error(), "may already exist") {
+		t.Fatalf("read: %v", err)
+	}
+	rec = &recorder{answers: []func(http.ResponseWriter){jsonAnswer(400, `{"error":{"code":"validation_failed","message":"no"}}`)}}
+	if _, err := newTestClient(t, rec, nil).CreateService(context.Background(), CreateServiceRequest{}); err == nil || strings.Contains(err.Error(), "may already exist") {
+		t.Fatalf("refused create: %v", err)
+	}
+}

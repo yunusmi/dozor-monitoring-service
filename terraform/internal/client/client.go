@@ -152,9 +152,16 @@ func New(cfg Config) (*Client, error) {
 		maxWait:     cfg.MaxWait,
 		sleep:       cfg.Sleep,
 	}
+	// Redirects are never followed: net/http keeps the Authorization header on a redirect to the same host, also from https to
+	// http, so the token could leave in clear text. A 3xx answer becomes an error (see once). The client given in the
+	// configuration is copied, never changed.
 	if c.http == nil {
 		c.http = &http.Client{Timeout: 60 * time.Second}
+	} else {
+		copied := *c.http
+		c.http = &copied
 	}
+	c.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if c.maxAttempts <= 0 {
 		c.maxAttempts = 4
 	}
@@ -226,7 +233,15 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) err
 			return nil
 		}
 		last = err
-		if wait < 0 || attempt == c.maxAttempts {
+		if wait < 0 {
+			break
+		}
+		if attempt == c.maxAttempts {
+			if key != "" {
+				// The last answer was one that is retried (a timeout, a busy key, a lost connection): the create may have
+				// happened on the server all the same.
+				return fmt.Errorf("%w; the object may already exist: look for it (and import it) before applying again", last)
+			}
 			break
 		}
 		if wait == 0 {
@@ -286,6 +301,12 @@ func (c *Client) once(ctx context.Context, method string, target *url.URL, paylo
 	}
 	if len(data) > MaxResponseBytes {
 		return -1, fmt.Errorf("%s %s: the answer is larger than %d bytes", method, target.Path, MaxResponseBytes)
+	}
+	if res.StatusCode >= 300 && res.StatusCode < 400 {
+		// Not followed (see New): the endpoint is wrong (http instead of https, an old host, a proxy). The Location is not
+		// repeated: it is whatever the other side chose to send.
+		return -1, fmt.Errorf("%s %s: the API answered a redirect (HTTP %d), which is not followed: check that the endpoint is the "+
+			"https origin of the API of the region", method, target.Path, res.StatusCode)
 	}
 	if res.StatusCode >= 200 && res.StatusCode < 300 {
 		if out == nil || res.StatusCode == http.StatusNoContent {

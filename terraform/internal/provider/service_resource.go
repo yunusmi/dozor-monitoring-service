@@ -99,8 +99,8 @@ func (r *serviceResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"envs": schema.MapNestedAttribute{
 				Optional: true,
 				Description: "Address and switch of the service per environment, keyed by environment id (services.setEnv). Only " +
-					"the environments listed here are managed. An environment removed from the map is switched off " +
-					"(enabled = false, base_url = null): the API cannot remove it from a service.",
+					"the environments listed here are managed. Removing a key SWITCHES THE SERVICE OFF in that environment " +
+					"(enabled = false, its base_url kept): the API cannot remove an environment from a service.",
 				Validators: []validator.Map{mapKeysUUID{max: MaxEnvironments}},
 				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 					"base_url": schema.StringAttribute{
@@ -254,7 +254,23 @@ func (r *serviceResource) Update(ctx context.Context, req resource.UpdateRequest
 		}
 	}
 
-	for _, change := range envChanges(stored, planned) {
+	// An environment the plan no longer names is switched off with the address the API holds NOW (read once, only then).
+	current := map[string]*string{}
+	for envID := range stored {
+		if _, kept := planned[envID]; kept {
+			continue
+		}
+		service, err := r.client.GetService(ctx, id)
+		if err != nil {
+			addAPIError(&resp.Diagnostics, "Cannot read the service", err)
+			return
+		}
+		for _, e := range service.Envs {
+			current[e.EnvID] = e.BaseURL
+		}
+		break
+	}
+	for _, change := range envChanges(stored, planned, current) {
 		if _, err := r.client.SetServiceEnv(ctx, id, change.envID, change.body); err != nil {
 			addAPIError(&resp.Diagnostics, "Cannot set the service in an environment", err)
 			return
@@ -262,7 +278,7 @@ func (r *serviceResource) Update(ctx context.Context, req resource.UpdateRequest
 		if change.removed {
 			resp.Diagnostics.AddWarning("Environment switched off, not removed",
 				"The environment "+change.envID+" was removed from envs: the API cannot remove an environment from a service, so "+
-					"the service is switched off there (enabled = false, base_url = null).")
+					"the service is switched off there (enabled = false); its base_url is kept.")
 		}
 	}
 
@@ -425,8 +441,9 @@ type envChange struct {
 }
 
 // envChanges: one setEnv per environment that is new or changed in the plan, and one that switches off each environment the plan
-// no longer names. Sorted by environment id, so the calls are the same on every run.
-func envChanges(stored, planned map[string]envModel) []envChange {
+// no longer names. Switching off keeps the address: `current` has the base_url the API holds now (an environment missing there
+// keeps the one of the state). Sorted by environment id, so the calls are the same on every run.
+func envChanges(stored, planned map[string]envModel, current map[string]*string) []envChange {
 	var out []envChange
 	for _, id := range sortedKeys(planned) {
 		p := planned[id]
@@ -437,7 +454,11 @@ func envChanges(stored, planned map[string]envModel) []envChange {
 	}
 	for _, id := range sortedKeys(stored) {
 		if _, ok := planned[id]; !ok {
-			out = append(out, envChange{envID: id, body: client.SetServiceEnvRequest{BaseURL: nil, Enabled: false}, removed: true})
+			baseURL, known := current[id]
+			if !known {
+				baseURL = optionalString(stored[id].BaseURL)
+			}
+			out = append(out, envChange{envID: id, body: client.SetServiceEnvRequest{BaseURL: baseURL, Enabled: false}, removed: true})
 		}
 	}
 	return out

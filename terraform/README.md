@@ -82,7 +82,9 @@ the API keeps the field a plain marker (see "Not done").
 
 **What a resource manages.**
 - `envs` of a service: only the environments listed (keyed by environment id). An environment removed from the map is switched
-  off (`enabled = false`, `base_url = null`) with a warning: the API has no way to remove an environment from a service.
+  off (`enabled = false`; its `base_url` is kept as the API holds it) with a warning: the API has no way to remove an
+  environment from a service. **Removing a key switches the service off there.** After an import every environment of the
+  service is in the state: list them all in the configuration, or the first apply switches the unlisted ones off.
 - `depends_on_services`: the manual dependency edges. Edges Dozor found by traffic are always kept (their confirmation untouched);
   a traffic edge listed here stays a traffic edge. Null (the attribute absent) means "not managed"; removing the attribute removes
   the manual edges it managed.

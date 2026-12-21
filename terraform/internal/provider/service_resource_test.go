@@ -180,8 +180,8 @@ func TestEnvironmentsChangeOneByOneAndARemovedOneIsSwitchedOff(t *testing.T) {
 	if w[0].Method != "PUT" || w[0].Path != "/api/v1/services/"+id+"/envs/"+envDev || w[0].Body["enabled"] != false {
 		t.Fatalf("new env %+v", w[0])
 	}
-	if w[1].Path != "/api/v1/services/"+id+"/envs/"+envStaging || w[1].Body["enabled"] != false || w[1].Body["base_url"] != nil {
-		t.Fatalf("removed env %+v", w[1])
+	if w[1].Path != "/api/v1/services/"+id+"/envs/"+envStaging || w[1].Body["enabled"] != false || w[1].Body["base_url"] != "https://b.example" {
+		t.Fatalf("removed env %+v: switched off with its address kept", w[1])
 	}
 	if !strings.Contains(describe(diags), "switched off") {
 		t.Fatalf("no warning: %s", describe(diags))
@@ -190,6 +190,47 @@ func TestEnvironmentsChangeOneByOneAndARemovedOneIsSwitchedOff(t *testing.T) {
 	if len(envs) != 2 || envs[envStaging] != nil {
 		t.Fatalf("envs %v", envs)
 	}
+	h.converged(next, config)
+}
+
+func TestAnImportedServiceKeepsTheAddressesOfTheEnvironmentsTheConfigurationLeavesOut(t *testing.T) {
+	api := newFakeAPI(t)
+	h := configured(t, api)
+	id := seedService(api, "gateway", "terraform")
+	api.mu.Lock()
+	api.services[id]["envs"] = []any{
+		map[string]any{"env_id": envProd, "base_url": "https://prod.example", "enabled": true},
+		map[string]any{"env_id": envStaging, "base_url": "https://stage.example", "enabled": true},
+		map[string]any{"env_id": envDev, "base_url": "dev.example:8080", "enabled": true},
+	}
+	api.mu.Unlock()
+	inst, diags := h.importAndRead("dozor_service", id)
+	if len(errorsOf(diags)) > 0 || len(attrOf(inst.state, "envs").(map[string]any)) != 3 {
+		t.Fatalf("import %v %s", goValue(inst.state), describe(diags))
+	}
+	// The address of staging changed in the panel after the import: the switch-off keeps what the API holds now.
+	api.mu.Lock()
+	api.services[id]["envs"].([]any)[1].(map[string]any)["base_url"] = "https://stage2.example"
+	api.mu.Unlock()
+	config := map[string]any{"name": "gateway", "type": "http", "envs": map[string]any{envProd: map[string]any{"base_url": "https://prod.example"}}}
+	api.clearRequests()
+	next, diags := h.update(inst, config)
+	if strings.Count(describe(diags), "was removed from envs") != 2 {
+		t.Fatalf("warnings %s", describe(diags))
+	}
+	want := map[string]any{
+		envProd:    map[string]any{"env_id": envProd, "base_url": "https://prod.example", "enabled": true},
+		envStaging: map[string]any{"env_id": envStaging, "base_url": "https://stage2.example", "enabled": false},
+		envDev:     map[string]any{"env_id": envDev, "base_url": "dev.example:8080", "enabled": false},
+	}
+	api.mu.Lock()
+	for _, e := range api.services[id]["envs"].([]any) {
+		row := e.(map[string]any)
+		if !reflect.DeepEqual(row, want[row["env_id"].(string)]) {
+			t.Errorf("env %v, want %v", row, want[row["env_id"].(string)])
+		}
+	}
+	api.mu.Unlock()
 	h.converged(next, config)
 }
 

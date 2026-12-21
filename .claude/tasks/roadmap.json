@@ -11673,14 +11673,16 @@
         "apps/api/src/modules/openapi/**",
         "apps/api/src/app/modules.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "blocked by Q-119 (Go toolchain and terraform-plugin-framework are new dependencies) until answered",
         "resources service, check, environment, alert_route, channel, status_page, maintenance per Q2 (names dozor_check vs dozor_http_check decided)",
         "environments/routes/channels/status pages/maintenance become token-callable or the provider documents the gap",
         "the API serves the generated document (auth of the full variant decided)"
       ],
-      "evidence": [],
+      "evidence": [
+        "365db1f7: terraform/ Go provider (dozor_service, dozor_check), go vet/gofmt/test + contract test vs public doc pass, 35 mutations caught; API openapi module 12/12 unit, IT 5/5; api unit 1442; check-diff OK; gate red only on uncovered terraform/** (gate check added on main)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

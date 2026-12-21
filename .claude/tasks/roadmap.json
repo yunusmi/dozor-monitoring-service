@@ -13898,7 +13898,9 @@
       ],
       "owns": [
         "apps/web/src/features/oncall/**",
-        "apps/web/src/features/states/ListEmpty.tsx"
+        "apps/web/src/features/states/ListEmpty.tsx",
+        "e2e/prototype2.spec.ts",
+        "e2e/support/fixtures.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

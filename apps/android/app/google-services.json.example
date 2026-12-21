@@ -1,0 +1,25 @@
+{
+  "_comment": "PLACEHOLDER, not a working config. The real file comes from the Firebase console (README 'Push (FCM, T-373)'), is saved as app/google-services.json next to this one and is never committed. Every value below is a placeholder.",
+  "project_info": {
+    "project_number": "000000000000",
+    "project_id": "your-firebase-project",
+    "storage_bucket": "your-firebase-project.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:000000000000:android:0000000000000000",
+        "android_client_info": { "package_name": "dev.dozor.app" }
+      },
+      "api_key": [{ "current_key": "PLACEHOLDER" }]
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:000000000000:android:1111111111111111",
+        "android_client_info": { "package_name": "dev.dozor.app.debug" }
+      },
+      "api_key": [{ "current_key": "PLACEHOLDER" }]
+    }
+  ],
+  "configuration_version": "1"
+}

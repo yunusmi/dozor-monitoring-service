@@ -14784,8 +14784,7 @@
         "packages/contracts/src/agents/**",
         "apps/web/src/features/onboarding/**",
         "apps/api/src/modules/agents/agents.controller.ts",
-        "apps/api/src/modules/agents/agents.controller.test.ts",
-        "packages/contracts/src/endpoint-table.ts"
+        "apps/api/src/modules/agents/agents.controller.test.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -14814,8 +14813,7 @@
         "apps/api/src/modules/checks/**",
         "apps/api/src/modules/graph/**",
         "packages/contracts/src/services/index.ts",
-        "packages/contracts/src/checks/index.ts",
-        "packages/contracts/src/endpoint-table.ts"
+        "packages/contracts/src/checks/index.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

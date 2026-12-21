@@ -13547,7 +13547,15 @@
         "apps/worker/src/escalation/**",
         "apps/worker/src/checks/heartbeat/**",
         "apps/worker/src/jobs/janitor/tasks.ts",
-        "apps/worker/src/notifier/realtime/**"
+        "apps/worker/src/notifier/realtime/**",
+        "apps/worker/src/jobs/janitor/janitor.ts",
+        "apps/worker/src/jobs/janitor/tasks.test.ts",
+        "apps/worker/src/jobs/janitor/janitor.integration.ts",
+        "apps/worker/src/agents/sweep.ts",
+        "apps/worker/src/agents/sweep.test.ts",
+        "apps/worker/src/agents/sweep.integration.ts",
+        "apps/worker/src/notifier/email/email*.ts",
+        "apps/worker/src/notifier/status/auto*.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

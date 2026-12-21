@@ -1163,5 +1163,9 @@ describe('lifecycle of the alert rules per environment (T-339)', () => {
     // one tick, this company only (T-330)
     expect(await janitor.tick()).toMatchObject({ companies: 1, overAgeClosed: 1, failed: 0 });
     expect((await incidentState(c, old)).status).toBe('resolved');
+    // T-378: the wired janitor announces its closing to the panel, once
+    expect(await realtimeOf(c)).toEqual([expect.objectContaining({ type: 'incident.resolved', env_id: c.envId, data: expect.objectContaining({ incident_id: old, status: 'resolved' }) as unknown })]);
+    await janitor.tick();
+    expect(await realtimeOf(c)).toHaveLength(1);
   });
 });

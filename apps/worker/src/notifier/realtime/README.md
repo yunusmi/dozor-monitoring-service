@@ -45,7 +45,7 @@ into the rows, `data: {incident_id, number, status, severity}` as stored after t
 | Change | Event | Where |
 |---|---|---|
 | incident opened | `incident.opened` | engine (openIncident); agent offline: agents/sweep.ts `insertIncident(n, stamp)` |
-| closed (round, janitor orphan or age closing) | `incident.resolved` | engine (closure); janitor `closeOrphans`/`closeOverAge` with `realtime: logger` (janitor.ts passes `null` until its unit fakes, janitor.test.ts, read the wrapped UPDATE) |
+| closed (round, janitor orphan or age closing) | `incident.resolved` | engine (closure); janitor `closeOrphans`/`closeOverAge` with `realtime: logger` (janitor.ts passes its logger) |
 | escalation step sent (timer or a person) | `incident.escalated` | escalation/escalator.ts `#write` |
 | any other change of the row: last alert and alert count of a failing round, severity raise, label lift, grouping, release, repeat, timer rearm or stop | `incident.updated` | engine `#apply`, escalator `#write` |
 | acknowledged | `incident.acked` | API (`realtime.publish`); the worker never acknowledges (`changeEventType` maps it anyway) |

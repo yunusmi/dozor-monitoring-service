@@ -4,6 +4,7 @@
 //   per company, in this order, each step its own short transaction, repeated while it comes back full (at most `stepsPerTask` times):
 //     1. orphaned incidents closed (tasks.ts closeOrphans, BUSINESS_LOGIC 4: 7 days, or orphan_close_days of the alert rules of the
 //        incident's environment, T-339), then incidents open longer than max_open_days of their environment (closeOverAge; null: never);
+//        each closing writes its `incident.resolved` realtime event in its own UPDATE (T-378);
 //     2. decided check_rounds past the results retention (keeping the newest the engine may read);
 //     3. heartbeat_runs past their window (keeping what the heartbeat sweep reads);
 //     4. ack tokens and invites ended more than 90 days ago (Q-62);
@@ -398,7 +399,7 @@ export class Janitor {
           ackOnResolve: p.ackOnResolve,
           limit: this.#rows,
           newId: this.#newId,
-          realtime: null,
+          realtime: this.#logger,
           after: this.#walks.get(`orphans:${orgId}`) ?? null,
         });
       },
@@ -425,7 +426,7 @@ export class Janitor {
           ackOnResolve: p.ackOnResolve,
           limit: this.#rows,
           newId: this.#newId,
-          realtime: null,
+          realtime: this.#logger,
           after: this.#walks.get(`max_open:${orgId}`) ?? null,
         });
       },

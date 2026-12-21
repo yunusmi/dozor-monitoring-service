@@ -2,13 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   AgentDiscoveryConsent,
   CreateAgentRequest,
+  DEFAULT_ALLOW_CIDRS,
   DISCOVERY_PRIVATE_RANGES,
   DiscoveryNetworks,
+  MAX_AGENT_ALLOW_NETWORKS,
   MAX_DISCOVERY_ADDRESSES,
   MAX_DISCOVERY_NETWORKS,
   agentsCreate,
   discoveryAddresses,
   discoveryNetworksProblem,
+  installAllowCidrs,
   isDiscoveryNetwork,
   isPrivateDiscoveryNetwork,
   networkWithin,
@@ -16,6 +19,8 @@ import {
 
 const ENV = '01900000-0000-7000-8000-000000000001';
 /** `count` distinct /30 networks (4 addresses each) inside 10.0.0.0/8. */
+/** `count` distinct /32 networks inside 172.16.0.0/12, outside the default allow list. */
+const outside32s = (count: number): string[] => Array.from({ length: count }, (_, i) => `172.16.${String(Math.floor(i / 256))}.${String(i % 256)}/32`);
 const slash30s = (count: number): string[] => Array.from({ length: count }, (_, i) => `10.0.${String(Math.floor(i / 64))}.${String((i % 64) * 4)}/30`);
 
 describe('discovery networks: the agent limits (T-412)', () => {
@@ -82,8 +87,32 @@ describe('discovery networks: the agent limits (T-412)', () => {
     expect(discoveryNetworksProblem(['10.0.0.0/20', '10.1.0.0/32'])).toEqual({ kind: 'too_large', addresses: 4097 });
   });
 
+  it('the allow list of the commands: the defaults plus exactly the consented networks outside them, nothing wider', () => {
+    expect(DEFAULT_ALLOW_CIDRS).toEqual(['10.0.0.0/8', '192.168.0.0/16']);
+    expect(installAllowCidrs(null)).toEqual(['10.0.0.0/8', '192.168.0.0/16']);
+    // everything inside the defaults: nothing is added
+    expect(installAllowCidrs(['10.0.4.0/24', '192.168.1.0/28', '10.0.0.0/8'])).toEqual(['10.0.0.0/8', '192.168.0.0/16']);
+    expect(installAllowCidrs(['172.16.4.0/24', '10.0.4.0/24', '100.64.1.0/30', '172.16.4.0/24'])).toEqual(['10.0.0.0/8', '192.168.0.0/16', '172.16.4.0/24', '100.64.1.0/30']);
+    for (const wide of ['172.16.0.0/12', '100.64.0.0/10']) expect(installAllowCidrs(['172.16.4.0/24', '100.64.1.0/30'])).not.toContain(wide);
+  });
+
+  it('refuses a list that would take the agent allow list past its 100 networks; exactly 100 is given', () => {
+    expect(MAX_AGENT_ALLOW_NETWORKS).toBe(100);
+    expect(installAllowCidrs(outside32s(98))).toHaveLength(100);
+    expect(discoveryNetworksProblem(outside32s(98))).toBeNull();
+    expect(discoveryNetworksProblem(outside32s(99))).toEqual({ kind: 'allow_too_many', outside: 99, max: 98 });
+    // networks inside the defaults do not count
+    expect(discoveryNetworksProblem([...outside32s(98), '10.0.4.0/30', '192.168.0.0/30'])).toBeNull();
+    expect(DiscoveryNetworks.safeParse(outside32s(98)).success).toBe(true);
+    const refused = DiscoveryNetworks.safeParse(outside32s(99));
+    expect(refused.success).toBe(false);
+    expect(refused.error?.issues[0]?.message).toContain('at most 98 networks outside 10.0.0.0/8, 192.168.0.0/16');
+  });
+
   it('the schema says yes exactly when the list has no problem', () => {
     const lists: string[][] = [
+      outside32s(98),
+      outside32s(99),
       ['10.0.4.0/24'],
       ['10.0.0.0/20'],
       slash30s(100),

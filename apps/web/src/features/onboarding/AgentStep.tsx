@@ -11,6 +11,7 @@ import { Copy } from '@phosphor-icons/react/dist/ssr/Copy';
 import { useEffect, useId, useRef, useState } from 'react';
 import { isAbort, useActionKey } from '../../app/public';
 import {
+  DEFAULT_ALLOW_CIDRS,
   DISCOVERY_PRIVATE_RANGES,
   MAX_DISCOVERY_ADDRESSES,
   MAX_DISCOVERY_NETWORKS,
@@ -48,6 +49,8 @@ export function scanText(t: OnboardingT, problem: DiscoveryNetworksProblem): str
       return t('scanPublic', { ranges: DISCOVERY_PRIVATE_RANGES.join(', '), list: listed(problem.items) });
     case 'too_large':
       return t('scanTooLarge', { addresses: problem.addresses, count: MAX_DISCOVERY_ADDRESSES });
+    case 'allow_too_many':
+      return t('scanAllowTooMany', { defaults: DEFAULT_ALLOW_CIDRS.join(', '), count: problem.max, outside: problem.outside });
   }
 }
 

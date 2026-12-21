@@ -1,6 +1,9 @@
 // The install commands with and without the consent to discovery (T-412), and the shell safety of every value placed in them.
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { type AgentInstallSettings, DEFAULT_ALLOW_CIDRS, installCommands, PLACEHOLDER_INSTALL, shellWord } from './install.ts';
+import { type AgentInstallSettings, DEFAULT_ALLOW_CIDRS, installCommands, installSettingsFrom, PLACEHOLDER_INSTALL, shellWord } from './install.ts';
 
 /** A real image: the placeholders `<registry>` and `<version>` are meant to be replaced by hand and are not shell words. */
 const SETTINGS: AgentInstallSettings = { image: 'r.example/agent:1.2.3', download: 'https://r.example/agent' };
@@ -137,12 +140,32 @@ describe('install commands with the consent', () => {
     expect(envOf(runs(commands).binary)).toMatchObject({ DOZOR_DISCOVERY: 'consent', DOZOR_DISCOVERY_CIDRS: '10.0.4.0/24,192.168.1.0/28' });
   });
 
-  it('a network outside the default list brings its private range into the allow list (the agent scans only what it may reach)', () => {
-    const wider = runs(installCommands('ru', 'a', SETTINGS, ['172.16.4.0/24', '100.64.1.0/24', '172.20.0.0/30', '10.1.0.0/24']));
-    expect(dockerEnv(wider.docker)['DOZOR_ALLOW_CIDRS']).toBe('10.0.0.0/8,192.168.0.0/16,172.16.0.0/12,100.64.0.0/10');
-    expect(envOf(wider.binary)['DOZOR_ALLOW_CIDRS']).toBe('10.0.0.0/8,192.168.0.0/16,172.16.0.0/12,100.64.0.0/10');
-    expect(helmSets(wider.helm)).toContain('allowCidrs={10.0.0.0/8,192.168.0.0/16,172.16.0.0/12,100.64.0.0/10}');
-    expect(dockerEnv(wider.docker)['DOZOR_DISCOVERY_CIDRS']).toBe('172.16.4.0/24,100.64.1.0/24,172.20.0.0/30,10.1.0.0/24');
+  it('a network outside the defaults is appended to the allow list exactly, never its whole range', () => {
+    const exact = runs(installCommands('ru', 'a', SETTINGS, ['172.16.4.0/24', '100.64.1.0/30', '10.1.0.0/24', '172.16.4.0/24']));
+    const allow = '10.0.0.0/8,192.168.0.0/16,172.16.4.0/24,100.64.1.0/30';
+    expect(dockerEnv(exact.docker)['DOZOR_ALLOW_CIDRS']).toBe(allow);
+    expect(envOf(exact.binary)['DOZOR_ALLOW_CIDRS']).toBe(allow);
+    expect(helmSets(exact.helm)).toContain(`allowCidrs={${allow}}`);
+    for (const text of Object.values(installCommands('ru', 'a', SETTINGS, ['172.16.4.0/24', '100.64.1.0/30']))) {
+      expect(text).not.toContain('172.16.0.0/12');
+      expect(text).not.toContain('100.64.0.0/10');
+    }
+  });
+
+  it('everything inside the defaults: the allow list stays the defaults', () => {
+    const inside = runs(installCommands('ru', 'a', SETTINGS, ['10.0.4.0/24', '192.168.1.0/28', '10.0.0.0/22']));
+    expect(dockerEnv(inside.docker)['DOZOR_ALLOW_CIDRS']).toBe('10.0.0.0/8,192.168.0.0/16');
+    expect(helmSets(inside.helm)).toContain('allowCidrs={10.0.0.0/8,192.168.0.0/16}');
+  });
+
+  it('the allow list edge: 98 networks outside the defaults make 100 and are given, 99 throw', () => {
+    const outside = (n: number): string[] => Array.from({ length: n }, (_, i) => `172.16.0.${String(i)}/32`);
+    const at = runs(installCommands('ru', 'a', SETTINGS, outside(98)));
+    expect(dockerEnv(at.docker)['DOZOR_ALLOW_CIDRS']?.split(',')).toHaveLength(100);
+    expect(envOf(at.binary)['DOZOR_ALLOW_CIDRS']?.split(',')).toEqual([...DEFAULT_ALLOW_CIDRS, ...outside(98)]);
+    expect(() => installCommands('ru', 'a', SETTINGS, outside(99))).toThrow(RangeError);
+    // inside the defaults they do not count
+    expect(() => installCommands('ru', 'a', SETTINGS, [...outside(98), '10.0.4.0/30'])).not.toThrow();
   });
 
   it('every line of every way is plain words (the splitter accepts the whole run command)', () => {
@@ -216,5 +239,89 @@ describe('shellWord', () => {
       const value = Array.from({ length: next() % 24 }, () => alphabet[next() % alphabet.length] ?? '').join('');
       expect(words(shellWord(value)), JSON.stringify(value)).toEqual([value]);
     }
+  });
+});
+
+// ---- the same commands through a real bash (T-412 review): what bash makes of them, not what the splitter above thinks ----
+
+/** bash itself: on Windows `bash` on the PATH may be the WSL launcher, so the one of Git for Windows is taken. Missing: the test fails. */
+function findBash(): string {
+  if (process.platform !== 'win32') return 'bash';
+  const core = execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim();
+  const found = join(core, '..', '..', '..', 'bin', 'bash.exe');
+  if (!existsSync(found)) throw new Error(`no bash of Git for Windows at ${found}`);
+  return found;
+}
+
+/** Runs `script` in bash without profile files and with globbing off; the NUL-separated output, split. Only printf ever runs. */
+function bash(script: string): string[] {
+  const out = spawnSync(findBash(), ['--noprofile', '--norc', '-c', `set -f\n${script}`], {
+    encoding: 'utf8',
+    env: { PATH: process.env['PATH'] ?? '', MSYS_NO_PATHCONV: '1' },
+    timeout: 20_000,
+  });
+  if (out.error !== undefined) throw out.error;
+  expect(out.stderr).toBe('');
+  expect(out.status).toBe(0);
+  return out.stdout.split('\0').slice(0, -1);
+}
+const ARGV = 'printf "%s\\0" "$@"';
+const fromLine = (text: string, start: string): string => {
+  const all = text.split('\n');
+  return all.slice(all.findIndex((l) => l.startsWith(start))).join('\n');
+};
+
+describe('a real bash', () => {
+  const commands = installCommands('eu', 'acme $(printf INJECTED); x', SETTINGS, ['10.0.4.0/24', '172.16.4.0/30']);
+
+  it('docker run: the arguments are the ones the splitter sees, the consent and the networks one word each', () => {
+    const pwd = bash('printf "%s\\0" "$PWD"')[0] ?? '';
+    const argv = bash(`docker() { ${ARGV}; }\n${fromLine(commands.docker, 'docker run')}`);
+    expect(argv).toEqual(runs(commands).docker.slice(1).map((w) => w.replace('$PWD/', `${pwd}/`)));
+    expect(argv).toContain('DOZOR_DISCOVERY=consent');
+    expect(argv).toContain('DOZOR_DISCOVERY_CIDRS=10.0.4.0/24,172.16.4.0/30');
+    expect(argv).toContain('DOZOR_ALLOW_CIDRS=10.0.0.0/8,192.168.0.0/16,172.16.4.0/30');
+    expect(argv).not.toContain('INJECTED');
+  });
+
+  it('helm install: the same, the lists in braces reach helm whole', () => {
+    const argv = bash(`helm() { ${ARGV}; }\n${fromLine(commands.helm, 'helm install')}`);
+    expect(argv).toEqual(runs(commands).helm.slice(1));
+    expect(argv).toContain('discovery.cidrs={10.0.4.0/24,172.16.4.0/30}');
+    expect(argv).toContain('allowCidrs={10.0.0.0/8,192.168.0.0/16,172.16.4.0/30}');
+  });
+
+  it('binary: the environment the agent starts with', () => {
+    const line = (commands.binary.split('\n').at(-1) ?? '').replace('./dozor-agent-X.Y.Z.cjs', 'agent_env');
+    const names = ['DOZOR_REGION', 'DOZOR_ALLOW_CIDRS', 'DOZOR_DISCOVERY', 'DOZOR_DISCOVERY_CIDRS', 'AGENT_NAME'];
+    const values = bash(`agent_env() { printf "%s\\0" ${names.map((n) => `"$${n}"`).join(' ')}; }\n${line}`);
+    expect(Object.fromEntries(names.map((n, i) => [n, values[i]]))).toEqual({
+      DOZOR_REGION: 'eu',
+      DOZOR_ALLOW_CIDRS: '10.0.0.0/8,192.168.0.0/16,172.16.4.0/30',
+      DOZOR_DISCOVERY: 'consent',
+      DOZOR_DISCOVERY_CIDRS: '10.0.4.0/24,172.16.4.0/30',
+      AGENT_NAME: envOf(runs(commands).binary)['AGENT_NAME'],
+    });
+  });
+
+  it('shellWord: a hostile value is one inert word to bash', () => {
+    for (const hostile of ["'; printf INJECTED #", '$(printf INJECTED)', '`printf INJECTED`', 'a b', "it's", '\\', 'a\nb', '{a,b}', '*', '~', '', '"$HOME"', "'\\''", '!!']) {
+      expect(bash(`printf "%s\\0" ${shellWord(hostile)}`), JSON.stringify(hostile)).toEqual([hostile]);
+    }
+  });
+});
+
+describe('the image of the commands', () => {
+  it('only an OCI reference is taken from DOZOR_AGENT_IMAGE, anything else keeps the placeholder', () => {
+    for (const ok of ['r.example/agent:1.2.3', 'registry.example:5000/dozor/agent:1.2.3', `r.example/agent@sha256:${'a'.repeat(64)}`, 'agent_x-1.2']) {
+      expect(installSettingsFrom({ DOZOR_AGENT_IMAGE: ok }).image, ok).toBe(ok);
+    }
+    for (const bad of ['r.example/agent:1;id', 'r.example/agent:$(id)', 'a b', 'r/agent:`id`', "r/a'b", 'r/a|b', 'r/a&b', 'r/a>b', 'r/a{b}', 'r/a\nb', '', 'x'.repeat(301)]) {
+      expect(installSettingsFrom({ DOZOR_AGENT_IMAGE: bad }).image, JSON.stringify(bad)).toBe(PLACEHOLDER_INSTALL.image);
+    }
+    expect(installSettingsFrom({}).image).toBe(PLACEHOLDER_INSTALL.image);
+    // the download URL sits only in a comment line: printable ASCII on one line
+    expect(installSettingsFrom({ DOZOR_AGENT_DOWNLOAD: 'https://r.example/agent?x=1&y=2' }).download).toBe('https://r.example/agent?x=1&y=2');
+    expect(installSettingsFrom({ DOZOR_AGENT_DOWNLOAD: 'https://r.example/a\nid' }).download).toBe(PLACEHOLDER_INSTALL.download);
   });
 });

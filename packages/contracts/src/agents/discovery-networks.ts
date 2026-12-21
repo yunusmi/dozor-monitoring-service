@@ -1,7 +1,8 @@
 // The networks an agent may scan for services (discovery, onboarding O4 and T3), one rule for every side: the request of
 // `POST /agents`, the install command the API builds, the forms. The limits are the agent's own (apps/agent settings.ts,
 // DOZOR_DISCOVERY_CIDRS): IPv4 networks in CIDR notation without host bits, at most 100 of them, at most 4096 addresses
-// together. An agent given anything else refuses to start, so a command with such a list is never handed out.
+// together; and the allow list the commands give it (the defaults plus the consented networks outside them) holds at most 100.
+// An agent given anything else refuses to start, so a command with such a list is never handed out.
 //
 // OPEN (Q-131): whether a public range may be scanned at all. Interim: private ranges only (DISCOVERY_PRIVATE_RANGES), so a
 // typo cannot point the scan of a customer's agent at somebody else's servers on the internet.
@@ -16,6 +17,10 @@ export const MAX_DISCOVERY_ADDRESSES = 4096;
 export const MAX_DISCOVERY_NETWORK_TEXT = 18;
 /** Interim answer of Q-131: discovery only inside these ranges (RFC 1918 and the shared address space of RFC 6598). */
 export const DISCOVERY_PRIVATE_RANGES: readonly string[] = Object.freeze(['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10']);
+/** The networks the checks of an agent installed by the commands of `POST /agents` may reach, before discovery (infra/agent/README.md). */
+export const DEFAULT_ALLOW_CIDRS: readonly string[] = Object.freeze(['10.0.0.0/8', '192.168.0.0/16']);
+/** At most this many networks in DOZOR_ALLOW_CIDRS (the agent's MAX_CIDRS in apps/agent settings.ts refuses more). */
+export const MAX_AGENT_ALLOW_NETWORKS = 100;
 
 interface V4Network {
   readonly base: number;
@@ -55,13 +60,28 @@ export function discoveryAddresses(cidrs: readonly string[]): number {
   return total;
 }
 
+/**
+ * DOZOR_ALLOW_CIDRS of the install commands: the defaults, then exactly the discovery networks no default contains (in their order,
+ * a repeat once). The agent scans only what its allow list also allows, and a found service becomes a check through this agent, so
+ * a consented network outside the defaults must be in it; nothing wider than the consent is added.
+ */
+export function installAllowCidrs(discovery: readonly string[] | null): readonly string[] {
+  const out = [...DEFAULT_ALLOW_CIDRS];
+  for (const cidr of discovery ?? []) {
+    if (!out.includes(cidr) && !DEFAULT_ALLOW_CIDRS.some((range) => networkWithin(cidr, range))) out.push(cidr);
+  }
+  return out;
+}
+
 /** Why a list of networks may not be given to discovery; the first reason found, in this order. */
 export type DiscoveryNetworksProblem =
   | { readonly kind: 'empty' }
   | { readonly kind: 'too_many' }
   | { readonly kind: 'invalid'; readonly items: readonly string[] }
   | { readonly kind: 'not_private'; readonly items: readonly string[] }
-  | { readonly kind: 'too_large'; readonly addresses: number };
+  | { readonly kind: 'too_large'; readonly addresses: number }
+  /** The networks outside DEFAULT_ALLOW_CIDRS would take the allow list of the agent past MAX_AGENT_ALLOW_NETWORKS. */
+  | { readonly kind: 'allow_too_many'; readonly outside: number; readonly max: number };
 
 /** null: the list may be given to discovery. The entries are taken as they are (no trimming). */
 export function discoveryNetworksProblem(cidrs: readonly string[]): DiscoveryNetworksProblem | null {
@@ -72,7 +92,10 @@ export function discoveryNetworksProblem(cidrs: readonly string[]): DiscoveryNet
   const outside = cidrs.filter((c) => !isPrivateDiscoveryNetwork(c));
   if (outside.length > 0) return { kind: 'not_private', items: outside };
   const addresses = discoveryAddresses(cidrs);
-  return addresses > MAX_DISCOVERY_ADDRESSES ? { kind: 'too_large', addresses } : null;
+  if (addresses > MAX_DISCOVERY_ADDRESSES) return { kind: 'too_large', addresses };
+  const allow = installAllowCidrs(cidrs).length;
+  const room = MAX_AGENT_ALLOW_NETWORKS - DEFAULT_ALLOW_CIDRS.length;
+  return allow > MAX_AGENT_ALLOW_NETWORKS ? { kind: 'allow_too_many', outside: allow - DEFAULT_ALLOW_CIDRS.length, max: room } : null;
 }
 
 /** The list as the API takes it. */
@@ -86,7 +109,12 @@ export const DiscoveryNetworks = z
   )
   .min(1)
   .max(MAX_DISCOVERY_NETWORKS)
-  .check(z.refine((cidrs) => discoveryAddresses(cidrs) <= MAX_DISCOVERY_ADDRESSES, { message: `at most ${MAX_DISCOVERY_ADDRESSES} addresses together` }));
+  .check(z.refine((cidrs) => discoveryAddresses(cidrs) <= MAX_DISCOVERY_ADDRESSES, { message: `at most ${MAX_DISCOVERY_ADDRESSES} addresses together` }))
+  .check(
+    z.refine((cidrs) => installAllowCidrs(cidrs).length <= MAX_AGENT_ALLOW_NETWORKS, {
+      message: `at most ${MAX_AGENT_ALLOW_NETWORKS - DEFAULT_ALLOW_CIDRS.length} networks outside ${DEFAULT_ALLOW_CIDRS.join(', ')} (the allow list of the agent takes ${MAX_AGENT_ALLOW_NETWORKS})`,
+    }),
+  );
 
 /**
  * The consent to discovery given when the agent is registered: present means the person allowed it for these networks only, absent

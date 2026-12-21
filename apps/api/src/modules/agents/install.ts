@@ -6,7 +6,10 @@
 // is the one place to set them, the module reads DOZOR_AGENT_IMAGE and DOZOR_AGENT_DOWNLOAD (no other default is invented).
 //
 // Discovery (T-412) is on only with the consent given at registration (POST /agents `discovery`), for the networks named there.
-import { DISCOVERY_PRIVATE_RANGES, discoveryNetworksProblem, networkWithin } from '@dozor/contracts/agents';
+import { DEFAULT_ALLOW_CIDRS, discoveryNetworksProblem, installAllowCidrs, MAX_AGENT_ALLOW_NETWORKS } from '@dozor/contracts/agents';
+
+export { DEFAULT_ALLOW_CIDRS };
+
 export interface AgentInstallSettings {
   /** `registry/agent:version`. */
   readonly image: string;
@@ -16,11 +19,19 @@ export interface AgentInstallSettings {
 
 export const PLACEHOLDER_INSTALL: AgentInstallSettings = Object.freeze({ image: '<registry>/agent:<version>', download: '<release-url>' });
 
+/**
+ * The image goes unquoted into the docker and helm lines, so it must be an OCI reference and nothing else (registry, path, tag,
+ * digest: letters, digits, `.`, `_`, `/`, `:`, `@`, `-`), never a shell metacharacter, even from the operator's own setting. The
+ * download URL only ever sits in a comment line, so printable ASCII on one line is enough for it.
+ */
+const OCI_REFERENCE = /^[A-Za-z0-9._/:@-]{1,300}$/;
+
 export function installSettingsFrom(env: Readonly<Record<string, string | undefined>>): AgentInstallSettings {
   const image = env['DOZOR_AGENT_IMAGE'];
   const download = env['DOZOR_AGENT_DOWNLOAD'];
   const usable = (v: string | undefined): v is string => v !== undefined && /^[\x21-\x7e]{1,300}$/.test(v);
-  return { image: usable(image) ? image : PLACEHOLDER_INSTALL.image, download: usable(download) ? download : PLACEHOLDER_INSTALL.download };
+  const reference = (v: string | undefined): v is string => v !== undefined && OCI_REFERENCE.test(v);
+  return { image: reference(image) ? image : PLACEHOLDER_INSTALL.image, download: usable(download) ? download : PLACEHOLDER_INSTALL.download };
 }
 
 /** A name usable as AGENT_NAME in a shell line: letters, digits, dot, dash and underscore only. */
@@ -39,23 +50,13 @@ export function shellWord(value: string): string {
 
 const INSTALL_REGIONS: ReadonlySet<string> = new Set(['ru', 'eu']);
 
-/** The networks the checks of a new agent may reach, until the person edits the command (infra/agent/README.md). */
-export const DEFAULT_ALLOW_CIDRS: readonly string[] = Object.freeze(['10.0.0.0/8', '192.168.0.0/16']);
-
 /**
- * The agent scans only addresses its allow list also allows, and a found service becomes a check through this agent (O4 «добавить»),
- * so a discovery network outside the default list brings the private range it lies in (DISCOVERY_PRIVATE_RANGES: at most four
- * entries in all, far below the agent's 100), the same width as the defaults.
+ * DOZOR_ALLOW_CIDRS: the defaults plus exactly the consented networks outside them (installAllowCidrs of the contract, which also
+ * bounds it to the agent's 100). Checked again: a list past the bound throws, it never reaches a command the agent refuses.
  */
 function allowCidrs(discovery: readonly string[] | null): readonly string[] {
-  const out = [...DEFAULT_ALLOW_CIDRS];
-  for (const cidr of discovery ?? []) {
-    if (out.some((range) => networkWithin(cidr, range))) continue;
-    const range = DISCOVERY_PRIVATE_RANGES.find((r) => networkWithin(cidr, r));
-    // unreachable after discoveryNetworksProblem; kept so that a change of the rule fails here and not on a customer's host
-    if (range === undefined) throw new RangeError('install: a discovery network outside the private ranges');
-    out.push(range);
-  }
+  const out = installAllowCidrs(discovery);
+  if (out.length > MAX_AGENT_ALLOW_NETWORKS) throw new RangeError('install: the allow list would pass the limit of the agent');
   return out;
 }
 

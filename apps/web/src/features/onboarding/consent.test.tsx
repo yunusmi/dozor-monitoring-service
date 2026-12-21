@@ -82,6 +82,11 @@ describe('O4 consent to discovery', () => {
     ['too large', '10.0.0.0/16', 'Слишком много адресов: 65536, можно не больше 4096. Укажите подсеть поменьше, например /24.'],
     ['4097 addresses', '10.0.0.0/20 10.1.0.0/32', 'Слишком много адресов: 4097, можно не больше 4096.'],
     ['101 networks', Array.from({ length: 101 }, (_, i) => `10.0.${String(i)}.0/30`).join(','), 'Не больше 100 сетей'],
+    [
+      '99 networks outside the default allow list',
+      Array.from({ length: 99 }, (_, i) => `172.16.0.${String(i)}/32`).join(' '),
+      'Сетей вне 10.0.0.0/8, 192.168.0.0/16 — 99, можно не больше 98: больше агент не примет в список доступных сетей.',
+    ],
   ])('%s: refused before sending, the reason is said and read with the field', async (_name, value, message) => {
     const source = await agentStep();
     click(consent());
@@ -160,5 +165,8 @@ describe('parseNetworks', () => {
     expect(parseNetworks('8.8.8.0/24').problem).toEqual({ kind: 'not_private', items: ['8.8.8.0/24'] });
     expect(parseNetworks('10.0.0.0/20').problem).toBeNull();
     expect(parseNetworks('10.0.0.0/19').problem).toEqual({ kind: 'too_large', addresses: 8192 });
+    const outside = (n: number): string => Array.from({ length: n }, (_, i) => `172.16.0.${String(i)}/32`).join(',');
+    expect(parseNetworks(outside(98)).problem).toBeNull();
+    expect(parseNetworks(outside(99)).problem).toEqual({ kind: 'allow_too_many', outside: 99, max: 98 });
   });
 });

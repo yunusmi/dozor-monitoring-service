@@ -5,6 +5,7 @@ import {
   AgentDiscoveries,
   CreateAgentRequest,
   CreatedAgent,
+  DEFAULT_ALLOW_CIDRS,
   DISCOVERY_PRIVATE_RANGES,
   MAX_AGENT_DISCOVERIES,
   MAX_DISCOVERY_ADDRESSES,
@@ -96,7 +97,7 @@ export interface CreateAgentBody {
 
 // ---- the networks discovery may scan: the contract's own rule (packages/contracts agents/discovery-networks.ts) ----
 
-export { DISCOVERY_PRIVATE_RANGES, MAX_DISCOVERY_ADDRESSES, MAX_DISCOVERY_NETWORKS, type DiscoveryNetworksProblem };
+export { DEFAULT_ALLOW_CIDRS, DISCOVERY_PRIVATE_RANGES, MAX_DISCOVERY_ADDRESSES, MAX_DISCOVERY_NETWORKS, type DiscoveryNetworksProblem };
 
 /** The networks typed in the field: split on commas, spaces and new lines; a repeat is dropped, the order kept; then the contract's rule. */
 export interface TypedNetworks {

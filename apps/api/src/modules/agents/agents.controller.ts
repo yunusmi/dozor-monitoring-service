@@ -2,7 +2,7 @@
 // (T-252, onboarding O4). Who: `agents.list` and `agents.discoveries` are `view` (company reach: a member limited to some environments is
 // refused centrally, whatever its environments, archived or not; an API token has no access), register and remove are `agents.manage`.
 import { Controller, Inject } from '@nestjs/common';
-import { agentsCreate, agentsDelete, agentsDiscoveries, agentsList, MAX_AGENT_DISCOVERIES } from '@dozor/contracts/agents';
+import { agentsCreate, agentsDelete, agentsDiscoveries, agentsList, discoveryNetworksProblem, MAX_AGENT_DISCOVERIES } from '@dozor/contracts/agents';
 import { issueToken } from '@dozor/crypto/tokens';
 import { DbError } from '@dozor/database/client';
 import { ApiError, Ctx, FoundationError, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
@@ -65,9 +65,16 @@ export function discoveryOf(body: Pick<CreateBody, 'discovery'>): string[] | nul
   return body.discovery === undefined ? null : [...body.discovery.cidrs];
 }
 
-/** The install commands of a new agent, with discovery only when the body carries the consent. */
+/**
+ * The install commands of a new agent, with discovery only when the body carries the consent. A list the rule refuses (the contract
+ * already did; this is the guard behind it) is the client error of the field, 400 validation_failed on `discovery`, never a 500.
+ */
 export function installOf(region: 'ru' | 'eu', body: Pick<CreateBody, 'name' | 'discovery'>, settings: AgentInstallSettings): AgentInstall {
-  return installCommands(region, body.name, settings, discoveryOf(body));
+  const discovery = discoveryOf(body);
+  if (discovery !== null && discoveryNetworksProblem(discovery) !== null) {
+    throw new ApiError('validation_failed', 'the discovery networks are refused', { field: 'discovery' });
+  }
+  return installCommands(region, body.name, settings, discovery);
 }
 
 type Tenant = NonNullable<RequestContext['tenant']>;
@@ -137,6 +144,8 @@ export class AgentsController {
     // Creations of one company one after another (the count below); FOR NO KEY UPDATE, never FOR UPDATE (see tokens.controller.ts).
     const org = await models.Org.findOne({ where: { id: orgId }, attributes: ['id', 'region'], transaction, lock: transaction.LOCK.NO_KEY_UPDATE });
     if (org === null) throw new ApiError('not_found', 'no such company');
+    // The commands before the token and the row: a discovery list refused here (not expected past the contract) writes nothing.
+    const install = installOf(org.region, ctx.body, this.install);
     if ((await models.Agent.count({ transaction })) >= MAX_AGENTS) throw new ApiError('limit_reached', `a company has at most ${MAX_AGENTS} agents`);
     const envIds = [...new Set(ctx.body.env_ids.map((id) => id.toLowerCase()))];
     // The environments named, locked: none of them can be deleted (or archived) before the agent is stored.
@@ -147,8 +156,6 @@ export class AgentsController {
     const issued = issueToken('agent');
     const row = await insertAgent(tenantOf(ctx), { orgId, name: ctx.body.name, tokenHash: issued.hash, envIds });
     const stored: AgentRow = { id: row.id, name: row.name, version: null, envIds, lastSeenAt: null, ip: null, status: 'offline' };
-    // The commands first: a refused discovery list (not expected past the contract) fails before anything is audited.
-    const install = installOf(org.region, ctx.body, this.install);
     // The consent to discovery is not stored with the agent (it lives in the command the customer runs); the audit keeps who gave it.
     await ctx.audit.record({ objectType: 'agent', objectId: row.id, after: { ...auditOf(stored), discovery: discoveryOf(ctx.body) } });
     // The only answer with the token (storeResponse false in the contract).

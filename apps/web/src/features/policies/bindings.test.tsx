@@ -1,12 +1,13 @@
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
 import { ApiError } from '../../app/public';
-import { takeUnexpectedErrors } from '../../app/test/helpers';
+import { snapshotWithRole, takeUnexpectedErrors } from '../../app/test/helpers';
 import { probeLoaders, renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { CREATE_BINDINGS, MAX_BINDINGS } from './contract';
 import { createFakePoliciesSource, SAMPLE_DIRECTORY, SAMPLE_POLICIES, type FakeOptions } from './fake';
 import { PoliciesView } from './PoliciesPage';
-import { readServerProblem, refusedBinding } from './PolicyEditor';
+import { PolicyEditor, readServerProblem, refusedBinding } from './PolicyEditor';
 import { bindingProblemsOf, draftOf, emptyDraft, isDirty, newBinding, problemsOf, writeOf, type PolicyBinding, type PolicyRow } from './model';
 import { createHttpPoliciesSource, parsePolicy, wireBinding, wireBody } from './source';
 
@@ -185,6 +186,9 @@ describe('validation: what the server would refuse never leaves the browser', ()
     expect(within(third).getByText('Такое правило уже есть.')).toBeTruthy();
     expect(within(rules()[0] ?? document.body).queryByText('Такое правило уже есть.')).toBeNull();
     expect(select(3, 'Сервис').getAttribute('aria-describedby')).toBeTruthy();
+    // the whole rule is wrong: every picker of it says so, the other rules do not
+    for (const f of ['Сервис', 'Тип проверки', 'Серьёзность'] as const) expect(select(3, f).getAttribute('aria-invalid')).toBe('true');
+    expect(select(1, 'Тип проверки').getAttribute('aria-invalid')).toBeNull();
     expect(s.calls).not.toContain('update');
   });
 
@@ -372,6 +376,55 @@ describe('reading where a policy applies', () => {
     expect(items.map((li) => li.textContent)).toEqual(['Любой сервис · любая проверкаcritical', 'gateway · HTTPлюбая']);
     expect(screen.queryByRole('combobox', { name: /^Правило / })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Правило' })).toBeNull();
+  });
+
+  // review B1: a limited member got only the bindings of the services they see; that partial list must never be written back
+  const partial: PolicyRow = { ...CRITICAL, bindings: CRITICAL.bindings.filter((b) => b.serviceId === null) };
+  /** The server of a member whose scope is limited (`scoped`), then widened: the list then carries every binding. */
+  function scopedSource() {
+    const full = source();
+    const state = { scoped: true };
+    const s: ReturnType<typeof source> = { ...full, list: (signal) => (state.scoped ? Promise.resolve([partial]) : full.list(signal)) };
+    return { s, state };
+  }
+
+  it('rights widened in the app: the open editor of the partial policy goes, the full one is read again, nothing is sent (B1)', async () => {
+    const { s, state } = scopedSource();
+    const test = await mount(s, { role: 'engineer', unrestrictedScope: false });
+    fireEvent.click(await screen.findByRole('button', { name: 'Открыть политику Backend · критичные' }));
+    await screen.findByRole('list', { name: 'Уровни политики' });
+    expect(rules()).toHaveLength(1);
+    state.scoped = false;
+    test.fake.state.snapshot = snapshotWithRole('engineer', { unrestrictedScope: true });
+    await act(async () => { await test.app.services.session.load(); });
+    fireEvent.click(await screen.findByRole('button', { name: 'Открыть политику Backend · критичные' }, { timeout: 4000 }));
+    expect(await screen.findByRole('combobox', { name: 'Правило 2 Сервис' })).toBeTruthy();
+    expect(rules()).toHaveLength(2);
+    expect(s.calls.filter((c) => c === 'update' || c === 'create')).toEqual([]);
+  });
+
+  it('rights widened while the editor stays open: the partial rules stay read-only, nothing can be saved, it says to reopen (B1)', async () => {
+    const { s } = scopedSource();
+    const widen: { now: (() => void) | null } = { now: null };
+    function Harness() {
+      const [wide, setWide] = useState(false);
+      widen.now = () => { setWide(true); };
+      return <PolicyEditor source={s} row={partial} canEdit={wide} companyData={wide} now={clock} onBack={() => undefined} />;
+    }
+    await renderProbe(<Harness />, { role: 'engineer', unrestrictedScope: true }, { boot: { loaders } });
+    await screen.findByRole('list', { name: 'Уровни политики' });
+    expect(screen.queryByRole('button', { name: 'Сохранить' })).toBeNull();
+    act(() => { widen.now?.(); });
+    expect(await screen.findByText('Ваши права изменились. Чтобы править политику, вернитесь к списку и откройте её снова.')).toBeTruthy();
+    // the directory loads now, and still: the partial draft is shown, not edited, and there is no save
+    await waitFor(() => { expect(s.calls).toContain('directory'); });
+    await waitFor(() => { expect(screen.queryByText('Загружаем людей, расписания, каналы и сервисы…')).toBeNull(); });
+    expect(rules()).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Сохранить' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Правило' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: /^Правило / })).toBeNull();
+    expect(screen.getByLabelText<HTMLInputElement>('Название').readOnly).toBe(true);
+    expect(s.calls.filter((c) => c === 'update' || c === 'create')).toEqual([]);
   });
 
   it('a member limited to some environments sees no service names (placeholders), and nothing to edit', async () => {

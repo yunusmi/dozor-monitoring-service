@@ -86,7 +86,12 @@ export function PolicyEditor({ source, row, canEdit, companyData, now, onBack }:
   const headingRef = useRef<HTMLHeadingElement>(null);
   const stayRef = useRef<HTMLButtonElement>(null);
 
-  const readOnly = !canEdit || (row !== null && !row.editable);
+  // The draft is built once, from what the server showed at open. A member limited to some environments got only the bindings of the
+  // services they see: if their rights widen while the editor is open, that partial draft must never be written back (the PATCH replaces
+  // the whole list and would delete the hidden bindings). So the right to edit is frozen at open; reopening reads the full policy.
+  const [fullView] = useState(() => canEdit && companyData);
+  const rightsWidened = !fullView && canEdit && companyData;
+  const readOnly = !canEdit || !fullView || (row !== null && !row.editable);
   const listKey = queryKey({ orgId, envId: null }, 'policies', 'list');
   const dirQuery = useQuery({
     queryKey: queryKey({ orgId, envId: null }, 'policies', 'directory'),
@@ -279,6 +284,7 @@ export function PolicyEditor({ source, row, canEdit, companyData, now, onBack }:
         <p role="status" className="dz-sr-only">{moveNote}</p>
         {!canEdit && <p className="policies-quiet dz-text-muted">{t('readOnlyNote')}</p>}
         {!companyData && <p className="policies-quiet dz-text-muted">{t('limitedNote')}</p>}
+        {rightsWidened && <p className="policies-quiet dz-text-muted">{t('reopenNote')}</p>}
         {canEdit && row !== null && !row.editable && <p className="policies-quiet dz-text-muted">{t('unreadableNote')}</p>}
         {failure !== null && (
           <Banner tone="problem" icon={<Warning size={20} />} title={failure.title} announce="assertive">{failure.text}</Banner>

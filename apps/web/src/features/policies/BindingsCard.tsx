@@ -90,6 +90,8 @@ export function BindingsCard({ bindings, appliesNowhere, directory, readOnly, bi
           {bindings.map((b, i) => {
             const n = i + 1;
             const errors = bindingErrors.get(i) ?? [];
+            // the same rule twice or a value outside the contract is about the whole rule; an unknown service only about the service
+            const wholeBad = errors.includes('binding_duplicate') || errors.includes('binding_bad_value');
             // a bound service the list does not have (gone, or not listed) stays selectable as what it is, never silently "any"
             const lost = b.serviceId !== null && !services.some((s) => s.id === b.serviceId);
             const legendId = `${titleId}-b${String(i)}`;
@@ -114,7 +116,7 @@ export function BindingsCard({ bindings, appliesNowhere, directory, readOnly, bi
                   </Field>
                   <Field label={t('bindKindLabel')}>
                     {(c) => (
-                      <Select {...c} {...named(c)} value={b.checkKind ?? ANY} onChange={(e) => { setAt(i, { ...b, checkKind: e.target.value === ANY ? null : e.target.value }); }}>
+                      <Select {...c} {...named(c)} invalid={wholeBad} value={b.checkKind ?? ANY} onChange={(e) => { setAt(i, { ...b, checkKind: e.target.value === ANY ? null : e.target.value }); }}>
                         <option value={ANY}>{t('bindAnyKindOption')}</option>
                         {CHECK_KINDS.map((k) => <option key={k} value={k}>{kindText(k, t)}</option>)}
                       </Select>
@@ -122,7 +124,7 @@ export function BindingsCard({ bindings, appliesNowhere, directory, readOnly, bi
                   </Field>
                   <Field label={t('bindSeverityLabel')}>
                     {(c) => (
-                      <Select {...c} {...named(c)} value={b.severity ?? ANY} onChange={(e) => { setAt(i, { ...b, severity: e.target.value === ANY ? null : e.target.value }); }}>
+                      <Select {...c} {...named(c)} invalid={wholeBad} value={b.severity ?? ANY} onChange={(e) => { setAt(i, { ...b, severity: e.target.value === ANY ? null : e.target.value }); }}>
                         <option value={ANY}>{t('sevAnyOption')}</option>
                         {SEVERITIES.map((s) => <option key={s} value={s}>{severityText(s, t)}</option>)}
                       </Select>

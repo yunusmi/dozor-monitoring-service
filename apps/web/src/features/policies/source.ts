@@ -18,7 +18,8 @@ import { type ChannelOption, type Directory, type PersonOption, type PolicyBindi
  *  - `POST /escalation-policies/{id}/simulate {start_at}` answers [{at, targets}] and is used only to cross-check the local simulation.
  *  - Bindings ("where it applies", T-388) are edited here: create and every update send the WHOLE list (`bindings` replaces the stored
  *    one). Only a member without a scope limit edits, and only such a member gets every binding back (a limited one gets the bindings of
- *    the services they see), so the list sent is never a partial view. A binding of a kind or severity this client does not know makes
+ *    the services they see), so the list sent is never a partial view: the editor freezes its right to edit at open (rights widened
+ *    while it is open leave it read-only), and the list is cached per view ('full' / 'scoped'), so a widened scope reads it again. A binding of a kind or severity this client does not know makes
  *    the policy read-only, like an unknown target.
  *  - Services a binding may name = `GET /services` (every page, features/services `list`).
  */

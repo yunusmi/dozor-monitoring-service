@@ -56,7 +56,11 @@ Group controls (Segmented, RadioGroup, CodeInput, Toggle) take the props that `F
 - `CodeInput`: `onComplete` fires when the code BECOMES complete or a whole code is put in at once, never per keystroke over a
   complete code; a pasted message yields a code only when it holds exactly one separate run of the right length; `getValueLabel`
   announces the whole value.
-- Extra tokens not in the handoff: `--glow-problem` and `--glow-dot` (README "Тени"), `--font-mono`.
+- Extra tokens not in the handoff: `--glow-problem` and `--glow-dot` (README "Тени"), `--font-mono`, `--color-accent-text` (accent as
+  text), and for AA (T-376) `--color-text-muted` (hints, notes, placeholders, card meta, table header, `.dz-text-muted`),
+  `--color-text-label` (field labels, tabs, empty-state text), `--color-border-control` and `--color-border-control-hover` (input,
+  checkbox, radio and code cell borders). Use them instead of `color-mix(... var(--color-text) N% ...)`: the light theme needs
+  other strengths than the dark one.
 
 ## Open product points (Q-45, for the owner; the kit has NOT silently decided them)
 
@@ -67,13 +71,16 @@ The defaults below are what the code does today; each is a prop or a one-line ch
 - The last timeline row has no connecting line; in the A2 mockup every row has one.
 - Small differences from the mockups: Banner gap 16.8px (mockup 16), Banner dot 8px (mockup 10), Sidebar gap 5.6px (mockup 4 and 2).
 - In the light theme the handoff's accent-800 (tag and avatar ground) is almost the page ground; accent tags and avatars nearly
-  disappear. Tokens are the handoff's and are not changed.
-- Contrast: the pairs of the handoff that fail WCAG AA are listed in `contrast/contrast.test.ts` (`KNOWN_FAILURES`), as a report.
+  disappear (the tag text itself keeps 11.6:1). Not changed by T-376.
+- Contrast (answered 2026-12-21: retune): `contrast/contrast.test.ts` reads `tokens/tokens.css` and fails when any text/background
+  pair of the kit or the panel drops below WCAG AA in either theme (4.5:1 text, 3:1 large text and marks). Every token that differs
+  from the handoff is listed with its handoff value in `testing/retunedTokens.ts` (hue kept, lightness changed); the pairs not held
+  to 3:1 (decorative rules, the no-data stub, the progress track) are listed in the test with the reason.
 
 ## Tests
 
 Vitest + Testing Library + jsdom for semantics, keyboard, ARIA and state logic; `ssr.test.ts` runs in the node environment (no DOM)
-and `hydrate.test.tsx` hydrates the server HTML. The contrast report needs no browser.
+and `hydrate.test.tsx` hydrates the server HTML. The contrast test needs no browser.
 
 **Browser tests (`*.browser.test.*`: `kit.browser.test.tsx`, `tokens/tokens.browser.test.ts`) need the Chromium that Playwright
 installed** (for example `playwright install chromium`, or an existing `ms-playwright` folder). Without it they are RED, not skipped

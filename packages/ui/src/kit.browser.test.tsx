@@ -12,23 +12,28 @@ import { Input } from './input';
 import { StatusDot } from './status-dot';
 import { Gallery } from './testing/Gallery';
 import { cleanupRun, pngSize, runPage, screenshot } from './testing/chromium';
+import { readTokenSheet, type TokenTable } from './testing/tokenSheet';
 
 // BROWSER TEST: needs the Chromium that Playwright installed (see the README of the package); without it these tests are red.
 // A cold browser start on a loaded machine is slow: no assertion in this file is about speed, only the time limits are generous.
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
-const HEX: Record<'dark' | 'light', Record<string, string>> = {
-  dark: {
-    bg: '#161826', surface: '#232532', text: '#e9e9ed', accent: '#9184d9', accentText: '#9184d9',
-    n100: '#f3f5fe', n300: '#cfd3e5', n400: '#b2b6ca', n500: '#9397ab', n600: '#75798c', n700: '#595d6c', n800: '#3f424d',
-    a100: '#f5f4ff', a200: '#e7e5fe', a600: '#796cbf', a700: '#5d5294', a800: '#423a6a',
-  },
-  light: {
-    bg: '#e4e7f5', surface: '#f3f5fe', text: '#292b31', accent: '#796cbf', accentText: '#5d5294', // AA text accent (T-119)
-    n100: '#292b31', n300: '#3f424d', n400: '#595d6c', n500: '#75798c', n600: '#9397ab', n700: '#b2b6ca', n800: '#cfd3e5',
-    a100: '#2b2741', a200: '#423a6a', a600: '#b5abfc', a700: '#d2cefd', a800: '#e7e5fe',
-  },
-};
+// The token values of tokens.css (the handoff with the AA retune of Q-45, T-376), read from the file as the contrast test reads them.
+const SHEET = readTokenSheet();
+function hexes(t: TokenTable): Record<string, string> {
+  const v = (n: string): string => {
+    const value = t[n];
+    if (value === undefined) throw new Error(`no token ${n}`);
+    return value;
+  };
+  return {
+    bg: v('--color-bg'), surface: v('--color-surface'), text: v('--color-text'), accent: v('--color-accent'), accentText: v('--color-accent-text'),
+    n100: v('--color-neutral-100'), n300: v('--color-neutral-300'), n400: v('--color-neutral-400'), n500: v('--color-neutral-500'),
+    n600: v('--color-neutral-600'), n700: v('--color-neutral-700'), n800: v('--color-neutral-800'),
+    a100: v('--color-accent-100'), a200: v('--color-accent-200'), a600: v('--color-accent-600'), a700: v('--color-accent-700'), a800: v('--color-accent-800'),
+  };
+}
+const HEX: Record<'dark' | 'light', Record<string, string>> = { dark: hexes(SHEET.dark), light: hexes(SHEET.light) };
 
 function rgb(hex: string): string {
   const n = parseInt(hex.slice(1), 16);
@@ -81,8 +86,8 @@ const PROBE_SCRIPT = `${PAGE_HELPERS}
   o.radio = css(radio.querySelector('.dz-radio-dot'), ['background-color', 'border-top-color', 'box-shadow']);
   var on = probe('toggle-on').querySelector('.dz-toggle-track');
   var off = probe('toggle-off').querySelector('.dz-toggle-track');
-  o.toggleOn = { track: Object.assign(box(on), css(on, ['background-color', 'border-top-left-radius'])), knob: css(on, ['left', 'width', 'background-color'], '::after') };
-  o.toggleOff = { track: css(off, ['background-color']), knob: css(off, ['left', 'background-color'], '::after') };
+  o.toggleOn = { track: Object.assign(box(on), css(on, ['background-color', 'border-top-left-radius', 'box-shadow'])), knob: css(on, ['left', 'width', 'background-color'], '::after') };
+  o.toggleOff = { track: css(off, ['background-color', 'box-shadow']), knob: css(off, ['left', 'background-color'], '::after') };
   var tOn = probe('toggle-on'); var tOff = probe('toggle-off');
   var rOn = tOn.getBoundingClientRect(); var rOff = tOff.getBoundingClientRect();
   o.toggleBefore = css(on, ['content', 'position'], '::before');
@@ -167,6 +172,9 @@ const results: Partial<Record<'dark' | 'light', unknown>> = {};
 describe.each(['dark', 'light'] as const)('computed styles in Chromium: %s theme', (theme) => {
   const c = HEX[theme];
   const dividerAlpha = theme === 'dark' ? '0.16' : '0.14';
+  // control borders and labels: solid AA values per theme (T-376)
+  const controlAlpha = theme === 'dark' ? '0.4' : '0.55';
+  const labelAlpha = theme === 'dark' ? '0.7' : '0.8';
 
   beforeAll(() => {
     results[theme] = runPage(`probe-${theme}`, { theme, body: galleryHtml + dialogHtml, script: PROBE_SCRIPT, fonts: false });
@@ -292,20 +300,20 @@ describe.each(['dark', 'light'] as const)('computed styles in Chromium: %s theme
     expect(r('table', 'td', 'padding-left')).toBe('5.6px');
   });
 
-  it('field and input: 12px label at 70%, 36px input, 6px 10px padding, radius 8, surface ground, divider border', () => {
+  it('field and input: 12px label (70% dark, 80% light), 36px input, 6px 10px padding, radius 8, surface ground, control border', () => {
     expect(r('field', 'label', 'font-size')).toBe('12px');
-    expect(String(r('field', 'label', 'color'))).toContain('/ 0.7)');
+    expect(String(r('field', 'label', 'color'))).toContain(`/ ${labelAlpha})`);
     expect(r('field', 'input', 'min-height')).toBe('36px');
     expect(r('field', 'input', 'padding-left')).toBe('10px');
     expect(r('field', 'input', 'border-top-left-radius')).toBe('8px');
     expect(r('field', 'input', 'background-color')).toBe(rgb(c['surface'] ?? ''));
     expect(r('field', 'input', 'font-size')).toBe('14px');
-    expect(String(r('field', 'input', 'border-top-color'))).toContain(`/ ${dividerAlpha})`);
+    expect(String(r('field', 'input', 'border-top-color'))).toContain(`/ ${controlAlpha})`);
   });
 
   it('segmented: the checked option is accent text with an inset accent outline, the others are not', () => {
     expect(r('seg', 'box', 'border-top-left-radius')).toBe('8px');
-    expect(r('seg', 'checked', 'color')).toBe(rgb(c['accent'] ?? ''));
+    expect(r('seg', 'checked', 'color')).toBe(rgb(c['accentText'] ?? ''));
     expect(String(r('seg', 'checked', 'box-shadow'))).toContain(rgb(c['accent'] ?? ''));
     expect(r('seg', 'idle', 'box-shadow')).toBe('none');
   });
@@ -328,6 +336,9 @@ describe.each(['dark', 'light'] as const)('computed styles in Chromium: %s theme
     expect(r('toggleOn', 'knob', 'width')).toBe('16px');
     expect(r('toggleOn', 'knob', 'background-color')).toBe(rgb(c['a100'] ?? ''));
     expect(r('toggleOff', 'track', 'background-color')).toBe(rgb(c['n700'] ?? ''));
+    // T-376: a 1px neutral-600 ring draws the edge of the off track at 3:1; the on track has none
+    expect(String(r('toggleOff', 'track', 'box-shadow'))).toBe(`${rgb(c['n600'] ?? '')} 0px 0px 0px 1px inset`);
+    expect(r('toggleOn', 'track', 'box-shadow')).toBe('none');
     expect(r('toggleOff', 'knob', 'left')).toBe('2px');
     expect(r('toggleOff', 'knob', 'background-color')).toBe(rgb(c['n400'] ?? ''));
   });
@@ -347,7 +358,7 @@ describe.each(['dark', 'light'] as const)('computed styles in Chromium: %s theme
     expect(r('code', 'cell', 'background-color')).toBe(rgb(c['surface'] ?? ''));
     expect(r('code', 'gap', 'column-gap')).toBe('10px');
     expect(r('code', 'next', 'border-top-color')).toBe(rgb(c['accent'] ?? ''));
-    expect(String(r('code', 'cell', 'border-top-color'))).toContain(`/ ${dividerAlpha})`);
+    expect(String(r('code', 'cell', 'border-top-color'))).toContain(`/ ${controlAlpha})`);
   });
 
   it('password meter: four segments, three in accent, one in the divider colour', () => {

@@ -13521,19 +13521,30 @@
         "apps/web/src/features/environments/served.test.tsx",
         "apps/web/src/features/search/search.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "accessible name of the current on-call block contains its visible text",
         "e2e R1 API schedule test green in all 6 web projects",
         "from T-375: D8 archive button (EnvironmentsPage.tsx:126) accessible name contains the visible «В архив»",
         "from T-375: the search palette targets /incidents/history and /schedules (search/actions.ts:38-39) point at registered routes or are removed"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web 2314 tests; e2e R1 6/6; merged ead1ee13; main gate GREEN"
+      ],
+      "review": "reviewer r1 ACCEPT: D14, D8 label-in-name, palette routes",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-21T13:31:00.619Z"
+      "claimedAt": "2026-12-21T13:31:00.619Z",
+      "verification": {
+        "gate": null,
+        "waived": "web-only change; the only skipped check is the manual Android build, untouched",
+        "review": "reviewer r1 ACCEPT: D14, D8 label-in-name, palette routes",
+        "skipped": [
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)"
+        ],
+        "at": "2026-12-21T15:14:42.118Z"
+      }
     },
     {
       "id": "T-378",
@@ -13561,19 +13572,30 @@
         "apps/worker/src/notifier/status/auto*.ts",
         "apps/worker/src/jobs/janitor/janitor.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "every incident state change made by the worker reaches the company WebSocket with the API.md event shape",
         "env scope respected",
         "one event per change under redelivery and two workers",
         "integration tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "integration 62/62 + janitor 33/33 (slot t378a); worker unit 1414/1414; merged 3949def2; main gate GREEN"
+      ],
+      "review": "reviewer r1 ACCEPT: events written in the same statement as each change",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-21T13:28:19.217Z"
+      "claimedAt": "2026-12-21T13:28:19.217Z",
+      "verification": {
+        "gate": null,
+        "waived": "worker-only change; the only skipped check is the manual Android build, untouched",
+        "review": "reviewer r1 ACCEPT: events written in the same statement as each change",
+        "skipped": [
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)"
+        ],
+        "at": "2026-12-21T15:14:41.371Z"
+      }
     },
     {
       "id": "T-379",

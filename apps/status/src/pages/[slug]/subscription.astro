@@ -11,8 +11,12 @@ import { isSlug, pagePath, sendSubscriptionToken } from '../../lib/api';
 import { headerName } from '../../lib/page-name';
 import { linkOutcome, linkRequestOf, linkRequestOfForm, OUTCOME_STATUS, type LinkOutcome, type LinkRequest } from '../../lib/subscribe';
 import { href, viewStateOf } from '../../lib/view-state';
+import { visitorAddressOf } from '../../lib/visitor';
 
 export const prerender = false;
+
+/** The visitor's address passed on to the API (lib/visitor.ts). */
+const visitor = visitorAddressOf(Astro);
 
 const view = viewStateOf(Astro.url);
 const { locale } = view;
@@ -35,7 +39,7 @@ if (isSlug(slug)) {
     }
     request = data === null ? 'broken' : linkRequestOfForm(data);
     if (request !== 'broken') {
-      const result = await sendSubscriptionToken(slug, request.action, request.token, Astro.clientAddress);
+      const result = await sendSubscriptionToken(slug, request.action, request.token, visitor);
       outcome = linkOutcome(request.action, result.ok ? null : result);
       Astro.response.status = OUTCOME_STATUS[outcome];
     }
@@ -48,7 +52,7 @@ if (isSlug(slug)) {
 }
 
 // The page name of the status answer (shared read cache; the slug without one). Customer text: Astro escapes it.
-const name = isSlug(slug) ? await headerName(slug, Astro.clientAddress) : '';
+const name = isSlug(slug) ? await headerName(slug, visitor) : '';
 const path = isSlug(slug) ? pagePath(Astro.locals, slug, '/subscription') : '/';
 const statusLink = isSlug(slug) ? href(pagePath(Astro.locals, slug), view) : '/';
 const subscribeLink = isSlug(slug) ? href(pagePath(Astro.locals, slug, '/subscribe'), view) : '/';

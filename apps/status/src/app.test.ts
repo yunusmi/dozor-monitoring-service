@@ -18,11 +18,17 @@ let outDir = '';
 let api: Server;
 let app: ChildProcess | null = null;
 let base = '';
+/** The second server, started with STATUS_TRUSTED_PROXIES naming this test process (T-408). */
+let proxied: ChildProcess | null = null;
+let proxiedBase = '';
 const posts: { url: string; body: unknown; forwarded: string | undefined }[] = [];
 const gets: { url: string; forwarded: string | undefined }[] = [];
 let answer: { status: number; body: unknown } = { status: 202, body: { accepted: true } };
 /** The "flaky" page answers 503 while this is set (after one good read). */
 let flakyDown = false;
+/** Like the API's address limit (T-408): while set, more GETs than this from one X-Forwarded-For address answer 429. */
+let budgetPerAddress: number | null = null;
+const spent = new Map<string, number>();
 
 type Kind = 'operational' | 'outage' | 'maintenance' | 'error' | 'hostile' | 'flaky' | 'nocomp' | 'named';
 const PAGES: Record<string, Kind> = {
@@ -34,6 +40,9 @@ const PAGES: Record<string, Kind> = {
   flaky: 'flaky',
   nocomp: 'nocomp',
   named: 'named',
+  // read only by the rate-limit tests of T-408 (nothing cached or stale for them before)
+  'visitor-plain': 'operational',
+  'visitor-proxied': 'operational',
 };
 
 /** Customer text is data: it must come out escaped. */
@@ -69,6 +78,11 @@ function stubApi(): Server {
         return json(res, answer.status, answer.body);
       }
       gets.push({ url: req.url ?? '', forwarded });
+      if (budgetPerAddress !== null) {
+        const used = (spent.get(forwarded ?? '') ?? 0) + 1;
+        spent.set(forwarded ?? '', used);
+        if (used > budgetPerAddress) return json(res, 429, { error: { code: 'rate_limited', message: 'slow down' } });
+      }
       if (match === null || kind === undefined) return json(res, 404, { error: { code: 'not_found', message: 'no such status page' } });
       if (kind === 'error' || (kind === 'flaky' && flakyDown)) return json(res, 503, { error: { code: 'unavailable', message: 'boom' } });
       const now = new Date();
@@ -139,11 +153,27 @@ beforeAll(async () => {
     env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), STATUS_API_URL: apiUrl, STATUS_PUBLIC_URL: 'https://status.example.com', DOZOR_TEST_READ_TTL_MS: String(TTL_MS) },
     stdio: 'ignore',
   });
+  // The same build behind a "reverse proxy" (T-408): this test process, at 127.0.0.1, is listed in STATUS_TRUSTED_PROXIES.
+  const proxiedPort = await freePort();
+  proxiedBase = `http://127.0.0.1:${proxiedPort}`;
+  proxied = spawn(process.execPath, [join(outDir, 'server', 'entry.mjs')], {
+    env: {
+      ...process.env,
+      HOST: '127.0.0.1',
+      PORT: String(proxiedPort),
+      STATUS_API_URL: apiUrl,
+      STATUS_TRUSTED_PROXIES: '127.0.0.1, ::1',
+      DOZOR_TEST_READ_TTL_MS: String(TTL_MS),
+    },
+    stdio: 'ignore',
+  });
   await waitFor(`${base}/`);
+  await waitFor(`${proxiedBase}/`);
 }, 240_000);
 
 afterAll(async () => {
   app?.kill();
+  proxied?.kill();
   await new Promise<void>((resolve) => (api ? api.close(() => resolve()) : resolve()));
   if (outDir !== '') rmSync(outDir, { recursive: true, force: true });
 });
@@ -152,6 +182,8 @@ beforeEach(() => {
   posts.length = 0;
   gets.length = 0;
   flakyDown = false;
+  budgetPerAddress = null;
+  spent.clear();
   answer = { status: 202, body: { accepted: true } };
 });
 
@@ -453,5 +485,76 @@ describe('mail links: /<slug>/subscription', () => {
     expect(broken.status).toBe(400);
     expect(await broken.text()).toContain('Ссылка неполная');
     expect(posts).toEqual([]);
+  });
+});
+
+describe('the visitor address passed on to the API (T-408)', () => {
+  const from = (origin: string, path: string, forwarded: string): Promise<Response> =>
+    fetch(`${origin}${path}`, { redirect: 'manual', headers: { 'x-forwarded-for': forwarded } });
+
+  it('no trusted proxy configured: a forged X-Forwarded-For is ignored, the socket address is passed on', async () => {
+    await sleep(TTL_MS + 100);
+    gets.length = 0;
+    expect((await from(base, '/all-good', '203.0.113.9')).status).toBe(200);
+    expect(gets.length).toBeGreaterThan(0);
+    for (const g of gets) expect(g.forwarded).toBe('127.0.0.1');
+  });
+
+  it('behind a listed proxy: the right-most address that is not a listed proxy, never what the visitor wrote on the left', async () => {
+    await sleep(TTL_MS + 100);
+    gets.length = 0;
+    expect((await from(proxiedBase, '/all-good', '198.51.100.1, 203.0.113.7')).status).toBe(200);
+    expect(gets.length).toBeGreaterThan(0);
+    for (const g of gets) expect(g.forwarded).toBe('203.0.113.7');
+  });
+
+  it('behind a listed proxy: IPv6 canonical, IPv4-mapped as IPv4, a malformed entry falls back to the proxy', async () => {
+    for (const [forwarded, expected] of [
+      ['2001:DB8:0:0::7', '2001:db8::7'],
+      ['::ffff:203.0.113.8', '203.0.113.8'],
+      ['203.0.113.9:4711', '127.0.0.1'],
+      [`${'1'.repeat(10_000)}, 203.0.113.10`, '203.0.113.10'],
+    ] as const) {
+      await sleep(TTL_MS + 100);
+      gets.length = 0;
+      await from(proxiedBase, '/all-good', forwarded);
+      expect(gets.length, forwarded.slice(-40)).toBeGreaterThan(0);
+      for (const g of gets) expect(g.forwarded, forwarded.slice(-40)).toBe(expected);
+    }
+  });
+
+  it('behind a listed proxy: a subscription POST carries the visitor address too', async () => {
+    const res = await fetch(`${proxiedBase}/acme/subscribe`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        origin: proxiedBase,
+        'sec-fetch-site': 'same-origin',
+        'x-forwarded-for': '198.51.100.1, 203.0.113.7',
+      },
+      body: new URLSearchParams([['email', 'ops@club-arena.ru'], ['component', ID.api]]).toString(),
+    });
+    expect(res.status).toBe(303);
+    expect(posts.map((p) => p.forwarded)).toEqual(['203.0.113.7']);
+  });
+
+  it('without the setting one client requesting made-up pages exhausts every visitor\'s API budget (why it is needed)', async () => {
+    budgetPerAddress = 5;
+    for (let i = 0; i < 8; i++) await from(base, `/made-up-plain-${i}`, '203.0.113.66');
+    expect((await from(base, '/visitor-plain', '203.0.113.77')).status).not.toBe(200);
+  });
+
+  it('behind a listed proxy one client requesting made-up pages exhausts only its own budget', async () => {
+    budgetPerAddress = 5;
+    // the attacker also forges the other visitor's address on the left: the proxy appends the real one, which is what counts
+    for (let i = 0; i < 8; i++) await from(proxiedBase, `/made-up-proxied-${i}`, '203.0.113.77, 203.0.113.66');
+    expect(spent.get('203.0.113.66')).toBe(8);
+    expect(spent.has('203.0.113.77')).toBe(false);
+    gets.length = 0;
+    const res = await from(proxiedBase, '/visitor-proxied', '203.0.113.77');
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('data-state="operational"');
+    for (const g of gets) expect(g.forwarded).toBe('203.0.113.77');
   });
 });

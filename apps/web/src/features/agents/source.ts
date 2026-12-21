@@ -32,7 +32,8 @@ export interface AgentEnvironment {
   readonly name: string;
   readonly key: string;
 }
-export const NOT_RUNNING_REASONS = ['agent_removed', 'agent_offline', 'no_environments'] as const;
+/** The reasons of the contract (`NOT_RUNNING_REASONS` of @dozor/contracts/checks); `domain_revoked`: T-353, Q-123 (cloud runs paused). */
+export const NOT_RUNNING_REASONS = ['agent_removed', 'agent_offline', 'no_environments', 'domain_revoked'] as const;
 export interface NotRunningCheck {
   readonly id: string;
   readonly name: string;

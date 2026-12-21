@@ -13,8 +13,12 @@ import { publicOrigin } from '../../lib/config';
 import { headerName } from '../../lib/page-name';
 import { readSubscribeForm, subscribeFailure } from '../../lib/subscribe';
 import { href, viewStateOf } from '../../lib/view-state';
+import { visitorAddressOf } from '../../lib/visitor';
 
 export const prerender = false;
+
+/** The visitor's address passed on to the API (lib/visitor.ts). */
+const visitor = visitorAddressOf(Astro);
 
 const view = viewStateOf(Astro.url);
 const { locale } = view;
@@ -29,7 +33,7 @@ let chosen: ReadonlySet<string> | null = null;
 let error: MessageKey | null = null;
 
 if (isSlug(slug)) {
-  const list = await getComponents(slug, Astro.clientAddress);
+  const list = await getComponents(slug, visitor);
   if (list.ok) components = list.data.map((component) => ({ id: component.id, name: component.name }));
   else if (list.status === 404) notFound = true;
 
@@ -52,7 +56,7 @@ if (isSlug(slug)) {
       error = checked.error;
       if (error !== null) Astro.response.status = checked.status;
       else {
-        const result = await subscribeEmail(slug, checked.form.email, checked.form.componentIds, Astro.clientAddress);
+        const result = await subscribeEmail(slug, checked.form.email, checked.form.componentIds, visitor);
         if (result.ok) return Astro.redirect(href(pagePath(Astro.locals, slug, '/subscribe'), view, { sent: '1' }), 303);
         const failure = subscribeFailure(result);
         if (failure === 'not_found') notFound = true;
@@ -77,7 +81,7 @@ if (notFound) {
 }
 
 // The page name of the status answer (shared read cache; the slug without one). Customer text: Astro escapes it.
-const name = isSlug(slug) && !notFound ? await headerName(slug, Astro.clientAddress) : '';
+const name = isSlug(slug) && !notFound ? await headerName(slug, visitor) : '';
 const path = isSlug(slug) ? pagePath(Astro.locals, slug, '/subscribe') : '/';
 const emailError = error === 'subscribe.error.emailRequired' || error === 'subscribe.error.emailInvalid' ? error : null;
 const componentsError = error === 'subscribe.error.componentsRequired' || error === 'subscribe.error.componentsChanged' ? error : null;

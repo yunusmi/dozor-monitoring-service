@@ -746,22 +746,119 @@ describe('step 4 notifications', () => {
     }
   });
 
+  async function addChannel(name: string): Promise<void> {
+    click(button('Добавить канал'));
+    const dialog = await screen.findByRole('dialog', { name: 'Новый канал' });
+    type(within(dialog).getByLabelText(/Название/), name);
+    type(within(dialog).getByLabelText(/ID чата/), '-100500');
+    click(within(dialog).getByRole('button', { name: 'Добавить' }));
+  }
+
   it('no channels: says nobody learns of an outage; a channel added through the dialog appears in the list', async () => {
     const channels = await noChannels();
     const create = vi.spyOn(channels, 'createChannel');
     await notifyStep(channels);
     expect(await screen.findByText('Каналов пока нет: о сбое никто не узнает.')).toBeTruthy();
-    click(button('Добавить канал'));
-    const dialog = await screen.findByRole('dialog', { name: 'Новый канал' });
-    type(within(dialog).getByLabelText(/Название/), 'Дежурный чат');
-    type(within(dialog).getByLabelText(/ID чата/), '-100500');
-    click(within(dialog).getByRole('button', { name: 'Добавить' }));
-    expect(await screen.findByText('Канал «Дежурный чат» добавлен.')).toBeTruthy();
+    await addChannel('Дежурный чат');
+    expect(await screen.findByText('Канал «Дежурный чат» добавлен: в него будут приходить критические инциденты.')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
     const list = await screen.findByRole('list', { name: 'Каналы компании' });
     expect(within(list).getByText('Дежурный чат')).toBeTruthy();
     expect(create).toHaveBeenCalledTimes(1);
     expect(create.mock.calls[0]?.[0]).toEqual({ type: 'telegram', name: 'Дежурный чат', enabled: true, config: { chat_id: '-100500' } });
+  });
+
+  // ---- T-368: the owner's answer to the T-244 question, a new channel gets critical incidents by default ----
+
+  it('a channel added here gets critical incidents: the routes read are written back with that one pair added', async () => {
+    const channels = createFakeAlertingSource();
+    const before = await channels.getRoutes(new AbortController().signal);
+    const put = vi.spyOn(channels, 'putRoutes');
+    await notifyStep(channels);
+    await screen.findByRole('list', { name: 'Каналы компании' });
+    expect(screen.getByText(/Новый канал получает критические инциденты/)).toBeTruthy();
+    await addChannel('Дежурный чат');
+    await screen.findByText('Канал «Дежурный чат» добавлен: в него будут приходить критические инциденты.');
+    const made = (await channels.listChannels(new AbortController().signal)).find((c) => c.name === 'Дежурный чат');
+    expect(made).toBeDefined();
+    expect(put).toHaveBeenCalledTimes(1);
+    // only critical, only the new channel; every other row as it was
+    expect(put.mock.calls[0]?.[0]).toEqual([...before, { event: 'critical', channelId: made?.id }]);
+    expect(await channels.getRoutes(new AbortController().signal)).toEqual([...before, { event: 'critical', channelId: made?.id }]);
+  });
+
+  it('while the routes are written "Добавить канал" waits, so two writes of the whole matrix never race', async () => {
+    const channels = await noChannels();
+    const real = channels.putRoutes.bind(channels);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    vi.spyOn(channels, 'putRoutes').mockImplementation(async (next) => { await held; return real(next); });
+    await notifyStep(channels);
+    await addChannel('Дежурный чат');
+    expect(await screen.findByText('Канал «Дежурный чат» добавлен. Включаем для него критические инциденты…')).toBeTruthy();
+    expect((button('Добавить канал') as HTMLButtonElement).disabled).toBe(true);
+    release();
+    await screen.findByText('Канал «Дежурный чат» добавлен: в него будут приходить критические инциденты.');
+    expect((button('Добавить канал') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('a refused write says the channel is there without critical incidents; the retry writes again and succeeds', async () => {
+    const channels = await noChannels();
+    const real = channels.putRoutes.bind(channels);
+    let n = 0;
+    const put = vi.spyOn(channels, 'putRoutes').mockImplementation((next) => ((n += 1) === 1 ? Promise.reject(apiError(409, 'conflict')) : real(next)));
+    await notifyStep(channels);
+    await addChannel('Дежурный чат');
+    expect(await screen.findByText('Канал «Дежурный чат» добавлен, но включить для него критические инциденты не удалось.')).toBeTruthy();
+    expect(screen.getByText('Настройте маршруты в разделе «Уведомления».')).toBeTruthy();
+    expect(screen.queryByText(/будут приходить критические инциденты/)).toBeNull();
+    click(button('Включить критические инциденты ещё раз'));
+    await screen.findByText('Канал «Дежурный чат» добавлен: в него будут приходить критические инциденты.');
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: 'Включить критические инциденты ещё раз' })).toBeNull();
+    expect((await channels.getRoutes(new AbortController().signal)).filter((r) => r.event === 'critical')).toHaveLength(1);
+  });
+
+  it('a 403 on the write says there is no right and offers no retry', async () => {
+    const channels = await noChannels();
+    vi.spyOn(channels, 'putRoutes').mockRejectedValue(apiError(403, 'forbidden'));
+    await notifyStep(channels);
+    await addChannel('Дежурный чат');
+    expect(await screen.findByText('Канал «Дежурный чат» добавлен, но нет права включить для него критические инциденты.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Включить критические инциденты ещё раз' })).toBeNull();
+  });
+
+  it('an unknown outcome never says "turned on"; the retry reads again and does not add the pair twice', async () => {
+    const channels = await noChannels();
+    const real = channels.putRoutes.bind(channels);
+    let n = 0;
+    // the first write reaches the server, but its answer is lost
+    const put = vi.spyOn(channels, 'putRoutes').mockImplementation(async (next) => {
+      const saved = await real(next);
+      if ((n += 1) === 1) throw new NetworkError(new Error('down'), true);
+      return saved;
+    });
+    await notifyStep(channels);
+    await addChannel('Дежурный чат');
+    expect(await screen.findByText('Канал «Дежурный чат» добавлен. Неизвестно, включились ли для него критические инциденты: проверьте в разделе «Уведомления».')).toBeTruthy();
+    expect(screen.queryByText(/будут приходить критические инциденты/)).toBeNull();
+    click(button('Включить критические инциденты ещё раз'));
+    await screen.findByText('Канал «Дежурный чат» добавлен: в него будут приходить критические инциденты.');
+    // the pair was already there: nothing written the second time
+    expect(put).toHaveBeenCalledTimes(1);
+    expect((await channels.getRoutes(new AbortController().signal)).filter((r) => r.event === 'critical')).toHaveLength(1);
+  });
+
+  it('a full routing matrix writes nothing and says so (contract limit)', async () => {
+    const channels = await noChannels();
+    const full = Array.from({ length: 2000 }, (_, i) => ({ event: 'warning', channelId: `c${String(i)}` }));
+    vi.spyOn(channels, 'getRoutes').mockResolvedValue(full);
+    const put = vi.spyOn(channels, 'putRoutes');
+    await notifyStep(channels);
+    await addChannel('Дежурный чат');
+    expect(await screen.findByText('Канал «Дежурный чат» добавлен, но в маршрутах уведомлений нет места: критические инциденты для него не включены.')).toBeTruthy();
+    expect(put).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Включить критические инциденты ещё раз' })).toBeNull();
   });
 
   it('a 403 on the channel list says "no access" without a useless retry', async () => {

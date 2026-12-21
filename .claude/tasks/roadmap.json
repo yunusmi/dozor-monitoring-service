@@ -13558,7 +13558,8 @@
         "apps/worker/src/agents/sweep.test.ts",
         "apps/worker/src/agents/sweep.integration.ts",
         "apps/worker/src/notifier/email/email*.ts",
-        "apps/worker/src/notifier/status/auto*.ts"
+        "apps/worker/src/notifier/status/auto*.ts",
+        "apps/worker/src/jobs/janitor/janitor.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

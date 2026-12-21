@@ -13547,7 +13547,7 @@
         "apps/worker/src/jobs/janitor/tasks.ts",
         "apps/worker/src/notifier/realtime/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every incident state change made by the worker reaches the company WebSocket with the API.md event shape",
         "env scope respected",
@@ -13558,8 +13558,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T13:28:19.217Z"
     },
     {
       "id": "T-379",

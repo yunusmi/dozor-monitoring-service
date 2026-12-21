@@ -120,7 +120,9 @@ class CompanyStore(
             _state.value = CompanyState.Loading
             bump()
         }
-        // Read at once, not only when a screen opens: an alert action taken before the app is shown needs the company too.
+        // Read at once, not only when a screen opens: an alert action on a page that names no company (a server before T-415) needs
+        // it too. Pressed before this read answers, such an action waits in the offline queue (IncidentsRepository) and goes out
+        // with the company once it is known; a page that names its company (T-415) does not wait for it.
         scope.launch { load() }
     }
 

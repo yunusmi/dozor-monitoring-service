@@ -83,7 +83,8 @@ class FakeIncidentsSource(
         return IncidentPage(items, null)
     }
 
-    override suspend fun get(id: String): IncidentDetail {
+    /** The demo has one company: [org] changes nothing here. */
+    override suspend fun get(id: String, org: String?): IncidentDetail {
         enter()
         val incident = incidents[id] ?: throw ApiException(ApiErrorCode.NOT_FOUND, 404)
         return IncidentDetail(incident, timelines[id].orEmpty().toList(), alertCount = 1)

@@ -330,17 +330,19 @@ private class ContainerSessionActions(private val c: AppContainer, private val o
         return SessionOwner(user.id, origin() ?: return null)
     }
 
-    override suspend fun lookup(incidentId: String): IncidentSnapshot {
-        val incident = c.incidents.get(incidentId).incident
+    // T-415: both act in the company of the page ([org], X-Dozor-Org), not in the one chosen in the app; null: the chosen one.
+    override suspend fun lookup(incidentId: String, org: String?): IncidentSnapshot {
+        val incident = c.incidents.get(incidentId, org).incident
         return IncidentSnapshot(incident.escalationLevel, incident.isOpen)
     }
 
-    override suspend fun perform(action: AlertAction, incidentId: String, expectLevel: Int?, snoozeMinutes: Int): ActionOutcome =
+    override suspend fun perform(action: AlertAction, incidentId: String, expectLevel: Int?, snoozeMinutes: Int, org: String?): ActionOutcome =
         c.incidents.perform(
             AlertRequests.kindOf(action),
             incidentId,
             minutes = if (action == AlertAction.SNOOZE) snoozeMinutes else null,
             expectLevel = if (action == AlertAction.ESCALATE) expectLevel else null,
+            org = org,
         )
 
     companion object {

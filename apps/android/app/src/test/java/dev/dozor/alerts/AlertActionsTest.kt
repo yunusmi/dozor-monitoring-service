@@ -144,22 +144,33 @@ class AlertActionsTest {
         val performed = ArrayList<List<Any?>>()
         var lookups = 0
 
+        /** The company each lookup and each perform was asked for (T-415). */
+        val lookupOrgs = ArrayList<String?>()
+        val performedOrgs = ArrayList<String?>()
+
         /** Answers of the first owner() calls, before [owner] (an account switch during a press). */
         val firstOwners = ArrayList<SessionOwner?>()
         override suspend fun owner() = if (firstOwners.isNotEmpty()) firstOwners.removeAt(0) else owner
-        override suspend fun lookup(incidentId: String): IncidentSnapshot {
+        override suspend fun lookup(incidentId: String, org: String?): IncidentSnapshot {
             lookups++
+            lookupOrgs += org
             if (hangLookup) awaitCancellation()
             return snapshot ?: throw ApiException(ApiErrorCode.NETWORK)
         }
-        override suspend fun perform(action: AlertAction, incidentId: String, expectLevel: Int?, snoozeMinutes: Int): ActionOutcome {
+        override suspend fun perform(action: AlertAction, incidentId: String, expectLevel: Int?, snoozeMinutes: Int, org: String?): ActionOutcome {
             performed += listOf(action, incidentId, expectLevel, snoozeMinutes)
+            performedOrgs += org
             return outcome
         }
     }
 
-    private fun target(token: String? = "dz_ack_tok", level: Int? = null, receivedAt: Long? = 2_000, recipient: String? = "u-a") =
-        ActionTarget(id, 147, token, level, receivedAt, recipient)
+    private fun target(
+        token: String? = "dz_ack_tok",
+        level: Int? = null,
+        receivedAt: Long? = 2_000,
+        recipient: String? = "u-a",
+        org: String? = null,
+    ) = ActionTarget(id, 147, token, level, receivedAt, recipient, org)
 
     private fun handler(
         tokens: FakeTokens,
@@ -444,6 +455,60 @@ class AlertActionsTest {
         val r = handler(FakeTokens(ApiException(ApiErrorCode.TOKEN_INVALID, 401)), session).handle(target(), AlertAction.ESCALATE)
         assertEquals(AlertResult.OpenApp, r)
         assertTrue(session.performed.isEmpty())
+    }
+
+    // ---- T-415: the session acts in the company of the page ----
+
+    private val orgB = "33333333-3333-4333-8333-333333333333"
+
+    @Test
+    fun theSessionActsInTheCompanyOfThePageForEveryButton() = runBlocking {
+        // the token is refused (spent, expired): Ack, Escalate (level from the push) and Snooze go through the session, named orgB
+        for (action in AlertAction.entries) {
+            val session = FakeSession()
+            val r = handler(FakeTokens(ApiException(ApiErrorCode.TOKEN_EXPIRED, 401)), session)
+                .handle(target(level = 1, org = orgB), action)
+            assertEquals("$action", AlertResult.Done(viaToken = false), r)
+            assertEquals("$action", listOf<String?>(orgB), session.performedOrgs)
+        }
+        // no token at all, and no answer to the token (queued by the session): the same company
+        val noToken = FakeSession()
+        handler(FakeTokens(), noToken).handle(target(token = null, org = orgB), AlertAction.ACK)
+        assertEquals(listOf<String?>(orgB), noToken.performedOrgs)
+        val queued = FakeSession(outcome = ActionOutcome.Queued)
+        assertEquals(AlertResult.Queued, handler(FakeTokens(ApiException(ApiErrorCode.NETWORK)), queued).handle(target(org = orgB), AlertAction.ACK))
+        assertEquals(listOf<String?>(orgB), queued.performedOrgs)
+    }
+
+    @Test
+    fun theLevelIsReadInTheCompanyOfThePage() = runBlocking {
+        val session = FakeSession(snapshot = IncidentSnapshot(escalationLevel = 2, open = true))
+        handler(FakeTokens(ApiException(ApiErrorCode.TOKEN_INVALID, 401)), session).handle(target(org = orgB), AlertAction.ESCALATE)
+        assertEquals(listOf<String?>(orgB), session.lookupOrgs)
+        assertEquals(listOf<String?>(orgB), session.performedOrgs)
+        assertEquals(listOf<Any?>(AlertAction.ESCALATE, id, 2, 10), session.performed.single())
+    }
+
+    @Test
+    fun aPageWithoutACompanyLeavesItToTheSession() = runBlocking {
+        // a page of a server before T-415: no company is invented, the session uses the one chosen in the app
+        val session = FakeSession()
+        handler(FakeTokens(ApiException(ApiErrorCode.TOKEN_INVALID, 401)), session).handle(target(org = null), AlertAction.ESCALATE)
+        assertEquals(listOf<String?>(null), session.lookupOrgs)
+        assertEquals(listOf<String?>(null), session.performedOrgs)
+    }
+
+    @Test
+    fun theCompanyOfThePageTravelsFromThePushToTheTarget() {
+        val push = PushParser.parse(
+            mapOf(
+                "incident_id" to id, "number" to "147", "severity" to "critical", "title" to "t", "action_token" to "dz_ack_tok",
+                "event" to "critical", "alert_title" to "a", "org_id" to orgB.uppercase(),
+            ),
+        ) as IncidentPush
+        assertEquals(orgB, ActionTarget.of(push).org)
+        // the company is not a secret, but the target still prints nothing of the page
+        assertFalse(ActionTarget.of(push).toString().contains(orgB))
     }
 
     @Test

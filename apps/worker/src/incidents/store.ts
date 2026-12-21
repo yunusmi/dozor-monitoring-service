@@ -17,6 +17,7 @@ import {
 } from '@dozor/core/incidents';
 import { openingRefusal, type PlaceRefusal } from './access.ts';
 import { EngineConflict } from './conflict.ts';
+import { candidatesStatement, type DeployCandidates, fenceCte, toCandidates } from './deploy-link.ts';
 import type { RoundInvalid } from '../notifier/core/payload.ts';
 import type { NotifyPayload } from './notifications.ts';
 import type { BindingRow, OpeningPolicy, PolicyRows } from './policy.ts';
@@ -612,6 +613,15 @@ export class IncidentStore {
     };
   }
 
+  /**
+   * T-379: what an opening of `rootServiceId` in `envId` at `startedAt` is linked with (deploy-link.ts candidatesStatement). Run after
+   * decide with the fence, in a later statement, so the deploys of requests that held the fence are seen.
+   */
+  async deployCandidates(envId: string, rootServiceId: string, startedAt: number, windowMs: number): Promise<DeployCandidates> {
+    const { sql, values } = candidatesStatement(this.#orgId, envId, rootServiceId, startedAt, windowMs);
+    return toCandidates(await this.#query(sql, values));
+  }
+
   // ---- writes ----------------------------------------------------------------------------------------------------------------
 
   /** Compare-and-set of the cursor (core round.ts CursorUpdate). */
@@ -663,7 +673,8 @@ export class IncidentStore {
    * moveCursor, then storeVerdict, in one round trip (T-222); the same conflicts, the cursor's first. `lockCompany`: the company row is
    * also locked FOR NO KEY UPDATE for the opening that follows (openIncident with `locked`), after the due row and the KEY SHARE as
    * always. The two updates touch only rows of the check, which the due row lock already serialises, so waiting for the company row
-   * changes nothing they read.
+   * changes nothing they read. `fence` (only with `lockCompany`, T-379): after the company row, the deploy fence of the root service of
+   * the opening (deploy-link.ts fenceCte); deployCandidates runs after this statement.
    */
   async decide(
     checkId: string,
@@ -672,20 +683,33 @@ export class IncidentStore {
     set: number,
     verdict: RoundVerdict,
     lockCompany = false,
+    fence: { readonly rootServiceId: string } | null = null,
   ): Promise<void> {
     const move =
       expect === null
         ? `INSERT INTO round_cursors (org_id, check_id, env_id, last_round_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING 1 AS moved`
         : `UPDATE round_cursors SET last_round_at = $4 WHERE org_id = $1 AND check_id = $2 AND env_id = $3 AND last_round_at = $6
            RETURNING 1 AS moved`;
+    const values: unknown[] = [this.#orgId, checkId, envId, date(set), verdict, ...(expect === null ? [] : [date(expect)])];
+    // T-379: an opening that links deploys also fences them (deploy-link.ts): the service_envs rows of the related services, after the
+    // company row (the lock order of every opening: due row, company row, then these rows).
+    const fenced = lockCompany && fence !== null;
+    const ctes = fenced
+      ? `,
+            org AS MATERIALIZED (SELECT 1 AS found FROM orgs WHERE id = $1 FOR NO KEY UPDATE),
+            ${fenceCte('$3', params(values, fence.rootServiceId)[0] ?? '', 'org')}`
+      : '';
+    const lock = fenced
+      ? ', EXISTS (SELECT 1 FROM org) AS locked, (SELECT count(*) FROM fence) AS fenced'
+      : lockCompany
+        ? ', EXISTS (SELECT 1 FROM orgs WHERE id = $1 FOR NO KEY UPDATE) AS locked'
+        : '';
     const rows = await this.#query(
       `WITH moved AS (${move}),
             stored AS (UPDATE check_rounds SET verdict = $5 WHERE org_id = $1 AND check_id = $2 AND env_id = $3 AND at = $4 AND verdict IS NULL
-                       RETURNING 1 AS stored)
-       SELECT EXISTS (SELECT 1 FROM moved) AS moved, EXISTS (SELECT 1 FROM stored) AS stored${
-         lockCompany ? ', EXISTS (SELECT 1 FROM orgs WHERE id = $1 FOR NO KEY UPDATE) AS locked' : ''
-       }`,
-      [this.#orgId, checkId, envId, date(set), verdict, ...(expect === null ? [] : [date(expect)])],
+                       RETURNING 1 AS stored)${ctes}
+       SELECT EXISTS (SELECT 1 FROM moved) AS moved, EXISTS (SELECT 1 FROM stored) AS stored${lock}`,
+      values,
     );
     if (rows[0]?.['moved'] !== true) throw new EngineConflict('cursor');
     if (rows[0]['stored'] !== true) throw new EngineConflict('verdict');

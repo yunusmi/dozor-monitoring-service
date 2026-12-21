@@ -5,6 +5,7 @@
 // wait for (five before; scope-round-trips.integration.ts of @dozor/database counts them). Before T-222: 11 and 16 per result in a
 // round that opens nothing, 11 and 24 in a round that opens. T-287 adds the realtime events of a stored result: one INSERT (check.result) per stored result, and one more statement
 // (the service state read) when the engine opened, changed or closed an incident; a duplicate or a deleted check writes none.
+// T-379: +1 per opening (deploy candidates): the deploys an opening links with are read after the fence of its company row statement.
 import type { TenantOptions, TenantScope } from '@dozor/database/client';
 import { uuidv7 } from '@dozor/database/client';
 import { randomBytes } from 'node:crypto';
@@ -174,11 +175,12 @@ describe('round trips of one result', () => {
     expect(counted.contextRows).toEqual(c.checkIds.map(() => 1));
 
     // Round 1 confirms: the second result opens (lock, store, settle, context with the admins of the copy, cursor + verdict + company
-    // lock, the opening with its events, alert, outbox and fedBy), then the state of the service and the two realtime rows.
+    // lock + deploy fence, the deploy candidates (T-379), the opening with its events, alert, outbox and fedBy), then the state of the
+    // service and the two realtime rows.
     counted.contextRows.length = 0;
     const outage = await round(c, c.checkIds, base + INTERVAL_MS, { fra: fail, hel: fail });
     expect(outage.outcomes.every((o) => o === 'written')).toBe(true);
-    expect(outage.counts).toEqual(c.checkIds.flatMap(() => [4, 8]));
+    expect(outage.counts).toEqual(c.checkIds.flatMap(() => [4, 9]));
     // each opening adds the state of its service: critical/warning as the opened incident, in the environment of the result
     const states = await q(c, "SELECT payload->'event' AS event FROM outbox WHERE kind = 'realtime' AND payload->'event'->>'type' = 'service.state' ORDER BY id");
     expect(states).toHaveLength(c.checkIds.length);

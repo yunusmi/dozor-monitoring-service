@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { findDeployLink, meanMs, timeToAck, timeToResolve } from './metrics.ts';
+import { findDeployLink, INTERIM_DEPLOY_LINK_WINDOW_MS, meanMs, timeToAck, timeToResolve } from './metrics.ts';
 import { DAY_MS, MINUTE_MS } from './types.ts';
 
 test('MTTA and MTTR', () => {
@@ -84,6 +84,12 @@ test('deploy link: not after the start, not another environment or an unrelated 
   assert.equal(link([deploy('a', S)], 30 * MINUTE_MS).status, 'linked');
   assert.deepEqual(link([deploy('a', S - 1, { envId: 'stage' })], 30 * MINUTE_MS), { status: 'none' });
   assert.deepEqual(link([deploy('a', S - 1, { serviceId: 'svc-9' })], 30 * MINUTE_MS), { status: 'none' });
+});
+
+test('deploy link: the interim window is the 30 minutes of BUSINESS_LOGIC 10, inclusive at exactly 30 min', () => {
+  assert.equal(INTERIM_DEPLOY_LINK_WINDOW_MS, 30 * MINUTE_MS);
+  assert.equal(link([deploy('a', S - INTERIM_DEPLOY_LINK_WINDOW_MS)], INTERIM_DEPLOY_LINK_WINDOW_MS).status, 'linked');
+  assert.deepEqual(link([deploy('a', S - INTERIM_DEPLOY_LINK_WINDOW_MS - 1)], INTERIM_DEPLOY_LINK_WINDOW_MS), { status: 'none' });
 });
 
 test('deploy link: invalid window fails closed with a typed result', () => {

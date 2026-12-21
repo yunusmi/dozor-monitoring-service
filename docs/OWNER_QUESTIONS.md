@@ -189,3 +189,6 @@ Full texts of Q-NN are in `.claude/tasks/roadmap.json` (`questions`; 102 of 122 
 - Q-45: yes, as recommended (tokens retuned to WCAG AA in both themes) -> T-376.
 
 - Q-124..Q-128 (2026-12-21): recommendations accepted. Q-124: Terraform registry namespace at publication; the panel notes "managed by Terraform" and asks to confirm (T-402). Q-125: unconfirmed traffic edge when a discovered host:port matches another service address (T-401). Q-126: Google code scanner for Android QR sign-in, dependency approved (T-403). Q-127: Android tablet layout now (T-404), Wear OS later. Q-128: "Позвать на помощь" pages the next escalation level with a note (T-405).
+
+## T-366 (Node 26)
+- Q-129: agents installed directly on customer machines (without Docker) still need only Node.js 22.12+ (bundle target node22); the Docker agent image, CI, dev and production are on Node 26.15.1. With the Node 22 CI job gone nothing runs the agent on 22 any more. Recommendation: keep the 22.12 floor for customer hosts (customers often cannot upgrade Node quickly) and add a small CI job that runs @dozor/checkers and @dozor/agent on Node 22.12. Alternative: raise the customer floor to Node 26.

@@ -50,10 +50,10 @@ let devEnv: string;
 let skewMs = 0;
 const DAY_MS = 24 * 3600 * 1000;
 
-async function call(path: string, options: { method?: string; body?: unknown; user?: Person; token?: string } = {}): Promise<Answer> {
+async function call(path: string, options: { method?: string; body?: unknown; user?: Person; token?: string; org?: Company } = {}): Promise<Answer> {
   const method = options.method ?? 'GET';
   const headers: Record<string, string> =
-    options.token === undefined ? { 'x-dozor-org': a.slug, [USER_HEADER]: (options.user ?? owner).userId } : { authorization: `Bearer ${options.token}` };
+    options.token === undefined ? { 'x-dozor-org': (options.org ?? a).slug, [USER_HEADER]: (options.user ?? owner).userId } : { authorization: `Bearer ${options.token}` };
   if (method === 'POST') headers['idempotency-key'] = randomUUID();
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   const response = await fetch(`${base}/api/v1${path}`, { method, headers, ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }) });
@@ -675,5 +675,127 @@ describe('environment copy of secret values (T-227)', () => {
     expect(dev.status, JSON.stringify(dev.body)).toBe(201);
     const again = await db.tenant(a.orgId, ({ models, transaction }) => models.SecretValue.findAll({ where: { secretId, envId: dev.body['id'] as string }, attributes: ['notAfter'], transaction }));
     expect(again.map((v) => v.notAfter)).toEqual([null]);
+  });
+});
+
+describe('environment copy of alert rules; on-call stays company-wide (T-179, Q-84)', () => {
+  const RULES = { flap_n: 3, flap_m: 5, cooldown_warning_min: 30, thresholds: { node: { disk: { warning: 70, critical: 90 } } } };
+  const OTHER_RULES = { flap_n: 1, flap_m: 1 };
+  const NOT_COPIED = [
+    { part: 'oncall_schedules', reason: 'company_wide' },
+    { part: 'escalation_policies', reason: 'company_wide' },
+  ];
+  const copyBody = (key: string, copy: Record<string, boolean> = {}) => ({ name: key.toUpperCase(), key, rewrite: { from: 'x', to: 'y' }, copy });
+
+  const setRules = (company: Company, envId: string, rules: Record<string, unknown>) =>
+    db.tenant(company.orgId, ({ query, orgId }) =>
+      query('INSERT INTO public.alert_rule_overrides (org_id, env_id, rules) VALUES ($1, $2, $3::jsonb) ON CONFLICT (org_id, env_id) DO UPDATE SET rules = EXCLUDED.rules', [orgId, envId, JSON.stringify(rules)]),
+    );
+  /** The stored rules of an environment, or undefined without a row (read in the company of the environment). */
+  const rulesOf = (company: Company, envId: string): Promise<unknown> =>
+    db.tenant(company.orgId, async ({ query, orgId }) => (await query('SELECT rules FROM public.alert_rule_overrides WHERE org_id = $1 AND env_id = $2', [orgId, envId]))[0]?.['rules']);
+  const countOf = (company: Company, table: 'alert_rule_overrides' | 'schedules' | 'escalation_policies'): Promise<number> =>
+    db.tenant(company.orgId, async ({ query, orgId }) => Number((await query(`SELECT count(*)::int AS n FROM public.${table} WHERE org_id = $1`, [orgId]))[0]?.['n']));
+  const auditOf = (action: string, objectId: string) =>
+    db.tenant(a.orgId, async ({ models, transaction }) => (await models.AuditLog.findAll({ where: { action, objectId }, transaction })).map((row) => row.diff));
+
+  let source: string;
+  beforeAll(async () => {
+    source = await newEnv('rules-src');
+    await newService('rules-svc', [{ env_id: source, base_url: 'https://rules.example.com', enabled: true }]);
+    await setRules(a, source, RULES);
+    // Rules of another environment of the same company: never taken for the source.
+    await setRules(a, devEnv, OTHER_RULES);
+  });
+
+  it('the dry run lists the rules of the source and what is not copied, and writes nothing', async () => {
+    const overridesBefore = await countOf(a, 'alert_rule_overrides');
+    const preview = await call(`/environments/${source}/copy?dry_run=true`, { method: 'POST', body: copyBody('rules-dry') });
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    expect(preview.body['report']).toEqual({ rules: { requested: true, source_has_rules: true, source: RULES, copied: true }, not_copied: [] });
+    const withOncall = await call(`/environments/${source}/copy?dry_run=true`, { method: 'POST', body: copyBody('rules-dry', { oncall: true, rules: false }) });
+    expect(withOncall.body['report']).toEqual({ rules: { requested: false, source_has_rules: true, source: RULES, copied: false }, not_copied: NOT_COPIED });
+    expect(((await call('/environments')).body as unknown as { key: string }[]).some((e) => e.key === 'rules-dry')).toBe(false);
+    expect(await countOf(a, 'alert_rule_overrides')).toBe(overridesBefore);
+    const audited = await auditOf('environments.copy_preview', source);
+    const entry = (requested: boolean, notCopied: unknown[]): unknown =>
+      expect.objectContaining({ after: expect.objectContaining({ rules: expect.objectContaining({ requested, source_has_rules: true, copied: requested }) as unknown, not_copied: notCopied }) as unknown }) as unknown;
+    expect(audited).toEqual(expect.arrayContaining([entry(true, []), entry(false, NOT_COPIED)]));
+  });
+
+  it('copy.rules (the default) copies the rules of the source exactly; on-call schedules and policies are not copied, said in the answer and the audit', async () => {
+    const schedules = await countOf(a, 'schedules');
+    const policies = await countOf(a, 'escalation_policies');
+    const copied = await call(`/environments/${source}/copy`, { method: 'POST', body: copyBody('rules-copy', { oncall: true }) });
+    expect(copied.status, JSON.stringify(copied.body)).toBe(201);
+    const copyId = copied.body['id'] as string;
+    expect(copied.body).toMatchObject({ key: 'rules-copy', copied_from: source, report: { rules: { requested: true, source_has_rules: true, source: RULES, copied: true }, not_copied: NOT_COPIED } });
+    expect(await rulesOf(a, copyId)).toEqual(RULES);
+    // The source keeps its own; nothing company-wide was copied.
+    expect(await rulesOf(a, source)).toEqual(RULES);
+    expect(await countOf(a, 'schedules')).toBe(schedules);
+    expect(await countOf(a, 'escalation_policies')).toBe(policies);
+    const [audit] = await auditOf('environments.copy', copyId);
+    expect(audit).toMatchObject({ after: { rules: { requested: true, source_has_rules: true, copied: true }, not_copied: NOT_COPIED } });
+  });
+
+  it('copy.rules false: the new environment follows the company defaults', async () => {
+    const copied = await call(`/environments/${source}/copy`, { method: 'POST', body: copyBody('rules-off', { rules: false }) });
+    expect(copied.status, JSON.stringify(copied.body)).toBe(201);
+    expect(copied.body['report']).toEqual({ rules: { requested: false, source_has_rules: true, source: RULES, copied: false }, not_copied: [] });
+    expect(await rulesOf(a, copied.body['id'] as string)).toBeUndefined();
+  });
+
+  it('a source with no rules: nothing is copied, the rules of other environments are never taken', async () => {
+    const empty = await newEnv('rules-none');
+    const preview = await call(`/environments/${empty}/copy?dry_run=true`, { method: 'POST', body: copyBody('rules-none-copy') });
+    expect(preview.body['report']).toEqual({ rules: { requested: true, source_has_rules: false, source: null, copied: false }, not_copied: [] });
+    const copied = await call(`/environments/${empty}/copy`, { method: 'POST', body: copyBody('rules-none-copy') });
+    expect(copied.status, JSON.stringify(copied.body)).toBe(201);
+    expect(copied.body['report']).toEqual({ rules: { requested: true, source_has_rules: false, source: null, copied: false }, not_copied: [] });
+    expect(await rulesOf(a, copied.body['id'] as string)).toBeUndefined();
+  });
+
+  it('another company: its environment is not found from here, its rules never show or travel; in its own company it copies its own', async () => {
+    const b = await createCompany(db, owner);
+    const B_RULES = { flap_n: 4, flap_m: 4, min_locations: 1 };
+    await setRules(b, b.envId, B_RULES);
+    const overridesOfA = await countOf(a, 'alert_rule_overrides');
+    // B's environment through company A, and A's source through company B: 404, nothing of the other company in the answer.
+    for (const [env, org] of [[b.envId, a], [source, b]] as const) {
+      for (const query of ['?dry_run=true', '']) {
+        const answer = await call(`/environments/${env}/copy${query}`, { method: 'POST', org, body: copyBody('rules-leak') });
+        expect(answer.body.error?.code).toBe('not_found');
+        expect(JSON.stringify(answer.body)).not.toContain('"flap_n"');
+      }
+    }
+    expect(await countOf(a, 'alert_rule_overrides')).toBe(overridesOfA);
+    // The same person switched to company B copies B's rules there, and only there.
+    const inB = await call(`/environments/${b.envId}/copy`, { method: 'POST', org: b, body: copyBody('rules-b') });
+    expect(inB.status, JSON.stringify(inB.body)).toBe(201);
+    expect(inB.body['report']).toMatchObject({ rules: { source: B_RULES, copied: true } });
+    expect(await rulesOf(b, inB.body['id'] as string)).toEqual(B_RULES);
+    expect(await countOf(a, 'alert_rule_overrides')).toBe(overridesOfA);
+  });
+
+  it('a rule changed while the copy runs: the company row serialises them, the copy waits and copies the committed change, never a deadlock', async () => {
+    for (let round = 0; round < 3; round += 1) {
+      const before = { flap_n: 2, flap_m: 3, cooldown_critical_min: round };
+      const after = { flap_n: 2, flap_m: 4, cooldown_critical_min: round + 100 };
+      await setRules(a, source, before);
+      let copy: Promise<Answer> | null = null;
+      // A writer of alert rules holds the company row first, as PUT /alert-rules does, and changes the rules of the source.
+      await db.tenant(a.orgId, async ({ query, models, transaction, orgId }) => {
+        await models.Org.findOne({ where: { id: orgId }, attributes: ['id'], transaction, lock: transaction.LOCK.NO_KEY_UPDATE });
+        await query('UPDATE public.alert_rule_overrides SET rules = $3::jsonb WHERE org_id = $1 AND env_id = $2', [orgId, source, JSON.stringify(after)]);
+        copy = call(`/environments/${source}/copy`, { method: 'POST', body: copyBody(`rules-race${String(round)}`) });
+        await new Promise((done) => setTimeout(done, 400));
+      });
+      const answer = await (copy as unknown as Promise<Answer>);
+      expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+      expect(answer.body['report']).toMatchObject({ rules: { source: after, copied: true } });
+      expect(await rulesOf(a, answer.body['id'] as string)).toEqual(after);
+    }
+    await setRules(a, source, RULES);
   });
 });

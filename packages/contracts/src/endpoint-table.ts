@@ -46,7 +46,7 @@ export const ENDPOINT_TABLE: readonly string[] = [
   "orgs.leave POST /api/v1/orgs/{org}/leave auth=S+B resp=204:application/json role=viewer action=org.leave flags=IRA p056c48d9q-b- r-",
   "environments.list GET /api/v1/environments auth=S+B resp=200:application/json role=viewer action=view flags=--- p-q-b- r78f5a283",
   "environments.create POST /api/v1/environments auth=S+B resp=201:application/json role=admin action=environments.create flags=IRA p-q-b7dcb7568 r835e2912",
-  "environments.copy POST /api/v1/environments/{id}/copy auth=S+B resp=201:application/json,200:application/json role=admin action=environments.copy flags=IRA p604dbe33q76268564bd5094b42 r835e2912r68793c13",
+  "environments.copy POST /api/v1/environments/{id}/copy auth=S+B resp=201:application/json,200:application/json role=admin action=environments.copy flags=IRA p604dbe33q76268564bd5094b42 r66bfc9far9add6d02",
   "services.list GET /api/v1/services auth=S+B+T(services:write) resp=200:application/json role=viewer action=services.view flags=--- p-q9977ca78b- rf1d914d4",
   "services.create POST /api/v1/services auth=S+B+T(services:write) resp=201:application/json role=engineer action=services.manage flags=IRA p-q-bd341701d r23a6c52b",
   "services.graph GET /api/v1/services/graph auth=S+B resp=200:application/json role=viewer action=view flags=--- p-q3e3f23c9b- r183d67e5",

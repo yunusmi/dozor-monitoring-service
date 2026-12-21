@@ -7,7 +7,7 @@ import { environmentsCopy, environmentsCreate, environmentsList } from '@dozor/c
 import type { Keyring } from '@dozor/crypto/keyring';
 import { ApiError, Ctx, FoundationError, KEYRING, LOGGER, type Logger, Reply, type RequestContext, Route } from '../../app/index.ts';
 import { changedService, tenantOf } from './access.ts';
-import { copyChecks, copySecretValues, copySources, planCopy, planError, plannedRows, previewOf } from './copy.ts';
+import { auditOfReport, copyChecks, copyReport, copyRules, copySecretValues, copySources, planCopy, planError, plannedRows, previewOf, sourceRules } from './copy.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
 import { loadChecksOf } from '../checks/store.ts';
 import { COUNT_SCAN_LIMIT } from '../checks/unverified.ts';
@@ -118,11 +118,15 @@ export class EnvironmentsController {
     const plan = planCopy(ctx.body, all, sources);
     const [first] = plan.errors;
     if (first !== undefined) throw planError(first);
+    // T-179: the alert rules of the source, read after the company row (held by a copy, taken first by every writer of alert rules)
+    // and, for a copy, held FOR SHARE until the COMMIT.
+    const rules = await sourceRules(tenant, source.id, !dryRun);
+    const report = copyReport(ctx.body.copy, rules);
 
     if (dryRun) {
       // Nothing is written; the preview is still an action of the company that the audit log shows.
-      await ctx.audit.record({ action: 'environments.copy_preview', objectType: 'environment', objectId: source.id, envId: source.id, after: { dry_run: true, services: plan.summary.total, matched: plan.summary.matched } });
-      return new Reply(200, previewOf(plan));
+      await ctx.audit.record({ action: 'environments.copy_preview', objectType: 'environment', objectId: source.id, envId: source.id, after: { dry_run: true, services: plan.summary.total, matched: plan.summary.matched, ...auditOfReport(report) } });
+      return new Reply(200, previewOf(plan, report));
     }
 
     const oncallEnabled = ctx.body.copy.oncall ? source.oncallEnabled : false;
@@ -151,6 +155,14 @@ export class EnvironmentsController {
     const checksAfter = await loadChecksOf(tenant, sources.map((s) => s.service.id));
     await enforceReach(tenant, { candidates: checksAfter, hostsBefore: reachBefore, companyEnvIds, scan: this.scanLimit });
     const secrets = ctx.body.copy.secrets ? await copySecretValues(tenant, this.keyring, this.logger, source.id, row.id) : 0;
+    if (report.rules.copied) {
+      // The rules of the new environment are a change of `rules.manage` there (the rule of PUT /alert-rules); an admin of the company
+      // always has it, so a refusal is a defect of the access data, not a choice.
+      if (ctx.member === null || !canChange(ctx.member, 'rules.manage', { before: 'new', after: { kind: 'rule', envIds: [row.id] } }, companyEnvIds)) {
+        throw new ApiError('forbidden', 'not allowed to copy the alert rules', { field: 'body.copy.rules' });
+      }
+      await copyRules(tenant, source.id, row.id);
+    }
     const created = await reloadEnvironment(tenant, row.id);
     await ctx.audit.record({
       objectType: 'environment',
@@ -163,9 +175,10 @@ export class EnvironmentsController {
         switched_off: rows.filter((r) => !r.enabled).length,
         checks_changed: checks,
         secret_values: secrets,
+        ...auditOfReport(report),
       },
     });
-    return environmentView(created);
+    return { ...environmentView(created), report };
   }
 
   /**

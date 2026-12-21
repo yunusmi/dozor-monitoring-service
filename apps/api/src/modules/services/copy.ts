@@ -2,6 +2,10 @@
 // it. Every service of the source environment gets a row in the new one: the rewritten address when the host matched and the new
 // address passes as is, otherwise the source address copied as is and SWITCHED OFF, so that no check of the new environment calls a
 // host of the source one before a person edited it ("marked for manual edit").
+import type { z } from 'zod';
+import { AlertRulesResponse } from '@dozor/contracts/alerting';
+import { isBoundedJsonObject } from '@dozor/contracts/common';
+import type { CopyReport as CopyReportSchema } from '@dozor/contracts/environments';
 import { type CopyPlan, type CopyPlanError, planEnvironmentCopy } from '@dozor/core/config';
 import type { Keyring } from '@dozor/crypto/keyring';
 import { ApiError, FoundationError, type Logger } from '../../app/index.ts';
@@ -57,14 +61,80 @@ export function planError(error: CopyPlanError): ApiError {
   }
 }
 
-/** The preview of a dry run: services with an address (one without has nothing to rewrite and is copied without it). */
-export function previewOf(plan: CopyPlan) {
+/** The preview of a dry run: services with an address (one without has nothing to rewrite and is copied without it), and the report. */
+export function previewOf(plan: CopyPlan, report: CopyReport) {
   const items = [];
   for (const item of plan.items) {
     if (item.from === null) continue;
     items.push({ service_id: item.serviceId, service_name: item.serviceName, from_url: item.from, to_url: item.to ?? item.from, matched: item.matched });
   }
-  return { items };
+  return { items, report };
+}
+
+/** The stored alert rules of one environment (a row of alert_rule_overrides), as the database has them. */
+export interface StoredRules {
+  readonly rules: Readonly<Record<string, unknown>>;
+}
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * T-179: the alert rules of the source environment (`copy.rules`). `lock`: FOR SHARE on the row, taken after the company row (every
+ * writer of alert rules, PUT /alert-rules, takes the company row first, so a change waits for the copy or the copy reads it
+ * committed). The org_id condition is there besides RLS. A stored value that is not a JSON object is a defect (the table refuses it).
+ */
+export async function sourceRules(tenant: Tenant, sourceEnvId: string, lock: boolean): Promise<StoredRules | null> {
+  const rows = await tenant.query(`SELECT rules FROM public.alert_rule_overrides WHERE org_id = $1 AND env_id = $2${lock ? ' FOR SHARE' : ''}`, [tenant.orgId, sourceEnvId]);
+  if (rows.length === 0) return null;
+  const [row] = rows;
+  const rules: unknown = row?.['rules'];
+  if (rows.length !== 1 || !isRecord(rules)) throw new FoundationError('the alert rules of an environment are not one JSON object');
+  return { rules };
+}
+
+export type CopyReport = z.output<typeof CopyReportSchema>;
+
+/** The rules of one override as GET /alert-rules answers them (the schema of the alerting contract, not a copy of it). */
+const OverrideRules = AlertRulesResponse.shape.overrides.element.shape.rules;
+
+/**
+ * What the copy does besides the services (Q-84): the alert rules of the source when asked and present; on-call schedules and
+ * escalation policies are listed as not copied when `copy.oncall` asked for them (they belong to the company). `source` shows the
+ * stored rules when the contract can read them; the copy writes them as stored either way.
+ */
+export function copyReport(flags: CopyBody['copy'], stored: StoredRules | null): CopyReport {
+  // The stored document itself when it passes the override schema and the bounds of a JSON payload, else null.
+  const rules = stored?.rules;
+  const shown = rules !== undefined && OverrideRules.safeParse(rules).success && isBoundedJsonObject(rules) ? rules : null;
+  const notCopied: CopyReport['not_copied'] = flags.oncall
+    ? [
+        { part: 'oncall_schedules', reason: 'company_wide' },
+        { part: 'escalation_policies', reason: 'company_wide' },
+      ]
+    : [];
+  return {
+    rules: { requested: flags.rules, source_has_rules: stored !== null, source: shown, copied: flags.rules && stored !== null },
+    not_copied: notCopied,
+  };
+}
+
+/** The report in the audit log (preview and copy): what the answer says, the rules shown as the answer shows them. */
+export function auditOfReport(report: CopyReport): { rules: Record<string, unknown>; not_copied: Record<string, unknown>[] } {
+  return { rules: { ...report.rules }, not_copied: report.not_copied.map((entry) => ({ ...entry })) };
+}
+
+/**
+ * `copy.rules`: the rules of the source written for the new environment inside the database, exactly as stored (no round trip through
+ * JavaScript numbers). The source row is held FOR SHARE since `sourceRules`, so it is the one the report shows; anything but one row
+ * written is a defect.
+ */
+export async function copyRules(tenant: Tenant, sourceEnvId: string, newEnvId: string): Promise<void> {
+  const written = await tenant.query(
+    `INSERT INTO public.alert_rule_overrides (org_id, env_id, rules)
+     SELECT org_id, $3, rules FROM public.alert_rule_overrides WHERE org_id = $1 AND env_id = $2 RETURNING env_id`,
+    [tenant.orgId, sourceEnvId, newEnvId],
+  );
+  if (written.length !== 1) throw new FoundationError('the alert rules of the source environment were not copied');
 }
 
 export interface PlannedRow {

@@ -12705,7 +12705,8 @@
         "apps/api/src/modules/checks/**",
         "packages/core/src/checks/**",
         "apps/api/src/modules/status/status.controller.ts",
-        "apps/api/src/modules/status/status.integration.ts"
+        "apps/api/src/modules/status/status.integration.ts",
+        "packages/database/src/models/core/values.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -13187,12 +13188,14 @@
         "apps/web/src/features/states/**",
         "apps/web/src/features/checks/**",
         "apps/web/src/features/heartbeat/**",
-        "apps/web/src/features/onboarding/**"
+        "apps/web/src/features/onboarding/**",
+        "apps/web/src/features/agents/source.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "each change tested",
-        "no API change unless reported first"
+        "no API change unless reported first",
+        "from T-353: the not-running reason domain_revoked has a ru/en label (features/agents/source.ts lists reasons)"
       ],
       "evidence": [],
       "review": null,

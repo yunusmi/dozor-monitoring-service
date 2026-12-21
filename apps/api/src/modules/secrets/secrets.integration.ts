@@ -17,6 +17,7 @@ import { createLogger } from '../../app/logger.ts';
 import { shownValueEnvIds } from './access.ts';
 import { apiModule as secrets } from './module.ts';
 import { caExpiries } from './store.ts';
+import { channelUses } from './usage.ts';
 
 const USER_HEADER = 'x-test-user';
 
@@ -36,7 +37,7 @@ class AuthModule {}
 interface Answer {
   readonly status: number;
   readonly text: string;
-  readonly body: Record<string, unknown> & { error?: { code: string; field?: string } };
+  readonly body: Record<string, unknown> & { error?: { code: string; field?: string; message?: string } };
 }
 
 let db: ApiDatabase;
@@ -708,15 +709,16 @@ describe('archived environments (T-177)', () => {
 });
 
 /** A channel row as the channels API stores it (alerting store.ts); the secret is a reference by name. */
-async function addChannel(company: Company, type: 'webhook' | 'email', config: JsonObject): Promise<string> {
+async function addChannel(company: Company, type: 'webhook' | 'email' | 'telegram', config: JsonObject, name?: string, enabled = true): Promise<string> {
   const id = randomUUID();
   await db.tenant(company.orgId, (scope) =>
-    scope.query('INSERT INTO notification_channels (org_id, id, type, name, config, enabled) VALUES ($1, $2, $3, $4, $5::jsonb, true)', [
+    scope.query('INSERT INTO notification_channels (org_id, id, type, name, config, enabled) VALUES ($1, $2, $3, $4, $5::jsonb, $6)', [
       scope.orgId,
       id,
       type,
-      `channel-${id.slice(0, 8)}`,
+      name ?? `channel-${id.slice(0, 8)}`,
       JSON.stringify(config),
+      enabled,
     ]),
   );
   return id;
@@ -749,10 +751,14 @@ describe('webhook channels that sign with a secret (T-177, found during T-339)',
 
   it('a secret a channel signs with keeps its name and type and is not deleted; free again once the channel is gone', async () => {
     const id = Secret.parse((await create({ name: 'hook-kept', type: 'password', values: [{ env_id: null, value: LONG_KEY }] })).body).id;
-    const channel = await addChannel(a, 'webhook', { url: 'https://hooks.example.com/c', hmac_secret: { secret: 'hook-kept' } });
+    const channel = await addChannel(a, 'webhook', { url: 'https://hooks.example.com/c', hmac_secret: { secret: 'hook-kept' } }, 'Kept hook');
     const renamed = await patch(id, { name: 'hook-kept-2' });
     expect(renamed.status).toBe(409);
     expect(renamed.body.error).toMatchObject({ code: 'conflict', field: 'body.name' });
+    // Named since T-370; the URL of the channel and the key it signs with are not.
+    expect(renamed.body.error?.message).toBe('notification channels use this secret: "Kept hook" (webhook); change them first');
+    expect(renamed.text).not.toContain('hooks.example.com');
+    expect(renamed.text).not.toContain(LONG_KEY);
     const retyped = await patch(id, { type: 'token' });
     expect(retyped.status).toBe(409);
     expect(retyped.body.error).toMatchObject({ code: 'conflict', field: 'body.type' });
@@ -793,6 +799,167 @@ describe('webhook channels that sign with a secret (T-177, found during T-339)',
     held.release();
     await held.done;
     expect((await removal).status).toBe(409);
+    await dropChannel(a, channelId);
+    expect((await call(`/secrets/${id}`, { method: 'DELETE' })).status).toBe(204);
+  });
+});
+
+/** Of the BotFather form (not a real token): the only value the channels API accepts for `bot_token`. */
+const BOT_TOKEN_VALUE = '123456:ABCdefGhIJKlmnoPQRstuVWXyz0123456';
+const OTHER_BOT_TOKEN = '654321:ZYXwvuTSRqponMLKjihGFEdcba9876543';
+
+describe('telegram channels whose company bot is a secret (T-370, owner answer to T-177 of 2026-12-20)', () => {
+  it('the uses list holds the telegram channels with the webhook ones, by name, with the counts of each kind', async () => {
+    const tg = await addChannel(a, 'telegram', { chat_id: '-100123', bot_token: { secret: 'bot-listed' } }, 'Ops bot');
+    const off = await addChannel(a, 'telegram', { chat_id: '-100124', bot_token: { secret: 'bot-listed' } }, 'Night bot', false);
+    const hook = await addChannel(a, 'webhook', { url: 'https://hooks.example.com/l', hmac_secret: { secret: 'bot-listed' } }, 'Alpha hook');
+    const uses = await db.tenant(a.orgId, (scope) => channelUses(scope, 'bot-listed'));
+    expect(uses).toEqual({
+      named: [
+        { id: hook, name: 'Alpha hook', type: 'webhook' },
+        { id: off, name: 'Night bot', type: 'telegram' },
+        { id: tg, name: 'Ops bot', type: 'telegram' },
+      ],
+      webhooks: 1,
+      telegrams: 2,
+    });
+    // Another company sees none of them.
+    expect(await db.tenant(b.orgId, (scope) => channelUses(scope, 'bot-listed'))).toEqual({ named: [], webhooks: 0, telegrams: 0 });
+    for (const id of [tg, off, hook]) await dropChannel(a, id);
+    expect(await db.tenant(a.orgId, (scope) => channelUses(scope, 'bot-listed'))).toEqual({ named: [], webhooks: 0, telegrams: 0 });
+  });
+
+  it('a secret a telegram channel sends with keeps its name and type and is not deleted (409 naming the channel); free once it is gone', async () => {
+    const id = Secret.parse((await create({ name: 'bot-kept', type: 'token', values: [{ env_id: null, value: BOT_TOKEN_VALUE }] })).body).id;
+    const channel = await addChannel(a, 'telegram', { chat_id: '-100555', bot_token: { secret: 'bot-kept' } }, 'Kept bot');
+    const expected = 'notification channels use this secret: "Kept bot" (telegram); change them first';
+    const renamed = await patch(id, { name: 'bot-kept-2' });
+    expect(renamed.status).toBe(409);
+    expect(renamed.body.error).toMatchObject({ code: 'conflict', field: 'body.name', message: expected });
+    const retyped = await patch(id, { type: 'password' });
+    expect(retyped.status).toBe(409);
+    expect(retyped.body.error).toMatchObject({ code: 'conflict', field: 'body.type', message: expected });
+    const removed = await call(`/secrets/${id}`, { method: 'DELETE' });
+    expect(removed.status).toBe(409);
+    expect(removed.body.error).toEqual({ code: 'conflict', message: expected });
+    for (const answer of [renamed, retyped, removed]) {
+      expect(answer.text).not.toContain(BOT_TOKEN_VALUE);
+      expect(answer.text).not.toContain('-100555');
+    }
+    // Nothing changed or was audited by the refusals; a rotation within the rule still passes.
+    expect(Secret.array().parse((await call('/secrets')).body).find((s) => s.id === id)).toMatchObject({ name: 'bot-kept', type: 'token' });
+    expect((await storedValues(a, id)).get(null)).toBe(BOT_TOKEN_VALUE);
+    expect((await auditOf(a, id)).map((row) => row.action)).toEqual(['secrets.create']);
+
+    await dropChannel(a, channel);
+    expect(Secret.parse((await patch(id, { name: 'bot-kept-2' })).body).name).toBe('bot-kept-2');
+    expect(Secret.parse((await patch(id, { type: 'password' })).body).type).toBe('password');
+    expect((await call(`/secrets/${id}`, { method: 'DELETE' })).status).toBe(204);
+  });
+
+  it('a disabled telegram channel counts too: it can be switched on again', async () => {
+    const id = Secret.parse((await create({ name: 'bot-off', type: 'token', values: [{ env_id: null, value: BOT_TOKEN_VALUE }] })).body).id;
+    const channel = await addChannel(a, 'telegram', { chat_id: '-100556', bot_token: { secret: 'bot-off' } }, 'Off bot', false);
+    expect((await call(`/secrets/${id}`, { method: 'DELETE' })).body.error).toMatchObject({ code: 'conflict', message: expect.stringContaining('"Off bot" (telegram)') as unknown });
+    await dropChannel(a, channel);
+    expect((await call(`/secrets/${id}`, { method: 'DELETE' })).status).toBe(204);
+  });
+
+  it('a value written under the name must be a bot token: rotation, every environment, a create under the name', async () => {
+    const id = Secret.parse((await create({ name: 'bot-sign', type: 'token', values: [{ env_id: null, value: BOT_TOKEN_VALUE }] })).body).id;
+    const channel = await addChannel(a, 'telegram', { chat_id: '-100557', bot_token: { secret: 'bot-sign' } });
+    const bad = await patch(id, { values: [{ env_id: null, value: 'not-a-bot-token' }] });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toMatchObject({ code: 'validation_failed', field: 'body.values.0.value' });
+    expect(bad.text).not.toContain('not-a-bot-token');
+    expect((await storedValues(a, id)).get(null)).toBe(BOT_TOKEN_VALUE);
+    expect((await patch(id, { values: [{ env_id: devEnv, value: 'dev:short' }] })).body.error).toMatchObject({ field: 'body.values.0.value' });
+    expect((await patch(id, { values: [{ env_id: devEnv, value: OTHER_BOT_TOKEN }] })).status).toBe(200);
+    expect((await storedValues(a, id)).get(devEnv)).toBe(OTHER_BOT_TOKEN);
+
+    // A channel that names a secret not created yet: the creation is checked the same way.
+    const early = await addChannel(a, 'telegram', { chat_id: '-100558', bot_token: { secret: 'bot-later' } });
+    const tiny = await create({ name: 'bot-later', type: 'token', values: [{ env_id: null, value: 'tiny' }] });
+    expect(tiny.body.error).toMatchObject({ code: 'validation_failed', field: 'body.values.0.value' });
+    expect((await create({ name: 'bot-later', type: 'token', values: [{ env_id: null, value: BOT_TOKEN_VALUE }] })).status).toBe(201);
+    for (const ch of [channel, early]) await dropChannel(a, ch);
+    expect(logged.join('\n')).not.toContain(BOT_TOKEN_VALUE);
+    expect(logged.join('\n')).not.toContain(OTHER_BOT_TOKEN);
+  });
+
+  it('only telegram channels of the same company that name it as their bot count', async () => {
+    // Another company's bot of the same name; a webhook with a `bot_token` member and a telegram channel with an `hmac_secret` member
+    // (neither is a place the contract or the worker reads); a telegram channel of the shared bot.
+    const others = [
+      await addChannel(a, 'webhook', { url: 'https://hooks.example.com/t', bot_token: { secret: 'bot-free' } }),
+      await addChannel(a, 'telegram', { chat_id: '-100559', hmac_secret: { secret: 'bot-free' } }),
+      await addChannel(a, 'telegram', { chat_id: '-100560' }),
+    ];
+    await addChannel(b, 'telegram', { chat_id: '-100561', bot_token: { secret: 'bot-free' } });
+    const id = Secret.parse((await create({ name: 'bot-free', type: 'token', values: [{ env_id: null, value: 'short' }] })).body).id;
+    expect((await patch(id, { values: [{ env_id: null, value: 'still-short' }] })).status).toBe(200);
+    expect((await patch(id, { name: 'bot-free-2' })).status).toBe(200);
+    expect((await call(`/secrets/${id}`, { method: 'DELETE' })).status).toBe(204);
+    for (const ch of others) await dropChannel(a, ch);
+  });
+
+  it('a refusal names the first channels by name over both kinds and says how many more', async () => {
+    const id = Secret.parse((await create({ name: 'bot-many', type: 'token', values: [{ env_id: null, value: BOT_TOKEN_VALUE }] })).body).id;
+    const channels = [
+      ...(await Promise.all(['b-bot', 'd-bot', 'f-bot', 'g-bot'].map((name, i) => addChannel(a, 'telegram', { chat_id: `-10070${String(i)}`, bot_token: { secret: 'bot-many' } }, name)))),
+      ...(await Promise.all(['a-hook', 'c-hook', 'e-hook'].map((name, i) => addChannel(a, 'webhook', { url: `https://hooks.example.com/m${String(i)}`, hmac_secret: { secret: 'bot-many' } }, name)))),
+    ];
+    const removed = await call(`/secrets/${id}`, { method: 'DELETE' });
+    expect(removed.status).toBe(409);
+    expect(removed.body.error?.message).toBe(
+      'notification channels use this secret: "a-hook" (webhook), "b-bot" (telegram), "c-hook" (webhook), "d-bot" (telegram), "e-hook" (webhook) and 2 more; change them first',
+    );
+    for (const ch of channels) await dropChannel(a, ch);
+    expect((await call(`/secrets/${id}`, { method: 'DELETE' })).status).toBe(204);
+  });
+
+  it('a delete waits for a telegram channel save that holds the secret (FOR SHARE), then sees the channel and names it', async () => {
+    const id = Secret.parse((await create({ name: 'bot-race', type: 'token', values: [{ env_id: null, value: BOT_TOKEN_VALUE }] })).body).id;
+    let channelId = '';
+    const held = await holding(a.orgId, async (scope) => {
+      await scope.models.Secret.findOne({ where: { id }, transaction: scope.transaction, lock: scope.transaction.LOCK.SHARE });
+      channelId = randomUUID();
+      await scope.query("INSERT INTO notification_channels (org_id, id, type, name, config, enabled) VALUES ($1, $2, 'telegram', 'Raced bot', $3::jsonb, true)", [
+        scope.orgId,
+        channelId,
+        JSON.stringify({ chat_id: '-100600', bot_token: { secret: 'bot-race' } }),
+      ]);
+    });
+    const removal = call(`/secrets/${id}`, { method: 'DELETE' });
+    expect(await Promise.race([removal.then(() => 'done' as const), pause(500)])).toBe('waiting');
+    held.release();
+    await held.done;
+    const answer = await removal;
+    expect(answer.status).toBe(409);
+    expect(answer.body.error).toEqual({ code: 'conflict', message: 'notification channels use this secret: "Raced bot" (telegram); change them first' });
+    await dropChannel(a, channelId);
+    expect((await call(`/secrets/${id}`, { method: 'DELETE' })).status).toBe(204);
+  });
+
+  it('a rename waits for a telegram channel save that holds the secret (FOR SHARE), then sees the channel', async () => {
+    const id = Secret.parse((await create({ name: 'bot-race-2', type: 'token', values: [{ env_id: null, value: BOT_TOKEN_VALUE }] })).body).id;
+    let channelId = '';
+    const held = await holding(a.orgId, async (scope) => {
+      await scope.models.Secret.findOne({ where: { id }, transaction: scope.transaction, lock: scope.transaction.LOCK.SHARE });
+      channelId = randomUUID();
+      await scope.query("INSERT INTO notification_channels (org_id, id, type, name, config, enabled) VALUES ($1, $2, 'telegram', 'Raced bot 2', $3::jsonb, true)", [
+        scope.orgId,
+        channelId,
+        JSON.stringify({ chat_id: '-100601', bot_token: { secret: 'bot-race-2' } }),
+      ]);
+    });
+    const renaming = patch(id, { name: 'bot-race-3' });
+    expect(await Promise.race([renaming.then(() => 'done' as const), pause(500)])).toBe('waiting');
+    held.release();
+    await held.done;
+    const answer = await renaming;
+    expect(answer.status).toBe(409);
+    expect(answer.body.error).toMatchObject({ code: 'conflict', field: 'body.name', message: expect.stringContaining('"Raced bot 2" (telegram)') as unknown });
     await dropChannel(a, channelId);
     expect((await call(`/secrets/${id}`, { method: 'DELETE' })).status).toBe(204);
   });

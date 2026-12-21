@@ -1,10 +1,11 @@
 // Pure parts of the channel routes of T-345: reading the delivery counters, their answer, the refusal of a deletion, and the runner of
-// the test of every channel (order, concurrency, deadline, a probe that throws or ignores the abort).
+// the test of every channel (order, concurrency, deadline, a probe that throws or ignores the abort), and the reading of the channels that
+// name a secret (T-370).
 import { describe, expect, it } from 'vitest';
 import { TEST_CAPS, TEST_ERRORS, TEST_TIMEOUT_MS, type TestResult } from './channel-test.ts';
 import { CHANNEL_DELETE, DELIVERY_STATS, deliveryReadOf, deliveryStatsAnswer, MAX_NAMED_POLICIES, policiesRefusal, routesRefusal } from './channels-store.ts';
 import { runChannelTests, TEST_ALL, TEST_ALL_CAPS, TEST_ALL_FAILED, testAllAnswer, type ChannelProbe } from './channels-test-all.ts';
-import { StoredDataError } from './store.ts';
+import { channelsNamingSecret, StoredDataError, type Tenant } from './store.ts';
 
 const C1 = '0190a5b0-0000-7000-8000-000000000001';
 const C2 = '0190a5b0-0000-7000-8000-000000000002';
@@ -170,5 +171,49 @@ describe('test of every channel: the runner', () => {
     expect(TEST_ALL.deadlineMs).toBe(Math.ceil(TEST_ALL.maxChannels / TEST_ALL.concurrency) * TEST_TIMEOUT_MS);
     expect(TEST_ALL_CAPS.timeoutMs).toBeLessThanOrEqual(60_000);
     expect(testAllAnswer([{ channel_id: C1, ok: true, error: null }], 3)).toEqual({ results: [{ channel_id: C1, ok: true, error: null }], not_tested: 3 });
+  });
+});
+
+describe('the channels that name a secret (T-370, for the secrets module)', () => {
+  const tenantAnswering = (rows: readonly Record<string, unknown>[]) => {
+    const seen: { sql: string; params: readonly unknown[] }[] = [];
+    const tenant = {
+      orgId: 'org-1',
+      query: (sql: string, params: readonly unknown[]) => {
+        seen.push({ sql, params });
+        return Promise.resolve(rows);
+      },
+    } as unknown as Tenant;
+    return { tenant, seen };
+  };
+  const hit = (id: string, name: unknown, type: string, webhooks: unknown, telegrams: unknown) => ({ id, name, type, webhooks, telegrams });
+
+  it('reads ids, names and kinds of the first rows and the totals of the window; nothing found is none of each', async () => {
+    const t = tenantAnswering([hit(C1, 'Hook', 'webhook', '1', '6'), hit(C2, 'Bot', 'telegram', '1', '6')]);
+    expect(await channelsNamingSecret(t.tenant, 'shared-bot', 2)).toEqual({
+      named: [
+        { id: C1, name: 'Hook', type: 'webhook' },
+        { id: C2, name: 'Bot', type: 'telegram' },
+      ],
+      webhooks: 1,
+      telegrams: 6,
+    });
+    expect(t.seen).toHaveLength(1);
+    expect(t.seen[0]?.params).toEqual(['org-1', 'shared-bot', 2]);
+    // both places, each only on its own type, never the config in the answer
+    expect(t.seen[0]?.sql).toContain("type = 'webhook' AND config -> 'hmac_secret' ->> 'secret' = $2");
+    expect(t.seen[0]?.sql).toContain("type = 'telegram' AND config -> 'bot_token' ->> 'secret' = $2");
+    expect(t.seen[0]?.sql.split('FROM')[0]).not.toContain('config');
+    expect(await channelsNamingSecret(tenantAnswering([]).tenant, 'x', 5)).toEqual({ named: [], webhooks: 0, telegrams: 0 });
+  });
+
+  it('fails closed: a count that is not a count, another kind of channel, totals below the rows, a bad limit', async () => {
+    for (const [webhooks, telegrams] of [['x', '0'], ['0', null], [-1, 1], [1.5, 0], ['1e3', '0'], [undefined, '1']]) {
+      await expect(channelsNamingSecret(tenantAnswering([hit(C1, 'Bot', 'telegram', webhooks, telegrams)]).tenant, 'x', 5)).rejects.toThrow(StoredDataError);
+    }
+    await expect(channelsNamingSecret(tenantAnswering([hit(C1, 'Mail', 'email', '0', '1')]).tenant, 'x', 5)).rejects.toThrow(StoredDataError);
+    await expect(channelsNamingSecret(tenantAnswering([hit(C1, 'Bot', 'telegram', '0', '0')]).tenant, 'x', 5)).rejects.toThrow(StoredDataError);
+    await expect(channelsNamingSecret(tenantAnswering([hit(C1, 7, 'telegram', '0', '1')]).tenant, 'x', 5)).rejects.toThrow(StoredDataError);
+    for (const limit of [0, -1, 1.5, Number.NaN]) await expect(channelsNamingSecret(tenantAnswering([]).tenant, 'x', limit)).rejects.toThrow(RangeError);
   });
 });

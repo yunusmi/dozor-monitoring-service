@@ -1,5 +1,7 @@
 import { type CreationOptional, type InferAttributes, type InferCreationAttributes, Model, type Sequelize } from 'sequelize';
 import {
+  bytes,
+  bytesOrNull,
   decimal,
   filled,
   id,
@@ -12,6 +14,7 @@ import {
   timeOrNull,
   uuid,
   uuidOrNull,
+  uuidPk,
   uuids,
 } from './columns.ts';
 import type { DEPLOY_SOURCES, STATUS_UPDATE_STATES, SUBSCRIBER_TYPES } from './values.ts';
@@ -105,6 +108,9 @@ export function defineSubscriber(sequelize: Sequelize) {
     declare componentIds: CreationOptional<string[]>;
     declare confirmedAt: CreationOptional<Date | null>;
     declare unsubscribedAt: CreationOptional<Date | null>;
+    /** T-270: SHA-256 of the newest confirmation link (links.ts v2 of the API), with its issue time; both or neither. */
+    declare confirmHash: CreationOptional<Buffer | null>;
+    declare confirmIssuedAt: CreationOptional<Date | null>;
     declare createdAt: CreationOptional<Date>;
   }
   Subscriber.init(
@@ -117,11 +123,28 @@ export function defineSubscriber(sequelize: Sequelize) {
       componentIds: { ...uuids('component_ids'), defaultValue: [] },
       confirmedAt: timeOrNull('confirmed_at'),
       unsubscribedAt: timeOrNull('unsubscribed_at'),
+      confirmHash: bytesOrNull('confirm_hash'),
+      confirmIssuedAt: timeOrNull('confirm_issued_at'),
       createdAt: filled('created_at'),
     },
     { sequelize, tableName: 'subscribers' },
   );
   return Subscriber;
+}
+
+/** T-270 (0004-12): the SHA-256 hash of an unsubscribe link of a subscriber, one row per key that made one; the app keeps the newest 8. */
+export function defineUnsubscribeLink(sequelize: Sequelize) {
+  class UnsubscribeLink extends Model<InferAttributes<UnsubscribeLink>, InferCreationAttributes<UnsubscribeLink>> {
+    declare orgId: string;
+    declare subscriberId: string;
+    declare linkHash: Buffer;
+    declare createdAt: CreationOptional<Date>;
+  }
+  UnsubscribeLink.init(
+    { orgId: uuidPk('org_id'), subscriberId: uuidPk('subscriber_id'), linkHash: { ...bytes('link_hash'), primaryKey: true }, createdAt: filled('created_at') },
+    { sequelize, tableName: 'unsubscribe_links' },
+  );
+  return UnsubscribeLink;
 }
 
 export function defineSlo(sequelize: Sequelize) {

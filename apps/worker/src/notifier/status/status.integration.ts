@@ -6,12 +6,13 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { MailMessage } from '@dozor/mailer/mailer';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { readLink } from '../../../../api/src/modules/public/links.ts';
+import { hashListed, readLinkV2 } from '../../../../api/src/modules/public/links.ts';
 import { type App, appDatabase, type Company, createCompany, type System, systemDatabase } from '../../integration/support.ts';
-import { DeliveryConsumer, type MessageHandler } from '../core/consumer.ts';
+import { DeliveryConsumer, type MessageHandler, type TakenStatusRow } from '../core/consumer.ts';
 import { memoryLogger } from '../core/fakes.test-support.ts';
 import { OutboxRelay } from '../core/relay.ts';
 import { StatusFanout } from './fanout.ts';
+import { UNSUBSCRIBE_HASHES } from './links.ts';
 import { StatusMailSender } from './mail.ts';
 import { STATUS_MAIL_PARAMS } from './params.ts';
 import { readStatusMessage } from './payload.ts';
@@ -88,6 +89,14 @@ async function setup(): Promise<Setup> {
   return { c, pageId, slug, subscribers };
 }
 
+/** The stored hashes of the unsubscribe links of a subscriber (unsubscribe_links, 0004-12), oldest first. */
+async function unsubscribeHashOf(c: Company, subscriberId: string): Promise<unknown[]> {
+  const rows = await app.tenant(c.orgId, async ({ query }) =>
+    query('SELECT link_hash FROM unsubscribe_links WHERE org_id = $1 AND subscriber_id = $2 ORDER BY created_at, link_hash', [c.orgId, subscriberId]),
+  );
+  return rows.map((row) => row['link_hash']);
+}
+
 /** Two instances: one relay whose publishes are kept, two consumers that each process every claim twice, at the same time. */
 function instances() {
   const sent: MailMessage[] = [];
@@ -160,9 +169,12 @@ describe('status page mail', () => {
     for (const mail of run.sent) {
       expect(mail.subject).toBe('Обновление статуса «Acme»: Выясняем причину');
       const link = /https:\/\/status\.example\.test\/[a-z0-9-]+\/subscription\?unsubscribe=(\S+)/.exec(mail.text);
-      const claims = readLink(KEYS, link?.[1], 'unsubscribe');
+      // T-270: the API reads company, page and subscriber from the token and compares its hash with the stored ones (no key)
+      const claims = readLinkV2(link?.[1], 'unsubscribe');
+      expect(claims?.orgId).toBe(c.orgId);
       expect(claims?.pageId).toBe(s.pageId);
       expect(Object.values(s.subscribers).find((sub) => sub.id === claims?.subscriberId)?.email).toBe(mail.to);
+      expect(claims !== null && hashListed(claims.hash, await unsubscribeHashOf(c, claims.subscriberId))).toBe(true);
     }
     // Every child row is readable by the sender's schema; the parent and the children are all sent.
     const rows = await app.tenant(c.orgId, async ({ query }) => query("SELECT id, status, payload FROM outbox WHERE kind = 'status_email' ORDER BY id"));
@@ -177,6 +189,76 @@ describe('status page mail', () => {
     expect(run.logger.lines.filter((line) => line.event === 'status.fanout').at(-1)?.fields['written']).toBe(0);
     // the log carries keys and codes only
     expect(JSON.stringify(run.logger.lines)).not.toMatch(/example\.test|Смотрим/);
+  });
+
+  it('T-270: a link outlives its key: a new first key adds a hash, the older ones stay (newest 8), two senders at once add one', async () => {
+    const s = await setup();
+    const { c } = s;
+    const updateId = uuidv7();
+    await app.tenant(c.orgId, async ({ query }) =>
+      query("INSERT INTO status_updates (org_id, id, page_id, state, message) VALUES ($1, $2, $3, 'investigating', 'x')", [c.orgId, updateId, s.pageId]),
+    );
+    const sent: MailMessage[] = [];
+    const mailer = {
+      send: (message: MailMessage) => {
+        sent.push(message);
+        return Promise.resolve({ status: 'sent' as const, messageId: message.messageId ?? '', kind: 'notification' as const });
+      },
+    };
+    const sender = (keys: Buffer[]) => new StatusMailSender({ app, logger: memoryLogger(), mailer, links: { keys, publicUrl: LINKS.publicUrl }, messageIdDomain: 'notify.example.test' });
+    const subscriberId = s.subscribers.all.id;
+    const row = (): TakenStatusRow => ({
+      orgId: c.orgId,
+      id: '1',
+      kind: 'status_email',
+      message: { kind: 'status_delivery', payload: { v: 1, source: 'delivery', parent: '1', pageId: s.pageId, subscriberId, subject: { type: 'update', updateId } } },
+      attempts: 0,
+      maxAttempts: 5,
+      createdAtMs: Date.now(),
+      dueAtMs: null,
+      nowMs: Date.now(),
+    });
+    const signal = new AbortController().signal;
+    const linkOf = (mail: MailMessage | undefined) => readLinkV2(/subscription\?unsubscribe=(\S+)/.exec(mail?.text ?? '')?.[1], 'unsubscribe');
+    const listed = async (mail: MailMessage | undefined): Promise<boolean> => {
+      const link = linkOf(mail);
+      return link !== null && hashListed(link.hash, await unsubscribeHashOf(c, subscriberId));
+    };
+    const size = async (): Promise<number> => (await unsubscribeHashOf(c, subscriberId)).length;
+    // One mail after the other, a few milliseconds apart: the newest are kept by created_at (milliseconds).
+    const send = async (keys: Buffer[]): Promise<void> => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(await sender(keys).handle(row(), signal)).toEqual({ kind: 'sent' });
+    };
+
+    const [k1, ...later] = Array.from({ length: 9 }, () => randomBytes(32));
+    if (k1 === undefined) throw new Error('no key');
+    // two senders at once and a retry: one hash, one token in every mail
+    await Promise.all([sender([k1]).handle(row(), signal), sender([k1]).handle(row(), signal)]);
+    await send([k1]);
+    expect(sent).toHaveLength(3);
+    expect(new Set(sent.map((mail) => linkOf(mail)?.hash.toString('hex'))).size).toBe(1);
+    expect(await size()).toBe(1);
+    const first = sent[0];
+    expect(await listed(first)).toBe(true);
+    // a new first key (k1 kept for a while, then gone): a second hash; the link of k1 is still listed
+    await send([later[0] ?? k1, k1]);
+    await send([later[0] ?? k1]);
+    expect(await size()).toBe(2);
+    expect(await listed(first)).toBe(true);
+    expect(await listed(sent.at(-1))).toBe(true);
+    // up to 8 keys are kept; the ninth pushes the oldest out
+    for (const key of later.slice(1, 7)) await send([key]);
+    expect(await size()).toBe(UNSUBSCRIBE_HASHES);
+    expect(await listed(first)).toBe(true);
+    const second = sent[3];
+    await send([later[7] ?? k1]);
+    expect(await size()).toBe(UNSUBSCRIBE_HASHES);
+    expect(await listed(first)).toBe(false);
+    expect(await listed(second)).toBe(true);
+    expect(await listed(sent.at(-1))).toBe(true);
+    // the other subscribers got no hash: nothing was mailed to them
+    expect(await unsubscribeHashOf(c, s.subscribers.x.id)).toEqual([]);
   });
 
   it('maintenance 24 h ahead: the subscribers of its components once, two sweeps at once; later confirmations get it too', async () => {
@@ -206,7 +288,7 @@ describe('status page mail', () => {
     expect(to(run.sent, s)).toEqual(['all', 'x']);
     for (const mail of run.sent) {
       expect(mail.subject).toBe('Плановые работы «Acme»: DB upgrade');
-      expect(mail.text).toMatch(/subscription\?unsubscribe=v1\./);
+      expect(mail.text).toMatch(/subscription\?unsubscribe=v2\./);
     }
     // a subscriber confirmed after the announcement still gets it at the next pass, nobody else again
     await app.tenant(c.orgId, async ({ query }) => query('UPDATE subscribers SET confirmed_at = now() WHERE org_id = $1 AND id = $2', [c.orgId, s.subscribers.unconfirmed.id]));

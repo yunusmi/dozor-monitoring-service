@@ -13207,7 +13207,7 @@
         "apps/worker/src/notifier/**",
         "packages/core/src/notify/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a swap request inside quiet hours arrives when they end",
         "still no notice for shifts started more than 60 min ago",
@@ -13217,8 +13217,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T10:30:36.624Z"
     },
     {
       "id": "T-370",

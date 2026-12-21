@@ -289,7 +289,7 @@
 | T-387 | On-call: edit layer settings (rotation length, handover time, restrictions) - API endpoint and web R1 (handoff gap, coverage re-audit 2026-12-21) | backend | T-386, T-367 | ⬜ TODO |  |  |
 | T-389 | Web S3/S4: delete a service, delete a check, change a service address per environment (PUT /services/{id}/envs/{env}) (handoff gap, coverage re-audit 2026-12-21) | frontend | T-167 | ⬜ TODO |  |  |
 | T-390 | Web G1/A1: create a check from the checks list and the overview (/checks/new with a service picker); the overview link no longer 404s (handoff gap, coverage re-audit 2026-12-21) | frontend | T-389 | ⬜ TODO |  |  |
-| T-391 | Web O4: the agent discovery card reads GET /agents/{id}/discoveries (handoff gap, coverage re-audit 2026-12-21) | frontend | T-368 | 🟡 IN_PROGRESS |  |  |
+| T-391 | Web O4: the agent discovery card reads GET /agents/{id}/discoveries (handoff gap, coverage re-audit 2026-12-21) | frontend | T-368 | 🔍 IN_REVIEW |  |  |
 | T-392 | Web X1 / M5: edit personal notification rules (PUT /me/notification-rules, plus the M5 "Recovery" switch field), link Telegram (POST /me/telegram/link), list connected phones (GET /me/devices) (hando… | backend | T-374 | ⬜ TODO |  |  |
 | T-393 | X6 search: GET /search (services, incidents, checks, schedules; role and env scope) and web routes for check and schedule hits (handoff gap, coverage re-audit 2026-12-21) | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-394 | Android: name the company (X-Dozor-Org from GET /me/orgs with a picker), member names and role - without it company calls fail on the real API (handoff gap, coverage re-audit 2026-12-21) | mobile | T-374, T-317 | ⬜ TODO |  |  |

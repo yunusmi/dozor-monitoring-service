@@ -14040,7 +14040,7 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "discoveries listed and offered as checks",
         "tests"

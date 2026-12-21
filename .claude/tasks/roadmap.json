@@ -13517,7 +13517,7 @@
         "apps/web/src/features/environments/messages.ts",
         "apps/web/src/features/search/actions.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "accessible name of the current on-call block contains its visible text",
         "e2e R1 API schedule test green in all 6 web projects",
@@ -13528,8 +13528,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-21T13:31:00.619Z"
     },
     {
       "id": "T-378",
@@ -13831,7 +13831,7 @@
       "owns": [
         "apps/web/src/features/policies/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "bindings editable on create and edit",
         "tests"
@@ -13840,8 +13840,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-21T13:31:00.894Z"
     },
     {
       "id": "T-389",

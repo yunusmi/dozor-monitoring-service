@@ -14394,7 +14394,7 @@
       "owns": [
         "infra/prod/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "multi-stage images with no secrets, no dev dependencies, non-root user, Node >= 22.23 (Q-38)",
         "one-server compose with healthchecks, named volumes, restart policies, secrets only from an environment file the owner writes (an example file listing every variable with no values)",

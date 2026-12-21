@@ -280,7 +280,6 @@
 | T-373 | Android FCM pushes (owner approved the Q-115 dependency, 2026-12-20): firebase-messaging via firebase-bom, the Google services Gradle plugin, the messaging service behind the existing alerts interface | mobile |  | ⚙️ CONFIGURED | 70c44569; demo unit 364 / 0 fail, live tests+assemble OK (executor, this laptop); check-diff OK; gate GREEN |  |
 | T-375 | Web defects found by the E2E run (found during T-120): D5 empty-state CTAs /schedules/new and /agents/new lead to 404; D7 the SLO dialog sends limit/cursor to GET /services/{id}/checks (400); D4 Forb… | frontend |  | ⚙️ CONFIGURED | bc99cd60; web unit 2306, reviewer targeted 490/490 on the merged branch; check-diff OK; gate GREEN |  |
 | T-376 | Light theme contrast (found during T-120, Q-45): token pairs failing WCAG AA (app switcher env, notes, hints, onboarding counters, auth divider) retuned; D12 dark theme: the submit button of the new … | frontend |  | ⚙️ CONFIGURED | review r1 changes, r2 CONFIRMED; 10256358: ui 128 browser + contrast 18, web 2306, admin 56, site 23, status 115; E2E desktop-light/dark on t376a: no color-contrast violation (6 failures are D14 axe … | Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA) |
-| T-380 | Analytics on-call load: a per-person paging record written by the fan-out, read by analytics oncall_load (migration) (handoff gap, coverage re-audit 2026-12-21) | backend |  | 🔍 IN_REVIEW |  |  |
 | T-381 | BL 7 / Q1: status-page subscriptions by Telegram and webhook (today 400 unsupported), with delivery (handoff gap, coverage re-audit 2026-12-21) | backend | T-372 | ⬜ TODO |  |  |
 | T-382 | Company-required 2FA (org_settings.mfa_required): owner switch in X2, enforced at sign-in and session use (handoff gap, coverage re-audit 2026-12-21) | backend |  | ⬜ TODO |  |  |
 | T-383 | BL 1: owner transfers company ownership (core org.transfer_ownership exists; no contract, route or screen) (handoff gap, coverage re-audit 2026-12-21) | backend | T-382 | ⬜ TODO |  |  |
@@ -437,7 +436,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 28 — `tasks.mjs render --scope all`
+Closed: 29 — `tasks.mjs render --scope all`
 
 ## Open questions
 

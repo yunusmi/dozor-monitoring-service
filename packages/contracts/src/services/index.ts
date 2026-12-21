@@ -36,6 +36,13 @@ export const SERVICE_DEP_SOURCES = ['manual', 'traffic'] as const;
 /** `confirmed` is false for an edge found by traffic that nobody has confirmed yet; an unconfirmed edge is not trusted for root cause (Q-39). */
 export const ServiceDep = z.object({ depends_on_id: Uuid, source: z.enum(SERVICE_DEP_SOURCES), confirmed: z.boolean() });
 
+/**
+ * S2 (T-413): the state of a service over the environments shown (the asked `env`, else every one in the caller's scope), by the rules
+ * of the overview: its worst open incident, else `ok` with a result with data in the last 24 hours, else `no_data`; `checks` counts its
+ * checks that run in those environments. Optional: the list and the read of one service fill it.
+ */
+export const ServiceSummary = z.object({ state: ServiceState, checks: z.int().min(0) });
+
 export const Service = z.object({
   id: Uuid,
   name: Name,
@@ -45,6 +52,7 @@ export const Service = z.object({
   envs: list(ServiceEnv, LIMITS.environments),
   deps: list(ServiceDep, 200),
   created_at: Timestamp,
+  summary: ServiceSummary.optional(),
 });
 
 export const ServiceEnvInput = z.strictObject({ env_id: Uuid, base_url: BaseUrl.nullable(), enabled: z.boolean() });

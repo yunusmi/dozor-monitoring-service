@@ -13,7 +13,7 @@ import { deletionRefusal } from './environment-rules.ts';
 import { apiModule } from './module.ts';
 import type { StoredService } from './store.ts';
 import { serviceView } from './view.ts';
-import { percentileOf, stateOf } from './overview.ts';
+import { type Figures, percentileOf, stateOf } from './overview.ts';
 import { RESTORE_MS as CORE_RESTORE_MS } from '@dozor/core/environments';
 import { conditionalUpdate, markArchived, RESTORE_MS, restorableIds, restoreArchived } from './archive.ts';
 import type { Tenant } from './store.ts';
@@ -238,8 +238,12 @@ describe('overview figures', () => {
   });
 
   it('ok needs a result in the last 24 hours; 30 days alone say no_data', () => {
-    expect(stateOf(S1, [], { counted: 10, failed: 0, p95: null, recent: 0 })).toBe('no_data');
-    expect(stateOf(S1, [], { counted: 10, failed: 0, p95: 5, recent: 2 })).toBe('ok');
+    // whole figures of the overview: stateOf reads only `recent` of them (T-413 reads the 24 hours alone)
+    const quiet: Figures = { counted: 10, failed: 0, p95: null, recent: 0 };
+    const busy: Figures = { counted: 10, failed: 0, p95: 5, recent: 2 };
+    expect(stateOf(S1, [], quiet)).toBe('no_data');
+    expect(stateOf(S1, [], busy)).toBe('ok');
+    expect(stateOf(S1, [], { recent: 1 })).toBe('ok');
     expect(stateOf(S1, [], undefined)).toBe('no_data');
   });
 });

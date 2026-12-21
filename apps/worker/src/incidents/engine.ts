@@ -9,7 +9,8 @@
 //  3. A decided round: the cursor moves by compare-and-set, the verdict is stored once, the outcome is applied as conditional updates
 //     (core Expect), each with its events and one outbox row per "notified" event (notifications.ts). Closing happens here, in the
 //     database, on the first round that does not confirm the failure (Q-43). Every change and every opening also writes its realtime
-//     event for the panel in its own statement (realtime.ts, T-378).
+//     event for the panel in its own statement (realtime.ts, T-378). An opening carries the deploy note of core findDeployLink
+//     (deploy-link.ts, T-379) among its events.
 //  4. After a round that confirms a failure: the maintenance label of the own incident may be lifted, and the incidents the check feeds
 //     may send their repeat (core decideMaintenanceLift, decideRepeatNotification).
 // Any conflict (zero rows, the unique open incident, a deadlock) rolls the whole transaction back and the caller runs it again.
@@ -17,6 +18,8 @@ import {
   decideMaintenanceLift,
   decideRepeatNotification,
   decideRound,
+  type DeployLink,
+  findDeployLink,
   type Incident,
   type IncidentChange,
   judgeRound,
@@ -391,7 +394,9 @@ export class IncidentEngine {
     const { cursor: move, outcome } = decision;
     // An opening that will insert takes the company row with the cursor and the verdict (one round trip less under the due row).
     const opens = outcome.action === 'open' && openingRefusal(context.place) === null && outcome.alert.isNew;
-    await store.decide(move.checkId, move.envId, move.expect, move.set, move.verdict, opens);
+    // T-379: such an opening is linked with a deploy (deploy-link.ts); the same statement fences the deploys of its related services.
+    const linkRoot = opens && outcome.action === 'open' ? outcome.incident.rootServiceId : null;
+    await store.decide(move.checkId, move.envId, move.expect, move.set, move.verdict, opens, linkRoot === null ? null : { rootServiceId: linkRoot });
     if (decision.warnings.length > 0) this.#logger.warn('incident.round_warnings', { ...where, warnings: decision.warnings });
     // The read is capped at max(n, m) * 3 rounds; a window still short with a full read was cut by the cap (long blind stretches).
     // A short window of a new check (fewer rounds than the cap) is normal and not reported.
@@ -442,9 +447,13 @@ export class IncidentEngine {
         if (policy.problem !== null) this.#logger.warn('incident.policy_unusable', { ...where, problem: policy.problem });
         const incident = { incident: outcome.incident, title: titleOf(check), policy };
         const payloads = notificationsOf(about(outcome.incident, outcome.events), this.#unknownReason);
+        // T-379 "possibly caused by deploy X": the note of core is one more event of the opening statement (only after the fence of
+        // decide, i.e. when `opens`; otherwise openIncident refuses the opening anyway). It sends nothing (not a `notified` event).
+        const link = linkRoot === null ? null : await this.#deployLink(store, outcome.incident, linkRoot, p, where);
+        const events = link === null ? outcome.events : [...outcome.events, link.event];
         // The company row is held from here to COMMIT by every opening of the company: one statement after the lock (T-222). The alert
         // of an opening is always new (core opening.ts); openIncident refuses any other.
-        const opened = await store.openIncident(incident, outcome.events, outcome.alert, payloads, { checkId: check.id, envId }, opens, this.#stamp(now));
+        const opened = await store.openIncident(incident, events, outcome.alert, payloads, { checkId: check.id, envId }, opens, this.#stamp(now));
         fed = opened.fed;
         if (!opened.opened) {
           // T-279: the place was read before the company row was granted; an archive that held it meanwhile is seen only now. Nothing was
@@ -564,6 +573,30 @@ export class IncidentEngine {
     // The admins are read only when the incident gets their copy (no policy bound, or the bound one cannot be copied).
     const copied = openingPolicy(rows, []);
     return copied.snapshot.policyId === ADMINS_POLICY_ID ? openingPolicy(rows, context.admins) : copied;
+  }
+
+  /**
+   * T-379: the deploy link of core (`findDeployLink`) for a new incident of `rootServiceId`, from its start (never the processing clock),
+   * read after the fence (deploy-link.ts). null: no deploy in the window, or parameters core refuses (logged at error level, the incident
+   * opens without the link: a hint never stops an opening).
+   */
+  async #deployLink(
+    store: IncidentStore,
+    incident: Pick<Incident, 'envId' | 'startedAt'>,
+    rootServiceId: string,
+    p: EngineParams,
+    where: Readonly<Record<string, string>>,
+  ): Promise<DeployLink | null> {
+    // The ids as the database gives them (lower case): core compares the environment as text.
+    const ask = { incident: { envId: incident.envId.toLowerCase(), startedAt: incident.startedAt }, windowMs: p.deployLinkWindowMs };
+    // Core judges the window and the start before anything is read (a broken instant would not even make a query).
+    if (findDeployLink({ ...ask, relatedServiceIds: new Set(), deploys: [] }).status === 'invalid_params') {
+      this.#logger.error('incident.deploy_link_invalid', new Error('deploy link parameters are invalid'), where);
+      return null;
+    }
+    const { related, deploys } = await store.deployCandidates(incident.envId, rootServiceId, incident.startedAt, p.deployLinkWindowMs);
+    const found = findDeployLink({ ...ask, relatedServiceIds: related, deploys });
+    return found.status === 'linked' ? found.link : null;
   }
 
   /** The wait after step 0 in the copy of an existing incident (a release or a lift arms its timer with it). */

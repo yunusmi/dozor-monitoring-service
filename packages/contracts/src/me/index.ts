@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import {
   Email,
+  EnvKey,
+  EnvScope,
   IanaTimeZone,
+  LIMITS,
   Locale,
   type Mode,
   ClockTime,
@@ -13,7 +16,9 @@ import {
   NoContent,
   obj,
   Name,
+  Role,
   Severity,
+  Slug,
   Timestamp,
   USER,
   Uuid,
@@ -31,6 +36,27 @@ export const Me = z.object({
   mfa_enabled: z.boolean(),
   created_at: Timestamp,
 });
+
+/**
+ * `GET /me/orgs` (T-374, Q-46): the companies of the signed-in person, so the web panel can fill its switcher and send `X-Dozor-Org` on
+ * paths without `{org}`. At most `MAX_ME_ORGS`, by name (then id); a person in more companies sees the first ones and `truncated: true`
+ * (there is no next page: the limit is open, see the T-374 report). Per company:
+ *  - `role` and `env_scope` of the membership. `env_scope`: `null` = every environment; a list = only these ids (archived and deleted
+ *    environments are left out, so the list can only be narrower than the stored one, never wider; an empty list = none).
+ *  - `environments`: the environments the member may see, not archived, in the order of creation (as `GET /environments`).
+ */
+export const MAX_ME_ORGS = 200;
+export const MeOrgEnvironment = z.object({ id: Uuid, key: EnvKey, name: Name });
+export const MeOrg = z.object({
+  id: Uuid,
+  name: Name,
+  slug: Slug,
+  timezone: IanaTimeZone,
+  role: Role,
+  env_scope: EnvScope,
+  environments: list(MeOrgEnvironment, LIMITS.environments),
+});
+export const MeOrgsResponse = z.object({ items: list(MeOrg, MAX_ME_ORGS), truncated: z.boolean() });
 
 /** `PATCH /me`: name, time zone, language. */
 export const UpdateMeRequest = z.strictObject({
@@ -149,4 +175,11 @@ export const meNotificationRulesPut = defineEndpoint({ ...NONE, id: 'me.notifica
 /** A link that connects a Telegram account (T-302); 503 `unavailable` while the server has no shared bot configured. */
 export const meTelegramLink = defineEndpoint({ ...NONE, id: 'me.telegram.link', minRole: 'user', storeResponse: false, method: 'POST', path: '/api/v1/me/telegram/link', auth: USER, response: TelegramLink, status: 200, summary: 'A Telegram link that connects a Telegram account to the own account' });
 
-export const endpoints = [meGet, meUpdate, meSessionsList, meSessionsRevoke, meMfaSetup, meMfaEnable, meDevicesRegister, mePairingCode, meNotificationRulesGet, meNotificationRulesPut, meSessionsRevokeOthers, mePasswordChange, meMfaBackupCodes, meMfaDisable, meTelegramLink] as const;
+/**
+ * The companies of the user (T-374, Q-46). An account route (`user`): it names no company, so it needs no `X-Dozor-Org`, and a person
+ * without a company gets `{items: []}`. The rows come from the account scope (app.user_id): the policies show only the own memberships,
+ * their companies and the environments they reach.
+ */
+export const meOrgsList = defineEndpoint({ ...NONE, id: 'me.orgs.list', minRole: 'user', method: 'GET', path: '/api/v1/me/orgs', auth: USER, response: MeOrgsResponse, summary: 'Companies of the user with role and environments' });
+
+export const endpoints = [meGet, meUpdate, meSessionsList, meSessionsRevoke, meMfaSetup, meMfaEnable, meDevicesRegister, mePairingCode, meNotificationRulesGet, meNotificationRulesPut, meSessionsRevokeOthers, mePasswordChange, meMfaBackupCodes, meMfaDisable, meTelegramLink, meOrgsList] as const;

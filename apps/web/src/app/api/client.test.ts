@@ -1,8 +1,34 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiClient, isValidIdempotencyKey, type ApiClientOptions } from './client';
+import { endpoints as agents } from '@dozor/contracts/agents';
+import { endpoints as alerting } from '@dozor/contracts/alerting';
+import { endpoints as analytics } from '@dozor/contracts/analytics';
+import { endpoints as auth } from '@dozor/contracts/auth';
+import { endpoints as channels } from '@dozor/contracts/channels';
+import { endpoints as checks } from '@dozor/contracts/checks';
+import { endpoints as deploys } from '@dozor/contracts/deploys';
+import { endpoints as digest } from '@dozor/contracts/digest';
+import { endpoints as environments } from '@dozor/contracts/environments';
+import { endpoints as heartbeat } from '@dozor/contracts/heartbeat';
+import { endpoints as imports } from '@dozor/contracts/imports';
+import { endpoints as incidents } from '@dozor/contracts/incidents';
+import { endpoints as maintenance } from '@dozor/contracts/maintenance';
+import { endpoints as me } from '@dozor/contracts/me';
+import { endpoints as oncall } from '@dozor/contracts/oncall';
+import { endpoints as orgs } from '@dozor/contracts/orgs';
+import { endpoints as policies } from '@dozor/contracts/policies';
+import { endpoints as publicApi } from '@dozor/contracts/public';
+import { endpoints as routes } from '@dozor/contracts/routes';
+import { endpoints as secrets } from '@dozor/contracts/secrets';
+import { endpoints as services } from '@dozor/contracts/services';
+import { endpoints as slo } from '@dozor/contracts/slo';
+import { endpoints as statusPages } from '@dozor/contracts/status-pages';
+import { endpoints as telegram } from '@dozor/contracts/telegram';
+import { endpoints as templates } from '@dozor/contracts/templates';
+import { ApiClient, ORG_HEADER, companyHeaders, isAccountPath, isValidIdempotencyKey, type ApiClientOptions } from './client';
 import { MissingCsrfTokenError, csrfHeaders, readCookie } from './csrf';
 import { keyIsSettled } from './action-key';
+import { API_ASSUMPTIONS } from '../assumptions';
 import { attemptsLeftOf } from '../../features/auth/validation';
 import { AbortedError, ApiError, NetworkError, TimeoutError, apiErrorFrom, isApiError, isRetryable } from './errors';
 
@@ -488,6 +514,24 @@ describe('csrf strategies', () => {
     expect(csrfHeaders({ strategy: 'none' }, 'POST', '')).toEqual({});
   });
 
+  // D1 (T-374): the API checks Sec-Fetch-Site / Origin, which the browser sets on a same-origin fetch; it never sets a CSRF cookie.
+  it('the panel ships with fetch-metadata, the strategy of the API (no dozor_csrf cookie expected)', () => {
+    expect(API_ASSUMPTIONS.csrf).toEqual({ strategy: 'fetch-metadata' });
+  });
+
+  it('fetch-metadata (what the API checks) needs no cookie and adds no header, for every unsafe method', () => {
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'get']) expect(csrfHeaders({ strategy: 'fetch-metadata' }, method, ''), method).toEqual({});
+  });
+
+  it('fetch-metadata: a POST without any cookie is SENT, same-origin with credentials, and carries no CSRF header', async () => {
+    const { client, calls } = setup(() => json(201, { id: 1 }), { csrf: { strategy: 'fetch-metadata' }, cookies: () => '' });
+    await expect(client.request({ method: 'POST', path: '/auth/signup', body: { a: 1 }, idempotencyKey: KEY, parse: identity })).resolves.toEqual({ id: 1 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe('/api/v1/auth/signup');
+    expect(calls[0]?.init.credentials).toBe('same-origin');
+    expect(Object.keys(headersOf(calls[0])).sort()).toEqual(['Accept', 'Content-Type', 'Idempotency-Key']);
+  });
+
   it('readCookie finds the exact name, not a suffix, and survives bad escapes', () => {
     expect(readCookie('x_dozor_csrf=bad; dozor_csrf=ok', 'dozor_csrf')).toBe('ok');
     expect(readCookie('dozor_csrf=%E0%A4%A', 'dozor_csrf')).toBe('%E0%A4%A');
@@ -502,6 +546,134 @@ describe('csrf strategies', () => {
     const e = new ApiError({ code: 'forbidden', status: 403, message: 'm' });
     expect(e).toBeInstanceOf(Error);
     expect(e.code).toBe('forbidden');
+  });
+});
+
+describe('X-Dozor-Org (D3, T-374): the company of the shell on paths without {org}', () => {
+  const ORG = '0193b3a0-0000-7000-8000-00000000000a';
+
+  it('companyHeaders: every company path without {org} gets it; /orgs/{org} and below do not; account routes never do', () => {
+    for (const path of ['/environments', '/services/s1/checks', '/me/notification-rules', '/me/shift', '/me/swap-requests', '/telegram/problems', '/checks/c1/heartbeat-url', '/orgs/', '/organisations/x', '/alert-rules']) {
+      expect(companyHeaders(path, ORG), path).toEqual({ [ORG_HEADER]: ORG });
+    }
+    for (const path of ['/orgs/acme', `/orgs/${ORG}`, '/orgs/acme/members', '/orgs/acme/invites/i1/resend']) expect(companyHeaders(path, ORG), path).toEqual({});
+    // the account (role user or none): /me and its personal routes, POST /orgs (creates one), sign-in, invites, heartbeats, webhooks
+    for (const path of ['/me', '/me?x=1', '/me/orgs', '/me/sessions', '/me/sessions/s1', '/me/mfa/setup', '/me/devices', '/me/pairing-code', '/me/password', '/me/telegram/link', '/orgs', '/auth/login', '/auth/oauth/google/callback', '/invites/t1/accept', '/heartbeat/t1/fail', '/telegram/webhook/b1']) {
+      expect(isAccountPath(path), path).toBe(true);
+      expect(companyHeaders(path, ORG), path).toEqual({});
+    }
+    expect(ORG_HEADER).toBe('X-Dozor-Org');
+  });
+
+  it('isAccountPath matches the contracts exactly: every endpoint of role user or none, and no company endpoint', () => {
+    const all = [auth, me, orgs, environments, services, checks, secrets, agents, heartbeat, incidents, analytics, maintenance, oncall, policies, alerting, channels, routes, templates, digest, slo, deploys, statusPages, publicApi, imports, telegram].flat();
+    const api = all.filter((e) => e.path.startsWith('/api/v1/'));
+    expect(api.length).toBeGreaterThan(100);
+    for (const e of api) {
+      const path = e.path.slice('/api/v1'.length).replace(/\{[^}]+\}/g, 'x1');
+      expect(isAccountPath(path), `${e.method} ${e.path} (${String(e.minRole)})`).toBe(e.minRole === null || e.minRole === 'user');
+    }
+  });
+
+  it('no company (a fresh account) or an empty id: no header at all, never an empty one', () => {
+    expect(companyHeaders('/environments', null)).toEqual({});
+    expect(companyHeaders('/environments', '')).toEqual({});
+  });
+
+  it('is sent on GET and unsafe calls from the current company, read when the call starts', async () => {
+    let company: string | null = ORG;
+    const { client, calls } = setup(() => json(200, {}), { company: () => company });
+    await client.request({ path: '/environments', parse: identity });
+    await client.request({ method: 'DELETE', path: '/channels/c1', parse: identity });
+    await client.request({ path: '/orgs/acme/members', parse: identity });
+    company = 'b-company';
+    await client.request({ method: 'POST', path: '/services', idempotencyKey: KEY, parse: identity });
+    company = null;
+    await client.request({ path: '/me', parse: identity });
+    expect(calls.map((c) => headersOf(c)[ORG_HEADER])).toEqual([ORG, ORG, undefined, 'b-company', undefined]);
+  });
+
+  it('without the option (sign-in pages, tests) nothing is sent', async () => {
+    const { client, calls } = setup(() => json(200, {}));
+    await client.request({ path: '/environments', parse: identity });
+    expect(headersOf(calls[0])[ORG_HEADER]).toBeUndefined();
+  });
+
+  it('the single 429 retry keeps the company of the first try, even after a switch', async () => {
+    vi.useFakeTimers();
+    let company = ORG;
+    let n = 0;
+    const limited = new Response(JSON.stringify({ error: { code: 'rate_limited', message: 'm' } }), { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '1' } });
+    const { client, calls } = setup(() => (++n === 1 ? limited : json(200, { ok: 1 })), { company: () => company });
+    const result = client.request({ method: 'POST', path: '/services', idempotencyKey: KEY, parse: identity });
+    await vi.advanceTimersByTimeAsync(0);
+    company = 'b-company';
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(result).resolves.toEqual({ ok: 1 });
+    expect(calls.map((c) => headersOf(c)[ORG_HEADER])).toEqual([ORG, ORG]);
+  });
+});
+
+describe('forCompany (T-374 review): the company of the screen, never the one the shell has moved to', () => {
+  const A = '0193b3a0-0000-7000-8000-00000000000a';
+  const B = '0193b3a0-0000-7000-8000-00000000000b';
+
+  it('sends its own company, one view per company, and refuses to be bound twice', async () => {
+    let company: string | null = A;
+    const { client, calls } = setup(() => json(200, {}), { company: () => company });
+    const ofA = client.forCompany(A);
+    expect(client.forCompany(A)).toBe(ofA);
+    expect(client.forCompany(B)).not.toBe(ofA);
+    await ofA.request({ path: '/incidents', parse: identity });
+    company = B;
+    await client.forCompany(B).request({ path: '/incidents', parse: identity });
+    expect(calls.map((c) => headersOf(c)[ORG_HEADER])).toEqual([A, B]);
+    expect(() => ofA.forCompany(B)).toThrow();
+  });
+
+  it('after the switch a company route of the view left behind is not sent at all, GET or unsafe', async () => {
+    let company: string | null = A;
+    const { client, calls } = setup(() => json(200, {}), { company: () => company });
+    const ofA = client.forCompany(A);
+    company = B;
+    await expect(ofA.request({ path: '/incidents', parse: identity })).rejects.toBeInstanceOf(AbortedError);
+    await expect(ofA.request({ method: 'POST', path: '/services', idempotencyKey: KEY, parse: identity })).rejects.toBeInstanceOf(AbortedError);
+    expect(calls).toHaveLength(0);
+    // account routes and paths that name their company carry no header: they still go out
+    await ofA.request({ path: '/me', parse: identity });
+    await ofA.request({ path: `/orgs/${A}/members`, parse: identity });
+    expect(calls.map((c) => [c.url, headersOf(c)[ORG_HEADER]])).toEqual([['/api/v1/me', undefined], [`/api/v1/orgs/${A}/members`, undefined]]);
+    // back on A, the view of A works again
+    company = A;
+    await ofA.request({ path: '/incidents', parse: identity });
+    expect(headersOf(calls[2])[ORG_HEADER]).toBe(A);
+  });
+
+  it('the view of no company (a fresh account) asks no company route once a company exists', async () => {
+    let company: string | null = null;
+    const { client, calls } = setup(() => json(200, {}), { company: () => company });
+    const none = client.forCompany(null);
+    await none.request({ path: '/environments', parse: identity });
+    company = A;
+    await expect(none.request({ path: '/environments', parse: identity })).rejects.toBeInstanceOf(AbortedError);
+    expect(calls.map((c) => headersOf(c)[ORG_HEADER])).toEqual([undefined]);
+  });
+
+  it('shares the session with the root: endSession drops the answer of a view, a 401 fires the handler once for all', async () => {
+    let fired = 0;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const unauthorised = () => json(401, { error: { code: 'unauthenticated', message: 'm' } });
+    const { client } = setup(async ({ url }) => { if (url.endsWith('/slow')) await gate; return url.endsWith('/slow') ? json(200, { ok: 1 }) : unauthorised(); }, { company: () => A, onUnauthenticated: () => { fired += 1; } });
+    const ofA = client.forCompany(A);
+    const slow = ofA.request({ path: '/slow', parse: identity });
+    client.endSession();
+    release();
+    await expect(slow).rejects.toBeInstanceOf(AbortedError);
+    client.resetSession();
+    await expect(ofA.request({ path: '/x', parse: identity })).rejects.toBeInstanceOf(ApiError);
+    await expect(client.request({ path: '/x', parse: identity })).rejects.toBeInstanceOf(ApiError);
+    expect(fired).toBe(1);
   });
 });
 

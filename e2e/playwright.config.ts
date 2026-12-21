@@ -79,13 +79,13 @@ export default defineConfig<Options>({
     navigationTimeout: 30_000,
   },
   projects: [
-    // Strict: the panel as it ships, no test shim. Reproduces the contract defects between the web client and the API.
-    { name: 'contract', testMatch: /contract\.spec\.ts/, use: { ...desktop, theme: 'dark', bridge: false } },
+    // The contract between the panel and the API (T-374): sign-up in the panel, the account and the company header.
+    { name: 'contract', testMatch: /contract\.spec\.ts/, use: { ...desktop, theme: 'dark' } },
     ...matrix.flatMap(({ name, device }) =>
       (['dark', 'light'] as const).map((theme) => ({
         name: `${name}-${theme}`,
         testMatch: /prototype\d\.spec\.ts/,
-        use: { ...device, theme, colorScheme: theme, bridge: true },
+        use: { ...device, theme, colorScheme: theme },
       })),
     ),
   ],

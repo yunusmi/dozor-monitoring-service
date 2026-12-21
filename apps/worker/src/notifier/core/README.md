@@ -27,6 +27,22 @@ the attempt like any other read. Tenant templates render the same in either lang
 private chat follow the same rule: an `en` person gets «Take it» / «Open» (`telegram/format.ts` `BUTTON_LABELS`, the words of the web
 app's N5 preview); a chat of the company keeps the Russian buttons.
 
+**Who was paged (T-380).** The fan-out of an incident message whose audience pages (`PAGE_AUDIENCES` in `pages.ts`: `step0`, `repeat`,
+`escalation`, `incident`, `admins`; never `recovery`) writes one `incident_pages` row per member it planned a personal delivery for. It
+is written in the same transaction as the deliveries, inside a savepoint.
+
+- Each row holds the company, the message (the outbox id), the person, the incident and `at`. `at` is the earliest due time of that
+  person's deliveries.
+- The record must never stop a page. Any failure of it is rolled back to the savepoint and the deliveries commit as before. Examples:
+  the table is missing, a lock times out, a value is bad. The failure is logged as `notifier.page_record_failed` (level error) with the
+  error code and the SQLSTATE only.
+- The writer takes FOR KEY SHARE locks on the company, then the incident, then the memberships. A member who left meanwhile is left
+  out, not an error.
+- The writer inserts with `ON CONFLICT DO NOTHING`, so a fan-out that runs again records no page twice.
+- The analytics read it; see `apps/api/src/modules/analytics/README.md`.
+- Deploy order: migration 0004-16 before this worker. On the old schema the people are still paged, but those pages are not recorded
+  (one `notifier.page_record_failed` line per message).
+
 ## 1. Inserting into the outbox (engine and API contract)
 
 Producers write a row with role `dozor_app`, in the same transaction as the change that causes it. That role may write only the columns below:

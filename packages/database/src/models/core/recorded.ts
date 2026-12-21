@@ -59,6 +59,10 @@ export const recorded: Recorded = {
       "using": "(user_id = ( SELECT (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid AS \"nullif\"))",
       "check": "(user_id = ( SELECT (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid AS \"nullif\"))"
     },
+    "environments.own_read": {
+      "using": "((( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\") IS NULL) AND (EXISTS ( SELECT 1\n   FROM memberships m\n  WHERE ((m.org_id = environments.org_id) AND (m.user_id = ( SELECT (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid AS \"nullif\")) AND ((m.scope_kind = 'all'::text) OR (environments.id = ANY (m.env_scope)))))))",
+      "check": null
+    },
     "environments.tenant": {
       "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
       "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
@@ -224,5 +228,6 @@ export const migrations: Readonly<Record<string, string>> = {
   "0004-06-idempotency-janitor.cjs": "71be0aafce87de24790ad29a1c37e5052b6a34ee2885e70985c344754576bb11",
   "0004-08-history-deleted-checks-idx.cjs": "a92c7d4572ea40e39c640b80ebbd4cd280f30be676f369c45d2e7e91ba9e24ba",
   "0004-11-invite-teams.cjs": "e45fbddc412bfdb8476bb2a085169603438ee68079a95b8b1e7a1e4dde390502",
-  "0004-13-check-cloud-pause.cjs": "d48908079a965fd3789933272879ed379c2f81ad32072d552934d360563c5ab0"
+  "0004-13-check-cloud-pause.cjs": "d48908079a965fd3789933272879ed379c2f81ad32072d552934d360563c5ab0",
+  "0004-14-environments-own-read.cjs": "2012eb0ce5573a0372ad48d48225096b949e7b104da56beb4336c710e5d80289"
 };

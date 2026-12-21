@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { NotifierPolicy } from '../core/audience.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer.ts';
-import { fakeQuery, fakeTenant, memoryLogger } from '../core/fakes.test-support.ts';
+import { fakeQuery, fakeSavepointTenant, memoryLogger } from '../core/fakes.test-support.ts';
 import { FanoutHandler } from '../core/fanout.ts';
 import { MessageRouter, NOTICE_SENDERS } from '../core/index.ts';
 import { incidentNotifyPayload, type Message, type Notice, oncallSwapPayload, readMessage, roundInvalidPayload } from '../core/payload.ts';
@@ -96,7 +96,7 @@ describe('MessageRouter', () => {
 describe('FanoutHandler (T-340)', () => {
   it('refuses every message that is not an incident or a round_invalid page as not_a_fanout, without opening a scope', async () => {
     const { query, statements } = fakeQuery(() => NOW);
-    const tenant = fakeTenant(query);
+    const tenant = fakeSavepointTenant(query);
     const fanout = new FanoutHandler({ app: tenant, logger: memoryLogger(), policy, senders: new Set(['email']) });
     for (const message of messages.slice(2)) expect(await fanout.handle(row(message)), message.kind).toEqual({ kind: 'failed', reason: 'not_a_fanout' });
     expect(tenant.orgs).toEqual([]);

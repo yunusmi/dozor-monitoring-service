@@ -10,7 +10,7 @@ import {
 import { appMessages } from '../i18n/app-messages';
 import type { AppServices } from '../services';
 import { BareLayout, Shell } from '../shell/Shell';
-import { requireAccess, requireSession } from './guards';
+import { ONBOARDING_PATH, requireAccess, requireSession } from './guards';
 import { ErrorPage, NotFoundPage, PendingPage } from './pages';
 import { RouteEffects, SkipLink } from './RouteEffects';
 import './title';
@@ -43,6 +43,7 @@ function Root() {
 export function buildRouter({ services, history, loginPath }: BuildRouterOptions) {
   const { registry } = services;
   const login = loginPath === undefined ? (registry.routes.find((r) => r.access.kind === 'public' && r.path === '/login')?.path ?? null) : loginPath;
+  const onboarding = registry.routes.find((r) => r.path === ONBOARDING_PATH && r.access.kind === 'signed-in')?.path ?? null;
 
   const root = createRootRouteWithContext<RouterContext>()({
     component: Root,
@@ -53,7 +54,7 @@ export function buildRouter({ services, history, loginPath }: BuildRouterOptions
   const shell = createRoute({
     getParentRoute: () => root,
     id: 'shell',
-    beforeLoad: ({ location }) => requireSession(services, location, { loginPath: login }),
+    beforeLoad: ({ location }) => requireSession(services, location, { loginPath: login, onboardingPath: onboarding }),
     component: Shell,
     notFoundComponent: NotFoundPage,
     // The session gate failed (no session, bootstrap error): there is no shell to show around the message.
@@ -76,7 +77,7 @@ export function buildRouter({ services, history, loginPath }: BuildRouterOptions
           getParentRoute: () => (layout === 'shell' ? shell : bare),
           path: r.path,
           staticData: { title: r.title },
-          beforeLoad: ({ location }) => requireAccess(services, r.access, location, { loginPath: login }),
+          beforeLoad: ({ location }) => requireAccess(services, r.access, location, { loginPath: login, onboardingPath: onboarding }),
           component: lazyRouteComponent(r.component),
         }),
       );

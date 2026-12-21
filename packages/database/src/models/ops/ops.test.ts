@@ -11,11 +11,13 @@ import { DEVICE_PLATFORMS as CONTRACT_PLATFORMS, PERSONAL_CHANNELS as CONTRACT_P
 import { LAYER_KINDS as CONTRACT_LAYERS, SWAP_STATUSES as CONTRACT_SWAPS } from '@dozor/contracts/oncall';
 import { SUBSCRIBER_TYPES as CONTRACT_SUBSCRIBERS } from '@dozor/contracts/public';
 import { PUSH_ACTIONS as CONTRACT_PUSH } from '@dozor/contracts/push';
+import { Sequelize } from 'sequelize';
 import { describe, expect, it } from 'vitest';
 import { EXTENSION_FUNCTIONS } from '../../client/extension-functions.ts';
 import { statementProblem } from '../../client/sql-guard.ts';
 import { access, RESULT_VIEWS } from './access.ts';
 import { adminsSnapshot, policySnapshot } from './area.ts';
+import { defineOpsModels } from './index.ts';
 import { toCoreOutboxMessage } from './notifications.ts';
 import { toCoreOverride, toCoreSwap } from './oncall.ts';
 import { MAX_RESULTS_PER_INSERT, type NewResult, resultsInsert } from './results.ts';
@@ -165,6 +167,34 @@ describe('rows for core', () => {
         retryDelayMs: '30000',
       }),
     ).toEqual({ status: 'pending', attempts: 1, createdAtMs: 1767225600000, dueAtMs: null, nextRetryAtMs: 1767225630000, lastAttemptAtMs: 1767225600000, retryDelayMs: 30000 });
+  });
+});
+
+describe('who was paged (T-380, migration 0004-16)', () => {
+  it('the app reads and inserts ids and a time, never changes or deletes a page; the system has no right; one company per row', () => {
+    expect(access.tables['incident_pages']).toEqual({
+      policies: { tenant: { command: 'ALL', settings: ['app.org_id'] } },
+      app: { select: 'all', insert: ['org_id', 'message_id', 'user_id', 'incident_id', 'at'] },
+      system: {},
+    });
+  });
+
+  it('the model keys a page by company, message and person', () => {
+    const models = defineOpsModels(new Sequelize('postgres://nobody@127.0.0.1:1/none', { logging: false, define: { timestamps: false, freezeTableName: true } }));
+    expect(models.IncidentPage.getTableName()).toBe('incident_pages');
+    expect([...models.IncidentPage.primaryKeyAttributes].sort()).toEqual(['messageId', 'orgId', 'userId']);
+    expect(Object.keys(models.IncidentPage.getAttributes()).sort()).toEqual(['at', 'incidentId', 'messageId', 'orgId', 'userId']);
+  });
+
+  it('the statement the fan-out writes it with passes the SQL filter', () => {
+    expect(
+      statementProblem(
+        `INSERT INTO incident_pages (org_id, message_id, user_id, incident_id, at)
+         SELECT $1, $2::bigint, unnest($4::uuid[]), $3, unnest($5::timestamptz[])
+         ON CONFLICT (org_id, message_id, user_id) DO NOTHING
+         RETURNING user_id`,
+      ),
+    ).toBeNull();
   });
 });
 

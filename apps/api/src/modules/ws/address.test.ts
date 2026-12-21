@@ -1,3 +1,4 @@
+import express from 'express';
 import { describe, expect, it } from 'vitest';
 import { trustOf, upgradeAddress, type TrustProxy } from './address.ts';
 
@@ -54,5 +55,17 @@ describe('trustOf', () => {
     expect(trustOf({ get: () => undefined })).toBeUndefined();
     expect(trustOf(null)).toBeUndefined();
     expect(trustOf({})).toBeUndefined();
+    expect(trustOf(() => undefined)).toBeUndefined();
+  });
+
+  it('reads a real Express app, which is a function: the forwarded client behind a listed proxy, the peer otherwise', () => {
+    const app = express();
+    app.set('trust proxy', ['10.0.0.1']);
+    expect(typeof app).toBe('function');
+    const trust = trustOf(app);
+    expect(trust).toBeTypeOf('function');
+    expect(trust).toBe(app.get('trust proxy fn'));
+    expect(upgradeAddress(req('10.0.0.1', '6.6.6.6, 1.2.3.4'), trust)).toBe('1.2.3.4');
+    expect(upgradeAddress(req('10.0.0.9', '1.2.3.4'), trust)).toBe('10.0.0.9');
   });
 });

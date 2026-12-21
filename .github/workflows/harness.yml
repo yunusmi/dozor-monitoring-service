@@ -24,6 +24,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          # the Node of the repository (.nvmrc, the minimum of "engines" in package.json)
+          node-version-file: .nvmrc
       - name: Harness tests
         run: node --test .claude/hooks/tests/*.test.mjs scripts/harness/tests/*.test.mjs

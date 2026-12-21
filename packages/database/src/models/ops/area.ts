@@ -204,6 +204,8 @@ async function companyRows(query: Query, ids: CompanyIds): Promise<void> {
     [orgId, ['incidents', 'uptime'], now],
   );
   await run('INSERT INTO incident_snoozes (org_id, incident_id, user_id, until) VALUES ($1, $2, $3, $4)', [orgId, incidentId, userId, later]);
+  // who was paged (T-380)
+  await run('INSERT INTO incident_pages (org_id, incident_id, user_id, message_id, at) VALUES ($1, $2, $3, 1, $4)', [orgId, incidentId, userId, now]);
   await run(`INSERT INTO scheduled_sends (org_id, kind, key) VALUES ($1, 'digest', '2026-12-09')`, [orgId]);
   await run(`INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'realtime', $2)`, [
     orgId,

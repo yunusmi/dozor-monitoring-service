@@ -25,8 +25,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # the minimum of "engines" in package.json, and the current Node 22
-        node: ['22.12.0', '22']
+        # Node 26 only (owner decision 2026-12-21, T-366): the minimum of "engines" in package.json (= .nvmrc and the
+        # images of infra/), and the current Node 26. Node 22 is below the minimum and is no longer tested.
+        node: ['26.15.1', '26']
     services:
       # Same images as dev.compose.yml; for integration tests added later.
       postgres:

@@ -25,8 +25,8 @@ export class AnalyticsController {
     const days = periodDays(ctx.query.period);
     const now = ctx.now.getTime();
     const query = { ...periodOf(now, days), envIds: await this.#envScope(ctx, t), limit: MAX_ROWS + 1 };
-    const { incidents, alerts } = await this.#rows(t, query, 'query.period');
-    return analyticsOf(now, days, incidents, alerts);
+    const { incidents, alerts, pages } = await this.#rows(t, query, 'query.period');
+    return analyticsOf(now, days, incidents, alerts, pages);
   }
 
   @Route(analyticsRecords)
@@ -35,18 +35,19 @@ export class AnalyticsController {
     const fromMs = Date.parse(ctx.query.from);
     const toMs = Date.parse(ctx.query.to);
     const query = { fromMs, toMs, envIds: await this.#envScope(ctx, t), limit: MAX_RECORDS + 1 };
-    const { incidents, alerts } = await this.#rows(t, query, 'query.from');
-    const { checkIds, userIds } = mentioned(incidents, alerts);
+    const { incidents, alerts, pages } = await this.#rows(t, query, 'query.from');
+    const { checkIds, userIds } = mentioned(incidents, alerts, pages);
     const checkNames = await this.store.checkNames(t, checkIds);
     const userNames = await this.store.userNames(t, userIds);
-    return recordsOf(ctx.now.getTime(), fromMs, incidents, alerts, checkNames, userNames);
+    return recordsOf(ctx.now.getTime(), fromMs, incidents, alerts, pages, checkNames, userNames);
   }
 
   async #rows(t: Tenant, query: PeriodQuery, field: string) {
     const incidents = await this.store.incidents(t, query);
     const alerts = await this.store.alerts(t, query);
-    if (incidents.length >= query.limit || alerts.length >= query.limit) throw tooMany(field);
-    return { incidents, alerts };
+    const pages = await this.store.pages(t, query);
+    if (incidents.length >= query.limit || alerts.length >= query.limit || pages.length >= query.limit) throw tooMany(field);
+    return { incidents, alerts, pages };
   }
 
   /**

@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { NotifierPolicy } from './audience.ts';
 import type { TakenRow } from './consumer.ts';
-import { type Answer, fakeQuery, fakeTenant, memoryLogger } from './fakes.test-support.ts';
+import { type Answer, fakeQuery, fakeSavepointTenant, memoryLogger } from './fakes.test-support.ts';
 import { FanoutHandler, stepIndexOf } from './fanout.ts';
 import { incidentNotifyPayload, type IncidentNotify } from './payload.ts';
 
@@ -78,7 +78,7 @@ function row(payload: IncidentNotify): TakenRow {
 
 async function paged(payload: IncidentNotify): Promise<string[]> {
   const { query, statements } = fakeQuery(() => RELAY, answer);
-  const handler = new FanoutHandler({ app: fakeTenant(query), logger: memoryLogger(), policy, senders: new Set(['email']) });
+  const handler = new FanoutHandler({ app: fakeSavepointTenant(query), logger: memoryLogger(), policy, senders: new Set(['email']) });
   await handler.handle(row(payload));
   return statements
     .filter((s) => s.sql.startsWith('INSERT INTO outbox'))
@@ -123,7 +123,7 @@ function planned(stored: { planBase: number; level: number }): Answer {
 
 async function pagedWith(stored: Answer, payload: IncidentNotify): Promise<string[]> {
   const { query, statements } = fakeQuery(() => RELAY, stored);
-  const handler = new FanoutHandler({ app: fakeTenant(query), logger: memoryLogger(), policy, senders: new Set(['email']) });
+  const handler = new FanoutHandler({ app: fakeSavepointTenant(query), logger: memoryLogger(), policy, senders: new Set(['email']) });
   await handler.handle(row(payload));
   return statements
     .filter((s) => s.sql.startsWith('INSERT INTO outbox'))
@@ -153,7 +153,7 @@ describe('T-212 plan base', () => {
     const run = async (payload: IncidentNotify): Promise<{ paged: string[]; problems: unknown }> => {
       const { query, statements } = fakeQuery(() => RELAY, planned({ planBase: -1, level: 0 }));
       const logger = memoryLogger();
-      await new FanoutHandler({ app: fakeTenant(query), logger, policy, senders: new Set(['email']) }).handle(row(payload));
+      await new FanoutHandler({ app: fakeSavepointTenant(query), logger, policy, senders: new Set(['email']) }).handle(row(payload));
       return {
         paged: statements
           .filter((s) => s.sql.startsWith('INSERT INTO outbox'))

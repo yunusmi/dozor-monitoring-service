@@ -41,7 +41,7 @@ Sequelize вместо Drizzle, RabbitMQ вместо BullMQ) записаны �
 
 ## Локальная разработка
 
-Нужны Node.js ≥ 22.12, pnpm 9.15 (поле `packageManager`), Docker с Compose. Команды — из корня репозитория.
+Нужны Node.js 26.15.1 (`.nvmrc`; минимум в `engines` — `>=26.15.1`), pnpm 9.15 (поле `packageManager`), Docker с Compose. Команды — из корня репозитория.
 
 Общий стенд запускайте и останавливайте только из основного checkout, не из рабочих копий (worktree) агентов.
 

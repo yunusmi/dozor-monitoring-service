@@ -14703,6 +14703,36 @@
         ],
         "at": "2026-12-21T18:58:23.886Z"
       }
+    },
+    {
+      "id": "T-412",
+      "phase": 1,
+      "priority": "P2",
+      "title": "O4 discovery consent and subnet (found during T-391): the O4 mockup says the agent scans standard ports in the given subnet 'если разрешите', but the install commands onboarding gets do not enable discovery or carry subnets; add the consent and subnet to O4 and to the install the server returns",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-391"
+      ],
+      "owns": [
+        "apps/api/src/modules/agents/install.ts",
+        "apps/api/src/modules/agents/install.test.ts",
+        "packages/contracts/src/agents/**",
+        "apps/web/src/features/onboarding/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "O4 offers the consent and a subnet as in the mockup",
+        "the returned install enables discovery with that subnet only when allowed",
+        "validated like the T3 agents fields",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

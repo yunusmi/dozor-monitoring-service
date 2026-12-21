@@ -3,15 +3,24 @@
 // The incident engine links an incident when it opens; the API links the incidents that are already there when a deploy is recorded
 // (a CI job reports after the rollout, the clocks of the hosts differ, or both transactions ran at once and missed each other).
 import { DbError } from '@dozor/database/client';
-import { type Deploy as CoreDeploy, type DeployLinkResult, findDeployLink } from '@dozor/core/incidents';
+import {
+  type Deploy as CoreDeploy,
+  DEPLOY_LINK_MAX_CANDIDATES,
+  type DeployLinkResult,
+  findDeployLink,
+  INTERIM_DEPLOY_LINK_WINDOW_MS,
+} from '@dozor/core/incidents';
 import { type DeployModels, type DeployRecord, type IncidentRecord, type Tenant } from './models.ts';
 
-/** BUSINESS_LOGIC 10 says 30 minutes. Q-23 (30 min or 2 h) is open: this is the one place to change. */
-export const DEPLOY_LINK_WINDOW_MS = 30 * 60_000;
+/**
+ * BUSINESS_LOGIC 10 says 30 minutes. Q-23 (30 min or 2 h) is open: the one place to change is core INTERIM_DEPLOY_LINK_WINDOW_MS, which
+ * the incident engine links with at the opening too (T-379), so the two paths never use different windows.
+ */
+export const DEPLOY_LINK_WINDOW_MS = INTERIM_DEPLOY_LINK_WINDOW_MS;
 /** Incidents looked at for one new deploy; more than this in one environment within the window is an outage, not a link. */
 export const MAX_LINKED_INCIDENTS = 100;
-/** Deploys looked at for one incident (`deployLinkOf`): the latest win, and nobody deploys a service hundreds of times in 30 minutes. */
-export const MAX_CANDIDATE_DEPLOYS = 200;
+/** Deploys looked at for one incident (`deployLinkOf`): core DEPLOY_LINK_MAX_CANDIDATES, the bound of the engine's opening as well. */
+export const MAX_CANDIDATE_DEPLOYS = DEPLOY_LINK_MAX_CANDIDATES;
 /** The most deploys one batch of incidents is matched against (the incidents of one window span at most twice the window). */
 export const MAX_BATCH_DEPLOYS = 1000;
 /** The unique index of migration 0003-02: one note per incident and deploy. */

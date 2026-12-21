@@ -11887,10 +11887,10 @@
         "T-220"
       ],
       "owns": [
-        "packages/database/migrations/0003-6*",
         "packages/database/src/models/core/access.ts",
         "packages/database/src/models/ops/access.ts",
-        "apps/worker/src/jobs/janitor/**"
+        "apps/worker/src/jobs/janitor/**",
+        "packages/database/migrations/0004-15*"
       ],
       "status": "TODO",
       "acceptance": [
@@ -13185,9 +13185,11 @@
         ".github/workflows/harness.yml",
         ".nvmrc",
         "infra/agent/Dockerfile",
-        "packages/checkers/src/node/shared/http.test.ts"
+        "packages/checkers/src/node/shared/http.test.ts",
+        "README.md",
+        "infra/agent/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "engines and CI require >= 22.23",
         "local node upgraded",
@@ -13653,12 +13655,17 @@
       "model": "opus",
       "deps": [],
       "owns": [
-        "apps/worker/src/notifier/core/fanout.ts",
-        "apps/worker/src/notifier/core/fanout.test.ts",
-        "packages/database/migrations/0004-2*",
-        "apps/api/src/modules/analytics/**"
+        "apps/api/src/modules/analytics/**",
+        "packages/database/src/models/ops/notifications.ts",
+        "packages/database/src/models/ops/recorded.ts",
+        "packages/database/src/models/ops/access.ts",
+        "packages/database/src/models/ops/index.ts",
+        "packages/database/src/models/ops/ops.test.ts",
+        "apps/api/src/modules/slo/slo.integration.ts",
+        "apps/worker/src/notifier/**",
+        "packages/database/migrations/0004-16*"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reversible migration with catalog",
         "oncall_load no longer null: pages per person and period",
@@ -13669,8 +13676,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T17:53:40.423Z"
     },
     {
       "id": "T-381",
@@ -13846,7 +13853,7 @@
         "apps/web/src/features/oncall/**",
         "apps/web/src/features/states/ListEmpty.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "new-schedule dialog from the mockup",
         "members added and removed through PATCH layers",
@@ -13857,8 +13864,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-21T17:53:20.657Z"
     },
     {
       "id": "T-387",
@@ -13990,7 +13997,7 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "discoveries listed and offered as checks",
         "tests"
@@ -13999,8 +14006,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-21T17:53:21.023Z"
     },
     {
       "id": "T-392",
@@ -14620,7 +14627,10 @@
       "owns": [
         "apps/api/src/modules/ws/gateway.test.ts",
         "apps/web/src/features/status/status.test.tsx",
-        "apps/api/src/modules/push/authenticator.test.ts"
+        "apps/api/src/modules/push/authenticator.test.ts",
+        "apps/api/src/modules/ws/address.ts",
+        "apps/api/src/modules/ws/address.test.ts",
+        "apps/web/src/features/states/DozorNotices.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -13414,7 +13414,12 @@
         "apps/web/src/app/**",
         "apps/api/src/modules/me/**",
         "packages/contracts/src/me/**",
-        "e2e/**"
+        "e2e/**",
+        "packages/database/migrations/0004-14-*",
+        "packages/database/src/models/core/recorded.ts",
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/contract.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

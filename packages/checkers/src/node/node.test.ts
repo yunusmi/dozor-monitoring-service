@@ -1,3 +1,4 @@
+import { request as httpRequest } from 'node:http';
 import type net from 'node:net';
 import { JsonPayload } from '@dozor/contracts/common';
 import { CONFIGS } from '@dozor/contracts/checks';
@@ -278,12 +279,48 @@ describe('a scrape', () => {
     expect((await run(port)).error).toBeNull();
     expect((await runNode(config(port, '/late'), options())).error).toBeNull();
   });
-  it.each([0xa0, 0x85, 0x09])('chunked with the byte %i is another encoding: the body ends with the connection', async (byte) => {
-    const head = Buffer.concat([Buffer.from('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked'), Buffer.from([byte]), Buffer.from('\r\n\r\n')]);
-    const port = await serve((_head, s) => s.end(Buffer.concat([head, Buffer.from(scrape())])));
+  const chunkedWith = (byte: number): Buffer =>
+    Buffer.concat([Buffer.from('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked'), Buffer.from([byte]), Buffer.from('\r\n\r\n')]);
+  it.each([0xa0, 0x85])('chunked with the byte %i is another encoding: the body ends with the connection', async (byte) => {
+    const port = await serve((_head, s) => s.end(Buffer.concat([chunkedWith(byte), Buffer.from(scrape())])));
     expect(await run(port)).toMatchObject({ outcome: 'fail', error: { code: 'bad_response', params: { what: 'framing' } } });
   });
+  // The parser of Node 22 takes `chunked` and a tab for another encoding (the body ends with the connection), that of Node 26
+  // for `chunked`: the tab is white space around the value (RFC 9110). The tab cannot be seen in the headers, the parser decides.
+  // Either way half of a page is never complete, and a plain body behind `chunked` is never read as one.
+  it('chunked with a tab is what the parser of this Node makes of it, never half a page', async () => {
+    const tabIsChunked = await parserTakesTabForChunked();
+    const plain = await serve((_head, s) => s.end(Buffer.concat([chunkedWith(0x09), Buffer.from(scrape())])));
+    const framed = await serve((_head, s) => s.end(Buffer.concat([chunkedWith(0x09), Buffer.from(chunks)])));
+    if (tabIsChunked) {
+      // the text of the page is no chunk size: a parse error, which has no `what`
+      const refused = await run(plain);
+      expect(refused).toMatchObject({ outcome: 'fail', error: { code: 'bad_response' } });
+      expect(refused.error?.params).toEqual({});
+      expect(await run(framed)).toMatchObject({ error: null, payload: { memory: { used_pct: 50 } } });
+    } else {
+      for (const port of [plain, framed]) {
+        expect(await run(port)).toMatchObject({ outcome: 'fail', error: { code: 'bad_response', params: { what: 'framing' } } });
+      }
+    }
+  });
 });
+
+/** Whether the node:http of this process reads `Transfer-Encoding: chunked<TAB>` as chunked; asked of node:http itself. */
+async function parserTakesTabForChunked(): Promise<boolean> {
+  const port = await serve((_head, s) => s.end('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\t\r\n\r\n2\r\nok\r\n0\r\n\r\n'));
+  return new Promise<boolean>((resolve, reject) => {
+    const req = httpRequest({ host: '127.0.0.1', port, path: '/', agent: false }, (res) => {
+      let text = '';
+      res.setEncoding('latin1');
+      res.on('data', (piece: string) => (text += piece));
+      res.on('end', () => resolve(text === 'ok'));
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
 
 describe('TLS', () => {
   const good = testCertificate({ dns: ['node.test'], ips: ['127.0.0.9'] });

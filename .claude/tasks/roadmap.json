@@ -675,6 +675,11 @@
       "id": "Q-122",
       "status": "open",
       "text": "Integrations screen G4 (found during T-311): the mockup shows switches for Prometheus, Grafana, OpenTelemetry and GitHub and an alert history days field. None of these integrations exists in the product yet. What does each switch do (Grafana also needs a URL and a key in the mockup)? Is alert_history_days the same as the Q-62 retention or a separate setting? Interim: the contract GET/PUT /integrations exists, the server answers 404, the web screen stays on its fake source."
+    },
+    {
+      "id": "Q-123",
+      "status": "open",
+      "text": "T-353 pause of checks on a revoked domain (Q-06 a), details: (1) pause only checks over the unconfirmed limits (interval < 300 s or beyond 20 per company) or every cloud check on the host? (2) a check with cloud and agent locations: pause only its cloud runs (agent checks are exempt) or the whole check? (3) re-confirmation resumes automatically or the user resumes? (4) an open incident of a paused check: left as is, resolved, or no_data? Recommendation: (1) only over the limits, (2) only cloud runs, (3) automatic resume, (4) left as is, the check shows not running: domain_revoked like agent_offline."
     }
   ],
   "tasks": [
@@ -12674,7 +12679,7 @@
         "apps/api/src/modules/domains/**",
         "apps/worker/src/domains/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "BLOCKED",
       "acceptance": [
         "owner decision recorded under Q-06",
         "the chosen behaviour implemented for both the API look and the worker sweep",
@@ -12685,7 +12690,8 @@
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-21T09:36:42.778Z"
+      "claimedAt": "2026-12-21T09:36:42.778Z",
+      "blocker": "Q-123: pause details; needs a checks pause column (migration), scheduler skip, contracts not-running reason, hostsOf to core, status-page revoke path (outside owns)"
     },
     {
       "id": "T-354",

@@ -13364,7 +13364,8 @@
         "e2e contract project green without the bridge",
         "reviewed endpoint-table row",
         "sign-up to signed-in panel works against the real API",
-        "tests"
+        "tests",
+        "from T-375: an account without a company opening a role-guarded page directly (reload of /) is redirected to /onboarding by the guard (app/router/guards.ts requireAccess) instead of a ForbiddenError"
       ],
       "evidence": [],
       "review": null,
@@ -13392,12 +13393,14 @@
         "apps/web/src/features/overview/**",
         "apps/web/src/app/shell/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each defect fixed with a test",
         "the matching e2e steps pass"
       ],
-      "evidence": [],
+      "evidence": [
+        "bc99cd60: web unit 2306 (87 files), lint/typecheck clean, check-diff OK, gate GREEN; E2E pending (Docker down); D8 archive + palette -> T-377, D4 guard -> T-374"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -13441,12 +13444,17 @@
         "T-375"
       ],
       "owns": [
-        "apps/web/src/features/oncall/**"
+        "apps/web/src/features/oncall/**",
+        "apps/web/src/features/environments/EnvironmentsPage.tsx",
+        "apps/web/src/features/environments/messages.ts",
+        "apps/web/src/features/search/actions.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "accessible name of the current on-call block contains its visible text",
-        "e2e R1 API schedule test green in all 6 web projects"
+        "e2e R1 API schedule test green in all 6 web projects",
+        "from T-375: D8 archive button (EnvironmentsPage.tsx:126) accessible name contains the visible «В архив»",
+        "from T-375: the search palette targets /incidents/history and /schedules (search/actions.ts:38-39) point at registered routes or are removed"
       ],
       "evidence": [],
       "review": null,

@@ -14186,7 +14186,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a discovered host:port equal to another service address of the same company (any environment base_url host and port) adds an unconfirmed dependency edge with source traffic, once (idempotent on repeated discoveries)",
         "no edge across companies, no edge to the service itself",
@@ -14194,7 +14194,9 @@
         "no packet capture",
         "unit and integration tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "cc5c5127: api unit 1473/1473, agents IT 36/36 on t401a/b, lint/tsc OK, check-diff OK 7 files; gate red only on @dozor/checkers under Node 26 (T-407)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

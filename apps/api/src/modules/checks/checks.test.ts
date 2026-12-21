@@ -1,13 +1,34 @@
 // Unit tests of the checks module: the SSRF defence of POST /checks/test with a fake network (DNS answers chosen by the test, a dialer
 // that records every address it is asked for), the address rules of saving, secret references, SSL planning, not-running reasons.
+import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { createServer, connect, type Server, type Socket } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type Dialer, type DnsQuery, systemClock, type HttpCheckResult } from '@dozor/checkers/cloud';
+import { createNetworkPolicy, type Dialer, type DnsQuery, systemClock, type HttpCheckResult } from '@dozor/checkers/cloud';
 import { Secret as Hidden } from '@dozor/crypto/redact';
 import type { StoredService } from '../services/store.ts';
+// The worker's rule, to pin the API's mirror of it to the same answers (Q-86). Test code only: apps never import each other.
+import { cleartextCredentials as workerCleartext } from '../../../../worker/src/checks/cleartext.ts';
+import { CLEARTEXT_CREDENTIALS as WORKER_CLEARTEXT_RULE, K8S_RULES, KAFKA_RULES, NODE_RULES } from '../../../../worker/src/checks/rules.ts';
+import type { CloudKind } from '../../../../worker/src/checks/task.ts';
+import { normalisedBrokers } from './checks.controller.ts';
 import { notRunningReason, runEnvIdsOf } from './not-running.ts';
 import { loadServicesForReasons } from './store.ts';
-import { cloudPolicy, guardedAddress, notFoundAnswer, type ProbeTools, runTest, type TestDraft, toTestResponse } from './probe.ts';
+import {
+  CLEARTEXT_CREDENTIALS,
+  cleartextAnswer,
+  cleartextCredentials,
+  CLOUD_INFRA_RULES,
+  cloudPolicy,
+  guardedAddress,
+  guardedApprove,
+  infraToTestResponse,
+  notFoundAnswer,
+  type ProbeTools,
+  runsFromTheCloud,
+  runTest,
+  type TestDraft,
+  toTestResponse,
+} from './probe.ts';
 import { allowedTypes, assertLimitedMayUse, type ReferencedSecret, secretRefs } from './secrets.ts';
 import { plannedSslChecks } from './ssl.ts';
 import type { StoredCheck, Tenant } from './store.ts';
@@ -119,7 +140,7 @@ describe('POST /checks/test: SSRF', () => {
     const t = tools({ 'db.internal.example.com': { a: ['10.0.0.9'] } });
     const pg = (host: string): TestDraft => ({
       kind: 'postgres',
-      config: { host, port: 5432, db: 'app', user: 'app', password: { secret: 'pg' }, ssl: false, reject_unauthorized: true },
+      config: { host, port: 5432, db: 'app', user: 'app', password: { secret: 'pg' }, ssl: true, reject_unauthorized: true },
       env_id: '00000000-0000-4000-8000-000000000001',
       run_from: 'fra',
     });
@@ -202,6 +223,332 @@ describe('POST /checks/test: SSRF', () => {
   it('another failure is shown as it is (not hidden as not found)', () => {
     const refused = toTestResponse({ kind: 'failed', ok: false, cause: 'network_error', code: 'ECONNREFUSED', judgesTarget: true, error: { key: 'checks.net.error', text: 'ECONNREFUSED', params: {} }, latencyMs: 3, phases: { dns: 1, tcp: null, tls: null, ttfb: null } }, []);
     expect(refused).toMatchObject({ ok: false, error: 'ECONNREFUSED', latency_ms: 3 });
+  });
+});
+
+describe('POST /checks/test: kafka, k8s and node from the cloud (T-384)', () => {
+  const ENV = '00000000-0000-4000-8000-000000000001';
+  const NOT_FOUND = notFoundAnswer([]);
+  const SECRET_VALUE = 's3cr3t-value-never-echoed';
+  const kafka = (brokers: string[], over: Partial<Extract<TestDraft, { kind: 'kafka' }>['config']> = {}): TestDraft => ({
+    kind: 'kafka',
+    config: { brokers, tls: false, min_brokers: 1, groups: 'events-*', max_lag: 5000, ...over },
+    env_id: ENV,
+    run_from: 'fra',
+  });
+  const k8s = (apiUrl: string): TestDraft => ({
+    kind: 'k8s',
+    config: { api_url: apiUrl, token: { secret: 'kube' }, namespace: 'default', selector: 'app=api', min_ready_pct: 100, max_restarts_10m: 3 },
+    env_id: ENV,
+    run_from: 'fra',
+  });
+  const node = (url: string): TestDraft => ({ kind: 'node', config: { url, disk: [80, 95], mem: [85, 95], cpu: [90, 98] }, env_id: ENV, run_from: 'fra' });
+  const secrets = new Map([
+    ['kube', new Hidden(SECRET_VALUE)],
+    ['login', new Hidden(`user:${SECRET_VALUE}`)],
+  ]);
+  const runIt = (t: ProbeTools, draft: TestDraft, timeoutMs = 2000, signal?: AbortSignal) =>
+    runTest(t, { draft, baseUrl: null, timeoutMs, secrets, ...(signal === undefined ? {} : { signal }) });
+
+  // A policy that lets the loopback through, so that the controls below reach a local server; the cloud policy never does.
+  const loopback = (table: Parameters<typeof fakeDns>[0]): ProbeTools & { asked: string[] } => {
+    const { dns, asked } = fakeDns(table);
+    const policy = createNetworkPolicy({ addresses: { kind: 'allow_list', cidrs: ['127.0.0.0/8'] }, denyCidrs: [], ports: 'any' });
+    return { dns, dialer: recordingDialer, clock: systemClock, policy, families: [4], asked };
+  };
+
+  // A TCP server that counts connections and closes each at once (it is no Kafka broker and no Kubernetes API).
+  let closer: Server;
+  let closerPort = 0;
+  let accepted = 0;
+  // A node-exporter of the test: its page is set by each test.
+  let exporter: HttpServer;
+  let exporterPort = 0;
+  let page = '';
+  let exporterHits = 0;
+  let exporterStalls = false;
+  const scrape = (diskAvail: number): string =>
+    [
+      'node_filesystem_size_bytes{device="/dev/sda1",fstype="ext4",mountpoint="/"} 1000',
+      `node_filesystem_avail_bytes{device="/dev/sda1",fstype="ext4",mountpoint="/"} ${String(diskAvail)}`,
+      'node_memory_MemTotal_bytes 1000',
+      'node_memory_MemAvailable_bytes 500',
+      'node_cpu_seconds_total{cpu="0",mode="user"} 100',
+      'node_cpu_seconds_total{cpu="0",mode="idle"} 900',
+      'node_boot_time_seconds 1.7e+09',
+      '',
+    ].join('\n');
+
+  beforeAll(async () => {
+    closer = createServer((socket) => {
+      accepted += 1;
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => closer.listen(0, '127.0.0.1', resolve));
+    const a = closer.address();
+    closerPort = typeof a === 'object' && a !== null ? a.port : 0;
+    exporter = createHttpServer((_request, response) => {
+      exporterHits += 1;
+      if (exporterStalls) return;
+      response.writeHead(200, { 'content-type': 'text/plain; version=0.0.4' });
+      response.end(page);
+    });
+    await new Promise<void>((resolve) => exporter.listen(0, '127.0.0.1', resolve));
+    const b = exporter.address();
+    exporterPort = typeof b === 'object' && b !== null ? b.port : 0;
+  });
+  afterAll(async () => {
+    exporter.closeAllConnections();
+    await new Promise<void>((resolve) => exporter.close(() => resolve()));
+    await new Promise<void>((resolve) => closer.close(() => resolve()));
+  });
+
+  it('the brokers of a draft run and are audited as a run reads them; an IP address is refused from the cloud with its field', () => {
+    expect(normalisedBrokers(['KAFKA.Example.COM.:09092', 'k2.example.com:9093'])).toEqual(['kafka.example.com:9092', 'k2.example.com:9093']);
+    expect(() => normalisedBrokers(['k1.example.com:9092', '0177.0.0.1:9092'])).toThrow(expect.objectContaining({ code: 'validation_failed', field: 'body.config.brokers.1' }));
+    expect(() => normalisedBrokers(['[::1]:9092'])).toThrow(expect.objectContaining({ code: 'validation_failed', field: 'body.config.brokers.0' }));
+  });
+
+  it('every kind the worker runs from the cloud is tested from the cloud; a heartbeat reaches nothing', () => {
+    for (const kind of ['http', 'ssl', 'dns', 'tcp', 'postgres', 'redis', 'rabbitmq', 'kafka', 'k8s', 'node']) expect(runsFromTheCloud(kind), kind).toBe(true);
+    expect(runsFromTheCloud('heartbeat')).toBe(false);
+  });
+
+  it('an internal name, a missing name and an IP literal answer exactly like a missing name, for each kind, and nothing connects', async () => {
+    accepted = 0;
+    exporterHits = 0;
+    const t = tools({
+      'kafka.internal.example.com': { a: ['10.0.0.9'] },
+      'k8s.internal.example.com': { a: ['192.168.1.1'] },
+      'exporter.internal.example.com': { a: ['169.254.169.254'] },
+      'mixed.example.com': { a: [PUBLIC_A, '127.0.0.1'] },
+    });
+    const drafts: [string, TestDraft][] = [
+      ['kafka internal', kafka(['kafka.internal.example.com:9092'])],
+      ['kafka mixed', kafka(['mixed.example.com:9092'])],
+      ['kafka missing', kafka(['missing.example.com:9092'])],
+      ['kafka literal', kafka(['10.0.0.1:9092'])],
+      ['kafka v6 literal', kafka(['[::ffff:127.0.0.1]:9092'])],
+      ['kafka second broker', kafka(['missing.example.com:9092', '169.254.169.254:9092'], { min_brokers: 2 })],
+      ['k8s internal', k8s('https://k8s.internal.example.com')],
+      ['k8s missing', k8s('https://missing.example.com:6443')],
+      ['k8s literal', k8s('https://2130706433:6443')],
+      ['node internal', node('https://exporter.internal.example.com/metrics')],
+      ['node mixed', node('https://mixed.example.com:9100/metrics')],
+      ['node literal', node('https://[::1]:9100/metrics')],
+    ];
+    for (const [name, draft] of drafts) expect(await runIt(t, draft), name).toEqual(NOT_FOUND);
+    // An octal spelling is refused by its form (the controller refuses every IP literal from the cloud before this), the same for an
+    // internal and a public address: it says nothing about the network.
+    const octalInternal = await runIt(t, kafka(['0177.0.0.1:9092']));
+    const octalPublic = await runIt(t, kafka(['0135.0270.0330.042:9092']));
+    expect({ ...octalInternal, latency_ms: 0 }).toEqual({ ...octalPublic, latency_ms: 0 });
+    expect(accepted).toBe(0);
+    expect(exporterHits).toBe(0);
+    // Every name went through the DNS of the probe, the literals never did.
+    expect(new Set(t.asked)).toEqual(
+      new Set(['kafka.internal.example.com/A', 'mixed.example.com/A', 'missing.example.com/A', 'k8s.internal.example.com/A', 'exporter.internal.example.com/A']),
+    );
+  });
+
+  it('guardedApprove: a checked address, or a rejection (never null: null would tell a forbidden address from a missing name)', async () => {
+    const t = tools({ 'pub.example.com': { a: [PUBLIC_A] }, 'in.example.com': { a: ['10.0.0.1'] } });
+    const approve = guardedApprove(t, 1000);
+    const signal = new AbortController().signal;
+    await expect(approve({ host: 'pub.example.com', port: 9092 }, signal)).resolves.toBe(PUBLIC_A);
+    await expect(approve({ host: 'in.example.com', port: 9092 }, signal)).rejects.toThrow('unreachable');
+    await expect(approve({ host: 'none.example.com', port: 9092 }, signal)).rejects.toThrow('unreachable');
+    await expect(approve({ host: '10.0.0.1', port: 9092 }, signal)).rejects.toThrow('unreachable');
+    await expect(approve({ host: 'pub.example.com', port: 0 }, signal)).rejects.toThrow('unreachable');
+  });
+
+  it('node: a public exporter is scraped and its conditions are the assertions (the control: the run reaches the approved address)', async () => {
+    exporterHits = 0;
+    exporterStalls = false;
+    const t = loopback({ 'exporter.example.com': { a: ['127.0.0.1'] } });
+    page = scrape(500);
+    const fine = await runIt(t, node(`http://exporter.example.com:${String(exporterPort)}/metrics`));
+    expect(fine).toMatchObject({ ok: true, status: null, body_preview: null, error: null, assertions: [{ name: 'disk', ok: true }, { name: 'memory', ok: true }] });
+    expect(fine.latency_ms).toEqual(expect.any(Number));
+    // 90 % used is at or above the warning level 80: the run fails and says which condition.
+    page = scrape(100);
+    const full = await runIt(t, node(`http://exporter.example.com:${String(exporterPort)}/metrics`));
+    expect(full).toMatchObject({ ok: false, error: null, assertions: [{ name: 'disk', ok: false }, { name: 'memory', ok: true }] });
+    expect(exporterHits).toBe(2);
+    expect(t.asked).toEqual(['exporter.example.com/A', 'exporter.example.com/A']);
+  });
+
+  it('node: an exporter that never answers ends in the timeout of the test; an aborted run ends at once', async () => {
+    exporterStalls = true;
+    try {
+      const t = loopback({ 'exporter.example.com': { a: ['127.0.0.1'] } });
+      const url = `http://exporter.example.com:${String(exporterPort)}/metrics`;
+      expect(await runIt(t, node(url), 300)).toMatchObject({ ok: false, error: 'timeout', assertions: [] });
+      const stop = new AbortController();
+      const running = runIt(t, node(url), 5000, stop.signal);
+      stop.abort();
+      expect(await running).toMatchObject({ ok: false, error: 'aborted' });
+    } finally {
+      exporterStalls = false;
+      exporter.closeAllConnections();
+    }
+  });
+
+  it('kafka: a public broker is dialled (only at the approved address); what it answers is the error, not "not found"', async () => {
+    accepted = 0;
+    const t = loopback({ 'kafka.example.com': { a: ['127.0.0.1'] } });
+    const answer = await runIt(t, kafka([`kafka.example.com:${String(closerPort)}`]));
+    expect(accepted).toBeGreaterThan(0);
+    expect(answer.ok).toBe(false);
+    expect(answer.error).toBe('connection_closed');
+  });
+
+  it('kafka (Q-86): SASL without TLS is refused before anything connects, and the login never appears in the answer', async () => {
+    accepted = 0;
+    const t = loopback({ 'kafka.example.com': { a: ['127.0.0.1'] } });
+    for (const sasl of ['plain', 'scram-sha-256', 'scram-sha-512'] as const) {
+      const answer = await runIt(t, kafka([`kafka.example.com:${String(closerPort)}`], { sasl, auth: { secret: 'login' } }));
+      expect(answer, sasl).toEqual(cleartextAnswer('auth'));
+      expect(JSON.stringify(answer)).not.toContain(SECRET_VALUE);
+    }
+    expect(t.asked).toEqual([]);
+    expect(accepted).toBe(0);
+  });
+
+  it('k8s: a public API server is dialled with TLS; the token never appears in the answer; a token without a value never runs', async () => {
+    accepted = 0;
+    const t = loopback({ 'k8s.example.com': { a: ['127.0.0.1'] } });
+    const answer = await runIt(t, k8s(`https://k8s.example.com:${String(closerPort)}`));
+    expect(accepted).toBeGreaterThan(0);
+    expect(answer.ok).toBe(false);
+    expect(answer.error).toBe('connection_closed');
+    expect(JSON.stringify(answer)).not.toContain(SECRET_VALUE);
+    accepted = 0;
+    const without = await runTest(t, { draft: k8s(`https://k8s.example.com:${String(closerPort)}`), baseUrl: null, timeoutMs: 2000, secrets: new Map() });
+    expect(without).toMatchObject({ ok: false, error: 'secret_missing' });
+    expect(accepted).toBe(0);
+  });
+
+  it('infraToTestResponse: refused and unavailable addresses are "not found"; only codes and condition names leave; at most 50', () => {
+    const base = { outcome: 'fail' as const, latencyMs: 12, conditions: [] };
+    expect(infraToTestResponse({ ...base, error: { code: 'address_refused', params: { host: '10.0.0.1' } } })).toEqual(NOT_FOUND);
+    expect(infraToTestResponse({ ...base, error: { code: 'address_unavailable', params: {} } })).toEqual(NOT_FOUND);
+    const failed = infraToTestResponse({ ...base, error: { code: 'auth_failed', params: { user: 'admin', detail: SECRET_VALUE } } });
+    expect(failed).toEqual({ ok: false, status: null, latency_ms: 12, phases: { dns: null, tcp: null, tls: null, ttfb: null }, body_preview: null, assertions: [], error: 'auth_failed' });
+    const many = Array.from({ length: 60 }, (_, i) => ({ name: i === 0 ? 'x'.repeat(300) : `c${String(i)}`, level: 'ok' as const, reason: null, params: { secret: SECRET_VALUE } }));
+    const capped = infraToTestResponse({ outcome: 'ok', latencyMs: 1, error: null, conditions: many });
+    expect(capped.assertions).toHaveLength(50);
+    expect(capped.assertions[0]?.name).toHaveLength(200);
+    expect(JSON.stringify(capped)).not.toContain(SECRET_VALUE);
+    // A condition that could not be judged is not ok, and neither is a run without data.
+    const unknown = infraToTestResponse({ outcome: 'no_data', latencyMs: 1, error: null, conditions: [{ name: 'restarts', level: 'no_data', reason: 'history_incomplete', params: {} }] });
+    expect(unknown).toMatchObject({ ok: false, error: null, assertions: [{ name: 'restarts', ok: false }] });
+    expect(infraToTestResponse({ outcome: 'fail', latencyMs: 1, error: null, conditions: [{ name: 'lag', level: 'warning', reason: 'threshold', params: {} }] }).assertions).toEqual([{ name: 'lag', ok: false }]);
+  });
+
+  describe('Q-86 (interim: refuse): no credential crosses the internet in clear text, as in the worker', () => {
+    const host = 'data.example.com';
+    const postgres = (ssl: boolean): TestDraft => ({
+      kind: 'postgres',
+      config: { host, port: closerPort, db: 'app', user: 'app', password: { secret: 'pg' }, ssl, reject_unauthorized: true },
+      env_id: ENV,
+      run_from: 'fra',
+    });
+    const redis = (tls: boolean, password: boolean): TestDraft => ({
+      kind: 'redis',
+      config: { host, port: closerPort, tls, reject_unauthorized: true, ...(password ? { password: { secret: 'cache' } } : {}) },
+      env_id: ENV,
+      run_from: 'fra',
+    });
+    const rabbit = (scheme: 'http' | 'https'): TestDraft => ({
+      kind: 'rabbitmq',
+      config: { mgmt_url: `${scheme}://${host}:${String(closerPort)}`, auth: { secret: 'login' }, reject_unauthorized: true, vhost: '/', queues: '*', max_ready: 1000, no_consumers_s: 120 },
+      env_id: ENV,
+      run_from: 'fra',
+    });
+    const withValues = new Map([
+      ['pg', new Hidden(SECRET_VALUE)],
+      ['cache', new Hidden(SECRET_VALUE)],
+      ['login', new Hidden(`user:${SECRET_VALUE}`)],
+    ]);
+    const attempt = async (draft: TestDraft) => {
+      accepted = 0;
+      const t = loopback({ [host]: { a: ['127.0.0.1'] } });
+      const answer = await runTest(t, { draft, baseUrl: null, timeoutMs: 2000, secrets: withValues });
+      return { answer, asked: t.asked.length, accepted };
+    };
+
+    it('without TLS a password or login is refused before any name is resolved or anything connects; the value is never echoed', async () => {
+      for (const [name, draft, field] of [
+        ['postgres ssl false', postgres(false), 'password'],
+        ['redis tls false with a password', redis(false, true), 'password'],
+        ['rabbitmq http://', rabbit('http'), 'auth'],
+      ] as const) {
+        const { answer, asked, accepted: connected } = await attempt(draft);
+        expect(answer, name).toEqual({ ok: false, status: null, latency_ms: null, phases: { dns: null, tcp: null, tls: null, ttfb: null }, body_preview: null, assertions: [], error: `cleartext_credentials (field=${field})` });
+        expect(answer, name).toEqual(cleartextAnswer(field));
+        expect({ asked, connected }, name).toEqual({ asked: 0, connected: 0 });
+        expect(JSON.stringify(answer), name).not.toContain(SECRET_VALUE);
+      }
+    });
+
+    it('with TLS, and Redis without a password, the run goes on: the name is resolved and the target reached', async () => {
+      for (const [name, draft] of [
+        ['postgres ssl true', postgres(true)],
+        ['redis tls true with a password', redis(true, true)],
+        ['redis tls false without a password', redis(false, false)],
+        ['redis tls true without a password', redis(true, false)],
+        ['rabbitmq https://', rabbit('https')],
+      ] as const) {
+        const { answer, asked, accepted: connected } = await attempt(draft);
+        expect(answer.error ?? '', name).not.toContain('cleartext_credentials');
+        expect(asked, name).toBe(1);
+        expect(connected, name).toBeGreaterThan(0);
+        expect(JSON.stringify(answer), name).not.toContain(SECRET_VALUE);
+      }
+    });
+
+    it('fails closed like the worker: a postgres config without a password or ssl, a non-boolean flag, an address that is not https://', () => {
+      expect(cleartextCredentials('postgres', { host, port: 5432, db: 'app', user: 'u' }, null)).toBe('password');
+      expect(cleartextCredentials('postgres', { host, port: 5432, ssl: 'true', password: { secret: 'pg' } }, null)).toBe('password');
+      expect(cleartextCredentials('redis', { host, port: 6379, password: { secret: 'r' } }, null)).toBe('password');
+      expect(cleartextCredentials('redis', { host, port: 6379, password: { secret: 'r' }, tls: 1 }, null)).toBe('password');
+      expect(cleartextCredentials('rabbitmq', { auth: { secret: 'mq' }, vhost: '/' }, null)).toBe('auth');
+      expect(cleartextCredentials('rabbitmq', { auth: { secret: 'mq' }, mgmt_url: 'HTTPS://mq.example.com' }, null)).toBeNull();
+      expect(cleartextCredentials('rabbitmq', { mgmt_url: 'http://mq.example.com' }, null)).toBeNull();
+      expect(cleartextCredentials('postgres', 'not an object', null)).toBe('password');
+      expect(cleartextCredentials('postgres', [], null)).toBe('password');
+      expect(cleartextCredentials('heartbeat', { cron: '* * * * *' }, null)).toBeNull();
+    });
+
+    it('the rule of the API is the rule of the worker, case by case (both stay "refuse" until Q-86 is answered)', () => {
+      expect(CLEARTEXT_CREDENTIALS).toBe('refuse');
+      expect(WORKER_CLEARTEXT_RULE).toBe(CLEARTEXT_CREDENTIALS);
+      // Q-59: a test judges as the saved check will run in the worker; Kafka PLAIN without TLS follows Q-86 in both.
+      expect(CLOUD_INFRA_RULES.kafka).toEqual(KAFKA_RULES);
+      expect(CLOUD_INFRA_RULES.k8s).toEqual(K8S_RULES);
+      expect(CLOUD_INFRA_RULES.node).toEqual(NODE_RULES);
+      expect(CLOUD_INFRA_RULES.kafka.allowPlainWithoutTls).toBe(CLEARTEXT_CREDENTIALS === 'allow');
+      const secret = { secret: 's' };
+      const cases: [CloudKind, unknown, string | null][] = [];
+      for (const ssl of [true, false, 'true', 1, null, undefined]) cases.push(['postgres', { host, port: 5432, password: secret, ssl }, null]);
+      for (const tls of [true, false, 'true', null, undefined]) {
+        cases.push(['redis', { host, port: 6379, password: secret, tls }, null], ['redis', { host, port: 6379, tls }, null]);
+        cases.push(['kafka', { brokers: ['k.example.com:9092'], sasl: 'plain', auth: secret, tls }, null], ['kafka', { brokers: ['k.example.com:9092'], tls }, null]);
+      }
+      for (const url of ['https://mq.example.com', 'HTTPS://mq.example.com', 'http://mq.example.com', 'ftp://mq.example.com', 'mq.example.com:15672', undefined, 5]) {
+        cases.push(['rabbitmq', { mgmt_url: url, auth: secret }, null], ['rabbitmq', { mgmt_url: url }, null]);
+      }
+      const header = { method: 'GET', path: '/', headers: [{ k: 'Authorization', secret: 'api' }] };
+      for (const base of ['https://api.example.com', 'HTTPS://api.example.com', 'http://api.example.com', 'ws://api.example.com', null]) {
+        cases.push(['http', header, base], ['http', { ...header, headers: [{ k: 'X-Env', v: 'prod' }] }, base], ['http', { method: 'GET', path: '/' }, base]);
+      }
+      for (const kind of ['ssl', 'dns', 'tcp', 'k8s', 'node'] as const) cases.push([kind, { url: 'http://n.example.com', password: secret, auth: secret }, null]);
+      for (const kind of ['postgres', 'redis', 'rabbitmq', 'kafka', 'http'] as const) cases.push([kind, 'not an object', null], [kind, null, null]);
+      for (const [kind, config, base] of cases) {
+        expect(cleartextCredentials(kind, config, base), `${kind} ${JSON.stringify(config)} ${String(base)}`).toBe(workerCleartext(kind, config, base));
+      }
+    });
   });
 });
 

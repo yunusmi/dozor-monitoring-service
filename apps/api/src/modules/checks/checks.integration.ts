@@ -562,6 +562,90 @@ describe('POST /checks/test', () => {
     expect(JSON.stringify(reached.body)).toContain('cannot be read');
   });
 
+  it('T-384, Q-86: a credential without TLS is refused before its value is decrypted and before any name is resolved; not audited', async () => {
+    const VALUE = 'clear-value-5e1a';
+    const made = await call('/secrets', { method: 'POST', body: { name: 'pg-clear', type: 'password', values: [{ env_id: null, value: VALUE }] } });
+    expect(made.status).toBe(201);
+    // The value cannot be decrypted (the envelope of another secret, as in the 429 test above): reaching valuesForRun answers 400.
+    const donor = await call('/secrets', { method: 'POST', body: { name: 'pg-clear-donor', type: 'password', values: [{ env_id: null, value: 'donor-value-2' }] } });
+    expect(donor.status).toBe(201);
+    await db.tenant(a.orgId, async ({ models, transaction }) => {
+      const other = await models.SecretValue.findOne({ attributes: ['valueEnc'], where: { secretId: donor.body['id'] as string }, transaction });
+      if (other === null) throw new Error('the donor secret has no value');
+      await models.SecretValue.update({ valueEnc: other.valueEnc }, { where: { secretId: made.body['id'] as string }, transaction });
+    });
+    let resolved = 0;
+    dnsHooks.set('clear.example.com', () => {
+      resolved += 1;
+      return Promise.resolve();
+    });
+    const pg = (ssl: boolean) => ({
+      kind: 'postgres',
+      config: { host: 'clear.example.com', port: 5432, db: 'app', user: 'app', password: { secret: 'pg-clear' }, ssl, reject_unauthorized: true },
+      env_id: a.envId,
+      run_from: 'fra',
+    });
+    const refusal = (field: string) => ({
+      ok: false,
+      status: null,
+      latency_ms: null,
+      phases: { dns: null, tcp: null, tls: null, ttfb: null },
+      body_preview: null,
+      assertions: [],
+      error: `cleartext_credentials (field=${field})`,
+    });
+    const clear = await call('/checks/test', { method: 'POST', body: pg(false) });
+    expect(clear.status, JSON.stringify(clear.body)).toBe(200);
+    expect(clear.body).toEqual(refusal('password'));
+    const redis = await call('/checks/test', { method: 'POST', body: { kind: 'redis', config: { host: 'clear.example.com', port: 6379, password: { secret: 'pg-clear' }, tls: false }, env_id: a.envId, run_from: 'fra' } });
+    expect(redis.status, JSON.stringify(redis.body)).toBe(200);
+    expect(redis.body).toEqual(refusal('password'));
+    expect(JSON.stringify([clear.body, redis.body])).not.toContain(VALUE);
+    expect(resolved).toBe(0);
+    // The control: with TLS the same draft reaches the decryption, which fails.
+    const tls = await call('/checks/test', { method: 'POST', body: pg(true) });
+    expect(tls.status).toBe(400);
+    expect(JSON.stringify(tls.body)).toContain('cannot be read');
+    // Nothing was sent, so nothing was audited.
+    const audited = await db.tenant(a.orgId, async ({ models, transaction }) =>
+      (await models.AuditLog.findAll({ where: { action: 'checks.test' }, transaction })).filter((row) => JSON.stringify(row.diff).includes('pg-clear')),
+    );
+    expect(audited).toEqual([]);
+  });
+
+  it('T-384: kafka, k8s and node run from the cloud: an internal name answers exactly like a missing one; brokers are audited normalised', async () => {
+    expect((await call('/secrets', { method: 'POST', body: { name: 'kube-token', type: 'token', values: [{ env_id: null, value: 'kube-value-0c4b' }] } })).status).toBe(201);
+    expect((await call('/secrets', { method: 'POST', body: { name: 'kafka-login', type: 'login', values: [{ env_id: null, value: 'svc:kafka-value-9d2e' }] } })).status).toBe(201);
+    const test = (kind: string, config: Record<string, unknown>) => call('/checks/test', { method: 'POST', body: { kind, config, env_id: a.envId, run_from: 'fra' } });
+    const kafka = (broker: string) => test('kafka', { brokers: [broker], tls: true, min_brokers: 1, sasl: 'scram-sha-256', auth: { secret: 'kafka-login' }, groups: 'events-*' });
+    const k8s = (host: string) => test('k8s', { api_url: `https://${host}:6443`, token: { secret: 'kube-token' }, namespace: 'default', selector: 'app=api', min_ready_pct: 100 });
+    const node = (host: string) => test('node', { url: `https://${host}:9100/metrics` });
+    const notFound = { ok: false, status: null, latency_ms: null, phases: { dns: null, tcp: null, tls: null, ttfb: null }, body_preview: null, assertions: [], error: 'ENOTFOUND' };
+    for (const [name, run] of [
+      ['kafka', kafka],
+      ['k8s', k8s],
+      ['node', node],
+    ] as const) {
+      const inside = await run(name === 'kafka' ? 'inside.example.com:9092' : 'inside.example.com');
+      const missing = await run(name === 'kafka' ? 'missing.example.com:9092' : 'missing.example.com');
+      expect(inside.status, `${name} ${JSON.stringify(inside.body)}`).toBe(200);
+      expect(inside.body, name).toEqual(notFound);
+      expect(missing.body, name).toEqual(inside.body);
+      expect(JSON.stringify(inside.body)).not.toMatch(/kube-value|kafka-value/);
+    }
+    // An IP address is refused from the cloud with its field, like a saved check.
+    const literal = await kafka('10.0.0.1:9092');
+    expect(literal.status).toBe(400);
+    expect(literal.body.error).toMatchObject({ code: 'validation_failed', field: 'body.config.brokers.0' });
+    // The audit entry names the brokers as the run reads them, never as typed, and never a value.
+    await kafka('KAFKA.Audit.Example.com.:09092');
+    const rows = await db.tenant(a.orgId, async ({ models, transaction }) =>
+      (await models.AuditLog.findAll({ where: { action: 'checks.test' }, transaction })).filter((row) => JSON.stringify(row.diff).includes('kafka.audit')),
+    );
+    expect(rows.map((row) => row.diff)).toEqual([{ after: { kind: 'kafka', target: 'kafka.audit.example.com:9092', env_id: a.envId, references: ['kafka-login'] } }]);
+    expect(JSON.stringify(rows[0]?.diff)).not.toContain('kafka-value');
+  });
+
   it('the gate: one run per caller, two per process; the rest is refused at once with 429 and Retry-After', async () => {
     const body = { kind: 'tcp', config: { host: 'gate.example.com', port: 1 }, env_id: a.envId, run_from: 'fra' };
     let release = (): void => undefined;

@@ -520,20 +520,21 @@ describe('X8: Dozor degradation banners on the overview', () => {
     expect(within(region).getByText('Ещё 1 агент не на связи')).toBeTruthy();
   });
 
-  it('a CA secret that expires within 30 days, or has expired, is a quiet banner for an admin; later ones and other types are not', async () => {
+  it('a CA secret that expires within 14 days (like SSL, T-343/T-368), or has expired, is a quiet banner for an admin; later ones and other types are not', async () => {
     const secrets = [
-      { id: 's1', name: 'yc-root-ca', caExpiresAt: inDays(20.5), usedBy: 2 },
+      { id: 's1', name: 'yc-root-ca', caExpiresAt: inDays(10.5), usedBy: 2 },
       { id: 's2', name: 'old-ca', caExpiresAt: inDays(-1), usedBy: 0 },
-      { id: 's3', name: 'far-ca', caExpiresAt: inDays(31), usedBy: 1 },
-      { id: 's4', name: 'edge-ca', caExpiresAt: inDays(30), usedBy: 5 },
+      { id: 's3', name: 'far-ca', caExpiresAt: inDays(15), usedBy: 1 },
+      { id: 's7', name: 'past-edge-ca', caExpiresAt: inDays(14 + 1 / 1440), usedBy: 1 },
+      { id: 's4', name: 'edge-ca', caExpiresAt: inDays(14), usedBy: 5 },
       { id: 's5', name: 'pg-password', caExpiresAt: null, usedBy: 3 },
       { id: 's6', name: 'garbled', caExpiresAt: 'soon', usedBy: 3 },
     ];
     const notices = createFakeNoticeSource([], secrets);
     await mount(createFakeOverviewSource(SAMPLE_OVERVIEW), { role: 'admin', unrestrictedScope: true }, 1440, notices);
     const region = await screen.findByRole('region', { name: 'Состояние Dozor' });
-    expect(within(region).getAllByText(/^Секрет /).map((x) => x.textContent)).toEqual(['Секрет old-ca истёк', 'Секрет yc-root-ca истекает через 20 дней', 'Секрет edge-ca истекает через 30 дней']);
-    const banner = within(region).getByText('Секрет yc-root-ca истекает через 20 дней').closest('.dz-banner');
+    expect(within(region).getAllByText(/^Секрет /).map((x) => x.textContent)).toEqual(['Секрет old-ca истёк', 'Секрет yc-root-ca истекает через 10 дней', 'Секрет edge-ca истекает через 14 дней']);
+    const banner = within(region).getByText('Секрет yc-root-ca истекает через 10 дней').closest('.dz-banner');
     expect(banner?.className).not.toContain('dz-banner-problem');
     expect(banner?.textContent).toContain('От него зависят 2 проверки.');
     expect(within(region).getByText('Проверки его сейчас не используют.')).toBeTruthy();
@@ -579,11 +580,11 @@ describe('X8: Dozor degradation banners on the overview', () => {
   });
 
   it('English', async () => {
-    const notices = createFakeNoticeSource([agent('dev-box')], [{ id: 's1', name: 'yc-root-ca', caExpiresAt: inDays(20.5), usedBy: 1 }]);
+    const notices = createFakeNoticeSource([agent('dev-box')], [{ id: 's1', name: 'yc-root-ca', caExpiresAt: inDays(10.5), usedBy: 1 }]);
     await mount(createFakeOverviewSource(SAMPLE_OVERVIEW), { ...OWNER, locale: 'en' }, 1440, notices);
     const region = await screen.findByRole('region', { name: 'State of Dozor' });
     expect(within(region).getByText('Agent dev-box has been offline for 14 min')).toBeTruthy();
-    expect(within(region).getByText('Secret yc-root-ca expires in 20 days')).toBeTruthy();
+    expect(within(region).getByText('Secret yc-root-ca expires in 10 days')).toBeTruthy();
     expect(within(region).getByText('1 check depends on it.')).toBeTruthy();
   });
 });

@@ -30,13 +30,16 @@ interface ActionDef {
   readonly target?: ActionTarget;
 }
 
-// Targets are assumed paths of other features (services, maintenance, incidents, schedules); listed in the report for Q-46.
+// Targets are paths of other features (services, maintenance, incidents, on-call); listed in the report for Q-46.
+// T-377 (from T-375): `/incidents/history` and `/schedules` were no routes. `/incidents/history` even matched `/incidents/$incidentId`
+// and opened "no such incident". The incident history is a view of the incidents page (`/incidents`, view "Решённые"; the page keeps
+// the view in its state, not in the URL), and the schedules are the on-call page (`/oncall`). Both are open to a viewer.
 const DEFS: readonly ActionDef[] = [
   { id: 'add-check', label: 'actionAddCheck', keywords: 'keywordsAddService', minRole: 'engineer', forService: (s) => ({ target: { to: `/services/${encodeURIComponent(s.id)}/checks/new` }, params: { name: s.title } }) },
   { id: 'silence', label: 'actionSilence', keywords: 'keywordsSilence', minRole: 'engineer', unrestrictedScope: true, forService: (s) => ({ target: { to: '/maintenance/new', search: { service: s.id } }, params: { name: s.title } }) },
   { id: 'add-service', label: 'actionAddService', keywords: 'keywordsAddService', minRole: 'engineer', target: { to: '/services/new' } },
-  { id: 'history', label: 'actionHistory', keywords: 'keywordsHistory', minRole: 'viewer', target: { to: '/incidents/history' } },
-  { id: 'schedules', label: 'actionSchedules', keywords: null, minRole: 'viewer', target: { to: '/schedules' } },
+  { id: 'history', label: 'actionHistory', keywords: 'keywordsHistory', minRole: 'viewer', target: { to: '/incidents' } },
+  { id: 'schedules', label: 'actionSchedules', keywords: null, minRole: 'viewer', target: { to: '/oncall' } },
 ];
 
 export interface ActionContext {

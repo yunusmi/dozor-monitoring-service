@@ -14,6 +14,7 @@
 // AUTO_UPDATE_PARAMS (params.ts).
 import { StatusPageServerOptions } from '@dozor/contracts/status-pages';
 import { isProductionEnvironment } from '@dozor/core/config';
+import { timelineWithEvent } from '../../incidents/realtime.ts';
 import type { Query } from '../core/rows.ts';
 import { AUTO_UPDATE_PARAMS, type AutoUpdateParams } from './params.ts';
 import { STATUS_KIND, StatusUpdateNotifySchema } from './payload.ts';
@@ -35,7 +36,10 @@ export type AutoUpdateOutcome =
       readonly kind: 'done';
       /** Pages that got an update now. */
       readonly written: readonly string[];
-      /** Codes of pages left out (never values): already updated, template blank or broken, more pages than the bound. */
+      /**
+       * Codes (never values) of pages left out (already updated, template blank or broken, more pages than the bound) and of a
+       * timeline realtime event the contract refused (`status.auto_realtime_refused`, the entry is written without it).
+       */
       readonly problems: readonly string[];
     };
 
@@ -128,12 +132,15 @@ export async function publishAutoUpdates(
   if (written.length > 0) {
     // One event for the pages of this opening (the timeline shows "status page updated, automatic"); no person acted.
     const data = { state: params.state, message: firstMessage(pages, written), page_ids: written, update_ids: updateIds, auto: true };
-    await query(`INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data) VALUES ($1, $2, $3, 'status_page', NULL, $4::jsonb)`, [
-      orgId,
-      newId(),
-      message.incidentId,
-      JSON.stringify(data),
-    ]);
+    const eventId = newId();
+    const insert = {
+      sql: `INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data) VALUES ($1, $2, $3, 'status_page', NULL, $4::jsonb)`,
+      values: [orgId, eventId, message.incidentId, JSON.stringify(data)],
+    };
+    // The entry and its incident.event for the panel in one statement (T-378); a refused event is a problem code, the entry stays.
+    const entry = { insert, incidentId: message.incidentId, eventId, eventType: 'status_page' };
+    const statement = timelineWithEvent(orgId, entry, () => problems.add('status.auto_realtime_refused'));
+    await query(statement.sql, statement.values);
   }
   return { kind: 'done', written, problems: [...problems] };
 }

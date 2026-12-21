@@ -13243,7 +13243,11 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/heartbeat/**",
         "apps/web/src/features/onboarding/**",
-        "apps/web/src/features/agents/source.ts"
+        "apps/web/src/features/agents/source.ts",
+        "apps/web/src/features/overview/overview.test.tsx",
+        "apps/web/src/features/agents/AgentsPage.tsx",
+        "apps/web/src/features/agents/messages.ts",
+        "apps/web/src/features/agents/agents.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -13516,21 +13520,35 @@
         "apps/web/src/features/oncall/**",
         "apps/web/src/features/environments/EnvironmentsPage.tsx",
         "apps/web/src/features/environments/messages.ts",
-        "apps/web/src/features/search/actions.ts"
+        "apps/web/src/features/search/actions.ts",
+        "apps/web/src/features/environments/environments.test.tsx",
+        "apps/web/src/features/environments/served.test.tsx",
+        "apps/web/src/features/search/search.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "accessible name of the current on-call block contains its visible text",
         "e2e R1 API schedule test green in all 6 web projects",
         "from T-375: D8 archive button (EnvironmentsPage.tsx:126) accessible name contains the visible «В архив»",
         "from T-375: the search palette targets /incidents/history and /schedules (search/actions.ts:38-39) point at registered routes or are removed"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web 2314 tests; e2e R1 6/6; merged ead1ee13; main gate GREEN"
+      ],
+      "review": "reviewer r1 ACCEPT: D14, D8 label-in-name, palette routes",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-21T13:31:00.619Z"
+      "claimedAt": "2026-12-21T13:31:00.619Z",
+      "verification": {
+        "gate": null,
+        "waived": "web-only change; the only skipped check is the manual Android build, untouched",
+        "review": "reviewer r1 ACCEPT: D14, D8 label-in-name, palette routes",
+        "skipped": [
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)"
+        ],
+        "at": "2026-12-21T15:14:42.118Z"
+      }
     },
     {
       "id": "T-378",
@@ -13547,21 +13565,41 @@
         "apps/worker/src/escalation/**",
         "apps/worker/src/checks/heartbeat/**",
         "apps/worker/src/jobs/janitor/tasks.ts",
-        "apps/worker/src/notifier/realtime/**"
+        "apps/worker/src/notifier/realtime/**",
+        "apps/worker/src/jobs/janitor/janitor.ts",
+        "apps/worker/src/jobs/janitor/tasks.test.ts",
+        "apps/worker/src/jobs/janitor/janitor.integration.ts",
+        "apps/worker/src/agents/sweep.ts",
+        "apps/worker/src/agents/sweep.test.ts",
+        "apps/worker/src/agents/sweep.integration.ts",
+        "apps/worker/src/notifier/email/email*.ts",
+        "apps/worker/src/notifier/status/auto*.ts",
+        "apps/worker/src/jobs/janitor/janitor.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "every incident state change made by the worker reaches the company WebSocket with the API.md event shape",
         "env scope respected",
         "one event per change under redelivery and two workers",
         "integration tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "integration 62/62 + janitor 33/33 (slot t378a); worker unit 1414/1414; merged 3949def2; main gate GREEN"
+      ],
+      "review": "reviewer r1 ACCEPT: events written in the same statement as each change",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-21T13:28:19.217Z"
+      "claimedAt": "2026-12-21T13:28:19.217Z",
+      "verification": {
+        "gate": null,
+        "waived": "worker-only change; the only skipped check is the manual Android build, untouched",
+        "review": "reviewer r1 ACCEPT: events written in the same statement as each change",
+        "skipped": [
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)"
+        ],
+        "at": "2026-12-21T15:14:41.371Z"
+      }
     },
     {
       "id": "T-379",
@@ -13577,7 +13615,7 @@
         "apps/worker/src/incidents/**",
         "packages/core/src/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the engine links at opening using the existing findDeployLink rule",
         "the API backward link stays",
@@ -13587,8 +13625,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T15:26:55.023Z"
     },
     {
       "id": "T-380",
@@ -13718,7 +13756,7 @@
         "apps/api/src/modules/checks/checks.test.ts",
         "apps/api/src/modules/agents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a test of an agent location runs on the agent and returns its result or a clear timeout",
         "kafka/k8s/node tests run",
@@ -13728,8 +13766,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T15:05:05.632Z"
     },
     {
       "id": "T-385",
@@ -13832,17 +13870,28 @@
       "owns": [
         "apps/web/src/features/policies/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "bindings editable on create and edit",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "698a67c4: web policies 64 tests, web typecheck/lint, check-diff OK 11 files, gate --base main GREEN (web 2329)"
+      ],
+      "review": "reviewer r2 ACCEPT: B1 fixed by freezing the edit right at open; 66/66 policies tests",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-21T13:31:00.894Z"
+      "claimedAt": "2026-12-21T13:31:00.894Z",
+      "verification": {
+        "gate": null,
+        "waived": "web-only change; the only skipped check is the manual Android build, untouched",
+        "review": "reviewer r2 ACCEPT: B1 fixed by freezing the edit right at open; 66/66 policies tests",
+        "skipped": [
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)"
+        ],
+        "at": "2026-12-21T15:04:36.214Z"
+      }
     },
     {
       "id": "T-389",
@@ -14345,7 +14394,7 @@
       "owns": [
         "infra/prod/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "multi-stage images with no secrets, no dev dependencies, non-root user, Node >= 22.23 (Q-38)",
         "one-server compose with healthchecks, named volumes, restart policies, secrets only from an environment file the owner writes (an example file listing every variable with no values)",
@@ -14405,9 +14454,10 @@
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "apps/status/src/**"
+        "apps/status/src/**",
+        "apps/status/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "the status app forwards the visitor address taken from a trusted proxy header only when the request comes from a configured trusted proxy (Astro security.allowedDomains or an explicit trusted-proxy setting), never from an untrusted client",
         "one client hammering random slugs cannot exhaust other visitors' rate limit",
@@ -14420,6 +14470,33 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-21T14:09:56.705Z"
+    },
+    {
+      "id": "T-409",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: palette silence action targets an unregistered route /maintenance/new (found during T-377)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-377"
+      ],
+      "owns": [
+        "apps/web/src/features/search/actions.ts",
+        "apps/web/src/features/search/search.test.tsx",
+        "apps/web/src/features/maintenance/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "the palette silence action (X6 mockup: «Тишина для {name} на 1 час») opens the maintenance create dialog with that service preselected and a 1-hour window, on a registered route",
+        "test asserts all palette action targets are registered routes"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-21T15:26:55.966Z"
     }
   ]
 }

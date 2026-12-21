@@ -33,7 +33,7 @@ async function openWith(source: ReturnType<typeof createFakeEnvironmentsSource>,
 }
 
 async function archive(name: string): Promise<HTMLElement> {
-  fireEvent.click(screen.getByRole('button', { name: `Архивировать окружение ${name}` }));
+  fireEvent.click(screen.getByRole('button', { name: `Отправить в архив окружение ${name}` }));
   const dialog = await screen.findByRole('alertdialog');
   fireEvent.click(within(dialog).getByRole('button', { name: 'Архивировать окружение' }));
   return dialog;
@@ -150,9 +150,9 @@ describe('S1 archive', () => {
   it('the key `prod` is production too (core): it is never offered for the archive', async () => {
     const rows = [{ ...PROD, key: 'prod', name: 'Боевое' }, STAGING];
     await openWith(createFakeEnvironmentsSource(rows));
-    expect(screen.queryByRole('button', { name: 'Архивировать окружение Боевое' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Отправить в архив окружение Боевое' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Переименовать окружение Боевое' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Архивировать окружение staging' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Отправить в архив окружение staging' })).toBeTruthy();
   });
 
   it('the fake refuses production like the API does', async () => {

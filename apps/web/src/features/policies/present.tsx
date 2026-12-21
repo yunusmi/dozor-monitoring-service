@@ -6,6 +6,7 @@ import { User } from '@phosphor-icons/react/dist/ssr/User';
 import { WebhooksLogo } from '@phosphor-icons/react/dist/ssr/WebhooksLogo';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import type { ReactNode } from 'react';
+import { isCheckKind, type CheckKind } from './contract';
 import type { MessageKey } from './messages';
 import type { messages } from './messages';
 import type { Directory, Target } from './model';
@@ -87,7 +88,43 @@ const ISSUE_KEYS: Readonly<Record<string, MessageKey>> = {
   bad_target_type: 'issue_bad_target_type',
   bad_id: 'issue_bad_id',
   snapshot_too_large: 'issue_snapshot_too_large',
+  bindings_none: 'issue_bindings_none',
+  bindings_too_many: 'issue_bindings_too_many',
+  binding_duplicate: 'issue_binding_duplicate',
+  binding_unknown_service: 'issue_binding_unknown_service',
+  binding_bad_value: 'issue_binding_bad_value',
 };
+
+/** Names of the kinds of checks a binding may name (the names of features/checks, kept here: this feature has its own texts). */
+export const KIND_KEYS: Readonly<Record<CheckKind, MessageKey>> = {
+  http: 'kindHttp',
+  ssl: 'kindSsl',
+  dns: 'kindDns',
+  tcp: 'kindTcp',
+  postgres: 'kindPostgres',
+  redis: 'kindRedis',
+  rabbitmq: 'kindRabbitmq',
+  kafka: 'kindKafka',
+  k8s: 'kindK8s',
+  node: 'kindNode',
+  heartbeat: 'kindHeartbeat',
+};
+
+/** A kind of a newer server keeps its own word. */
+export function kindText(kind: string, t: Translate): string {
+  return isCheckKind(kind) ? t(KIND_KEYS[kind]) : kind;
+}
+
+export function severityText(severity: string | null, t: Translate): string {
+  return severity === 'critical' ? t('sevCritical') : severity === 'warning' ? t('sevWarning') : severity === null ? t('sevAny') : severity;
+}
+
+/** The service of a binding: "any", its name, a placeholder for a member who may not read names, or "unknown" (gone, or not listed). */
+export function bindingServiceText(serviceId: string | null, dir: Directory | null, t: Translate): string {
+  if (serviceId === null) return t('bindAnyService');
+  if (dir === null) return t('bindService');
+  return dir.services.find((s) => s.id === serviceId)?.name ?? t('bindServiceUnknown');
+}
 
 export function issueText(code: string, t: Translate): string {
   return t(ISSUE_KEYS[code] ?? 'issue_other');

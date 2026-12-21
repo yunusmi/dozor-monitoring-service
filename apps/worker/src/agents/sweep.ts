@@ -7,7 +7,8 @@
 //     FOR NO KEY UPDATE and judged again (status and last_seen_at under the lock), then marked offline, one incident per live environment
 //     (none in an archived one, T-238: filtered in SQL, and read again by the insert under the company row lock; core decideAgentOffline; the company row locked FOR NO KEY UPDATE for the incident number inside IncidentStore.insertIncident),
 //     and one no_data result per check and environment of the agent, and (T-287) one realtime `agent.status offline` outbox row for the
-//     panel (notifier/realtime), so the event exists exactly when the judgement commits.
+//     panel (notifier/realtime), so the event exists exactly when the judgement commits; (T-378) every incident it opens also writes
+//     its `incident.opened` in the statement of the insert.
 // The API and every worker instance take the same agent row lock first and re-read the status under it: whoever comes second finds the
 // agent offline and does nothing, so there is never a second incident (the unique index one_open_per_agent is the last guard).
 // Every agent is judged on its own: a throw is logged and the others go on; the agent stays online and is judged again next tick.
@@ -238,7 +239,9 @@ export class AgentOfflineSweep {
       if (policy === undefined) throw new RangeError('core opened an incident in an environment the agent does not have');
       const i = env.incident;
       // null: the environment was archived after the read above (the insert reads it again under the company row lock): nothing is written.
-      if ((await store.insertIncident({ incident: i, title: AGENT_OFFLINE_TITLE, policy })) === null) {
+      // T-378: the insert also writes the panel's incident.opened (its environment, its number, the judgement time) in its statement.
+      const stamp = { at: now, logger: this.#o.logger };
+      if ((await store.insertIncident({ incident: i, title: AGENT_OFFLINE_TITLE, policy }, stamp)) === null) {
         this.#o.logger.info('incident.open_refused', { orgId: agent.orgId, agentId: agent.id, envId: i.envId, reason: 'archived' });
         continue;
       }

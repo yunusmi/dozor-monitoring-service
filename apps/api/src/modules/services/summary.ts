@@ -1,10 +1,11 @@
 // The state of services in lists (T-413): `summary {state, checks}` of S2 (GET /services, GET /services/{id}) and the node state of K2
-// (GET /services/graph). The rules and the reads are those of GET /overview, not a copy: serviceFigures and stateOf (overview.ts),
-// readOpenIncidents and readCheckSummaries (module overview). Four statements for any number of services, none per service.
+// (GET /services/graph). The rules and the reads are those of GET /overview, not a copy: serviceRecentHours (the part of serviceFigures
+// the state needs) and stateOf (overview.ts), readOpenIncidents and readCheckSummaries (module overview). Three statements for any number
+// of services, none per service. Members only: a token gets no summary (Q-58, writes do not imply reads; incidents need incidents:read).
 import type { Subject } from '@dozor/core/config';
-import { FoundationError, type RequestContext } from '../../app/index.ts';
+import type { RequestContext } from '../../app/index.ts';
 import { readCheckSummaries, readOpenIncidents } from '../overview/read.ts';
-import { serviceFigures, stateOf } from './overview.ts';
+import { serviceRecentHours, stateOf } from './overview.ts';
 import type { StoredService, Tenant } from './store.ts';
 
 export interface ServiceSummary {
@@ -13,19 +14,18 @@ export interface ServiceSummary {
 }
 
 /**
- * Whose view of incidents the state takes: a member, or a token as a viewer with its environments (as services/access.ts
- * `serviceView` and checks/access.ts `checkView` see a token, DECISIONS 2026-12-04, interim until T-178).
+ * Whose view of incidents the state takes: a member only. Anything else (an API token, whatever its scopes) gets null and the caller
+ * leaves the list fields out: incident severity and check results are not for a token with a write scope (Q-58 open, T-413 review).
  */
-export function subjectOf(ctx: RequestContext): Subject {
-  if (ctx.member !== null) return { role: ctx.member.role, envScope: ctx.member.envScope };
-  if (ctx.principal.kind === 'token') return { role: 'viewer', envScope: ctx.principal.envScope };
-  throw new FoundationError('a summary is read for a member or a token');
+export function subjectOf(ctx: RequestContext): Subject | null {
+  return ctx.member === null ? null : { role: ctx.member.role, envScope: ctx.member.envScope };
 }
 
 /**
  * Per service: its state over the environments shown: its worst open incident the subject sees, else `ok` with a result with data in
  * the last 24 hours, else `no_data`. `shown`: the environments in view, already inside the caller's scope and live (an archived
- * environment is never in it); every figure comes from them only (Q-51). Three statements (two without an environment shown).
+ * environment is never in it); every figure comes from them only (Q-51). Two statements (none without an environment shown):
+ * the last 24 hours and the open incidents; the 30 days of uptime are not read.
  * A service without any data still gets an answer (`no_data`): absent means "not asked", never "healthy".
  */
 export async function serviceStates(
@@ -40,7 +40,7 @@ export async function serviceStates(
   if (services.length === 0) return out;
   const ids = services.map((s) => s.id);
   const envsOf = new Map(services.map((s) => [s.id, s.envs.map((e) => e.envId)] as const));
-  const figures = await serviceFigures(tenant, ids, shown, now);
+  const hours = await serviceRecentHours(tenant, ids, shown, now);
   // Only the incidents of these services decide their state: the environments of any other service an incident names are not read
   // (that incident is not theirs, whether the subject sees it or not).
   const incidents =
@@ -49,7 +49,7 @@ export async function serviceStates(
       : await readOpenIncidents(tenant, subject, shown, companyEnvIds, (named) =>
           Promise.resolve(new Map(named.flatMap((id) => { const envs = envsOf.get(id); return envs === undefined ? [] : [[id, envs] as const]; }))),
         );
-  for (const id of ids) out.set(id, stateOf(id, incidents, figures.get(id)));
+  for (const id of ids) out.set(id, stateOf(id, incidents, { recent: hours.get(id)?.results ?? 0 }));
   return out;
 }
 

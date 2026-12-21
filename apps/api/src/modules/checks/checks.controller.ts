@@ -28,6 +28,7 @@ import { PROBE_TOOLS, type ProbeTools, refusedAsCleartext, type TestDraft, runsF
 import { assertHeadersUsable, assertLimitedMayUse, lockReferenced, secretRefs, valuesForRun } from './secrets.ts';
 import { plannedSslChecks, SSL_DEFAULTS } from './ssl.ts';
 import { readCheckStats, type ShownCheck } from './stats.ts';
+import { subjectOf } from '../services/summary.ts';
 import { type CheckKind, countChecksOf, loadAgents, loadAllChecks, loadCloudPaused, loadCheck, loadChecksOf, loadServicesForReasons, type StoredCheck, type Tenant } from './store.ts';
 import { agentIdsOf, checkAddresses, checkHeartbeat, checkHttpEndpoints, checkTiming, hostOrThrow, viaOf } from './validate.ts';
 import { COUNT_SCAN_LIMIT, enforceLimits, subjectToLimits } from './unverified.ts';
@@ -249,6 +250,8 @@ export class ChecksController {
       // T-413: the stats of a row come from the environments it is shown in (the asked one, else every one the caller sees it in).
       rows.push({ view: checkView(check, callerScope(ctx) === null ? null : view.envIds), shown: { checkId: check.id, envIds: env === undefined ? view.envIds : [env] } });
     }
+    // Results are for members only: a token (checks:write) gets no stats, writes do not imply reads (Q-58, T-413 review).
+    if (subjectOf(ctx) === null) return rows.map((row) => row.view);
     const stats = await readCheckStats(tenant, rows.map((row) => row.shown), ctx.now);
     return rows.map((row) => {
       const s = stats.get(row.shown.checkId);

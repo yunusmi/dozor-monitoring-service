@@ -20,8 +20,6 @@ function svc(n: number, envs: readonly string[] = [PROD, DEV]): StoredService {
 }
 
 interface Data {
-  /** service id -> [total, failed, no_data] over 30 days */
-  readonly uptime?: Readonly<Record<string, readonly [number, number, number]>>;
   /** service id -> [total, no_data] of the last 24 hours */
   readonly hours?: Readonly<Record<string, readonly [number, number]>>;
   readonly incidents?: readonly { serviceId: string | null; envId: string; severity: 'warning' | 'critical' }[];
@@ -29,14 +27,14 @@ interface Data {
   readonly checks?: Readonly<Record<string, number>>;
 }
 
-/** A tenant that answers the four reads of the overview from `data`; any other statement or a model call fails the test. */
+/**
+ * A tenant that answers the three reads of the overview the summary needs from `data`. Any other statement fails the test, the 30 days
+ * of uptime (`uptime_daily_of_org`) too: the state does not need them. A model call fails as well.
+ */
 function fakeTenant(data: Data): { tenant: Tenant; calls: { sql: string; values: readonly unknown[] }[] } {
   const calls: { sql: string; values: readonly unknown[] }[] = [];
   const query = (sql: string, values: readonly unknown[] = []): Promise<Record<string, unknown>[]> => {
     calls.push({ sql, values });
-    if (sql.includes('uptime_daily_of_org')) {
-      return Promise.resolve(Object.entries(data.uptime ?? {}).map(([id, [total, failed, noData]]) => ({ service_id: id, total, failed, no_data: noData })));
-    }
     if (sql.includes('check_results_1h_of_org')) {
       return Promise.resolve(Object.entries(data.hours ?? {}).map(([id, [total, noData]]) => ({ service_id: id, total, no_data: noData, latency_max: null, latency_histogram: null })));
     }
@@ -67,7 +65,6 @@ describe('serviceSummaries', () => {
   it('the rules of the overview: worst open incident, else ok with a result with data in 24 hours, else no_data; checks counted', async () => {
     const services = [svc(1), svc(2), svc(3), svc(4), svc(5)];
     const { tenant } = fakeTenant({
-      uptime: { [sid(1)]: [100, 0, 0], [sid(4)]: [100, 0, 0] },
       hours: { [sid(1)]: [10, 0], [sid(2)]: [10, 0], [sid(3)]: [10, 0], [sid(4)]: [5, 5] },
       incidents: [
         { serviceId: sid(2), envId: PROD, severity: 'warning' },
@@ -82,7 +79,7 @@ describe('serviceSummaries', () => {
       [sid(1)]: { state: 'ok', checks: 3 },
       [sid(2)]: { state: 'warning', checks: 1 },
       [sid(3)]: { state: 'critical', checks: 0 },
-      // 30 days of uptime but only no_data in the last 24 hours: nothing is known about now (T-183)
+      // only no_data in the last 24 hours: nothing is known about now (T-183)
       [sid(4)]: { state: 'no_data', checks: 0 },
       // nothing at all: still answered, as no data
       [sid(5)]: { state: 'no_data', checks: 0 },
@@ -94,7 +91,7 @@ describe('serviceSummaries', () => {
     const { tenant, calls } = fakeTenant({ incidents: [{ serviceId: sid(1), envId: PROD, severity: 'critical' }], hours: { [sid(1)]: [1, 0] } });
     const out = await serviceSummaries(tenant, OWNER, [svc(1)], [DEV], [PROD, DEV], NOW);
     expect(out.get(sid(1))).toEqual({ state: 'ok', checks: 0 });
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(3);
     for (const call of calls) expect(call.values.some((v) => Array.isArray(v) && v.length === 1 && v[0] === DEV), call.sql).toBe(true);
   });
 
@@ -106,16 +103,16 @@ describe('serviceSummaries', () => {
     expect((await serviceStates(other, DEV_ONLY, [svc(1)], [DEV], [PROD, DEV], NOW)).get(sid(1))).toBe('critical');
   });
 
-  it('a fixed number of statements: four for one service and for 100, three for states only, none for no service or no environment', async () => {
+  it('a fixed number of statements: three for one service and for 100, two for states only, none for no service or no environment', async () => {
     for (const n of [1, 100]) {
       const { tenant, calls } = fakeTenant({ incidents: [{ serviceId: sid(5000), envId: PROD, severity: 'critical' }] });
       const out = await serviceSummaries(tenant, OWNER, Array.from({ length: n }, (_, i) => svc(i + 1)), [PROD, DEV], [PROD, DEV], NOW);
       expect(out.size).toBe(n);
-      expect(calls).toHaveLength(4);
+      expect(calls).toHaveLength(3);
     }
     const states = fakeTenant({});
     await serviceStates(states.tenant, OWNER, [svc(1), svc(2)], [PROD], [PROD, DEV], NOW);
-    expect(states.calls).toHaveLength(3);
+    expect(states.calls).toHaveLength(2);
     const none = fakeTenant({});
     expect((await serviceSummaries(none.tenant, OWNER, [], [PROD], [PROD, DEV], NOW)).size).toBe(0);
     expect(Object.fromEntries(await serviceSummaries(none.tenant, DEV_ONLY, [svc(1)], [], [PROD, DEV], NOW))).toEqual({ [sid(1)]: { state: 'no_data', checks: 0 } });
@@ -131,9 +128,9 @@ describe('serviceSummaries', () => {
 describe('subjectOf', () => {
   const ctx = (over: Partial<RequestContext>): RequestContext => ({ member: null, principal: { kind: 'user' }, ...over }) as unknown as RequestContext;
 
-  it('a member as it is; a token as a viewer of its environments; anything else is refused', () => {
+  it('a member as it is; a token (any scope) or anything else gets none: no summary for it (Q-58)', () => {
     expect(subjectOf(ctx({ member: { userId: sid(1), role: 'engineer', envScope: [DEV] } }))).toEqual({ role: 'engineer', envScope: [DEV] });
-    expect(subjectOf(ctx({ principal: { kind: 'token', tokenId: sid(2), orgId: ORG, scopes: [], envScope: null } }))).toEqual({ role: 'viewer', envScope: null });
-    expect(() => subjectOf(ctx({}))).toThrow();
+    expect(subjectOf(ctx({ principal: { kind: 'token', tokenId: sid(2), orgId: ORG, scopes: [], envScope: null } }))).toBeNull();
+    expect(subjectOf(ctx({}))).toBeNull();
   });
 });

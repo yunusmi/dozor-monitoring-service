@@ -29,22 +29,7 @@ export async function serviceFigures(tenant: Tenant, serviceIds: readonly string
       GROUP BY c.service_id`,
     [new Date(now.getTime() - UPTIME_DAYS * DAY_MS), [...envIds], [...serviceIds]],
   );
-  // p95 from the hourly aggregate (`histogram(latency_ms, 0, 10000, 100)`: one bucket below 0, 100 buckets of 100 ms, one at 10 s
-  // and above), never from the raw rows: the overview is the home page. Since migration 0003-98 (T-323) the histogram counts the results
-  // with a latency only: timeouts and no_data rows are not in it, so they never pull the p95 down.
-  const hours = await tenant.query(
-    `SELECT c.service_id, h.total, h.no_data, h.latency_max, h.latency_histogram
-       FROM public.check_results_1h_of_org h JOIN public.checks c ON c.org_id = h.org_id AND c.id = h.check_id
-      WHERE h.bucket >= $1 AND h.env_id = ANY ($2::uuid[]) AND c.service_id = ANY ($3::uuid[])`,
-    [recentSince(now), [...envIds], [...serviceIds]],
-  );
-  const recent = new Map<string, RecentHours>();
-  for (const row of hours) {
-    const id = String(row['service_id']);
-    const entry = recent.get(id) ?? emptyHours();
-    addHour(entry, row);
-    recent.set(id, entry);
-  }
+  const recent = await serviceRecentHours(tenant, serviceIds, envIds, now);
   const ids = new Set([...uptime.map((row) => String(row['service_id'])), ...recent.keys()]);
   for (const id of ids) {
     const u = uptime.find((row) => String(row['service_id']) === id);
@@ -57,6 +42,31 @@ export async function serviceFigures(tenant: Tenant, serviceIds: readonly string
     });
   }
   return out;
+}
+
+/**
+ * The last 24 hours per service, from the results of its checks in the environments shown: one statement. The part of `serviceFigures`
+ * that the state needs (`stateOf` reads `recent` only), so a reader of states only skips the 30 days of uptime (T-413).
+ */
+export async function serviceRecentHours(tenant: Tenant, serviceIds: readonly string[], envIds: readonly string[], now: Date): Promise<Map<string, RecentHours>> {
+  const recent = new Map<string, RecentHours>();
+  if (serviceIds.length === 0 || envIds.length === 0) return recent;
+  // p95 from the hourly aggregate (`histogram(latency_ms, 0, 10000, 100)`: one bucket below 0, 100 buckets of 100 ms, one at 10 s
+  // and above), never from the raw rows: the overview is the home page. Since migration 0003-98 (T-323) the histogram counts the results
+  // with a latency only: timeouts and no_data rows are not in it, so they never pull the p95 down.
+  const hours = await tenant.query(
+    `SELECT c.service_id, h.total, h.no_data, h.latency_max, h.latency_histogram
+       FROM public.check_results_1h_of_org h JOIN public.checks c ON c.org_id = h.org_id AND c.id = h.check_id
+      WHERE h.bucket >= $1 AND h.env_id = ANY ($2::uuid[]) AND c.service_id = ANY ($3::uuid[])`,
+    [recentSince(now), [...envIds], [...serviceIds]],
+  );
+  for (const row of hours) {
+    const id = String(row['service_id']);
+    const entry = recent.get(id) ?? emptyHours();
+    addHour(entry, row);
+    recent.set(id, entry);
+  }
+  return recent;
 }
 
 /** The window of the p95 and of `recent`: the hourly buckets that start in the last 24 hours (T-413: also the bars of a check). */
@@ -128,7 +138,7 @@ export interface OpenIncident {
 }
 
 /** State of a service: its worst open incident, else `ok` with a result in the last 24 hours, else `no_data`. */
-export function stateOf(serviceId: string, incidents: readonly OpenIncident[], figures: Figures | undefined): 'ok' | 'warning' | 'critical' | 'no_data' {
+export function stateOf(serviceId: string, incidents: readonly OpenIncident[], figures: Pick<Figures, 'recent'> | undefined): 'ok' | 'warning' | 'critical' | 'no_data' {
   const own = incidents.filter((i) => i.serviceId === serviceId);
   if (own.some((i) => i.severity === 'critical')) return 'critical';
   if (own.length > 0) return 'warning';

@@ -30,7 +30,7 @@ check in), from `check_results_1h_of_org` of the last 24 hours (`RECENT_WINDOW_M
 `p95_ms` adds the hours up as the overview does (`addHour`, `p95Of`: answers with a latency only, T-323). `recent`: one bar per
 hourly bucket (`RECENT_BUCKET_MS`), oldest first, at most `RECENT_BARS` (24): `down` with a failure, `up` with results with data and
 none failed, no bar for an hour of only no_data or without results. A check without any hour gets `{p95_ms: null, recent: []}`. One
-statement for the whole list, the (check, environment) pairs kept in SQL. The "degraded" bar of the mockup is not served (open).
+statement for the whole list, the (check, environment) pairs kept in SQL. Members only: an API token gets no `stats` (Q-58). The "degraded" bar of the mockup is not served (open).
 
 ## Rules
 

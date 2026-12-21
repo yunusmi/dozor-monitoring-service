@@ -3,6 +3,7 @@
 // GET /overview, the env parameter, a member limited to one environment, an archived environment, another company (RLS) and the
 // number of statements of the readers.
 import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { Check } from '@dozor/contracts/checks';
 import { Page } from '@dozor/contracts/common';
@@ -61,6 +62,25 @@ async function call(path: string, user: Person = owner, org: Company = a): Promi
   const response = await fetch(`${base}/api/v1${path}`, { headers: { 'x-dozor-org': org.slug, [USER_HEADER]: user.userId } });
   const text = await response.text();
   return { status: response.status, body: text === '' ? {} : (JSON.parse(text) as unknown) };
+}
+
+/** A read with an API token (Bearer), the raw JSON as it came. */
+async function callWithToken(path: string, token: string): Promise<Answer> {
+  const response = await fetch(`${base}/api/v1${path}`, { headers: { authorization: `Bearer ${token}` } });
+  const text = await response.text();
+  return { status: response.status, body: text === '' ? {} : (JSON.parse(text) as unknown) };
+}
+
+/** A token of company A made by its owner over HTTP; its secret. */
+async function newToken(scopes: readonly string[]): Promise<string> {
+  const response = await fetch(`${base}/api/v1/orgs/${a.orgId}/api-tokens`, {
+    method: 'POST',
+    headers: { 'x-dozor-org': a.slug, [USER_HEADER]: owner.userId, 'idempotency-key': randomUUID(), 'content-type': 'application/json' },
+    body: JSON.stringify({ name: `list-fields-${randomUUID().slice(0, 6)}`, scopes, env_scope: null, expires_at: null }),
+  });
+  const body: unknown = await response.json();
+  expect(response.status, JSON.stringify(body)).toBe(201);
+  return z.object({ token: z.string() }).parse(body).token;
 }
 
 async function ok<T extends z.ZodType>(schema: T, path: string, user: Person = owner, org: Company = a): Promise<z.infer<T>> {
@@ -350,7 +370,31 @@ describe('the list fields of S2, S3/G1 and K2 (T-413)', () => {
       }
       return out;
     });
-    expect(counts).toEqual([4, 4, 3, 3, 1, 1]);
+    // summaries: the last 24 hours, open incidents, checks; states: without the checks; never the 30 days of uptime
+    expect(counts).toEqual([3, 3, 2, 2, 1, 1]);
+  });
+
+  it('a token gets neither summary nor stats, whatever its scopes (Q-58); a session still gets both', async () => {
+    const token = await newToken(['services:write', 'checks:write', 'incidents:read', 'metrics:read']);
+    const list = await callWithToken('/services?limit=100', token);
+    expect(list.status, JSON.stringify(list.body)).toBe(200);
+    const items = ServicePage.parse(list.body).items;
+    expect(items.map((s) => s.name)).toContain('beta');
+    // checked on the raw JSON: not even an empty key
+    const rawItems = z.object({ items: z.array(z.record(z.string(), z.unknown())) }).parse(list.body).items;
+    expect(rawItems.some((s) => 'summary' in s)).toBe(false);
+    const one = await callWithToken(`/services/${beta}`, token);
+    expect(one.status).toBe(200);
+    expect(z.record(z.string(), z.unknown()).parse(one.body)).not.toHaveProperty('summary');
+    const rows = await callWithToken(`/services/${alpha}/checks`, token);
+    expect(rows.status, JSON.stringify(rows.body)).toBe(200);
+    const rawRows = z.array(z.record(z.string(), z.unknown())).parse(rows.body);
+    expect(rawRows.map((r) => r['id'])).toContain(alphaCheck);
+    expect(rawRows.some((r) => 'stats' in r)).toBe(false);
+    // the same reads in a session of the owner carry both
+    expect((await ok(Service, `/services/${beta}`)).summary).toEqual({ state: 'critical', checks: 1 });
+    expect((await ok(ServicePage, '/services?limit=100')).items.every((s) => s.summary !== undefined)).toBe(true);
+    expect((await ok(Checks, `/services/${alpha}/checks`)).every((r) => r.stats !== undefined)).toBe(true);
   });
 
   it('an archived environment counts no more: its incidents, results and bars are gone, and it cannot be asked for', async () => {

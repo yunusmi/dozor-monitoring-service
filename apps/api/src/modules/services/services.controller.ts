@@ -85,9 +85,10 @@ export class ServicesController {
     // Every row is seen through the same scope: only the addresses of the environments in it, never of an archived one.
     const visible = scope ?? envIds;
     // T-413: the summary of the rows of this page (not the one read ahead for the cursor), over the environments of the list: the
-    // asked one inside the scope, else every one in scope (as GET /overview).
+    // asked one inside the scope, else every one in scope (as GET /overview). Members only: a token gets none (Q-58).
+    const subject = subjectOf(ctx);
     const listed = services.slice(0, ctx.query.limit);
-    const summaries = await serviceSummaries(tenant, subjectOf(ctx), listed, visible.filter((id) => env === undefined || id === env), envIds, ctx.now);
+    const summaries = subject === null ? new Map<string, ServiceSummary>() : await serviceSummaries(tenant, subject, listed, visible.filter((id) => env === undefined || id === env), envIds, ctx.now);
     return toPage(services, ctx.query.limit, (s) => ({ at: s.createdAt, id: s.id }), (s) => withSummary(serviceView(s, s.envs.map((e) => e.envId).filter((id) => visible.includes(id))), summaries.get(s.id)));
   }
 
@@ -97,8 +98,9 @@ export class ServicesController {
     const envIds = await companyEnvIds(tenant);
     const scope = listScope(ctx, envIds);
     const service = assertSees(ctx, await loadService(tenant, ctx.params.id), envIds);
-    // T-413: the same summary as its row of the list without `env` (every environment in scope).
-    const summaries = await serviceSummaries(tenant, subjectOf(ctx), [service], scope ?? envIds, envIds, ctx.now);
+    // T-413: the same summary as its row of the list without `env` (every environment in scope); a token gets none (Q-58).
+    const subject = subjectOf(ctx);
+    const summaries = subject === null ? new Map<string, ServiceSummary>() : await serviceSummaries(tenant, subject, [service], scope ?? envIds, envIds, ctx.now);
     return withSummary(shown(ctx, service, envIds), summaries.get(service.id));
   }
 

@@ -84,6 +84,16 @@ export const CreateCheckRequest = checkVariants('req', createFields, createHeart
 /** `kind` is required and cannot change; `config`, when sent, replaces the whole config. */
 export const UpdateCheckRequest = checkPatchVariants(patchFields, patchHeartbeatFields).check(z.refine(flapOrder, flapMessage));
 
+/** At most this many bars in `CheckStats.recent`. */
+export const MAX_CHECK_RECENT = 48;
+/**
+ * S3/G1 (T-413): what the list of checks shows per row, over the environments the row is shown in. `p95_ms`: the p95 latency of the
+ * last 24 hours (results with a latency only), null without one (a heartbeat stores none). `recent`: one bar per hour of the last
+ * 24 hours, oldest first: `down` when the hour had a failure, `up` when it had results with data and none failed; an hour with only
+ * no_data or without results is left out. Optional: only the list of a service fills it.
+ */
+export const CheckStats = z.object({ p95_ms: z.int().min(0).nullable(), recent: list(z.enum(['up', 'down']), MAX_CHECK_RECENT) });
+
 const storedFields = {
   id: Uuid,
   service_id: Uuid,
@@ -97,6 +107,7 @@ const storedFields = {
   min_locations: z.int().min(1),
   created_at: Timestamp,
   updated_at: Timestamp,
+  stats: CheckStats.optional(),
 } as const;
 const storedHeartbeatFields = {
   id: Uuid,
@@ -105,6 +116,7 @@ const storedHeartbeatFields = {
   env_ids: CheckEnvIds.nullable(),
   created_at: Timestamp,
   updated_at: Timestamp,
+  stats: CheckStats.optional(),
 } as const;
 export const Check = checkVariants('res', storedFields, storedHeartbeatFields);
 

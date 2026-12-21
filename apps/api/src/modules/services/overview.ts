@@ -36,18 +36,13 @@ export async function serviceFigures(tenant: Tenant, serviceIds: readonly string
     `SELECT c.service_id, h.total, h.no_data, h.latency_max, h.latency_histogram
        FROM public.check_results_1h_of_org h JOIN public.checks c ON c.org_id = h.org_id AND c.id = h.check_id
       WHERE h.bucket >= $1 AND h.env_id = ANY ($2::uuid[]) AND c.service_id = ANY ($3::uuid[])`,
-    [new Date(now.getTime() - DAY_MS), [...envIds], [...serviceIds]],
+    [recentSince(now), [...envIds], [...serviceIds]],
   );
-  const recent = new Map<string, { results: number; max: number | null; histogram: number[] }>();
+  const recent = new Map<string, RecentHours>();
   for (const row of hours) {
     const id = String(row['service_id']);
-    const entry = recent.get(id) ?? { results: 0, max: null, histogram: [] };
-    // Results with data only: a service whose last 24 hours are all no_data (an agent offline) knows nothing about now.
-    entry.results += num(row['total']) - num(row['no_data']);
-    const peak = row['latency_max'];
-    if (peak !== null && peak !== undefined && Number.isFinite(Number(peak))) entry.max = Math.max(entry.max ?? 0, Number(peak));
-    const buckets = row['latency_histogram'];
-    if (Array.isArray(buckets)) buckets.forEach((count, i) => (entry.histogram[i] = (entry.histogram[i] ?? 0) + num(count)));
+    const entry = recent.get(id) ?? emptyHours();
+    addHour(entry, row);
     recent.set(id, entry);
   }
   const ids = new Set([...uptime.map((row) => String(row['service_id'])), ...recent.keys()]);
@@ -57,12 +52,37 @@ export async function serviceFigures(tenant: Tenant, serviceIds: readonly string
     out.set(id, {
       counted: num(u?.['total']) - num(u?.['no_data']),
       failed: num(u?.['failed']),
-      p95: l === undefined ? null : percentileOf(l.histogram, 0.95, l.max),
+      p95: p95Of(l),
       recent: l?.results ?? 0,
     });
   }
   return out;
 }
+
+/** The window of the p95 and of `recent`: the hourly buckets that start in the last 24 hours (T-413: also the bars of a check). */
+export const RECENT_WINDOW_MS = DAY_MS;
+export const recentSince = (now: Date): Date => new Date(now.getTime() - RECENT_WINDOW_MS);
+
+/** Rows of the hourly aggregate (check_results_1h) added up: results with data, the slowest answer and the latency histogram. */
+export interface RecentHours {
+  results: number;
+  max: number | null;
+  histogram: number[];
+}
+export const emptyHours = (): RecentHours => ({ results: 0, max: null, histogram: [] });
+
+/** Adds one row of check_results_1h (`total`, `no_data`, `latency_max`, `latency_histogram`). */
+export function addHour(entry: RecentHours, row: Readonly<Record<string, unknown>>): void {
+  // Results with data only: a service whose last 24 hours are all no_data (an agent offline) knows nothing about now.
+  entry.results += num(row['total']) - num(row['no_data']);
+  const peak = row['latency_max'];
+  if (peak !== null && peak !== undefined && Number.isFinite(Number(peak))) entry.max = Math.max(entry.max ?? 0, Number(peak));
+  const buckets = row['latency_histogram'];
+  if (Array.isArray(buckets)) buckets.forEach((count, i) => (entry.histogram[i] = (entry.histogram[i] ?? 0) + num(count)));
+}
+
+/** The p95 of added hours; null without an answer with a latency (T-323: the histogram holds those only). */
+export const p95Of = (entry: RecentHours | undefined): number | null => (entry === undefined ? null : percentileOf(entry.histogram, 0.95, entry.max));
 
 const BUCKET_MS = 100;
 const TOP_MS = 10_000;

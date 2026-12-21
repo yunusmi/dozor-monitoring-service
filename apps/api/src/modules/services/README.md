@@ -22,7 +22,7 @@ DELETE /services/{id}                        → 204                            
 PUT    /services/{id}/envs/{env} {base_url, enabled} → ServiceEnv                 services.manage
 PUT    /services/{id}/deps [{depends_on_id, confirmed?}] → ServiceDep[]           services.manage
 PATCH  /services/{id}/deps/{to} {confirmed}  → ServiceDep                         services.manage                  TODO-contracts
-GET    /services/graph?env=                  → {nodes[{id,name,type}], edges[{from,to,source,confirmed}]}   view (company)
+GET    /services/graph?env=                  → {nodes[{id,name,type,state}], edges[{from,to,source,confirmed}]}   view (company)
 GET    /services/{id}/history?env=&from=&to=&cursor=&limit=
                                              → {service_id, env_ids, from, to, uptime, days[], items[], next_cursor}   services.view (objects)
 ```
@@ -115,6 +115,13 @@ against the rules of core, field named), `conflict` (taken name or key, `prod`/`
   its checks in the environments shown. Open incidents of those environments that objectView lets the member see. State: the worst
   open incident of the service, else `ok` with a result in the last 24 hours, else `no_data`. At most 1000 services by name;
   `truncated: true` says there are more. Raw statements of the scope: the API has no models for results and incidents.
+- **List fields (T-413, `summary.ts`).** `summary {state, checks}` on every row of `GET /services` (the rows of the page only) and on
+  `GET /services/{id}`, `state` on every node of the graph: the readers and rules of the overview, not a copy (`serviceFigures`,
+  `stateOf`, the module overview's `readOpenIncidents` and `readCheckSummaries`). Environments shown: the list's `env` inside the
+  scope, else every environment in scope (`GET /services/{id}` like its row without `env`; the graph `env` or every live one). A token
+  is a viewer of its environments, as in `serviceView`. Four statements per page (three for the graph), whatever the number of
+  services; an incident naming a service outside them costs no read. Archived environments are never shown, so their results and
+  incidents count nowhere. Same limit as the overview: at most 1000 open incidents of the environments shown are read (newest first).
 - **Tokens.** `services:write` shows nothing in core (`tokenObjectView`, Q-58 open), but the contract lets the token list services:
   one service follows the list, objectView over the environments of the token as the pipeline read it again (T-165). Changes use
   `tokenCanChange` with `loadTokenAccess(..., 'share')`, which locks the membership before the token (T-165 order).

@@ -13633,18 +13633,30 @@
         "apps/worker/src/results/writer.statements.integration.ts",
         "apps/api/src/modules/deploys/link.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "the engine links at opening using the existing findDeployLink rule",
         "the API backward link stays",
         "tests incl. the 30-min boundary"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 6d33db57; worker incidents 113, core 29, api deploys 58; IT deploy-link + writer.statements 16/16 on t379a; main gate GREEN"
+      ],
+      "review": "reviewer ACCEPT (no blockers), lock order checked",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-21T15:26:55.023Z"
+      "claimedAt": "2026-12-21T15:26:55.023Z",
+      "verification": {
+        "gate": null,
+        "waived": "manual Android and prod compose checks do not apply to this backend change; main gate GREEN",
+        "review": "reviewer ACCEPT (no blockers), lock order checked",
+        "skipped": [
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-21T18:10:16.898Z"
+      }
     },
     {
       "id": "T-380",

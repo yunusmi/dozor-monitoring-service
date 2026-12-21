@@ -13483,14 +13483,15 @@
         "packages/ui/**",
         "apps/web/src/features/**/*.css"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "axe color-contrast clean in the light theme on every e2e screen",
         "dark theme unchanged or better"
       ],
       "evidence": [
         "ccb7f3e2: ui contrast/tokens/kit browser tests 128 pass, web 2306/2306, lint/typecheck, check-diff OK 20 files, gate GREEN; E2E axe run pending (stand)",
-        "r1: app-switcher env line hover 4.10 light / 3.64 dark; missing muted-on-neutral-800 pairs; degraded vs up bars luminance"
+        "r1: app-switcher env line hover 4.10 light / 3.64 dark; missing muted-on-neutral-800 pairs; degraded vs up bars luminance",
+        "review r1 changes, r2 CONFIRMED; 10256358: ui 128 browser + contrast 18, web 2306, admin 56, site 23, status 115; E2E desktop-light/dark on t376a: no color-contrast violation (6 failures are D14 axe on on-call, T-377, and T-375 symptom assertions owned by T-374)"
       ],
       "review": null,
       "blockers": [

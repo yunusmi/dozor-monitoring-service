@@ -6769,14 +6769,16 @@
         "packages/contracts/src/environments/index.ts",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "copy.rules copies the alert rules of the source environment as the spec says",
         "the dry run lists them",
         "schedules follow the spec or are reported as not copied",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "df7eef9c: services unit 25/25, contracts 373/373, check-diff OK, gate GREEN; services IT pending (Docker down)"
+      ],
       "review": null,
       "blockers": [
         "waits for T-183 (environments.controller.ts) and Q-84; owns extended to controller, contracts environments, services tests and README; proposed: notCopied(flags) in the dry-run preview and audit"

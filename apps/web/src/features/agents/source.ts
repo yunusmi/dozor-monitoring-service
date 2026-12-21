@@ -18,7 +18,7 @@ import type { useApi } from '../../app/public';
  *
  * CONTRACT GAPS (ASSUMED, one place to change when the backend decides; packages/contracts is not edited here):
  *   1. Checks without their agent (Q-62: a check left without its agent or environments is kept and shown as not running, with the
- *      reason, never deleted): GET /checks/not-running -> {items: NotRunningCheck[]}, viewer. `reason` is one of NOT_RUNNING_REASONS;
+ *      reason, never deleted): GET /checks/not-running -> {items: NotRunningCheck[], truncated}, viewer (`truncated`: the server has more than it sent; the screen says only the first ones are listed, T-167). `reason` is one of NOT_RUNNING_REASONS;
  *      an unknown reason is shown as "unknown reason", the check stays in the list.
  *   2. The `install` strings of the answer of POST /agents are NOT shown: they may carry the token in a `-e DOZOR_TOKEN=` flag,
  *      which stays in `docker inspect` and the shell history (infra/agent/README.md). The commands are built in install.ts
@@ -41,6 +41,11 @@ export interface NotRunningCheck {
   /** As the server sent it: a value newer than this list is an unknown reason. */
   readonly reason: string;
 }
+/** The checks that run nowhere, and whether the server had more than it sent. */
+export interface NotRunningList {
+  readonly items: readonly NotRunningCheck[];
+  readonly truncated: boolean;
+}
 /** What POST /agents answers: the agent apart from the token. The token goes to the one dialog that shows it. */
 export interface IssuedAgent {
   readonly agent: AgentRow;
@@ -55,7 +60,7 @@ export interface CreateAgentInput {
 export interface AgentsSource {
   listAgents(signal: AbortSignal): Promise<readonly AgentRow[]>;
   listEnvironments(signal: AbortSignal): Promise<readonly AgentEnvironment[]>;
-  listNotRunning(signal: AbortSignal): Promise<readonly NotRunningCheck[]>;
+  listNotRunning(signal: AbortSignal): Promise<NotRunningList>;
   createAgent(input: CreateAgentInput, key: string): Promise<IssuedAgent>;
   deleteAgent(id: string): Promise<void>;
 }
@@ -90,6 +95,10 @@ export function parseNotRunning(raw: unknown): NotRunningCheck[] {
     return { id, name: text(row['name'], 200), serviceName: text(row['service_name'], 200), reason: text(row['reason'], 64) };
   });
 }
+/** The answer of GET /checks/not-running; only `truncated: true` says there are more (a missing or odd flag says nothing more). */
+export function parseNotRunningList(raw: unknown): NotRunningList {
+  return { items: parseNotRunning(raw), truncated: isRecord(raw) && raw['truncated'] === true };
+}
 export function parseEnvironments(raw: unknown): AgentEnvironment[] {
   return ENVIRONMENTS.parse(rows(raw)).map((e) => ({ id: e.id, name: e.name, key: e.key }));
 }
@@ -103,7 +112,7 @@ export function createHttpAgentsSource(api: ReturnType<typeof useApi>): AgentsSo
   return {
     listAgents: (signal) => api.request({ path: '/agents', signal, parse: parseAgents }),
     listEnvironments: (signal) => api.request({ path: '/environments', signal, parse: parseEnvironments }),
-    listNotRunning: (signal) => api.request({ path: '/checks/not-running', signal, parse: parseNotRunning }),
+    listNotRunning: (signal) => api.request({ path: '/checks/not-running', signal, parse: parseNotRunningList }),
     createAgent: (input, key) =>
       api.request({ method: 'POST', idempotencyKey: key, path: '/agents', body: { name: input.name, env_ids: input.envIds }, parse: parseCreatedAgent }),
     deleteAgent: (id) => api.request({ method: 'DELETE', path: `/agents/${encodeURIComponent(id)}`, parse: () => undefined }),

@@ -191,6 +191,8 @@ export const messages = defineMessages('checks', {
     serviceStale: 'Не удалось обновить данные сервиса. Форма осталась как есть.',
     testErrorRateLimited: 'Слишком много пробных запросов. Подождите немного и повторите.',
     testErrorNotFound: 'Сервис или окружение не найдены. Обновите страницу.',
+    testErrorAgent: 'Пробный запрос через агента пока недоступен. Выберите облачную локацию.',
+    testErrorKind: 'Проверку этого типа пока нельзя запустить из облака.',
 
     required: 'Заполните поле.',
     fieldInvalid: 'Проверьте значение.',
@@ -509,6 +511,8 @@ export const messages = defineMessages('checks', {
     serviceStale: 'Could not refresh the service data. The form is left as it is.',
     testErrorRateLimited: 'Too many test requests. Wait a little and try again.',
     testErrorNotFound: 'The service or the environment was not found. Reload the page.',
+    testErrorAgent: 'A test request through an agent is not available yet. Choose a cloud location.',
+    testErrorKind: 'A check of this type cannot be run from the cloud yet.',
 
     required: 'Fill in this field.',
     fieldInvalid: 'Check the value.',

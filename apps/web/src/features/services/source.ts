@@ -19,7 +19,8 @@ import {
 
 /**
  * The contract (packages/contracts: services, checks, common) has: `GET/POST /services`, `GET/PATCH /services/{id}`, `GET /services/{id}/checks`
- * and `POST /checks/test`. ASSUMED, not in the contract, one place to change when the backend decides:
+ * and `POST /checks/test`. Every request and answer below is checked against it by wire.test.ts (T-167). ASSUMED, not in the contract,
+ * one place to change when the backend decides (1 and 3 are NOT served by the API as of T-167: every row shows "no data" there):
  *
  *   1. `GET /services` rows may carry `summary: {state, checks}`: `state` is the rolled-up ServiceState of the service in the requested
  *      `env` ("ok", "warning", "critical", "no_data", "maintenance"), `checks` an integer. A missing or malformed summary is shown as
@@ -35,7 +36,7 @@ import {
  *      for K6, read by `parseHistory` below; the paging rule (follow short pages) is `collectHistory` of logic.ts.
  *   6. A service that exists in an environment has an entry in `envs`; an environment without an entry means "not used there". The wizard
  *      sends an entry only for an environment whose address was typed (types without an address: every chosen environment with
- *      `base_url: null`). A name that is taken answers 409 `conflict` with `field` = "name".
+ *      `base_url: null`). A name that is taken answers 409 `conflict` with `field` = "body.name" (the dotted path, as served).
  *   7. The live address check of the wizard is `POST /checks/test` with `{kind: "tcp", config: {host, port}, env_id, run_from: "fra"}`: a
  *      reachability probe of host and port from a cloud location. It needs no saved service. A private address is not reachable from the
  *      cloud: the answer is a warning ("may need an agent"), never a block.

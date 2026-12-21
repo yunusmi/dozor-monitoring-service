@@ -1,11 +1,12 @@
-// Small pieces the three screens of T-076 (agents, heartbeat, dependency graph) have in common. They take their texts as props, so each
-// feature keeps its own messages.
+// The loading and error state of a list and the outcome of an action, one copy for the features (agents, heartbeat, dependency graph;
+// moved from features/agents/shared.tsx by T-167). They take their texts as props, so each feature keeps its own messages.
 import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
 import { WarningCircle } from '@phosphor-icons/react/dist/ssr/WarningCircle';
 import type { UseQueryResult } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
-import { ErrorScreen, isApiError } from '../../app/public';
+import { ErrorScreen } from '../../features/states/ErrorScreen';
+import { isApiError } from '../api/errors';
 
 /** The answer was lost or unreadable: the action may have happened. */
 export function mayHaveBeenApplied(error: unknown): boolean {

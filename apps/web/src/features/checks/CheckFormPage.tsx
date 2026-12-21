@@ -251,7 +251,8 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
   }, [envs, initial, company, t]);
   const testEnv = testEnvs.some((e) => e.id === testEnvPick) ? testEnvPick : (testEnvs[0]?.id ?? '');
   const fromList = draft.runFrom;
-  const testFrom = fromList.includes(testFromPick) ? testFromPick : (fromList[0] ?? '');
+  // the API runs a test from the cloud only (an agent location is 409 until T-410): a cloud location of the check is the default one
+  const testFrom = fromList.includes(testFromPick) ? testFromPick : (fromList.find((f) => REGION_LABEL[f] !== undefined) ?? fromList[0] ?? '');
   const built = useMemo(() => build(draft, service, ctx), [draft, service, ctx]);
   const sig = signature(draft, testEnv, testFrom, service);
   const fresh = done !== null && done.sig === sig;
@@ -316,7 +317,7 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
 
   const runTest = async (): Promise<void> => {
     setAttempted((n) => n + 1);
-    const body = built.body === null ? null : testBody(built.body, testEnv, testFrom);
+    const body = built.body === null ? null : testBody(built.body, serviceId, testEnv, testFrom);
     if (body === null) {
       // invalid fields are shown at the fields; a valid form whose test body the contract refuses is a client error, never silence
       setTestState(built.body === null ? { phase: 'idle' } : { phase: 'failed', message: 'testErrorRejected' });
@@ -341,6 +342,9 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
         if (isForbidden(error)) message = 'testErrorForbidden';
         else if (error.status === 429) message = 'testErrorRateLimited';
         else if (error.status === 404) message = 'testErrorNotFound';
+        // the API cannot test through an agent yet, or this kind from the cloud (checks.controller runTestOf): no field of the form is wrong
+        else if (error.code === 'invalid_state' && error.field === 'body.run_from') message = 'testErrorAgent';
+        else if (error.code === 'invalid_state' && error.field === 'body.kind') message = 'testErrorKind';
         else {
           message = 'testErrorRejected';
           blame(error);

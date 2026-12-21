@@ -14,7 +14,7 @@ import { ADMINS_PAGE_INTERIM_Q103, type AdminsPagePolicy, type NotifierPolicy, t
 import type { DeliveryOutcome, MessageHandler, TakenRow } from './consumer.ts';
 import { loadAdmins, loadChannels, loadIncident, loadPeople, loadRoutes, loadSchedules, membersAmong } from './load.ts';
 import { SCOPE_TIMEOUT_MS } from './params.ts';
-import { type Audience, type Delivery, type DeliveryChannel, type IncidentNotify, kindOf, type Notice, type RoundInvalid } from './payload.ts';
+import { type Audience, type Delivery, type DeliveryChannel, type IncidentNotify, kindOf, type Notice, type NoticeHold, type RoundInvalid } from './payload.ts';
 import type { Query, TenantRunner } from './rows.ts';
 
 export interface FanoutOptions {
@@ -266,25 +266,37 @@ export function onShiftNow(schedules: Readonly<Record<string, Schedule>>, at: nu
   return out;
 }
 
-/** A child row to write: a delivery of an incident or round_invalid fan-out, or a notice of a person-addressed message (notifier/oncall). */
+/**
+ * A child row to write: a delivery of an incident or round_invalid fan-out, a notice of a person-addressed message (notifier/oncall), or
+ * the hold of such a notice through quiet hours (T-369).
+ */
 export interface PlannedChild {
-  readonly payload: Delivery | Notice;
+  readonly payload: Delivery | Notice | NoticeHold;
   /** null: due at once. */
   readonly dueAtMs: number | null;
 }
 
-const childKind = (payload: Delivery | Notice): 'notify' | 'webhook' => (payload.source === 'delivery' ? kindOf(payload) : 'notify');
+const childKind = (payload: Delivery | Notice | NoticeHold): 'notify' | 'webhook' => (payload.source === 'delivery' ? kindOf(payload) : 'notify');
 
-/** Writes the children that do not exist yet (by key). The ids of children are above the parent's (one sequence), hence the range. */
+/**
+ * The keys of the children of a parent row, every kind of child (deliveries, notices, holds). The ids of children are above the parent's
+ * (one sequence), hence the range.
+ */
+export async function childKeys(query: Query, parent: Pick<TakenRow, 'orgId' | 'id'>): Promise<Set<string>> {
+  const existing = await query(
+    `SELECT payload->>'key' AS key FROM outbox
+      WHERE org_id = $1 AND id > $2 AND payload->>'source' IN ('delivery', 'notice', 'notice_hold') AND payload->>'parent' = $3`,
+    [parent.orgId, parent.id, parent.id],
+  );
+  return new Set(existing.map((row) => String(row['key'])));
+}
+
+/** Writes the children that do not exist yet (by key). */
 export async function writeChildren(query: Query, parent: Pick<TakenRow, 'orgId' | 'id'>, plan: { readonly deliveries: readonly PlannedChild[] }): Promise<number> {
   if (plan.deliveries.length === 0) return 0;
   // Every insert that references orgs takes FOR KEY SHARE on the row (backend rules).
   await query('SELECT id FROM orgs WHERE id = $1 FOR KEY SHARE', [parent.orgId]);
-  const existing = await query(
-    `SELECT payload->>'key' AS key FROM outbox WHERE org_id = $1 AND id > $2 AND payload->>'source' IN ('delivery', 'notice') AND payload->>'parent' = $3`,
-    [parent.orgId, parent.id, parent.id],
-  );
-  const known = new Set(existing.map((row) => String(row['key'])));
+  const known = await childKeys(query, parent);
   let written = 0;
   for (const delivery of plan.deliveries) {
     if (known.has(delivery.payload.key)) continue;

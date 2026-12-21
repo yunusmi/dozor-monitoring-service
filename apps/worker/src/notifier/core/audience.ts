@@ -300,7 +300,7 @@ function personSteps(input: IncidentPlanInput, recipient: Extract<Recipient, { t
     for (const contact of list.filter(verifiedContact)) byChannel.set(contact.type, [...(byChannel.get(contact.type) ?? []), contact]);
     const steps = [...byChannel].map(([channel, contacts], index) => ({
       index,
-      step: { channel, delayS: 0, sendAtMs: input.atMs, postponed: false, contacts },
+      step: { index, channel, delayS: 0, sendAtMs: input.atMs, postponed: false, contacts },
     }));
     if (steps.length === 0) out.problems.add('notifier.person_without_contact');
     return { userId: recipient.userId, steps, ids };

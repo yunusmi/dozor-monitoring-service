@@ -20,7 +20,10 @@ export interface PersonNoticePolicy {
    * `warning`, the rule of the ordinary messages. A critical SLO burn alert to the admins always follows the `critical` rule (spec).
    */
   readonly noticeRule: 'warning' | 'critical';
-  /** OWNER QUESTION m3: SWAP_NOTICE_WINDOW_AFTER_START_MS. */
+  /**
+   * OWNER QUESTION m3: SWAP_NOTICE_WINDOW_AFTER_START_MS. T-369 (accepted 2026-12-20, "still no notice for shifts started more than
+   * 60 min ago"): the same window applies to shift reminders, and to both again whenever a notice held through quiet hours is due.
+   */
   readonly swapNoticeWindowMs: number;
 }
 

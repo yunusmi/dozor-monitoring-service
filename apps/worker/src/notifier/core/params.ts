@@ -45,6 +45,15 @@ export const WEBHOOK_TIMEOUT_MS = 15_000;
 export const RELAY_TICK_MS = 1_000;
 export const RELAY_BATCH = 100;
 
+/**
+ * T-369 (owner 2026-12-20: swap requests and shift reminders are delivered after quiet hours instead of dropped): a notice that quiet
+ * hours postpone is held by a chain of `notice_hold` rows, each due at most MAX_WAIT_MS after it was written (Q-52 stays as it is).
+ * A step later than MAX_HOLD_MS after its message is left out and reported (quiet hours are shorter than a day; the bound only stops
+ * data that would hold a notice for ever). MAX_HOLD_HOPS bounds the chain: one hop per MAX_WAIT_MS of the wait plus one per step time.
+ */
+export const MAX_HOLD_MS = 48 * 60 * MINUTE_MS;
+export const MAX_HOLD_HOPS = 100;
+
 /** Fan-out: at most this many deliveries of one message (people x contacts + channels x addresses). */
 export const MAX_DELIVERIES_PER_MESSAGE = 500;
 /** Longest value of one template variable in code points. */

@@ -199,6 +199,11 @@ export function quietHoursEnd(atMs: number, quiet: QuietHours, timeZone: string)
 export type SkipReason = 'no_contact' | 'unverified' | 'quiet_hours' | 'invalid_step' | 'collapsed';
 
 export interface PlannedStep {
+  /**
+   * The position of the step in the rule (0-based), not in `steps`: it stays the same when an earlier step is left out (no contact,
+   * collapsed), so a step planned again later is still recognised as the same step.
+   */
+  readonly index: number;
   readonly channel: PersonalChannel;
   readonly delayS: number;
   /** When the message is due; for a postponed step after quiet hours. null: the time of the event is unknown, send at once. */
@@ -331,7 +336,7 @@ export function planPersonalDelivery(input: PersonalInput): PersonalPlan {
       end = windowEnd(own, window, timeZone);
       if (end === null) found.add('plan.quiet_end_unknown');
     }
-    const step = { channel, delayS, sendAtMs: end ?? (ownOk ? own : null), postponed: end !== null, contacts: verified };
+    const step = { index, channel, delayS, sendAtMs: end ?? (ownOk ? own : null), postponed: end !== null, contacts: verified };
     planned.push({ index, own, end, step });
   }
 

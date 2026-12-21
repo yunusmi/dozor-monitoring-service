@@ -8454,7 +8454,12 @@
       ],
       "owns": [
         "apps/ios/**/Auth/**",
-        "apps/android/**/auth/**"
+        "apps/android/**/auth/**",
+        "apps/android/app/src/main/java/dev/dozor/core/api/ApiError.kt",
+        "apps/android/app/src/main/java/dev/dozor/core/api/ApiClient.kt",
+        "apps/android/app/src/test/java/dev/dozor/core/ErrorMapperTest.kt",
+        "apps/android/app/src/main/res/values/strings.xml",
+        "apps/android/app/src/main/res/values-en/strings.xml"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -14235,7 +14240,8 @@
         "no camera permission",
         "the scanned value is validated before any request",
         "demo and live flavors build",
-        "JVM tests"
+        "JVM tests",
+        "from T-230: the Android pairing QR life follows expires_at (a hint only: if not ahead of the device clock use 5 min locally, cap at the server 10 min)"
       ],
       "evidence": [],
       "review": null,

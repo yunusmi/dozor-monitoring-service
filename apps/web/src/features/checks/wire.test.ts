@@ -70,6 +70,18 @@ describe('the check form speaks the contract', () => {
     expect(calls[7]?.query).toMatchObject({ env: PROD, limit: '50' });
   });
 
+  it('T-389: K1 deletes the saved check with DELETE /checks/{id} (204, no key); a 404 comes back as "not found"', async () => {
+    const replies: WireReply[] = [{ status: 204 }, { status: 404, error: { code: 'not_found', message: 'not found' } }];
+    const { api, calls } = open(() => replies.shift() ?? { status: 500, error: { code: 'internal', message: 'x' } });
+    const source = createHttpCheckFormSource(api);
+    await expect(source.remove(CHECK)).resolves.toBeUndefined();
+    await expect(source.remove(CHECK)).rejects.toMatchObject({ code: 'not_found', status: 404 });
+    expect(calls.map((c) => [c.endpoint, c.method, c.params, c.idempotencyKey])).toEqual([
+      ['checks.delete', 'DELETE', { id: CHECK }, null],
+      ['checks.delete', 'DELETE', { id: CHECK }, null],
+    ]);
+  });
+
   it('the refusals of a test come back as the API sends them', async () => {
     const replies: WireReply[] = [
       { status: 400, error: { code: 'validation_failed', message: 'an HTTP check is tested against the address of its service', field: 'body.service_id' } },

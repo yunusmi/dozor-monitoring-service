@@ -3,7 +3,7 @@ import { testBodyIsValid, type AgentInfo, type CreateBody, type SecretInfo, type
 import type { LatestResult, SeenCert } from './cert';
 import type { CheckFormSource } from './source';
 
-export type FakeCall = 'service' | 'agents' | 'secrets' | 'test' | 'create' | 'check' | 'update' | 'latest';
+export type FakeCall = 'service' | 'agents' | 'secrets' | 'test' | 'create' | 'check' | 'update' | 'remove' | 'latest';
 
 export interface FakeOptions {
   delayMs?: number;
@@ -27,6 +27,7 @@ export interface FakeCheckForm extends CheckFormSource {
     readonly tests: unknown[];
     readonly creates: { serviceId: string; body: CreateBody; key: string }[];
     readonly updates: { id: string; body: Readonly<Record<string, unknown>> }[];
+    readonly removes: string[];
     readonly latest: { checkId: string; envId: string }[];
   };
 }
@@ -94,7 +95,7 @@ const passed = (): TestOutcome => ({
 
 /** Stand-in for the missing API (tests, demo mode). */
 export function createFakeCheckFormSource(options: FakeOptions = {}): FakeCheckForm {
-  const calls: FakeCheckForm['calls'] = { tests: [], creates: [], updates: [], latest: [] };
+  const calls: FakeCheckForm['calls'] = { tests: [], creates: [], updates: [], removes: [], latest: [] };
   const saved = new Map((options.checks ?? FAKE_CHECKS).map((c) => [c.id, c]));
   const gone = (): ApiError => new ApiError({ code: 'not_found', status: 404, message: 'not found' });
   const enter = async (call: FakeCall): Promise<void> => {
@@ -165,6 +166,11 @@ export function createFakeCheckFormSource(options: FakeOptions = {}): FakeCheckF
       };
       saved.set(id, next);
       return next;
+    },
+    async remove(id) {
+      calls.removes.push(id);
+      await enter('remove');
+      if (!saved.delete(id)) throw gone();
     },
   };
 }

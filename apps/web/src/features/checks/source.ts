@@ -1,4 +1,5 @@
 import type { useApi } from '../../app/public';
+import { parseNoContent } from '../services/source';
 import { createHttpLatestResultSource, type LatestResultSource } from './allSource';
 import {
   parseAgents,
@@ -53,6 +54,11 @@ export interface CheckFormSource extends LatestResultSource {
   check(id: string, signal: AbortSignal): Promise<StoredCheck>;
   /** `PATCH /checks/{id}` with the body of `updateBody`. */
   update(id: string, body: Readonly<Record<string, unknown>>): Promise<StoredCheck>;
+  /**
+   * `DELETE /checks/{id}` -> 204 (T-389, `checks.manage`): the check in every environment, with its results. No Idempotency-Key (the
+   * contract takes one only for POST); a repeat after an unknown outcome answers 204 or 404, and 404 is "gone".
+   */
+  remove(id: string): Promise<void>;
 }
 
 const one = (id: string): string => encodeURIComponent(id);
@@ -74,5 +80,6 @@ export function createHttpCheckFormSource(api: ReturnType<typeof useApi>): Check
       api.request({ method: 'POST', path: `/services/${one(serviceId)}/checks`, body, idempotencyKey, parse: parseCreated }),
     check: (id, signal) => api.request({ path: `/checks/${one(id)}`, signal, parse: parseStoredCheck }),
     update: (id, body) => api.request({ method: 'PATCH', path: `/checks/${one(id)}`, body, parse: parseStoredCheck }),
+    remove: (id) => api.request({ method: 'DELETE', path: `/checks/${one(id)}`, parse: parseNoContent }),
   };
 }

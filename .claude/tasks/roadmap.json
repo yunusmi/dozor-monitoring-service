@@ -11898,7 +11898,8 @@
         "janitor deletes expired account tokens and archived-environment deploys at the boundary (tests)",
         "the janitor writes audit rows with source system",
         "delivered outbox rows older than the retention are pruned",
-        "from the 2026-12-21 re-audit: the audit log is pruned after 365 days (Q-62 item 3)"
+        "from the 2026-12-21 re-audit: the audit log is pruned after 365 days (Q-62 item 3)",
+        "from the T-401 review: the audit pruning keeps the newest audit_log row per object_id with object_type service_dep and action agents.trafficDep (it is the only memory that a removed traffic suggestion must not return), with a test"
       ],
       "evidence": [],
       "review": null,
@@ -14186,7 +14187,7 @@
       "owns": [
         "apps/api/src/modules/agents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a discovered host:port equal to another service address of the same company (any environment base_url host and port) adds an unconfirmed dependency edge with source traffic, once (idempotent on repeated discoveries)",
         "no edge across companies, no edge to the service itself",
@@ -14195,11 +14196,12 @@
         "unit and integration tests"
       ],
       "evidence": [
-        "cc5c5127: api unit 1473/1473, agents IT 36/36 on t401a/b, lint/tsc OK, check-diff OK 7 files; gate red only on @dozor/checkers under Node 26 (T-407)"
+        "cc5c5127: api unit 1473/1473, agents IT 36/36 on t401a/b, lint/tsc OK, check-diff OK 7 files; gate red only on @dozor/checkers under Node 26 (T-407)",
+        "r1: the never-suggest-again memory lives only in audit_log, which T-329 prunes after 365 days (Q-62); constraint moved to T-329; README to fix; removed manual edges and confirmed reverse edges"
       ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-21T12:09:44.840Z"
     },

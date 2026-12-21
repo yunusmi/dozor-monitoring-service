@@ -11,6 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useApi, useFormat, useSession } from '../../app/public';
 import { canChange } from '../services/logic';
+import { useNotice } from '../services/notice';
 import { isForbidden } from '../services/useServices';
 import { createHttpAllChecksSource, loadAllChecks, loadSslReadings, MAX_SERVICES, MAX_SSL_READINGS, type AllChecksSource } from './allSource';
 import { certTexts, rowCertText } from './CertInfo';
@@ -78,6 +79,8 @@ export function AllChecksView({ source }: { source: AllChecksSource }) {
   const envId = envs.some((e) => e.id === envPick) ? envPick : (envs[0]?.id ?? null);
   const [filter, setFilter] = useState<FilterId>('all');
   const mayEdit = hasRole(company?.role, 'engineer');
+  // a check deleted in K1 opened from here (T-389)
+  const [notice] = useNotice({ kind: 'checks' });
 
   const query = useQuery({
     queryKey: queryKey({ orgId, envId }, 'checks', 'all'),
@@ -160,6 +163,7 @@ export function AllChecksView({ source }: { source: AllChecksSource }) {
           <Segmented label={t('allEnvLabel')} value={envId} options={envs.map((e) => ({ value: e.id, label: e.name }))} onChange={(v) => { setEnvPick(v); }} />
         )}
       </div>
+      <p role="status" className="chk-notice">{notice}</p>
       {!mayEdit && rows.length > 0 && <p className="chk-quiet">{t('allReadOnly')}</p>}
       {body}
     </div>

@@ -222,9 +222,9 @@ describe('reordering (fake source)', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Сдвинуть Бывший участник раньше' })[0] as HTMLElement);
     expect(chipNames(0)).toEqual(['Бывший участник', 'Вы']);
     expect(screen.queryByText(/один человек окажется и в основном, и в резервном/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить порядок' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ротацию' }));
     await waitFor(() => expect(source.state().schedules[0]?.layers[0]?.members).toEqual([ghost, 'u-you']));
-    await screen.findByText('Порядок ротации сохранён.', { selector: 'p' });
+    await screen.findByText('Ротация сохранена.', { selector: 'p' });
   });
 
   /** The pair schedule as the HTTP source gives it: no window vacations; `ahead` answers the 120-day read, `complete` the window. */
@@ -256,7 +256,7 @@ describe('reordering (fake source)', () => {
     expect(within(restrictionsCard()).getByRole('list', { name: 'Отпуска в эти 14 дней' })).toBeTruthy();
     await moveGhostEarlier();
     expect(await screen.findByText(/Похоже, с таким порядком один человек окажется/)).toBeTruthy();
-    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить порядок' });
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить ротацию' });
     expect(save.disabled).toBe(false);
     fireEvent.click(save);
     await waitFor(() => expect(inner.calls).toContain('reorder'));
@@ -278,7 +278,7 @@ describe('reordering (fake source)', () => {
     const { inner } = await openPair('never');
     await moveGhostEarlier();
     expect(await screen.findByText(/Похоже, с таким порядком/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить порядок' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ротацию' }));
     await waitFor(() => expect(inner.calls).toContain('reorder'));
   });
 
@@ -291,7 +291,7 @@ describe('reordering (fake source)', () => {
     await waitFor(() => expect(inner.calls.filter((c) => c === 'vacations')).toHaveLength(2));
     fireEvent.click(screen.getAllByRole('button', { name: 'Сдвинуть Аня Ковалёва позже' })[0] as HTMLElement);
     expect(await screen.findByText(/Похоже, с таким порядком/)).toBeTruthy();
-    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить порядок' });
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить ротацию' });
     expect(save.disabled).toBe(false);
     fireEvent.click(save);
     await waitFor(() => expect(inner.calls).toContain('reorder'));
@@ -301,18 +301,18 @@ describe('reordering (fake source)', () => {
     const source = await openFake([PRIMARY_ONLY], { fail: (a) => (a === 'reorder' ? new ApiError({ code: 'invalid_state', status: 409, message: 'x', field: 'body.members' }) : null) });
     fireEvent.click(screen.getByRole('button', { name: 'Сдвинуть Аня Ковалёва позже' }));
     const lists = source.calls.filter((c) => c === 'list').length;
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить порядок' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ротацию' }));
     expect(await screen.findByText(/Сервер не принял порядок: один человек оказался бы/)).toBeTruthy();
     await waitFor(() => expect(source.calls.filter((c) => c === 'list').length).toBeGreaterThan(lists));
     expect(chipNames()).toEqual(['Вы', 'Аня Ковалёва', 'Игорь Савин', 'Марк Лебедев']);
-    expect(screen.getByRole('button', { name: 'Сохранить порядок' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Сохранить ротацию' })).toBeTruthy();
   });
 
   it('a forbidden save says so and does not read the data again', async () => {
     const source = await openFake([PRIMARY_ONLY], { fail: (a) => (a === 'reorder' ? new ApiError({ code: 'forbidden', status: 403, message: 'x' }) : null) });
     fireEvent.click(screen.getByRole('button', { name: 'Сдвинуть Аня Ковалёва позже' }));
     const lists = source.calls.filter((c) => c === 'list').length;
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить порядок' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ротацию' }));
     expect(await screen.findByText('Недостаточно прав для этого действия.')).toBeTruthy();
     expect(source.calls.filter((c) => c === 'list').length).toBe(lists);
   });
@@ -324,11 +324,11 @@ describe('reordering (fake source)', () => {
     // another editor saves meanwhile (last one wins in the API: no version)
     await source.reorderMembers(PRIMARY_ONLY.id, 'primary', ['u-mark', 'u-igor', 'u-you', 'u-anna']);
     refuse = true;
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить порядок' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ротацию' }));
     expect(await screen.findByText(/Расписание изменилось на сервере/)).toBeTruthy();
     expect(await screen.findByText(/изменился, пока вы его редактировали/)).toBeTruthy();
     await waitFor(() => expect(chipNames()).toEqual(['Марк Лебедев', 'Игорь Савин', 'Вы', 'Аня Ковалёва']));
-    expect(screen.queryByRole('button', { name: 'Сохранить порядок' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Сохранить ротацию' })).toBeNull();
     // a new move clears the notice
     fireEvent.click(screen.getByRole('button', { name: 'Сдвинуть Марк Лебедев позже' }));
     expect(screen.queryByText(/изменился, пока вы его редактировали/)).toBeNull();
@@ -337,9 +337,9 @@ describe('reordering (fake source)', () => {
   it('our own save is not reported as a change by somebody else', async () => {
     await openFake([PRIMARY_ONLY]);
     fireEvent.click(screen.getByRole('button', { name: 'Сдвинуть Аня Ковалёва позже' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить порядок' }));
-    await screen.findByText('Порядок ротации сохранён.', { selector: 'p' });
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Сохранить порядок' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ротацию' }));
+    await screen.findByText('Ротация сохранена.', { selector: 'p' });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Сохранить ротацию' })).toBeNull());
     expect(screen.queryByText(/изменился, пока вы его редактировали/)).toBeNull();
     expect(chipNames()).toEqual(['Вы', 'Аня Ковалёва', 'Игорь Савин', 'Марк Лебедев']);
   });
@@ -359,7 +359,7 @@ describe('reordering (fake source)', () => {
     await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Сдвинуть Аня Ковалёва раньше'));
     const chips = [...document.querySelectorAll('.oncall-rotation .oncall-chip')];
     expect(chips[3]?.contains(document.activeElement)).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить порядок' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ротацию' }));
     await waitFor(() => expect(source.state().schedules[0]?.layers[0]?.members).toEqual(['u-anna', 'u-you', 'u-igor', 'u-anna']));
     expect(errors.mock.calls.some((c) => String(c[0]).includes('same key'))).toBe(false);
   });
@@ -442,11 +442,11 @@ describe('HTTP: the real source', () => {
   it('saves a new order with PATCH /schedules/{id}/layers/primary {members} and shows the stored order at once', async () => {
     const { seen } = await openHttp();
     fireEvent.click(screen.getByRole('button', { name: 'Сдвинуть Аня Ковалёва позже' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить порядок' }));
-    await screen.findByText('Порядок ротации сохранён.', { selector: 'p' });
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ротацию' }));
+    await screen.findByText('Ротация сохранена.', { selector: 'p' });
     const patches = seen.filter((c) => c.method === 'PATCH').map((c) => ({ path: c.path, body: c.body }));
     expect(patches).toEqual([{ path: `/api/v1/schedules/${ID.schedule}/layers/primary`, body: { members: [ID.you, ID.anna, ID.igor, ID.gone] } }]);
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Сохранить порядок' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Сохранить ротацию' })).toBeNull());
     expect(chipNames()).toEqual(['Вы', 'Аня Ковалёва', 'Игорь Савин', 'Бывший участник']);
   });
 
@@ -466,7 +466,7 @@ describe('HTTP: the real source', () => {
       const { seen } = await openHttp(() => ({ status: r.status, body: r.body }));
       fireEvent.click(screen.getByRole('button', { name: 'Сдвинуть Аня Ковалёва позже' }));
       const before = seen.filter((c) => c.path === '/api/v1/schedules').length;
-      fireEvent.click(screen.getByRole('button', { name: 'Сохранить порядок' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Сохранить ротацию' }));
       const banner = await screen.findByText(r.text);
       expect(banner.closest('[role="alert"]')).not.toBeNull();
       if (r.refresh) await waitFor(() => expect(seen.filter((c) => c.path === '/api/v1/schedules').length).toBeGreaterThan(before));
@@ -474,11 +474,11 @@ describe('HTTP: the real source', () => {
       // exactly one PATCH: a refused or unknown save is never repeated by itself
       expect(seen.filter((c) => c.method === 'PATCH')).toHaveLength(1);
       if (r.applied === true) {
-        await waitFor(() => expect(screen.queryByRole('button', { name: 'Сохранить порядок' })).toBeNull());
+        await waitFor(() => expect(screen.queryByRole('button', { name: 'Сохранить ротацию' })).toBeNull());
         expect(chipNames()).toEqual(['Вы', 'Аня Ковалёва', 'Игорь Савин', 'Бывший участник']);
         expect(screen.queryByText(/изменился, пока вы его редактировали/)).toBeNull();
       } else {
-        expect(screen.getByRole('button', { name: 'Сохранить порядок' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Сохранить ротацию' })).toBeTruthy();
       }
     });
   }

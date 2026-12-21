@@ -120,6 +120,18 @@
 .svc-edit-link { display: inline-flex; padding: 4px; border-radius: var(--radius-md); color: var(--color-neutral-400); }
 .svc-edit-link:hover { color: var(--color-text); }
 
+/* T-389: delete a service or a check, the address per environment. The ⋮ of a row is quiet like in the mockup (neutral-500 icon). */
+.svc-head-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.svc-row-actions { width: 1%; text-align: right; }
+.dz-btn.svc-row-menu { border-color: transparent; color: var(--color-neutral-400); }
+.dz-btn.svc-row-menu:hover, .dz-btn.svc-row-menu[aria-expanded="true"] { color: var(--color-text); }
+.svc-address-edit { font-size: 13px; }
+.svc-lost { margin: 0; padding-left: 20px; font-size: 14px; color: var(--color-neutral-300); }
+.svc-lost li + li { margin-top: 4px; }
+.svc-switch { display: flex; flex-direction: column; gap: 4px; }
+/* an empty status line of S2 takes no room (out of the flex flow), yet stays in the page to announce the notice put into it */
+.svc-notice-float:empty { position: absolute; }
+
 /* K4: the card of the mockup inside the list row (the words and the reduction are those of features/checks, CertInfo). */
 .svc-cert-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .svc-cert-icon { flex: none; color: var(--color-neutral-400); }

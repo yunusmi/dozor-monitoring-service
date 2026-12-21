@@ -2,7 +2,8 @@
 // environment, on-call, escalation policy, SLO, settings (alert rules). Every screen: screenshot + axe, console and network.
 // The panel runs as it ships against the real API (T-374 removed the contract bridge). Each test makes its own person and company,
 // so the specs rerun on any slot.
-// Not covered here: the on-call swap/override of screen 28 (the web app has no schedule-create screen yet, and it needs a second member).
+// Not covered here: the on-call swap/override of screen 28 (it needs a second member). A schedule is created from the empty state's
+// call to action (the new-schedule dialog of R1, T-386).
 import {
   api,
   emailCode,
@@ -146,21 +147,43 @@ test('S1 environments: a new one is created, a duplicate name is refused, a copy
   });
 });
 
-test('R1 on-call: the empty state, without a call to action while no schedule screen exists (28; T-375 D5)', async ({
+test('R1 on-call: the empty state and its call to action create a schedule (28; T-375 D5, T-386)', async ({
   page,
   qa,
   companyState,
 }) => {
   await signUpWithCompany(page, companyState, 'oncall');
+  // the person is offered by name in the member picker (GET /orgs/{org}/members)
+  await api(page, companyState, 'PATCH', '/me', { name: 'Аня Ковалёва' });
   await page.goto('/oncall');
   await expect(page.getByRole('heading', { name: 'Дежурства', level: 1 })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Дежурства не настроены' })).toBeVisible();
   await expect(page.getByText('Без расписания алерты получают все')).toBeVisible();
-  // T-375 D5: the dead link to /schedules/new is gone; a button comes back with a schedule-create screen (a schedule is made through
-  // the API in the next test)
-  await expect(page.getByRole('button', { name: 'Создать расписание' })).toHaveCount(0);
+  // D5 (T-375): the old CTA led to /schedules/new, a 404. Since T-386 it opens the new-schedule dialog on the same page, no route.
   await expect(page.getByRole('link', { name: 'Создать расписание' })).toHaveCount(0);
+  const cta = page.getByRole('button', { name: 'Создать расписание' });
+  await expect(cta).toBeEnabled();
   await qa.screen('oncall-empty');
+
+  await cta.click();
+  const dialog = page.getByRole('dialog', { name: 'Новое расписание' });
+  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL(/\/oncall$/);
+  await qa.screen('oncall-new-schedule');
+  await dialog.getByRole('textbox', { name: 'Название' }).fill('Backend');
+  await dialog.getByRole('combobox', { name: 'Добавить в слой «Основной»' }).selectOption({ label: 'Аня Ковалёва' });
+  await dialog.getByRole('button', { name: 'Добавить', exact: true }).click();
+  await expect(dialog.getByRole('list', { name: 'Участники слоя «Основной» по порядку' })).toContainText('Аня Ковалёва');
+  await dialog.getByRole('button', { name: 'Создать расписание' }).click();
+
+  await expect(dialog).toBeHidden();
+  const main = page.getByRole('main');
+  // the new schedule is shown at once (the only one: its name, not a switcher), and R1 says who is on call: its only member
+  await expect(main.getByText('Backend', { exact: true })).toBeVisible();
+  await expect(main.getByText('Сейчас дежурит Аня Ковалёва.')).toBeVisible();
+  await expect(main.getByText('Расписание «Backend» создано.')).toBeAttached();
+  await expect(main.getByRole('button', { name: 'Новое расписание' })).toBeVisible();
+  await qa.screen('oncall-created');
 });
 
 test('R1 on-call: a schedule (made through the API) shows who is on call now (28)', async ({ page, qa, companyState }) => {

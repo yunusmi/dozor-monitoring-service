@@ -14,7 +14,6 @@
 | T-130 | core notify: review minors of T-108 (sanitize and value_cut) | backend | T-108 | ⚙️ CONFIGURED | review ACCEPT (a002ffa3dea81b12f) + M1-M3 fixed in 0470dd6; core 1124 tests; merged 8df880f |  |
 | T-131 | Web service page: tab links to deploys K5, metrics K3 and heartbeat X5 (after T-081 and T-076 merge) | frontend | T-081, T-076, T-126, T-040 | ⚙️ CONFIGURED | round 2 review ACCEPT (a61b15177ebd4a703) at 82aafea; merged 4aba06d; services 73/73; web suite on main green (rerun 60/60 on action-key+incidents) |  |
 | T-166 | API checks: CRUD, POST /checks/test with SSRF protection, SSL check auto-created per https host, secret references (split from T-032) | backend | T-032, T-033, T-034, T-144 | ⚙️ CONFIGURED | merged; api unit 582/582 after merging main, typecheck 0, lint 0; checks integration on t166 13/13; check-diff OK 16 files |  |
-| T-167 | Web screens of T-038, T-039, T-040, T-041, T-064, T-076 against the real services/checks endpoints (split from T-032) | frontend | T-032, T-166 | 🔍 IN_REVIEW |  |  |
 | T-171 | Worker cloud check runner: isolated execution (child process or worker thread with limits), same secret header rule as the API, heartbeat evaluation (split from T-035) | backend | T-035 | ⚙️ CONFIGURED | merged; worker unit 149/149 after merging main, typecheck 0, lint 0; worker integration src/checks on t171 11/11; check-diff OK 31 files |  |
 | T-172 | Realtime relay from RabbitMQ to the API bus: validate and lowercase access/session/event messages (split from T-035, T-056 review L5) | backend | T-035, T-056 | ⚙️ CONFIGURED | merged a3b75cd; api vitest 403/403 (28 files), typecheck 0, lint 0; check-diff OK 9 files; no live broker test (fake amqplib) |  |
 | T-238 | Archived environments, rest (split from T-177): pipeline companyEnvIdsOf and app/access.ts, orgs/data.ts companyEnvIds (member PATCH and invite cannot name only an archived environment), checks and d… | backend | T-177, T-158, T-202, T-222, T-210, T-216 | ⚙️ CONFIGURED | review round 2 APPROVED (opus); api+worker lint/typecheck/unit green (agent: 1086, 1070); orchestrator on fresh slots: api integration agents/checks/oncall/orgs/services 173/173 (dozor_t238x,y), work… |  |
@@ -436,7 +435,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 29 — `tasks.mjs render --scope all`
+Closed: 30 — `tasks.mjs render --scope all`
 
 ## Open questions
 

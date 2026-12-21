@@ -6365,7 +6365,7 @@
       ]
     },
     {
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "notes": [],
       "id": "T-167",
       "title": "Web screens of T-038, T-039, T-040, T-041, T-064, T-076 against the real services/checks endpoints (split from T-032)",
@@ -6401,7 +6401,23 @@
         "the T-076 heartbeat fake matches the real API: answers {ok:true}, unknown tokens a uniform 404, POST only, token from the check (T-074)"
       ],
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-21T18:10:35.984Z"
+      "claimedAt": "2026-12-21T18:10:35.984Z",
+      "evidence": [
+        "merged 2c77f60f; web features 691 + app 1182 by reviewer, lint/typecheck; main gate GREEN"
+      ],
+      "review": "reviewer ACCEPT (no blockers; PATCH semantics, wire helpers, shared module move checked)",
+      "verification": {
+        "gate": null,
+        "waived": "manual Android and prod compose checks are not touched; main gate GREEN",
+        "review": "reviewer ACCEPT (no blockers; PATCH semantics, wire helpers, shared module move checked)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-21T20:37:23.348Z"
+      }
     },
     {
       "id": "T-168",

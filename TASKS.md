@@ -289,7 +289,7 @@
 | T-390 | Web G1/A1: create a check from the checks list and the overview (/checks/new with a service picker); the overview link no longer 404s (handoff gap, coverage re-audit 2026-12-21) | frontend | T-389 | ⬜ TODO |  |  |
 | T-392 | Web X1 / M5: edit personal notification rules (PUT /me/notification-rules, plus the M5 "Recovery" switch field), link Telegram (POST /me/telegram/link), list connected phones (GET /me/devices) (hando… | backend | T-374 | ⬜ TODO |  |  |
 | T-393 | X6 search: GET /search (services, incidents, checks, schedules; role and env scope) and web routes for check and schedule hits (handoff gap, coverage re-audit 2026-12-21) | backend |  | 🟡 IN_PROGRESS |  |  |
-| T-394 | Android: name the company (X-Dozor-Org from GET /me/orgs with a picker), member names and role - without it company calls fail on the real API (handoff gap, coverage re-audit 2026-12-21) | mobile | T-374, T-317 | 🟡 IN_PROGRESS |  |  |
+| T-394 | Android: name the company (X-Dozor-Org from GET /me/orgs with a picker), member names and role - without it company calls fail on the real API (handoff gap, coverage re-audit 2026-12-21) | mobile | T-374, T-317 | 🔍 IN_REVIEW |  |  |
 | T-395 | Android M5/M7/M8: notification-rule switches, sign-in permission onboarding, test alert, Telegram row (handoff gap, coverage re-audit 2026-12-21) | mobile | T-394 | ⬜ TODO |  |  |
 | T-396 | Android M4: checks list of a service, "Тишина 1 ч" (POST /maintenance), "Проверить сейчас" (POST /checks/{id}/run, hidden for cloud-only) (handoff gap, coverage re-audit 2026-12-21) | mobile | T-395 | ⬜ TODO |  |  |
 | T-397 | Android offline: cache that survives a restart and the "Нет связи · данные на HH:MM" banner (handoff gap, coverage re-audit 2026-12-21) | mobile | T-396 | ⬜ TODO |  |  |

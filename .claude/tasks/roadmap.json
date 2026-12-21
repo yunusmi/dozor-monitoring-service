@@ -14201,7 +14201,7 @@
         "apps/android/README.md",
         "apps/android/app/src/testDemo/java/dev/dozor/core/company/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every company call carries X-Dozor-Org",
         "company picker when the user has several",

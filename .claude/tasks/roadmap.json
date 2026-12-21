@@ -13393,7 +13393,8 @@
         "reviewed endpoint-table row",
         "sign-up to signed-in panel works against the real API",
         "tests",
-        "from T-375: an account without a company opening a role-guarded page directly (reload of /) is redirected to /onboarding by the guard (app/router/guards.ts requireAccess) instead of a ForbiddenError"
+        "from T-375: an account without a company opening a role-guarded page directly (reload of /) is redirected to /onboarding by the guard (app/router/guards.ts requireAccess) instead of a ForbiddenError",
+        "migration 0004-14: environments own_read RLS policy (account scope, env_scope applied in SQL) so GET /me/orgs returns environments; owns widen to the migration, core recorded.ts and migrations.integration.ts after T-353 merges, endpoint-table after T-179"
       ],
       "evidence": [],
       "review": null,

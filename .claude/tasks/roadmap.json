@@ -13561,7 +13561,7 @@
         "apps/worker/src/notifier/status/auto*.ts",
         "apps/worker/src/jobs/janitor/janitor.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every incident state change made by the worker reaches the company WebSocket with the API.md event shape",
         "env scope respected",

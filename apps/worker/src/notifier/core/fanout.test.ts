@@ -4,7 +4,7 @@ import { MAX_ADMINS } from '@dozor/core/oncall';
 import { describe, expect, it } from 'vitest';
 import { ADMINS_PAGE_INTERIM_Q103, type AdminsPagePolicy, type NotifierPolicy } from './audience.ts';
 import type { TakenRow } from './consumer.ts';
-import { type Answer, fakeQuery, fakeTenant, memoryLogger } from './fakes.test-support.ts';
+import { type Answer, fakeQuery, fakeSavepointTenant, memoryLogger } from './fakes.test-support.ts';
 import type { AutoUpdateParams } from '../status/params.ts';
 import { eventOf, FanoutHandler, SNOOZE_INTERIM, snoozeMutes, type SnoozePolicy, stepIndexOf } from './fanout.ts';
 import { incidentNotifyPayload } from './payload.ts';
@@ -96,7 +96,7 @@ function row(audience: 'admins' | 'escalation'): TakenRow {
 async function fanout(audience: 'admins' | 'escalation') {
   const { query, statements } = fakeQuery(() => NOW, answer);
   const logger = memoryLogger();
-  const handler = new FanoutHandler({ app: fakeTenant(query), logger, policy, senders: new Set(['email']) });
+  const handler = new FanoutHandler({ app: fakeSavepointTenant(query), logger, policy, senders: new Set(['email']) });
   const outcome = await handler.handle(row(audience));
   const problems = logger.lines.find((line) => line.event === 'notifier.fanout_problems')?.fields['problems'];
   const inserted = statements.filter((s) => s.sql.startsWith('INSERT INTO outbox')).map((s) => JSON.parse(String(s.values[2])) as Record<string, unknown>);
@@ -117,7 +117,7 @@ describe('admins audience', () => {
 
   it('reads at most core MAX_ADMINS (the cap of the escalation resolver, T-051) admins of the environment, owners first', async () => {
     const { query, statements } = fakeQuery(() => NOW, answer);
-    const handler = new FanoutHandler({ app: fakeTenant(query), logger: memoryLogger(), policy, senders: new Set(['email']) });
+    const handler = new FanoutHandler({ app: fakeSavepointTenant(query), logger: memoryLogger(), policy, senders: new Set(['email']) });
     await handler.handle(row('admins'));
     const read = statements.find((s) => s.sql.includes('FROM memberships'));
     expect(read?.sql).toMatch(/ORDER BY role = 'owner' DESC, user_id LIMIT \$3/);
@@ -127,7 +127,7 @@ describe('admins audience', () => {
   it('INTERIM Q-103 parameters: the default is personal rules and the severity of the incident; the other answers are one value each', async () => {
     const run = async (adminsPage?: AdminsPagePolicy) => {
       const { query, statements } = fakeQuery(() => NOW, answer);
-      const handler = new FanoutHandler({ app: fakeTenant(query), logger: memoryLogger(), policy, senders: new Set(['email']), ...(adminsPage === undefined ? {} : { adminsPage }) });
+      const handler = new FanoutHandler({ app: fakeSavepointTenant(query), logger: memoryLogger(), policy, senders: new Set(['email']), ...(adminsPage === undefined ? {} : { adminsPage }) });
       const warning = row('admins');
       if (warning.message.kind !== 'incident') throw new Error('expected an incident row');
       await handler.handle({ ...warning, message: { kind: 'incident', payload: { ...warning.message.payload, severity: 'warning' } } });
@@ -167,7 +167,7 @@ describe('snooze', () => {
     const { query, statements } = fakeQuery(() => NOW, snoozedAnswer(snoozed));
     const logger = memoryLogger();
     const { severity = 'warning', ...rest } = options;
-    const handler = new FanoutHandler({ app: fakeTenant(query), logger, policy, senders: new Set(['email']), statusAuto: null, ...rest });
+    const handler = new FanoutHandler({ app: fakeSavepointTenant(query), logger, policy, senders: new Set(['email']), statusAuto: null, ...rest });
     const taken = row('escalation');
     if (taken.message.kind !== 'incident') throw new Error('expected an incident row');
     const outcome = await handler.handle({ ...taken, message: { kind: 'incident', payload: { ...taken.message.payload, severity, reason: audience, audience } } });
@@ -244,7 +244,7 @@ describe('automatic status page update (T-268)', () => {
   };
   async function run(taken: TakenRow, statusAuto?: AutoUpdateParams | null) {
     const { query, statements } = fakeQuery(() => NOW, answer);
-    const tenant = fakeTenant(query);
+    const tenant = fakeSavepointTenant(query);
     const logger = memoryLogger();
     const handler = new FanoutHandler({ app: tenant, logger, policy, senders: new Set(['email']), ...(statusAuto === undefined ? {} : { statusAuto }) });
     const outcome = await handler.handle(taken);
@@ -276,7 +276,7 @@ describe('automatic status page update (T-268)', () => {
       if (sql.includes('FROM status_pages')) throw new Error('database down');
       return answer(sql, values);
     });
-    const handler = new FanoutHandler({ app: fakeTenant(fakeWithService.query), logger: memoryLogger(), policy, senders: new Set(['email']) });
+    const handler = new FanoutHandler({ app: fakeSavepointTenant(fakeWithService.query), logger: memoryLogger(), policy, senders: new Set(['email']) });
     await expect(handler.handle(opening())).rejects.toThrow('database down');
     expect(fakeWithService.statements.some((s) => s.sql.startsWith('INSERT INTO outbox'))).toBe(true);
   });
@@ -339,7 +339,7 @@ describe('members who left (T-335)', () => {
   async function page(w: World, options: { policy?: NotifierPolicy } = {}) {
     const { query, statements } = fakeQuery(() => NOW, world(w));
     const logger = memoryLogger();
-    const handler = new FanoutHandler({ app: fakeTenant(query), logger, policy: options.policy ?? policy, senders: new Set(['email']), statusAuto: null });
+    const handler = new FanoutHandler({ app: fakeSavepointTenant(query), logger, policy: options.policy ?? policy, senders: new Set(['email']), statusAuto: null });
     const taken = row('escalation');
     if (taken.message.kind !== 'incident') throw new Error('expected an incident row');
     const outcome = await handler.handle({ ...taken, message: { kind: 'incident', payload: { ...taken.message.payload, severity: 'warning', reason: 'opened', audience: 'step0' } } });

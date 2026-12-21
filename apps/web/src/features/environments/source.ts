@@ -78,6 +78,12 @@ export function parseEnvironmentList(raw: unknown): EnvironmentRow[] {
   });
 }
 
+/** The last archived first; a row without a readable time goes last (then by id, so the order is stable). */
+export function newestArchivedFirst(rows: readonly EnvironmentRow[]): EnvironmentRow[] {
+  const at = (row: EnvironmentRow): number => (row.archivedAt === null ? Number.NEGATIVE_INFINITY : Date.parse(row.archivedAt));
+  return [...rows].sort((a, b) => at(b) - at(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
 function parseOneEnvironment(raw: unknown): EnvironmentRecord {
   const env = parseEnvironment(raw);
   if (env === null) throw new TypeError('environments: the answer does not match the contract');
@@ -98,7 +104,8 @@ export function createHttpEnvironmentsSource(api: ReturnType<typeof useApi>): En
     list: (signal) => api.request({ path: ENVIRONMENTS_PATH, signal, parse: parseEnvironmentList }),
     create: (request, idempotencyKey) => api.request({ method: 'POST', path: ENVIRONMENTS_PATH, body: request, idempotencyKey, parse: parseOneEnvironment }),
     rename: (id, name) => api.request({ method: 'PATCH', path: one(id), body: { name }, parse: parseOneEnvironment }),
-    listArchived: (signal) => api.request({ path: `${ENVIRONMENTS_PATH}/archived`, signal, parse: parseEnvironmentList }),
+    // the API answers in the order the environments were created (T-167): the screen shows the last archived first
+    listArchived: (signal) => api.request({ path: `${ENVIRONMENTS_PATH}/archived`, signal, parse: (raw) => newestArchivedFirst(parseEnvironmentList(raw)) }),
     restore: (id) => api.request({ method: 'POST', path: `${one(id)}/restore`, idempotencyKey: api.newIdempotencyKey(), parse: parseOneEnvironment }),
     remove: (id) => api.request({ method: 'DELETE', path: one(id), parse: () => undefined }),
     previewCopy: (sourceId, request) => api.request({ method: 'POST', path: `${one(sourceId)}/copy`, query: { dry_run: true }, body: request, idempotencyKey: api.newIdempotencyKey(), parse: parseOnePreview }),

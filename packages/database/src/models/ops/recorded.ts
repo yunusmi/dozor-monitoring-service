@@ -75,6 +75,10 @@ export const recorded: Recorded = {
       "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
       "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
     },
+    "incident_pages.tenant": {
+      "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
+      "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
+    },
     "incident_snoozes.tenant": {
       "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
       "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
@@ -252,5 +256,6 @@ export const migrations: Readonly<Record<string, string>> = {
   "0004-07-history-indexes.cjs": "2c8b40cbc65a1002d3c3f912b1041fe3208b2e72db613354bb65affe981eb189",
   "0004-09-incident-alerts-first-idx.cjs": "9c2e05d40de1cc1090c336c73fbce07b64c56e0d4d1712a4c6adaa3c761290d1",
   "0004-10-heartbeat-runs-event-idx.cjs": "3c2329c0396dbe60c9400616667ff91e69ed60487b049de9e640373e34ea2a99",
-  "0004-12-subscriber-link-hashes.cjs": "1a0c9416ac009f08713b04048bde9c6efdd278a9a6ba052e50d4cc24e439e394"
+  "0004-12-subscriber-link-hashes.cjs": "1a0c9416ac009f08713b04048bde9c6efdd278a9a6ba052e50d4cc24e439e394",
+  "0004-16-incident-pages.cjs": "de126cd4f616c1d90891d3db80c29ab1b1b20f542a43303bdc7f751f100a6b32"
 };

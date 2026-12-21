@@ -1,7 +1,7 @@
 import { toClient } from '@dozor/contracts/common';
-import { ServiceGraph, Service } from '@dozor/contracts/services';
+import { ServiceDep, ServiceGraph } from '@dozor/contracts/services';
 import type { DepEdge } from '@dozor/core/config';
-import { ApiError, type useApi } from '../../app/public';
+import type { useApi } from '../../app/public';
 
 /**
  * K2 (dependency graph of an environment) reads and changes data through this interface. The HTTP source is typed by the `services`
@@ -12,14 +12,14 @@ import { ApiError, type useApi } from '../../app/public';
  *   GET /services/graph?env={id}   -> {nodes: [{id, name, type, state?}], edges: [{from, to, source, confirmed}]}
  *        An edge `from -> to` reads "`from` depends on `to`"; `source` is manual or traffic (found by an agent); an unconfirmed traffic
  *        edge is shown dashed and takes no part in root cause, failure path and dependents until a person confirms it (Q-39).
- *   GET /services/{id}             -> Service {deps: [{depends_on_id, source, confirmed}]}
- *   PUT /services/{id}/deps  [{depends_on_id, confirmed?}]   engineer; the array REPLACES the dependencies; a cycle is refused with
- *        `dependency_cycle`.
+ *   PATCH /services/{from}/deps/{to}  {confirmed: true}  -> ServiceDep   engineer; changes ONE edge, so a confirmation never
+ *        overwrites a change of another edge made meanwhile (served by the API from its local descriptor `services.updateDep`,
+ *        apps/api/src/modules/services/descriptors.ts, TODO-contracts there; T-167). An edge that is gone is 404 `not_found`; one
+ *        whose confirmation would close a cycle of counted edges is `dependency_cycle`. Repeating it is harmless (idempotent).
  *
  * CONTRACT GAPS (ASSUMED, one place to change when the backend decides):
- *   1. Confirming one edge has no call of its own. It is done as the contract allows: read the dependencies of `from`, send them all
- *      back with `confirmed: true` on the one edge. Two people doing this at once can overwrite each other's change; a dedicated
- *      `PATCH /services/{id}/deps/{to}` would remove the race (to ask of the backend).
+ *   1. The API serves no `state` on the nodes (it is optional in the contract): every node is "state unknown" and no failure path
+ *      or root cause is drawn until the server sends one (T-167 finding).
  *   2. The graph has no list of status page components of a service: the mockup's "and 2 status page components" is not shown.
  *   3. "Find by traffic" of the mockup (a scan by agents) has no endpoint and needs the consent of the discovery: not offered here.
  *   4. Q-58 is open: names of services outside the scope of a limited member are not filtered by the web; the server decides what it sends.
@@ -43,7 +43,7 @@ export interface GraphSource {
 }
 
 const GRAPH = toClient(ServiceGraph);
-const SERVICE = toClient(Service);
+const DEP = toClient(ServiceDep);
 
 export function parseGraph(raw: unknown): GraphData {
   const graph = GRAPH.parse(raw);
@@ -59,11 +59,13 @@ export function createHttpGraphSource(api: ReturnType<typeof useApi>): GraphSour
   return {
     load: (envId, signal) => api.request({ path: '/services/graph', query: { env: envId }, signal, parse: parseGraph }),
     async confirmEdge(from, to) {
-      const service = await api.request({ path: `/services/${id(from)}`, parse: (raw) => SERVICE.parse(raw) });
-      // a dependency that was removed meanwhile is NOT confirmed: say so instead of sending a list without it
-      if (!service.deps.some((d) => d.depends_on_id === to)) throw new ApiError({ code: 'not_found', status: 404, message: 'the dependency is gone' });
-      const body = service.deps.map((d) => ({ depends_on_id: d.depends_on_id, confirmed: d.depends_on_id === to ? true : d.confirmed }));
-      await api.request({ method: 'PUT', path: `/services/${id(from)}/deps`, body, parse: () => undefined });
+      // the answer is the edge as stored; one that is not this edge, confirmed, is an unreadable answer (the client then says the
+      // change may have happened), never a success
+      const parse = (raw: unknown): void => {
+        const edge = DEP.parse(raw);
+        if (edge.depends_on_id.toLowerCase() !== to.toLowerCase() || !edge.confirmed) throw new TypeError('graph: the answer is not the confirmed edge');
+      };
+      await api.request({ method: 'PATCH', path: `/services/${id(from)}/deps/${id(to)}`, body: { confirmed: true }, parse });
     },
   };
 }

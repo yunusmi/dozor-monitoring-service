@@ -15,6 +15,20 @@ export interface TenantRunner {
   tenant<T>(orgId: string, options: { readonly timeoutMs?: number }, fn: (scope: { readonly query: Query }) => Promise<T>): Promise<T>;
 }
 
+/**
+ * The scope of a company with a savepoint (`Scope.savepoint` of @dozor/database): a part that may fail without losing the transaction.
+ * The fan-out writes the record of who was paged in one (T-380), so a failure there never holds back the deliveries.
+ */
+export interface SavepointScope {
+  readonly query: Query;
+  readonly savepoint: <T>(fn: () => Promise<T>) => Promise<T>;
+}
+
+/** A TenantRunner whose scope also has a savepoint (an AppDatabase is one). */
+export interface SavepointTenantRunner {
+  tenant<T>(orgId: string, options: { readonly timeoutMs?: number }, fn: (scope: SavepointScope) => Promise<T>): Promise<T>;
+}
+
 export interface OutboxRow {
   readonly orgId: string;
   readonly id: string;

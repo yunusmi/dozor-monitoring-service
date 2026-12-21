@@ -16,7 +16,7 @@ const SRC = dirname(fileURLToPath(import.meta.url));
 const DOMAINS = [
   'common', 'auth', 'me', 'orgs', 'environments', 'services', 'checks', 'secrets', 'agents', 'heartbeat', 'incidents',
   'analytics', 'maintenance', 'oncall', 'policies', 'alerting', 'channels', 'routes', 'templates', 'digest', 'slo',
-  'deploys', 'status-pages', 'public', 'imports', 'ws', 'agent-protocol', 'push', 'telegram',
+  'deploys', 'status-pages', 'public', 'imports', 'ws', 'agent-protocol', 'push', 'telegram', 'search',
 ] as const;
 
 /**

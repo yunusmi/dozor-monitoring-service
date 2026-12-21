@@ -282,7 +282,7 @@
 | T-373 | Android FCM pushes (owner approved the Q-115 dependency, 2026-12-20): firebase-messaging via firebase-bom, the Google services Gradle plugin, the messaging service behind the existing alerts interface | mobile |  | ⚙️ CONFIGURED | 70c44569; demo unit 364 / 0 fail, live tests+assemble OK (executor, this laptop); check-diff OK; gate GREEN |  |
 | T-374 | The web panel talks to the real API (found during T-120, Q-46): CSRF as the API checks it (Sec-Fetch-Site/Origin, no dozor_csrf cookie), X-Dozor-Org on paths without {org}, GET /me/orgs (companies of… | backend |  | 🟡 IN_PROGRESS |  | Q-46: owner answer pending (recommendation: the web follows the API as built and the API adds GET /me/orgs) |
 | T-375 | Web defects found by the E2E run (found during T-120): D5 empty-state CTAs /schedules/new and /agents/new lead to 404; D7 the SLO dialog sends limit/cursor to GET /services/{id}/checks (400); D4 Forb… | frontend |  | ⚙️ CONFIGURED | bc99cd60; web unit 2306, reviewer targeted 490/490 on the merged branch; check-diff OK; gate GREEN |  |
-| T-376 | Light theme contrast (found during T-120, Q-45): token pairs failing WCAG AA (app switcher env, notes, hints, onboarding counters, auth divider) retuned; D12 dark theme: the submit button of the new … | frontend |  | 🟡 IN_PROGRESS |  | Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA) |
+| T-376 | Light theme contrast (found during T-120, Q-45): token pairs failing WCAG AA (app switcher env, notes, hints, onboarding counters, auth divider) retuned; D12 dark theme: the submit button of the new … | frontend |  | 🔍 IN_REVIEW | ccb7f3e2: ui contrast/tokens/kit browser tests 128 pass, web 2306/2306, lint/typecheck, check-diff OK 20 files, gate GREEN; E2E axe run pending (stand) | Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA) |
 | T-377 | Web on-call: axe label-content-name-mismatch on .oncall-cell > .oncall-block.is-now (D14, found during T-120) | frontend | T-375 | ⬜ TODO |  |  |
 | T-378 | Engine, escalation timer, heartbeat sweep and janitor publish incident realtime events (incident.opened/updated/resolved/escalated/event) so the panel updates live (handoff gap, coverage re-audit 202… | backend | T-353 | ⬜ TODO |  |  |
 | T-379 | BL 10: an incident opened within 30 min after a deploy of its service/environment is linked "possibly from deploy X" at opening (handoff gap, coverage re-audit 2026-12-21) | backend | T-378 | ⬜ TODO |  |  |
@@ -312,6 +312,7 @@
 | T-403 | Android QR sign-in with the Google code scanner (owner answer Q-126, 2026-12-21; new dependency play-services-code-scanner approved) | mobile | T-398 | ⬜ TODO |  |  |
 | T-404 | Android tablet layout (owner answer Q-127, 2026-12-21; M11): two-pane layout on large screens, no new dependency; Wear OS later | mobile | T-403 | ⬜ TODO |  |  |
 | T-405 | Android D4 "Позвать на помощь" pages the next escalation level with a note "help requested by X" (owner answer Q-128, 2026-12-21; no new endpoint) | mobile | T-404 | ⬜ TODO |  |  |
+| T-406 | First deploy on the owner's own server (split from T-122, owner 2026-12-21: right after T-374): production images of api, worker, web, status (and admin, site if they build), one-server compose with … | implementer |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 
@@ -440,7 +441,7 @@
 |---|---|---|---|---|---|---|
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
-| T-122 | Production images, compose, backups, runbook (deploy is run by the owner) | implementer | T-120, T-121 | ⬜ TODO |  |  |
+| T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
 Closed: 14 — `tasks.mjs render --scope all`
 

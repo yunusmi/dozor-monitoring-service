@@ -3904,12 +3904,13 @@
       "id": "T-122",
       "phase": 10,
       "priority": "P1",
-      "title": "Production images, compose, backups, runbook (deploy is run by the owner)",
+      "title": "Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner)",
       "agent": "implementer",
       "model": "sonnet",
       "deps": [
         "T-120",
-        "T-121"
+        "T-121",
+        "T-406"
       ],
       "owns": [
         "infra/prod/**"
@@ -13461,12 +13462,14 @@
         "packages/ui/**",
         "apps/web/src/features/**/*.css"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "axe color-contrast clean in the light theme on every e2e screen",
         "dark theme unchanged or better"
       ],
-      "evidence": [],
+      "evidence": [
+        "ccb7f3e2: ui contrast/tokens/kit browser tests 128 pass, web 2306/2306, lint/typecheck, check-diff OK 20 files, gate GREEN; E2E axe run pending (stand)"
+      ],
       "review": null,
       "blockers": [
         "Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA)"
@@ -14294,6 +14297,37 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-406",
+      "phase": 1,
+      "priority": "P2",
+      "title": "First deploy on the owner's own server (split from T-122, owner 2026-12-21: right after T-374): production images of api, worker, web, status (and admin, site if they build), one-server compose with Postgres/TimescaleDB, RabbitMQ, Redis, a one-shot migration job, backups, runbook; the deploy itself is run by the owner",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/prod/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "multi-stage images with no secrets, no dev dependencies, non-root user, Node >= 22.23 (Q-38)",
+        "one-server compose with healthchecks, named volumes, restart policies, secrets only from an environment file the owner writes (an example file listing every variable with no values)",
+        "migrations as a one-shot service run before api and worker (deploy order migration -> api -> worker from docs/STATUS.md)",
+        "TLS: behind the owner's reverse proxy by default, an optional reverse proxy profile is an open choice for the owner",
+        "RabbitMQ vhost permissions: only the worker user writes to dozor.realtime, the API user configure+read",
+        "backup (pg_dump schedule) and restore rehearsed locally on the dev stand",
+        "rollback plan (previous image tags + down migrations policy)",
+        "smoke check script (health endpoints, sign-in page, status page)",
+        "runbook infra/prod/README.md in Russian for the owner: server requirements, first install, update, backup, restore, rollback",
+        "images build locally with docker build"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "implementer",
+      "claimedAt": "2026-12-21T12:12:22.632Z"
     }
   ]
 }

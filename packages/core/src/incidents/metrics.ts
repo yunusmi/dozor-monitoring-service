@@ -38,6 +38,13 @@ export interface DeployLink {
   readonly event: IncidentEventDraft;
 }
 
+/**
+ * The window of `findDeployLink` as BUSINESS_LOGIC 10 says it: 30 minutes. INTERIM: Q-23 (30 min or 2 h) is open. Both paths that link
+ * use it: the incident engine at the opening (worker) and the deploy API for the incidents already there (its DEPLOY_LINK_WINDOW_MS
+ * must stay equal, a test of the worker reads it).
+ */
+export const INTERIM_DEPLOY_LINK_WINDOW_MS = 30 * 60_000;
+
 export type DeployLinkResult =
   { readonly status: 'linked'; readonly link: DeployLink } | { readonly status: 'none' } | { readonly status: 'invalid_params' };
 

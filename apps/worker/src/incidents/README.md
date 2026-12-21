@@ -17,6 +17,7 @@ Results -> rounds -> incidents, in the transaction of the result writer (`../res
 | `params.ts` | INTERIM values of the open questions (Q-04, Q-16, Q-27, Q-29, Q-31, Q-41, Q-55) in one place |
 | `alert-rules.ts` | the company's alert rules (T-339): stored documents read field by field, defaults + environment override, what the engine takes |
 | `rules-cache.ts` | the rules per (company, environment): row-version check every settle, bounded LRU, TTL |
+| `deploy-link.ts` | T-379: "possibly caused by deploy X" (BUSINESS_LOGIC 10) at the opening: the fence and the candidate read; the note is one more event of the opening statement |
 | `realtime.ts` | T-378: the realtime event of every incident change (`incident.opened/updated/escalated/resolved`), written by the statement of the change itself (notifier/realtime/README.md, "Incident changes of the worker") |
 
 ## Locks and conflicts
@@ -32,6 +33,26 @@ Results -> rounds -> incidents, in the transaction of the result writer (`../res
 - **The price of one transaction:** the result is stored only together with the engine's work. An engine error that repeats on every
   attempt (a defect, a row that makes a statement throw) rolls the result back each time; after the consumer's retries the job is
   dead-lettered and the result is lost. Every give-up is logged at error level as `incident.engine_gave_up` (check id, env id).
+
+- **Deploy fence (T-379):** an opening that inserts also locks, in the statement that takes the company row and after it, the
+  `service_envs` rows of the related services (the root service and what it depends on, one level) in its environment FOR NO KEY
+  UPDATE, then reads the deploys in a later statement. The deploy API reads the service_envs rows of the deployed service FOR SHARE
+  before it stores a deploy, so a deploy and an opening never run past each other: the second waits for the COMMIT of the first and
+  sees it (deploy-link.ts). Lock order of an opening: due row, company row, these rows. The deploy request takes no lock an opening
+  holds (KEY SHARE on the company row and on the incident only).
+
+## Deploy link (T-379, BUSINESS_LOGIC 10)
+
+An incident opened within the window after a deploy of a related service in its environment gets the note of core `findDeployLink`
+(`note`, `{kind: possible_deploy, deployId, version}`), computed from the start of the incident (the decision instant that went into
+the row, never a later clock) and written by the opening statement with the incident, so `incident.opened` announces it (no event of its
+own, like the other events of an opening). Window: `params.deployLinkWindowMs`, the interim 30 min of core (Q-23 open), the same
+number as the API's `DEPLOY_LINK_WINDOW_MS` (deploy-link.test.ts reads it). The deploy API (apps/api deploys/link.ts) keeps linking the
+incidents that are already there when a deploy arrives; both read the same input (one level of service_deps, suggested ones too; the
+environment; `start - window <= at <= start` in the database; at most 200 deploys), so they choose the same deploy. A note for the same
+deploy is never written twice (the API skips it, the unique index `incident_events_deploy_note_key` refuses it). A window core refuses
+is logged as `incident.deploy_link_invalid` and the incident opens without the note. Agent offline incidents (no service) get no link.
+Not fenced: a service_envs row or a dependency created while the opening runs.
 
 ## Rounds
 

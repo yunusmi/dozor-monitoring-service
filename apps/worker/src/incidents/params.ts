@@ -5,7 +5,7 @@
 // The company's alert rules (T-339, alert-rules.ts) set flap_n / flap_m / min_locations and the cooldowns per environment; the values of
 // `repeat.cooldownMs` below are then only the fallback of the interim rules (alert-rules.ts INTERIM_ALERT_RULES has the same 15 / 5 min).
 // Everything else here stays a parameter of the engine: the rules never change an open question.
-import type { FlapWindow, LiftParams, QuorumParams, RepeatParams, RoundParams, SuppressWhen } from '@dozor/core/incidents';
+import { type FlapWindow, INTERIM_DEPLOY_LINK_WINDOW_MS, type LiftParams, type QuorumParams, type RepeatParams, type RoundParams, type SuppressWhen } from '@dozor/core/incidents';
 import type { CheckColumnsVsRules, QuorumAboveLocations } from './alert-rules.ts';
 import { INTERIM_ROUND_PARAMS } from '@dozor/database/incidents';
 
@@ -38,6 +38,11 @@ export interface EngineParams {
    * writeTimeoutMs, 10 s each by default). A result inside these limits is never judged missing.
    */
   readonly roundSlackMs: number;
+  /**
+   * "Possibly caused by deploy X" (BUSINESS_LOGIC 10, deploy-link.ts): how long before the start of an opening a deploy of a related service
+   * in its environment counts. Q-23 open (30 min or 2 h); the deploy API links with the same window (DEPLOY_LINK_WINDOW_MS).
+   */
+  readonly deployLinkWindowMs: number;
 }
 
 export const INTERIM_ENGINE_PARAMS: EngineParams = Object.freeze({
@@ -79,4 +84,6 @@ export const INTERIM_ENGINE_PARAMS: EngineParams = Object.freeze({
   suppressWhen: 'all_services',
   // consumer marginMs (10 s) + writeTimeoutMs (10 s), see jobs/consumer.ts.
   roundSlackMs: 20_000,
+  // Q-23 open: the 30 minutes of BUSINESS_LOGIC 10, the one copy of core.
+  deployLinkWindowMs: INTERIM_DEPLOY_LINK_WINDOW_MS,
 });

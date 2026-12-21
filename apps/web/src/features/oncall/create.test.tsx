@@ -170,6 +170,15 @@ describe('the refusals of POST /schedules', () => {
     expect(fieldOfServer('body.layers[1].offset_days', both)).toBe('offsetDays');
     expect(fieldOfServer('body.layers[0].restrictions[0]', both)).toBe('night');
     expect(fieldOfServer('body.layers[0].restrictions', both)).toBe('night');
+    // the segment form of the contract pipe names the same fields
+    expect(fieldOfServer('body.layers.0.members.3', both)).toBe('primary');
+    expect(fieldOfServer('body.layers.1.members', both)).toBe('reserveMembers');
+    expect(fieldOfServer('body.layers.1.offset_days', both)).toBe('offsetDays');
+    expect(fieldOfServer('body.layers.0.restrictions.0.from', both)).toBe('night');
+    expect(fieldOfServer('body.anchor_date', both)).toBe('anchorDate');
+    expect(fieldOfServer('body.layers.2.members.0', both)).toBeNull();
+    expect(fieldOfServer('body.namex', both)).toBeNull();
+    expect(fieldOfServer(`body.name${'.x'.repeat(200)}`, both)).toBeNull();
     // nothing to mark: the whole list (Q-40), a layer that was not sent, the primary offset (always 0), an unknown path, none
     for (const f of ['body.layers', 'body.layers[2].members[0]', 'body.layers[1].members[0]x', 'body.layers[0].offset_days', 'body.layers[0].kind', 'body.zzz', 'query.x', 'body', '', undefined]) {
       expect(fieldOfServer(f, f === 'body.layers[1].members[0]x' ? ['primary'] : both), String(f)).toBeNull();
@@ -181,6 +190,10 @@ describe('the refusals of POST /schedules', () => {
     expect(fail(api('validation_failed', 400, 'body.name'))).toEqual({ key: 'createValidationField', field: { name: 'name', key: 'createServerField' }, refresh: false });
     expect(fail(api('validation_failed', 400, 'body.layers[1].members[0]'))).toEqual({ key: 'createValidationField', field: { name: 'reserveMembers', key: 'createServerMembers' }, refresh: false });
     expect(fail(api('validation_failed', 400, 'body.layers[0].members'))).toEqual({ key: 'createValidationField', field: { name: 'primary', key: 'createServerField' }, refresh: false });
+    // a malformed id from the contract pipe marks the people of the layer, without claiming somebody left the company
+    expect(fail(api('validation_failed', 400, 'body.layers.0.members.1'))).toEqual({ key: 'createValidationField', field: { name: 'primary', key: 'createServerField' }, refresh: false });
+    // the key of the action met another request (still running, or with an edited body after an unknown outcome): may exist already
+    for (const code of ['idempotency_conflict', 'idempotency_in_progress'] as const) expect(fail(api(code, 409))).toEqual({ key: 'createMaybe', field: null, refresh: true });
     expect(fail(api('validation_failed', 400))).toEqual({ key: 'createValidation', field: null, refresh: false });
     expect(fail(api('invalid_state', 409, 'body.layers'))).toEqual({ key: 'createRefusedSamePerson', field: null, refresh: false });
     expect(fail(api('limit_reached', 409))).toEqual({ key: 'createLimit', field: null, refresh: false });
@@ -459,6 +472,23 @@ describe('adding and removing people of a layer (PATCH /schedules/{id}/layers/{k
     await screen.findByText('Ротация сохранена.', { selector: 'p' });
   });
 
+  it('a person who left meanwhile is refused by the PATCH (400 at body.members[i]): said so, the data read again, the draft kept', async () => {
+    const small: ScheduleRow = { ...PRIMARY_ONLY, layers: [{ kind: 'primary', rotationDays: 7, members: ['u-anna', 'u-you'], offsetDays: 0 }] };
+    const source = await openWith([small], OWNER, { fail: (a) => (a === 'reorder' ? api('validation_failed', 400, 'body.members[2]') : null) });
+    addTo(document.body, 'Добавить в ротацию', 'Марк Лебедев');
+    const lists = source.calls.filter((c) => c === 'list').length;
+    const people = source.calls.filter((c) => c === 'people').length;
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ротацию' }));
+    const banner = await screen.findByText('Сервер не принял порядок: в нём есть человек, которого нет в компании. Данные обновлены.');
+    expect(banner.closest('[role="alert"]')).not.toBeNull();
+    // the list and the people are read again (the person may be gone from the picker now); the draft stays for a change
+    await waitFor(() => expect(source.calls.filter((c) => c === 'list').length).toBeGreaterThan(lists));
+    await waitFor(() => expect(source.calls.filter((c) => c === 'people').length).toBeGreaterThan(people));
+    expect(chipNames()).toEqual(['Аня Ковалёва', 'Вы', 'Марк Лебедев']);
+    expect(screen.getByRole('button', { name: 'Убрать Марк Лебедев' })).toBeTruthy();
+    expect(source.state().schedules[0]?.layers[0]?.members).toEqual(['u-anna', 'u-you']);
+  });
+
   it('the last person cannot be removed; Cancel brings the saved list back', async () => {
     const one: ScheduleRow = { ...PRIMARY_ONLY, layers: [{ kind: 'primary', rotationDays: 7, members: ['u-anna', 'u-you'], offsetDays: 0 }] };
     const source = await openWith([one]);
@@ -501,9 +531,14 @@ const ID = {
 const member = (user_id: string, name: string) => ({ user_id, email: `${user_id.slice(-2)}@example.com`, name, role: 'engineer', env_scope: null, teams: [] });
 interface Seen { method: string; path: string; body: unknown; key: string | null }
 
-function server(create: (n: number) => number) {
+/**
+ * A tiny API of R1. POST /schedules is idempotent as the real one: a key seen before answers its stored schedule again and stores
+ * nothing. `create(n)` decides the n-th POST: a status, or 'stored-503' (stored, but the answer is lost as a 503).
+ */
+function server(create: (n: number) => number | 'stored-503') {
   const seen: Seen[] = [];
-  let stored: unknown[] = [];
+  let stored: { id: string }[] = [];
+  const byKey = new Map<string, { id: string }>();
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   const fetchFn: typeof fetch = (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://dozor.test');
@@ -514,12 +549,18 @@ function server(create: (n: number) => number) {
     const p = url.pathname;
     if (p === '/api/v1/schedules' && method === 'GET') return Promise.resolve(json(200, stored));
     if (p === '/api/v1/schedules' && method === 'POST') {
+      const key = headers.get('Idempotency-Key') ?? '';
+      const replay = byKey.get(key);
+      if (replay !== undefined) return Promise.resolve(json(201, replay));
       const status = create(seen.filter((s) => s.method === 'POST').length);
-      if (status !== 201) return Promise.resolve(json(status, { error: { code: status === 503 ? 'unavailable' : 'validation_failed', message: 'm', field: 'body.timezone' } }));
+      if (status !== 201 && status !== 'stored-503') return Promise.resolve(json(status, { error: { code: status === 503 ? 'unavailable' : 'validation_failed', message: 'm', field: 'body.timezone' } }));
       const b = body as { layers: { kind: string; rotation_days: number; members: string[]; offset_days: number; restrictions: unknown }[] } & Record<string, unknown>;
-      const row = { id: ID.schedule, name: b['name'], team: b['team'], timezone: b['timezone'], anchor_date: b['anchor_date'], handoff_dow: b['handoff_dow'], handoff_time: b['handoff_time'], layers: b.layers.map((l) => ({ id: ID.layer, ...l, restriction_list: [] })) };
-      stored = [row];
-      return Promise.resolve(json(201, row));
+      // the first schedule has the id the timeline answers for; a second one (a duplicate) gets another
+      const id = stored.length === 0 ? ID.schedule : `0b000000-0000-4000-8000-00000000000${String(stored.length + 2)}`;
+      const row = { id, name: b['name'], team: b['team'], timezone: b['timezone'], anchor_date: b['anchor_date'], handoff_dow: b['handoff_dow'], handoff_time: b['handoff_time'], layers: b.layers.map((l) => ({ id: ID.layer, ...l, restriction_list: [] })) };
+      stored = [...stored, row];
+      byKey.set(key, row);
+      return Promise.resolve(status === 'stored-503' ? json(503, { error: { code: 'unavailable', message: 'm' } }) : json(201, row));
     }
     if (/^\/api\/v1\/orgs\/[^/]+\/members$/.test(p)) return Promise.resolve(json(200, [member(ID.anna, 'Аня Ковалёва'), member(ID.you, 'Вы'), member(ID.igor, 'Игорь Савин')]));
     if (p === `/api/v1/schedules/${ID.schedule}/timeline`) {
@@ -529,10 +570,39 @@ function server(create: (n: number) => number) {
     if (p === `/api/v1/schedules/${ID.schedule}/vacations`) return Promise.resolve(json(200, []));
     return Promise.resolve(json(404, { error: { code: 'not_found', message: `no route ${method} ${p}` } }));
   };
-  return { fetchFn, seen };
+  return { fetchFn, seen, stored: () => stored };
 }
 
 describe('HTTP: POST /schedules', () => {
+  it('stored but answered 503 from the empty state: the refresh brings the schedule, the dialog keeps its key, draft and banner; the retry stores nothing new', async () => {
+    const s = server((n) => (n === 1 ? 'stored-503' : 201));
+    await renderOnCallHttp(s.fetchFn, OWNER);
+    fireEvent.click(await screen.findByRole('button', { name: 'Создать расписание' }));
+    fireEvent.change(within(dialog()).getByRole('textbox', { name: 'Название' }), { target: { value: 'Backend' } });
+    fireEvent.change(within(dialog()).getByRole('combobox', { name: 'Добавить в слой «Основной»' }), { target: { value: ID.you } });
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Добавить' }));
+    const opened = dialog();
+    submit();
+    expect(await within(dialog()).findByText(/возможно, расписание уже создано/)).toBeTruthy();
+    // the refresh brings the stored schedule: the page leaves the empty state behind the dialog
+    await waitFor(() => expect(document.querySelector('.oncall-name')?.textContent).toBe('Backend'));
+    expect(document.querySelector('.states-empty')).toBeNull();
+    // the same dialog: not remounted, so the draft and the banner are still there
+    expect(dialog()).toBe(opened);
+    expect(within(dialog()).getByText(/возможно, расписание уже создано/)).toBeTruthy();
+    expect(within(dialog()).getByRole<HTMLInputElement>('textbox', { name: 'Название' }).value).toBe('Backend');
+    expect(within(within(dialog()).getByRole('list', { name: 'Участники слоя «Основной» по порядку' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Вы']);
+    submit();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const posts = s.seen.filter((c) => c.method === 'POST');
+    expect(posts).toHaveLength(2);
+    expect(posts[1]?.key).toBe(posts[0]?.key);
+    expect(s.stored()).toHaveLength(1);
+    // one schedule: its name, no switcher
+    expect(screen.queryByRole('combobox', { name: 'Расписание' })).toBeNull();
+    expect(screen.getByText('Расписание «Backend» создано.', { selector: 'p' })).toBeTruthy();
+  });
+
   it('sends the contract body with an Idempotency-Key, keeps the key for the retry of an unknown outcome, shows the stored schedule', async () => {
     const s = server((n) => (n === 1 ? 503 : 201));
     await renderOnCallHttp(s.fetchFn, OWNER);

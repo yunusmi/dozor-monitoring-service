@@ -239,14 +239,23 @@ export interface CreateFailure {
   readonly refresh: boolean;
 }
 
-/** The field a server path names (`body.layers[1].members[0]`), given the kinds of the layers in the order they were sent. */
+/**
+ * The field a server path names, given the kinds of the layers in the order they were sent. The controller writes indexes in brackets
+ * (`body.layers[1].members[0]`), the validation pipe of the contract may write them as segments (`body.layers.1.members.0`): both.
+ */
 export function fieldOfServer(field: string | undefined, layers: readonly LayerKind[]): DraftField | null {
-  if (field === undefined || !field.startsWith('body.')) return null;
-  const m = /^layers\[(\d{1,2})\]\.([a-z_]+)/.exec(field.slice(5));
-  if (m !== null) return layerField(layers[Number(m[1])], m[2] ?? '');
-  const head = /^[a-z_]+/.exec(field.slice(5))?.[0] ?? '';
+  if (field === undefined || field.length > 200 || !field.startsWith('body.')) return null;
+  const m = /^layers(?:\[(\d{1,2})\]|\.(\d{1,2}))\.([a-z_]+)(?=$|[.[])/.exec(field.slice(5));
+  if (m !== null) return layerField(layers[Number(m[1] ?? m[2])], m[3] ?? '');
+  const head = /^[a-z_]+(?=$|[.[])/.exec(field.slice(5))?.[0] ?? '';
   return head === 'layers' ? null : fieldOfPath([head], layers);
 }
+
+/**
+ * A person the server does not know: the controller names them in brackets (`...members[3]`, unknown_user). The segment form
+ * (`...members.3`) comes from the contract pipe, a malformed id: the field is marked, with the generic words.
+ */
+const UNKNOWN_MEMBER = /\.members\[\d{1,3}\]$/;
 
 /** The refusals of `POST /schedules` (schedules.controller.ts `create`). */
 export function createFailure(error: unknown, layers: readonly LayerKind[], mayHaveBeenApplied: (e: unknown) => boolean): CreateFailure {
@@ -260,13 +269,18 @@ export function createFailure(error: unknown, layers: readonly LayerKind[], mayH
       case 'validation_failed': {
         const name = fieldOfServer(error.field, layers);
         if (name === null) return { key: 'createValidation', field: null, refresh: false };
-        const people = (name === 'primary' || name === 'reserveMembers') && /\.members\[\d+\]$/.test(error.field ?? '');
+        const people = (name === 'primary' || name === 'reserveMembers') && UNKNOWN_MEMBER.test(error.field ?? '');
         return { key: 'createValidationField', field: { name, key: people ? 'createServerMembers' : 'createServerField' }, refresh: false };
       }
       case 'invalid_state':
         return { key: 'createRefusedSamePerson', field: null, refresh: false };
       case 'limit_reached':
         return { key: 'createLimit', field: null, refresh: false };
+      // The key of this action met another request: one still running (in progress) or one with another body, after the user edited the
+      // form following an unknown outcome (conflict). Either way a schedule may exist already: the list is read again, as for a 5xx.
+      case 'idempotency_conflict':
+      case 'idempotency_in_progress':
+        return { key: 'createMaybe', field: null, refresh: true };
       default:
         break;
     }

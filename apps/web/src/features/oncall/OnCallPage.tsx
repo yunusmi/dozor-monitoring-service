@@ -259,9 +259,11 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
     return false;
   };
 
-  if (schedules.isError) return isApiError(schedules.error, 'forbidden') ? <ErrorScreen kind="forbidden" /> : <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void schedules.refetch(); }} />;
+  // A failed RE-read keeps the data shown (and an open new-schedule dialog with its key and draft, see `frame` below): only a first read
+  // that failed is an error screen.
+  if (schedules.isError && schedules.data === undefined) return isApiError(schedules.error, 'forbidden') ? <ErrorScreen kind="forbidden" /> : <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void schedules.refetch(); }} />;
   if (schedules.isPending || people.isPending) return <p role="status" className="oncall-quiet oncall-pad">{t('loading')}</p>;
-  if (people.isError) return <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void people.refetch(); }} />;
+  if (people.isError && people.data === undefined) return <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void people.refetch(); }} />;
 
   // R1 mockup: «Подмена» (ghost) and «+ Расписание» (primary) at the right of the title. With no schedule at all the empty state's own
   // «Создать расписание» is the one step, so the header does not repeat it.
@@ -302,16 +304,22 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
     />
   );
 
+  // The one frame of both views (no schedule / a schedule): the new-schedule dialog stands at the SAME place in both, so it is not
+  // remounted when its own create (or a refresh after an unknown outcome) brings the first schedule and the view switches. A remount
+  // would lose the Idempotency-Key of the action, the draft and the "may already be created" banner, and a retry could create a second
+  // schedule.
+  const frame = (body: React.ReactNode) => (
+    <div className="oncall-page">
+      {header}
+      {status}
+      {body}
+      {createDialog}
+    </div>
+  );
+
   if (row === undefined) {
-    return (
-      <div className="oncall-page">
-        {header}
-        {status}
-        {/* ListEmpty shows the button only to a member who may create (engineer and above, no environment limit) */}
-        {canEdit ? <ListEmpty kind="schedules" note={t('emptyHint')} onAction={() => { setCreating(true); }} /> : <ListEmpty kind="schedules" note={t('emptyHint')} />}
-        {createDialog}
-      </div>
-    );
+    // ListEmpty shows the button only to a member who may create (engineer and above, no environment limit)
+    return frame(canEdit ? <ListEmpty kind="schedules" note={t('emptyHint')} onAction={() => { setCreating(true); }} /> : <ListEmpty kind="schedules" note={t('emptyHint')} />);
   }
 
   const primary = row.layers.find((l) => l.kind === 'primary');
@@ -425,10 +433,8 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
 
   const firstDay = grid?.firstDay ?? 0;
   const rangeText = grid === null ? '' : t('range', { from: formatDay(locale, firstDay), to: formatDay(locale, firstDay + DAYS_SHOWN - 1) });
-  return (
-    <div className="oncall-page">
-      {header}
-      {status}
+  return frame(
+    <>
       <div className="oncall-bar">
         {list.length > 1 ? (
           <span className="oncall-pick">
@@ -515,8 +521,7 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
           onDone={(_row, name) => { setDialog(null); setNotice(t('overrideSaved', { name })); refresh(); }}
         />
       )}
-      {createDialog}
-    </div>
+    </>,
   );
 }
 

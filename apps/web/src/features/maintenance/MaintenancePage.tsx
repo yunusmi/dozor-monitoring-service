@@ -7,11 +7,13 @@ import { Tag } from '@dozor/ui/tag';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Wrench } from '@phosphor-icons/react/dist/ssr/Wrench';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useNavigate, useRouterState } from '@tanstack/react-router';
+import { useEffect, useMemo, useState } from 'react';
 import { queryKey, useApi, useI18n, useSession } from '../../app/public';
 import { QueryState, retryOnce, useDemoOrHttp } from '../slo/shared';
 import { MaintenanceDialog } from './MaintenanceDialog';
 import { messages } from './messages';
+import { hasPresetParams, readPreset, type MaintenancePreset } from './preset';
 import { addLocalWeeks } from './time';
 import { createHttpMaintenanceSource, REPEAT_WEEKLY, type MaintenanceSource, type WindowRow } from './source';
 import './maintenance.css';
@@ -117,8 +119,19 @@ export function MaintenanceView({ source, now = Date.now }: { source: Maintenanc
   const list = useQuery({ queryKey: key, queryFn: ({ signal }) => source.list(clock - PAST_DAYS * DAY, signal), retry: retryOnce });
   const servicesQuery = useQuery({ queryKey: queryKey({ orgId, envId: null }, 'maintenance', 'services'), queryFn: ({ signal }) => source.services(signal), retry: retryOnce });
   const names = useMemo(() => new Map((servicesQuery.data ?? []).map((s) => [s.id, s.name])), [servicesQuery.data]);
-  const [dialog, setDialog] = useState(false);
+  // A link with a preset (the ⌘K palette) opens the form at once, only for a member who may plan; it is read once and the address is
+  // cleaned, so a reload or Back does not open the form again. Anyone else sees the page as it is.
+  // the parsed search is untyped here (no route declares it): read as unknown and checked by readPreset
+  const search: unknown = useRouterState({ select: (s): unknown => s.location.search });
+  const navigate = useNavigate();
+  const [preset, setPreset] = useState<MaintenancePreset | null>(() => (mayPlan ? readPreset(search) : null));
+  const [dialog, setDialog] = useState(preset !== null);
   const [notice, setNotice] = useState('');
+  const presetInAddress = hasPresetParams(search);
+  useEffect(() => {
+    if (presetInAddress) void navigate({ to: '.', search: {}, replace: true });
+  }, [presetInAddress, navigate]);
+  const closeDialog = (): void => { setDialog(false); setPreset(null); };
 
   const zone = company?.timezone ?? 'UTC';
   const rows = useMemo(() => list.data?.rows ?? [], [list.data]);
@@ -166,8 +179,9 @@ export function MaintenanceView({ source, now = Date.now }: { source: Maintenanc
           source={source}
           now={() => now()}
           onStale={stale}
-          onClose={() => { setDialog(false); }}
-          onDone={(row) => { setDialog(false); setNotice(t('saved', { title: row.title })); stale(); }}
+          preset={preset}
+          onClose={closeDialog}
+          onDone={(row) => { closeDialog(); setNotice(t('saved', { title: row.title })); stale(); }}
         />
       )}
     </div>

@@ -11,6 +11,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { isAbort, isApiError, queryKey, useActionKey, useSession } from '../../app/public';
 import { mayHaveBeenApplied, retryOnce } from '../slo/shared';
 import { messages, type MessageKey } from './messages';
+import { presetWall, type MaintenancePreset } from './preset';
 import { REPEAT_WEEKLY, type MaintenanceSource, type WindowInput, type WindowRow } from './source';
 import { instantToWall, wallToInstant } from './time';
 
@@ -31,8 +32,11 @@ function failureKey(error: unknown): MessageKey {
   return mayHaveBeenApplied(error) ? 'failMaybe' : 'failGeneric';
 }
 
-/** The form of X4. Date and times are in the time zone of the company. An unknown outcome keeps the idempotency key (a retry is the same action). */
-export function MaintenanceDialog({ source, now, onClose, onDone, onStale }: { source: MaintenanceSource; now: () => number; onClose: () => void; onDone: (row: WindowRow) => void; onStale: () => void }) {
+/**
+ * The form of X4. Date and times are in the time zone of the company. An unknown outcome keeps the idempotency key (a retry is the same action).
+ * `preset` (a link from the ⌘K palette) fills the window from now and ticks the service once it is in the list; the member still saves.
+ */
+export function MaintenanceDialog({ source, now, onClose, onDone, onStale, preset = null }: { source: MaintenanceSource; now: () => number; onClose: () => void; onDone: (row: WindowRow) => void; onStale: () => void; preset?: MaintenancePreset | null }) {
   const t = messages.useT();
   const formId = useId();
   const action = useActionKey();
@@ -45,12 +49,19 @@ export function MaintenanceDialog({ source, now, onClose, onDone, onStale }: { s
   }, []);
   const services = useQuery({ queryKey: queryKey({ orgId: company?.id ?? '', envId: null }, 'maintenance', 'services'), queryFn: ({ signal }) => source.services(signal), retry: retryOnce });
 
-  const [initial] = useState(() => instantToWall(now() + 24 * 3_600_000, zone));
+  const [initial] = useState(() => (preset === null ? { date: instantToWall(now() + 24 * 3_600_000, zone).date, from: '02:00', to: '02:30' } : presetWall(now(), preset.hours, zone)));
   const [title, setTitle] = useState('');
   const [date, setDate] = useState(initial.date);
-  const [from, setFrom] = useState('02:00');
-  const [to, setTo] = useState('02:30');
+  const [from, setFrom] = useState(initial.from);
+  const [to, setTo] = useState(initial.to);
   const [picked, setPicked] = useState<readonly string[]>([]);
+  // the preset service is ticked once, and only if the member's own list has it (a foreign or unknown id ticks nothing)
+  const presetApplied = useRef(false);
+  useEffect(() => {
+    if (preset === null || presetApplied.current || !services.isSuccess) return;
+    presetApplied.current = true;
+    if (services.data.some((s) => s.id === preset.serviceId)) setPicked([preset.serviceId]);
+  }, [preset, services.isSuccess, services.data]);
   const [message, setMessage] = useState('');
   const [mute, setMute] = useState(true);
   const [weekly, setWeekly] = useState(false);

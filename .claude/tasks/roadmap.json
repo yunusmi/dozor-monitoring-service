@@ -13801,7 +13801,8 @@
         "apps/api/src/app/pipeline.ts",
         "apps/api/src/app/company-mfa.test.ts",
         "apps/api/src/app/company-mfa.integration.ts",
-        "apps/web/src/app/**"
+        "apps/web/src/app/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -14147,8 +14148,7 @@
       "owns": [
         "apps/web/src/features/profile/**",
         "packages/contracts/src/me/**",
-        "apps/api/src/modules/me/**",
-        "packages/contracts/src/endpoint-table.ts"
+        "apps/api/src/modules/me/**"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

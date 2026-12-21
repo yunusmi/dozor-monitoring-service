@@ -13613,7 +13613,9 @@
       ],
       "owns": [
         "apps/worker/src/incidents/**",
-        "packages/core/src/incidents/**"
+        "packages/core/src/incidents/**",
+        "apps/worker/src/results/writer.statements.integration.ts",
+        "apps/api/src/modules/deploys/link.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -13245,7 +13245,7 @@
         "apps/web/src/features/onboarding/**",
         "apps/web/src/features/agents/source.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each change tested",
         "no API change unless reported first",
@@ -13255,8 +13255,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-21T14:08:06.912Z"
     },
     {
       "id": "T-369",

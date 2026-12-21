@@ -13932,7 +13932,7 @@
         "e2e/prototype2.spec.ts",
         "e2e/support/fixtures.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "new-schedule dialog from the mockup",
         "members added and removed through PATCH layers",
@@ -13942,7 +13942,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-21T17:53:20.657Z"
     },
@@ -14153,7 +14153,7 @@
         "apps/web/src/features/search/messages.ts",
         "apps/web/src/features/search/useSearchRows.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reviewed endpoint-table row (after T-179/T-374 free the table)",
         "scope tested",
@@ -14201,7 +14201,7 @@
         "apps/android/README.md",
         "apps/android/app/src/testDemo/java/dev/dozor/core/company/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every company call carries X-Dozor-Org",
         "company picker when the user has several",
@@ -14784,9 +14784,10 @@
         "packages/contracts/src/agents/**",
         "apps/web/src/features/onboarding/**",
         "apps/api/src/modules/agents/agents.controller.ts",
-        "apps/api/src/modules/agents/agents.controller.test.ts"
+        "apps/api/src/modules/agents/agents.controller.test.ts",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "O4 offers the consent and a subnet as in the mockup",
         "the returned install enables discovery with that subnet only when allowed",
@@ -14813,7 +14814,8 @@
         "apps/api/src/modules/checks/**",
         "apps/api/src/modules/graph/**",
         "packages/contracts/src/services/index.ts",
-        "packages/contracts/src/checks/index.ts"
+        "packages/contracts/src/checks/index.ts",
+        "packages/contracts/src/endpoint-table.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

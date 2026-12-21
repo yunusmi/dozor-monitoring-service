@@ -29,27 +29,7 @@ export async function serviceFigures(tenant: Tenant, serviceIds: readonly string
       GROUP BY c.service_id`,
     [new Date(now.getTime() - UPTIME_DAYS * DAY_MS), [...envIds], [...serviceIds]],
   );
-  // p95 from the hourly aggregate (`histogram(latency_ms, 0, 10000, 100)`: one bucket below 0, 100 buckets of 100 ms, one at 10 s
-  // and above), never from the raw rows: the overview is the home page. Since migration 0003-98 (T-323) the histogram counts the results
-  // with a latency only: timeouts and no_data rows are not in it, so they never pull the p95 down.
-  const hours = await tenant.query(
-    `SELECT c.service_id, h.total, h.no_data, h.latency_max, h.latency_histogram
-       FROM public.check_results_1h_of_org h JOIN public.checks c ON c.org_id = h.org_id AND c.id = h.check_id
-      WHERE h.bucket >= $1 AND h.env_id = ANY ($2::uuid[]) AND c.service_id = ANY ($3::uuid[])`,
-    [new Date(now.getTime() - DAY_MS), [...envIds], [...serviceIds]],
-  );
-  const recent = new Map<string, { results: number; max: number | null; histogram: number[] }>();
-  for (const row of hours) {
-    const id = String(row['service_id']);
-    const entry = recent.get(id) ?? { results: 0, max: null, histogram: [] };
-    // Results with data only: a service whose last 24 hours are all no_data (an agent offline) knows nothing about now.
-    entry.results += num(row['total']) - num(row['no_data']);
-    const peak = row['latency_max'];
-    if (peak !== null && peak !== undefined && Number.isFinite(Number(peak))) entry.max = Math.max(entry.max ?? 0, Number(peak));
-    const buckets = row['latency_histogram'];
-    if (Array.isArray(buckets)) buckets.forEach((count, i) => (entry.histogram[i] = (entry.histogram[i] ?? 0) + num(count)));
-    recent.set(id, entry);
-  }
+  const recent = await serviceRecentHours(tenant, serviceIds, envIds, now);
   const ids = new Set([...uptime.map((row) => String(row['service_id'])), ...recent.keys()]);
   for (const id of ids) {
     const u = uptime.find((row) => String(row['service_id']) === id);
@@ -57,12 +37,62 @@ export async function serviceFigures(tenant: Tenant, serviceIds: readonly string
     out.set(id, {
       counted: num(u?.['total']) - num(u?.['no_data']),
       failed: num(u?.['failed']),
-      p95: l === undefined ? null : percentileOf(l.histogram, 0.95, l.max),
+      p95: p95Of(l),
       recent: l?.results ?? 0,
     });
   }
   return out;
 }
+
+/**
+ * The last 24 hours per service, from the results of its checks in the environments shown: one statement. The part of `serviceFigures`
+ * that the state needs (`stateOf` reads `recent` only), so a reader of states only skips the 30 days of uptime (T-413).
+ */
+export async function serviceRecentHours(tenant: Tenant, serviceIds: readonly string[], envIds: readonly string[], now: Date): Promise<Map<string, RecentHours>> {
+  const recent = new Map<string, RecentHours>();
+  if (serviceIds.length === 0 || envIds.length === 0) return recent;
+  // p95 from the hourly aggregate (`histogram(latency_ms, 0, 10000, 100)`: one bucket below 0, 100 buckets of 100 ms, one at 10 s
+  // and above), never from the raw rows: the overview is the home page. Since migration 0003-98 (T-323) the histogram counts the results
+  // with a latency only: timeouts and no_data rows are not in it, so they never pull the p95 down.
+  const hours = await tenant.query(
+    `SELECT c.service_id, h.total, h.no_data, h.latency_max, h.latency_histogram
+       FROM public.check_results_1h_of_org h JOIN public.checks c ON c.org_id = h.org_id AND c.id = h.check_id
+      WHERE h.bucket >= $1 AND h.env_id = ANY ($2::uuid[]) AND c.service_id = ANY ($3::uuid[])`,
+    [recentSince(now), [...envIds], [...serviceIds]],
+  );
+  for (const row of hours) {
+    const id = String(row['service_id']);
+    const entry = recent.get(id) ?? emptyHours();
+    addHour(entry, row);
+    recent.set(id, entry);
+  }
+  return recent;
+}
+
+/** The window of the p95 and of `recent`: the hourly buckets that start in the last 24 hours (T-413: also the bars of a check). */
+export const RECENT_WINDOW_MS = DAY_MS;
+export const recentSince = (now: Date): Date => new Date(now.getTime() - RECENT_WINDOW_MS);
+
+/** Rows of the hourly aggregate (check_results_1h) added up: results with data, the slowest answer and the latency histogram. */
+export interface RecentHours {
+  results: number;
+  max: number | null;
+  histogram: number[];
+}
+export const emptyHours = (): RecentHours => ({ results: 0, max: null, histogram: [] });
+
+/** Adds one row of check_results_1h (`total`, `no_data`, `latency_max`, `latency_histogram`). */
+export function addHour(entry: RecentHours, row: Readonly<Record<string, unknown>>): void {
+  // Results with data only: a service whose last 24 hours are all no_data (an agent offline) knows nothing about now.
+  entry.results += num(row['total']) - num(row['no_data']);
+  const peak = row['latency_max'];
+  if (peak !== null && peak !== undefined && Number.isFinite(Number(peak))) entry.max = Math.max(entry.max ?? 0, Number(peak));
+  const buckets = row['latency_histogram'];
+  if (Array.isArray(buckets)) buckets.forEach((count, i) => (entry.histogram[i] = (entry.histogram[i] ?? 0) + num(count)));
+}
+
+/** The p95 of added hours; null without an answer with a latency (T-323: the histogram holds those only). */
+export const p95Of = (entry: RecentHours | undefined): number | null => (entry === undefined ? null : percentileOf(entry.histogram, 0.95, entry.max));
 
 const BUCKET_MS = 100;
 const TOP_MS = 10_000;
@@ -108,7 +138,7 @@ export interface OpenIncident {
 }
 
 /** State of a service: its worst open incident, else `ok` with a result in the last 24 hours, else `no_data`. */
-export function stateOf(serviceId: string, incidents: readonly OpenIncident[], figures: Figures | undefined): 'ok' | 'warning' | 'critical' | 'no_data' {
+export function stateOf(serviceId: string, incidents: readonly OpenIncident[], figures: Pick<Figures, 'recent'> | undefined): 'ok' | 'warning' | 'critical' | 'no_data' {
   const own = incidents.filter((i) => i.serviceId === serviceId);
   if (own.some((i) => i.severity === 'critical')) return 'critical';
   if (own.length > 0) return 'warning';

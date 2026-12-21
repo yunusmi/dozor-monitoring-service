@@ -8,16 +8,51 @@ import { CheckCircle } from '@phosphor-icons/react/dist/ssr/CheckCircle';
 import { Circle } from '@phosphor-icons/react/dist/ssr/Circle';
 import { CircleNotch } from '@phosphor-icons/react/dist/ssr/CircleNotch';
 import { Copy } from '@phosphor-icons/react/dist/ssr/Copy';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { isAbort, useActionKey } from '../../app/public';
-import type { CreatedAgentInfo } from './contract';
+import {
+  DEFAULT_ALLOW_CIDRS,
+  DISCOVERY_PRIVATE_RANGES,
+  MAX_DISCOVERY_ADDRESSES,
+  MAX_DISCOVERY_NETWORKS,
+  parseNetworks,
+  type CreatedAgentInfo,
+  type DiscoveryNetworksProblem,
+} from './contract';
 import { DiscoveredCard, type DiscoveryTiming } from './DiscoveredCard';
-import { messages } from './messages';
+import { messages, type OnboardingT } from './messages';
 import { useFocusOnMount } from './focus';
 import { keyMayRenew, outcomeOf } from './outcome';
 import type { OnboardingSource } from './source';
 
 type Install = 'docker' | 'helm' | 'binary';
+
+/** Room for the most networks the contract takes, each with a separator. */
+const MAX_NETWORKS_TEXT = MAX_DISCOVERY_NETWORKS * 20;
+
+/** At most three of the entries the person typed, each cut short: a pasted wall of text never fills the error. */
+function listed(items: readonly string[]): string {
+  const shown = items.slice(0, 3).map((s) => (s.length > 24 ? `${s.slice(0, 23)}…` : s));
+  return items.length > 3 ? `${shown.join(', ')}, …` : shown.join(', ');
+}
+
+/** The error under the subnet field, from the contract's own reason. */
+export function scanText(t: OnboardingT, problem: DiscoveryNetworksProblem): string {
+  switch (problem.kind) {
+    case 'empty':
+      return t('scanEmpty');
+    case 'too_many':
+      return t('scanTooMany', { count: MAX_DISCOVERY_NETWORKS });
+    case 'invalid':
+      return t('scanInvalid', { list: listed(problem.items) });
+    case 'not_private':
+      return t('scanPublic', { ranges: DISCOVERY_PRIVATE_RANGES.join(', '), list: listed(problem.items) });
+    case 'too_large':
+      return t('scanTooLarge', { addresses: problem.addresses, count: MAX_DISCOVERY_ADDRESSES });
+    case 'allow_too_many':
+      return t('scanAllowTooMany', { defaults: DEFAULT_ALLOW_CIDRS.join(', '), count: problem.max, outside: problem.outside });
+  }
+}
 
 /** How long to wait between two looks at the agent list. */
 export const POLL_MS = 4000;
@@ -123,16 +158,26 @@ export function AgentStep({
   // after an unknown outcome the agent (and its token) may exist: the form is frozen and a retry repeats the same request with the same key
   const [frozen, setFrozen] = useState(false);
 
+  // discovery: off until the person allows it, and then only for the networks typed here (T-412)
+  const [scan, setScan] = useState(false);
+  const [networks, setNetworks] = useState('');
+  const networksInput = useRef<HTMLInputElement>(null);
+  const consentHint = useId();
+
   const nameBad = name.trim() === '' || name.trim().length > 120;
   const envsBad = chosen.length === 0;
+  const typed = parseNetworks(networks);
+  const scanProblem = scan ? typed.problem : null;
 
   const create = async (): Promise<void> => {
     setTouched(true);
-    if (nameBad || envsBad || busy) return;
+    if (scanProblem !== null && !nameBad && !envsBad) networksInput.current?.focus();
+    if (nameBad || envsBad || scanProblem !== null || busy) return;
     setBusy(true);
     setError(null);
     try {
-      const made = await source.createAgent({ name: name.trim(), env_ids: chosen }, action.key());
+      const body = { name: name.trim(), env_ids: chosen, ...(scan ? { discovery: { cidrs: typed.cidrs } } : {}) };
+      const made = await source.createAgent(body, action.key());
       action.settle();
       setAgent(made);
     } catch (e) {
@@ -193,6 +238,33 @@ export function AgentStep({
                 </div>
                 {touched && envsBad && <span className="ob-note ob-bad" role="alert">{t('agentEnvsNone')}</span>}
               </fieldset>
+            </fieldset>
+            <fieldset className="ob-fieldset" disabled={frozen || busy}>
+              <legend className="ob-legend">{t('scanLegend')}</legend>
+              <Checkbox label={t('scanConsent')} checked={scan} aria-describedby={consentHint} onChange={(e) => { setScan(e.target.checked); }} />
+              <p id={consentHint} className="ob-note dz-text-muted">{t('scanConsentHint')}</p>
+              {scan && (
+                <Field
+                  label={t('scanNetworks')}
+                  hint={t('scanNetworksHint', { count: MAX_DISCOVERY_ADDRESSES })}
+                  required
+                  error={touched && scanProblem !== null ? scanText(t, scanProblem) : undefined}
+                >
+                  {(control) => (
+                    <Input
+                      {...control}
+                      ref={networksInput}
+                      className="ob-mono"
+                      value={networks}
+                      maxLength={MAX_NETWORKS_TEXT}
+                      spellCheck={false}
+                      autoComplete="off"
+                      placeholder="10.0.4.0/24"
+                      onChange={(e) => { setNetworks(e.target.value); }}
+                    />
+                  )}
+                </Field>
+              )}
             </fieldset>
             {error !== null && <Banner tone="problem" announce="assertive" title={error} />}
             <div><Button type="submit" variant="secondary" loading={busy}>{busy ? t('agentCreating') : t('agentCreate')}</Button></div>

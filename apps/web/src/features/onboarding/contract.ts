@@ -1,6 +1,18 @@
 // The only file of this feature that imports @dozor/contracts. Everything else imports from here.
 import { EnvKey, IanaTimeZone, LIMITS, Name, REGIONS, SERVICE_TYPES, toClient } from '@dozor/contracts/common';
-import { Agent, AgentDiscoveries, CreateAgentRequest, CreatedAgent, MAX_AGENT_DISCOVERIES } from '@dozor/contracts/agents';
+import {
+  Agent,
+  AgentDiscoveries,
+  CreateAgentRequest,
+  CreatedAgent,
+  DEFAULT_ALLOW_CIDRS,
+  DISCOVERY_PRIVATE_RANGES,
+  MAX_AGENT_DISCOVERIES,
+  MAX_DISCOVERY_ADDRESSES,
+  MAX_DISCOVERY_NETWORKS,
+  discoveryNetworksProblem,
+  type DiscoveryNetworksProblem,
+} from '@dozor/contracts/agents';
 import { CreateCheckRequest, TestCheckRequest, TestCheckResponse } from '@dozor/contracts/checks';
 import { CreateOrgRequest, MAX_ENVIRONMENTS_AT_CREATE, Org, PRODUCTION_KEY } from '@dozor/contracts/orgs';
 import { CreateServiceRequest, Service } from '@dozor/contracts/services';
@@ -79,6 +91,24 @@ export type ProbeBody = TcpProbeBody | HttpProbeBody;
 export interface CreateAgentBody {
   readonly name: string;
   readonly env_ids: readonly string[];
+  /** The consent to discovery for these networks only (T-412); absent: discovery stays off in the commands of the answer. */
+  readonly discovery?: { readonly cidrs: readonly string[] };
+}
+
+// ---- the networks discovery may scan: the contract's own rule (packages/contracts agents/discovery-networks.ts) ----
+
+export { DEFAULT_ALLOW_CIDRS, DISCOVERY_PRIVATE_RANGES, MAX_DISCOVERY_ADDRESSES, MAX_DISCOVERY_NETWORKS, type DiscoveryNetworksProblem };
+
+/** The networks typed in the field: split on commas, spaces and new lines; a repeat is dropped, the order kept; then the contract's rule. */
+export interface TypedNetworks {
+  readonly cidrs: readonly string[];
+  /** null: the list may be sent. */
+  readonly problem: DiscoveryNetworksProblem | null;
+}
+
+export function parseNetworks(raw: string): TypedNetworks {
+  const cidrs = [...new Set(raw.split(/[\s,]+/).filter((s) => s !== ''))];
+  return { cidrs, problem: discoveryNetworksProblem(cidrs) };
 }
 
 const CLIENT_ORG = toClient(Org);

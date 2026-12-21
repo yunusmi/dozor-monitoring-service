@@ -85,7 +85,14 @@ export const messages = defineMessages('agents', {
     discoveryLabel: 'Разрешить поиск сервисов в сети',
     discoveryHint: 'Только с вашего согласия: агент просканирует указанные сети и предложит найденные Postgres, Redis, RabbitMQ. Без согласия поиск не выполняется.',
     fieldDiscovery: 'Сети для поиска (DOZOR_DISCOVERY_CIDRS)',
-    discoveryEmpty: 'Укажите сети для поиска или снимите согласие',
+    // the words of O4 for the same rule (onboarding scan*, T-414)
+    discoveryNetworksHint: 'Частная сеть IPv4, например 10.0.4.0/24; несколько — через запятую. Всего не больше {count} адресов.',
+    discoveryEmpty: 'Укажите подсеть или снимите согласие',
+    discoveryInvalid: 'Не похоже на сеть IPv4 в формате CIDR: {list}',
+    discoveryPublic: 'Только частные сети ({ranges}): {list}',
+    discoveryTooMany: 'Не больше {count} сетей',
+    discoveryTooLarge: 'Слишком много адресов: {addresses}, можно не больше {count}. Укажите подсеть поменьше, например /24.',
+    discoveryAllowTooMany: 'Сетей вне {defaults} — {outside}, можно не больше {count}: больше агент не примет в список доступных сетей. Объедините их в подсеть побольше.',
 
     revealTitle: 'Агент {name} создан',
     revealWarning: 'Токен показывается один раз и нигде не сохраняется. Потеряете его: удалите агента и подключите заново.',
@@ -187,7 +194,14 @@ export const messages = defineMessages('agents', {
     discoveryLabel: 'Allow discovery of services in the network',
     discoveryHint: 'Only with your consent: the agent scans the listed networks and suggests the Postgres, Redis and RabbitMQ it finds. Without consent nothing is scanned.',
     fieldDiscovery: 'Networks to scan (DOZOR_DISCOVERY_CIDRS)',
-    discoveryEmpty: 'Enter the networks to scan or withdraw the consent',
+    // the words of O4 for the same rule (onboarding scan*, T-414)
+    discoveryNetworksHint: 'A private IPv4 network, for example 10.0.4.0/24; several separated by commas. At most {count} addresses in all.',
+    discoveryEmpty: 'Enter a subnet or withdraw the consent',
+    discoveryInvalid: 'Not an IPv4 network in CIDR notation: {list}',
+    discoveryPublic: 'Private networks only ({ranges}): {list}',
+    discoveryTooMany: 'At most {count} networks',
+    discoveryTooLarge: 'Too many addresses: {addresses}, at most {count}. Enter a smaller subnet, for example a /24.',
+    discoveryAllowTooMany: '{outside} networks outside {defaults}, at most {count}: the agent takes no more into its allowed networks. Join them into a larger subnet.',
 
     revealTitle: 'Agent {name} created',
     revealWarning: 'The token is shown once and stored nowhere. If you lose it, remove the agent and connect it again.',

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { parseNetworks } from '../onboarding/contract';
-import { parseCidrs, parseDiscoveryCidrs } from './install';
+import { messages as onboarding } from '../onboarding/messages';
+import { parseDiscoveryCidrs } from './contract';
+import { parseCidrs } from './install';
+import { messages } from './messages';
 
 const many = (count: number, at: (i: number) => string): string => Array.from({ length: count }, (_, i) => at(i)).join(', ');
 
@@ -41,7 +44,7 @@ describe('discovery networks of T3: the rule of the contract (T-414)', () => {
     expect(parseDiscoveryCidrs(' ,\n ').problem).toEqual({ kind: 'empty' });
   });
 
-  it('counts a repeat once, as the command carries it once', () => {
+  it('counts a repeat once, as the command and the request carry it once', () => {
     expect(parseDiscoveryCidrs('10.0.0.0/20, 10.0.0.0/20')).toEqual({ cidrs: ['10.0.0.0/20'], problem: null });
   });
 
@@ -63,5 +66,20 @@ describe('discovery networks of T3: the rule of the contract (T-414)', () => {
       'a,b\nc',
     ];
     for (const raw of lists) expect(parseDiscoveryCidrs(raw), raw).toEqual(parseNetworks(raw));
+  });
+
+  it('says it in the words of O4, ru and en', () => {
+    const pairs = [
+      ['discoveryNetworksHint', 'scanNetworksHint'],
+      ['discoveryEmpty', 'scanEmpty'],
+      ['discoveryInvalid', 'scanInvalid'],
+      ['discoveryPublic', 'scanPublic'],
+      ['discoveryTooMany', 'scanTooMany'],
+      ['discoveryTooLarge', 'scanTooLarge'],
+      ['discoveryAllowTooMany', 'scanAllowTooMany'],
+    ] as const;
+    for (const locale of ['ru', 'en'] as const) {
+      for (const [mine, theirs] of pairs) expect(messages[locale][mine], `${locale} ${mine}`).toBe(onboarding[locale][theirs]);
+    }
   });
 });

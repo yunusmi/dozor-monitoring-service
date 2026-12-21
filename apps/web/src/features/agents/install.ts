@@ -6,8 +6,6 @@
 //   DOZOR_REGION       ru or eu (hosted service); a self-hosted installation uses DOZOR_URL and is not offered here
 //   DOZOR_DISCOVERY=consent + DOZOR_DISCOVERY_CIDRS   only with an explicit consent AND a list; never on by default
 //   <registry>/agent:<version> stays a placeholder: the registry is not decided (README)
-// the rule of the discovery networks comes through the adapter of O4 (the boundary of @dozor/contracts, T-114): the same parse
-import { parseNetworks, type TypedNetworks } from '../onboarding/contract';
 
 export type AgentRegion = 'ru' | 'eu';
 export const AGENT_REGIONS: readonly AgentRegion[] = ['ru', 'eu'];
@@ -50,25 +48,12 @@ export interface CidrParse {
 }
 
 /**
- * The allowed networks (DOZOR_ALLOW_CIDRS): any CIDR, IPv4 or IPv6. Splits on commas, spaces and new lines; duplicates are dropped, the
- * order is kept. Discovery networks have a rule of their own: parseDiscoveryCidrs.
+ * The allowed networks (DOZOR_ALLOW_CIDRS), any CIDR. Splits on commas, spaces and new lines; duplicates are dropped, the order is
+ * kept. The discovery networks have the narrower rule of the contract: parseDiscoveryCidrs of contract.ts.
  */
 export function parseCidrs(raw: string): CidrParse {
   const items = [...new Set(raw.split(/[\s,]+/).filter((s) => s !== ''))];
   return { cidrs: items.filter(isCidr), invalid: items.filter((s) => !isCidr(s)), tooMany: items.length > MAX_CIDRS };
-}
-
-/** `problem` null: the networks may go into DOZOR_DISCOVERY_CIDRS; otherwise the first reason of the contract, the one O4 shows (scanText). */
-export type DiscoveryParse = TypedNetworks;
-
-/**
- * The networks discovery may scan (DOZOR_DISCOVERY_CIDRS), split as parseCidrs splits, then the rule of the contract that the agent
- * applies at start, POST /agents and the onboarding form O4 (packages/contracts agents/discovery-networks.ts, T-412, T-414): private
- * IPv4 networks without host bits, at most MAX_DISCOVERY_NETWORKS and MAX_DISCOVERY_ADDRESSES together. A list the agent would refuse
- * never becomes a command.
- */
-export function parseDiscoveryCidrs(raw: string): DiscoveryParse {
-  return parseNetworks(raw);
 }
 
 /** One shell word: safe characters stay as they are, anything else goes into single quotes. */

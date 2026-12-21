@@ -11468,7 +11468,11 @@
         "tapping a page of another account does not open it in the new session",
         "Android T-112 minors: AlertActionReceiver comment about finishing in the queue inside 9 s made honest (session.perform is unbounded by design; do not wrap it in a timeout)",
         "AlertsGraph restoreStarted is not set when restore() throws, so a Keystore error does not leave presses on SignInNeeded for the process lifetime",
-        "first Android build confirms fun interface TokenActionSender/DeviceRegistrar with a suspend method compiles, else plain interface"
+        "first Android build confirms fun interface TokenActionSender/DeviceRegistrar with a suspend method compiles, else plain interface",
+        "from the T-373 review: AlertsGraph.syncRegistration under a Mutex (onNewToken/onRegistered/session start race can write deviceOwner out of order)",
+        "from the T-373 review: onDeletedMessages handled (fixed log line and the incident list marked stale)",
+        "from the T-373 review: the FCM token is fetched once at session start so a missed onNewToken does not leave the device unregistered",
+        "Android part first (no Mac): iOS items stay for a Mac"
       ],
       "evidence": [],
       "review": null,
@@ -13320,7 +13324,7 @@
       "owns": [
         "apps/android/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "builds",
         "the service hands pushes to the T-112 alerts package",
@@ -13328,9 +13332,10 @@
         "tests"
       ],
       "evidence": [
-        "70c44569: first Android build on this laptop; demo 364 tests 0 fail (FcmBridgeTest 19), live tests+assemble OK; 9 mutations caught; check-diff OK; gate GREEN (Android manual)"
+        "70c44569: first Android build on this laptop; demo 364 tests 0 fail (FcmBridgeTest 19), live tests+assemble OK; 9 mutations caught; check-diff OK; gate GREEN (Android manual)",
+        "70c44569; demo unit 364 / 0 fail, live tests+assemble OK (executor, this laptop); check-diff OK; gate GREEN"
       ],
-      "review": null,
+      "review": "r1 ACCEPT (a0b087c0db1f2a528), no blockers; cross-account gap tracked by T-317 (do not configure Firebase in production before it), three AlertsGraph items moved into T-317, rest in MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "mobile",

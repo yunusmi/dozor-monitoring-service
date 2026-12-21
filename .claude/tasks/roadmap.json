@@ -6761,7 +6761,8 @@
         "apps/api/src/modules/services/services.test.ts",
         "apps/api/src/modules/services/services.integration.ts",
         "apps/api/src/modules/services/README.md",
-        "packages/contracts/src/environments/index.ts"
+        "packages/contracts/src/environments/index.ts",
+        "packages/contracts/src/endpoint-table.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

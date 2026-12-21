@@ -289,7 +289,6 @@
 | T-387 | On-call: edit layer settings (rotation length, handover time, restrictions) - API endpoint and web R1 (handoff gap, coverage re-audit 2026-12-21) | backend | T-386, T-367 | ⬜ TODO |  |  |
 | T-389 | Web S3/S4: delete a service, delete a check, change a service address per environment (PUT /services/{id}/envs/{env}) (handoff gap, coverage re-audit 2026-12-21) | frontend | T-167 | ⬜ TODO |  |  |
 | T-390 | Web G1/A1: create a check from the checks list and the overview (/checks/new with a service picker); the overview link no longer 404s (handoff gap, coverage re-audit 2026-12-21) | frontend | T-389 | ⬜ TODO |  |  |
-| T-391 | Web O4: the agent discovery card reads GET /agents/{id}/discoveries (handoff gap, coverage re-audit 2026-12-21) | frontend | T-368 | 🔍 IN_REVIEW |  |  |
 | T-392 | Web X1 / M5: edit personal notification rules (PUT /me/notification-rules, plus the M5 "Recovery" switch field), link Telegram (POST /me/telegram/link), list connected phones (GET /me/devices) (hando… | backend | T-374 | ⬜ TODO |  |  |
 | T-393 | X6 search: GET /search (services, incidents, checks, schedules; role and env scope) and web routes for check and schedule hits (handoff gap, coverage re-audit 2026-12-21) | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-394 | Android: name the company (X-Dozor-Org from GET /me/orgs with a picker), member names and role - without it company calls fail on the real API (handoff gap, coverage re-audit 2026-12-21) | mobile | T-374, T-317 | ⬜ TODO |  |  |
@@ -305,8 +304,8 @@
 | T-405 | Android D4 "Позвать на помощь" pages the next escalation level with a note "help requested by X" (owner answer Q-128, 2026-12-21; no new endpoint) | mobile | T-404 | ⬜ TODO |  |  |
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 | T-410 | POST /checks/test through an agent: agent protocol check.test / test.result with a request id, agent runs a draft once, API relays and waits (split from T-384; the run_now relay cannot carry a draft) | backend | T-384 | ⬜ TODO |  |  |
-| T-412 | O4 discovery consent and subnet (found during T-391): the O4 mockup says the agent scans standard ports in the given subnet 'если разрешите', but the install commands onboarding gets do not enable di… | backend | T-391 | ⬜ TODO |  |  |
-| T-413 | API fills the optional list fields the web screens show (found during T-167): S2 service rows summary {state, checks}, S3/G1 check rows stats {p95_ms, recent}, K2 graph node state, per the contracts … | backend |  | ⬜ TODO |  |  |
+| T-412 | O4 discovery consent and subnet (found during T-391): the O4 mockup says the agent scans standard ports in the given subnet 'если разрешите', but the install commands onboarding gets do not enable di… | backend | T-391 | 🟡 IN_PROGRESS |  |  |
+| T-413 | API fills the optional list fields the web screens show (found during T-167): S2 service rows summary {state, checks}, S3/G1 check rows stats {p95_ms, recent}, K2 graph node state, per the contracts … | backend |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 
@@ -437,7 +436,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 27 — `tasks.mjs render --scope all`
+Closed: 28 — `tasks.mjs render --scope all`
 
 ## Open questions
 

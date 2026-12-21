@@ -14044,17 +14044,31 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "discoveries listed and offered as checks",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 24d1d867; onboarding 141, web lint/typecheck; main gate GREEN"
+      ],
+      "review": "reviewer ACCEPT (no blockers; XSS, roles, polling, two-step create checked)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-21T17:53:21.023Z"
+      "claimedAt": "2026-12-21T17:53:21.023Z",
+      "verification": {
+        "gate": null,
+        "waived": "manual Android and prod compose checks are not touched; main gate GREEN",
+        "review": "reviewer ACCEPT (no blockers; XSS, roles, polling, two-step create checked)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-21T19:30:09.748Z"
+      }
     },
     {
       "id": "T-392",
@@ -14724,7 +14738,7 @@
         "packages/contracts/src/agents/**",
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "O4 offers the consent and a subnet as in the mockup",
         "the returned install enables discovery with that subnet only when allowed",
@@ -14735,8 +14749,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T19:30:10.051Z"
     },
     {
       "id": "T-413",
@@ -14751,7 +14765,7 @@
         "apps/api/src/modules/checks/**",
         "apps/api/src/modules/graph/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "fields filled from the stored results with the same rules as /overview (p95 ignores null latencies, archived env rules)",
         "scope and cross-company tests",
@@ -14762,8 +14776,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T19:30:10.328Z"
     }
   ]
 }

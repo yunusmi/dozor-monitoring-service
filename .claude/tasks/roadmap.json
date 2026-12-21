@@ -14345,7 +14345,7 @@
       "owns": [
         "infra/prod/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "multi-stage images with no secrets, no dev dependencies, non-root user, Node >= 22.23 (Q-38)",
         "one-server compose with healthchecks, named volumes, restart policies, secrets only from an environment file the owner writes (an example file listing every variable with no values)",
@@ -14359,11 +14359,12 @@
         "images build locally with docker build"
       ],
       "evidence": [
-        "cd4c6fe5: 7 images build on node 26.15.1 (non-root, no npm/pnpm), rehearsal in project dozor-prodtest: all healthy, 34 migrations, backend TLS 1.3, smoke 5/5, ws 101, backup + restore into dozor_check matches (69 tables, hypertable, 3 caggs, 90 policies, grants), server.test.mjs 11/11, check-diff OK 24 files"
+        "cd4c6fe5: 7 images build on node 26.15.1 (non-root, no npm/pnpm), rehearsal in project dozor-prodtest: all healthy, 34 migrations, backend TLS 1.3, smoke 5/5, ws 101, backup + restore into dozor_check matches (69 tables, hypertable, 3 caggs, 90 policies, grants), server.test.mjs 11/11, check-diff OK 24 files",
+        "r1: Redis 7.4.1 CVEs (and rabbitmq/timescale patch levels), restore races the backup loop, rollback order wrong, TRUSTED_PROXIES/DOZOR_BIND guidance, db password rotation order; status rate-limit bucket moved to T-408"
       ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-21T12:12:22.632Z"
     },
@@ -14394,6 +14395,31 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-21T12:49:33.302Z"
+    },
+    {
+      "id": "T-408",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Status page passes the real visitor address to the API (found during T-406 review): Astro clientAddress is the proxy socket, so every status-page visitor shares one API rate-limit bucket",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/status/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the status app forwards the visitor address taken from a trusted proxy header only when the request comes from a configured trusted proxy (Astro security.allowedDomains or an explicit trusted-proxy setting), never from an untrusted client",
+        "one client hammering random slugs cannot exhaust other visitors' rate limit",
+        "tests",
+        "infra/prod README notes which proxy settings overwrite X-Forwarded-For"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

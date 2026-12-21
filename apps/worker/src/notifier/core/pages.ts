@@ -48,7 +48,38 @@ export interface PageWrite {
   readonly pages: readonly PlannedPage[];
 }
 
-const OUTBOX_ID = /^[1-9]\d{0,18}$/;
+/** The largest bigint of Postgres: an outbox id is 1..this. */
+const MAX_BIGINT = BigInt('9223372036854775807');
+/** An outbox id as the database gives it (a bigint as a string): digits without a leading zero, within 1..2^63-1. */
+export const isOutboxId = (id: string): boolean => /^[1-9]\d{0,18}$/.test(id) && BigInt(id) <= MAX_BIGINT;
+
+const CODE = /^[A-Za-z0-9_]{1,64}$/;
+const SQL_STATE = /^[0-9A-Z]{5}$/;
+
+/**
+ * A failed record of pages, as it is logged: the code of the error only (a DbError code of @dozor/database such as permission_denied, else
+ * the name of the error) and the SQLSTATE when there is one (a DbError of a state it has no name for is `unknown`), never its message,
+ * values or the stack of the cause.
+ */
+export class PageRecordError extends Error {
+  override readonly name = 'PageRecordError';
+  readonly code: string;
+  readonly sqlState: string | null;
+
+  private constructor(code: string, sqlState: string | null) {
+    super('the record of who was paged failed');
+    this.code = code;
+    this.sqlState = sqlState;
+  }
+
+  static of(error: unknown): PageRecordError {
+    const code: unknown = error instanceof Error ? Reflect.get(error, 'code') : undefined;
+    const state: unknown = error instanceof Error ? Reflect.get(error, 'sqlState') : undefined;
+    const sqlState = typeof state === 'string' && SQL_STATE.test(state) ? state : null;
+    if (typeof code === 'string' && CODE.test(code)) return new PageRecordError(code, sqlState);
+    return new PageRecordError(error instanceof Error && CODE.test(error.name) ? error.name : 'unknown', sqlState);
+  }
+}
 
 /**
  * Records the pages in the transaction of the fan-out (dozor_app, app.org_id set). The company, the incident and the memberships are
@@ -58,7 +89,7 @@ const OUTBOX_ID = /^[1-9]\d{0,18}$/;
  */
 export async function recordPages(query: Query, write: PageWrite): Promise<number> {
   if (write.pages.length === 0) return 0;
-  if (!OUTBOX_ID.test(write.messageId)) throw new RangeError('recordPages: not an outbox id');
+  if (!isOutboxId(write.messageId)) throw new RangeError('recordPages: not an outbox id');
   await query('SELECT id FROM orgs WHERE id = $1 FOR KEY SHARE', [write.orgId]);
   const incident = await query('SELECT id FROM incidents WHERE org_id = $1 AND id = $2 FOR KEY SHARE', [write.orgId, write.incidentId]);
   if (incident.length === 0) return 0;

@@ -1,7 +1,7 @@
 // Fakes of the unit tests: a database that answers the statements of rows.ts, a logger that keeps its lines.
 import type { Row } from '@dozor/database/client';
 import type { Logger } from '../../logger.ts';
-import type { Query, SystemRunner, TenantRunner } from './rows.ts';
+import type { Query, SavepointTenantRunner, SystemRunner, TenantRunner } from './rows.ts';
 
 export interface Statement {
   readonly sql: string;
@@ -32,6 +32,35 @@ export function fakeTenant(query: Query): TenantRunner & { readonly orgs: string
     tenant: (orgId, _options, fn) => {
       orgs.push(orgId);
       return fn({ query });
+    },
+  };
+}
+
+/**
+ * fakeTenant with a savepoint (what the fan-out needs, T-380). The savepoint runs the part; when the part throws, the statements it made
+ * are taken out of `statements` (when given), as a rollback to the savepoint undoes them, kept in `rolledBack`, and the error goes on.
+ */
+export function fakeSavepointTenant(
+  query: Query,
+  statements?: Statement[],
+): SavepointTenantRunner & { readonly orgs: string[]; readonly rolledBack: Statement[][] } {
+  const orgs: string[] = [];
+  const rolledBack: Statement[][] = [];
+  const savepoint = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    const mark = statements?.length ?? 0;
+    try {
+      return await fn();
+    } catch (error) {
+      rolledBack.push(statements === undefined ? [] : statements.splice(mark));
+      throw error;
+    }
+  };
+  return {
+    orgs,
+    rolledBack,
+    tenant: (orgId, _options, fn) => {
+      orgs.push(orgId);
+      return fn({ query, savepoint });
     },
   };
 }

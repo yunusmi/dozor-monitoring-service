@@ -4,10 +4,12 @@ import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type App, appDatabase, type Company, createCompany } from '../../integration/support.ts';
 import type { NotifierPolicy } from './audience.ts';
+import type { Logger } from '../../logger.ts';
 import { memoryLogger } from './fakes.test-support.ts';
 import { FanoutHandler } from './fanout.ts';
 import { recordPages } from './pages.ts';
 import type { Audience } from './payload.ts';
+import type { SavepointTenantRunner } from './rows.ts';
 
 let app: App;
 
@@ -72,8 +74,9 @@ async function message(c: Company, incidentId: string, audience: Audience): Prom
 }
 
 /** The real fan-out of the message (no broker). */
-async function fanout(c: Company, m: Message): Promise<void> {
-  const handler = new FanoutHandler({ app, logger: memoryLogger(), policy, senders: new Set(['email']), statusAuto: null });
+/** The real fan-out of the message (no broker), on `runner` (the database of the slot unless given). */
+async function fanout(c: Company, m: Message, runner: SavepointTenantRunner = app, logger: Logger = memoryLogger()): Promise<void> {
+  const handler = new FanoutHandler({ app: runner, logger, policy, senders: new Set(['email']), statusAuto: null });
   const payload = { v: 1 as const, source: 'incident' as const, incidentId: m.incidentId, envId: c.envId, severity: 'critical' as const, reason: 'opened', audience: m.audience };
   const outcome = await handler.handle({
     orgId: c.orgId,
@@ -197,5 +200,52 @@ describe('the fan-out records who was paged (T-380)', () => {
     // Anna leaves too: no row names a person outside the company
     await app.tenant(c.orgId, async ({ query }) => query('DELETE FROM memberships WHERE org_id = $1 AND user_id = $2', [c.orgId, anna]));
     expect(await pagesIn(c)).toEqual([]);
+  });
+});
+
+/**
+ * The database of the slot with one statement made to fail for real: `rewrite` changes it before Postgres sees it, so the error (and the
+ * aborted transaction it leaves) is that of Postgres, and only the savepoint can save the rest of the transaction.
+ */
+function faulty(rewrite: (sql: string) => string): SavepointTenantRunner {
+  return {
+    tenant: (orgId, options, fn) => app.tenant(orgId, options, (scope) => fn({ query: (sql, values) => scope.query(rewrite(sql), values), savepoint: scope.savepoint })),
+  };
+}
+
+/** The children (deliveries) the fan-out of message `id` wrote: the people they go to. */
+async function deliveredTo(c: Company, id: string): Promise<string[]> {
+  const children = await app.tenant(c.orgId, async ({ query }) =>
+    query("SELECT payload FROM outbox WHERE org_id = $1 AND payload->>'source' = 'delivery' AND payload->>'parent' = $2", [c.orgId, id]),
+  );
+  return children.map((row) => String((row['payload'] as { target: { userId?: string } }).target.userId)).sort();
+}
+
+describe('a failed record never stops a page (T-380 review)', () => {
+  it.each([
+    // a worker deployed before migration 0004-16: the table is not there (42P01)
+    ['the insert', '42P01', (sql: string) => sql.replace('INSERT INTO incident_pages', 'INSERT INTO incident_pages_not_there')],
+    // a failure in the middle of the locks (42703)
+    ['the lock of the incident', '42703', (sql: string) => (sql.startsWith('SELECT id FROM incidents WHERE') ? sql.replace('SELECT id FROM', 'SELECT no_such_column FROM') : sql)],
+  ])('%s fails in Postgres: the deliveries are committed, no page row is left, the error is logged with its code', async (_name, sqlState, rewrite) => {
+    const c = await createCompany(app, 1);
+    const anna = await member(c);
+    const boris = await member(c);
+    const incidentId = await incident(c, [anna, boris]);
+    const m = await message(c, incidentId, 'step0');
+    const logger = memoryLogger();
+    await fanout(c, m, faulty(rewrite), logger);
+    expect(await deliveredTo(c, m.id)).toEqual([anna, boris].sort());
+    expect(await pagesIn(c)).toEqual([]);
+    const line = logger.lines.find((l) => l.event === 'notifier.page_record_failed');
+    expect(line?.level).toBe('error');
+    const { code, ...rest } = line?.fields ?? {};
+    expect(rest).toEqual({ orgId: c.orgId, outboxId: m.id, sqlState });
+    expect(String(code)).toMatch(/^[A-Za-z0-9_]{1,64}$/);
+    expect(JSON.stringify(logger.lines)).not.toContain('example.test');
+    // control: the same message on the healthy database records the pages (the deliveries are not written twice)
+    await fanout(c, m);
+    expect((await pagesIn(c)).map((p) => p.userId)).toEqual([anna, boris].sort());
+    expect(await deliveredTo(c, m.id)).toEqual([anna, boris].sort());
   });
 });

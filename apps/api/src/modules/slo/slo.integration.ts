@@ -388,6 +388,11 @@ describe('an archived environment counts for nobody', () => {
     expect(live.body).toMatchObject({ observed_min: observedMinutes([checkId], [a.envId, devEnv], 'availability') });
     const allRecords = AnalyticsRecords.parse((await call(`/api/v1/analytics/records?${range}`, owner)).body);
     expect(allRecords.incidents).toHaveLength(3);
+    // T-380: the pages of the range, and the one about the incident of development (what the member limited to it sees)
+    expect(allRecords.pages).toHaveLength(5);
+    const devPages = AnalyticsRecords.parse((await call(`/api/v1/analytics/records?${range}`, devOnly)).body).pages;
+    expect(devPages).toHaveLength(1);
+    const withoutDev = (allRecords.pages ?? []).filter((p) => !(devPages ?? []).some((d) => d.user_id === p.user_id && d.at === p.at));
 
     await setArchived(new Date(now.getTime() - MIN));
     try {
@@ -405,7 +410,8 @@ describe('an archived environment counts for nobody', () => {
       expect(records.alerts).toHaveLength(3);
       expect(records.alerts.some((alert) => alert.check_id === otherCheck)).toBe(false);
       // the page about the incident of development is left out with it (T-380)
-      expect(records.pages).toHaveLength(allRecords.pages === null ? -1 : allRecords.pages.length - 1);
+      expect(withoutDev).toHaveLength(4);
+      expect(records.pages).toEqual(withoutDev);
       expect(analytics.body).toMatchObject({ oncall_load: [{ user_id: owner.userId, incidents: 2 }] });
       expect((await call('/api/v1/analytics?period=1d', devOnly)).body).toMatchObject({ error: { code: 'env_scope_denied' } });
     } finally {

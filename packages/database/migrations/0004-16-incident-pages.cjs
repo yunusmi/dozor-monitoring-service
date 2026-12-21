@@ -10,8 +10,8 @@
 // person outside the company. There is no other retention: the incidents and the outbox keep their rows too.
 // The API reads the rows of a period (GET /analytics oncall_load, GET /analytics/records pages): the index (org_id, at) serves it.
 // Old code on the new schema works unchanged (nothing before T-380 reads or writes the table). Deploy order: this migration, then the
-// worker (its fan-out writes the table: on the old schema every incident fan-out would fail with 42P01 and be retried until it expires)
-// and the API. Rollback: the worker and the API of before first, then down; down drops the recorded pages.
+// worker (its fan-out writes the table, in a savepoint: on the old schema the record fails with 42P01, is logged as
+// notifier.page_record_failed and the people are paged all the same, only those pages are not recorded) and the API. Rollback: the worker and the API of before first, then down; down drops the recorded pages.
 const { TIME, migration, rls, tenantPolicy } = require('../config/migration.cjs');
 
 module.exports = migration(__filename, {

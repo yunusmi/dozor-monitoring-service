@@ -13,13 +13,14 @@ import { AUTO_UPDATE_PARAMS, type AutoUpdateParams } from '../status/params.ts';
 import { ADMINS_PAGE_INTERIM_Q103, type AdminsPagePolicy, type NotifierPolicy, type Plan, planAdminPage, planIncident } from './audience.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from './consumer.ts';
 import { loadAdmins, loadChannels, loadIncident, loadPeople, loadRoutes, loadSchedules, membersAmong } from './load.ts';
-import { isPage, plannedPages, recordPages } from './pages.ts';
+import { isPage, PageRecordError, plannedPages, recordPages } from './pages.ts';
 import { SCOPE_TIMEOUT_MS } from './params.ts';
 import { type Audience, type Delivery, type DeliveryChannel, type IncidentNotify, kindOf, type Notice, type NoticeHold, type RoundInvalid } from './payload.ts';
-import type { Query, TenantRunner } from './rows.ts';
+import type { Query, SavepointScope, SavepointTenantRunner } from './rows.ts';
 
 export interface FanoutOptions {
-  readonly app: TenantRunner;
+  /** The scope of the company needs a savepoint: the record of who was paged (T-380) is written in one. */
+  readonly app: SavepointTenantRunner;
   readonly logger: Logger;
   readonly policy: NotifierPolicy;
   /** Channels with a sender in this deployment; deliveries to other channels are not written (reported). */
@@ -110,22 +111,15 @@ export class FanoutHandler implements MessageHandler {
   async handle(row: TakenRow): Promise<DeliveryOutcome> {
     const { message } = row;
     if (message.kind !== 'incident' && message.kind !== 'round_invalid') return { kind: 'failed', reason: 'not_a_fanout' };
-    const outcome = await this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, async ({ query }) => {
+    const outcome = await this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, async (scope) => {
+      const { query } = scope;
       const plan =
         message.kind === 'incident' ? await this.#incident(query, row, message.payload) : await this.#roundInvalid(query, row, message.payload);
       if (plan === null) return { kind: 'cancelled' as const, reason: 'incident_gone' };
       const where = { orgId: row.orgId, outboxId: row.id, kind: message.kind };
       if (plan.problems.length > 0) this.#o.logger.warn('notifier.fanout_problems', { ...where, problems: plan.problems });
       const written = await writeChildren(query, row, plan);
-      // T-380: who was paged, in the same transaction as the deliveries (the analytics count the on-call load from it).
-      const paged = message.kind === 'incident' && isPage(message.payload.audience)
-        ? await recordPages(query, {
-            orgId: row.orgId,
-            messageId: row.id,
-            incidentId: message.payload.incidentId,
-            pages: plannedPages(plan.deliveries, message.payload.at ?? row.createdAtMs),
-          })
-        : 0;
+      const paged = message.kind === 'incident' && isPage(message.payload.audience) ? await this.#recordPages(scope, row, message.payload, plan) : 0;
       this.#o.logger.info('notifier.fanout', { ...where, deliveries: plan.deliveries.length, written, paged });
       return { kind: 'sent' as const };
     });
@@ -133,6 +127,28 @@ export class FanoutHandler implements MessageHandler {
     // throws (retry): the run again writes no child twice (by key) and no update twice (once per incident and page, auto.ts).
     if (outcome.kind === 'sent' && message.kind === 'incident') await this.#statusAuto(row, message.payload);
     return outcome;
+  }
+
+  /**
+   * T-380: who was paged, in the transaction of the deliveries but inside a savepoint. The record is for the analytics and must never stop
+   * a page: any failure (a worker deployed before migration 0004-16, a bad value, anything) rolls back to the savepoint, is logged with
+   * its code only, and the deliveries commit as before. On success the record commits with them.
+   */
+  async #recordPages(scope: SavepointScope, row: TakenRow, payload: IncidentNotify, plan: Plan): Promise<number> {
+    try {
+      return await scope.savepoint(() =>
+        recordPages(scope.query, {
+          orgId: row.orgId,
+          messageId: row.id,
+          incidentId: payload.incidentId,
+          pages: plannedPages(plan.deliveries, payload.at ?? row.createdAtMs),
+        }),
+      );
+    } catch (error) {
+      const failure = PageRecordError.of(error);
+      this.#o.logger.error('notifier.page_record_failed', failure, { orgId: row.orgId, outboxId: row.id, code: failure.code, sqlState: failure.sqlState });
+      return 0;
+    }
   }
 
   async #statusAuto(row: TakenRow, payload: IncidentNotify): Promise<void> {

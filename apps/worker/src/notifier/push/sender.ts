@@ -139,7 +139,9 @@ export class PushSender implements MessageHandler {
     if (prepared.status === 'fail') return { kind: 'failed', reason: prepared.reason };
     if (prepared.status === 'retry') return { kind: 'retry', reason: prepared.reason };
     if (prepared.problems.length > 0) this.#o.logger.warn('notifier.render_problems', { ...where, problems: prepared.problems });
-    const results = await Promise.all(prepared.devices.map((device) => this.#sendOne(device, prepared, signal)));
+    // T-415: every page names the company of its delivery (the tenant of the row), whoever built its content (also a channel test).
+    const ready: Ready = { ...prepared, content: { ...prepared.content, orgId: row.orgId } };
+    const results = await Promise.all(ready.devices.map((device) => this.#sendOne(device, ready, signal)));
     for (const [index, result] of results.entries()) {
       const device = prepared.devices[index];
       if (device === undefined || result.kind === 'sent') continue;

@@ -13190,7 +13190,8 @@
         "engines and CI require >= 22.23",
         "local node upgraded",
         "unit, harness and gate green on the new Node",
-        "owner 2026-12-21: the development laptop runs Node 26.15; move engines, CI, the agent image and the production images (T-406) to Node 26 after T-407"
+        "owner 2026-12-21: the development laptop runs Node 26.15; move engines, CI, the agent image and the production images (T-406) to Node 26 after T-407",
+        "from the T-407 review: before CI moves to Node 26, a @dozor/checkers test reaches cutByClose on Node 26 and the hostile one-byte-chunk case is strict per runtime (CI on Node 22 is their only guard today)"
       ],
       "evidence": [],
       "review": null,
@@ -14374,7 +14375,7 @@
       "owns": [
         "packages/checkers/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "the three failing tests pass under Node 26.15 and still pass under Node 22 semantics where the behaviour differs (assert the safety property, not one Node's error code: headers are cut off, no throw outside the run, no loop block, bounded memory, nothing left open)",
         "if Node 26 changes what a probe reports to users (error kind or message), the change is explicit and tested",
@@ -14382,7 +14383,8 @@
         "full @dozor/checkers suite green under Node 26"
       ],
       "evidence": [
-        "edd3e75d: checkers 3246/3246 twice on Node 26.15.1, hostile block 6x 40/40, lint/typecheck, check-diff OK 7 files, gate --base main GREEN 12/12"
+        "edd3e75d: checkers 3246/3246 twice on Node 26.15.1, hostile block 6x 40/40, lint/typecheck, check-diff OK 7 files, gate --base main GREEN 12/12",
+        "review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN"
       ],
       "review": null,
       "blockers": [],

@@ -313,7 +313,7 @@
 | T-404 | Android tablet layout (owner answer Q-127, 2026-12-21; M11): two-pane layout on large screens, no new dependency; Wear OS later | mobile | T-403 | ⬜ TODO |  |  |
 | T-405 | Android D4 "Позвать на помощь" pages the next escalation level with a note "help requested by X" (owner answer Q-128, 2026-12-21; no new endpoint) | mobile | T-404 | ⬜ TODO |  |  |
 | T-406 | First deploy on the owner's own server (split from T-122, owner 2026-12-21: right after T-374): production images of api, worker, web, status (and admin, site if they build), one-server compose with … | implementer |  | 🟡 IN_PROGRESS |  |  |
-| T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | 🔍 IN_REVIEW | edd3e75d: checkers 3246/3246 twice on Node 26.15.1, hostile block 6x 40/40, lint/typecheck, check-diff OK 7 files, gate --base main GREEN 12/12 |  |
+| T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 
 ## Phase 2 — Foundation
 

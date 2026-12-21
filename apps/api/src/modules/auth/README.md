@@ -65,14 +65,16 @@ error code `mfa_required`, answered 403 (the session is valid; the company is cl
 /me/mfa/enable) are never company routes, so the person can always switch TOTP on.
 
 - Reads in the tenant scope of the request: org_settings (tenant policy) and user_credentials (`self` policy: only the row of
-  app.user_id). The pipeline opens a tenant scope WITHOUT app.user_id unless the route sets `accountRows`; such a scope sees no
-  credentials and is refused (fail closed), so the caller must open it with the person.
+  app.user_id). The pipeline opens the tenant scope of every session request with the person (`scopePerson`); a scope without
+  app.user_id sees no credentials and is refused (fail closed).
 - Parameters without a default (open product points): `owners` `required` | `exempt`; `grace` for sessions that exist when the
   requirement is switched on: only `none` can be built (no column keeps the time of the switch). Shipped `SHIPPED_COMPANY_MFA`
   (INTERIM): owners included, no grace.
-- NOT WIRED (T-382): the call after the member is read belongs to the request pipeline (`app/pipeline.ts`, `#inScope` and
-  `#recheck`), which is outside this module. Until then nothing refuses a member: the requirement is stored, shown and audited only.
-  Sign-in itself cannot tell that a company requires it either: org_settings has no policy for the account scope of login.
+- Wired in the request pipeline (`app/pipeline.ts`, `checkCompanySecondFactor`): right after the member is read in `#inScope` and
+  in `#recheck`, for session principals only. Account and public routes are never checked; no company route is exempt. Action
+  tokens and API tokens are not bound (Q-132). A session that exists when the requirement is switched on is refused from its next
+  company request. Sign-in itself cannot tell that a company requires it: org_settings has no policy for the account scope of
+  login, so the web client sends the person to setup on the first 403 `mfa_required`.
 
 ## Left (see the T-030 report)
 

@@ -36,6 +36,8 @@ function world(w: World = {}) {
 }
 
 const inserts = (statements: readonly { sql: string; values: readonly unknown[] }[], table: string) => statements.filter((s) => s.sql.startsWith(`INSERT INTO ${table}`));
+/** The timeline entries: each is written with its incident.event in one statement (T-378). */
+const timeline = (statements: readonly { sql: string; values: readonly unknown[] }[]) => statements.filter((s) => s.sql.includes('INSERT INTO incident_events'));
 
 describe('triggers', () => {
   it('only the opening (step0, reason opened) of a Critical incident; the parameters are the interim', () => {
@@ -79,7 +81,7 @@ describe('publishAutoUpdates', () => {
     const mails = inserts(w.statements, 'outbox');
     expect(mails.map((s) => s.values[1])).toEqual(['status_email', 'status_email']);
     expect(readStatusMessage(JSON.parse(String(mails[0]?.values[2])))).toEqual({ kind: 'status_update', payload: { v: 1, source: 'status_update', pageId: PAGE_A, updateId: updates[0]?.values[1] } });
-    const events = inserts(w.statements, 'incident_events');
+    const events = timeline(w.statements);
     expect(events).toHaveLength(1);
     expect(events[0]?.sql).toMatch(/'status_page', NULL/);
     expect(JSON.parse(String(events[0]?.values[3]))).toEqual({
@@ -88,6 +90,18 @@ describe('publishAutoUpdates', () => {
       page_ids: [PAGE_A, PAGE_B],
       update_ids: [updates[0]?.values[1], updates[1]?.values[1]],
       auto: true,
+    });
+    // T-378: its incident.event for the panel in the same statement (env and instant put in by the database)
+    expect(events[0]?.sql).toMatch(/^WITH ev AS \(INSERT INTO incident_events .* RETURNING incident_id, at\),\s+rt AS \(INSERT INTO outbox/s);
+    expect(JSON.parse(String(events[0]?.values[4]))).toEqual({
+      v: 1,
+      event: {
+        type: 'incident.event',
+        org_id: ORG,
+        env_id: '00000000-0000-4000-8000-000000000000',
+        at: '2000-01-01T00:00:00.000Z',
+        data: { incident_id: INCIDENT, event_id: events[0]?.values[1], event_type: 'status_page' },
+      },
     });
   });
 
@@ -98,7 +112,7 @@ describe('publishAutoUpdates', () => {
     expect(inserts(w.statements, 'status_updates').map((s) => s.values[2])).toEqual([PAGE_B]);
     const again = world({ pages: [{ id: PAGE_A, options: on('a') }], updated: [PAGE_A] });
     expect(await publishAutoUpdates(again.query, ORG, opening, again.newId)).toEqual({ kind: 'done', written: [], problems: ['status.auto_already_updated'] });
-    expect(inserts(again.statements, 'incident_events')).toHaveLength(0);
+    expect(timeline(again.statements)).toHaveLength(0);
     expect(inserts(again.statements, 'outbox')).toHaveLength(0);
   });
 

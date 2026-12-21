@@ -27,8 +27,9 @@ import {
   incidentValues as sharedIncidentValues,
   notifyOutboxStatement,
 } from '@dozor/database/incidents';
+import { changeStatementWithEvent, incidentPayload, type RealtimeStamp, realtimeInsert } from './realtime.ts';
 import { agentOf } from './rounds.ts';
-import { changeStatement, eventsStatement, INCIDENT_COLUMNS, INCIDENT_NULLS, ms, toIncident, toRound } from './rows.ts';
+import { eventsStatement, INCIDENT_COLUMNS, INCIDENT_NULLS, ms, toIncident, toRound } from './rows.ts';
 
 export type Query = (sql: string, values?: readonly unknown[]) => Promise<Row[]>;
 
@@ -700,6 +701,8 @@ export class IncidentStore {
    * services of the environment) takes that row before it writes, so the same statement reads the place again after the lock (OPENING_PLACE)
    * and inserts the incident only where openingRefusal would open it. The events, the alert row and the outbox rows are inserted only with
    * the incident (they select from `inc`): a refused opening writes nothing.
+   * T-378 `realtime`: the `incident.opened` event of the panel is one more row of the same statement (realtime.ts), with the number the
+   * insert took; null: none (a payload the contract refuses is logged and left out, the opening goes on).
    */
   async openIncident(
     n: NewIncident,
@@ -708,6 +711,7 @@ export class IncidentStore {
     payloads: readonly NotifyPayload[],
     fed: { readonly checkId: string; readonly envId: string },
     locked = false,
+    realtime: RealtimeStamp | null = null,
   ): Promise<Opened> {
     // Only a new alert row is inserted here; the engine takes the old path for any other.
     if (!alert.isNew) throw new RangeError('openIncident inserts a new alert row only');
@@ -718,6 +722,8 @@ export class IncidentStore {
       `inc AS (${INCIDENT_INTO} SELECT ${INCIDENT_ROW} WHERE EXISTS (SELECT 1 FROM place WHERE NOT archived AND in_service)
                RETURNING ${INCIDENT_COLUMNS}, number)`,
     ];
+    const opened = realtime === null ? null : incidentPayload(this.#orgId, 'incident.opened', n.incident, realtime);
+    if (opened !== null) parts.push(`rt AS (${realtimeInsert(params(values, opened)[0] ?? '', 'inc.number', 'inc')})`);
     if (events.length > 0) {
       const tuples = events.map((event) => {
         const [id, type, actor, data] = params(values, this.#newId(), event.type, event.actorId, JSON.stringify(event.data));
@@ -779,24 +785,43 @@ export class IncidentStore {
    * T-238 (the race of T-279 for the sweep): the insert reads its environment again in its own statement, after the company row was
    * granted (an archive takes that row first), and inserts nothing in an environment that is archived or gone: null, the caller writes
    * no events and no page for it.
+   * T-378 `realtime` (opt-in, the agent sweep does not pass it yet): the `incident.opened` event in the statement of the insert, with
+   * its number; null: none.
    */
-  async insertIncident(n: NewIncident): Promise<number | null> {
+  async insertIncident(n: NewIncident, realtime: RealtimeStamp | null = null): Promise<number | null> {
     await this.#query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [this.#orgId]);
-    const rows = await this.#query(`${INCIDENT_INTO} SELECT ${INCIDENT_ROW} WHERE EXISTS (${LIVE_ENV}) RETURNING number`, incidentValues(this.#orgId, n));
-    const row = rows[0];
+    const values = incidentValues(this.#orgId, n);
+    const insert = `${INCIDENT_INTO} SELECT ${INCIDENT_ROW} WHERE EXISTS (${LIVE_ENV}) RETURNING number`;
+    const opened = realtime === null ? null : incidentPayload(this.#orgId, 'incident.opened', n.incident, realtime);
+    const sql =
+      opened === null
+        ? insert
+        : `WITH inc AS (${insert}), rt AS (${realtimeInsert(params(values, opened)[0] ?? '', 'inc.number', 'inc')}) SELECT number FROM inc`;
+    const row = (await this.#query(sql, values))[0];
     return row === undefined ? null : Number(row['number']);
   }
 
-  /** The conditional UPDATE of one change and its events. */
-  async applyChange(change: Pick<IncidentChange, 'incidentId' | 'patch' | 'expect' | 'events'>): Promise<void> {
-    const { sql, values } = changeStatement(this.#orgId, change);
+  /**
+   * The conditional UPDATE of one change and its events. T-378 `realtime`: the event of the change for the panel (realtime.ts
+   * changeEventType: resolved, acked, escalated or updated, about the row after the change) is written by the same UPDATE statement, so
+   * a conflict writes none; null: no event (a payload the contract refuses is logged and left out, the change goes on).
+   */
+  async applyChange(change: Pick<IncidentChange, 'incidentId' | 'patch' | 'expect' | 'events' | 'incident'>, realtime: RealtimeStamp | null): Promise<void> {
+    const { sql, values } = changeStatementWithEvent(this.#orgId, change, realtime);
     if ((await this.#query(sql, values)).length === 0) throw new EngineConflict('incident');
     await this.appendEvents(change.incidentId, change.events);
   }
 
-  async appendEvents(incidentId: string, events: IncidentChange['events']): Promise<void> {
-    const statement = eventsStatement(this.#orgId, incidentId, events, this.#newId);
+  /** Inserts the events of an incident; returns their ids in the order of `events`. */
+  async appendEvents(incidentId: string, events: IncidentChange['events']): Promise<string[]> {
+    const ids: string[] = [];
+    const statement = eventsStatement(this.#orgId, incidentId, events, () => {
+      const id = this.#newId();
+      ids.push(id);
+      return id;
+    });
     if (statement !== null) await this.#query(statement.sql, statement.values);
+    return ids;
   }
 
   /** core opening.ts AlertUpsert: an insert that must be new, or an update of the wake as it was read. */

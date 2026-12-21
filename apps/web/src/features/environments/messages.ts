@@ -14,7 +14,7 @@ export const messages = defineMessages('environments', {
     rowDelete: 'В архив',
     rowCopyLabel: 'Копировать окружение {name}',
     rowRenameLabel: 'Переименовать окружение {name}',
-    rowDeleteLabel: 'Архивировать окружение {name}',
+    rowDeleteLabel: 'Отправить в архив окружение {name}',
     keyPrefix: 'ключ',
     copiedFrom: 'копия {name}',
     services: { one: '{count} сервис', few: '{count} сервиса', many: '{count} сервисов', other: '{count} сервиса' },

@@ -10,6 +10,7 @@
 // text of notifier/oncall texts.ts in the recipient's language; an `unknown` result leaves no note (there is no incident).
 import { type Mailer, MailerError } from '@dozor/mailer/mailer';
 import { uuidv7 } from '@dozor/database/client';
+import { logRefusal, timelineWithEvent } from '../../incidents/realtime.ts';
 import type { Logger } from '../../logger.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer.ts';
 import { emailAddresses } from '../core/audience.ts';
@@ -84,7 +85,7 @@ export class EmailSender implements MessageHandler {
       if (outcome.kind === 'unknown' && delivery.subject.type === 'incident') {
         const incidentId = delivery.subject.incidentId;
         await this.#o.app
-          .tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) => noteUnknown(query, row.orgId, incidentId, row.id))
+          .tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) => noteUnknown(query, row.orgId, incidentId, row.id, this.#o.logger))
           .catch((noteError: unknown) => this.#o.logger.error('notifier.note_failed', noteError, where));
       }
       return outcome;
@@ -115,14 +116,16 @@ async function prepareNotice(query: Query, orgId: string, notice: Notice): Promi
 }
 
 /** A system note on the incident: this mail may or may not have arrived. Keys only. */
-async function noteUnknown(query: Query, orgId: string, incidentId: string, outboxId: string): Promise<void> {
+async function noteUnknown(query: Query, orgId: string, incidentId: string, outboxId: string, logger: Logger): Promise<void> {
   await query('SELECT id FROM orgs WHERE id = $1 FOR KEY SHARE', [orgId]);
-  await query(`INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data) VALUES ($1, $2, $3, 'note', NULL, $4::jsonb)`, [
-    orgId,
-    uuidv7(),
-    incidentId,
-    JSON.stringify({ kind: 'delivery_unknown', channel: 'email', outboxId }),
-  ]);
+  const eventId = uuidv7();
+  const insert = {
+    sql: `INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data) VALUES ($1, $2, $3, 'note', NULL, $4::jsonb)`,
+    values: [orgId, eventId, incidentId, JSON.stringify({ kind: 'delivery_unknown', channel: 'email', outboxId })],
+  };
+  // The note and its incident.event for the panel in one statement (T-378).
+  const statement = timelineWithEvent(orgId, { insert, incidentId, eventId, eventType: 'note' }, logRefusal(logger, 'incident.event'));
+  await query(statement.sql, statement.values);
 }
 
 async function orgTimeZone(query: Query, orgId: string): Promise<string> {

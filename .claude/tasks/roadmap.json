@@ -14649,7 +14649,7 @@
         "apps/api/src/modules/ws/address.test.ts",
         "apps/web/src/features/states/DozorNotices.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the test is deterministic (no wall-clock waits that scale with load) and passes 20 runs in a row under the full gate",
         "behaviour under test unchanged",

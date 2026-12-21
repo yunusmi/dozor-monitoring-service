@@ -34,6 +34,8 @@ class ServicesViewModel(
     private val userId: String,
     private val sink: WidgetSink = WidgetSink.None,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** A list call answered "not found": the company itself may be gone for this person (T-394), the shell re-reads the companies. */
+    private val onScopeMissing: () -> Unit = {},
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ServicesState())
@@ -82,6 +84,7 @@ class ServicesViewModel(
                 throw e
             } catch (e: ApiException) {
                 if (id == requestId) _state.update { it.copy(loading = false, error = e.code) }
+                if (e.code == ApiErrorCode.NOT_FOUND) onScopeMissing()
             }
         }
     }

@@ -45,6 +45,8 @@ class HttpIncidentsSource(private val api: ApiClient) : IncidentsSource {
     override suspend fun send(action: QueuedAction) {
         val path = ApiPaths.incident(action.incidentId, "/" + pathOf(action.kind))
         val key = action.key
+        // The company the action was taken in, not the one that is current now (T-394); none recorded: the current one.
+        val api = action.org?.let { this.api.forCompany(it) } ?: this.api
         when (action.kind) {
             IncidentAction.ACK -> api.postUnit(path, AckBody(ActionSource.ANDROID.wire), AckBody.serializer(), idempotencyKey = key)
             IncidentAction.ESCALATE -> {

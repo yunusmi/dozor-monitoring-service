@@ -9,6 +9,10 @@ import dev.dozor.core.api.ApiClient
 import dev.dozor.core.api.ApiConfig
 import dev.dozor.core.api.OkHttpTransport
 import dev.dozor.core.api.Region
+import dev.dozor.core.company.CompanySource
+import dev.dozor.core.company.CompanyStore
+import dev.dozor.core.company.MemberDirectory
+import dev.dozor.core.company.PrefsCompanyChoiceStore
 import dev.dozor.core.session.CompositeSessionObserver
 import dev.dozor.core.storage.TokenStore
 import dev.dozor.oncall.OnCallSource
@@ -61,8 +65,30 @@ class AppContainer(context: Context) {
             accessToken = { session.accessToken() },
             onUnauthorized = { rejected -> session.onUnauthorized(rejected) },
             regionConfig = { ApiConfig.of(it, localBackendUrl) },
+            // X-Dozor-Org on company routes (T-394, Q-46); account routes and /orgs/{org} paths never carry it.
+            company = { companies.currentId() },
         )
     }
+
+    private val companySource: CompanySource by lazy { SourceFactory.companySource(api) }
+
+    /**
+     * The company of the session (T-394): `GET /me/orgs`, the choice remembered per account in the settings file, the scope
+     * generation of company data. Leaving a company wipes the widget data of the session, so no widget shows the company left behind.
+     */
+    val companies: CompanyStore by lazy {
+        CompanyStore(companySource, PrefsCompanyChoiceStore(prefs), onLeft = {
+            val user = (session.state.value as? SessionState.SignedIn)?.user?.id
+            if (user != null) {
+                widgetStore.publishServices(user, null)
+                widgetStore.publishIncident(user, null)
+                widgetStore.publishOnCall(user, null)
+            }
+        })
+    }
+
+    /** Names of the people of the current company (on call, "ведёт ..." on incidents). */
+    private val members: MemberDirectory by lazy { MemberDirectory(companySource, { companies.currentId() }) }
 
     val authSource: AuthSource by lazy { SourceFactory.authSource(api) }
 
@@ -77,7 +103,7 @@ class AppContainer(context: Context) {
             sessionActive = { session.state.value is SessionState.SignedIn },
         ) }
 
-    val incidents: IncidentsRepository by lazy { IncidentsRepository(incidentsSource, actionQueue) }
+    val incidents: IncidentsRepository by lazy { IncidentsRepository(incidentsSource, actionQueue, company = { companies.currentId() }) }
 
     /** The person as the server last said it (time zone, language); emptied when the session ends. */
     val viewer: ViewerProfile by lazy { ViewerProfile() }
@@ -86,14 +112,14 @@ class AppContainer(context: Context) {
     val widgetStore: WidgetStore by lazy { WidgetStore(SharedWidgetPrefs(app), onChanged = { DozorWidgets.updateAll(app) }) }
 
     private val servicesSource: ServicesSource by lazy { SourceFactory.servicesSource(api) }
-    private val onCallSource: OnCallSource by lazy { SourceFactory.onCallSource(api) }
+    private val onCallSource: OnCallSource by lazy { SourceFactory.onCallSource(api, members) }
     private val profileSource: ProfileSource by lazy {
         SourceFactory.profileSource(api) { (session.state.value as? SessionState.SignedIn)?.user }
     }
 
     /** What the tabs besides Incidents need. */
     val shellDeps: ShellDeps by lazy {
-        ShellDeps(servicesSource, onCallSource, profileSource, viewer, widgetStore, incidents.sessionGeneration)
+        ShellDeps(servicesSource, onCallSource, profileSource, viewer, widgetStore, incidents.sessionGeneration, companies, members)
     }
 
     val session: SessionManager by lazy {
@@ -101,7 +127,8 @@ class AppContainer(context: Context) {
             authSource,
             tokenStore,
             observer = CompositeSessionObserver(
-                listOf(QueueSessionObserver(actionQueue, incidents), viewer, widgetStore, alerts.sessionObserver),
+                // The company store first: by the time anything else hears of a new session, no company of the old one is current.
+                listOf(companies, members, QueueSessionObserver(actionQueue, incidents), viewer, widgetStore, alerts.sessionObserver),
             ),
         )
     }

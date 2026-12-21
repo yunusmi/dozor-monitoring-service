@@ -5,6 +5,9 @@ import dev.dozor.auth.AuthSource
 import dev.dozor.auth.HttpAuthSource
 import dev.dozor.core.api.ApiClient
 import dev.dozor.core.api.ApiUser
+import dev.dozor.core.company.CompanySource
+import dev.dozor.core.company.HttpCompanySource
+import dev.dozor.core.company.MemberDirectory
 import dev.dozor.oncall.HttpOnCallSource
 import dev.dozor.oncall.OnCallSource
 import dev.dozor.profile.HttpProfileSource
@@ -26,7 +29,9 @@ object SourceFactory {
 
     fun servicesSource(api: ApiClient): ServicesSource = HttpServicesSource(api)
 
-    fun onCallSource(api: ApiClient): OnCallSource = HttpOnCallSource(api)
+    fun onCallSource(api: ApiClient, members: MemberDirectory): OnCallSource = HttpOnCallSource(api, members::names)
+
+    fun companySource(api: ApiClient): CompanySource = HttpCompanySource(api)
 
     fun profileSource(api: ApiClient, currentUser: () -> ApiUser?): ProfileSource = HttpProfileSource(api)
 

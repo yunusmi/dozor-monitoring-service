@@ -1,5 +1,6 @@
 package dev.dozor.core.api
 
+import dev.dozor.core.company.CompanyRoutes
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerializationException
@@ -30,7 +31,24 @@ class ApiClient(
     private val onUnauthorized: suspend (rejectedToken: String?) -> Boolean = { false },
     /** Config for an explicit region (a sign-out revoke goes to the region of the session that is ending, not to the picker's). */
     private val regionConfig: (Region) -> ApiConfig = { ApiConfig.forRegion(it) },
+    /**
+     * The company of the session (its id) for `X-Dozor-Org`, read once when a request starts (the re-send after a refresh keeps it).
+     * It goes on company routes only ([CompanyRoutes.carriesHeader]); a company route while it answers null is refused before anything
+     * is sent, with the code the server would answer (`validation_failed` on the header), so no session request goes out unnamed.
+     * Null (the default): this client never names a company. That is the client of an alert's action token, whose company the server
+     * takes from the token itself, and of account calls only (device registration).
+     */
+    private val company: (() -> String?)? = null,
 ) {
+
+    /**
+     * The same client for one fixed company: an action queued in company A is still sent to A after the person switched to B
+     * (its incident belongs to A; under B the server would answer "not found" and the action would be lost).
+     */
+    fun forCompany(companyId: String): ApiClient = ApiClient(
+        config, transport, json, clientHeader, language, newIdempotencyKey, accessToken, onUnauthorized, regionConfig,
+        company = { companyId },
+    )
 
     suspend fun <T> get(
         path: String,
@@ -142,13 +160,14 @@ class ApiClient(
         } catch (e: IllegalArgumentException) {
             throw ApiException(ApiErrorCode.UNKNOWN, cause = e)
         }
+        val org = companyFor(path)
         val mutation = method != "GET"
         val key = if (mutation) idempotencyKey ?: newIdempotencyKey() else null
 
         var token = if (authenticated) accessToken() else null
         var refreshed = false
         while (true) {
-            val answer = execute(HttpRequest(method, url, headers(token, key, body != null), body))
+            val answer = execute(HttpRequest(method, url, headers(token, key, body != null, org), body))
             if (answer.status in 200..299) return answer
             if (answer.status == 401 && authenticated && !refreshed) {
                 refreshed = true
@@ -175,7 +194,18 @@ class ApiClient(
             throw ApiException(code, cause = e)
         }
 
-    private fun headers(token: String?, key: String?, hasBody: Boolean): Map<String, String> {
+    /** `X-Dozor-Org` of a request to [path]: the company on a company route, null elsewhere; a company route without one is refused. */
+    private fun companyFor(path: String): String? {
+        val provider = company ?: return null
+        if (!CompanyRoutes.carriesHeader(path)) return null
+        val id = provider()
+        if (id == null || !SAFE_COMPANY_ID.matches(id)) {
+            throw ApiException(ApiErrorCode.VALIDATION_FAILED, field = "header.${CompanyRoutes.HEADER}")
+        }
+        return id
+    }
+
+    private fun headers(token: String?, key: String?, hasBody: Boolean, org: String?): Map<String, String> {
         val h = LinkedHashMap<String, String>()
         h["Accept"] = "application/json"
         h["Accept-Language"] = language()
@@ -183,6 +213,11 @@ class ApiClient(
         if (hasBody) h["Content-Type"] = "application/json; charset=utf-8"
         if (token != null) h["Authorization"] = "Bearer $token"
         if (key != null) h["Idempotency-Key"] = key
+        if (org != null) h[CompanyRoutes.HEADER] = org
         return h
+    }
+
+    private companion object {
+        val SAFE_COMPANY_ID = Regex("^[A-Za-z0-9-]{1,64}$")
     }
 }

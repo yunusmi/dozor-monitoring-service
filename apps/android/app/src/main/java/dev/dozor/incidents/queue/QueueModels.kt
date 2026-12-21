@@ -30,6 +30,11 @@ data class QueuedAction(
     val attempts: Int = 0,
     /** For ESCALATE: the level the user saw, sent as `expect_level` so a retry cannot page a second level. Null: no guard. */
     val expectLevel: Int? = null,
+    /**
+     * The company the action was taken in (T-394): it is sent with that `X-Dozor-Org` even after the person switched company, since
+     * its incident belongs there. Null in files written before T-394: such an action goes out with the company that is current then.
+     */
+    val org: String? = null,
 ) {
     override fun toString(): String = "QueuedAction($kind, attempts=$attempts)"
 }

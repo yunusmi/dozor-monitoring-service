@@ -14147,9 +14147,10 @@
       "owns": [
         "apps/web/src/features/profile/**",
         "packages/contracts/src/me/**",
-        "apps/api/src/modules/me/**"
+        "apps/api/src/modules/me/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "rules editable",
         "recovery switch in the contract and the worker reads it",

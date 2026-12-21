@@ -13801,7 +13801,8 @@
         "apps/api/src/app/pipeline.ts",
         "apps/api/src/app/company-mfa.test.ts",
         "apps/api/src/app/company-mfa.integration.ts",
-        "apps/web/src/app/**"
+        "apps/web/src/app/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -14149,7 +14150,7 @@
         "packages/contracts/src/me/**",
         "apps/api/src/modules/me/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "rules editable",
         "recovery switch in the contract and the worker reads it",
@@ -14289,9 +14290,20 @@
         "apps/android/app/src/main/java/dev/dozor/profile/**",
         "apps/android/app/src/main/java/dev/dozor/shell/**",
         "apps/android/app/src/test/java/dev/dozor/profile/**",
-        "apps/android/app/src/test/java/dev/dozor/shell/**"
+        "apps/android/app/src/test/java/dev/dozor/shell/**",
+        "apps/android/app/src/main/res/values/strings.xml",
+        "apps/android/app/src/main/res/values-en/strings.xml",
+        "apps/android/app/src/main/res/drawable/ph_bell_ringing.xml",
+        "apps/android/app/src/main/res/drawable/ph_bell.xml",
+        "apps/android/app/src/main/res/drawable/ph_telegram_logo.xml",
+        "apps/android/app/src/main/res/drawable/ph_hard_drives.xml",
+        "apps/android/app/src/main/java/dev/dozor/core/api/ApiClient.kt",
+        "apps/android/app/src/test/java/dev/dozor/core/ApiClientTest.kt",
+        "apps/android/app/src/demo/java/dev/dozor/profile/FakeProfileSource.kt",
+        "apps/android/app/src/testDemo/java/dev/dozor/profile/**",
+        "apps/android/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "screens per mockup against the real API",
         "unit tests; builds"
@@ -14959,7 +14971,15 @@
       "owns": [
         "apps/worker/src/notifier/push/**",
         "apps/android/app/src/main/java/dev/dozor/alerts/**",
-        "apps/android/app/src/test/java/dev/dozor/alerts/**"
+        "apps/android/app/src/test/java/dev/dozor/alerts/**",
+        "apps/android/app/src/main/java/dev/dozor/incidents/IncidentsRepository.kt",
+        "apps/android/app/src/main/java/dev/dozor/incidents/IncidentsSource.kt",
+        "apps/android/app/src/demo/java/dev/dozor/incidents/FakeIncidentsSource.kt",
+        "apps/android/app/src/testDemo/java/dev/dozor/incidents/IncidentsRepositoryTest.kt",
+        "apps/android/app/src/test/java/dev/dozor/incidents/CompanyScopeTest.kt",
+        "apps/android/app/src/main/java/dev/dozor/core/company/CompanyStore.kt",
+        "packages/contracts/src/push/index.ts",
+        "packages/contracts/src/push/push.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

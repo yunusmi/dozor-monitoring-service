@@ -32,7 +32,8 @@ describe('X1 profile', () => {
     await mount();
     expect(await screen.findByRole('heading', { level: 1, name: 'Мой профиль' })).toBeTruthy();
     expect(screen.getAllByText('you@padelapp.example').length).toBeGreaterThan(0);
-    const rules = await screen.findByRole('list');
+    const section = await screen.findByRole('region', { name: 'Мои правила оповещения' });
+    const rules = await within(section).findByRole('list');
     expect(within(rules).getAllByText('Push сразу')).toHaveLength(2);
     expect(within(rules).getByText('Telegram через 2 мин')).toBeTruthy();
     expect(within(rules).getByText('тишина 23:00–07:00')).toBeTruthy();
@@ -386,7 +387,7 @@ describe('source parsing', () => {
     expect(parseShift({ on_shift: true, until: 'garbage' })).toEqual({ onShift: true, until: null });
   });
   it('rules: unreadable rows are skipped, a non-list is an error', () => {
-    expect(parseRules({ rules: [{ nonsense: 1 }] })).toEqual([]);
+    expect(parseRules({ rules: [{ nonsense: 1 }] })).toEqual({ rules: [], recovery: null, unreadable: 1 });
     expect(() => parseRules({})).toThrow();
   });
   it('the pairing expiry: `expires_at` is read, garbage and absence mean the fallback, a far future is cut', () => {

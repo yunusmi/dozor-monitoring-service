@@ -4,16 +4,19 @@ import { Button } from '@dozor/ui/button';
 import { Field } from '@dozor/ui/field';
 import { Input } from '@dozor/ui/input';
 import { Select } from '@dozor/ui/select';
-import { Tag } from '@dozor/ui/tag';
 import { Envelope } from '@phosphor-icons/react/dist/ssr/Envelope';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createBrowserDesktopApi, ErrorScreen, isAbort, isApiError, queryKey, useApi, useI18n, useSession, type DesktopApi } from '../../app/public';
+import { DevicesCard } from './DevicesCard';
+import { mayHaveBeenApplied } from './failures';
 import { DesktopCard } from './DesktopCard';
 import { messages, type MessageKey } from './messages';
 import { PairingCard } from './PairingCard';
-import { createHttpProfileSource, type PersonalRule, type ProfileMe, type ProfileSource } from './source';
+import { RulesCard } from './RulesCard';
+import { createHttpProfileSource, type ProfileMe, type ProfileSource } from './source';
+import { TelegramRow } from './TelegramRow';
 import './profile.css';
 
 const NAME_MAX = 120;
@@ -28,58 +31,6 @@ export function timeZoneOptions(current: string): string[] {
     // an old browser: the short list
   }
   return all.includes(current) ? all : [current, ...all];
-}
-
-/** The call may have reached the server although no answer came (timeout, 5xx, an unreadable 2xx): "not saved" would be a guess. */
-export function mayHaveBeenApplied(error: unknown): boolean {
-  if (isApiError(error)) return error.mayHaveBeenApplied || error.status >= 500 || error.status === 408 || error.code === 'invalid_response';
-  if (typeof error !== 'object' || error === null) return false;
-  return ('mayHaveBeenApplied' in error && error.mayHaveBeenApplied === true) || ('name' in error && error.name === 'TimeoutError');
-}
-
-const CHANNEL_KEY: Record<string, MessageKey> = { push: 'channelPush', telegram: 'channelTelegram', email: 'channelEmail' };
-
-function RuleRow({ rule }: { rule: PersonalRule }) {
-  const t = messages.useT();
-  const step = (s: PersonalRule['steps'][number]): string => {
-    const channel = t(CHANNEL_KEY[s.channel] ?? 'channelUnknown');
-    if (s.delaySeconds === 0) return t('stepNow', { channel });
-    if (s.delaySeconds % 60 === 0) return t('stepAfterMin', { channel, minutes: s.delaySeconds / 60 });
-    return t('stepAfterSec', { channel, seconds: s.delaySeconds });
-  };
-  return (
-    <li className="profile-rule">
-      <span className="profile-rule-when">{rule.severity === 'critical' ? t('ruleCritical') : t('ruleWarning')}</span>
-      <span className="profile-chips">
-        {rule.steps.map((s, i) => <Tag key={`${String(i)}-${s.channel}`} variant="neutral">{step(s)}</Tag>)}
-        {rule.quietHours !== null && <Tag variant="neutral">{t('ruleQuiet', { from: rule.quietHours.from, to: rule.quietHours.to })}</Tag>}
-        {rule.onlyOnShift && <Tag variant="neutral">{t('ruleOnShift')}</Tag>}
-      </span>
-    </li>
-  );
-}
-
-function RulesBlock({ source, enabled }: { source: ProfileSource; enabled: boolean }) {
-  const t = messages.useT();
-  const { company } = useSession();
-  const rules = useQuery({
-    queryKey: queryKey({ orgId: company?.id ?? '', envId: null }, 'profile', 'rules'),
-    queryFn: ({ signal }) => source.loadRules(signal),
-    enabled,
-    retry: (count, error) => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1,
-  });
-  let body;
-  if (!enabled) body = <p className="profile-meta">{t('rulesEmpty')}</p>;
-  else if (rules.isPending) body = <p role="status" className="profile-meta">{t('loading')}</p>;
-  else if (rules.isError) body = <p className="profile-meta">{t('rulesError')} <Button variant="ghost" onClick={() => { void rules.refetch(); }}>{t('rulesRetry')}</Button></p>;
-  else if (rules.data.length === 0) body = <p className="profile-meta">{t('rulesEmpty')}</p>;
-  else body = <ul className="profile-rules">{rules.data.map((r, i) => <RuleRow key={`${String(i)}-${r.severity}`} rule={r} />)}</ul>;
-  return (
-    <section className="profile-block" aria-labelledby="profile-rules-h">
-      <h2 id="profile-rules-h" className="profile-kicker">{t('rulesKicker')}</h2>
-      {body}
-    </section>
-  );
 }
 
 function SettingsForm({ me, source, onSaved, onStale }: { me: ProfileMe; source: ProfileSource; onSaved: (next: ProfileMe) => void; onStale: () => void }) {
@@ -223,9 +174,10 @@ export function ProfileView({ source, desktop, clock }: ProfileViewProps) {
             <span className="profile-contact-text"><span>{t('contactEmail')}</span><span className="profile-meta">{data.email}</span></span>
             <span className="profile-meta">{t('contactEmailState')}</span>
           </div>
+          <TelegramRow source={source} {...(clock === undefined ? {} : { clock })} />
           <p className="profile-meta">{t('contactsNote')}</p>
         </section>
-        <RulesBlock source={source} enabled={company !== undefined} />
+        <RulesCard source={source} />
         <SettingsForm
           me={data}
           source={source}
@@ -240,6 +192,7 @@ export function ProfileView({ source, desktop, clock }: ProfileViewProps) {
       </div>
       <aside className="profile-side">
         <PairingCard source={source} {...(clock === undefined ? {} : { clock })} />
+        <DevicesCard source={source} />
         <DesktopCard source={source} desktop={browserApi} userId={data.id} {...(clock === undefined ? {} : { clock })} />
       </aside>
     </div>

@@ -247,3 +247,100 @@ describe('POST /me/devices: the token belongs to the account that registered it 
     }
   });
 });
+
+describe('GET /me/devices and DELETE /me/devices/{id} (T-392)', () => {
+  const list = (cookie: string) => call(api, '/api/v1/me/devices', { cookie });
+  const remove = (cookie: string, id: string) => call(api, `/api/v1/me/devices/${id}`, { method: 'DELETE', cookie });
+  const itemsOf = (answer: { body: unknown }): Record<string, unknown>[] => (Array.isArray(answer.body) ? (answer.body as Record<string, unknown>[]) : []);
+  const deleteAudit = (userId: string) =>
+    database.user(userId, ({ models, transaction }) => models.AccountAuditLog.findAll({ where: { userId, action: 'me.devices.delete' }, transaction }));
+
+  it('lists only the own devices, the last seen first, without a token', async () => {
+    const a = await signedUp(api);
+    const b = await signedUp(api);
+    const android = freshAndroid();
+    const ios = freshIos();
+    const first = await register(a.cookie, { platform: 'android', push_token: android, critical_allowed: false });
+    const second = await register(a.cookie, { platform: 'ios', push_token: ios, critical_allowed: true });
+    await register(b.cookie, { platform: 'android', push_token: freshAndroid(), critical_allowed: true });
+    let answer = await list(a.cookie);
+    expect(answer.status).toBe(200);
+    expect(itemsOf(answer).map((d) => d['id'])).toEqual([second.body['id'], first.body['id']]);
+    expect(itemsOf(answer)[0]).toEqual({ id: second.body['id'], platform: 'ios', critical_allowed: true, last_seen_at: second.body['last_seen_at'] });
+    expect(JSON.stringify(answer.body)).not.toContain(android);
+    expect(JSON.stringify(answer.body)).not.toContain(ios);
+    // the android phone comes back (a new registration of the same token): it is the last seen now
+    await register(a.cookie, { platform: 'android', push_token: android, critical_allowed: false });
+    answer = await list(a.cookie);
+    expect(itemsOf(answer).map((d) => d['id'])).toEqual([first.body['id'], second.body['id']]);
+    expect(itemsOf(await list(b.cookie))).toHaveLength(1);
+    expect(api.logs.join('\n')).not.toContain(android);
+  });
+
+  it('a person without devices gets an empty list; without a session nothing', async () => {
+    const { cookie } = await signedUp(api);
+    const answer = await list(cookie);
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual([]);
+    expect((await call(api, '/api/v1/me/devices')).status).toBe(401);
+  });
+
+  it('removes an own device: pushes stop reaching it, the removal is audited without the token, a second removal is 404', async () => {
+    const { cookie, userId } = await signedUp(api);
+    const token = freshIos();
+    const kept = await register(cookie, { platform: 'android', push_token: freshAndroid(), critical_allowed: false });
+    const gone = await register(cookie, { platform: 'ios', push_token: token, critical_allowed: true });
+    const id = String(gone.body['id']);
+    const answer = await remove(cookie, id);
+    expect(answer.status).toBe(204);
+    expect(itemsOf(await list(cookie)).map((d) => d['id'])).toEqual([kept.body['id']]);
+    expect((await pagedDevices(userId)).map((d) => d['id'])).toEqual([kept.body['id']]);
+    const audit = await deleteAudit(userId);
+    expect(audit).toHaveLength(1);
+    expect(audit[0]?.objectType).toBe('device');
+    expect(audit[0]?.objectId).toBe(id);
+    expect(JSON.stringify(audit[0]?.diff)).toContain('"critical_allowed":true');
+    expect(JSON.stringify(audit[0]?.diff)).not.toContain(token);
+    expect(api.logs.join('\n')).not.toContain(token);
+    const again = await remove(cookie, id);
+    expect(again.status).toBe(404);
+    expect(await deleteAudit(userId)).toHaveLength(1);
+  });
+
+  it('the device id is read in any letter case', async () => {
+    const { cookie } = await signedUp(api);
+    const device = await register(cookie, { platform: 'android', push_token: freshAndroid(), critical_allowed: false });
+    expect((await remove(cookie, String(device.body['id']).toUpperCase())).status).toBe(204);
+    expect(itemsOf(await list(cookie))).toEqual([]);
+  });
+
+  it("another person's device is the same 404 as a missing one, and stays", async () => {
+    const a = await signedUp(api);
+    const b = await signedUp(api);
+    const device = await register(b.cookie, { platform: 'android', push_token: freshAndroid(), critical_allowed: false });
+    const answer = await remove(a.cookie, String(device.body['id']));
+    expect(answer.status).toBe(404);
+    expect((await remove(a.cookie, uuidv7())).status).toBe(404);
+    expect(answer.body).toEqual((await remove(a.cookie, uuidv7())).body);
+    expect(itemsOf(await list(b.cookie)).map((d) => d['id'])).toEqual([device.body['id']]);
+    expect(await deleteAudit(a.userId)).toHaveLength(0);
+  });
+
+  it('refuses an id that is not a uuid before any statement', async () => {
+    const { cookie, userId } = await signedUp(api);
+    const answer = await remove(cookie, 'not-a-uuid');
+    expect(answer.status).toBe(400);
+    expect(await deleteAudit(userId)).toHaveLength(0);
+  });
+
+  it('a removed phone that registers again gets a new row', async () => {
+    const { cookie } = await signedUp(api);
+    const token = freshAndroid();
+    const first = await register(cookie, { platform: 'android', push_token: token, critical_allowed: false });
+    expect((await remove(cookie, String(first.body['id']))).status).toBe(204);
+    const second = await register(cookie, { platform: 'android', push_token: token, critical_allowed: true });
+    expect(second.status).toBeLessThan(300);
+    expect(second.body['id']).not.toBe(first.body['id']);
+    expect(itemsOf(await list(cookie)).map((d) => d['id'])).toEqual([second.body['id']]);
+  });
+});

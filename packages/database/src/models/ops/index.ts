@@ -13,6 +13,7 @@ import {
 import {
   defineDevice,
   defineDeviceClaim,
+  defineIncidentPage,
   defineMessageTemplate,
   defineNotificationChannel,
   defineOutbox,
@@ -84,6 +85,8 @@ export function defineOpsModels(sequelize: Sequelize) {
     DeviceClaim: defineDeviceClaim(sequelize),
     // T-300
     TelegramChatProblem: defineTelegramChatProblem(sequelize),
+    // T-380
+    IncidentPage: defineIncidentPage(sequelize),
   };
 }
 export type OpsModels = ReturnType<typeof defineOpsModels>;

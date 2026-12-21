@@ -1,4 +1,4 @@
-import { type CreationOptional, type InferAttributes, type InferCreationAttributes, Model, type Sequelize } from 'sequelize';
+import { type CreationOptional, DataTypes, type InferAttributes, type InferCreationAttributes, Model, type Sequelize } from 'sequelize';
 import {
   bigintOrNull,
   bytes,
@@ -13,6 +13,7 @@ import {
   requiredFlag,
   serialPk,
   text,
+  time,
   timeOrNull,
   uuid,
   uuidPk,
@@ -216,6 +217,32 @@ export function defineOutbox(sequelize: Sequelize) {
     { sequelize, tableName: 'outbox' },
   );
   return Outbox;
+}
+
+export function defineIncidentPage(sequelize: Sequelize) {
+  /**
+   * A person paged about an incident (T-380, migration 0004-16): one row per member and fanned-out message (`messageId`, the outbox id,
+   * a bigint read as a string). Written by the notifier's fan-out with ON CONFLICT DO NOTHING, read by the analytics; never changed.
+   * `at` is when the person's first delivery of that page was due. The member who leaves takes the rows along.
+   */
+  class IncidentPage extends Model<InferAttributes<IncidentPage>, InferCreationAttributes<IncidentPage>> {
+    declare orgId: string;
+    declare messageId: string;
+    declare userId: string;
+    declare incidentId: string;
+    declare at: Date;
+  }
+  IncidentPage.init(
+    {
+      orgId: uuidPk('org_id'),
+      messageId: { type: DataTypes.BIGINT, field: 'message_id', allowNull: false, primaryKey: true },
+      userId: uuidPk('user_id'),
+      incidentId: uuid('incident_id'),
+      at: time('at'),
+    },
+    { sequelize, tableName: 'incident_pages' },
+  );
+  return IncidentPage;
 }
 
 /** core/notify OutboxMessage of a row: integer epoch milliseconds, the bigint delay as a number. */

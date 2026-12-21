@@ -156,4 +156,5 @@ export const ENDPOINT_TABLE: readonly string[] = [
   "imports.apply POST /api/v1/imports/{source}/apply auth=S+B resp=200:application/json role=admin action=imports.manage flags=IRA pbf02d930q-bc0d4448e r6779b693",
   "telegram.webhook POST /api/v1/telegram/webhook/{bot} auth=P resp=200:application/json role=- action=- flags=--- p2cf4572aq-b24ddb449 rafe7ae3a",
   "telegram.problems GET /api/v1/telegram/problems auth=S+B resp=200:application/json role=viewer action=view flags=--- p-q-b- rf1d0d770",
+  "search.get GET /api/v1/search auth=S+B resp=200:application/json role=viewer action=services.view flags=--- p-q874c4711b- r627bad11",
 ];

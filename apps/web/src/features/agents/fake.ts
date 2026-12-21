@@ -11,6 +11,8 @@ export interface FakeAgentsOptions {
   agents?: readonly AgentRow[];
   environments?: readonly AgentEnvironment[];
   notRunning?: readonly NotRunningCheck[];
+  /** The server had more checks that run nowhere than it sent. */
+  notRunningTruncated?: boolean;
   /** Called before every call (name of the call); returning an error makes the call fail with it. */
   fail?: (call: string) => Error | null;
   delayMs?: number;
@@ -69,7 +71,7 @@ export function createFakeAgentsSource(options: FakeAgentsOptions = {}): FakeAge
     },
     async listNotRunning() {
       await enter('listNotRunning');
-      return notRunning.map((c) => ({ ...c }));
+      return { items: notRunning.map((c) => ({ ...c })), truncated: options.notRunningTruncated === true };
     },
     async createAgent(input: CreateAgentInput): Promise<IssuedAgent> {
       await enter('createAgent');

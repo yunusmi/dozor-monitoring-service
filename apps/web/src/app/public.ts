@@ -33,6 +33,9 @@ export type { AlertSeverity, DesktopApi, DesktopDecisionInput, DesktopPermission
 export { safeNextPath } from './router/guards';
 // Unsaved-changes guard for editors: one copy for every feature with a save bar.
 export { useLeaveGuard } from './public/leave-guard';
+// Loading and error of a list with a retry, and the outcome of an action: one copy for the features that list and act (T-167).
+export { ActionError, QueryState, listQueryTexts, mayHaveBeenApplied } from './public/query-state';
+export type { ActionTexts, QueryTexts } from './public/query-state';
 export { useTheme } from './theme/ThemeProvider';
 // The states of X7/X8 for any screen: an empty list, the offline banner, notices about agents, channels, secrets and updates.
 // (features/states imports the app foundation by internal paths, so this re-export makes no import cycle.)

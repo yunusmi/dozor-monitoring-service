@@ -26,6 +26,7 @@ import * as secrets from '@dozor/contracts/secrets';
 import * as services from '@dozor/contracts/services';
 import * as slo from '@dozor/contracts/slo';
 import * as statusPages from '@dozor/contracts/status-pages';
+import * as search from '@dozor/contracts/search';
 import * as telegram from '@dozor/contracts/telegram';
 import * as templates from '@dozor/contracts/templates';
 
@@ -61,6 +62,7 @@ export const AREAS: readonly Area[] = [
   { name: 'public', endpoints: publicApi.endpoints },
   { name: 'imports', endpoints: imports.endpoints },
   { name: 'telegram', endpoints: telegram.endpoints },
+  { name: 'search', endpoints: search.endpoints },
 ];
 
 export interface AreaEndpoint {
@@ -105,4 +107,5 @@ export const CONTRACT_MODULES: readonly ContractModule[] = [
   { name: 'public', exports: publicApi },
   { name: 'imports', exports: imports },
   { name: 'telegram', exports: telegram },
+  { name: 'search', exports: search },
 ];

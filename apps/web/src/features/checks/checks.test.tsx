@@ -363,7 +363,7 @@ describe('G1 and K1: the other kinds', () => {
     expect(screen.queryByLabelText('CA-сертификат')).toBeNull();
     fireEvent.click(screen.getByRole('switch', { name: 'Подключаться по SSL' }));
     await runTest();
-    expect(fake.calls.tests[0]).toMatchObject({ kind: 'postgres', run_from: 'fra', config: { host: 'rc1a-pg.mdb.yandexcloud.net', port: 6432, db: 'padel', user: 'monitor_ro', password: { secret: 'pg-monitor-password' }, ssl: true } });
+    expect(fake.calls.tests[0]).toMatchObject({ kind: 'postgres', service_id: FAKE_SERVICE.id, run_from: 'fra', config: { host: 'rc1a-pg.mdb.yandexcloud.net', port: 6432, db: 'padel', user: 'monitor_ro', password: { secret: 'pg-monitor-password' }, ssl: true } });
   });
 
   it('each kind shows its own fields, from the mockup K1', async () => {
@@ -404,7 +404,7 @@ describe('G1 and K1: the other kinds', () => {
     expect(screen.queryByLabelText('Интервал')).toBeNull();
     expect(screen.queryByText('Проверять из')).toBeNull();
     await runTest();
-    expect(fake.calls.tests[0]).toEqual({ kind: 'heartbeat', config: { cron: '0 3 * * *', tz: (fake.calls.tests[0] as { config: { tz: string } }).config.tz, grace_min: 15 }, env_id: FAKE_SERVICE.envs[0]!.envId });
+    expect(fake.calls.tests[0]).toEqual({ kind: 'heartbeat', config: { cron: '0 3 * * *', tz: (fake.calls.tests[0] as { config: { tz: string } }).config.tz, grace_min: 15 }, service_id: FAKE_SERVICE.id, env_id: FAKE_SERVICE.envs[0]!.envId });
   });
 
   it('switching the kind drops the result of the old test', async () => {
@@ -512,6 +512,50 @@ describe('the HTTP source', () => {
     await expect(lists.secrets(new AbortController().signal)).rejects.toThrow(TypeError);
     await expect(lists.agents(new AbortController().signal)).rejects.toThrow(TypeError);
     await expect(lists.service('x', new AbortController().signal)).rejects.toThrow(TypeError);
+  });
+});
+
+describe('the test request as the API serves it (T-167)', () => {
+  const agentBox = () => screen.getByRole('checkbox', { name: 'агент acme-dc-1' });
+
+  it('sends the service of the form with every test', async () => {
+    const { fake } = await mount();
+    await field('Путь от базового URL');
+    await runTest();
+    expect(fake.calls.tests[0]).toMatchObject({ kind: 'http', service_id: FAKE_SERVICE.id, env_id: FAKE_SERVICE.envs[0]!.envId, run_from: 'fra' });
+  });
+
+  it('a test through an agent is refused by the API: the form says so, blames no field and keeps saving closed', async () => {
+    const { fake } = await mount();
+    await field('Путь от базового URL');
+    fireEvent.click(agentBox());
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Франкфурт' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Хельсинки' }));
+    fireEvent.click(testButton());
+    expect(await screen.findByText('Пробный запрос через агента пока недоступен. Выберите облачную локацию.')).toBeTruthy();
+    expect(fake.calls.tests[0]).toMatchObject({ run_from: 'agent:00000000-0000-4000-8000-000000000b01' });
+    expect(screen.queryByText('Сервер не принял это значение.')).toBeNull();
+    expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('with a cloud location among the agents, the test runs from the cloud by default', async () => {
+    const { fake } = await mount();
+    await field('Путь от базового URL');
+    fireEvent.click(agentBox());
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Франкфурт' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Хельсинки' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Франкфурт' }));
+    // the locations are now [agent, fra]: the agent is first, the test still runs from the cloud
+    await runTest();
+    expect(fake.calls.tests[0]).toMatchObject({ run_from: 'fra' });
+    await waitFor(() => { expect((saveButton() as HTMLButtonElement).disabled).toBe(false); });
+  });
+
+  it('a kind the API cannot run from the cloud yet is said as such', async () => {
+    await mount({ fail: (c) => (c === 'test' ? new ApiError({ code: 'invalid_state', status: 409, message: 'x', field: 'body.kind' }) : null) });
+    await field('Путь от базового URL');
+    fireEvent.click(testButton());
+    expect(await screen.findByText('Проверку этого типа пока нельзя запустить из облака.')).toBeTruthy();
   });
 });
 

@@ -6365,7 +6365,7 @@
       ]
     },
     {
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "notes": [],
       "id": "T-167",
       "title": "Web screens of T-038, T-039, T-040, T-041, T-064, T-076 against the real services/checks endpoints (split from T-032)",
@@ -6401,7 +6401,23 @@
         "the T-076 heartbeat fake matches the real API: answers {ok:true}, unknown tokens a uniform 404, POST only, token from the check (T-074)"
       ],
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-21T18:10:35.984Z"
+      "claimedAt": "2026-12-21T18:10:35.984Z",
+      "evidence": [
+        "merged 2c77f60f; web features 691 + app 1182 by reviewer, lint/typecheck; main gate GREEN"
+      ],
+      "review": "reviewer ACCEPT (no blockers; PATCH semantics, wire helpers, shared module move checked)",
+      "verification": {
+        "gate": null,
+        "waived": "manual Android and prod compose checks are not touched; main gate GREEN",
+        "review": "reviewer ACCEPT (no blockers; PATCH semantics, wire helpers, shared module move checked)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-21T20:37:23.348Z"
+      }
     },
     {
       "id": "T-168",
@@ -13712,19 +13728,33 @@
         "packages/database/migrations/0004-16*",
         "packages/database/src/models/ops/area.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "reversible migration with catalog",
         "oncall_load no longer null: pages per person and period",
         "no personal data beyond user id",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 09e2b161; worker notifier 588, IT pages+notifier 16 on t380a, api slo IT 11, migration up/down/up on t380a; main gate GREEN; migration batch full DB run pending"
+      ],
+      "review": "reviewer r1 ACCEPT with one required fix (savepoint), r2 ACCEPT",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-21T17:53:40.423Z"
+      "claimedAt": "2026-12-21T17:53:40.423Z",
+      "verification": {
+        "gate": null,
+        "waived": "manual Android and prod compose checks are not touched; main gate GREEN",
+        "review": "reviewer r1 ACCEPT with one required fix (savepoint), r2 ACCEPT",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-21T20:13:05.271Z"
+      }
     },
     {
       "id": "T-381",
@@ -13898,7 +13928,9 @@
       ],
       "owns": [
         "apps/web/src/features/oncall/**",
-        "apps/web/src/features/states/ListEmpty.tsx"
+        "apps/web/src/features/states/ListEmpty.tsx",
+        "e2e/prototype2.spec.ts",
+        "e2e/support/fixtures.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -13910,7 +13942,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-21T17:53:20.657Z"
     },
@@ -13992,7 +14024,7 @@
         "apps/web/src/features/services/**",
         "apps/web/src/features/checks/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "actions with confirmation and role checks",
         "tests"
@@ -14001,8 +14033,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-21T20:37:39.893Z"
     },
     {
       "id": "T-390",
@@ -14113,9 +14145,15 @@
         "apps/api/src/modules/search/**",
         "apps/web/src/features/search/source.ts",
         "packages/contracts/src/endpoint-table.ts",
-        "packages/contracts/src/all-endpoints.ts"
+        "packages/contracts/src/all-endpoints.ts",
+        "packages/contracts/src/contract.test.ts",
+        "packages/contracts/src/actions.test.ts",
+        "packages/openapi/src/endpoints/index.ts",
+        "apps/web/src/features/search/source.test.ts",
+        "apps/web/src/features/search/messages.ts",
+        "apps/web/src/features/search/useSearchRows.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reviewed endpoint-table row (after T-179/T-374 free the table)",
         "scope tested",
@@ -14153,9 +14191,17 @@
         "apps/android/app/src/test/java/dev/dozor/profile/**",
         "apps/android/app/src/test/java/dev/dozor/oncall/**",
         "apps/android/app/src/test/java/dev/dozor/incidents/**",
-        "apps/android/app/src/test/java/dev/dozor/services/**"
+        "apps/android/app/src/test/java/dev/dozor/services/**",
+        "apps/android/app/src/main/java/dev/dozor/AppContainer.kt",
+        "apps/android/app/src/live/java/dev/dozor/SourceFactory.kt",
+        "apps/android/app/src/demo/java/dev/dozor/SourceFactory.kt",
+        "apps/android/app/src/demo/java/dev/dozor/core/company/**",
+        "apps/android/app/src/main/res/values/strings.xml",
+        "apps/android/app/src/main/res/values-en/strings.xml",
+        "apps/android/README.md",
+        "apps/android/app/src/testDemo/java/dev/dozor/core/company/**"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every company call carries X-Dozor-Org",
         "company picker when the user has several",
@@ -14166,8 +14212,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-21T20:37:40.346Z"
     },
     {
       "id": "T-395",
@@ -14738,9 +14784,10 @@
         "packages/contracts/src/agents/**",
         "apps/web/src/features/onboarding/**",
         "apps/api/src/modules/agents/agents.controller.ts",
-        "apps/api/src/modules/agents/agents.controller.test.ts"
+        "apps/api/src/modules/agents/agents.controller.test.ts",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "O4 offers the consent and a subnet as in the mockup",
         "the returned install enables discovery with that subnet only when allowed",
@@ -14750,7 +14797,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-21T19:30:10.051Z"
     },
@@ -14767,9 +14814,10 @@
         "apps/api/src/modules/checks/**",
         "apps/api/src/modules/graph/**",
         "packages/contracts/src/services/index.ts",
-        "packages/contracts/src/checks/index.ts"
+        "packages/contracts/src/checks/index.ts",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "fields filled from the stored results with the same rules as /overview (p95 ignores null latencies, archived env rules)",
         "scope and cross-company tests",
@@ -14779,7 +14827,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-21T19:30:10.328Z"
     },
@@ -14803,6 +14851,34 @@
       "acceptance": [
         "T3 refuses what the agent refuses, with the same messages as O4",
         "the agent uses the same validator",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-415",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Pushes carry the company id and Android alert actions use it (found during T-394): a session-path Ack/Escalate/Snooze on a page from another company goes to the currently chosen company and gets 404",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-394"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/push/**",
+        "apps/android/app/src/main/java/dev/dozor/alerts/**",
+        "apps/android/app/src/test/java/dev/dozor/alerts/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "push payload carries org id (no other new personal data)",
+        "Android alert actions on the session path send X-Dozor-Org of the page's company",
         "tests"
       ],
       "evidence": [],

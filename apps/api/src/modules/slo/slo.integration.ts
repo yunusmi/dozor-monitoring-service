@@ -36,6 +36,8 @@ let owner: Person;
 let devOnly: Person;
 let a: Company;
 let b: Company;
+/** The owner of company B (T-380: their pages are never part of the answers of A). */
+let bOwner: Person;
 let devEnv = '';
 let serviceId = '';
 let checkId = '';
@@ -93,7 +95,8 @@ beforeAll(async () => {
   owner = await createPerson(db);
   devOnly = await createPerson(db);
   a = await createCompany(db, owner);
-  b = await createCompany(db, await createPerson(db));
+  bOwner = await createPerson(db);
+  b = await createCompany(db, bOwner);
   devEnv = uuidv7();
   serviceId = uuidv7();
   checkId = uuidv7();
@@ -292,6 +295,25 @@ describe('analytics in the database', () => {
         [a.orgId, devIncident, devEnv, otherCheck, at(30)],
       );
       await scope.query('INSERT INTO incident_alerts (org_id, incident_id, check_id, first_at, last_at) VALUES ($1, $2, $3, $4, $4)', [a.orgId, devIncident, otherCheck, at(30)]);
+      // Who was paged (T-380), as the notifier's fan-out records it: the owner about incident 1 twice (a first notice and a repeat) and
+      // about incident 2 once; the member of development about its incident; one page a day and a half ago, before the period of 1d.
+      const page = (messageId: number, userId: string, incidentId: string, when: Date) =>
+        scope.query('INSERT INTO incident_pages (org_id, message_id, user_id, incident_id, at) VALUES ($1, $2, $3, $4, $5)', [a.orgId, messageId, userId, incidentId, when]);
+      await page(1, owner.userId, ids[0], at(120));
+      await page(2, owner.userId, ids[0], at(105));
+      await page(3, owner.userId, ids[1], at(60));
+      await page(4, devOnly.userId, devIncident, at(30));
+      await page(5, devOnly.userId, ids[1], at(36 * 60));
+    });
+    // A page of company B, about an incident of B: never in the answers of A (RLS and org_id = $1).
+    const bIncident = uuidv7();
+    await db.tenant(b.orgId, async (scope) => {
+      await scope.query(
+        `INSERT INTO incidents (org_id, id, number, kind, env_id, severity, status, title, started_at, escalation_policy_snapshot)
+         VALUES ($1, $2, 1, 'check', $3, 'critical', 'triggered', 'b down', $4, '{}'::jsonb)`,
+        [b.orgId, bIncident, b.envId, at(20)],
+      );
+      await scope.query('INSERT INTO incident_pages (org_id, message_id, user_id, incident_id, at) VALUES ($1, 1, $2, $3, $4)', [b.orgId, bOwner.userId, bIncident, at(20)]);
     });
     const answer = await call('/api/v1/analytics?period=1d', owner);
     expect(answer.status).toBe(200);
@@ -301,16 +323,22 @@ describe('analytics in the database', () => {
       mttr: 1800,
       suppressed: 1,
       noisy_checks: [{ check_id: checkId, count: 3 }],
-      oncall_load: null,
+      // distinct incidents per person paged in the period: the repeat of incident 1 counts once, the page before the period not at all
+      oncall_load: [
+        { user_id: owner.userId, incidents: 2 },
+        { user_id: devOnly.userId, incidents: 1 },
+      ],
       acks_by_user: [{ user_id: owner.userId, acked: 2, mtta: 180 }],
     });
-    expect(analyticsOf(now.getTime(), 1, [], []).count).toBe(0);
+    expect(analyticsOf(now.getTime(), 1, [], [], []).count).toBe(0);
     // A member limited to development counts the incident of development only, with its alert.
     const devOnlyAnswer = await call('/api/v1/analytics?period=1d', devOnly);
     expect(devOnlyAnswer).toEqual({
       status: 200,
-      body: { count: 1, mtta: null, mttr: null, suppressed: 0, noisy_checks: [], oncall_load: null, acks_by_user: [] },
+      body: { count: 1, mtta: null, mttr: null, suppressed: 0, noisy_checks: [], oncall_load: [{ user_id: devOnly.userId, incidents: 1 }], acks_by_user: [] },
     });
+    // Company B reads its own page only.
+    expect((await call('/api/v1/analytics?period=1d', bOwner, { org: b.orgId })).body).toMatchObject({ oncall_load: [{ user_id: bOwner.userId, incidents: 1 }] });
 
     const range = `from=${new Date(now.getTime() - 2 * 86_400_000).toISOString()}&to=${now.toISOString()}`;
     const records = await call(`/api/v1/analytics/records?${range}`, owner);
@@ -318,14 +346,24 @@ describe('analytics in the database', () => {
     const all = AnalyticsRecords.parse(records.body);
     expect(all.incidents.map((i) => i.id).sort()).toEqual([ids[0], ids[1], devIncident].sort());
     expect(all.alerts).toHaveLength(4);
-    expect(all.pages).toBeNull();
+    // every page of the range as it is, oldest first: the repeat included, the page of B not
+    expect(all.pages).toEqual([
+      { user_id: devOnly.userId, at: at(36 * 60).toISOString() },
+      { user_id: owner.userId, at: at(120).toISOString() },
+      { user_id: owner.userId, at: at(105).toISOString() },
+      { user_id: owner.userId, at: at(60).toISOString() },
+      { user_id: devOnly.userId, at: at(30).toISOString() },
+    ]);
     expect(all.previous_available).toBe(true);
     expect(all.names.checks).toEqual({ [checkId]: 'api · tcp', [otherCheck]: 'api · tcp' });
-    expect(all.names.users).toEqual({ [owner.userId]: 'Hidden Name' });
+    // the paged member of development is mentioned by the pages
+    expect(Object.keys(all.names.users).sort()).toEqual([owner.userId, devOnly.userId].sort());
+    expect(all.names.users[owner.userId]).toBe('Hidden Name');
     const dev = AnalyticsRecords.parse((await call(`/api/v1/analytics/records?${range}`, devOnly)).body);
     expect(dev.incidents.map((i) => i.id)).toEqual([devIncident]);
     expect(dev.alerts).toEqual([{ check_id: otherCheck, at: at(30).toISOString(), suppressed: false }]);
-    expect(dev.names).toEqual({ checks: { [otherCheck]: 'api · tcp' }, users: {} });
+    expect(dev.pages).toEqual([{ user_id: devOnly.userId, at: at(30).toISOString() }]);
+    expect(dev.names).toEqual({ checks: { [otherCheck]: 'api · tcp' }, users: { [devOnly.userId]: all.names.users[devOnly.userId] } });
     // a range that starts before what is kept has no complete previous period
     const old = `from=${new Date(now.getTime() - 500 * 86_400_000).toISOString()}&to=${now.toISOString()}`;
     expect(AnalyticsRecords.parse((await call(`/api/v1/analytics/records?${old}`, owner)).body).previous_available).toBe(false);
@@ -350,6 +388,11 @@ describe('an archived environment counts for nobody', () => {
     expect(live.body).toMatchObject({ observed_min: observedMinutes([checkId], [a.envId, devEnv], 'availability') });
     const allRecords = AnalyticsRecords.parse((await call(`/api/v1/analytics/records?${range}`, owner)).body);
     expect(allRecords.incidents).toHaveLength(3);
+    // T-380: the pages of the range, and the one about the incident of development (what the member limited to it sees)
+    expect(allRecords.pages).toHaveLength(5);
+    const devPages = AnalyticsRecords.parse((await call(`/api/v1/analytics/records?${range}`, devOnly)).body).pages;
+    expect(devPages).toHaveLength(1);
+    const withoutDev = (allRecords.pages ?? []).filter((p) => !(devPages ?? []).some((d) => d.user_id === p.user_id && d.at === p.at));
 
     await setArchived(new Date(now.getTime() - MIN));
     try {
@@ -366,6 +409,10 @@ describe('an archived environment counts for nobody', () => {
       expect(allRecords.incidents.map((i) => i.id)).toEqual(expect.arrayContaining(records.incidents.map((i) => i.id)));
       expect(records.alerts).toHaveLength(3);
       expect(records.alerts.some((alert) => alert.check_id === otherCheck)).toBe(false);
+      // the page about the incident of development is left out with it (T-380)
+      expect(withoutDev).toHaveLength(4);
+      expect(records.pages).toEqual(withoutDev);
+      expect(analytics.body).toMatchObject({ oncall_load: [{ user_id: owner.userId, incidents: 2 }] });
       expect((await call('/api/v1/analytics?period=1d', devOnly)).body).toMatchObject({ error: { code: 'env_scope_denied' } });
     } finally {
       await setArchived(null);

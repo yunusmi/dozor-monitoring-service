@@ -702,7 +702,7 @@ describe('S5 the wizard', () => {
   });
 
   it('a conflict from the server is a field error', async () => {
-    const { source } = await openWizard(OWNER, { fail: (c) => (c === 'create' ? new ApiError({ code: 'conflict', status: 409, message: 'x', field: 'name' }) : null) });
+    const { source } = await openWizard(OWNER, { fail: (c) => (c === 'create' ? new ApiError({ code: 'conflict', status: 409, message: 'x', field: 'body.name' }) : null) });
     type(nameBox(), 'push');
     type(addr('production'), 'push.example');
     submit();

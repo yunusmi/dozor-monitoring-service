@@ -49,7 +49,7 @@ export function createFakePoliciesSource(initial: readonly PolicyRow[], director
       await enter('create');
       if (rows.some((r) => r.name === input.name)) throw new ApiError({ code: 'conflict', status: 409, message: 'conflict' });
       writes.push(input);
-      const row: PolicyRow = { id: `pol-${String(next++)}`, version: 1, ...input, bindings: [], editable: true };
+      const row: PolicyRow = { id: `pol-${String(next++)}`, version: 1, ...input, editable: true };
       rows = [...rows, row];
       return row;
     },
@@ -122,6 +122,12 @@ export const SAMPLE_DIRECTORY: Directory = {
         vacations: [],
       },
     },
+  ],
+  services: [
+    { id: 'svc-auth', name: 'auth' },
+    { id: 'svc-gateway', name: 'gateway' },
+    { id: 'svc-postgres', name: 'postgresql' },
+    { id: 'svc-rabbit', name: 'rabbitmq' },
   ],
 };
 

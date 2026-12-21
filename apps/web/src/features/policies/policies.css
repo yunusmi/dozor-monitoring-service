@@ -52,6 +52,15 @@
 .policies-kicker { margin: 0; font-size: 11px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; color: var(--color-neutral-400); }
 .policies-bindings { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .policies-bindings li { display: flex; align-items: center; gap: 10px; justify-content: space-between; font-size: 13px; }
+.policies-hint { margin: 0; font-size: 12px; line-height: 1.5; }
+.policies-binding-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.policies-binding { position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--color-neutral-700); border-radius: var(--radius-md); background: var(--color-bg); }
+.policies-binding-bad { border-color: var(--color-accent-600); }
+/* a floated legend is an ordinary flex item of the fieldset (no notch in the border) */
+.policies-binding-title { float: left; min-height: 28px; padding: 4px 40px 0 0; font-size: 13px; font-weight: 500; }
+.policies-binding-x { position: absolute; top: 4px; right: 4px; }
+.policies-binding-errors { padding-top: 2px; }
+.policies-nowhere { display: flex; flex-direction: column; gap: 8px; }
 .policies-sim-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .policies-sim-box { display: flex; flex-direction: column; gap: 10px; max-height: 420px; overflow-y: auto; padding: 14px; border-radius: var(--radius-md); background: var(--color-bg); }
 .policies-sim { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; font-size: 12px; }

@@ -57,6 +57,19 @@ export function unknownEnvOf(error: unknown): unknown {
   return error;
 }
 
+type CreateBody = RequestContext<typeof agentsCreate>['body'];
+type AgentInstall = ReturnType<typeof installCommands>;
+
+/** The networks the person allowed discovery in at registration (T-412, O4), or null: no consent, discovery stays off. */
+export function discoveryOf(body: Pick<CreateBody, 'discovery'>): string[] | null {
+  return body.discovery === undefined ? null : [...body.discovery.cidrs];
+}
+
+/** The install commands of a new agent, with discovery only when the body carries the consent. */
+export function installOf(region: 'ru' | 'eu', body: Pick<CreateBody, 'name' | 'discovery'>, settings: AgentInstallSettings): AgentInstall {
+  return installCommands(region, body.name, settings, discoveryOf(body));
+}
+
 type Tenant = NonNullable<RequestContext['tenant']>;
 
 /**
@@ -134,9 +147,12 @@ export class AgentsController {
     const issued = issueToken('agent');
     const row = await insertAgent(tenantOf(ctx), { orgId, name: ctx.body.name, tokenHash: issued.hash, envIds });
     const stored: AgentRow = { id: row.id, name: row.name, version: null, envIds, lastSeenAt: null, ip: null, status: 'offline' };
-    await ctx.audit.record({ objectType: 'agent', objectId: row.id, after: auditOf(stored) });
+    // The commands first: a refused discovery list (not expected past the contract) fails before anything is audited.
+    const install = installOf(org.region, ctx.body, this.install);
+    // The consent to discovery is not stored with the agent (it lives in the command the customer runs); the audit keeps who gave it.
+    await ctx.audit.record({ objectType: 'agent', objectId: row.id, after: { ...auditOf(stored), discovery: discoveryOf(ctx.body) } });
     // The only answer with the token (storeResponse false in the contract).
-    return { agent: agentView(stored), token: issued.token.expose(), install: installCommands(org.region, ctx.body.name, this.install) };
+    return { agent: agentView(stored), token: issued.token.expose(), install };
   }
 
   @Route(agentsDelete)

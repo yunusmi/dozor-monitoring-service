@@ -73,6 +73,8 @@ parameter, both parameters, an empty token, or a token longer than 300 character
   ignored). Empty: the host of `STATUS_PUBLIC_URL`. Both empty: custom domains are off and every host serves `/<slug>` as before.
   Any other host is treated as a customer's domain (above). Read once at start; an entry that is not a host name is logged once
   (`[status] configuration error`) and ignored.
+- `STATUS_TRUSTED_PROXIES` (PROVISIONAL, Q-24; T-408): the reverse proxies in front of this app whose `X-Forwarded-For` gives the
+  visitor address (see "API budget, caching and stale data"). Empty: none.
 - `HOST`, `PORT`: the standalone server.
 - `DOZOR_TEST_READ_TTL_MS`: test hook. It is honoured only when `VITEST` is set, and can only shorten the read cache (1..30000 ms).
   Production can never shorten the cache, the 404 time or the back-off.
@@ -80,12 +82,31 @@ parameter, both parameters, an empty token, or a token longer than 300 character
 ## API budget, caching and stale data
 
 Every visitor of every page reaches the API from this server's address. The API limits each address to 1200 requests a minute and
-16 at once (`apps/api/src/app/rate-limit.ts`), so **production must list this server in the API's `TRUSTED_PROXIES` (Q-24)**.
-Otherwise all visitors share one bucket, and the per-address subscribe limit too. Every read and write passes an address on as
-`X-Forwarded-For`, and the API reads it only from a trusted proxy. That address is the socket address Astro reports, not a header the
-visitor sent. **Behind a TLS proxy or a CDN, that socket address is the proxy's**, so the API still sees one address for all visitors.
-Then the proxy must pass the visitor's address through, and this server must take it from that proxy only (a trusted-proxy setting
-here, not done yet). Until then all visitors share one API budget.
+16 at once (`apps/api/src/app/rate-limit.ts`). Every read and write therefore passes on the visitor's address as `X-Forwarded-For`
+(`src/lib/visitor.ts`, T-408). For each visitor to have their own bucket (and their own per-address subscribe limit), production needs:
+
+- **The API's `TRUSTED_PROXIES` lists this server's address** (the status container on the compose network). Otherwise the API ignores
+  the header and all visitors share this server's bucket.
+- **`STATUS_TRUSTED_PROXIES` lists the reverse proxy in front of this app.** The value is comma-separated IPv4/IPv6 addresses and CIDR
+  blocks of at least /8 (IPv4) or /32 (IPv6), at most 64 entries. The names `loopback`, `linklocal` and `uniquelocal` of the API's
+  setting are not accepted. Prefer the proxy's exact address or the narrowest block.
+  Without the setting the visitor is the socket address, which behind a proxy is the proxy's: all visitors of all pages share one budget.
+  With it, and only for a request whose socket address is listed, `X-Forwarded-For` is walked from the right. Listed proxies are
+  skipped, and the first address that is not listed is the visitor. Entries to its left (written by the visitor) are never read.
+  A request from an unlisted peer has its header ignored. A malformed entry (a port, brackets, a zone, a name, an empty item) ends
+  the walk at the nearest listed proxy; its text is never forwarded. Only the right-most 2048 characters and 32 entries are read.
+  IPv4-mapped IPv6 is handled as IPv4.
+  The setting is read at runtime. **It fails closed**: a broken value is logged once with the position of the entry (never the value),
+  and then no proxy is trusted, so the header is ignored and the pages stay up.
+- **The proxy appends the address of its peer to `X-Forwarded-For`** (nginx `$proxy_add_x_forwarded_for`, or overwrites it with
+  `$remote_addr`; Caddy's `reverse_proxy` does it by default). A proxy that passes the client's header on unchanged would let every
+  client choose its own bucket.
+- **`security.allowedDomains` stays unset in `astro.config.mjs`.** With it, Astro's `clientAddress` becomes the LEFT-most
+  `X-Forwarded-For` entry, which any client writes; `src/lib/visitor.test.ts` fails if it is set.
+
+**Remaining risk (stale on a cache miss):** a shared read-cache miss is fetched with the address of the visitor who caused it. A client that has used up its
+own budget and requests a real page just as its cache expires makes that refresh fail with 429. Every visitor then gets the stale
+answer ("Данные могут запаздывать", up to 10 minutes), or an error page while there is no earlier answer yet, until the next refresh.
 
 The read cache (`ReadCache` in `src/lib/api.ts`, per process):
 
@@ -138,7 +159,9 @@ attribute values, which Astro escapes; never `set:html`. The header mark is the 
 - **Custom domains**: a proxy that does not pass the visitor's Host through breaks them (above); the CNAME itself is not checked and
   certificates are not issued here (Q-67); a domain changed in the editor can be served for up to 30 s more (the caches of the API and
   of this app); the `https://` of the RSS address assumes TLS on custom domains (Q-67).
-- **Rate limits**: until this server is in the API's `TRUSTED_PROXIES` (Q-24), all visitors share one API bucket (see above).
+- **Rate limits**: each visitor has their own API bucket only with both the API's `TRUSTED_PROXIES` and `STATUS_TRUSTED_PROXIES` set
+  and a proxy that appends to `X-Forwarded-For`. A refresh caused by a rate-limited client can still serve stale data to everyone
+  (see "API budget, caching and stale data").
 - **Old browsers behind a proxy**: form POSTs without `Sec-Fetch-Site` can get 403 (`allowedDomains` stays unset, see above).
 - Inter is not loaded (system fallback), as in apps/site.
 
@@ -149,3 +172,5 @@ starts the standalone server against a stub API and drives it with plain HTTP. I
 model, the subscription flow, the read cache (stale, 404, coalescing, feed cap), settings and the i18n dictionaries.
 `src/custom-domain.test.ts` builds the app once more and drives it with explicit Host headers (own host, verified, unknown and
 malformed hosts, a forged `X-Forwarded-Host`, slug-less links), plus unit tests of the routing helpers.
+The visitor address (T-408) has unit tests in `src/lib/visitor.test.ts`. `src/app.test.ts` also starts a second server of the same
+build with `STATUS_TRUSTED_PROXIES` set. On that server a client requesting made-up pages exhausts only its own budget in the stub API.

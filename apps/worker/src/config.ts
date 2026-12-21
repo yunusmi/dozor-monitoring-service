@@ -68,8 +68,9 @@
 //
 // Status page mail (T-271, notifier/status). With NOTIFIER_EMAIL=on, never required: on when both are set, off when neither is, one
 // without the other is a start error. Off: the mails to subscribers wait for an instance that has them (they expire after 60 min).
-// The values are the API's (the API verifies the unsubscribe links the worker signs). Never in an error or a log.
-//   STATUS_LINK_KEYS     PROVISIONAL Q-24  comma separated base64 keys of at least 32 bytes (at most 4), the first one signs
+// The values are the API's. Never in an error or a log. Since T-270 the API checks an unsubscribe link by the hash the worker stores
+// before the mail (unsubscribe_links, migration 0004-12 applied first), not by a key: changing the first key keeps old links.
+//   STATUS_LINK_KEYS     PROVISIONAL Q-24  comma separated base64 keys of at least 32 bytes (at most 4), the first one makes the links
 //   STATUS_PUBLIC_URL    PROVISIONAL Q-24  origin of the public status pages (apps/status): https, http only on loopback
 //
 // Invite mail (T-251, notifier/invite). With NOTIFIER_EMAIL=on this instance sends the letters of invites (outbox kind invite_email); it

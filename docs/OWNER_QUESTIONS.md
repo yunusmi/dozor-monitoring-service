@@ -183,3 +183,7 @@ Full texts of Q-NN are in `.claude/tasks/roadmap.json` (`questions`; 102 of 122 
 - A Telegram account already linked to another Dozor account is today linked to both. Keep both, refuse, or move ("last account owns", like push devices, DECISIONS 2026-12-10 `device_claims`; refusing or moving needs a cross-account index migration)? Related: the `/start` reply «Telegram подключён к вашему аккаунту Dozor» does not name the account, so a person tricked into opening someone else's link links their Telegram to that account without noticing; naming it (e.g. a masked e-mail) would show it to whoever opens a forwarded link. Recommendation: move (last account owns) and name the account masked.
 - A link and the Telegram contact survive session revocation and password change; a stolen session can link the thief's Telegram within 10 minutes and keep receiving personal alerts and personal ack buttons (no unlink route; same accepted risk as push devices until Q-116(4)). Should "sign out other sessions" and a password change drop the Telegram contact?
 - Link lifetime 10 minutes (like the pairing code), only the newest link works, one Telegram contact per person (re-linking replaces it), and one sendMessage reply to `/start` under the Q-114 interim: confirm. Q-24: `TELEGRAM_BOT_USERNAME` is provisional.
+
+## Owner answers of 2026-12-21
+- Q-46: yes, as recommended (web follows the API as built; API adds `GET /me/orgs`) -> T-374.
+- Q-45: yes, as recommended (tokens retuned to WCAG AA in both themes) -> T-376.

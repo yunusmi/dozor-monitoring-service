@@ -17,7 +17,7 @@ import { uuidv7 } from '@dozor/database/client';
 import { VERIFY_CAPS } from '../domains/policy.ts';
 import type { DomainVerifier, VerifyOutcome, VerifyRequest } from '../domains/verifier.ts';
 import type { AnySubscriptionMail, ManageSubscriptionMail, SubscriptionMail, SubscriptionMailer } from '../public/mail.ts';
-import { readLink } from '../public/links.ts';
+import { readLinkV2 } from '../public/links.ts';
 import { publicModule } from '../public/module.ts';
 import { PreviewFeed, StatusPageView } from '@dozor/contracts/status-pages';
 import { statusModule } from './module.ts';
@@ -312,7 +312,9 @@ describe('public status API', () => {
     expect(manage?.to).toBe(email.toLowerCase());
     expect(manage?.pageUrl).toBe(`https://status.example.test/${slug}`);
     const manageToken = new URL(manage?.unsubscribeUrl ?? 'https://x').searchParams.get('unsubscribe');
-    expect(readLink(settingsKeys, manageToken, 'unsubscribe')).toMatchObject({ pageId: pageId });
+    // T-270: the lasting link of the subscriber: the same token as in the confirmation mail, naming the company and the page
+    expect(manageToken).toBe(stopToken);
+    expect(readLinkV2(manageToken, 'unsubscribe')).toMatchObject({ orgId: a.orgId, pageId: pageId });
     expect((await row())?.['component_ids']).toEqual([componentId]);
     now = new Date(now.getTime() + 2000);
     expect((await call(`/public/v1/${slug}/subscriptions/unsubscribe`, { method: 'POST', user: null, body: { token: stopToken } })).body).toEqual({ unsubscribed: true });

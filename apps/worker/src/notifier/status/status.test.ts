@@ -6,7 +6,7 @@ import type { TakenStatusRow } from '../core/consumer.ts';
 import { fakeQuery, fakeSystem, fakeTenant, memoryLogger } from '../core/fakes.test-support.ts';
 import { CHILDREN_SQL } from './children.ts';
 import { StatusFanout } from './fanout.ts';
-import { publicOrigin, readLinkKeys, unsubscribeToken, unsubscribeUrl } from './links.ts';
+import { KEEP_UNSUBSCRIBE_HASH, publicOrigin, readLinkKeys, UNSUBSCRIBE_HASHES, unsubscribeLink, unsubscribeUrl } from './links.ts';
 import { StatusMailSender } from './mail.ts';
 import { maintenanceGroup, readStatusMessage, type StatusDelivery, type StatusMessage, type StatusSubject } from './payload.ts';
 import { formatInstant, maintenanceTexts, updateTexts } from './render.ts';
@@ -58,13 +58,25 @@ describe('payloads', () => {
 });
 
 describe('links', () => {
-  it('signs an unsubscribe token of the API layout; refuses bad ids and keys without the value', () => {
-    const token = unsubscribeToken(KEYS, PAGE, SUB, 1_700_000_000);
-    expect(token).toMatch(/^v1\.[A-Za-z0-9_-]{55}\.[A-Za-z0-9_-]{43}$/);
-    expect(Buffer.from(token.split('.')[1] ?? '', 'base64url')[0]).toBe(2);
-    expect(() => unsubscribeToken(KEYS, 'x', SUB, 1)).toThrow(TypeError);
-    expect(() => unsubscribeToken([], PAGE, SUB, 1)).toThrow(TypeError);
-    expect(() => unsubscribeToken(KEYS, PAGE, SUB, -1)).toThrow(TypeError);
+  it('makes the lasting unsubscribe token of the API layout (v2): the same for every mail under one key; refuses bad ids and keys', () => {
+    const { token, hash } = unsubscribeLink(KEYS, ORG, PAGE, SUB);
+    expect(token).toMatch(/^v2\.[A-Za-z0-9_-]{66}\.[A-Za-z0-9_-]{43}$/);
+    expect(token.length).toBeLessThanOrEqual(300);
+    const payload = Buffer.from(token.split('.')[1] ?? '', 'base64url');
+    expect(payload[0]).toBe(2);
+    // company, page and subscriber, in this order: the API finds the page by them, never by the slug
+    expect(payload.subarray(1, 17).toString('hex')).toBe(ORG.replaceAll('-', ''));
+    expect(payload.subarray(17, 33).toString('hex')).toBe(PAGE.replaceAll('-', ''));
+    expect(payload.subarray(33, 49).toString('hex')).toBe(SUB.replaceAll('-', ''));
+    expect(hash).toHaveLength(32);
+    expect(unsubscribeLink(KEYS, ORG, PAGE, SUB)).toEqual({ token, hash });
+    // only the first key makes links; another first key, another subscriber: another token and hash
+    expect(unsubscribeLink([...KEYS, randomBytes(32)], ORG, PAGE, SUB).token).toBe(token);
+    expect(unsubscribeLink([randomBytes(32), ...KEYS], ORG, PAGE, SUB).token).not.toBe(token);
+    expect(unsubscribeLink(KEYS, ORG, PAGE, UPDATE).hash.equals(hash)).toBe(false);
+    expect(() => unsubscribeLink(KEYS, 'x', PAGE, SUB)).toThrow(TypeError);
+    expect(() => unsubscribeLink(KEYS, ORG, PAGE.replace('0189', '018A'), SUB)).toThrow(TypeError);
+    expect(() => unsubscribeLink([], ORG, PAGE, SUB)).toThrow(TypeError);
     expect(unsubscribeUrl('https://s.example', 'a b', token)).toBe(`https://s.example/a%20b/subscription?unsubscribe=${token}`);
     const short = randomBytes(8).toString('base64');
     expect(() => readLinkKeys(short)).toThrow(/STATUS_LINK_KEYS/);
@@ -102,7 +114,7 @@ describe('texts', () => {
 
 /** A fake company: the rows the sender reads. */
 function senderFor(rows: { subscriber?: Record<string, unknown>; page?: Record<string, unknown>; update?: Record<string, unknown>; window?: Record<string, unknown> }, send: () => Promise<unknown> = () => Promise.resolve()) {
-  const { query } = fakeQuery(
+  const { query, statements } = fakeQuery(
     () => NOW,
     (sql) => {
       if (sql.includes('FROM subscribers')) return rows.subscriber === undefined ? [] : [rows.subscriber];
@@ -127,7 +139,7 @@ function senderFor(rows: { subscriber?: Record<string, unknown>; page?: Record<s
       },
     },
   });
-  return { sender, sent };
+  return { sender, sent, statements };
 }
 
 const active = { value: 'reader@example.test', type: 'email', confirmed_at: new Date(NOW - 86_400_000), unsubscribed_at: null };
@@ -142,8 +154,36 @@ describe('the mail to one subscriber', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]?.to).toBe('reader@example.test');
     expect(sent[0]?.messageId).toBe('<dozor-42@notify.example.test>');
-    const token = unsubscribeToken(KEYS, PAGE, SUB, Math.floor(NOW / 1000));
+    const { token } = unsubscribeLink(KEYS, ORG, PAGE, SUB);
     expect(sent[0]?.text).toContain(`https://status.example.test/acme/subscription?unsubscribe=${token}`);
+  });
+
+  it('stores the hash of the link before the mail leaves (T-270), for this subscriber only, never the token', async () => {
+    const kept = <S extends { sql: string }>(statements: readonly S[]): S[] => statements.filter((s) => /unsubscribe_links/.test(s.sql));
+    const storedAtSend: number[] = [];
+    const run = senderFor({ subscriber: active, page, update }, () => {
+      storedAtSend.push(kept(run.statements).length);
+      return Promise.resolve();
+    });
+    expect(await run.sender.handle(taken({ kind: 'status_delivery', payload: delivery() }), signal)).toEqual({ kind: 'sent' });
+    const { token, hash } = unsubscribeLink(KEYS, ORG, PAGE, SUB);
+    // the hash of this subscriber's link written (and the older ones pruned), done when the mail was handed to the mailer
+    expect(storedAtSend).toEqual([2]);
+    const [insert, prune] = kept(run.statements);
+    expect(insert?.sql).toBe(KEEP_UNSUBSCRIBE_HASH[0]);
+    expect(insert?.values).toEqual([ORG, SUB, hash]);
+    expect(prune?.sql).toBe(KEEP_UNSUBSCRIBE_HASH[1]);
+    expect(prune?.values).toEqual([ORG, SUB, hash, UNSUBSCRIBE_HASHES]);
+    // the token itself is never written
+    const secret = token.split('.')[2] ?? '';
+    expect(secret).toHaveLength(43);
+    expect(JSON.stringify(run.statements)).not.toContain(secret);
+  });
+
+  it('nothing is stored for a subscriber who gets no mail', async () => {
+    const { sender, statements } = senderFor({ subscriber: { ...active, unsubscribed_at: new Date(NOW - 1) }, page, update });
+    expect(await sender.handle(taken({ kind: 'status_delivery', payload: delivery() }), signal)).toEqual({ kind: 'cancelled', reason: 'recipient_gone' });
+    expect(statements.some((s) => /unsubscribe_links/.test(s.sql))).toBe(false);
   });
 
   it('unconfirmed, stopped, gone, not email, page off: nothing is sent, one reason, no address in it', async () => {

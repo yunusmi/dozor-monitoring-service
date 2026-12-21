@@ -103,6 +103,45 @@
           "config",
           "--quiet"
         ]
+      },
+      {
+        "name": "e2e: format",
+        "paths": [
+          "e2e/**"
+        ],
+        "cmd": [
+          "pnpm",
+          "exec",
+          "prettier",
+          "--check",
+          "e2e"
+        ]
+      },
+      {
+        "name": "terraform: go vet",
+        "paths": [
+          "terraform/**"
+        ],
+        "cmd": [
+          "go",
+          "-C",
+          "terraform",
+          "vet",
+          "./..."
+        ]
+      },
+      {
+        "name": "terraform: go test",
+        "paths": [
+          "terraform/**"
+        ],
+        "cmd": [
+          "go",
+          "-C",
+          "terraform",
+          "test",
+          "./..."
+        ]
       }
     ],
     "manualChecks": [

@@ -13932,7 +13932,7 @@
         "e2e/prototype2.spec.ts",
         "e2e/support/fixtures.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "new-schedule dialog from the mockup",
         "members added and removed through PATCH layers",
@@ -13942,7 +13942,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-21T17:53:20.657Z"
     },

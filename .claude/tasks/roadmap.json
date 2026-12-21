@@ -681,6 +681,11 @@
       "status": "answered",
       "text": "T-353 pause of checks on a revoked domain (Q-06 a), details: (1) pause only checks over the unconfirmed limits (interval < 300 s or beyond 20 per company) or every cloud check on the host? (2) a check with cloud and agent locations: pause only its cloud runs (agent checks are exempt) or the whole check? (3) re-confirmation resumes automatically or the user resumes? (4) an open incident of a paused check: left as is, resolved, or no_data? Recommendation: (1) only over the limits, (2) only cloud runs, (3) automatic resume, (4) left as is, the check shows not running: domain_revoked like agent_offline.",
       "answer": "Owner, 2026-12-21: recommendation accepted: (1) pause only checks over the unconfirmed limits, (2) only cloud runs (agent locations keep running), (3) automatic resume on re-confirmation, (4) an open incident is left as is; the check shows not running: domain_revoked."
+    },
+    {
+      "id": "Q-124",
+      "status": "open",
+      "text": "Terraform (T-324): (1) the registry namespace of the provider (provisional registry.terraform.io/dozor/dozor); (2) should the API itself refuse panel edits of a service or check marked managed_by=terraform (today only the provider restores the mark)? Recommendation: (1) decide at publication, keep provisional; (2) the panel shows a \"managed by Terraform\" note and asks for confirmation, no hard refusal (a hard refusal locks people out when the Terraform state is lost)."
     }
   ],
   "tasks": [
@@ -11673,7 +11678,7 @@
         "apps/api/src/modules/openapi/**",
         "apps/api/src/app/modules.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "blocked by Q-119 (Go toolchain and terraform-plugin-framework are new dependencies) until answered",
         "resources service, check, environment, alert_route, channel, status_page, maintenance per Q2 (names dozor_check vs dozor_http_check decided)",
@@ -11683,9 +11688,9 @@
       "evidence": [
         "365db1f7: terraform/ Go provider (dozor_service, dozor_check), go vet/gofmt/test + contract test vs public doc pass, 35 mutations caught; API openapi module 12/12 unit, IT 5/5; api unit 1442; check-diff OK; gate red only on uncovered terraform/** (gate check added on main)"
       ],
-      "review": null,
+      "review": "r1 ACCEPT with 2 data/security items fixed before merge: envs removal must keep base_url (service_resource.go:440); client must refuse redirects (client.go:156). Other items to MINORS / Q-124",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-20T17:10:16.831Z"
     },

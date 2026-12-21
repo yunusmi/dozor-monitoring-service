@@ -13521,7 +13521,7 @@
         "apps/web/src/features/environments/served.test.tsx",
         "apps/web/src/features/search/search.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "accessible name of the current on-call block contains its visible text",
         "e2e R1 API schedule test green in all 6 web projects",
@@ -13561,7 +13561,7 @@
         "apps/worker/src/notifier/status/auto*.ts",
         "apps/worker/src/jobs/janitor/janitor.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every incident state change made by the worker reaches the company WebSocket with the API.md event shape",
         "env scope respected",
@@ -14419,9 +14419,10 @@
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "apps/status/src/**"
+        "apps/status/src/**",
+        "apps/status/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "the status app forwards the visitor address taken from a trusted proxy header only when the request comes from a configured trusted proxy (Astro security.allowedDomains or an explicit trusted-proxy setting), never from an untrusted client",
         "one client hammering random slugs cannot exhaust other visitors' rate limit",

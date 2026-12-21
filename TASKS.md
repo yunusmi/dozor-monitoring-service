@@ -272,14 +272,12 @@
 | T-363 | Telegram X8 banner does not go stale (found during the T-300 review): GET /api/v1/telegram/problems ignores disabled channels, and a channel disable or a chat/topic/bot edit clears its telegram_chat_… | backend | T-300 | ⚙️ CONFIGURED | orchestrator after main merge: api telegram + channels integration 30/30 on t363a/b; api typecheck+lint green, unit 1375/1375; check-diff OK 5 files |  |
 | T-364 | A company push channel on a rule or policy step pages nobody (found during T-333, data correctness): notifier core audience.ts addChannel lets type push fall into the email branch, reports notifier.e… | backend | T-300 | ⚙️ CONFIGURED | worker typecheck+lint green; worker unit 1275/1275 (implementer), notifier 502/502 (reviewer); audience.test 32 (4 fail before the fix); check-diff OK 2 files; unit-only change, no integration surface |  |
 | T-365 | Web contracts boundary test red on main (found during T-303): features/heartbeat/fake.ts imports @dozor/contracts/checks directly since T-209; move the import behind features/heartbeat/contract.ts (o… | frontend | T-209 | ⚙️ CONFIGURED | web typecheck+lint green; web test 84 files 2222 passed incl. contracts-boundary 8/8 and heartbeat 19/19; check-diff OK 2 files |  |
-| T-366 | Node 26 everywhere (owner 2026-12-21: stay on Node 26; was Node >= 22.23 from Q-38): engines minimum, CI, images, docs | orchestrator | T-407 | 🔍 IN_REVIEW |  |  |
 | T-367 | On-call overrides and rotations (owner accepted the T-351 recommendations, 2026-12-20): DELETE /schedules/{id}/overrides/{id} (admin/engineer, audited) with a delete action in the web; PATCH layers c… | backend |  | ⬜ TODO |  |  |
 | T-369 | Swap requests and shift reminders are delivered after quiet hours instead of dropped (owner accepted the T-340 recommendation, 2026-12-20) | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT (no blockers); ead9151f worker unit 1369, IT t369a 15/15, gate GREEN; minors in docs/MINORS.md |  |
 | T-370 | Telegram bot_token secret references count as uses of the secret (owner accepted the T-177 recommendation, 2026-12-20): delete/rename/retype guarded like webhook signing secrets | backend |  | ⚙️ CONFIGURED | 1e0451bf; unit 120/120 (reviewer, merged with main), IT secrets+alerting 81/81 (executor), gate GREEN in WT |  |
 | T-371 | Telegram link: the last account owns a Telegram id and the /start reply names the account masked (owner accepted the T-302 recommendation, 2026-12-20) | backend |  | ⬜ TODO |  |  |
 | T-372 | Shared Telegram bot with chat ownership proof (owner accepted the Q-114 proposal, 2026-12-20): a shared-bot channel is saved only after the bot is in the chat and a one-time code is confirmed inside … | backend | T-371 | ⬜ TODO |  |  |
 | T-373 | Android FCM pushes (owner approved the Q-115 dependency, 2026-12-20): firebase-messaging via firebase-bom, the Google services Gradle plugin, the messaging service behind the existing alerts interface | mobile |  | ⚙️ CONFIGURED | 70c44569; demo unit 364 / 0 fail, live tests+assemble OK (executor, this laptop); check-diff OK; gate GREEN |  |
-| T-374 | The web panel talks to the real API (found during T-120, Q-46): CSRF as the API checks it (Sec-Fetch-Site/Origin, no dozor_csrf cookie), X-Dozor-Org on paths without {org}, GET /me/orgs (companies of… | backend |  | 🔍 IN_REVIEW |  | Q-46: owner answer pending (recommendation: the web follows the API as built and the API adds GET /me/orgs) |
 | T-375 | Web defects found by the E2E run (found during T-120): D5 empty-state CTAs /schedules/new and /agents/new lead to 404; D7 the SLO dialog sends limit/cursor to GET /services/{id}/checks (400); D4 Forb… | frontend |  | ⚙️ CONFIGURED | bc99cd60; web unit 2306, reviewer targeted 490/490 on the merged branch; check-diff OK; gate GREEN |  |
 | T-376 | Light theme contrast (found during T-120, Q-45): token pairs failing WCAG AA (app switcher env, notes, hints, onboarding counters, auth divider) retuned; D12 dark theme: the submit button of the new … | frontend |  | ⚙️ CONFIGURED | review r1 changes, r2 CONFIRMED; 10256358: ui 128 browser + contrast 18, web 2306, admin 56, site 23, status 115; E2E desktop-light/dark on t376a: no color-contrast violation (6 failures are D14 axe … | Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA) |
 | T-380 | Analytics on-call load: a per-person paging record written by the fan-out, read by analytics oncall_load (migration) (handoff gap, coverage re-audit 2026-12-21) | backend |  | 🟡 IN_PROGRESS |  |  |
@@ -293,7 +291,7 @@
 | T-390 | Web G1/A1: create a check from the checks list and the overview (/checks/new with a service picker); the overview link no longer 404s (handoff gap, coverage re-audit 2026-12-21) | frontend | T-389 | ⬜ TODO |  |  |
 | T-391 | Web O4: the agent discovery card reads GET /agents/{id}/discoveries (handoff gap, coverage re-audit 2026-12-21) | frontend | T-368 | 🟡 IN_PROGRESS |  |  |
 | T-392 | Web X1 / M5: edit personal notification rules (PUT /me/notification-rules, plus the M5 "Recovery" switch field), link Telegram (POST /me/telegram/link), list connected phones (GET /me/devices) (hando… | backend | T-374 | ⬜ TODO |  |  |
-| T-393 | X6 search: GET /search (services, incidents, checks, schedules; role and env scope) and web routes for check and schedule hits (handoff gap, coverage re-audit 2026-12-21) | backend |  | ⬜ TODO |  |  |
+| T-393 | X6 search: GET /search (services, incidents, checks, schedules; role and env scope) and web routes for check and schedule hits (handoff gap, coverage re-audit 2026-12-21) | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-394 | Android: name the company (X-Dozor-Org from GET /me/orgs with a picker), member names and role - without it company calls fail on the real API (handoff gap, coverage re-audit 2026-12-21) | mobile | T-374, T-317 | ⬜ TODO |  |  |
 | T-395 | Android M5/M7/M8: notification-rule switches, sign-in permission onboarding, test alert, Telegram row (handoff gap, coverage re-audit 2026-12-21) | mobile | T-394 | ⬜ TODO |  |  |
 | T-396 | Android M4: checks list of a service, "Тишина 1 ч" (POST /maintenance), "Проверить сейчас" (POST /checks/{id}/run, hidden for cloud-only) (handoff gap, coverage re-audit 2026-12-21) | mobile | T-395 | ⬜ TODO |  |  |
@@ -307,7 +305,6 @@
 | T-405 | Android D4 "Позвать на помощь" pages the next escalation level with a note "help requested by X" (owner answer Q-128, 2026-12-21; no new endpoint) | mobile | T-404 | ⬜ TODO |  |  |
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 | T-410 | POST /checks/test through an agent: agent protocol check.test / test.result with a request id, agent runs a draft once, API relays and waits (split from T-384; the run_now relay cannot carry a draft) | backend | T-384 | ⬜ TODO |  |  |
-| T-411 | Flaky gate tests under parallel turbo load (found during T-374): apps/api ws/gateway.test.ts TRUSTED_PROXIES bucket test hits its 60 s timeout; apps/web status.test.tsx "asks before leaving with unpu… | backend |  | 🔍 IN_REVIEW |  |  |
 
 ## Phase 2 — Foundation
 
@@ -438,7 +435,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 24 — `tasks.mjs render --scope all`
+Closed: 27 — `tasks.mjs render --scope all`
 
 ## Open questions
 

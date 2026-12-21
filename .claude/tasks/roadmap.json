@@ -14483,11 +14483,12 @@
       ],
       "owns": [
         "apps/web/src/features/search/actions.ts",
-        "apps/web/src/features/search/search.test.tsx"
+        "apps/web/src/features/search/search.test.tsx",
+        "apps/web/src/features/maintenance/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
-        "silence action opens a registered maintenance route with the service preselected or is removed",
+        "the palette silence action (X6 mockup: «Тишина для {name} на 1 час») opens the maintenance create dialog with that service preselected and a 1-hour window, on a registered route",
         "test asserts all palette action targets are registered routes"
       ],
       "evidence": [],

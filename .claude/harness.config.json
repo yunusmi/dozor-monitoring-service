@@ -142,6 +142,18 @@
           "test",
           "./..."
         ]
+      },
+      {
+        "name": "prod: static server tests",
+        "paths": [
+          "infra/prod/**"
+        ],
+        "cmd": [
+          "node",
+          "--test",
+          "--test-timeout=30000",
+          "infra/prod/web/server.test.mjs"
+        ]
       }
     ],
     "manualChecks": [
@@ -165,6 +177,13 @@
           "apps/android/**"
         ],
         "note": "by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later"
+      },
+      {
+        "name": "prod compose and images",
+        "paths": [
+          "infra/prod/**"
+        ],
+        "note": "needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122)"
       }
     ]
   }

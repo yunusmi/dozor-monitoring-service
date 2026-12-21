@@ -167,7 +167,7 @@ describe('a domain whose proof is gone', () => {
     answers.set(txt(domain), [expectedValue(CHALLENGE_B)]);
     const s = sweep();
     const t0 = now;
-    expect(await s.reverify(a, rowA)).toEqual({ status: 'looked', look: 'not_found', decision: 'missing', pagesReleased: 0 });
+    expect(await s.reverify(a, rowA)).toEqual({ status: 'looked', look: 'not_found', decision: 'missing', pagesReleased: 0, checksPaused: 0 });
     expect(await domainState(a, rowA)).toEqual({ verified: true, lastCheckedAt: t0 });
     // Inside the interval nothing is due.
     now = t0 + H - 1;
@@ -192,7 +192,7 @@ describe('a domain whose proof is gone', () => {
     // The next definite answer after the grace releases.
     answers.set(txt(domain), 'ENOTFOUND');
     now = t0 + 4 * H;
-    expect(await s.reverify(a, rowA)).toEqual({ status: 'looked', look: 'not_found', decision: 'release', pagesReleased: 1 });
+    expect(await s.reverify(a, rowA)).toEqual({ status: 'looked', look: 'not_found', decision: 'release', pagesReleased: 1, checksPaused: 0 });
     expect(await domainState(a, rowA)).toEqual({ verified: false, lastCheckedAt: t0 + 4 * H });
     expect(await pageVerified(a, pageA)).toBe(false);
     expect(await pageVerified(a, pageA2)).toBe(true);
@@ -334,7 +334,7 @@ describe('two workers, the API and other companies', () => {
       },
     });
     const report = await s.tick();
-    expect(report).toEqual({ companies: 2, looked: 2, unreachable: 1, released: 0, pagesReleased: 0, failed: 0, wrapped: true });
+    expect(report).toEqual({ companies: 2, looked: 2, unreachable: 1, released: 0, pagesReleased: 0, checksPaused: 0, failed: 0, wrapped: true });
     expect(seen).toEqual([domainA, domainB]);
     expect(await actions(a, rowA)).toEqual([`${REVERIFY_ACTIONS.missing}/system/system`]);
     expect(await actions(b, rowB)).toEqual([]);
@@ -422,7 +422,7 @@ describe('file hosts, uncovered page claims and API looks', () => {
     expect(await s.reverify(a, row)).toMatchObject({ look: 'unreachable', decision: 'keep' });
     now = t0 + 2 * H;
     answers.set(host, 'ENODATA');
-    expect(await s.reverify(a, row)).toEqual({ status: 'looked', look: 'not_found', decision: 'release', pagesReleased: 1 });
+    expect(await s.reverify(a, row)).toEqual({ status: 'looked', look: 'not_found', decision: 'release', pagesReleased: 1, checksPaused: 0 });
     expect(await domainState(a, row)).toMatchObject({ verified: false });
     expect(await pageVerified(a, pageA)).toBe(false);
   });

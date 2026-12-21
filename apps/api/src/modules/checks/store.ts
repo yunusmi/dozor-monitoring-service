@@ -3,6 +3,9 @@
 // deletion). A service deletion locks the service FOR UPDATE and cascades into its checks, so a check is never locked before its
 // service.
 import type { JsonObject } from '@dozor/database/models/core';
+import { CLOUD_REGIONS } from '@dozor/contracts/common';
+import { Op } from '@dozor/database/client';
+import { FoundationError } from '../../app/index.ts';
 import type { Tenant } from '../services/store.ts';
 
 export type { Tenant };
@@ -122,6 +125,67 @@ export async function loadAllChecks(tenant: Tenant, limit: number): Promise<Stor
   const { models, transaction } = tenant;
   const rows = await models.Check.findAll({ attributes: [...ATTRIBUTES], order: [['createdAt', 'ASC'], ['id', 'ASC']], limit, transaction });
   return rows.map(toStored);
+}
+
+/** The place of a check in the order of loadAllChecks (oldest first), for the next page. */
+export interface CheckCursor {
+  readonly createdAt: Date;
+  readonly id: string;
+}
+
+/**
+ * The checks a revoke may pause (T-353): running from a cloud location, not a heartbeat, not paused. Every other check is never subject
+ * to the limits of unconfirmed domains or is not counted (core checks/pause.ts), so the plan of a pause reads only these.
+ */
+const pauseCandidates = () => ({ kind: { [Op.ne]: 'heartbeat' }, runFrom: { [Op.overlap]: [...CLOUD_REGIONS] }, cloudPausedReason: null });
+
+/** How many checks a revoke may pause (pauseCandidates), counted up to `limit` + 1: more than `limit` answers `limit` + 1. */
+export async function countPauseCandidates(tenant: Tenant, limit: number): Promise<number> {
+  const { models, transaction } = tenant;
+  const rows = await models.Check.findAll({ where: pauseCandidates(), attributes: ['id'], limit: limit + 1, transaction });
+  return rows.length;
+}
+
+/** The checks a revoke may pause after `after` in the order of loadAllChecks, at most `limit`: a page at a time (T-353). */
+export async function loadPauseCandidatesPage(tenant: Tenant, after: CheckCursor | null, limit: number): Promise<StoredCheck[]> {
+  const { models, transaction } = tenant;
+  const keyset =
+    after === null ? {} : { [Op.or]: [{ createdAt: { [Op.gt]: after.createdAt } }, { createdAt: after.createdAt, id: { [Op.gt]: after.id } }] };
+  const where = { [Op.and]: [pauseCandidates(), keyset] };
+  const rows = await models.Check.findAll({ where, attributes: [...ATTRIBUTES], order: [['createdAt', 'ASC'], ['id', 'ASC']], limit, transaction });
+  return rows.map(toStored);
+}
+
+/** The checks of these ids that exist in the company, oldest first. */
+export async function loadChecksByIds(tenant: Tenant, ids: readonly string[]): Promise<StoredCheck[]> {
+  if (ids.length === 0) return [];
+  const { models, transaction } = tenant;
+  const rows = await models.Check.findAll({ where: { id: [...ids] }, attributes: [...ATTRIBUTES], order: [['createdAt', 'ASC'], ['id', 'ASC']], transaction });
+  return rows.map(toStored);
+}
+
+/** Why the cloud runs of a check are paused (T-353, checks.cloud_paused_reason), and since when. */
+export interface CloudPause {
+  readonly reason: 'domain_revoked';
+  readonly since: Date;
+}
+
+/** The checks of the company whose cloud runs are paused, by id (or only those of `ids`). */
+export async function loadCloudPaused(tenant: Tenant, ids?: readonly string[]): Promise<Map<string, CloudPause>> {
+  const out = new Map<string, CloudPause>();
+  if (ids?.length === 0) return out;
+  const { models, transaction } = tenant;
+  const rows = await models.Check.findAll({
+    where: { cloudPausedReason: { [Op.ne]: null }, ...(ids === undefined ? {} : { id: [...ids] }) },
+    attributes: ['id', 'cloudPausedReason', 'cloudPausedAt'],
+    transaction,
+  });
+  for (const row of rows) {
+    // Both or neither (checks_cloud_paused_check): a row with only one of them is broken, not a running check.
+    if (row.cloudPausedReason === null || row.cloudPausedAt === null) throw new FoundationError('a paused check without its reason or time');
+    out.set(row.id, { reason: row.cloudPausedReason, since: row.cloudPausedAt });
+  }
+  return out;
 }
 
 export interface StoredAgent {

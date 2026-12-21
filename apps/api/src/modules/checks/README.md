@@ -70,7 +70,9 @@ to 30 days (default 1 day), 1h up to 400 days (default 7), 1d up to 400 (default
 - **Order of a change.** canChange first (and the own environment list), then everything that reads the secrets it names: a caller
   who may not save the check learns nothing of their names or types.
 - **Not running (Q-62).** `no_environments` (no enabled, live environment of its service in its list), `agent_removed`,
-  `agent_offline` (agent locations only, none usable).
+  `agent_offline` (agent locations only, none usable). `domain_revoked` (T-353): the cloud runs are paused after a revoke of a domain
+  (`cloud_paused_reason`, `pause.ts`); a save whose new reach the limits allow resumes them (audit `checks.cloud_resumed`, cause
+  `check_saved`). Paused checks are not counted against the limits.
 
 ## Run now (T-253, `run-now.ts`)
 

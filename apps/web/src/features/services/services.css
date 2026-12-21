@@ -50,7 +50,8 @@
 .svc-uptime { margin: 0; font-size: 13px; color: var(--color-neutral-300); }
 .svc-heat { display: grid; grid-template-columns: repeat(13, minmax(0, 1fr)); gap: 4px; }
 .svc-heat .svc-heat-cell { width: auto; height: auto; aspect-ratio: 1; border-radius: 3px; }
-.svc-heat-cell { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--color-neutral-700); }
+/* up days in neutral-600 like the up bars of UptimeBars: the mockup's neutral-700 is 2.3-2.7:1 on the page, below the 3:1 of WCAG 1.4.11 (T-376) */
+.svc-heat-cell { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--color-neutral-600); }
 .svc-heat-none { background: transparent; box-shadow: inset 0 0 0 1px var(--color-neutral-800); }
 .svc-heat-degraded { background: var(--color-accent-700); }
 .svc-heat-down { background: var(--color-accent); box-shadow: inset 0 0 0 1px var(--color-accent-200); }

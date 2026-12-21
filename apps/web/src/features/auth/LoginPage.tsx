@@ -13,6 +13,7 @@ import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { isApiError, safeNextPath, useActionKey, useSessionActions, useSessionState } from '../../app/public';
 import { MfaChallengeCard } from './MfaChallengeCard';
 import { PasswordRequirements } from './PasswordRequirements';
+import { landingPath, useLanding } from './landing';
 import { messages } from './messages';
 import type { AuthProvider, AuthSource } from './source';
 import { useAuthSource } from './useAuthSource';
@@ -29,6 +30,7 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
   const navigate = useNavigate();
   const sessionActions = useSessionActions();
   const sessionState = useSessionState();
+  const land = useLanding();
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
   const pathname = useRouterState({ select: (s) => s.location.pathname });
 
@@ -63,11 +65,12 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
   const loginEmailRef = useRef<HTMLInputElement>(null);
   const loginPasswordRef = useRef<HTMLInputElement>(null);
 
-  const destination = safeNext ?? '/';
+  // an account without a company goes to the wizard (T-375 D4)
+  const destination = landingPath(sessionState, safeNext);
 
   const completeSignIn = async (): Promise<void> => {
     await sessionActions.signedIn();
-    void navigate({ href: destination });
+    land(safeNext);
   };
 
   if (mfaTicket !== null) {

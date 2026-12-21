@@ -113,6 +113,9 @@ export const messages = defineMessages('states', {
       other: 'Ещё {count} канала Telegram не принимают сообщения',
     },
     channelCta: 'Проверить канал',
+    // BUSINESS_LOGIC 13 «нет каналов → предупреждение»; with no channel at all the X7 texts (emptyChannels*) are used as they are
+    noChannelsOffTitle: 'Все каналы уведомлений выключены',
+    noChannelsOffText: 'Включите хотя бы один канал — иначе о сбое никто не узнает.',
     secretTitle: {
       one: 'Секрет {name} истекает через {count} день',
       few: 'Секрет {name} истекает через {count} дня',
@@ -214,6 +217,8 @@ export const messages = defineMessages('states', {
       other: '{count} more Telegram channels do not accept messages',
     },
     channelCta: 'Check the channel',
+    noChannelsOffTitle: 'Every notification channel is turned off',
+    noChannelsOffText: 'Turn at least one channel on, otherwise nobody learns about an outage.',
     secretTitle: { one: 'Secret {name} expires in {count} day', other: 'Secret {name} expires in {count} days' },
     secretExpiredTitle: 'Secret {name} has expired',
     secretText: { one: '{count} check depends on it.', other: '{count} checks depend on it.' },

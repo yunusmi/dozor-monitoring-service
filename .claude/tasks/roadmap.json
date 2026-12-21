@@ -14790,7 +14790,7 @@
         "packages/contracts/src/services/index.ts",
         "packages/contracts/src/checks/index.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "fields filled from the stored results with the same rules as /overview (p95 ignores null latencies, archived env rules)",
         "scope and cross-company tests",
@@ -14800,7 +14800,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-21T19:30:10.328Z"
     },

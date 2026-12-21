@@ -11684,7 +11684,7 @@
         "apps/api/src/modules/openapi/**",
         "apps/api/src/app/modules.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "blocked by Q-119 (Go toolchain and terraform-plugin-framework are new dependencies) until answered",
         "resources service, check, environment, alert_route, channel, status_page, maintenance per Q2 (names dozor_check vs dozor_http_check decided)",
@@ -11692,9 +11692,11 @@
         "the API serves the generated document (auth of the full variant decided)"
       ],
       "evidence": [
-        "365db1f7: terraform/ Go provider (dozor_service, dozor_check), go vet/gofmt/test + contract test vs public doc pass, 35 mutations caught; API openapi module 12/12 unit, IT 5/5; api unit 1442; check-diff OK; gate red only on uncovered terraform/** (gate check added on main)"
+        "365db1f7: terraform/ Go provider (dozor_service, dozor_check), go vet/gofmt/test + contract test vs public doc pass, 35 mutations caught; API openapi module 12/12 unit, IT 5/5; api unit 1442; check-diff OK; gate red only on uncovered terraform/** (gate check added on main)",
+        "0f1ed3f4: envs removal keeps base_url, redirects refused, create-out-of-attempts note; go vet/test + contract test pass, 6 mutations caught, check-diff OK, gate GREEN (with terraform checks)",
+        "0f1ed3f4; go vet/test + contract test pass, API openapi unit 12/12 and IT 5/5, gate GREEN with terraform checks"
       ],
-      "review": "r1 ACCEPT with 2 data/security items fixed before merge: envs removal must keep base_url (service_resource.go:440); client must refuse redirects (client.go:156). Other items to MINORS / Q-124",
+      "review": "r1 ACCEPT + 2 fixes, r2 CONFIRMED (ac12d6f4a1f5bef42); minors in MINORS.md; Q-124 open",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
@@ -12706,7 +12708,8 @@
         "packages/core/src/checks/**",
         "apps/api/src/modules/status/status.controller.ts",
         "apps/api/src/modules/status/status.integration.ts",
-        "packages/database/src/models/core/values.ts"
+        "packages/database/src/models/core/values.ts",
+        "apps/worker/src/incidents/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -13358,11 +13361,9 @@
         "apps/web/src/app/**",
         "apps/api/src/modules/me/**",
         "packages/contracts/src/me/**",
-        "packages/contracts/src/endpoint-table.ts",
-        "packages/contracts/src/contract.test.ts",
         "e2e/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "e2e contract project green without the bridge",
         "reviewed endpoint-table row",
@@ -13376,8 +13377,8 @@
         "Q-46: owner answer pending (recommendation: the web follows the API as built and the API adds GET /me/orgs)"
       ],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T10:49:37.529Z"
     },
     {
       "id": "T-375",
@@ -13396,15 +13397,16 @@
         "apps/web/src/features/overview/**",
         "apps/web/src/app/shell/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "each defect fixed with a test",
         "the matching e2e steps pass"
       ],
       "evidence": [
-        "bc99cd60: web unit 2306 (87 files), lint/typecheck clean, check-diff OK, gate GREEN; E2E pending (Docker down); D8 archive + palette -> T-377, D4 guard -> T-374"
+        "bc99cd60: web unit 2306 (87 files), lint/typecheck clean, check-diff OK, gate GREEN; E2E pending (Docker down); D8 archive + palette -> T-377, D4 guard -> T-374",
+        "bc99cd60; web unit 2306, reviewer targeted 490/490 on the merged branch; check-diff OK; gate GREEN"
       ],
-      "review": null,
+      "review": "r1 ACCEPT (a27342f2696aa1a85), no blockers; minors in MINORS.md; E2E steps rerun with T-374 when the stand is up",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
@@ -13420,9 +13422,9 @@
       "deps": [],
       "owns": [
         "packages/ui/**",
-        "apps/web/src/**/*.css"
+        "apps/web/src/features/**/*.css"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "axe color-contrast clean in the light theme on every e2e screen",
         "dark theme unchanged or better"
@@ -13433,8 +13435,8 @@
         "Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA)"
       ],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-21T10:49:52.243Z"
     },
     {
       "id": "T-377",

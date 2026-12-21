@@ -17,6 +17,12 @@ import type { NoticeBannerProps } from './Banners';
  *                     apps/api/src/modules/telegram/descriptors.ts), so it is read by hand (zod is not a dependency of the web app): an
  *                     item missing a field is skipped, never shown half-read; a problem kind this client does not know is still shown,
  *                     with a general text. The answer has no chat id or token, and none is ever shown.
+ *   no channel        GET /channels (contract `channelsList`, a plain array of at most 500; read by members with the whole company in
+ *                     scope, like the Telegram problems): no channel, or none `enabled` -> one banner, BUSINESS_LOGIC 13 «нет каналов
+ *                     → предупреждение "о сбое никто не узнает"» (T-375 D10: an incident of a fresh company paged nobody while the
+ *                     panel said nothing). A row that does not say `enabled: false` counts as enabled: the banner says "nobody" only
+ *                     when the answer says it of every channel. GAP: personal contacts of the people paged (the worker's
+ *                     person_without_contact) are not readable through the API, so they are not part of this signal.
  *   new version       GAP: no endpoint tells the version of Dozor or what changed; not wired.
  *
  * Interim parameters (open product questions, one place to change, passed explicitly by the screen):
@@ -61,15 +67,35 @@ export interface ChannelProblemSignal {
   readonly expiresInMin: number | null;
 }
 
+/** The notification channels of the company (GET /channels), counted. */
+export interface ChannelsSignal {
+  /** Every channel listed. */
+  readonly total: number;
+  /** Those not said to be off (`enabled` is not `false`). */
+  readonly enabled: number;
+}
+
 export interface NoticeSource {
   agents(signal: AbortSignal): Promise<readonly AgentSignal[]>;
   secrets(signal: AbortSignal): Promise<readonly SecretSignal[]>;
   telegram(signal: AbortSignal): Promise<readonly ChannelProblemSignal[]>;
+  channels(signal: AbortSignal): Promise<ChannelsSignal>;
 }
 
 type AgentNotice = Extract<NoticeBannerProps, { kind: 'agent' }>;
 type SecretNotice = Extract<NoticeBannerProps, { kind: 'secret' }>;
 type ChannelNotice = Extract<NoticeBannerProps, { kind: 'channel' }>;
+type NoChannelNotice = Extract<NoticeBannerProps, { kind: 'nochannel' }>;
+
+/**
+ * BUSINESS_LOGIC 13: the warning that an alert reaches no company channel. Null while some channel may deliver; a count that is not a
+ * whole number reads as unknown and shows nothing (the warning is never raised on a guess).
+ */
+export function noChannelNotice(channels: ChannelsSignal): NoChannelNotice | null {
+  const { total, enabled } = channels;
+  if (!Number.isSafeInteger(total) || !Number.isSafeInteger(enabled) || total < 0 || enabled < 0 || enabled > total) return null;
+  return enabled === 0 ? { kind: 'nochannel', total } : null;
+}
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
@@ -148,6 +174,22 @@ export function readTelegramProblems(raw: unknown): ChannelProblemSignal[] {
   return out;
 }
 
+/** The longest list GET /channels answers (contract `channelsList`: `list(Channel, 500)`). */
+export const MAX_CHANNELS = 500;
+
+/**
+ * `GET /channels`: a plain array. Not an array, or longer than the contract allows, is an error (the query keeps the last good data and
+ * no banner is raised on it). Only `enabled` is read: a row that does not say `false` (a row of a newer server, a malformed one) counts
+ * as enabled, so that a doubt never turns into "nobody learns of an outage".
+ */
+export function readChannels(raw: unknown): ChannelsSignal {
+  if (!Array.isArray(raw)) throw new TypeError('channels: the answer is not a list');
+  const rows = raw as unknown[];
+  if (rows.length > MAX_CHANNELS) throw new TypeError('channels: the answer is longer than the contract allows');
+  const off = rows.filter((row) => typeof row === 'object' && row !== null && (row as Record<string, unknown>)['enabled'] === false).length;
+  return { total: rows.length, enabled: rows.length - off };
+}
+
 function readAgents(raw: unknown): AgentSignal[] {
   const rows = parseAgentsAnswer(raw);
   if (rows === null) throw new TypeError('agents: the answer does not match the contract');
@@ -165,5 +207,6 @@ export function createHttpNoticeSource(api: ReturnType<typeof useApi>): NoticeSo
     agents: (signal) => api.request({ path: '/agents', signal, parse: readAgents }),
     secrets: (signal) => api.request({ path: '/secrets', signal, parse: readSecrets }),
     telegram: (signal) => api.request({ path: '/telegram/problems', signal, parse: readTelegramProblems }),
+    channels: (signal) => api.request({ path: '/channels', signal, parse: readChannels }),
   };
 }

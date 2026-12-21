@@ -51,6 +51,12 @@ data class IncidentPush(
      */
     val receivedAtMillis: Long? = null,
     override val recipient: String? = null,
+    /**
+     * The id of the company the page belongs to (`org_id`, T-415), lower-cased. A session-path action sends it as `X-Dozor-Org`, so a
+     * page of another company than the one chosen in the app is acted on in its own company. Null when absent (a page of a server
+     * before T-415) or not an id: the session path then uses the chosen company, as before.
+     */
+    val org: String? = null,
 ) : AlertPush {
     /** The token never reaches a log or a crash report. */
     override fun toString(): String = "IncidentPush($event, ${severity.wire}, token=${if (actionToken != null) "***" else "none"})"
@@ -82,6 +88,9 @@ object PushKeys {
     const val CHANNEL = "channel"
     const val ESCALATION_LEVEL = "escalation_level"
     const val RECIPIENT = "recipient"
+
+    /** The company of the page (T-415): its id only, never its name. */
+    const val ORG_ID = "org_id"
 
     /** Local only: the receive time carried in our own intent extras. A value with this key from the wire is overwritten. */
     const val RECEIVED_AT = "dz_received_at"
@@ -153,6 +162,8 @@ object PushParser {
             escalationLevel = data[PushKeys.ESCALATION_LEVEL]?.toIntOrNull()?.takeIf { it >= 0 },
             receivedAtMillis = data[PushKeys.RECEIVED_AT]?.toLongOrNull()?.takeIf { it > 0 },
             recipient = recipient,
+            // Anything but an id counts as none: the session then acts in the chosen company (a request goes nowhere unnamed).
+            org = data[PushKeys.ORG_ID]?.takeIf { UUID.matches(it) }?.lowercase(),
         )
     }
 
@@ -176,6 +187,7 @@ object PushParser {
         push.escalationLevel?.let { put(PushKeys.ESCALATION_LEVEL, it.toString()) }
         push.receivedAtMillis?.let { put(PushKeys.RECEIVED_AT, it.toString()) }
         push.recipient?.let { put(PushKeys.RECIPIENT, it) }
+        push.org?.let { put(PushKeys.ORG_ID, it) }
     }
 
     /** Control and bidi characters become spaces (line ends kept in a body); trimmed; at most [max] chars, never a split pair. */

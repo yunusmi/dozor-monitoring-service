@@ -1,8 +1,22 @@
-// Tokens of the links in subscription mails. The subscribers table has no token column (adding one is a migration, see README), so a
-// link is signed, not stored: `v1.<payload>.<mac>`, payload = purpose, page id, subscriber id, issue time (seconds), MAC = HMAC-SHA256
-// under a key of STATUS_LINK_KEYS (PROVISIONAL name, Q-24: comma-separated base64 keys of at least 32 bytes, the first one signs, all
-// verify, so a key can be rotated). A confirm link expires (LINK_LIMITS); an unsubscribe link does not. A token never reaches a log.
-import { createHmac, timingSafeEqual } from 'node:crypto';
+// Tokens of the links in subscription mails. A token never reaches a log.
+//
+// v2 (T-270, issued since): `v2.<payload>.<secret>`, payload = purpose (1 byte), company id, page id, subscriber id (16 bytes each),
+// secret = 32 bytes; both base64url, canonical. The API checks a v2 token against the HASH stored on the subscriber (migration 0004-12),
+// never against a key, so a link outlives any change of STATUS_LINK_KEYS and any rename of the page's slug (the page is found by
+// company and page id of the token, not by the slug of the path). Only hashes are stored (SHA-256 under the domain HASH_DOMAIN of the
+// whole token), compared in constant time; a hash of one purpose sits in the column of that purpose only.
+//   - confirm: the secret is random. The hash and its issue time are written by the subscribe request (`subscribers.confirm_hash`,
+//     `confirm_issued_at`): the newest request's link is the only one that confirms (an older mail of the same pending address answers
+//     token_invalid, as the newest choice of components wins); it expires after CONFIRM_TTL_SECONDS; a stop clears it.
+//   - unsubscribe: the secret is HMAC-SHA256 under the first key of STATUS_LINK_KEYS of the payload, so the worker, which mails it with
+//     every update, makes the same link again without storing it. Its hash is written to `unsubscribe_links` (one row per hash, the
+//     newest UNSUBSCRIBE_HASHES of a subscriber kept) in the transaction that precedes the mail, so a link is checkable before it leaves.
+//     A new first key adds one more hash per subscriber; hashes of earlier keys stay, so their links keep working after the key is gone.
+//     It does not expire.
+// v1 (T-090 to T-270, verify only): `v1.<payload>.<mac>`, payload = purpose, page id, subscriber id, issue time (seconds), MAC =
+// HMAC-SHA256 under a key of STATUS_LINK_KEYS (PROVISIONAL name, Q-24: comma-separated base64 keys of at least 32 bytes, all verify).
+// Links of mails sent before T-270 keep working while the key that signed them is listed; they are found by the slug of the path.
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 export const LINK_PURPOSES = { confirm: 1, unsubscribe: 2 } as const;
 export type LinkPurpose = keyof typeof LINK_PURPOSES;
@@ -70,4 +84,114 @@ export function readLink(keys: readonly Buffer[], token: unknown, purpose: LinkP
   const issuedAt = Number(payload.readBigUInt64BE(33));
   if (!Number.isSafeInteger(issuedAt)) return null;
   return { purpose, pageId: uuidText(payload.subarray(1, 17)), subscriberId: uuidText(payload.subarray(17, 33)), issuedAt };
+}
+
+// ---- v2 (T-270) ----------------------------------------------------------------------------------------------------------------------
+
+const DOMAIN_V2 = Buffer.from('dozor/status-link/v2\n');
+const HASH_DOMAIN = Buffer.from('dozor/status-link/v2/hash\n');
+const TOKEN_V2 = /^v2\.([A-Za-z0-9_-]{66})\.([A-Za-z0-9_-]{43})$/;
+const PAYLOAD_V2_BYTES = 49;
+const SECRET_BYTES = 32;
+/** A stored hash: SHA-256. */
+export const LINK_HASH_BYTES = 32;
+/**
+ * The most unsubscribe hashes one subscriber keeps in unsubscribe_links (the newest by created_at): one is added per first key of
+ * STATUS_LINK_KEYS that makes a mail to the subscriber, so a ninth key pushes the oldest out and the links of that key stop working.
+ */
+export const UNSUBSCRIBE_HASHES = 8;
+
+/**
+ * The two statements that keep the hash of an unsubscribe link ($1 company, $2 subscriber, $3 hash, $4 UNSUBSCRIBE_HASHES), in the
+ * transaction before the mail. The worker runs the same (apps/worker/src/notifier/status/links.ts; links.test.ts pins both).
+ */
+export const KEEP_UNSUBSCRIBE_HASH = [
+  'INSERT INTO unsubscribe_links (org_id, subscriber_id, link_hash) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+  // The newest UNSUBSCRIBE_HASHES stay, this one always among them: the link of the mail about to leave must work.
+  `DELETE FROM unsubscribe_links WHERE org_id = $1 AND subscriber_id = $2 AND link_hash <> $3 AND link_hash NOT IN (
+     SELECT link_hash FROM unsubscribe_links WHERE org_id = $1 AND subscriber_id = $2 AND link_hash <> $3 ORDER BY created_at DESC, link_hash LIMIT $4::int - 1)`,
+] as const;
+
+/** Whose link: the company, the page and the subscriber (never the slug, which can be renamed). */
+export interface LinkRef {
+  readonly orgId: string;
+  readonly pageId: string;
+  readonly subscriberId: string;
+}
+
+export interface IssuedLink {
+  /** Goes into the mail only. */
+  readonly token: string;
+  /** The only thing stored. */
+  readonly hash: Buffer;
+}
+
+export interface LinkV2 extends LinkRef {
+  readonly purpose: LinkPurpose;
+  /** The hash of the token, to compare with the stored one (hashListed). */
+  readonly hash: Buffer;
+}
+
+function payloadV2(purpose: LinkPurpose, ref: LinkRef): Buffer {
+  const org = uuidBytes(ref.orgId);
+  const page = uuidBytes(ref.pageId);
+  const subscriber = uuidBytes(ref.subscriberId);
+  if (org === null || page === null || subscriber === null) throw new TypeError('a link needs three ids');
+  const payload = Buffer.alloc(PAYLOAD_V2_BYTES);
+  payload[0] = LINK_PURPOSES[purpose];
+  org.copy(payload, 1);
+  page.copy(payload, 17);
+  subscriber.copy(payload, 33);
+  return payload;
+}
+
+const linkHash = (token: string): Buffer => createHash('sha256').update(HASH_DOMAIN).update(token, 'latin1').digest();
+const issued = (payload: Buffer, secret: Buffer): IssuedLink => {
+  const token = `v2.${payload.toString('base64url')}.${secret.toString('base64url')}`;
+  return { token, hash: linkHash(token) };
+};
+
+/** The unsubscribe link of a subscriber under the first key: the same token every time (the worker's copy makes the same). */
+export function unsubscribeLink(keys: readonly Buffer[], ref: LinkRef): IssuedLink {
+  const [key] = keys;
+  if (key === undefined) throw new TypeError('an unsubscribe link needs a key');
+  const payload = payloadV2('unsubscribe', ref);
+  return issued(payload, createHmac('sha256', key).update(DOMAIN_V2).update(payload).digest());
+}
+
+/** A new confirmation link: a random secret, so every subscribe request gets another one. */
+export function confirmLink(ref: LinkRef): IssuedLink {
+  return issued(payloadV2('confirm', ref), randomBytes(SECRET_BYTES));
+}
+
+/** The ids and the hash of a well-formed v2 token of `purpose`, else null. NOT an authentication: compare the hash. Never throws. */
+export function readLinkV2(token: unknown, purpose: LinkPurpose): LinkV2 | null {
+  if (typeof token !== 'string') return null;
+  const [, body, secret] = TOKEN_V2.exec(token) ?? [];
+  if (body === undefined || secret === undefined) return null;
+  const payload = Buffer.from(body, 'base64url');
+  // One spelling per token: base64url has several for the same bytes in its last character.
+  if (payload.length !== PAYLOAD_V2_BYTES || payload.toString('base64url') !== body) return null;
+  if (Buffer.from(secret, 'base64url').toString('base64url') !== secret) return null;
+  if (payload[0] !== LINK_PURPOSES[purpose]) return null;
+  return {
+    purpose,
+    orgId: uuidText(payload.subarray(1, 17)),
+    pageId: uuidText(payload.subarray(17, 33)),
+    subscriberId: uuidText(payload.subarray(33, 49)),
+    hash: linkHash(token),
+  };
+}
+
+/**
+ * True when `hash` is one of the `stored` hashes (the `link_hash` of the rows of unsubscribe_links, or the one `confirm_hash`). Every
+ * stored hash is compared, in constant time each; an empty list, NULL or a value that is not a 32-byte hash matches nothing.
+ */
+export function hashListed(hash: Buffer, stored: readonly unknown[]): boolean {
+  if (hash.length !== LINK_HASH_BYTES) return false;
+  let found = false;
+  for (const one of stored) {
+    if (one instanceof Uint8Array && one.length === LINK_HASH_BYTES) found = timingSafeEqual(hash, one) || found;
+  }
+  return found;
 }

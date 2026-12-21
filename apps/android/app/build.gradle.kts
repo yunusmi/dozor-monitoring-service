@@ -7,6 +7,20 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// Push (T-373): the Firebase config file is never committed (README "Push (FCM)"). The Google services plugin turns it into
+// resources, so it is applied only when such a file exists in this module (app/ or a variant folder under src/). Without it the
+// app builds, Firebase stays uninitialised, and the app receives no pushes.
+val firebaseConfigName = "google-services.json"
+val hasFirebaseConfig = file(firebaseConfigName).exists() ||
+    fileTree("src") { include("**/$firebaseConfigName") }.files.isNotEmpty()
+if (hasFirebaseConfig) {
+    apply(plugin = libs.plugins.google.services.get().pluginId)
+    // A config for one flavor only (e.g. src/live) must not break the build of the other one: that variant just gets no push.
+    extensions.configure<com.google.gms.googleservices.GoogleServicesPlugin.GoogleServicesPluginConfig> {
+        missingGoogleServicesStrategy = com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy.WARN
+    }
+}
+
 // Debug builds talk ONLY to the local backend. 10.0.2.2 is the emulator's alias of the host machine, and the debug
 // network_security_config allows cleartext for exactly that host. Override the port in gradle.properties if needed.
 val debugApiBaseUrl: String = (project.findProperty("dozor.debugApiBaseUrl") as String?) ?: "http://10.0.2.2:3000"
@@ -16,7 +30,9 @@ check(Regex("""^https?://10\.0\.2\.2(:\d{1,5})?/?$""").matches(debugApiBaseUrl))
 
 android {
     namespace = "dev.dozor"
-    compileSdk = 35
+    // 36 (T-373): the SDK of the build machine has platform 36 and build tools 36.0.0, not 35. targetSdk stays 35 (behaviour).
+    compileSdk = 36
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         applicationId = "dev.dozor.app"
@@ -112,6 +128,10 @@ dependencies {
 
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.tink.android)
+
+    // FCM (T-373, Q-115). Only DozorMessagingService touches it; everything it decides is in FcmBridge (JVM-tested).
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
 
     testImplementation(libs.junit)
 }

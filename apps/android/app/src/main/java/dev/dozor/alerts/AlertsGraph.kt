@@ -12,6 +12,7 @@ import dev.dozor.core.api.ApiConfig
 import dev.dozor.core.api.ApiException
 import dev.dozor.core.api.OkHttpTransport
 import dev.dozor.core.api.Region
+import dev.dozor.core.log.DozorLog
 import dev.dozor.incidents.ActionOutcome
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -34,7 +35,7 @@ class Press internal constructor(val result: Deferred<AlertResult>, internal val
 
 /**
  * Everything the alerts need, one per process (AppContainer.alerts). Entry points:
- *  - [onPush] / [onNewPushToken]: from the FCM service ([PushEntry]; the firebase-messaging dependency waits for the owner, Q-115);
+ *  - [onPage] / [onNewPushToken]: from the FCM service (`DozorMessagingService` through [FcmBridge], see [PushEntry]);
  *  - [act]: a button of the notification ([AlertActionReceiver]) or of D1 ([CriticalAlertActivity]);
  *  - [sessionObserver]: in the container's CompositeSessionObserver. A sign-out, or a session of another account, clears the
  *    shade, closes D1 and drops a pending incident link; a session start registers the device for that account.
@@ -52,7 +53,9 @@ class AlertsGraph(
     private val origin: () -> String?,
     val clock: () -> Long = System::currentTimeMillis,
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-) {
+    /** `critical_allowed` of the registration: the D5 state of this phone. Injectable for the JVM tests. */
+    private val criticalAllowed: () -> Boolean = { AlertReadiness.criticalAllowed(AlertSystem.state(app)) },
+) : PushSink {
     private val _closed = MutableSharedFlow<String>(extraBufferCapacity = 16)
 
     /** Incident ids whose alert is over here (acted on, recovered); [ALL] after a sign-out or an account switch. D1 closes on its id. */
@@ -67,7 +70,11 @@ class AlertsGraph(
 
     /** A data message of the notifier. Stamped with the receive time here, never trusting a time from the wire. */
     fun onPush(data: Map<String, String>) {
-        val push = PushParser.parseIncoming(data, clock()) ?: return
+        onPage(PushParser.parseIncoming(data, clock()) ?: return)
+    }
+
+    /** A page already parsed and stamped with its receive time ([PushParser.parseIncoming]; the FCM service via [FcmBridge]). */
+    override fun onPage(push: AlertPush) {
         if (push is IncidentPush) {
             // FCM may deliver twice; a page whose token was already pressed is old news.
             if (push.actionToken != null && spent.contains(push.actionToken)) return
@@ -76,8 +83,8 @@ class AlertsGraph(
         notifier.show(push)
     }
 
-    /** A new FCM registration token. */
-    fun onNewPushToken(token: String) {
+    /** A new FCM registration token: stored, then the device registration runs for the signed-in account. */
+    override fun onNewPushToken(token: String) {
         store.pushToken = token.trim().takeIf { it.isNotEmpty() }
         scope.launch { syncRegistration() }
     }
@@ -121,7 +128,7 @@ class AlertsGraph(
     suspend fun syncRegistration(user: String? = userId()) {
         val at = origin()
         val token = store.pushToken
-        val critical = AlertReadiness.criticalAllowed(AlertSystem.state(app))
+        val critical = criticalAllowed()
         val last = store.lastSent
         if (user == null || at == null || token == null) return
         if (!RegistrationPolicy.needed(user, at, token, critical, last)) return
@@ -249,14 +256,14 @@ object AlertsRuntime {
     fun graph(context: Context): AlertsGraph = (context.applicationContext as DozorApplication).container.alerts
 }
 
-/**
- * What a push service calls. The FCM service itself (`FirebaseMessagingService`) needs the firebase-messaging dependency, which the
- * project does not have yet (Q-115); it is two lines over these.
- */
+/** What the push service calls (`DozorMessagingService`, T-373): the process's graph behind an [FcmBridge]. */
 object PushEntry {
-    fun onMessage(context: Context, data: Map<String, String>) = AlertsRuntime.graph(context).onPush(data)
+    private const val TAG = "DozorPush"
 
-    fun onNewToken(context: Context, token: String) = AlertsRuntime.graph(context).onNewPushToken(token)
+    fun bridge(context: Context): FcmBridge {
+        val graph = AlertsRuntime.graph(context)
+        return FcmBridge(sink = graph, clock = graph.clock, log = { DozorLog.d(TAG, it) })
+    }
 }
 
 /** The signed-in session's path: the incidents repository (with its offline queue), as the incident screens use it. */

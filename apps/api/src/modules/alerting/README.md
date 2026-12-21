@@ -28,7 +28,7 @@ UPDATE (it is deleted).
 | channel test of a webhook | live (real POST, SSRF-safe) |
 | setWebhook of a company Telegram bot on create, config change and test | live when an https PUBLIC_URL is set (secrets from the keyring, T-301) |
 | alert rules, digest | live (T-339): tables of T-310, SQL store, integration tests (rules.integration.ts); the engine applies the rules |
-| secrets usage.ts `webhookUses` counting channels | **open**: the file belongs to the secrets module (T-177); snippet at the end |
+| secrets usage.ts `channelUses` counting the webhook and telegram channels that name a secret | live (T-177, T-370): delete, rename, retype refused with 409 naming them |
 | personal rules of env-limited members | live (T-311): the routes name the `self` action of core, see below |
 | `/me/shift` | live in the oncall module (T-311) |
 | `/integrations` | contract only (T-311): no table to keep the switches (a migration) and no integration exists yet (owner question) |
@@ -46,7 +46,7 @@ shown or changed); a dedicated core action for personal settings should replace 
 - A secret is a reference (`hmac_secret`, `bot_token`), never a value. On save (channels.ts): the secret exists, is of type
   `password` or `token`, has a value; for `hmac_secret` EVERY stored value passes `webhookSecretProblem` (the worker signs with the
   value of the incident's environment and never sends unsigned). The secret row is locked FOR SHARE, so a rotation waits and then
-  sees the channel (once usage.ts counts it, below).
+  sees the channel (usage.ts of the secrets module counts webhook and telegram channels, below).
 - The audit log keeps id, name, type, enabled, the names of the referenced secrets and the keys of the config: no URL (it may carry a
   token), no chat id, no address.
 - A webhook URL (Slack, Discord, Teams incoming webhooks) is a bearer credential. The answer keeps the contract shape, but `config.url`
@@ -185,17 +185,10 @@ module.exports = migration(__filename, {
 
 The digest has no sender yet (a follow-up of the worker).
 
-## Secrets module (T-033): still open
+## Secrets that channels name (T-177, T-370)
 
-Not done by T-339 (the file is owned by the secrets module, T-177). `apps/api/src/modules/secrets/usage.ts` must count the webhook channels that sign with a secret, so a replaced value is checked with
-`webhookSecretProblem` too:
-
-```ts
-import { webhookChannelsSigningWith } from '../alerting/store.ts';
-
-export function webhookUses(tenant: Tenant, name: string): Promise<number> {
-  return webhookChannelsSigningWith(tenant, name);
-}
-```
-
-The deletion of a secret a channel names is not refused yet (the secrets module counts checks only).
+Done in the secrets module (`secrets/usage.ts` `channelUses`, see its README). It reads `channelsNamingSecret` (store.ts): the webhook
+channels whose `hmac_secret` and the telegram channels whose `bot_token` names the secret, the first few by name and the count of each
+kind, in one statement that never selects a config. While any channel names a secret, its deletion, rename and retype answer `409
+conflict` naming the channels, and a value written under the name must fit them (16..256 bytes for a webhook, the BotFather form for
+a bot). `webhookChannelsSigningWith` (the count of webhooks only) stays for its existing callers.

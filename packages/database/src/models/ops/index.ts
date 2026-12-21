@@ -29,7 +29,7 @@ import {
   defineScheduleOverride,
   defineSwapRequest,
 } from './oncall.ts';
-import { defineDeploy, defineSlo, defineStatusComponent, defineStatusPage, defineStatusUpdate, defineSubscriber } from './pages.ts';
+import { defineDeploy, defineSlo, defineStatusComponent, defineStatusPage, defineStatusUpdate, defineSubscriber, defineUnsubscribeLink } from './pages.ts';
 import { defineCheckDue, defineCheckResult, defineCheckRound, defineHeartbeatRun, defineRoundCursor } from './results.ts';
 import { defineTelegramChatProblem } from './telegram.ts';
 
@@ -68,6 +68,8 @@ export function defineOpsModels(sequelize: Sequelize) {
     StatusComponent: defineStatusComponent(sequelize),
     StatusUpdate: defineStatusUpdate(sequelize),
     Subscriber: defineSubscriber(sequelize),
+    // T-270
+    UnsubscribeLink: defineUnsubscribeLink(sequelize),
     Slo: defineSlo(sequelize),
     Deploy: defineDeploy(sequelize),
     // T-310

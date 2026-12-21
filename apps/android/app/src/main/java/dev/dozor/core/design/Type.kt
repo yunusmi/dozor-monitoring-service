@@ -2,6 +2,7 @@ package dev.dozor.core.design
 
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -12,6 +13,7 @@ import androidx.compose.ui.unit.sp
 import dev.dozor.R
 
 /** Inter (variable font in res/font/inter.ttf, OFL). Weights stay 400 and 500: headings are never bolder than 500. */
+@OptIn(ExperimentalTextApi::class)
 val InterFamily = FontFamily(
     Font(R.font.inter, FontWeight.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(400))),
     Font(R.font.inter, FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(500))),

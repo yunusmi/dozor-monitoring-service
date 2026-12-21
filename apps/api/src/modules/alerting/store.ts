@@ -227,10 +227,67 @@ export function sqlAlertingStore(keyring: Keyring, logger: Logger): AlertingStor
 
 /**
  * The webhook channels of the company that sign with the secret of this name (`hmac_secret: {secret: name}`). For the secrets module
- * (usage.ts `webhookUses`, T-033): a replaced value is then checked with webhookSecretProblem as well.
+ * (T-033); the secrets module now reads channelsNamingSecret below (usage.ts `channelUses`, T-370), this count stays for its callers.
  */
 export async function webhookChannelsSigningWith(t: Tenant, name: string): Promise<number> {
   return count(
     await t.query("SELECT count(*)::text AS n FROM notification_channels WHERE org_id = $1 AND type = 'webhook' AND config -> 'hmac_secret' ->> 'secret' = $2", [t.orgId, name]),
   );
+}
+
+/** A channel that names a secret: a webhook that signs with it (`hmac_secret`), a telegram channel whose company bot it is (`bot_token`). */
+export interface SecretChannel {
+  readonly id: string;
+  readonly name: string;
+  readonly type: 'webhook' | 'telegram';
+}
+
+/** The channels that name a secret: the first `limit` by name, and how many of each kind there are in all. */
+export interface SecretChannels {
+  readonly named: readonly SecretChannel[];
+  readonly webhooks: number;
+  readonly telegrams: number;
+}
+
+/** A count as Postgres answers it (bigint as text, or a number); anything else is a fault of the database, never "no channel". */
+const strictCount = (value: unknown, what: string): number => {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && /^\d{1,15}$/.test(value) ? Number(value) : Number.NaN;
+  if (!Number.isSafeInteger(n) || n < 0) throw new StoredDataError(`${what} is not a count`);
+  return n;
+};
+
+/**
+ * The channels of the company that name the secret of this name (T-370, owner answer to the T-177 question of 2026-12-20): webhook
+ * channels whose `hmac_secret` and telegram channels whose `bot_token` is `{secret: name}`, enabled or not, the same places and types
+ * the channels API saves (channels.ts secretRefsOf, the contract puts `bot_token` on telegram only). For the secrets module (usage.ts
+ * `channelUses`): a deletion, rename or retype is refused naming them, and a value written under the name must fit them. ONE statement:
+ * the first `limit` channels by name (then id), each row carrying the totals of the whole match (a window over the filtered rows, before
+ * the LIMIT), so the refusal can say how many more there are. Only ids, names and types leave it: never the config (a webhook URL or a
+ * chat id) nor a value.
+ */
+export async function channelsNamingSecret(t: Tenant, name: string, limit: number): Promise<SecretChannels> {
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError('channels naming a secret: bad limit');
+  const rows = await t.query(
+    `SELECT id, name, type,
+            (count(*) FILTER (WHERE type = 'webhook') OVER ())::text AS webhooks,
+            (count(*) FILTER (WHERE type = 'telegram') OVER ())::text AS telegrams
+       FROM notification_channels
+      WHERE org_id = $1
+        AND ((type = 'webhook' AND config -> 'hmac_secret' ->> 'secret' = $2)
+          OR (type = 'telegram' AND config -> 'bot_token' ->> 'secret' = $2))
+      ORDER BY name, id
+      LIMIT $3`,
+    [t.orgId, name, limit],
+  );
+  const first = rows[0];
+  if (first === undefined) return { named: [], webhooks: 0, telegrams: 0 };
+  const named = rows.map((row): SecretChannel => {
+    const type = str(row['type'], 'channel type');
+    if (type !== 'webhook' && type !== 'telegram') throw new StoredDataError('a channel naming a secret is neither a webhook nor a telegram channel');
+    return { id: str(row['id'], 'channel id'), name: str(row['name'], 'channel name'), type };
+  });
+  const webhooks = strictCount(first['webhooks'], 'webhook channels');
+  const telegrams = strictCount(first['telegrams'], 'telegram channels');
+  if (webhooks + telegrams < named.length) throw new StoredDataError('the channels naming a secret do not add up');
+  return { named, webhooks, telegrams };
 }

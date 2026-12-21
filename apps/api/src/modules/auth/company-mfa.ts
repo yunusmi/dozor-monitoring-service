@@ -1,12 +1,15 @@
 // Company-required second factor (T-382; BUSINESS_LOGIC 1: 2FA is optional for the person and "may become a mandatory policy of the
 // company"; org_settings.mfa_required). The reuse of what sign-in has: the second factor is the TOTP of /me/mfa (user_credentials
-// .totp_enabled_at), the refusal is the error code `mfa_required` of the contract, answered 403 here: the session is valid, the company
-// is closed to it until the person switches TOTP on (A3), which the account routes (/me/mfa/setup, /me/mfa/enable) still allow.
+// .totp_enabled_at); the refusal is the error code `mfa_required` of the contract, answered 403 by the request pipeline (app/pipeline.ts):
+// the session is valid, the company is closed to it until the person switches TOTP on (A3), which the account routes (/me/mfa/setup,
+// /me/mfa/enable) still allow.
+//
+// The pipeline imports this file, and app/index.ts re-exports the pipeline: so this file imports TYPES only from app/ (no runtime cycle).
 //
 // The reads run in the tenant scope of the request: org_settings by its tenant policy, user_credentials by its `self` policy, which shows
 // the row of app.user_id only. A scope opened for another person (or without one) sees no credentials and is refused: fail closed.
 import type { TenantScope } from '@dozor/database/client';
-import { ApiError, type ApiModels } from '../../app/index.ts';
+import type { ApiModels } from '../../app/index.ts';
 
 /**
  * OPEN product point (T-382): whether the requirement binds the owners too.
@@ -64,21 +67,17 @@ export function companyMfaRefused(facts: CompanyMfaFacts, policy: CompanyMfaPoli
   return !(policy.owners === 'exempt' && facts.role === 'owner');
 }
 
-export function companyMfaError(): ApiError {
-  return new ApiError('mfa_required', 'this company requires a second factor: switch it on in your profile first', { status: 403 });
-}
-
 /**
- * The check of one request of a member to a company, in the transaction of the request. Reads the credentials only when the company
- * requires a second factor, so a company without the requirement costs one primary-key read.
+ * The check of one request of a member to a company, in the transaction of the request: true when the member is refused. Reads the
+ * credentials only when the company requires a second factor, so a company without the requirement costs one primary-key read.
  */
-export async function assertCompanySecondFactor(
+export async function companySecondFactorMissing(
   scope: TenantScope<ApiModels>,
   member: { readonly userId: string; readonly role: string },
   policy: CompanyMfaPolicy,
-): Promise<void> {
+): Promise<boolean> {
   const required = await loadMfaRequired(scope);
-  if (!required) return;
+  if (!required) return false;
   const secondFactor = await hasSecondFactor(scope, member.userId);
-  if (companyMfaRefused({ required, role: member.role, secondFactor }, policy)) throw companyMfaError();
+  return companyMfaRefused({ required, role: member.role, secondFactor }, policy);
 }

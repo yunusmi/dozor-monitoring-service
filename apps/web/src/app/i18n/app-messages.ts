@@ -50,6 +50,8 @@ export const appMessages = defineMessages('app', {
     sessionErrorTitle: 'Не удалось загрузить данные аккаунта',
     sessionErrorText: 'Проверьте соединение и повторите.',
     brokenFeatures: { one: '{count} раздел не загрузился', few: '{count} раздела не загрузились', many: '{count} разделов не загрузились', other: '{count} разделов не загрузились' },
+    secondFactorTitle: 'Компания требует двухфакторную защиту',
+    secondFactorText: 'Включите 2FA здесь, чтобы снова работать с компанией. Вы остаётесь в аккаунте.',
     pageOf: '{title} · Dozor',
   },
   en: {
@@ -100,6 +102,8 @@ export const appMessages = defineMessages('app', {
     sessionErrorTitle: 'Could not load your account',
     sessionErrorText: 'Check the connection and try again.',
     brokenFeatures: { one: '{count} section failed to load', other: '{count} sections failed to load' },
+    secondFactorTitle: 'The company requires two-factor authentication',
+    secondFactorText: 'Switch 2FA on here to work with the company again. You stay signed in.',
     pageOf: '{title} · Dozor',
   },
 });

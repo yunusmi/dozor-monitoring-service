@@ -4,8 +4,9 @@
 //   3. ONE transaction with app.org_id (db.tenant), or app.user_id for `minRole: 'user'` (db.user), or a tenant scope of a fresh
 //      company id with app.user_id (`newOrg` routes), or none for public routes (they get request-owned scopes, public-scopes.ts);
 //   4. in it: an API token is read again (`Authenticator.reread`) and its scopes checked again, the member is read (share lock for a
-//      change), the role is checked against the action of the descriptor (core; with the environments of the company for a limited
-//      member on a viewing route), fieldRoles, Idempotency-Key;
+//      change), a signed-in person is refused a company that requires a second factor they have not switched on (T-382), the role is
+//      checked against the action of the descriptor (core; with the environments of the company for a limited member on a viewing
+//      route), fieldRoles, Idempotency-Key;
 //   5. the handler; an audited endpoint must have recorded audit_log; a viewing route of a limited caller must have asked viewScope or
 //      tokenViewScope; the answer is checked against the contract and stored for the key;
 //   6. COMMIT, then the callbacks of `ctx.afterCommit`, then the answer is sent. Any error rolls everything back, also the audit entry
@@ -39,6 +40,8 @@ import { PublicScopes } from './public-scopes.ts';
 import { stateOf } from './request-state.ts';
 import type { RouteDefinition } from './route.ts';
 import { type ApiDatabase, type ApiModels, AUTHENTICATORS, CLOCK, type Clock, DATABASE, KEYRING, LOGGER, PROBE_SLOTS } from './tokens.ts';
+// The one module file the foundation reads (T-382): it imports only types from app/, so there is no cycle through app/index.ts.
+import { type CompanyMfaPolicy, companySecondFactorMissing, SHIPPED_COMPANY_MFA } from '../modules/auth/company-mfa.ts';
 
 /**
  * Q-46 (open): how a request on a path without `{org}` names its company. Until it is answered the client sends the id or the slug of
@@ -109,6 +112,40 @@ type Step1 = FirstStep<Carry, Outcome>;
 /** The person acting in a company, whose membership decides: a signed-in user or the person of an action token. */
 function personOf(principal: Principal): string | null {
   return principal.kind === 'user' || principal.kind === 'action_token' ? principal.userId : null;
+}
+
+/**
+ * app.user_id beside app.org_id in the tenant scope of a request: always for a signed-in person (session or app token, T-382: the
+ * company-required second factor reads their own user_credentials in the transaction of the request, by the `self` policy, so no
+ * second connection is taken), and for any person on a route that writes rows of the account (`accountRows`). The policies of tenant
+ * tables do not read app.user_id; the account tables show the person's own rows only.
+ */
+function scopePerson(route: RouteDefinition, principal: Principal): string | null {
+  if (principal.kind === 'user') return principal.userId;
+  return route.accountRows ? personOf(principal) : null;
+}
+
+/**
+ * T-382: the policy of the company-required second factor (auth/company-mfa.ts). Its two parameters are open product points with no
+ * default there; this is the shipped choice (INTERIM): owners included, sessions that exist when the requirement is switched on are
+ * refused from their next request (no grace).
+ */
+const COMPANY_MFA: CompanyMfaPolicy = SHIPPED_COMPANY_MFA;
+
+/**
+ * T-382: a signed-in person (session cookie or app access token) is refused a company that requires a second factor they have not
+ * switched on: 403 `mfa_required` (the session stays valid). Runs right after the member is read, before the role check, in the
+ * transaction of the request (scopePerson gives it app.user_id); a company without the requirement costs one read of its settings.
+ *   - Account routes (`minRole: 'user'`: /me, /me/mfa/*, /me/orgs, sessions) and public ones (sign-in, sign-out) have no tenant scope
+ *     and are never checked: a refused person can always switch TOTP on, and sign out.
+ *   - Every company route is checked, leaving the company too (no exemption; a person who will not set it up can be removed).
+ *   - Not bound (open owner questions, Q-132): action tokens of push and Telegram, API tokens, agents and path secrets.
+ */
+async function checkCompanySecondFactor(tenant: TenantScope<ApiModels>, principal: Principal, member: Member | null): Promise<void> {
+  if (member === null || principal.kind !== 'user') return;
+  if (await companySecondFactorMissing(tenant, { userId: member.userId, role: member.role }, COMPANY_MFA)) {
+    throw new ApiError('mfa_required', 'this company requires a second factor: switch it on in your profile first', { status: 403 });
+  }
 }
 
 const notFound = (): ApiError => new ApiError('not_found', 'no such company');
@@ -256,7 +293,7 @@ export class RequestPipeline implements NestInterceptor {
     const key = route.endpoint.idempotent ? readIdempotencyKey(request.headers['idempotency-key']) : undefined;
     const target = await this.#target(route, principal, input, request.headers[ORG_HEADER]);
     const commits = new CommitCallbacks();
-    const person = route.accountRows ? personOf(principal) : null;
+    const person = scopePerson(route, principal);
 
     const first = async (hold: Hold): Promise<Step1> => {
       const run = (scope: TenantScope<ApiModels> | UserScope<ApiModels> | null, scopes: PublicScopes | null = null): Promise<Step1> =>
@@ -359,6 +396,7 @@ export class RequestPipeline implements NestInterceptor {
       if (stored === null) throw notFound();
       member = { userId: stored.userId, role: stored.role, envScope: stored.envScope };
     }
+    await checkCompanySecondFactor(tenant, now, member);
     if (action === null) return;
     if (member !== null) {
       checkMember(member, action, needsCompanyEnvs(member, action) ? await companyEnvIdsOf(tenant) : undefined);
@@ -369,7 +407,7 @@ export class RequestPipeline implements NestInterceptor {
 
   /**
    * The request in its scope; resolves only after the COMMIT of that scope (on a public route: of the request-owned one). `person`:
-   * app.user_id beside app.org_id for a route that reads rows of the account (`accountRows`).
+   * app.user_id beside app.org_id (scopePerson).
    */
   async #commit(
     target: Target,
@@ -482,6 +520,7 @@ export class RequestPipeline implements NestInterceptor {
       const stored = await loadMember(tenant, person, lockOf(endpoint));
       if (stored === null) throw notFound();
       member = { userId: stored.userId, role: stored.role, envScope: stored.envScope };
+      await checkCompanySecondFactor(tenant, principal, member);
     }
     if (action !== null) {
       if (member !== null) {

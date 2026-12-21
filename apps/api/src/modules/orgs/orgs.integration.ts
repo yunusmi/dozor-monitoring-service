@@ -15,13 +15,12 @@ import { type TenantScope, uuidv7 } from '@dozor/database/client';
 import { findInviteByHash } from '@dozor/database/models/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AuditRecorder } from '../../app/audit.ts';
-import { ApiError } from '../../app/errors.ts';
 import type { AuthRequest, Authenticator, Principal } from '../../app/auth.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import { createLogger } from '../../app/logger.ts';
 import type { ApiDatabase, ApiModels } from '../../app/tokens.ts';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
-import { assertCompanySecondFactor, SHIPPED_COMPANY_MFA } from '../auth/company-mfa.ts';
+import { companySecondFactorMissing, SHIPPED_COMPANY_MFA } from '../auth/company-mfa.ts';
 import { defineAuthCore } from '../auth/core.ts';
 import { SETTINGS } from '../auth/integration-support.ts';
 import { defineAuthModules } from '../auth/module.ts';
@@ -1303,15 +1302,9 @@ describe('company-required second factor (T-382)', () => {
     db.tenant(company.orgId, ({ models, transaction }) => models.OrgSettings.findAll({ attributes: ['orgId', 'mfaRequired'], transaction }));
 
   const checked = (company: Company, scopeUser: string | null, member: Person, role: string) =>
-    db.tenant(company.orgId, scopeUser === null ? {} : { userId: scopeUser }, async (scope) => {
-      try {
-        await assertCompanySecondFactor(scope, { userId: member.userId, role }, SHIPPED_COMPANY_MFA);
-        return 'passes';
-      } catch (error) {
-        if (error instanceof ApiError) return `${error.code} ${String(error.status)}`;
-        throw error;
-      }
-    });
+    db.tenant(company.orgId, scopeUser === null ? {} : { userId: scopeUser }, async (scope) =>
+      (await companySecondFactorMissing(scope, { userId: member.userId, role }, SHIPPED_COMPANY_MFA)) ? 'refused' : 'passes',
+    );
 
   it('every member reads it; a company without a settings row is not required', async () => {
     const t = await team();
@@ -1326,7 +1319,9 @@ describe('company-required second factor (T-382)', () => {
     expect(on.status).toBe(200);
     expect(Org.parse(on.body).mfa_required).toBe(true);
     expect((await settingsOf(t.company)).map((row) => row.mfaRequired)).toEqual([true]);
-    expect(Org.parse((await call(t.org, t.engineer)).body).mfa_required).toBe(true);
+    // The pipeline now refuses the engineer without TOTP (app/company-mfa.*); the owner reads it.
+    expect(errorOf(await call(t.org, t.engineer)).code).toBe('mfa_required');
+    expect(Org.parse((await call(t.org, t.owner)).body).mfa_required).toBe(true);
     const off = await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: false } });
     expect(Org.parse(off.body).mfa_required).toBe(false);
     const entries = await audit(t.company, 'orgs.update');
@@ -1352,19 +1347,21 @@ describe('company-required second factor (T-382)', () => {
     expect((await call(t.org, t.admin, { method: 'PATCH', body: { name: 'Renamed' } })).status).toBe(200);
   });
 
-  it('own_second_factor: an owner without one cannot switch it on (409 on body.mfa_required, nothing written); off and the stored value pass', async () => {
+  it('own_second_factor: an owner without one cannot switch it on (409 on body.mfa_required, nothing written); off passes', async () => {
     const t = await team();
     expect(errorOf(await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: true, name: 'Renamed' } }))).toEqual({ code: 'invalid_state', field: 'body.mfa_required' });
     expect(Org.parse((await call(t.org, t.owner)).body)).toMatchObject({ name: 'IT', mfa_required: false });
     expect(await settingsOf(t.company)).toEqual([]);
     expect((await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: false } })).status).toBe(200);
-    // Switched on by another owner who has one: this owner may still send the stored value and switch it off.
+    // Switched on by another owner who has one: the owner without one is now refused the company altogether (shipped policy: owners
+    // included), switching it off too, until the other owner switches it off.
     const second = await createPerson(db);
     await makeOwner(t.company, second);
     await withSecondFactor(second);
     expect((await call(t.org, second, { method: 'PATCH', body: { mfa_required: true } })).status).toBe(200);
-    expect((await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: true, name: 'Kept on' } })).status).toBe(200);
-    expect(Org.parse((await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: false } })).body).mfa_required).toBe(false);
+    expect(errorOf(await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: false } })).code).toBe('mfa_required');
+    expect(Org.parse((await call(t.org, second, { method: 'PATCH', body: { mfa_required: false } })).body).mfa_required).toBe(false);
+    expect((await call(t.org, t.owner)).status).toBe(200);
   });
 
   it('two owners switching it on at once in companies without a settings row: both answered, one row (serialised on the company row)', async () => {
@@ -1387,13 +1384,13 @@ describe('company-required second factor (T-382)', () => {
     // Not required yet: everyone passes.
     expect(await checked(t.company, t.viewer.userId, t.viewer, 'viewer')).toBe('passes');
     expect((await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: true } })).status).toBe(200);
-    expect(await checked(t.company, t.viewer.userId, t.viewer, 'viewer')).toBe('mfa_required 403');
+    expect(await checked(t.company, t.viewer.userId, t.viewer, 'viewer')).toBe('refused');
     expect(await checked(t.company, t.engineer.userId, t.engineer, 'engineer')).toBe('passes');
     expect(await checked(t.company, t.owner.userId, t.owner, 'owner')).toBe('passes');
     const bareOwner = await createPerson(db);
     await makeOwner(t.company, bareOwner);
-    expect(await checked(t.company, bareOwner.userId, bareOwner, 'owner')).toBe('mfa_required 403');
-    expect(await checked(t.company, t.viewer.userId, t.engineer, 'engineer')).toBe('mfa_required 403');
-    expect(await checked(t.company, null, t.engineer, 'engineer')).toBe('mfa_required 403');
+    expect(await checked(t.company, bareOwner.userId, bareOwner, 'owner')).toBe('refused');
+    expect(await checked(t.company, t.viewer.userId, t.engineer, 'engineer')).toBe('refused');
+    expect(await checked(t.company, null, t.engineer, 'engineer')).toBe('refused');
   });
 });

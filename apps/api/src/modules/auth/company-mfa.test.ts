@@ -2,15 +2,14 @@
 // The reads against the real policies of org_settings and user_credentials: orgs.integration.ts.
 import type { TenantScope } from '@dozor/database/client';
 import { describe, expect, it } from 'vitest';
-import { ApiError } from '../../app/errors.ts';
 import type { ApiModels } from '../../app/tokens.ts';
 import {
-  assertCompanySecondFactor,
   checkCompanyMfaPolicy,
   companyMfaRefused,
   type CompanyMfaPolicy,
   EXISTING_SESSION_GRACES,
   OWNERS_UNDER_COMPANY_MFA,
+  companySecondFactorMissing,
   SHIPPED_COMPANY_MFA,
 } from './company-mfa.ts';
 
@@ -77,50 +76,39 @@ function fakeScope(settings: { mfaRequired: boolean } | null, credentials: { tot
 
 const MEMBER = { userId: '0190a5b0-0000-7000-8000-000000000001', role: 'engineer' };
 
-async function refusal(run: Promise<void>): Promise<ApiError | null> {
-  try {
-    await run;
-    return null;
-  } catch (error) {
-    if (error instanceof ApiError) return error;
-    throw error;
-  }
-}
-
 describe('the check of a request', () => {
   it('not required (or no settings row): passes after one read, the credentials are not read', async () => {
     for (const settings of [{ mfaRequired: false }, null]) {
       const { scope, asked } = fakeScope(settings, null);
-      expect(await refusal(assertCompanySecondFactor(scope, MEMBER, EVERYONE))).toBeNull();
+      expect(await companySecondFactorMissing(scope, MEMBER, EVERYONE)).toBe(false);
       expect(asked).toEqual([`settings:${scope.orgId}`]);
     }
   });
 
   it('required and TOTP on: passes; the credentials of the member are read', async () => {
     const { scope, asked } = fakeScope({ mfaRequired: true }, { totpEnabledAt: new Date('2026-12-01T00:00:00Z') });
-    expect(await refusal(assertCompanySecondFactor(scope, MEMBER, EVERYONE))).toBeNull();
+    expect(await companySecondFactorMissing(scope, MEMBER, EVERYONE)).toBe(false);
     expect(asked).toEqual([`settings:${scope.orgId}`, `credentials:${MEMBER.userId}`]);
   });
 
-  it('required and no TOTP, no credentials row, or a row the scope cannot see: 403 mfa_required, no field', async () => {
+  it('required and no TOTP, no credentials row, or a row the scope cannot see: refused', async () => {
     // {} : a row whose read did not bring the column (undefined) is not a second factor either.
     for (const credentials of [{ totpEnabledAt: null }, {}, null]) {
       const { scope } = fakeScope({ mfaRequired: true }, credentials);
-      const error = await refusal(assertCompanySecondFactor(scope, MEMBER, EVERYONE));
-      expect(error).toMatchObject({ code: 'mfa_required', status: 403, field: undefined });
+      expect(await companySecondFactorMissing(scope, MEMBER, EVERYONE)).toBe(true);
     }
   });
 
   it('owners exempt: the owner passes without TOTP, an admin does not', async () => {
     const owner = fakeScope({ mfaRequired: true }, { totpEnabledAt: null });
-    expect(await refusal(assertCompanySecondFactor(owner.scope, { ...MEMBER, role: 'owner' }, OWNERS_FREE))).toBeNull();
+    expect(await companySecondFactorMissing(owner.scope, { ...MEMBER, role: 'owner' }, OWNERS_FREE)).toBe(false);
     const admin = fakeScope({ mfaRequired: true }, { totpEnabledAt: null });
-    expect(await refusal(assertCompanySecondFactor(admin.scope, { ...MEMBER, role: 'admin' }, OWNERS_FREE))).toMatchObject({ code: 'mfa_required' });
+    expect(await companySecondFactorMissing(admin.scope, { ...MEMBER, role: 'admin' }, OWNERS_FREE)).toBe(true);
   });
 
   it('a failed read is passed on, never taken for "not required"', async () => {
     const { scope } = fakeScope(null, null);
     const broken = { ...scope, models: { ...scope.models, OrgSettings: { findOne: () => Promise.reject(new Error('db down')) } } } as unknown as TenantScope<ApiModels>;
-    await expect(assertCompanySecondFactor(broken, MEMBER, EVERYONE)).rejects.toThrow('db down');
+    await expect(companySecondFactorMissing(broken, MEMBER, EVERYONE)).rejects.toThrow('db down');
   });
 });

@@ -11684,7 +11684,7 @@
         "apps/api/src/modules/openapi/**",
         "apps/api/src/app/modules.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "blocked by Q-119 (Go toolchain and terraform-plugin-framework are new dependencies) until answered",
         "resources service, check, environment, alert_route, channel, status_page, maintenance per Q2 (names dozor_check vs dozor_http_check decided)",
@@ -11692,7 +11692,8 @@
         "the API serves the generated document (auth of the full variant decided)"
       ],
       "evidence": [
-        "365db1f7: terraform/ Go provider (dozor_service, dozor_check), go vet/gofmt/test + contract test vs public doc pass, 35 mutations caught; API openapi module 12/12 unit, IT 5/5; api unit 1442; check-diff OK; gate red only on uncovered terraform/** (gate check added on main)"
+        "365db1f7: terraform/ Go provider (dozor_service, dozor_check), go vet/gofmt/test + contract test vs public doc pass, 35 mutations caught; API openapi module 12/12 unit, IT 5/5; api unit 1442; check-diff OK; gate red only on uncovered terraform/** (gate check added on main)",
+        "0f1ed3f4: envs removal keeps base_url, redirects refused, create-out-of-attempts note; go vet/test + contract test pass, 6 mutations caught, check-diff OK, gate GREEN (with terraform checks)"
       ],
       "review": "r1 ACCEPT with 2 data/security items fixed before merge: envs removal must keep base_url (service_resource.go:440); client must refuse redirects (client.go:156). Other items to MINORS / Q-124",
       "blockers": [],

@@ -14370,7 +14370,13 @@
         "apps/android/app/src/main/res/values-en/strings.xml",
         "apps/android/app/src/demo/java/dev/dozor/services/**",
         "apps/android/app/src/testDemo/java/dev/dozor/services/**",
-        "apps/android/README.md"
+        "apps/android/README.md",
+        "apps/android/app/src/main/java/dev/dozor/shell/MainShell.kt",
+        "apps/android/app/src/main/java/dev/dozor/core/company/Company.kt",
+        "apps/android/app/src/test/java/dev/dozor/core/company/**",
+        "apps/android/app/src/demo/java/dev/dozor/core/company/FakeCompanySource.kt",
+        "apps/android/app/src/main/res/drawable/ph_play.xml",
+        "apps/android/app/src/main/res/drawable/ph_bell_slash.xml"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -6381,7 +6381,11 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/overview/**",
         "apps/web/src/features/agents/**",
-        "apps/web/src/features/graph/**"
+        "apps/web/src/features/graph/**",
+        "apps/web/src/app/public/query-state.tsx",
+        "apps/web/src/app/public.ts",
+        "apps/web/src/features/heartbeat/**",
+        "apps/web/src/features/alerting/**"
       ],
       "acceptance": [
         "the web environments screens of T-041 (built against a fake) work against the real endpoints",
@@ -14726,6 +14730,33 @@
         "the returned install enables discovery with that subnet only when allowed",
         "validated like the T3 agents fields",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-413",
+      "phase": 1,
+      "priority": "P2",
+      "title": "API fills the optional list fields the web screens show (found during T-167): S2 service rows summary {state, checks}, S3/G1 check rows stats {p95_ms, recent}, K2 graph node state, per the contracts and the mockups",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/services/**",
+        "apps/api/src/modules/checks/**",
+        "apps/api/src/modules/graph/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "fields filled from the stored results with the same rules as /overview (p95 ignores null latencies, archived env rules)",
+        "scope and cross-company tests",
+        "bounded queries",
+        "web shows real states without changes or with a small follow-up"
       ],
       "evidence": [],
       "review": null,

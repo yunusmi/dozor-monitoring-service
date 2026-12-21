@@ -1,10 +1,12 @@
+import { can } from '@dozor/core/config';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { featureLoaders } from '../../app/discover';
 import type { RouteAccess } from '../../app/features/contract';
 import { validateFeature } from '../../app/features/registry';
 import { appMessages } from '../../app/i18n/app-messages';
-import { hasRole } from '../../app/session/types';
+import { hasRole, ROLES } from '../../app/session/types';
+import { readPreset } from '../maintenance/preset';
 import { renderApp, snapshotWithRole, takeUnexpectedErrors } from '../../app/test/helpers';
 import { offeredActions } from './actions';
 import { createFakeSearchSource, SAMPLE_HITS } from './fake';
@@ -232,8 +234,8 @@ describe('role-aware actions', () => {
     type(input, 'gateway');
     const option = await screen.findByRole('option', { name: /Тишина для gateway/ });
     fireEvent.click(option);
-    await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/maintenance/new'); });
-    expect(app.app.router.state.location.search).toEqual({ service: 's-gw-prod' });
+    await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/maintenance'); });
+    expect(app.app.router.state.location.search).toEqual({ service: 's-gw-prod', hours: '1' });
   });
 
   it('offeredActions: deny by default for an unknown role, nothing without a service for the contextual ones', () => {
@@ -421,5 +423,60 @@ describe('palette actions lead to registered routes', () => {
       const opens = access === undefined || access.kind !== 'role' || (hasRole('viewer', access.minRole) && access.unrestrictedScope !== true);
       expect(opens, `${id}: ${to ?? '?'} is closed to a viewer`).toBe(true);
     }
+  });
+
+  // T-409: every target of every action, for every role, scope and service, is a route of the real feature set that this member may
+  // open. A `$param` segment matches only the (encoded) id of the service the action was built for, so a word such as `history` never
+  // passes as an id of `/incidents/$incidentId`. Query parameters are allowed only where a route reads them (the silence preset).
+  it('ALL action targets are registered routes the member may open; only the silence action carries query parameters', async () => {
+    const routes = await realRoutes();
+    const service: SearchHit = { kind: 'service', id: 'svc/ü 1', title: 'gateway', hint: '' };
+    const encoded = encodeURIComponent(service.id);
+    const matches = (pattern: string, to: string): boolean => {
+      const want = pattern.split('/');
+      const got = to.split('/');
+      return want.length === got.length && want.every((seg, i) => (seg.startsWith('$') ? got[i] === encoded : seg === got[i]));
+    };
+    const seen = new Set<string>();
+    for (const role of ROLES) {
+      for (const unrestrictedScope of [true, false]) {
+        for (const top of [service, null]) {
+          for (const action of offeredActions({ role, unrestrictedScope }, top)) {
+            const label = `${action.id} (${role}, unrestricted ${String(unrestrictedScope)})`;
+            seen.add(action.id.split(':')[0] ?? action.id);
+            const { to, search } = action.target;
+            expect(to.startsWith('/') && !/[?#]/.test(to), `${label}: ${to}`).toBe(true);
+            const found = routes.filter((r) => matches(r.path, to));
+            expect(found, `${label}: ${to} is not exactly one route`).toHaveLength(1);
+            const access = found[0]?.access;
+            const opens = access === undefined || access.kind !== 'role' || (hasRole(role, access.minRole) && (access.unrestrictedScope !== true || unrestrictedScope));
+            expect(opens, `${label}: ${to} is closed to this member`).toBe(true);
+            if (action.id.startsWith('silence:')) {
+              expect(action.target).toEqual({ to: '/maintenance', search: { service: service.id, hours: '1' } });
+              // the maintenance page accepts exactly this preset
+              expect(readPreset(search)).toEqual({ serviceId: service.id, hours: 1 });
+            } else {
+              expect(search, `${label} passes query parameters no route reads`).toBeUndefined();
+            }
+          }
+        }
+      }
+    }
+    // not vacuous: every action was looked at
+    expect([...seen].sort()).toEqual(['add-check', 'add-service', 'history', 'schedules', 'silence']);
+  });
+
+  it('the silence action is offered exactly to the members who may plan maintenance (rbac maintenance.manage)', () => {
+    const service = SAMPLE_HITS[0] ?? null;
+    for (const role of [...ROLES, 'something-new', undefined]) {
+      for (const unrestrictedScope of [true, false]) {
+        const offered = offeredActions({ role, unrestrictedScope }, service).some((a) => a.id.startsWith('silence:'));
+        const may = role !== undefined && can({ role, envScope: unrestrictedScope ? null : [] }, 'maintenance.manage');
+        expect(offered, `${String(role)}, unrestricted ${String(unrestrictedScope)}`).toBe(may);
+      }
+    }
+    // not vacuous: both answers occur
+    expect(offeredActions({ role: 'engineer', unrestrictedScope: true }, service).some((a) => a.id.startsWith('silence:'))).toBe(true);
+    expect(offeredActions({ role: 'owner', unrestrictedScope: false }, service).some((a) => a.id.startsWith('silence:'))).toBe(false);
   });
 });

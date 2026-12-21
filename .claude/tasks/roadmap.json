@@ -14160,7 +14160,7 @@
         "packages/contracts/src/me/**",
         "apps/api/src/modules/me/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "rules editable",
         "recovery switch in the contract and the worker reads it",
@@ -14168,12 +14168,26 @@
         "phones listed and removable",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 3e60b751; contracts 398, api 1593, web profile 128, me.integration 18/18 by the executor; main gate GREEN (gate-main16); the worker part of the recovery switch moved to T-416"
+      ],
+      "review": "reviewer opus: APPROVED, minors only",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-21T21:19:56.360Z"
+      "claimedAt": "2026-12-21T21:19:56.360Z",
+      "verification": {
+        "gate": null,
+        "waived": "skipped checks (yaml, helm, Android, prod compose) are outside this change",
+        "review": "reviewer opus: APPROVED, minors only",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-21T23:54:17.206Z"
+      }
     },
     {
       "id": "T-393",
@@ -14313,17 +14327,31 @@
         "apps/android/app/src/testDemo/java/dev/dozor/profile/**",
         "apps/android/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "screens per mockup against the real API",
         "unit tests; builds"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 2e17ae8e; Gradle testDemo/testLive/assemble BUILD SUCCESSFUL by the executor; main gate GREEN (gate-main16)"
+      ],
+      "review": "reviewer opus: APPROVED round 2 (da4f5ed2), company and unknown-outcome findings closed",
       "blockers": [],
       "retries": 0,
       "claimedBy": "mobile",
-      "claimedAt": "2026-12-21T22:29:31.067Z"
+      "claimedAt": "2026-12-21T22:29:31.067Z",
+      "verification": {
+        "gate": null,
+        "waived": "Android build is skipped by the gate; ran by hand; no emulator run",
+        "review": "reviewer opus: APPROVED round 2 (da4f5ed2), company and unknown-outcome findings closed",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-21T23:54:17.455Z"
+      }
     },
     {
       "id": "T-396",
@@ -15048,17 +15076,31 @@
       "owns": [
         "apps/web/src/features/onboarding/onboarding.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "the focus assertions wait for the effect",
         "the test still fails when the step heading is not focused"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "commit 0513230e; onboarding 58/58 three runs; main gate GREEN (gate-main16)"
+      ],
+      "review": "reviewer opus: APPROVED",
       "blockers": [],
       "retries": 0,
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-21T23:34:19.504Z"
+      "claimedAt": "2026-12-21T23:34:19.504Z",
+      "verification": {
+        "gate": null,
+        "waived": "skipped checks (yaml, helm, Android, prod compose) are outside this change",
+        "review": "reviewer opus: APPROVED",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-21T23:54:17.688Z"
+      }
     }
   ]
 }

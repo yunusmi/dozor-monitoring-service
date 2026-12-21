@@ -104,7 +104,13 @@ export function createFakeOnboardingSource(options: FakeOnboardingOptions = {}):
         name: body.name,
         envIds: [...body.env_ids],
         token: 'dz_agent_fake',
-        install: { docker: `docker run -d dozor/agent --name ${body.name}`, helm: `helm install dozor-agent --set name=${body.name}`, binary: `dozor-agent --name ${body.name}` },
+        install: body.discovery === undefined
+          ? { docker: `docker run -d dozor/agent --name ${body.name}`, helm: `helm install dozor-agent --set name=${body.name}`, binary: `dozor-agent --name ${body.name}` }
+          : {
+              docker: `docker run -d -e DOZOR_DISCOVERY=consent -e DOZOR_DISCOVERY_CIDRS=${body.discovery.cidrs.join(',')} dozor/agent --name ${body.name}`,
+              helm: `helm install dozor-agent --set discovery.consent=true --set name=${body.name}`,
+              binary: `DOZOR_DISCOVERY=consent dozor-agent --name ${body.name}`,
+            },
       });
     },
     onlineAgents() {

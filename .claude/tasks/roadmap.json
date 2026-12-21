@@ -14763,7 +14763,9 @@
       "owns": [
         "apps/api/src/modules/services/**",
         "apps/api/src/modules/checks/**",
-        "apps/api/src/modules/graph/**"
+        "apps/api/src/modules/graph/**",
+        "packages/contracts/src/services/index.ts",
+        "packages/contracts/src/checks/index.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

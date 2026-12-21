@@ -136,20 +136,22 @@ describe('S3 a service and its tabs', () => {
     return source;
   }
 
-  it('a saved check opens in K1 from its row and from the SSL tab; a viewer gets no edit link', async () => {
+  it('a saved check opens in K1 from the ⋮ of its row and from the SSL tab; a viewer gets no actions', async () => {
     await openOne();
     const table = await screen.findByRole('table', { name: 'Эндпоинты' });
-    const edit = within(table).getByRole('link', { name: 'Изменить проверку GET /push-api/health' });
+    fireEvent.click(within(table).getByRole('button', { name: 'Действия с проверкой GET /push-api/health' }));
+    const edit = screen.getByRole('menuitem', { name: 'Изменить' });
     expect(edit.getAttribute('href')).toMatch(new RegExp(`^/services/${GATEWAY?.id ?? 'x'}/checks/[0-9a-f-]+/edit$`));
     fireEvent.click(screen.getByRole('tab', { name: 'SSL' }));
     expect((await screen.findByRole('link', { name: 'Изменить проверку gateway.padelapp.club' })).getAttribute('href')).toMatch(/\/checks\/[0-9a-f-]+\/edit$/);
     cleanup();
     await openOne({ role: 'viewer' });
-    await screen.findByRole('table', { name: 'Эндпоинты' });
+    const readOnly = await screen.findByRole('table', { name: 'Эндпоинты' });
+    expect(within(readOnly).queryByRole('button', { name: /Действия с проверкой/ })).toBeNull();
     expect(screen.queryByRole('link', { name: /Изменить проверку/ })).toBeNull();
   });
 
-  it('a check of a kind this client cannot edit is shown without an edit link', async () => {
+  it('a check of a kind this client cannot edit offers delete only', async () => {
     const id = GATEWAY?.id ?? '';
     const sample = sampleChecks()[id] ?? [];
     const http = sample[0];
@@ -157,7 +159,11 @@ describe('S3 a service and its tabs', () => {
     await openOne(OWNER, { checks: { [id]: [http, { ...http, id: '00000000-0000-4000-8000-000000000999', kind: 'smtp', http: null }] } });
     const table = await screen.findByRole('table', { name: 'Эндпоинты' });
     expect(within(table).getByText('Проверка')).toBeTruthy();
-    expect(within(table).getAllByRole('link', { name: /Изменить проверку/ }).map((l) => l.getAttribute('aria-label'))).toEqual(['Изменить проверку GET /api']);
+    fireEvent.click(within(table).getByRole('button', { name: 'Действия с проверкой Проверка' }));
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Удалить']);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    fireEvent.click(within(table).getByRole('button', { name: 'Действия с проверкой GET /api' }));
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Изменить', 'Удалить']);
   });
 
   it('endpoints: method, path, conditions, strip, p95 and interval; the failing row carries the accent', async () => {

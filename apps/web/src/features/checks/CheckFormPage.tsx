@@ -4,8 +4,11 @@ import { ArrowLeft } from '@phosphor-icons/react/dist/ssr/ArrowLeft';
 import { Link, useNavigate, useParams, useRouterState } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MagnifyingGlass } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
+import { Trash } from '@phosphor-icons/react/dist/ssr/Trash';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useActionKey, useApi, useSession } from '../../app/public';
+import { DeleteCheckDialog } from '../services/DeleteDialogs';
+import { leaveNotice } from '../services/notice';
 import { isForbidden } from '../services/useServices';
 import { daysFromTest, levelOfDays, thresholdsOf } from './cert';
 import { CertPanel } from './CertInfo';
@@ -199,6 +202,14 @@ export function sslTarget(config: Readonly<Record<string, unknown>>): string {
   return typeof port === 'number' && port !== 443 ? `${host}:${String(port)}` : host;
 }
 
+/** What the person knows a saved check by: method and path of an HTTP check, else its kind (the path is data, never translated). */
+export function checkName(check: StoredCheck, t: ReturnType<typeof messages.useT>): string {
+  const method = check.config['method'];
+  const path = check.config['path'];
+  if (check.kind === 'http' && typeof method === 'string' && typeof path === 'string') return `${method} ${path}`;
+  return isKnownKind(check.kind) ? t(KIND_LABEL[check.kind]) : check.kind;
+}
+
 function firstDraft(check: StoredCheck | null, service: FormProps['service'], timezone: string): Draft {
   if (check !== null && isKnownKind(check.kind)) return draftFromCheck(check, check.kind, service, { timezone });
   return newDraft('http', service, { timezone }, ['fra', 'hel']);
@@ -237,6 +248,8 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
   const [saveProblem, setSaveProblem] = useState<MessageKey | null>(null);
   // the check was deleted while the form was open: nothing can be saved any more
   const [gone, setGone] = useState(false);
+  // T-389: the confirmation of deleting this saved check is open
+  const [deleting, setDeleting] = useState(false);
   // fields the SERVER blamed (cleared by any edit)
   const [serverErrors, setServerErrors] = useState<Errors>({});
 
@@ -411,6 +424,18 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
   });
   const saving = create.isPending || update.isPending;
 
+  /** Deleted (or gone already): back where the form came from, which says so in its status line. */
+  const onDeleted = (notice: string): void => {
+    setDeleting(false);
+    const id = check?.id ?? '';
+    leaveNotice(orgId, back === ALL_CHECKS_PATH ? { kind: 'checks' } : { kind: 'service', id: serviceId }, notice);
+    // the form leaves first: reading the deleted check again under it would show "no such check" for a moment
+    void navigate({ to: back }).then(async () => {
+      client.removeQueries({ queryKey: checkKey(orgId, id) });
+      await refreshLists();
+    });
+  };
+
   const onSave = (): void => {
     if (saving) return;
     if (check === null) {
@@ -469,7 +494,16 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
       <div className="chk-head">
         <h1 className="chk-title">{t(editing ? 'headingEdit' : 'heading')}</h1>
         <span className="chk-sub">{t('headingFor', { name: service.name })}</span>
+        {/* T-389: not in the mockups (S4 shows a new check); the same rights as editing (the route and the scope check above) */}
+        {check !== null && !gone && (
+          <Button variant="secondary" className="chk-delete" icon={<Trash size={16} aria-hidden="true" />} disabled={saving} onClick={() => { setDeleting(true); }}>
+            {t('deleteCheck')}
+          </Button>
+        )}
       </div>
+      {check !== null && deleting && (
+        <DeleteCheckDialog name={checkName(check, t)} remove={() => source.remove(check.id)} onClose={() => { setDeleting(false); }} onDone={onDeleted} />
+      )}
 
       {stale && <p className="chk-warn" role="status">{t('serviceStale')}</p>}
       {check !== null && check.kind === 'ssl' && (

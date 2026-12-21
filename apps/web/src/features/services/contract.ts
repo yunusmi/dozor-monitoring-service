@@ -1,9 +1,10 @@
 // The only file of this feature that imports @dozor/contracts (services, checks, common). Everything else imports from here.
 import { CHECK_KINDS, MAX_PAGE_LIMIT, Page, SERVICE_TYPES, isKnown, list, toClient } from '@dozor/contracts/common';
 import { Check, TestCheckRequest, TestCheckResponse } from '@dozor/contracts/checks';
-import { BaseUrl, CreateServiceRequest, HistoryItem, MAX_HISTORY_DAYS, Service, ServiceHistory, UpdateServiceRequest } from '@dozor/contracts/services';
+import { BaseUrl, CreateServiceRequest, HistoryItem, MAX_HISTORY_DAYS, Service, ServiceEnv, ServiceHistory, SetServiceEnvRequest, UpdateServiceRequest } from '@dozor/contracts/services';
 
 const CLIENT_SERVICE = toClient(Service);
+const CLIENT_SERVICE_ENV = toClient(ServiceEnv);
 const CLIENT_SERVICE_PAGE = toClient(Page(Service));
 const CLIENT_CHECKS = toClient(list(Check, 1000));
 const CLIENT_PROBE = toClient(TestCheckResponse);
@@ -34,13 +35,32 @@ export const KNOWN_SERVICE_TYPES: readonly string[] = SERVICE_TYPES;
 /** A kind of check the form of features/checks (K1) can edit: a kind of a newer server is shown, never offered for editing. */
 export const isEditableCheckKind = (kind: string): boolean => (CHECK_KINDS as readonly string[]).includes(kind);
 
+/**
+ * `summary` of a service and `stats` of a check (T-413) are optional parts of the contract that the rows read on their own and
+ * tolerantly (source.ts: a malformed one is "no data"). They are left out of the contract parse, so one bad extension never fails a
+ * whole page.
+ */
+function without(raw: unknown, key: string): unknown {
+  if (!isRecord(raw) || !(key in raw)) return raw;
+  const rest: Record<string, unknown> = { ...raw };
+  delete rest[key];
+  return rest;
+}
+const rowsWithout = (raw: unknown, key: string): unknown => (Array.isArray(raw) ? raw.map((row: unknown) => without(row, key)) : raw);
+
 export function parseService(raw: unknown) {
-  const parsed = CLIENT_SERVICE.safeParse(raw);
+  const parsed = CLIENT_SERVICE.safeParse(without(raw, 'summary'));
+  return parsed.success ? parsed.data : null;
+}
+
+/** The answer of `PUT /services/{id}/envs/{env}`; null when it does not match. */
+export function parseServiceEnv(raw: unknown) {
+  const parsed = CLIENT_SERVICE_ENV.safeParse(raw);
   return parsed.success ? parsed.data : null;
 }
 
 export function parseServicePage(raw: unknown) {
-  const parsed = CLIENT_SERVICE_PAGE.safeParse(raw);
+  const parsed = CLIENT_SERVICE_PAGE.safeParse(isRecord(raw) ? { ...raw, items: rowsWithout(raw['items'], 'summary') } : raw);
   return parsed.success ? parsed.data : null;
 }
 
@@ -121,7 +141,7 @@ function readSsl(config: Record<string, unknown>): SslView | null {
 
 /** The list answer must be a list of checks of the contract; a row that does not match is an error (a half list would hide a check). */
 export function parseChecks(raw: unknown): CheckRecord[] {
-  const parsed = CLIENT_CHECKS.safeParse(raw);
+  const parsed = CLIENT_CHECKS.safeParse(rowsWithout(raw, 'stats'));
   if (!parsed.success) throw new TypeError('checks: the answer does not match the contract');
   return (parsed.data as unknown[]).map((row) => {
     if (!isRecord(row)) throw new TypeError('checks: a row is not an object');
@@ -153,6 +173,13 @@ export const baseUrlIsValid = (v: string): boolean => BaseUrl.safeParse(v).succe
 export const createRequestIsValid = (r: unknown): boolean => CreateServiceRequest.safeParse(r).success;
 export const updateRequestIsValid = (r: unknown): boolean => UpdateServiceRequest.safeParse(r).success;
 export const probeRequestIsValid = (r: unknown): boolean => TestCheckRequest.safeParse(r).success;
+export const setEnvRequestIsValid = (r: unknown): boolean => SetServiceEnvRequest.safeParse(r).success;
+
+/** Body of `PUT /services/{id}/envs/{env}`: the address of the service in one environment and its on/off switch. */
+export interface SetEnvRequest {
+  readonly base_url: string | null;
+  readonly enabled: boolean;
+}
 
 export interface CreateEnvInput {
   readonly env_id: string;

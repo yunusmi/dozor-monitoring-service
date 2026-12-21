@@ -170,6 +170,14 @@ describe('the HTTP source and its parsers', () => {
     expect(() => parseCheckRows([{ id: 'x' }])).toThrow(TypeError);
   });
 
+  it('T-413 made summary and stats part of the contract: a malformed one is still "no data", never a failed page', () => {
+    const { rows } = parseServiceRows({ items: [svc(1, { summary: { state: 'ok', checks: 1.5 } }), svc(2, { summary: 'x' })], next_cursor: null });
+    expect(rows.map((r) => r.summary)).toEqual([null, null]);
+    const base = { service_id: uid(1), severity: 'critical', created_at: '2026-11-01T10:00:00.000Z', updated_at: '2026-11-01T10:00:00.000Z', interval_s: 30, timeout_ms: 5000, run_from: ['fra'], env_ids: null, flap_n: 2, flap_m: 3, min_locations: 2 };
+    const checks = parseCheckRows([{ ...base, id: uid(10), kind: 'tcp', config: { host: 'a.example', port: 5432 }, stats: { p95_ms: 'fast', recent: 'up' } }]);
+    expect(checks[0]?.stats).toBeNull();
+  });
+
   it('list follows the cursor, sends env and limit, and a repeating cursor is an error', async () => {
     const calls: Record<string, unknown>[] = [];
     const pages: Record<string, unknown> = { first: { items: [svc(1)], next_cursor: 'c2' }, c2: { items: [svc(2)], next_cursor: null } };

@@ -1,5 +1,5 @@
 import type { LayerKind } from '@dozor/core/oncall';
-import type { OnCallSource, OverrideInput, OverrideRow, PersonRow, ScheduleRow, VacationItem } from './source';
+import type { NewScheduleInput, OnCallSource, OverrideInput, OverrideRow, PersonRow, ScheduleRow, VacationItem } from './source';
 
 export interface FakeOnCall extends OnCallSource {
   readonly calls: string[];
@@ -11,7 +11,7 @@ export interface FakeOptions {
   delayMs?: number;
   /** Instants for created overrides (tests inject a clock). */
   now?: () => number;
-  /** An error for the call of the named action ("list", "people", "window", "override", "reorder", "vacations"); null = work. */
+  /** An error for the call of the named action ("list", "create", "people", "window", "override", "reorder", "vacations"); null = work. */
   fail?: (action: string) => Error | null;
   overrides?: readonly OverrideRow[];
   /** Served by window() (the core checks) and by vacations() (the list). */
@@ -37,6 +37,22 @@ export function createFakeOnCallSource(schedules: readonly ScheduleRow[], people
     async list() {
       await enter('list');
       return rows;
+    },
+    async createSchedule(input: NewScheduleInput, idempotencyKey: string) {
+      await enter('create');
+      void idempotencyKey;
+      const row: ScheduleRow = {
+        id: `sch-${String(next++)}`,
+        name: input.name,
+        team: input.team,
+        timezone: input.timezone,
+        anchorDate: input.anchorDate,
+        handoffDow: input.handoffDow,
+        handoffTime: input.handoffTime,
+        layers: input.layers.map((l) => ({ kind: l.kind, rotationDays: l.rotationDays, members: [...l.members], offsetDays: l.offsetDays, ...(l.restrictions === null ? {} : { restrictions: [...l.restrictions] }) })),
+      };
+      rows = [...rows, row];
+      return row;
     },
     async people() {
       await enter('people');

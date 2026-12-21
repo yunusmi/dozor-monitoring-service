@@ -1,12 +1,16 @@
 import { Button } from '@dozor/ui/button';
 import { StatusDot } from '@dozor/ui/status-dot';
 import { Tabs } from '@dozor/ui/tabs';
+import { MapPin } from '@phosphor-icons/react/dist/ssr/MapPin';
 import { PencilSimple } from '@phosphor-icons/react/dist/ssr/PencilSimple';
-import { Link, useParams } from '@tanstack/react-router';
+import { Trash } from '@phosphor-icons/react/dist/ssr/Trash';
+import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useState } from 'react';
 import { ErrorScreen, hasRole, isApiError, useSession } from '../../app/public';
 import { DeploysList, useServiceOpsSource } from '../deploys/DeploysPage';
 import type { ServiceOpsSource } from '../deploys/source';
+import { AddressDialog } from './AddressDialog';
+import { DeleteServiceDialog } from './DeleteDialogs';
 import { DepsTab } from './DepsTab';
 import { EditDialog } from './EditDialog';
 import { EndpointsTab } from './EndpointsTab';
@@ -14,28 +18,41 @@ import { HistoryTab } from './HistoryTab';
 import { SslTab } from './SslTab';
 import { canChange, dotOf, envEntry } from './logic';
 import { messages } from './messages';
+import { leaveNotice, useNotice } from './notice';
 import { DOT_LABEL, typeLabelKey } from './present';
 import type { ServicesSource } from './source';
-import { isForbidden, useAllServices, useService } from './useServices';
+import { isForbidden, useAllServices, useRefreshServices, useService } from './useServices';
 import { useServicesSource } from './useSource';
 import './services.css';
 
 type TabId = 'endpoints' | 'deps' | 'ssl' | 'deploys' | 'history';
+type Open = 'edit' | 'delete' | 'address' | null;
+
+export interface ServiceViewProps {
+  source: ServicesSource;
+  deploys: ServiceOpsSource;
+  serviceId: string;
+  now?: Date;
+  /** Where the screen goes after the service is deleted (default: the list of services, S2). */
+  listPath?: string;
+}
 
 /**
  * S3 with its tabs in the order of the mockup: Эндпоинты, Зависимости, SSL (K4), Деплои (K5), История (K6). `serviceId`, `source` and
  * `deploys` (the source of K5, features/deploys) are explicit parameters of the API: tests bring them.
  */
-export function ServiceView({ source, deploys, serviceId, now }: { source: ServicesSource; deploys: ServiceOpsSource; serviceId: string; now?: Date }) {
+export function ServiceView({ source, deploys, serviceId, now, listPath = '/services' }: ServiceViewProps) {
   const t = messages.useT();
   const { company, environment } = useSession();
+  const navigate = useNavigate();
+  const refresh = useRefreshServices();
   const envId = environment?.id ?? null;
   const query = useService(source, serviceId, envId);
   const all = useAllServices(source, query.isSuccess);
   const [clock] = useState(() => now ?? new Date());
   const [tab, setTab] = useState<TabId>('endpoints');
-  const [editing, setEditing] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [open, setOpen] = useState<Open>(null);
+  const [notice, setNotice] = useNotice({ kind: 'service', id: serviceId });
 
   if (query.isError && isApiError(query.error, 'not_found')) return <ErrorScreen kind="notFound" backTo="/services" />;
   if (query.isError && isForbidden(query.error)) return <ErrorScreen kind="forbidden" />;
@@ -48,6 +65,15 @@ export function ServiceView({ source, deploys, serviceId, now }: { source: Servi
   const mayChange = canChange(company, service);
   const type = t(typeLabelKey(service.type));
   const other = service.envs.length > 1;
+  const envs = (company?.environments ?? []).map((e) => ({ id: e.id, name: e.name }));
+  const addressEnv = envId !== null && envs.some((e) => e.id === envId) ? envId : (envs[0]?.id ?? null);
+
+  const deleted = async (): Promise<void> => {
+    // the screen of the service is over: the list says what happened (the router moves the focus to the main region)
+    leaveNotice(company?.id ?? '', { kind: 'services' }, t('deleteServiceDone', { name: service.name }));
+    await navigate({ to: listPath });
+    await refresh();
+  };
 
   return (
     <div className="svc-page">
@@ -66,7 +92,11 @@ export function ServiceView({ source, deploys, serviceId, now }: { source: Servi
           <p className="svc-quiet">{service.owner_team === null ? t('serviceMetaNoTeam', { type }) : t('serviceMeta', { type, team: service.owner_team })}</p>
         </div>
         {mayChange && (
-          <Button variant="secondary" icon={<PencilSimple size={16} aria-hidden="true" />} onClick={() => { setEditing(true); }}>{t('edit')}</Button>
+          <div className="svc-head-actions">
+            <Button variant="secondary" icon={<PencilSimple size={16} aria-hidden="true" />} onClick={() => { setOpen('edit'); }}>{t('edit')}</Button>
+            {/* not in the mockup (S3 has "Изменить" only); secondary like the delete of a company in X (no accent: nothing is wrong yet) */}
+            <Button variant="secondary" icon={<Trash size={16} aria-hidden="true" />} onClick={() => { setOpen('delete'); }}>{t('deleteService')}</Button>
+          </div>
         )}
       </header>
 
@@ -76,6 +106,11 @@ export function ServiceView({ source, deploys, serviceId, now }: { source: Servi
         <span className="svc-quiet">{t('baseUrl')} </span>
         <span className="svc-mono">{entry?.base_url ?? t('baseUrlNone')}</span>
         {other && <span className="svc-quiet"> · {t('baseUrlOthers')}</span>}
+        {mayChange && addressEnv !== null && (
+          <Button variant="ghost" className="svc-address-edit" icon={<MapPin size={14} aria-hidden="true" />} onClick={() => { setOpen('address'); }}>
+            {entry?.base_url == null ? t('addressSet') : t('addressEdit')}
+          </Button>
+        )}
       </p>
 
       {hasRole(company?.role, 'viewer') && (
@@ -92,7 +127,7 @@ export function ServiceView({ source, deploys, serviceId, now }: { source: Servi
         value={tab}
         onChange={(id) => { setTab(id as TabId); }}
         items={[
-          { id: 'endpoints', label: t('tabEndpoints'), panel: <EndpointsTab source={source} serviceId={service.id} envId={envId} mayAdd={mayChange} /> },
+          { id: 'endpoints', label: t('tabEndpoints'), panel: <EndpointsTab source={source} serviceId={service.id} envId={envId} mayAdd={mayChange} onNotice={setNotice} /> },
           { id: 'deps', label: t('tabDeps'), panel: <DepsTab source={source} service={service} /> },
           { id: 'ssl', label: t('tabSsl'), panel: <SslTab source={source} serviceId={service.id} envId={envId} mayChange={mayChange} /> },
           { id: 'deploys', label: t('tabDeploys'), panel: <DeploysList source={deploys} serviceId={service.id} name={service.name} /> },
@@ -100,13 +135,32 @@ export function ServiceView({ source, deploys, serviceId, now }: { source: Servi
         ]}
       />
 
-      {mayChange && editing && (
+      {mayChange && open === 'edit' && (
         <EditDialog
           source={source}
           target={service}
           existing={all.data ?? []}
-          onClose={() => { setEditing(false); }}
-          onDone={(saved) => { setEditing(false); setNotice(t('editedNotice', { name: saved.name })); }}
+          onClose={() => { setOpen(null); }}
+          onDone={(saved) => { setOpen(null); setNotice(t('editedNotice', { name: saved.name })); }}
+        />
+      )}
+      {mayChange && open === 'delete' && (
+        <DeleteServiceDialog
+          name={service.name}
+          managedBy={service.managed_by}
+          remove={() => source.remove(service.id)}
+          onClose={() => { setOpen(null); }}
+          onDone={() => { setOpen(null); void deleted(); }}
+        />
+      )}
+      {mayChange && open === 'address' && addressEnv !== null && (
+        <AddressDialog
+          source={source}
+          service={service}
+          envs={envs}
+          initialEnvId={addressEnv}
+          onClose={() => { setOpen(null); }}
+          onDone={(env) => { setOpen(null); setNotice(t('addressSaved', { env })); }}
         />
       )}
     </div>

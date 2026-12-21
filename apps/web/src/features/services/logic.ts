@@ -1,5 +1,5 @@
 import { isHostName, isIpLiteral, parseBaseUrl } from '@dozor/core/config';
-import { hasRole } from '../../app/public';
+import { hasRole, isApiError } from '../../app/public';
 import { baseUrlIsValid } from './contract';
 import { HISTORY_PAGE_LIMIT, type HistoryDay, type HistoryItem, type HistoryPage, type ServiceRow, type ServiceSummary } from './source';
 
@@ -164,6 +164,69 @@ export function probePlan(type: string, raw: string): ProbePlan {
   if (!core.ok) return { kind: 'internal' };
   // a public host over plain http:// is not internal, the cloud just does not probe it
   return parts.scheme === 'http' ? { kind: 'agentOnly' } : { kind: 'cloud', target: { host: bare, port } };
+}
+
+// ---- the address of one environment, deleting (T-389) ----
+
+export type AddressProblem = 'addressRequired' | 'addressInvalid' | 'addressHttps' | 'addressIp' | 'addressQuery';
+
+/**
+ * What is wrong with an address typed for `PUT /services/{id}/envs/{env}`, judged as the API judges it: the contract's `BaseUrl`, and for
+ * an http(s) URL the cloud rule of core (`checkAddress` of the services module: https, no IP literal, no credentials, query or
+ * fragment). `host[:port]` passes as it is. Empty is refused: to stop checking a service in an environment it is switched off, the
+ * address stays (the same as the Terraform provider does, DECISIONS T-324). The server decides again.
+ */
+export function addressProblem(raw: string): AddressProblem | null {
+  const value = raw.trim();
+  if (value === '') return 'addressRequired';
+  if (!baseUrlIsValid(value)) return 'addressInvalid';
+  if (!value.includes('://')) return null;
+  const parsed = parseBaseUrl(value, { via: 'cloud', onboarding: false });
+  if (parsed.ok) return null;
+  switch (parsed.error.code) {
+    case 'base_url_https_required': return 'addressHttps';
+    case 'base_url_ip_literal': return 'addressIp';
+    case 'base_url_has_query_or_fragment': return 'addressQuery';
+    default: return 'addressInvalid';
+  }
+}
+
+/**
+ * The outcome of a write nobody knows: no answer, a timeout, a 5xx, a 408, an unreadable 2xx. The change may be done, so the screen says
+ * "may already be done" and never "not accepted".
+ */
+export function outcomeUnknown(error: unknown): boolean {
+  if (!isApiError(error)) return true;
+  return error.mayHaveBeenApplied || error.status >= 500 || error.status === 408 || error.code === 'idempotency_in_progress';
+}
+
+const isRefusedForRights = (error: unknown): boolean =>
+  isApiError(error) && (error.status === 403 || error.code === 'forbidden' || error.code === 'env_scope_denied' || error.code === 'insufficient_scope');
+
+export type DeleteProblem = 'gone' | 'forbidden' | 'unknown' | 'other';
+
+/**
+ * A failed `DELETE`. `gone` (404) is what was wanted: deleted by someone else, or by the first attempt whose answer was lost. A repeat
+ * after `unknown` is safe: it answers 204 or 404.
+ */
+export function readDeleteProblem(error: unknown): DeleteProblem {
+  if (outcomeUnknown(error)) return 'unknown';
+  if (isApiError(error, 'not_found') || (isApiError(error) && error.status === 404)) return 'gone';
+  if (isRefusedForRights(error)) return 'forbidden';
+  return 'other';
+}
+
+export type SetEnvProblem = 'field' | 'unconfirmed' | 'limit' | 'gone' | 'forbidden' | 'unknown' | 'other';
+
+/** A failed `PUT /services/{id}/envs/{env}`. Only `body.base_url` is a field of the dialog; the rest is said above the form. */
+export function readSetEnvProblem(error: unknown): SetEnvProblem {
+  if (outcomeUnknown(error)) return 'unknown';
+  if (isApiError(error, 'validation_failed') && error.field === 'body.base_url') return 'field';
+  if (isApiError(error, 'domain_not_verified')) return 'unconfirmed';
+  if (isApiError(error, 'limit_reached')) return 'limit';
+  if (isApiError(error, 'not_found')) return 'gone';
+  if (isRefusedForRights(error)) return 'forbidden';
+  return 'other';
 }
 
 /** The same address in a stable key (one probe per address). */

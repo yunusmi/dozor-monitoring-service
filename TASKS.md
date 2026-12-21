@@ -283,7 +283,7 @@
 | T-382 | Company-required 2FA (org_settings.mfa_required): owner switch in X2, enforced at sign-in and session use (handoff gap, coverage re-audit 2026-12-21) | backend |  | ⬜ TODO |  |  |
 | T-383 | BL 1: owner transfers company ownership (core org.transfer_ownership exists; no contract, route or screen) (handoff gap, coverage re-audit 2026-12-21) | backend | T-382 | ⬜ TODO |  |  |
 | T-385 | Snooze mutes only non-critical notices (owner answer Q-40); SNOOZE_INTERIM mutes critical repeats and escalation too (handoff gap, coverage re-audit 2026-12-21) | backend | T-369 | ⚙️ CONFIGURED | review r1 ACCEPT; 115b1460 worker unit 1371, escalation IT 19/19 on t385a, gate --base main GREEN |  |
-| T-386 | Web R1: create a schedule (POST /schedules) and add/remove layer members; restore the on-call empty-state CTA (handoff gap, coverage re-audit 2026-12-21) | frontend | T-377 | 🟡 IN_PROGRESS |  |  |
+| T-386 | Web R1: create a schedule (POST /schedules) and add/remove layer members; restore the on-call empty-state CTA (handoff gap, coverage re-audit 2026-12-21) | frontend | T-377 | 🔍 IN_REVIEW |  |  |
 | T-387 | On-call: edit layer settings (rotation length, handover time, restrictions) - API endpoint and web R1 (handoff gap, coverage re-audit 2026-12-21) | backend | T-386, T-367 | ⬜ TODO |  |  |
 | T-389 | Web S3/S4: delete a service, delete a check, change a service address per environment (PUT /services/{id}/envs/{env}) (handoff gap, coverage re-audit 2026-12-21) | frontend | T-167 | 🟡 IN_PROGRESS |  |  |
 | T-390 | Web G1/A1: create a check from the checks list and the overview (/checks/new with a service picker); the overview link no longer 404s (handoff gap, coverage re-audit 2026-12-21) | frontend | T-389 | ⬜ TODO |  |  |

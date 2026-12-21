@@ -11,9 +11,9 @@ import { type App, appDatabase, createCompany, dueOf, removeAllChecks, type Syst
 import { decodeJob } from '../jobs/job.ts';
 import { silentLogger } from '../logger.ts';
 import { Scheduler } from '../schedule/scheduler.ts';
-import { CLOUD_PAUSED_ACTION } from './pause.ts';
+import { CLOUD_PAUSED_ACTION, PAUSE_DONE_ACTION, PAUSE_PENDING } from './pause.ts';
 import { DomainProofProbe, TXT_PREFIX } from './probe.ts';
-import { ReverifySweep, type ReverifySweepOptions } from './sweep.ts';
+import { AUDIT_SOURCE, AUDIT_SQL, ReverifySweep, type ReverifySweepOptions } from './sweep.ts';
 
 const H = 60 * 60 * 1000;
 const PARAMS = { intervalMs: H, graceMs: 2 * H };
@@ -214,6 +214,25 @@ describe('a release of the sweep', () => {
     await dueForRelease(s, c, row, domain);
     expect(await s.reverify(c.orgId, row)).toMatchObject({ decision: 'release', checksPaused: 3 });
     expect(await pausesOf(c, ids)).toEqual(['domain_revoked', null, 'domain_revoked', null, 'domain_revoked']);
+  });
+
+  it('a pause left pending (an API look over the bound, or a crash after a release) is done by the next company pass, once', async () => {
+    const c = await company();
+    const domain = fresh();
+    const row = await confirmedRow(c, domain);
+    const [fast] = await checks(c, [{ host: `db.${domain}`, interval: 60 }]);
+    // what an API look whose company had too many candidates commits: the row revoked, its outcome entry marked pending
+    await app.tenant(c.orgId, async ({ query }) => {
+      await query('UPDATE domain_verifications SET verified_at = NULL WHERE org_id = $1 AND id = $2', [c.orgId, row]);
+      await query(AUDIT_SQL, [c.orgId, uuidv7(), 'domains.verify.outcome', 'domain', row, JSON.stringify({ after: { verified_at: null, outcome: 'not_found', checks_pause: PAUSE_PENDING } }), AUDIT_SOURCE]);
+    });
+    const s = sweep();
+    expect(await s.companyPass(c.orgId, 5)).toMatchObject({ checksPaused: 1 });
+    expect(await pausesOf(c, [fast ?? ''])).toEqual(['domain_revoked']);
+    expect(await s.companyPass(c.orgId, 5)).toMatchObject({ checksPaused: 0 });
+    expect(await pauseEntries(c, fast ?? '')).toHaveLength(1);
+    const done = await app.tenant(c.orgId, async ({ query }) => (await query('SELECT 1 FROM audit_log WHERE org_id = $1 AND object_id = $2 AND action = $3', [c.orgId, row, PAUSE_DONE_ACTION])).length);
+    expect(done).toBe(1);
   });
 });
 

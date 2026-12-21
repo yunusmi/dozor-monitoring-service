@@ -1,11 +1,21 @@
-// The pause of the cloud checks of a released domain (T-353, owner answers Q-06 (a) and Q-123), in the settle of the sweep that releases
-// it: the checks of the company that now reach a host no confirmed domain covers and are over the limits of unconfirmed domains stop
-// running from the cloud (`checks.cloud_paused_reason` = 'domain_revoked', audited `checks.cloud_paused` with actor `system`), as after a
-// look of the API that revokes (apps/api domains/pause.ts). Agent locations keep running; an open incident is left as it is. The rules are
-// core's (@dozor/core/checks: hostsOf, runEnvIdsOf, subjectToLimits, planRevokePauses), the numbers core's (UNCONFIRMED_DOMAIN_LIMITS) and
-// the decision core's (config evaluateUnverifiedDomainLimits). A confirmation, which resumes them, is the API's: the sweep never confirms.
-// The caller holds the company NO KEY UPDATE (taken after the pages, before the domain rows), so no save of a check of the company passes
-// the count meanwhile; the check rows are locked here in id order. Every check of the company is read, a page at a time.
+// The pause of the cloud checks of a revoked domain (T-353, owner answers Q-06 (a) and Q-123): the checks of the company that now reach a
+// host no confirmed domain covers and are over the limits of unconfirmed domains stop running from the cloud
+// (`checks.cloud_paused_reason` = 'domain_revoked', audited `checks.cloud_paused` with actor `system`). Agent locations keep running; an
+// open incident is left as it is. The rules are core's (@dozor/core/checks: hostsOf, runEnvIdsOf, subjectToLimits, planRevokePauses), the
+// numbers core's (UNCONFIRMED_DOMAIN_LIMITS), the decision core's (config evaluateUnverifiedDomainLimits). A confirmation, which resumes
+// them, is the API's: the sweep never confirms.
+//
+// The pause never holds up a revoke (review of T-353, B2): the revoke commits first, marked pending in its own audit entry
+// (`after.checks_pause = 'pending'`: the sweep's `domains.reverify.released`, the API looks' `domains.verify.outcome` /
+// `statusPages.verifyDomain.outcome`), and the pause runs in a transaction of its own that writes `domains.checks_paused` on the domain row
+// when it is done. A pause that failed (a crash between the two, a time-out, more checks than MAX_PAUSE_CHECKS) stays pending, and the
+// sweep takes it again in the pass of the company on every tick (pendingPauses) until it is done, the domain is confirmed again or its row
+// is deleted (README: the gap of a deleted row). The API pauses in the transaction of its look when it can (apps/api domains/pause.ts),
+// writing `domains.checks_paused` there; a look whose company has too many checks leaves it pending for the sweep.
+//
+// Locks: the company NO KEY UPDATE first (the lock of every save of a check: no save passes the count meanwhile), then every domain row of
+// the company (id order), then the check rows (id order): the order of T-277. Only the checks that can be subject to the limits are read
+// (a cloud location, not a heartbeat, running), at most MAX_PAUSE_CHECKS of them, a page at a time.
 import { CLOUD_REGIONS } from '@dozor/contracts/common';
 import {
   AGENT_CHECKS_EXEMPT,
@@ -13,7 +23,6 @@ import {
   type PauseCandidate,
   planRevokePauses,
   runEnvIdsOf,
-  runsFromCloud,
   type SubjectRules,
   subjectToLimits,
   UNCONFIRMED_DOMAIN_LIMITS,
@@ -21,23 +30,48 @@ import {
 import { evaluateUnverifiedDomainLimits } from '@dozor/core/config';
 import type { TenantScope } from '@dozor/database/client';
 import { z } from 'zod';
-import { type ConfirmedDomain, covers } from './decide.ts';
+import { API_OUTCOME_ACTIONS, type ConfirmedDomain, covers, REVERIFY_ACTIONS } from './decide.ts';
 
 type Query = TenantScope<unknown>['query'];
 
 /** The audit action of a pause, the one the API writes (apps/api checks/pause.ts). */
 export const CLOUD_PAUSED_ACTION = 'checks.cloud_paused';
+/** The audit action on a domain row whose pause is done (here or by the API look that revoked it). */
+export const PAUSE_DONE_ACTION = 'domains.checks_paused';
+/** The value of `after.checks_pause` in the entry of a revoke: the pause of its checks is still to be done. */
+export const PAUSE_PENDING = 'pending';
+/** The entries of a revoke that may carry PAUSE_PENDING. */
+export const REVOKE_ACTIONS: readonly string[] = Object.freeze([REVERIFY_ACTIONS.released, ...API_OUTCOME_ACTIONS]);
 export const PAUSE_REASON = 'domain_revoked';
-/** Checks read at a time (COUNT_SCAN of the API's checks module). */
-export const CHECKS_PAGE = 20_000;
+/** Checks read at a time. */
+export const CHECKS_PAGE = 5_000;
+/** The most checks that can be subject to the limits a pause reads (COUNT_SCAN of the API's checks module); more: not paused, logged. */
+export const MAX_PAUSE_CHECKS = 20_000;
 
 const RULES: SubjectRules = Object.freeze({ cloudLocations: CLOUD_REGIONS, agentChecksExempt: AGENT_CHECKS_EXEMPT });
 
+export const PAUSE_COMPANY_SQL = 'SELECT id FROM orgs WHERE id = $1 FOR NO KEY UPDATE';
+export const PAUSE_ROWS_SQL = 'SELECT id, domain, method, verified_at FROM domain_verifications WHERE org_id = $1 ORDER BY id FOR NO KEY UPDATE';
+/**
+ * $1 company, $2 REVOKE_ACTIONS, $3 PAUSE_DONE_ACTION: the rows that are not confirmed whose latest pending revoke has no done entry at or
+ * after it, by the time of that revoke. The audit time is the database's (one transaction: the same instant).
+ */
+export const PENDING_SQL = `SELECT id, domain, method, revoked_at FROM (
+    SELECT d.id, d.domain, d.method,
+      (SELECT max(r.at) FROM audit_log r WHERE r.org_id = $1 AND r.object_type = 'domain' AND r.object_id = d.id::text
+         AND r.action = ANY ($2::text[]) AND r.diff -> 'after' ->> 'checks_pause' = 'pending') AS revoked_at,
+      (SELECT max(c.at) FROM audit_log c WHERE c.org_id = $1 AND c.object_type = 'domain' AND c.object_id = d.id::text AND c.action = $3) AS done_at
+    FROM domain_verifications d WHERE d.org_id = $1 AND d.verified_at IS NULL) AS rows
+  WHERE revoked_at IS NOT NULL AND (done_at IS NULL OR done_at < revoked_at)
+  ORDER BY revoked_at, id`;
+const SUBJECT = `org_id = $1 AND kind <> 'heartbeat' AND run_from && $2::text[] AND cloud_paused_reason IS NULL`;
+/** $1 company, $2 the cloud locations, $3 the bound + 1. */
+export const SUBJECT_COUNT_SQL = `SELECT count(*)::int AS n FROM (SELECT 1 FROM checks WHERE ${SUBJECT} LIMIT $3) AS subject`;
 export const LIVE_ENVS_SQL = 'SELECT id FROM environments WHERE org_id = $1 AND archived_at IS NULL';
-/** $1 company, $2/$3 the place after which the page starts (null: the first), $4 the page: every check, oldest first (as the API reads them). */
-export const CHECKS_PAGE_SQL = `SELECT id, service_id, kind, config, interval_s, run_from, env_ids, created_at, cloud_paused_reason FROM checks
-  WHERE org_id = $1 AND ($2::timestamptz IS NULL OR (created_at, id) > ($2::timestamptz, $3::uuid))
-  ORDER BY created_at, id LIMIT $4`;
+/** $1 company, $2 the cloud locations, $3/$4 the place after which the page starts (null: the first), $5 the page; oldest first. */
+export const CHECKS_PAGE_SQL = `SELECT id, service_id, kind, config, interval_s, run_from, env_ids, created_at FROM checks
+  WHERE ${SUBJECT} AND ($3::timestamptz IS NULL OR (created_at, id) > ($3::timestamptz, $4::uuid))
+  ORDER BY created_at, id LIMIT $5`;
 export const SERVICE_ENVS_SQL = 'SELECT service_id, env_id, base_url, enabled FROM service_envs WHERE org_id = $1 AND service_id = ANY ($2::uuid[])';
 export const LOCK_RUNNING_SQL = 'SELECT id FROM checks WHERE org_id = $1 AND id = ANY ($2::uuid[]) AND cloud_paused_reason IS NULL ORDER BY id FOR NO KEY UPDATE';
 export const PAUSE_SQL = 'UPDATE checks SET cloud_paused_reason = $3, cloud_paused_at = $4 WHERE org_id = $1 AND id = ANY ($2::uuid[]) AND cloud_paused_reason IS NULL RETURNING id';
@@ -51,11 +85,21 @@ const CheckRow = z.object({
   run_from: z.array(z.string()),
   env_ids: z.array(z.string()).nullable(),
   created_at: z.date(),
-  cloud_paused_reason: z.string().nullable(),
 });
 type CheckRow = z.infer<typeof CheckRow>;
 const EnvRow = z.object({ service_id: z.uuid(), env_id: z.uuid(), base_url: z.string().nullable(), enabled: z.boolean() });
 const IdRow = z.object({ id: z.uuid() });
+const CountRow = z.object({ n: z.number().int() });
+const DomainRow = z.object({ id: z.uuid(), domain: z.string().min(1), method: z.enum(['dns', 'file']), verified_at: z.date().nullable() });
+const PendingRow = z.object({ id: z.uuid(), domain: z.string().min(1), method: z.enum(['dns', 'file']), revoked_at: z.date() });
+
+/** More checks that can be subject to the limits than a pause reads: nothing is paused, the revoke stays pending (logged by the caller). */
+export class TooManyChecksError extends Error {
+  constructor(readonly limit: number) {
+    super(`domain pause: more than ${String(limit)} checks may be subject to the limits of unconfirmed domains`);
+    this.name = 'TooManyChecksError';
+  }
+}
 
 /** A stored host (lower case; a trailing dot as the API reads it) covered by one of `confirmed`. */
 export function coveredBy(confirmed: readonly ConfirmedDomain[], host: string): boolean {
@@ -67,26 +111,35 @@ export function coveredBy(confirmed: readonly ConfirmedDomain[], host: string): 
 export const allowedUnconfirmed = (intervalSeconds: number, existing: number): boolean =>
   evaluateUnverifiedDomainLimits(UNCONFIRMED_DOMAIN_LIMITS, { domainVerified: false, existingUnverifiedChecks: existing, intervalSeconds }).allowed;
 
-export interface PauseInput {
-  readonly orgId: string;
-  /** The released row. */
-  readonly ended: ConfirmedDomain & { readonly id: string };
-  /** The confirmed domains of the company after the release (read under the locks of the domain rows). */
-  readonly remaining: readonly ConfirmedDomain[];
+export interface PauseOptions {
+  /** cloud_paused_at of the checks paused. */
   readonly at: Date;
   /** Checks read at a time; default CHECKS_PAGE. */
   readonly page?: number;
+  /** The most checks read; default MAX_PAUSE_CHECKS. */
+  readonly max?: number;
 }
 
-/** Every check of the company, a page at a time, with the environments of their services. */
-async function candidates(query: Query, orgId: string, page: number): Promise<PauseCandidate[]> {
+export interface PauseReport {
+  /** The revokes whose pause this call did (each got PAUSE_DONE_ACTION). */
+  readonly domains: number;
+  readonly paused: readonly string[];
+}
+
+type Audit = (action: string, objectType: 'check' | 'domain', objectId: string, diff: Record<string, unknown>) => Promise<unknown>;
+
+/** The running checks of the company that can be subject to the limits, a page at a time, with the environments of their services. */
+async function candidates(query: Query, orgId: string, page: number, max: number): Promise<PauseCandidate[]> {
+  const clouds = [...CLOUD_REGIONS];
+  const [counted] = (await query(SUBJECT_COUNT_SQL, [orgId, clouds, max + 1])).map((row) => CountRow.parse(row));
+  if ((counted?.n ?? 0) > max) throw new TooManyChecksError(max);
   const live = (await query(LIVE_ENVS_SQL, [orgId])).map((row) => IdRow.parse(row).id);
   const envs = new Map<string, { envId: string; baseUrl: string | null; enabled: boolean }[]>();
   const out: PauseCandidate[] = [];
   let after: CheckRow | null = null;
   let more = true;
   while (more) {
-    const rows: CheckRow[] = (await query(CHECKS_PAGE_SQL, [orgId, after?.created_at ?? null, after?.id ?? null, page])).map((row) => CheckRow.parse(row));
+    const rows: CheckRow[] = (await query(CHECKS_PAGE_SQL, [orgId, clouds, after?.created_at ?? null, after?.id ?? null, page])).map((row) => CheckRow.parse(row));
     const missing = [...new Set(rows.map((row) => row.service_id))].filter((id) => !envs.has(id));
     for (const id of missing) envs.set(id, []);
     if (missing.length > 0) {
@@ -102,11 +155,13 @@ async function candidates(query: Query, orgId: string, page: number): Promise<Pa
         id: row.id,
         intervalS: row.interval_s,
         subject: subjectToLimits(check, RULES),
-        cloud: runsFromCloud(row.run_from, CLOUD_REGIONS),
-        paused: row.cloud_paused_reason !== null,
+        cloud: true,
+        paused: false,
         hosts: hostsOf(check, own, runEnvIdsOf(check, { envs: own }, live)),
       });
     }
+    // Rows added meanwhile cannot pass the bound: the company row is held, so no check is created or changed.
+    if (out.length > max) throw new TooManyChecksError(max);
     more = rows.length === page;
     after = rows.at(-1) ?? after;
   }
@@ -114,32 +169,52 @@ async function candidates(query: Query, orgId: string, page: number): Promise<Pa
 }
 
 /**
- * Pauses the cloud runs of the checks core's plan names after `ended` was released, audits each with `audit`; returns the ids paused.
- * A check deleted or paused meanwhile is not paused again.
+ * Does the pending pauses of a company in the caller's transaction (see the top of the file) and audits them with `audit`. The revokes are
+ * replayed in their order: for each, the domains revoked after it still count as confirmed, so every check is paused for the revoke
+ * that made it unconfirmed and counted as the API would have counted it then. Nothing pending: only the locks and one read.
  */
-export async function pauseAfterRelease(
-  query: Query,
-  input: PauseInput,
-  audit: (objectId: string, diff: Record<string, unknown>) => Promise<unknown>,
-): Promise<string[]> {
-  const page = input.page ?? CHECKS_PAGE;
-  if (!Number.isSafeInteger(page) || page <= 0) throw new RangeError('domain reverify: the page of checks must be a positive integer');
-  const before = [...input.remaining, { domain: input.ended.domain, method: input.ended.method }];
-  const ids = planRevokePauses(
-    await candidates(query, input.orgId, page),
-    { before: (host) => coveredBy(before, host), after: (host) => coveredBy(input.remaining, host) },
-    allowedUnconfirmed,
-  );
-  if (ids.length === 0) return [];
-  const locked = (await query(LOCK_RUNNING_SQL, [input.orgId, [...ids].sort()])).map((row) => IdRow.parse(row).id);
-  if (locked.length === 0) return [];
-  const paused = (await query(PAUSE_SQL, [input.orgId, locked, PAUSE_REASON, input.at])).map((row) => IdRow.parse(row).id);
-  if (paused.length !== locked.length) throw new Error('domain reverify: a locked running check was not paused');
-  for (const id of paused) {
-    await audit(id, {
-      before: { cloud_paused_reason: null, cloud_paused_at: null },
-      after: { cloud_paused_reason: PAUSE_REASON, cloud_paused_at: input.at.toISOString(), domain: input.ended.domain, domain_id: input.ended.id, cause: 'proof_gone' },
-    });
+export async function pausePending(query: Query, orgId: string, options: PauseOptions, audit: Audit): Promise<PauseReport> {
+  const page = options.page ?? CHECKS_PAGE;
+  const max = options.max ?? MAX_PAUSE_CHECKS;
+  if (!Number.isSafeInteger(page) || page <= 0) throw new RangeError('domain pause: the page of checks must be a positive integer');
+  if (!Number.isSafeInteger(max) || max <= 0) throw new RangeError('domain pause: the most checks must be a positive integer');
+  await query(PAUSE_COMPANY_SQL, [orgId]);
+  const rows = (await query(PAUSE_ROWS_SQL, [orgId])).map((row) => DomainRow.parse(row));
+  const pending = (await query(PENDING_SQL, [orgId, REVOKE_ACTIONS, PAUSE_DONE_ACTION])).map((row) => PendingRow.parse(row));
+  if (pending.length === 0) return { domains: 0, paused: [] };
+  const confirmed: ConfirmedDomain[] = rows.filter((row) => row.verified_at !== null).map((row) => ({ domain: row.domain, method: row.method }));
+  const all = await candidates(query, orgId, page, max);
+  const pausedBy = new Map<string, (typeof pending)[number]>();
+  pending.forEach((ended, i) => {
+    const after = [...confirmed, ...pending.slice(i + 1)];
+    const before = [...after, ended];
+    const ids = planRevokePauses(
+      all.map((check) => (pausedBy.has(check.id) ? { ...check, paused: true } : check)),
+      { before: (host) => coveredBy(before, host), after: (host) => coveredBy(after, host) },
+      allowedUnconfirmed,
+    );
+    for (const id of ids) pausedBy.set(id, ended);
+  });
+  const paused: string[] = [];
+  if (pausedBy.size > 0) {
+    const locked = (await query(LOCK_RUNNING_SQL, [orgId, [...pausedBy.keys()].sort()])).map((row) => IdRow.parse(row).id);
+    for (const ended of pending) {
+      const ids = locked.filter((id) => pausedBy.get(id) === ended);
+      if (ids.length === 0) continue;
+      const done = (await query(PAUSE_SQL, [orgId, ids, PAUSE_REASON, options.at])).map((row) => IdRow.parse(row).id);
+      if (done.length !== ids.length) throw new Error('domain pause: a locked running check was not paused');
+      for (const id of done) {
+        await audit(CLOUD_PAUSED_ACTION, 'check', id, {
+          before: { cloud_paused_reason: null, cloud_paused_at: null },
+          after: { cloud_paused_reason: PAUSE_REASON, cloud_paused_at: options.at.toISOString(), domain: ended.domain, domain_id: ended.id, cause: 'proof_gone' },
+        });
+        paused.push(id);
+      }
+    }
   }
-  return paused;
+  for (const ended of pending) {
+    const count = paused.filter((id) => pausedBy.get(id) === ended).length;
+    await audit(PAUSE_DONE_ACTION, 'domain', ended.id, { after: { domain: ended.domain, revoked_at: ended.revoked_at.toISOString(), checks_paused: count } });
+  }
+  return { domains: pending.length, paused };
 }

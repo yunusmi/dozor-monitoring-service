@@ -7,6 +7,10 @@
 // are core's (@dozor/core/checks pause.ts), the same as the worker's sweep (apps/worker/src/domains/sweep.ts), which revokes too.
 // A DELETE of a row the look revoked judges nothing: its checks were paused when it was revoked, and a confirmation of any domain that
 // covers them resumes them. A DELETE of a confirmed row is still judged and refused over the limits (T-213, services/reach.ts).
+// Bounded (review of T-353, B2): only the checks a revoke may pause are read (a cloud location, not a heartbeat, running), and only when
+// there are at most `page` (COUNT_SCAN_LIMIT) of them. More: the look revokes without pausing and marks its audit entry
+// `checks_pause: 'pending'`; the worker's sweep does the pause in a transaction of its own (apps/worker domains/pause.ts), so a revoke never
+// waits for, or fails with, the pause of a very large company.
 // Locks: the caller holds the company NO KEY UPDATE (serialiseCompany, the lock of every save of a check and of every change that moves
 // checks, services/reach.ts), taken after the pages and before the domain rows (the order of T-277, claims.ts), so no save of a check
 // passes the count meanwhile and none is judged against a coverage this change is ending. The check rows are locked by the writers
@@ -15,7 +19,7 @@ import { type PauseCandidate, planResumes, planRevokePauses, runsFromCloud } fro
 import { CLOUD_REGIONS } from '@dozor/contracts/common';
 import type { AuditRecorder } from '../../app/index.ts';
 import { pauseCloudRuns, resumeCloudRuns } from '../checks/pause.ts';
-import { type CheckCursor, loadChecksByIds, loadChecksPage, loadCloudPaused, type StoredCheck } from '../checks/store.ts';
+import { type CheckCursor, countPauseCandidates, loadChecksByIds, loadCloudPaused, loadPauseCandidatesPage, type StoredCheck } from '../checks/store.ts';
 import { hostsOf, subjectToLimits } from '../checks/unverified.ts';
 import { runEnvIdsOf } from '../checks/not-running.ts';
 import { companyEnvIds, loadServices, type StoredService } from '../services/store.ts';
@@ -43,22 +47,33 @@ async function addServices(tenant: Tenant, services: Map<string, StoredService>,
   for (const service of await loadServices(tenant, missing)) services.set(service.id, service);
 }
 
+/** The value of `after.checks_pause` in the audit entry of a look whose revoke left the pause to the worker's sweep. */
+export const PAUSE_PENDING = 'pending';
+
 /**
  * After `ended` lost its confirmation in this transaction (the caller wrote `verified_at = NULL`): pauses the cloud runs of the checks
  * the plan names and returns their ids. `remaining` are the confirmed domains of the company after the change (read under the locks of
- * the domain rows). Every check of the company is read, `page` at a time (COUNT_SCAN of the checks module): a revoke is not a request
- * that could be refused, so a company with more checks than one page is read to the end, never judged on a part of it.
+ * the domain rows). The checks a revoke may pause are read in one page of at most `page` (COUNT_SCAN_LIMIT); a company with more of them
+ * is not judged on a part: `deferred`, nothing is read or paused, and the caller marks its audit entry PAUSE_PENDING for the sweep.
  */
-export async function pauseOnRevoke(tenant: Tenant, audit: AuditRecorder, ended: StoredDomain, remaining: readonly VerifiedDomain[], at: Date, page: number): Promise<string[]> {
+export async function pauseOnRevoke(
+  tenant: Tenant,
+  audit: AuditRecorder,
+  ended: StoredDomain,
+  remaining: readonly VerifiedDomain[],
+  at: Date,
+  page: number,
+): Promise<string[] | 'deferred'> {
   if (!Number.isSafeInteger(page) || page <= 0) throw new RangeError('pauseOnRevoke: page must be a positive integer');
+  if ((await countPauseCandidates(tenant, page)) > page) return 'deferred';
   const envIds = await companyEnvIds(tenant);
-  const paused = new Set((await loadCloudPaused(tenant)).keys());
+  const paused = new Set<string>();
   const services = new Map<string, StoredService>();
   const candidates: PauseCandidate[] = [];
   let cursor: CheckCursor | null = null;
   let more = true;
   while (more) {
-    const checks = await loadChecksPage(tenant, cursor, page);
+    const checks = await loadPauseCandidatesPage(tenant, cursor, page);
     await addServices(tenant, services, checks);
     for (const check of checks) candidates.push(candidateOf(check, services, envIds, paused));
     const last = checks.at(-1);

@@ -3,6 +3,7 @@
 // deletion). A service deletion locks the service FOR UPDATE and cascades into its checks, so a check is never locked before its
 // service.
 import type { JsonObject } from '@dozor/database/models/core';
+import { CLOUD_REGIONS } from '@dozor/contracts/common';
 import { Op } from '@dozor/database/client';
 import { FoundationError } from '../../app/index.ts';
 import type { Tenant } from '../services/store.ts';
@@ -132,11 +133,25 @@ export interface CheckCursor {
   readonly id: string;
 }
 
-/** The checks of the company after `after` in the order of loadAllChecks, at most `limit`: every check, a page at a time (T-353). */
-export async function loadChecksPage(tenant: Tenant, after: CheckCursor | null, limit: number): Promise<StoredCheck[]> {
+/**
+ * The checks a revoke may pause (T-353): running from a cloud location, not a heartbeat, not paused. Every other check is never subject
+ * to the limits of unconfirmed domains or is not counted (core checks/pause.ts), so the plan of a pause reads only these.
+ */
+const pauseCandidates = () => ({ kind: { [Op.ne]: 'heartbeat' }, runFrom: { [Op.overlap]: [...CLOUD_REGIONS] }, cloudPausedReason: null });
+
+/** How many checks a revoke may pause (pauseCandidates), counted up to `limit` + 1: more than `limit` answers `limit` + 1. */
+export async function countPauseCandidates(tenant: Tenant, limit: number): Promise<number> {
   const { models, transaction } = tenant;
-  const where =
+  const rows = await models.Check.findAll({ where: pauseCandidates(), attributes: ['id'], limit: limit + 1, transaction });
+  return rows.length;
+}
+
+/** The checks a revoke may pause after `after` in the order of loadAllChecks, at most `limit`: a page at a time (T-353). */
+export async function loadPauseCandidatesPage(tenant: Tenant, after: CheckCursor | null, limit: number): Promise<StoredCheck[]> {
+  const { models, transaction } = tenant;
+  const keyset =
     after === null ? {} : { [Op.or]: [{ createdAt: { [Op.gt]: after.createdAt } }, { createdAt: after.createdAt, id: { [Op.gt]: after.id } }] };
+  const where = { [Op.and]: [pauseCandidates(), keyset] };
   const rows = await models.Check.findAll({ where, attributes: [...ATTRIBUTES], order: [['createdAt', 'ASC'], ['id', 'ASC']], limit, transaction });
   return rows.map(toStored);
 }

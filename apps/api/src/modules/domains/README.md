@@ -41,7 +41,9 @@ companies may confirm the same one, each with its own challenge).
   A row a look revoked earlier is deleted without a judgement too: its checks were already paused by the revoke (below), so nothing new
   becomes unconfirmed, and the pauses stay.
 - Pause of the cloud runs on a revoke (T-353, Q-123 of 2026-12-21): a look that revokes a confirmed row (here and in the status page
-  verify-domain) reads every check of the company in pages of `COUNT_SCAN_LIMIT` (`pause.ts`, `pauseOnRevoke`) and plans with
+  verify-domain) reads the checks a revoke may pause (a cloud location, not a heartbeat, running; at most `COUNT_SCAN_LIMIT`: with more
+  the look revokes, pauses nothing and marks its outcome entry `checks_pause: pending`, and the worker's sweep pauses them in a transaction
+  of its own, apps/worker domains/pause.ts) (`pause.ts`, `pauseOnRevoke`) and plans with
   `planRevokePauses` of `@dozor/core/checks`: the cloud checks that reached the ended domain and now reach a host no confirmed domain
   covers are taken oldest first; one the limits still allow (`allowedUnconfirmed`: interval >= 300 s and under 20 per company) is counted
   and runs, one over them gets `cloud_paused_reason = 'domain_revoked'` (agent locations keep running; an open incident is left as is).

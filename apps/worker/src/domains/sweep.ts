@@ -14,21 +14,21 @@
 //     the stamp of step 3 and is still confirmed (an API look meanwhile wins). A release clears `verified_at` of the row and
 //     `domain_verified_at` of every page it covered that no other confirmed domain of the company covers, so the unique claim on the
 //     name is free. Every change is audited (actor `system`).
-// Lock order everywhere (steps 2 and 5): the company FOR KEY SHARE, the pages FOR NO KEY UPDATE in id order, for a look that found the
-// proof gone the company FOR NO KEY UPDATE (T-353, as the API's revokes and DELETE take it after the pages: no save of a check passes the
-// count of unconfirmed checks while the pause is planned), then ALL domain rows of the company FOR NO KEY UPDATE in id order: the order
+// Lock order everywhere (steps 2 and 5): the company FOR KEY SHARE, the pages FOR NO KEY UPDATE in id order, then ALL domain rows of the company FOR NO KEY UPDATE in id order: the order
 // of the API's verify-domain (company, page, row), which holds one row; the API's other writers of a domain row hold no page. Locking all
 // rows (at most MAX_DOMAINS, 100) makes "covered by another confirmed domain" read the latest committed rows, and two settles of the same
 // company cannot deadlock.
 // A release pauses the cloud runs of the checks over the limits of unconfirmed domains (T-353, owner answers Q-06 (a) and Q-123, pause.ts),
 // as the API does after a look that revokes; agent locations keep running, an open incident is left as it is. The API resumes them when a
-// confirmation covers them again.
+// confirmation covers them again. The pause never holds up the release: the release commits marked pending (`checks_pause` in its audit
+// entry), the pause runs right after it in a transaction of its own, and a pause still pending (a crash, a failure, of this sweep or of
+// an API look) is done in a later pass of the company (step 2 reads them, pausePending does them).
 import { uuidv7, type AppDatabase, type SystemDatabase, type TenantScope } from '@dozor/database/client';
 import { z } from 'zod';
 import type { Logger } from '../logger.ts';
 import { API_OUTCOME_ACTIONS, type ConfirmedDomain, covers, COVERAGE, type Decision, decide, REVERIFY_ACTIONS, STREAK_ACTIONS, streakOf } from './decide.ts';
 import { INTERIM_REVERIFY_PARAMS, type ReverifyParams, validParams } from './params.ts';
-import { CHECKS_PAGE, CLOUD_PAUSED_ACTION, pauseAfterRelease } from './pause.ts';
+import { CHECKS_PAGE, PAUSE_DONE_ACTION, PAUSE_PENDING, pausePending, PENDING_SQL, REVOKE_ACTIONS, TooManyChecksError } from './pause.ts';
 import type { ProofOutcome, ProofProbe, ProofRequest } from './probe.ts';
 
 /** A job of the worker (Q-62 answer 5, T-152): needs migration 0003-99 (audit_log_source_check with `system`) deployed first. */
@@ -48,7 +48,6 @@ export const STAMP_LOCK_SQL = `SELECT ${ROW_COLUMNS} FROM domain_verifications W
 export const ROWS_LOCK_SQL = `SELECT ${ROW_COLUMNS} FROM domain_verifications WHERE org_id = $1 ORDER BY id FOR NO KEY UPDATE`;
 export const STAMP_SQL = 'UPDATE domain_verifications SET last_checked_at = $3 WHERE org_id = $1 AND id = $2';
 export const SHARE_COMPANY_SQL = 'SELECT id FROM orgs WHERE id = $1 FOR KEY SHARE';
-export const SERIALISE_COMPANY_SQL = 'SELECT id FROM orgs WHERE id = $1 FOR NO KEY UPDATE';
 
 /** The confirmed pages $1 whose domain is $2 or ($3) a name below it ($4 = '.' || $2, $5 its length). */
 export const COVERED_PAGES_SQL = `SELECT id, custom_domain, domain_verified_at FROM status_pages
@@ -100,7 +99,7 @@ export interface ReverifySweepOptions {
   readonly probe: ProofProbe;
   /** Default INTERIM_REVERIFY_PARAMS. */
   readonly params?: ReverifyParams;
-  /** Checks read at a time when a release plans its pauses (T-353). Default CHECKS_PAGE (20 000). */
+  /** Checks read at a time when a pause is planned (T-353). Default CHECKS_PAGE (pause.ts). */
   readonly checksPage?: number;
   /** Milliseconds since the epoch; default Date.now (the API stamps its looks with the time of its process as well). */
   readonly clock?: () => number;
@@ -136,7 +135,7 @@ export interface ReverifyReport {
   readonly released: number;
   /** Page claims released: with a released domain, or because no confirmed domain covered them any more. */
   readonly pagesReleased: number;
-  /** Checks whose cloud runs a release paused (T-353). */
+  /** Checks whose cloud runs a pause after a release paused (T-353), in this tick. */
   readonly checksPaused: number;
   readonly failed: number;
   /** The pass over all companies is complete; the next tick starts from the first company again. */
@@ -285,7 +284,7 @@ export class ReverifySweep {
         unfinished = true;
         break;
       }
-      let pass: { due: string[]; pagesReleased: number };
+      let pass: { due: string[]; pagesReleased: number; checksPaused: number };
       try {
         pass = await this.companyPass(orgId, Math.min(budget, this.#perCompany));
       } catch (error) {
@@ -301,6 +300,7 @@ export class ReverifySweep {
       }
       companies += 1;
       pagesReleased += pass.pagesReleased;
+      checksPaused += pass.checksPaused;
       for (const id of pass.due) {
         if (signal.aborted) break;
         budget -= 1;
@@ -329,15 +329,39 @@ export class ReverifySweep {
   }
 
   /** Step 2 of the top of the file for one company: uncovered page claims released, then the due rows. */
-  async companyPass(orgId: string, limit: number): Promise<{ due: string[]; pagesReleased: number }> {
+  async companyPass(orgId: string, limit: number): Promise<{ due: string[]; pagesReleased: number; checksPaused: number }> {
     const before = new Date(this.#now() - this.#params.intervalMs);
     const pass = await this.#o.app.tenant(orgId, this.#scopeOptions(), async (scope) => {
       const pagesReleased = await this.#releaseUncovered(scope);
       const due = (await scope.query(DUE_SQL, [orgId, before, limit])).map((row) => IdRow.parse(row).id);
-      return { due, pagesReleased };
+      // A plain read: the locks are taken only when a revoke still waits for its pause.
+      const pending = (await scope.query(PENDING_SQL, [orgId, REVOKE_ACTIONS, PAUSE_DONE_ACTION])).length > 0;
+      return { due, pagesReleased, pending };
     });
     if (pass.pagesReleased > 0) this.#o.logger.info('domains.reverify_uncovered_pages_released', { orgId, pagesReleased: pass.pagesReleased });
-    return pass;
+    const checksPaused = pass.pending ? await this.pauseLogged(orgId) : 0;
+    return { due: pass.due, pagesReleased: pass.pagesReleased, checksPaused };
+  }
+
+  /**
+   * The pauses still pending in the company (pause.ts pausePending), in a transaction of their own; returns the checks paused. A failure
+   * is logged and leaves them pending for the next pass: it never undoes a release.
+   */
+  async pauseLogged(orgId: string): Promise<number> {
+    try {
+      const report = await this.#o.app.tenant(orgId, this.#scopeOptions(), ({ query }) =>
+        pausePending(query, orgId, { at: new Date(this.#now()), page: this.#checksPage }, (action, objectType, objectId, diff) =>
+          audit(query, orgId, action, objectType, objectId, diff),
+        ),
+      );
+      if (report.domains > 0) this.#o.logger.info('domains.checks_paused', { orgId, domains: report.domains, checksPaused: report.paused.length });
+      return report.paused.length;
+    } catch (error) {
+      if (this.#abort.signal.aborted) return 0;
+      if (error instanceof TooManyChecksError) this.#o.logger.warn('domains.checks_pause_too_many', { orgId, limit: error.limit });
+      else this.#o.logger.error('domains.checks_pause_failed', error, { orgId });
+      return 0;
+    }
   }
 
   /** The confirmed rows of a company whose last look is at least the interval old, oldest first (and step 2's page claims). */
@@ -388,7 +412,10 @@ export class ReverifySweep {
     if (look === 'unreachable') return { status: 'looked', look, decision: 'keep', pagesReleased: 0, checksPaused: 0 };
     const result = await this.#o.app.tenant(orgId, this.#scopeOptions(), (scope) => this.#settle(scope, row, stamp, look));
     if (result.status === 'looked' && result.decision === 'release') {
-      this.#o.logger.info('domains.reverify_released', { orgId, domainId: id, pagesReleased: result.pagesReleased, checksPaused: result.checksPaused });
+      // The release is committed; its pause follows in a transaction of its own (pending until done, see the top of the file).
+      const checksPaused = await this.pauseLogged(orgId);
+      this.#o.logger.info('domains.reverify_released', { orgId, domainId: id, pagesReleased: result.pagesReleased, checksPaused });
+      return { ...result, checksPaused };
     }
     return result;
   }
@@ -426,7 +453,6 @@ export class ReverifySweep {
             PageRow.parse(page),
           )
         : [];
-    if (look === 'not_found') await query(SERIALISE_COMPANY_SQL, [orgId]);
     const rows = (await query(ROWS_LOCK_SQL, [orgId])).map((entry) => DomainRow.parse(entry));
     const row = rows.find((entry) => entry.id === before.id);
     if (row === undefined) return { status: 'superseded', reason: 'gone' };
@@ -435,7 +461,6 @@ export class ReverifySweep {
     const [latest] = (await query(STREAK_SQL, [orgId, row.id, STREAK_ACTIONS, API_OUTCOME_ACTIONS])).map((entry) => StreakRow.parse(entry));
     const decision = decide(look, streakOf(latest, row.verified_at), stamp.getTime(), this.#params.graceMs);
     let pagesReleased = 0;
-    let checksPaused = 0;
     switch (decision.kind) {
       case 'keep':
         break;
@@ -456,7 +481,15 @@ export class ReverifySweep {
         if ((await query(RELEASE_SQL, [orgId, row.id, stamp])).length !== 1) throw new Error('domain reverify: a locked row with the stamp of this look was not released');
         await audit(query, orgId, REVERIFY_ACTIONS.released, 'domain', row.id, {
           before: { domain: row.domain, method: row.method, verified_at: iso(row.verified_at.getTime()), proof_missing_since: iso(decision.since) },
-          after: { domain: row.domain, method: row.method, verified_at: null, proof_missing_since: iso(decision.since), released_at: iso(stamp.getTime()) },
+          after: {
+            domain: row.domain,
+            method: row.method,
+            verified_at: null,
+            proof_missing_since: iso(decision.since),
+            released_at: iso(stamp.getTime()),
+            // T-353: the pause of the checks follows after the commit (pause.ts); pending until `domains.checks_paused` is written.
+            checks_pause: PAUSE_PENDING,
+          },
         });
         const others = confirmedOf(rows.filter((entry) => entry.id !== row.id));
         for (const page of pages) {
@@ -465,16 +498,11 @@ export class ReverifySweep {
           await releasePage(query, orgId, page, { domain_id: row.id, reason: 'proof_gone' });
           pagesReleased += 1;
         }
-        // The cloud checks over the limits of unconfirmed domains pause (T-353, pause.ts), in this transaction.
-        const paused = await pauseAfterRelease(query, { orgId, ended: row, remaining: others, at: stamp, page: this.#checksPage }, (objectId, diff) =>
-          audit(query, orgId, CLOUD_PAUSED_ACTION, 'check', objectId, diff),
-        );
-        checksPaused = paused.length;
         break;
       }
       default:
         throw new RangeError('domain reverify: unknown decision');
     }
-    return { status: 'looked', look, decision: decision.kind, pagesReleased, checksPaused };
+    return { status: 'looked', look, decision: decision.kind, pagesReleased, checksPaused: 0 };
   }
 }

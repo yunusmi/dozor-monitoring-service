@@ -13,7 +13,7 @@ import { type Claim, confirmedOf, lockCoveredClaims, releaseClaims, uncoveredCla
 import { domainsCreate, domainsDelete, domainsList, domainsVerify, MAX_DOMAINS } from './descriptors.ts';
 import { PROBE_GATE, type ProbeGate } from './gate.ts';
 import { DOMAIN_RULES, MAX_DOMAIN_LENGTH, parseDomain } from './name.ts';
-import { pauseOnRevoke, resumeOnConfirm } from './pause.ts';
+import { PAUSE_PENDING, pauseOnRevoke, resumeOnConfirm } from './pause.ts';
 import { afterLook, cooldownLeft, VERIFY_CAPS_OF, VERIFY_POLICY } from './policy.ts';
 import { loadDomain, loadDomains, lockDomains, serialiseCompany, shareCompany, type StoredDomain, type Tenant } from './store.ts';
 import { DOMAIN_VERIFIER, type DomainVerifier, type VerifyOutcome } from './verifier.ts';
@@ -80,13 +80,16 @@ export async function settleLook(id: string, stamp: Date, end: ProbeEnd<VerifyOu
   const [count] = await models.DomainVerification.update({ verifiedAt: next.verifiedAt }, { where: { id, lastCheckedAt: stamp }, transaction });
   if (count !== 1) throw new FoundationError('a locked domain row with the stamp of this look was not updated');
   const after = await reload(tenant, id);
-  await step.audit.record({ action: OUTCOME_ACTION, objectType: 'domain', objectId: id, before: domainAudit(row), after: { ...domainAudit(after), outcome } });
+  const entry = { action: OUTCOME_ACTION, objectType: 'domain', objectId: id, before: domainAudit(row), after: { ...domainAudit(after), outcome } };
+  let pending = false;
   if (row.verifiedAt !== null && after.verifiedAt === null) {
     if (!mayRevoke) throw new FoundationError('a look revoked a domain without the locks of its pages');
     const released = await releaseClaims(tenant, step.audit, uncoveredClaims(claims, row, confirmedOf(others), DOMAIN_RULES), { domainId: id, reason: 'proof_gone' });
     if (released.length > 0) step.afterCommit(() => evictDomains(released));
-    await pauseOnRevoke(tenant, step.audit, row, confirmedOf(others), stamp, page);
+    // A company with more checks a revoke may pause than `page`: the worker's sweep pauses them, marked in the entry of the outcome.
+    pending = (await pauseOnRevoke(tenant, step.audit, row, confirmedOf(others), stamp, page)) === 'deferred';
   }
+  await step.audit.record(pending ? { ...entry, after: { ...entry.after, checks_pause: PAUSE_PENDING } } : entry);
   if (row.verifiedAt === null && after.verifiedAt !== null) {
     if (!mayConfirm) throw new FoundationError('a look confirmed a domain without the lock of its company');
     await resumeOnConfirm(tenant, step.audit, after, confirmedOf(await loadDomains(tenant)));

@@ -37,7 +37,7 @@ import { COUNT_SCAN, COUNT_SCAN_LIMIT } from '../checks/unverified.ts';
 import { type Claim, confirmedOf, lockCoveredClaims, releaseClaims, uncoveredClaims } from '../domains/claims.ts';
 import { DOMAIN_RULES, isHostVerified, type VerifiedDomain } from '../domains/name.ts';
 import { afterLook, cooldownLeft, VERIFY_CAPS_OF, VERIFY_POLICY } from '../domains/policy.ts';
-import { pauseOnRevoke, resumeOnConfirm } from '../domains/pause.ts';
+import { PAUSE_PENDING, pauseOnRevoke, resumeOnConfirm } from '../domains/pause.ts';
 import { loadDomain, lockDomains, serialiseCompany, type StoredDomain } from '../domains/store.ts';
 import { DOMAIN_VERIFIER, type DomainVerifier, type VerifyOutcome } from '../domains/verifier.ts';
 import { PROBE_GATE, type ProbeGate } from '../domains/gate.ts';
@@ -339,15 +339,17 @@ export class StatusPagesController {
     if (count !== 1) throw new FoundationError('a locked domain row with the stamp of this look was not updated');
     const changed = await loadDomain(tenant, rowId, 'none');
     if (changed === null) throw new FoundationError('a domain written in this transaction is missing');
-    await step.audit.record({ action: OUTCOME_ACTION, objectType: 'domain', objectId: rowId, before: domainAudit(stored), after: { ...domainAudit(changed), outcome: look } });
+    const outcome = { action: OUTCOME_ACTION, objectType: 'domain', objectId: rowId, before: domainAudit(stored), after: { ...domainAudit(changed), outcome: look } };
     if (stored.verifiedAt !== null && changed.verifiedAt === null) {
       if (!mayRevoke) throw new FoundationError('a look revoked a domain without the locks of its pages');
       // The row is revoked (T-357, as the domains screen's settleLook): every page it covered that no other confirmed domain of the
       // company covers is released, this page too (audited `statusPages.domain.released`); its names leave the look-up after the COMMIT.
       const released = await releaseClaims(tenant, step.audit, uncoveredClaims(claims, stored, confirmedOf(others), DOMAIN_RULES), { domainId: rowId, reason: 'proof_gone' });
       if (released.length > 0) step.afterCommit(() => evictDomains(released));
-      // The cloud checks over the limits of unconfirmed domains pause, as after a revoke of the domains screen (T-353, domains/pause.ts).
-      await pauseOnRevoke(tenant, step.audit, stored, confirmedOf(others), stamp, this.scanLimit);
+      // The cloud checks over the limits of unconfirmed domains pause, as after a revoke of the domains screen (T-353, domains/pause.ts);
+      // a company with too many of them leaves the pause to the worker's sweep, marked in the entry of the outcome.
+      const paused = await pauseOnRevoke(tenant, step.audit, stored, confirmedOf(others), stamp, this.scanLimit);
+      await step.audit.record(paused === 'deferred' ? { ...outcome, after: { ...outcome.after, checks_pause: PAUSE_PENDING } } : outcome);
       // The page keeps what the release left it: a page another confirmed domain covers stays confirmed.
       const current = await reloadPage(tenant, pageId);
       return this.#movePage(tenant, step, current, changed, current.domainVerifiedAt !== null, look, stamp);
@@ -358,6 +360,7 @@ export class StatusPagesController {
     // domain row is locked; otherwise the rows are read unlocked, which is safe under the lock of this page: every change that ends a
     // confirmation (a revoke or DELETE of the domains screen, this settle, the worker's sweep) locks the pages it covers, this one
     // among them, before it writes its row, so it either committed before this page was locked or re-reads the page after this COMMIT.
+    await step.audit.record(outcome);
     if (stored.verifiedAt === null && changed.verifiedAt !== null) {
       if (!mayConfirm) throw new FoundationError('a look confirmed a domain without the lock of its company');
       // Paused checks this confirmation covers again resume (T-353, domains/pause.ts).

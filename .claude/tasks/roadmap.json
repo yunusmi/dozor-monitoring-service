@@ -14093,7 +14093,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/overview/OverviewPage.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "G1 \"Новая проверка\" works",
         "A1 wide-layout button opens it",

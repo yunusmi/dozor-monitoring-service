@@ -1,6 +1,6 @@
 // The only file of this feature that imports @dozor/contracts. Everything else imports from here.
-import { EnvKey, IanaTimeZone, LIMITS, Name, REGIONS, toClient } from '@dozor/contracts/common';
-import { Agent, CreateAgentRequest, CreatedAgent } from '@dozor/contracts/agents';
+import { EnvKey, IanaTimeZone, LIMITS, Name, REGIONS, SERVICE_TYPES, toClient } from '@dozor/contracts/common';
+import { Agent, AgentDiscoveries, CreateAgentRequest, CreatedAgent, MAX_AGENT_DISCOVERIES } from '@dozor/contracts/agents';
 import { CreateCheckRequest, TestCheckRequest, TestCheckResponse } from '@dozor/contracts/checks';
 import { CreateOrgRequest, MAX_ENVIRONMENTS_AT_CREATE, Org, PRODUCTION_KEY } from '@dozor/contracts/orgs';
 import { CreateServiceRequest, Service } from '@dozor/contracts/services';
@@ -25,19 +25,37 @@ export interface CreateOrgBody {
   readonly environments: readonly EnvInput[];
 }
 
-/** Body of `POST /services` of the quick list: an http service with one address in one environment. */
+/** A type of service (the contract's list). */
+export type ServiceKind = (typeof SERVICE_TYPES)[number];
+const SERVICE_KINDS: ReadonlySet<string> = new Set(SERVICE_TYPES);
+export const isServiceKind = (v: string): v is ServiceKind => SERVICE_KINDS.has(v);
+
+/**
+ * Body of `POST /services` in one environment: the quick list of O3 (an http service with its address) or a service found by the agent
+ * in O4 (its type, no address: the address of a service is a cloud one, and a found host is usually an internal IP).
+ */
 export interface CreateServiceBody {
   readonly name: string;
-  readonly type: 'http';
-  readonly envs: readonly { readonly env_id: string; readonly base_url: string; readonly enabled: true }[];
+  readonly type: ServiceKind;
+  readonly envs: readonly { readonly env_id: string; readonly base_url: string | null; readonly enabled: true }[];
 }
 
-/** Body of `POST /services/{id}/checks`: a GET of the path, answer 2xx, from two cloud locations (interim; min_locations is the contract default, 2). */
-export interface CreateCheckBody {
+/** `POST /services/{id}/checks` of O3: a GET of the path, answer 2xx, from two cloud locations (interim; min_locations is the contract default, 2). */
+export interface HttpCheckBody {
   readonly kind: 'http';
   readonly config: { readonly method: 'GET'; readonly path: string; readonly expect: { readonly status: '2xx' } };
   readonly run_from: readonly ['fra', 'hel'];
 }
+
+/** `POST /services/{id}/checks` of O4: is the found host:port reachable from the agent that found it (one location, so one confirms). */
+export interface AgentTcpCheckBody {
+  readonly kind: 'tcp';
+  readonly config: { readonly host: string; readonly port: number };
+  readonly run_from: readonly [`agent:${string}`];
+  readonly min_locations: 1;
+}
+
+export type CreateCheckBody = HttpCheckBody | AgentTcpCheckBody;
 
 /** Body of `POST /checks/test` for a reachability probe of host and port: the only probe the API runs before the service exists. */
 export interface TcpProbeBody {
@@ -98,17 +116,51 @@ export function parseProbe(raw: unknown): ProbeAnswer | null {
   return isHttpStatus(status) && isTime(latencyMs) ? { ok, status, latencyMs } : null;
 }
 
-/** One host:port the agent found in its network (as the agent protocol's `discover.result` item; the REST shape is T-252's). */
+/**
+ * One service the agent found in its network (`GET /agents/{id}/discoveries` item). `kind` is kept as the server sent it: a kind this
+ * client does not know (a newer server) is shown, never offered as a check.
+ */
 export interface DiscoveredEntry {
   readonly kind: string;
   readonly host: string;
   readonly port: number;
 }
 
+/** What the agent found last. `reportedAt` null: the agent has reported nothing yet (discovery off, still scanning, an older agent). */
+export interface Discoveries {
+  readonly reportedAt: string | null;
+  readonly items: readonly DiscoveredEntry[];
+}
+
+const CLIENT_DISCOVERIES = toClient(AgentDiscoveries);
+const MAX_HOST = 253;
+const MAX_KIND = 64;
+const isPort = (v: number): boolean => Number.isInteger(v) && v >= 1 && v <= 65535;
+
+/**
+ * The answer of `GET /agents/{agentId}/discoveries`, or null when it does not match the contract. The client schema keeps no bounds, so
+ * they are checked here: an answer for another agent, more items than the contract allows, an empty or too long host or kind, a port
+ * that is not 1-65535 make the whole answer unreadable (never a NaN port or a list of a million rows on the screen).
+ */
+export function parseDiscoveries(raw: unknown, agentId: string): Discoveries | null {
+  const parsed = CLIENT_DISCOVERIES.safeParse(raw);
+  if (!parsed.success) return null;
+  const { agent_id: id, discovered_at: at, items } = parsed.data;
+  if (id.toLowerCase() !== agentId.toLowerCase() || items.length > MAX_AGENT_DISCOVERIES) return null;
+  const out: DiscoveredEntry[] = [];
+  for (const { kind, host, port } of items) {
+    if (kind === '' || kind.length > MAX_KIND || host === '' || host.length > MAX_HOST || !isPort(port)) return null;
+    out.push({ kind, host, port });
+  }
+  return { reportedAt: at, items: out };
+}
+
 /** A registered agent as the wizard needs it. The token and the commands are shown once and kept only in the memory of the screen. */
 export interface CreatedAgentInfo {
   readonly id: string;
   readonly name: string;
+  /** The environments the agent was registered for. */
+  readonly envIds: readonly string[];
   readonly token: string;
   readonly install: { readonly docker: string; readonly helm: string; readonly binary: string };
 }
@@ -117,7 +169,7 @@ export function parseCreatedAgent(raw: unknown): CreatedAgentInfo | null {
   const parsed = CLIENT_CREATED_AGENT.safeParse(raw);
   if (!parsed.success) return null;
   const { agent, token, install } = parsed.data;
-  return { id: agent.id, name: agent.name, token, install: { docker: install.docker, helm: install.helm, binary: install.binary } };
+  return { id: agent.id, name: agent.name, envIds: [...agent.env_ids], token, install: { docker: install.docker, helm: install.helm, binary: install.binary } };
 }
 
 /** The agent list answer, reduced to "which agents are online". Rows that do not match the contract make the answer unreadable. */
@@ -157,3 +209,6 @@ export function assertProbeBody(body: ProbeBody): void {
 export function assertCheckBody(body: CreateCheckBody): void {
   CreateCheckRequest.parse(body);
 }
+/** The same schemas as a question: may this body be sent at all (a found item the contract refuses is not offered). */
+export const serviceBodyIsValid = (body: CreateServiceBody): boolean => CreateServiceRequest.safeParse(body).success;
+export const checkBodyIsValid = (body: CreateCheckBody): boolean => CreateCheckRequest.safeParse(body).success;

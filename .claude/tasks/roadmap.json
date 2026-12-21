@@ -15035,6 +15035,29 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-417",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Flaky O1 focus test under load (found during the main gate after T-392): onboarding.test.tsx 'each step puts the focus on its heading' checks document.activeElement right after findByRole, before the focus effect ran",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/onboarding/onboarding.test.tsx"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "the focus assertions wait for the effect",
+        "the test still fails when the step heading is not focused"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-21T23:34:19.504Z"
     }
   ]
 }

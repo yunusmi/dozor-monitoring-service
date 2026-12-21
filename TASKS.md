@@ -301,6 +301,7 @@
 | T-414 | T3 agents page and the agent read discovery networks through the shared contracts validator (found during T-412): T3 web accepts IPv6, host bits and ranges over 4096 addresses that the agent refuses … | frontend | T-412 | 🟡 IN_PROGRESS |  |  |
 | T-415 | Pushes carry the company id and Android alert actions use it (found during T-394): a session-path Ack/Escalate/Snooze on a page from another company goes to the currently chosen company and gets 404 | mobile | T-394 | 🟡 IN_PROGRESS |  |  |
 | T-416 | Store and honour the personal M5 Recovery switch (found during T-392): table user_notification_settings (migration 0004-17), GET/PUT /me/notification-rules read and write recovery with audit, the wor… | backend | T-392 | ⬜ TODO |  |  |
+| T-417 | Flaky O1 focus test under load (found during the main gate after T-392): onboarding.test.tsx 'each step puts the focus on its heading' checks document.activeElement right after findByRole, before the… | frontend |  | 🔍 IN_REVIEW |  |  |
 
 ## Phase 2 — Foundation
 

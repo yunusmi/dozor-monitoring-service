@@ -19,10 +19,12 @@ must have arrived after that owner registered. Anything else answers "sign in" a
 acted on with user B's session on a shared phone. A sign-out or a session of another account also clears the shade, closes D1 and
 drops a pending incident link. The server side (the device token moving to the newest user, a recipient id in the push) is T-314.
 
-## Not wired yet
-- The FCM service: the firebase-messaging dependency waits for the owner (Q-115). `PushEntry.onMessage` / `onNewToken` are the
-  entry points; nothing calls them until then, so no push is received and no device is registered (and so the session fallback
-  never applies).
+## FCM (T-373)
+- `DozorMessagingService.kt`: the `FirebaseMessagingService`, a shell over `FcmBridge.kt` (pure, JVM-tested). The bridge drops
+  what is not a page (no data, topic, oversized, no incident and no text), parses and stamps a page and hands it to
+  `AlertsGraph.onPage` ([PushSink]); a token the server would accept goes to `AlertsGraph.onNewPushToken` (stored, then
+  `POST /me/devices`). Logs carry a fixed outcome code only. Without the Firebase config file (see the app README) the service is
+  never called.
 
 ## Interim choices (owner decides in Q-116)
 Each is the current behaviour, kept until the owner answers.

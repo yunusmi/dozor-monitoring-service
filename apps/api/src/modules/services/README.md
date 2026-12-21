@@ -13,7 +13,7 @@ GET    /environments/archived               → [Environment + {archived_at, res
 DELETE /environments/{id}                    → 204 (archive, Q-65)                environments.delete (admin)      TODO-contracts
 POST   /environments/{id}/restore            → 200 Environment (within 30 days)  environments.delete (admin)      TODO-contracts
 POST   /environments/{id}/copy[?dry_run=true] {name, key, rewrite:{from,to}, copy:{checks,rules,secrets,oncall}}
-       → 201 Environment | dry_run: 200 {items[{service_id, service_name, from_url, to_url, matched}]}   environments.copy (admin)
+       → 201 Environment + {report} | dry_run: 200 {items[{service_id, service_name, from_url, to_url, matched}], report}   environments.copy (admin)
 GET    /services?env=&type=&cursor=&limit=   → {items: Service[], next_cursor}    services.view (objects)
 POST   /services {name, type, owner_team?, managed_by?, envs?[{env_id, base_url, enabled}]} → 201 Service   services.manage
 GET    /services/{id}                        → Service                            services.view (objects)
@@ -70,8 +70,26 @@ against the rules of core, field named), `conflict` (taken name or key, `prod`/`
   (`enabled: false`), so the new environment never checks a host of the source before a person edits it. The dry-run preview lists
   services with an address. `copy.checks`: checks with an own list naming the source also get the new environment; without it,
   checks that follow their service are pinned to the environments it had before. `copy.secrets`: the values of the source are
-  decrypted and encrypted again for the new environment. `copy.oncall`: copies the on-call switch. `copy.rules` and the on-call
-  schedules are not copied (T-179). The dry run is audited as `environments.copy_preview`.
+  decrypted and encrypted again for the new environment. `copy.oncall`: copies the on-call switch. The dry run is audited as
+  `environments.copy_preview`.
+- **Copy: alert rules and on-call (T-179, Q-84 accepted 2026-12-20).** `copy.rules` (default true) copies the alert rules of the
+  source environment, its row of `alert_rule_overrides` (G2 `/alert-rules`, T-310): written for the new environment inside the
+  database (`INSERT ... SELECT`), exactly as stored. A source without its own rules copies nothing: both environments follow the
+  company defaults. With `copy.rules: false` the new environment gets no override. The thresholds, flapping and locations that are
+  columns of a check are not separate: a check is one row for every environment it runs in, so they go with `copy.checks` (Q-84:
+  "thresholds together with the checks"). Alert rules name no channel and no secret, so there are no references to carry or drop.
+  On-call schedules and escalation policies belong to the company (no environment in DATA_MODEL) and are never copied; with
+  `copy.oncall` the copy says so. Every dry run and every copy answers `report: {rules: {requested, source_has_rules, source,
+  copied}, not_copied: [{part: 'oncall_schedules' | 'escalation_policies', reason: 'company_wide'}]}` (`not_copied` empty without
+  `copy.oncall`); the audit entry (`environments.copy_preview` / `environments.copy`) carries the same. `source` is the stored
+  rules read by the contract schema of an override, null when there are none or the stored document does not pass it (it is copied as
+  stored all the same; `source_has_rules` stays true). The copy asks core `canChange(member, 'rules.manage', new rule of the new
+  environment)`, as PUT /alert-rules would; an admin always passes.
+  **Locks:** the rules are read after the company row (NO KEY UPDATE, the first lock of a copy) and, for a copy, FOR SHARE until the
+  COMMIT. PUT /alert-rules takes the company row first too, so a change of rules and a copy run one after the other and the copy copies
+  what is committed (`services.integration.ts`, race test). The dry run takes no lock. Known limit outside this module: PUT
+  /alert-rules replaces the whole document, so a client that read the rules before a copy and saves after it removes the override of
+  the new environment (no If-Match in that contract).
   **Open decision (review M4):** with `copy.checks: false`, a check of a copied service without an own list (it follows its service)
   would start running in the new environment, because the service gets a row there. To keep it out, its `env_ids` are set to the
   environments the service had before the copy: a change to the SOURCE checks (they no longer follow new environments of their
@@ -103,7 +121,7 @@ against the rules of core, field named), `conflict` (taken name or key, `prod`/`
 
 ## Not done here
 
-- Readers outside this module skipping `archived_at`, and the janitor: T-177. `copy.rules`: T-179. Token reads in core: T-178.
+- Readers outside this module skipping `archived_at`, and the janitor: T-177. Token reads in core: T-178.
 - An address only an agent may use (`address_via: agent`, Q-39) cannot be set through the API: the contract has no field for it.
 
 ## SSL checks that follow an address (T-200, `ssl-auto.ts`)

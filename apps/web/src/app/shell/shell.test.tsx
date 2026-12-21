@@ -168,6 +168,20 @@ describe('company and environment switcher', () => {
     expect(JSON.parse(localStorage.getItem('dozor.scope') ?? 'null')).toEqual({ companyId: '00000000-0000-4000-8000-0000000000a1', envId: '00000000-0000-4000-8000-0000000000b2' });
   });
 
+  it('the name is the visible text with the purpose before it: no aria-label that hides it (axe label-content-name-mismatch, T-375 D8)', async () => {
+    await app(1440);
+    const trigger = screen.getByRole('button', { name: 'Компания и окружение: Acme, production' });
+    expect(trigger.hasAttribute('aria-label')).toBe(false);
+    expect(trigger.hasAttribute('aria-labelledby')).toBe(false);
+    // what a sighted user reads, in order, is inside the name
+    const visible = [...trigger.querySelectorAll('.app-switcher-text *')]
+      .filter((el) => el.closest('.dz-sr-only') === null)
+      .flatMap((el) => [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent ?? ''))
+      .filter((s) => s.trim() !== '');
+    expect(visible).toEqual(['Acme', 'production']);
+    expect('Компания и окружение: Acme, production').toContain(visible.join(', '));
+  });
+
   it('Escape closes the menu and returns focus to the button', async () => {
     await app(1440);
     const trigger = screen.getByRole('button', { name: /Компания и окружение/ });

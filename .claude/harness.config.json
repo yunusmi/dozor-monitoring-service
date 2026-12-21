@@ -160,11 +160,11 @@
         "note": "no Xcode here: the owner builds and tests on a MacBook (xcodegen generate, xcodebuild test); CI on macOS later"
       },
       {
-        "name": "Android app build on a Mac",
+        "name": "Android app build on this laptop",
         "paths": [
           "apps/android/**"
         ],
-        "note": "no JDK here: the owner builds and tests on a MacBook (gradle sync, testLiveDebugUnitTest, testDemoDebugUnitTest, assembleLiveRelease); CI later"
+        "note": "by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later"
       }
     ]
   }

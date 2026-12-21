@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { EnvKey, LIMITS, NONE, Name, QueryFlag, Timestamp, USER, Uuid, defineEndpoint, list, text } from '../common/index.ts';
+import { EnvKey, JsonPayload, LIMITS, NONE, Name, QueryFlag, Timestamp, USER, Uuid, defineEndpoint, list, text } from '../common/index.ts';
 
 export const Environment = z.object({
   id: Uuid,
@@ -46,7 +46,35 @@ export const CopyPreviewItem = z.object({
   /** False: the host did not match `from`, the address is copied as is and needs a manual edit. */
   matched: z.boolean(),
 });
-export const CopyPreview = z.object({ items: list(CopyPreviewItem, 1000) });
+/**
+ * T-179 (Q-84, owner 2026-12-20): `copy.rules` copies the alert rules of the source environment (its override of the company
+ * defaults) to the new one; the thresholds, flapping and locations of a check are columns of the check and go with it (`copy.checks`).
+ * `source_has_rules`: the source has its own rules; without them both environments follow the company defaults. `source`: those
+ * rules as `GET /alert-rules` shows them (the `rules` of an override of `@dozor/contracts/alerting`; a domain imports no other
+ * domain, so here a bounded JSON object), or null when there are none or the stored document does not pass that schema (it is
+ * copied as stored all the same).
+ * `copied`: the copy writes them for the new environment (requested and the source has some). Rules name no channel and no secret.
+ */
+export const CopyRules = z.object({
+  requested: z.boolean(),
+  source_has_rules: z.boolean(),
+  source: JsonPayload.nullable(),
+  copied: z.boolean(),
+});
+/**
+ * Parts asked for that a copy does not copy. `oncall_schedules` and `escalation_policies` (with `copy.oncall`): they belong to the
+ * company, not to an environment (DATA_MODEL), and serve every environment whose on-call is switched on; `copy.oncall` copies that
+ * switch. Reason `company_wide`.
+ */
+export const COPY_NOT_COPIED_PARTS = ['oncall_schedules', 'escalation_policies'] as const;
+export const COPY_NOT_COPIED_REASONS = ['company_wide'] as const;
+export const CopyNotCopied = z.object({ part: z.enum(COPY_NOT_COPIED_PARTS), reason: z.enum(COPY_NOT_COPIED_REASONS) });
+/** What the copy does besides the services: in the dry-run preview and in the answer of the copy (T-179). */
+export const CopyReport = z.object({ rules: CopyRules, not_copied: list(CopyNotCopied, COPY_NOT_COPIED_PARTS.length) });
+/** `report`: always sent by servers since T-179 (optional for older ones). */
+export const CopyPreview = z.object({ items: list(CopyPreviewItem, 1000), report: CopyReport.optional() });
+/** The answer of a copy: the new environment and, since T-179, what was copied besides the services. */
+export const CopiedEnvironment = Environment.extend({ report: CopyReport.optional() });
 
 /** Environments */
 export const environmentsList = defineEndpoint({ ...NONE, id: 'environments.list', action: 'view', method: 'GET', path: '/api/v1/environments', auth: USER, response: list(EnvironmentListItem, LIMITS.environments), summary: 'Environments' });
@@ -65,7 +93,7 @@ export const environmentsCopy = defineEndpoint({
     query: CopyEnvironmentQuery,
     body: CopyEnvironmentRequest,
     // dry_run=true answers 200 with the preview and creates nothing; otherwise 201 with the new environment.
-    response: Environment,
+    response: CopiedEnvironment,
     alsoResponds: [{ status: 200, contentType: 'application/json', schema: CopyPreview, binary: false }],
     summary: 'Copy an environment with host rewriting; dry_run=true returns the preview',
   });

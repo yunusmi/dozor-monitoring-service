@@ -28,6 +28,15 @@ class HttpAuthSourceTest {
     }
 
     @Test
+    fun loginSendsOnlyEmailAndPasswordNeverRemember() = runBlocking {
+        // `remember` is the web form's "Запомнить на 30 дней" (a longer cookie); the apps keep their refresh token instead (T-162, T-230).
+        val t = FakeTransport { reply(200, SESSION_JSON) }
+        source(t).login("a@b.test", "pw")
+        assertEquals("""{"email":"a@b.test","password":"pw"}""", t.requests.single().body)
+        assertFalse(t.requests.single().body.orEmpty().contains("remember"))
+    }
+
+    @Test
     fun loginAskingForMfaCarriesTheTicket() = runBlocking {
         val t = FakeTransport { reply(200, """{"mfa_required":true,"mfa_ticket":"tk-1"}""") }
         val outcome = source(t).login("a@b.test", "pw") as LoginOutcome.MfaRequired

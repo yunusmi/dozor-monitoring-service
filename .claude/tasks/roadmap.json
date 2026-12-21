@@ -12705,7 +12705,8 @@
         "apps/api/src/modules/checks/**",
         "packages/core/src/checks/**",
         "apps/api/src/modules/status/status.controller.ts",
-        "apps/api/src/modules/status/status.integration.ts"
+        "apps/api/src/modules/status/status.integration.ts",
+        "packages/database/src/models/core/values.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -13187,12 +13188,14 @@
         "apps/web/src/features/states/**",
         "apps/web/src/features/checks/**",
         "apps/web/src/features/heartbeat/**",
-        "apps/web/src/features/onboarding/**"
+        "apps/web/src/features/onboarding/**",
+        "apps/web/src/features/agents/source.ts"
       ],
       "status": "TODO",
       "acceptance": [
         "each change tested",
-        "no API change unless reported first"
+        "no API change unless reported first",
+        "from T-353: the not-running reason domain_revoked has a ru/en label (features/agents/source.ts lists reasons)"
       ],
       "evidence": [],
       "review": null,
@@ -13393,15 +13396,16 @@
         "apps/web/src/features/overview/**",
         "apps/web/src/app/shell/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "each defect fixed with a test",
         "the matching e2e steps pass"
       ],
       "evidence": [
-        "bc99cd60: web unit 2306 (87 files), lint/typecheck clean, check-diff OK, gate GREEN; E2E pending (Docker down); D8 archive + palette -> T-377, D4 guard -> T-374"
+        "bc99cd60: web unit 2306 (87 files), lint/typecheck clean, check-diff OK, gate GREEN; E2E pending (Docker down); D8 archive + palette -> T-377, D4 guard -> T-374",
+        "bc99cd60; web unit 2306, reviewer targeted 490/490 on the merged branch; check-diff OK; gate GREEN"
       ],
-      "review": null,
+      "review": "r1 ACCEPT (a27342f2696aa1a85), no blockers; minors in MINORS.md; E2E steps rerun with T-374 when the stand is up",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",

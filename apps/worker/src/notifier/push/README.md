@@ -32,8 +32,7 @@ node:crypto, APNs goes over node:http2, FCM over the global fetch.
 - **Routing fields.** `recipient` (T-314: the user id of the person paged) and `org_id` (T-415: the id of the company of the row,
   stamped by `PushSender.handle` on every page, channel tests included) go in the FCM data of every message and in the APNs `dozor`
   part. The app sends `org_id` as `X-Dozor-Org` when it acts on a page with its session (a page of another company than the chosen
-  one). Only the id, never the company name. Not yet in `@dozor/contracts/push` `PushData` (zod strips it; the apps read it as an
-  optional field).
+  one). Only the id, never the company name. Contracts: `PushData.org_id` (optional, additive).
 - **Logs.** Ids, platforms and reason codes only; never a device token, an action token, a key or a text.
 
 ## Channel tests (T-333)

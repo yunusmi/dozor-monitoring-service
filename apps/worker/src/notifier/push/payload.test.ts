@@ -224,7 +224,7 @@ describe('the company of the page (T-415): its id, so the app acts with the sess
     for (const page of [content({ recipient: USER, orgId: ORG }), content({ recipient: USER, orgId: ORG, event: 'recovery', actionToken: null })]) {
       const { payload } = apnsMessage(page, true);
       expect(payload['dozor']).toMatchObject({ recipient: USER, org_id: ORG });
-      expect(ApnsPayload.safeParse(payload).success).toBe(true);
+      expect(ApnsPayload.parse(payload).dozor?.org_id).toBe(ORG);
     }
   });
 
@@ -238,7 +238,7 @@ describe('the company of the page (T-415): its id, so the app acts with the sess
     const before = fcmMessage(content({ recipient: USER })).data;
     const incident = fcmMessage(content({ recipient: USER, orgId: ORG })).data;
     expect(incident).toEqual({ ...before, org_id: ORG });
-    expect(FcmDataMessage.safeParse({ data: incident }).success).toBe(true);
+    expect(FcmDataMessage.parse({ data: incident }).data.org_id).toBe(ORG);
     const notice = fcmMessage(content({ recipient: USER, orgId: ORG, event: 'round_invalid', incident: null, actionToken: null })).data;
     expect(Object.keys(notice).sort()).toEqual(['alert_body', 'alert_title', 'event', 'org_id', 'recipient', 'severity']);
     expect(notice['org_id']).toBe(ORG);

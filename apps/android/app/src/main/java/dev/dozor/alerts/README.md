@@ -47,7 +47,9 @@ Since T-415 every page carries `org_id`, the id of its company (never its name).
 `SessionActions.lookup` and `perform`, so the session path sends `X-Dozor-Org` of the page's company, not of the company chosen in
 the app (under another company the incident is "not found"). A page without it (a server before T-415) leaves the company to the
 session (the chosen one). The token path needs nothing: the server takes the company from the token.
-WIP: `ContainerSessionActions` does not forward it yet; that needs `IncidentsRepository` (outside these owns).
+`ContainerSessionActions` hands it to `IncidentsRepository.perform(org = ...)` (the queued action keeps it, `QueuedAction.org`) and
+`IncidentsRepository.get(id, org)` (the level lookup, `ApiClient.forCompany`). A press on a page without a company before the company
+list of the session is read (a cold start) is queued, not refused, and goes out once a company is known.
 
 ## Time of a press
 The token request and the level lookup are bounded (3.5 s each). The session step after them (its request, then its offline queue)

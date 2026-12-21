@@ -330,10 +330,9 @@ private class ContainerSessionActions(private val c: AppContainer, private val o
         return SessionOwner(user.id, origin() ?: return null)
     }
 
-    // T-415 WIP: [org] is not forwarded yet. It needs IncidentsRepository.perform/get to take the company of the page (outside the
-    // owns of T-415; an owns extension is requested). Until then both act in the company chosen in the app, as before T-415.
+    // T-415: both act in the company of the page ([org], X-Dozor-Org), not in the one chosen in the app; null: the chosen one.
     override suspend fun lookup(incidentId: String, org: String?): IncidentSnapshot {
-        val incident = c.incidents.get(incidentId).incident
+        val incident = c.incidents.get(incidentId, org).incident
         return IncidentSnapshot(incident.escalationLevel, incident.isOpen)
     }
 
@@ -343,6 +342,7 @@ private class ContainerSessionActions(private val c: AppContainer, private val o
             incidentId,
             minutes = if (action == AlertAction.SNOOZE) snoozeMinutes else null,
             expectLevel = if (action == AlertAction.ESCALATE) expectLevel else null,
+            org = org,
         )
 
     companion object {

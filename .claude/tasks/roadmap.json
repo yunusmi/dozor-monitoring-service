@@ -13243,7 +13243,11 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/heartbeat/**",
         "apps/web/src/features/onboarding/**",
-        "apps/web/src/features/agents/source.ts"
+        "apps/web/src/features/agents/source.ts",
+        "apps/web/src/features/overview/overview.test.tsx",
+        "apps/web/src/features/agents/AgentsPage.tsx",
+        "apps/web/src/features/agents/messages.ts",
+        "apps/web/src/features/agents/agents.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

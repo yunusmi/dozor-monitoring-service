@@ -131,6 +131,22 @@ describe('T3 agents', () => {
     expect(within(row).getByText('агент удалён')).toBeTruthy();
   });
 
+  it('T-353/T-368: a check paused by a revoked domain says so in ru and en; a reason newer than this client is still unknown', async () => {
+    const notRunning = [
+      { id: 'c1000000-0000-4000-8000-000000000001', name: 'GET /health', serviceName: 'shop', reason: 'domain_revoked' },
+      { id: 'c1000000-0000-4000-8000-000000000002', name: 'GET /ping', serviceName: 'shop', reason: 'quota_gone' },
+    ];
+    await page(createFakeAgentsSource({ notRunning }));
+    let table = await screen.findByRole('table', { name: 'Проверки без агента' });
+    expect(within(within(table).getByText('GET /health').closest('tr') as HTMLElement).getByText('подтверждение домена отозвано')).toBeTruthy();
+    expect(within(within(table).getByText('GET /health').closest('tr') as HTMLElement).queryByText('причина неизвестна')).toBeNull();
+    expect(within(within(table).getByText('GET /ping').closest('tr') as HTMLElement).getByText('причина неизвестна')).toBeTruthy();
+    cleanup();
+    await page(createFakeAgentsSource({ notRunning }), { role: 'owner', locale: 'en' });
+    table = await screen.findByRole('table', { name: 'Checks without an agent' });
+    expect(within(within(table).getByText('GET /health').closest('tr') as HTMLElement).getByText('domain confirmation revoked')).toBeTruthy();
+  });
+
   it('removing an agent asks, keeps Cancel first, and the checks appear as not running', async () => {
     const source = createFakeAgentsSource({ notRunning: [] });
     await page(source);

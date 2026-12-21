@@ -25,8 +25,9 @@ import type { NoticeBannerProps } from './Banners';
  *                     person_without_contact) are not readable through the API, so they are not part of this signal.
  *   new version       GAP: no endpoint tells the version of Dozor or what changed; not wired.
  *
- * Interim parameters (open product questions, one place to change, passed explicitly by the screen):
- *   `secretWithinDays` how early an expiring secret is shown (the mockup shows 20 days left; SSL checks warn at 14 by default).
+ * Parameters (one place to change, passed explicitly by the screen):
+ *   `secretWithinDays` how early an expiring secret is shown: 14 days, like the SSL warning of the API (`ssl_expiring`); the owner
+ *                      accepted this for T-343 on 2026-12-20 (T-368). The 20 days left of the mockup are sample data only.
  *   `maxAgents`        how many agent banners are shown before the rest is counted in one line.
  *   `maxChannels`      how many Telegram banners are shown before the rest is counted in one line (the mockup shows one).
  */
@@ -35,7 +36,7 @@ export interface NoticeParams {
   readonly maxAgents: number;
   readonly maxChannels: number;
 }
-export const INTERIM_NOTICE_PARAMS: NoticeParams = { secretWithinDays: 30, maxAgents: 3, maxChannels: 3 };
+export const INTERIM_NOTICE_PARAMS: NoticeParams = { secretWithinDays: 14, maxAgents: 3, maxChannels: 3 };
 
 export interface AgentSignal {
   readonly id: string;

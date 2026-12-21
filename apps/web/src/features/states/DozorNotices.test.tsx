@@ -127,7 +127,7 @@ describe('X8: the Telegram banner fed by GET /telegram/problems', () => {
     expect(titles[0]).toContain('Агент dev-box не на связи 14 мин');
     expect(titles[1]).toContain('Telegram не принимает сообщения · Дежурные');
     expect(titles[1]).toContain('Бота удалили из чата. 3 алерта ждут в очереди и будут погашены через 60 мин.');
-    expect(titles[2]).toContain('Секрет yc-root-ca истекает через 20 дней');
+    expect(titles[2]).toContain('Секрет yc-root-ca истекает через 12 дней');
   });
 
   it('English', async () => {

@@ -6,9 +6,10 @@ import type { SessionBootstrap, SessionCompany, SessionEnvironment, SessionUser 
 export interface HttpBootstrapOptions {
   client: ApiClient;
   /**
-   * Path that lists the companies of the user with their role and environments. OPEN QUESTION for the API: the documented API has
-   * `GET /me` and `GET /orgs/{org}` but no list of the user's companies and no "who is on call now" call. No default is invented:
-   * the caller names the path; the expected answer is `{items: [{id, name, slug, timezone, role, environments: [{id, key, name}]}]}`.
+   * Path that lists the companies of the user with their role and environments: `/me/orgs` (contract `me.orgs.list` of
+   * @dozor/contracts/me, T-374). The answer is
+   * `{items: [{id, name, slug, timezone, role, env_scope, environments: [{id, key, name}]}], truncated}` (`truncated`: the person is in
+   * more than MAX_ME_ORGS companies; the panel shows the first ones and does not read the flag yet); parseCompanies reads it (session.test.ts checks it against the contract). The caller names the path (assumptions.ts).
    */
   companiesPath: string;
 }
@@ -65,7 +66,7 @@ export function createHttpBootstrap(options: HttpBootstrapOptions): SessionBoots
       const companies = await client.request({ path: companiesPath, signal, parse: parseCompanies });
       return { user, companies };
     },
-    // No endpoint for it exists yet: honest "unknown" instead of an invented call. The shell shows "nobody is known".
+    // No "who is on call now" endpoint exists yet: honest "unknown" instead of an invented call. The shell shows "nobody is known".
     loadOnCall() {
       return Promise.resolve(null);
     },

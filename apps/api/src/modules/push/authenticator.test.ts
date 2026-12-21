@@ -135,7 +135,10 @@ describe('ActionTokenAuthenticator', () => {
 
   it('a malformed or unknown dz_ack_ token is token_invalid', async () => {
     const w = world();
-    expect(await codeOf(w.authenticator.authenticate(w.request(`${w.token.slice(0, -1)}x`)))).toBe('token_invalid');
+    // The last character replaced by one that always differs (a random token may already end in 'x').
+    const altered = `${w.token.slice(0, -1)}${w.token.endsWith('x') ? 'y' : 'x'}`;
+    expect(altered).not.toBe(w.token);
+    expect(await codeOf(w.authenticator.authenticate(w.request(altered)))).toBe('token_invalid');
     expect(await codeOf(w.authenticator.authenticate(w.request(issueToken('ack').token.expose())))).toBe('token_invalid');
     expect(w.table[0]?.used_at).toBeNull();
   });

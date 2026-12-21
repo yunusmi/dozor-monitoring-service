@@ -1846,6 +1846,103 @@ describe('0004-13: the pause of the cloud runs of a check (T-353)', () => {
   });
 });
 
+describe('0004-14: the environments a person reaches, in the scope of the account (T-374)', () => {
+  const FILE = '0004-14-environments-own-read.cjs';
+  const step = frame.migration(FILE, stepsOf(FILE));
+  const orgX = '00000000-0000-4000-8000-000000003741';
+  const orgY = '00000000-0000-4000-8000-000000003742';
+  const prodX = '00000000-0000-4000-8000-000000037411';
+  const stageX = '00000000-0000-4000-8000-000000037412';
+  const prodY = '00000000-0000-4000-8000-000000037421';
+  const limited = '00000000-0000-4000-8000-00000003741a';
+  const owner = '00000000-0000-4000-8000-00000003741b';
+  const elsewhere = '00000000-0000-4000-8000-00000003742c';
+  /** One transaction of dozor_app with this context (app.org_id left unset for null). */
+  const asApp = async <T>(org: string | null, user: string | null, work: (client: pg.Client) => Promise<T>): Promise<T> =>
+    withClient('dozor_app', async (client) => {
+      await client.query('BEGIN');
+      try {
+        if (org !== null) await client.query(`SELECT set_config('app.org_id', $1, true)`, [org]);
+        if (user !== null) await client.query(`SELECT set_config('app.user_id', $1, true)`, [user]);
+        const result = await work(client);
+        await client.query('COMMIT');
+        return result;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      }
+    });
+  /** The environments the account `user` sees with no company set: what GET /me/orgs reads. */
+  const reached = (user: string): Promise<string[]> =>
+    asApp(null, user, async (app) => (await app.query<{ id: string }>('SELECT id FROM public.environments ORDER BY id')).rows.map((row) => row.id));
+  const join = (org: string, user: string, role: string, scope: string[] | null): Promise<unknown> =>
+    asApp(org, user, async (app) => {
+      await app.query(`INSERT INTO public.users (id, email, locale, timezone) VALUES ($1, $2, 'ru', 'UTC') ON CONFLICT DO NOTHING`, [user, `t374-${user.slice(-4)}@example.invalid`]);
+      await app.query(`INSERT INTO public.memberships (org_id, user_id, role, scope_kind, env_scope) VALUES ($1, $2, $3, $4, $5)`, [
+        org,
+        user,
+        role,
+        scope === null ? 'all' : 'list',
+        scope ?? [],
+      ]);
+    });
+  async function withCompanies(work: () => Promise<void>): Promise<void> {
+    for (const [org, slug, envs] of [
+      [orgX, 'test-t374-x', [[prodX, 'production'], [stageX, 'staging']]],
+      [orgY, 'test-t374-y', [[prodY, 'production']]],
+    ] as const) {
+      await asApp(org, null, async (app) => {
+        await app.query(`INSERT INTO public.orgs (id, name, slug, region, timezone) VALUES ($1, $2, $2, 'ru', 'UTC')`, [org, slug]);
+        for (const [id, key] of envs) await app.query(`INSERT INTO public.environments (org_id, id, name, key, oncall_enabled) VALUES ($1, $2, $3, $3, false)`, [org, id, key]);
+      });
+    }
+    await join(orgX, owner, 'owner', null);
+    await join(orgX, limited, 'viewer', [stageX]);
+    await join(orgY, elsewhere, 'engineer', null);
+    try {
+      await work();
+    } finally {
+      await asOwnerWithoutForce(['orgs', 'users'], [`DELETE FROM public.orgs WHERE id IN ('${orgX}', '${orgY}')`, `DELETE FROM public.users WHERE id IN ('${limited}', '${owner}', '${elsewhere}')`]);
+    }
+  }
+
+  it('the migration names environments and memberships only', () => {
+    const tables = [...new Set([...JSON.stringify(stepsOf(FILE)).matchAll(/public\.([a-z_]+)/g)].map((m) => m[1] ?? ''))].sort();
+    expect(tables).toEqual(['environments', 'memberships']);
+  });
+
+  it('up: an account sees only the environments its memberships reach, read only; a removed membership sees none; down and up again', async () => {
+    await withCompanies(async () => {
+      expect(await reached(owner)).toEqual([prodX, stageX]);
+      expect(await reached(limited)).toEqual([stageX]);
+      expect(await reached(elsewhere)).toEqual([prodY]);
+      // no account, no company: nothing
+      expect(await asApp(null, null, async (app) => (await app.query('SELECT id FROM public.environments')).rowCount)).toBe(0);
+      // inside a company scope the tenant policy alone decides, as before
+      expect(await asApp(orgY, limited, async (app) => (await app.query<{ id: string }>('SELECT id FROM public.environments')).rows.map((r) => r.id))).toEqual([prodY]);
+      // read only: an account cannot rename an environment it reaches
+      expect(await asApp(null, owner, async (app) => (await app.query(`UPDATE public.environments SET name = 'renamed' WHERE id = $1`, [prodX])).rowCount)).toBe(0);
+      // a membership that is removed reaches nothing any more
+      await asApp(orgX, null, (app) => app.query('DELETE FROM public.memberships WHERE org_id = $1 AND user_id = $2', [orgX, limited]));
+      expect(await reached(limited)).toEqual([]);
+
+      const up1 = await catalog();
+      const qi = queryInterface();
+      await step.down(qi);
+      try {
+        expect(await catalog()).not.toEqual(up1);
+        // the schema of before: nothing without a company
+        expect(await reached(owner)).toEqual([]);
+      } finally {
+        await step.up(qi);
+      }
+      expect(await catalog()).toEqual(up1);
+      expect(await reached(owner)).toEqual([prodX, stageX]);
+    });
+    expect(await applied()).toContain(FILE);
+  });
+});
+
 describe('what a migration runs', () => {
   it.each(migrationFiles())('%s is what was recorded', (file) => {
     const recorded = AREAS.flatMap(({ area }) => area.migrations[file] ?? []);

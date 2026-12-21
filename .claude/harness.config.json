@@ -85,6 +85,7 @@
       ".gitattributes",
       ".gitignore",
       ".dockerignore",
+      ".nvmrc",
       ".vscode/**",
       "**/.env.example"
     ],

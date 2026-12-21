@@ -13419,9 +13419,9 @@
       "deps": [],
       "owns": [
         "packages/ui/**",
-        "apps/web/src/**/*.css"
+        "apps/web/src/features/**/*.css"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "axe color-contrast clean in the light theme on every e2e screen",
         "dark theme unchanged or better"
@@ -13432,8 +13432,8 @@
         "Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA)"
       ],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-21T10:49:52.243Z"
     },
     {
       "id": "T-377",

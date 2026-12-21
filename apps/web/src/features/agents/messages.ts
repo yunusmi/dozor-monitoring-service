@@ -59,6 +59,7 @@ export const messages = defineMessages('agents', {
     reasonAgentRemoved: 'агент удалён',
     reasonAgentOffline: 'агент не на связи',
     reasonNoEnvironments: 'нет окружений',
+    reasonDomainRevoked: 'подтверждение домена отозвано',
     reasonUnknown: 'причина неизвестна',
 
     createTitle: 'Подключить агента',
@@ -159,6 +160,7 @@ export const messages = defineMessages('agents', {
     reasonAgentRemoved: 'agent removed',
     reasonAgentOffline: 'agent offline',
     reasonNoEnvironments: 'no environments',
+    reasonDomainRevoked: 'domain confirmation revoked',
     reasonUnknown: 'unknown reason',
 
     createTitle: 'Connect an agent',

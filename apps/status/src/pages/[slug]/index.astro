@@ -13,8 +13,12 @@ import { DEGRADED_CACHE_SECONDS, getComponents, getIncidents, getStatus, isSlug,
 import { nameOf, pageName } from '../../lib/page-name';
 import { bannersOf, componentView, pastIncidents, upcomingMaintenance } from '../../lib/page-model';
 import { href, viewStateOf } from '../../lib/view-state';
+import { visitorAddressOf } from '../../lib/visitor';
 
 export const prerender = false;
+
+/** The visitor's address passed on to the API (lib/visitor.ts). */
+const visitor = visitorAddressOf(Astro);
 
 const view = viewStateOf(Astro.url);
 const { locale } = view;
@@ -35,9 +39,9 @@ let status: Awaited<ReturnType<typeof getStatus>> | null = null;
 
 if (isSlug(slug)) {
   // Status first: a made-up name costs one API read (and one cached 404), not three.
-  status = await getStatus(slug, Astro.clientAddress);
+  status = await getStatus(slug, visitor);
   if (status.ok) {
-    const [components, incidents] = await Promise.all([getComponents(slug, Astro.clientAddress), getIncidents(slug, Astro.clientAddress)]);
+    const [components, incidents] = await Promise.all([getComponents(slug, visitor), getIncidents(slug, visitor)]);
     const now = new Date();
     state = 'ok';
     page = {

@@ -6,8 +6,10 @@
 //    up when that budget runs out or the API fails, reads are cached per process (ReadCache):
 //      fresh answers for PUBLIC_CACHE_SECONDS (30 s, the contract), an unknown page (404) for the same time, parallel misses of one
 //      path share one request, and when a refresh fails (network, 5xx, 429) the last good answer is served for up to STALE_MS,
-//      marked `stale` so the page can say the data may be delayed.
-//  - Reads and writes pass the visitor's address on as X-Forwarded-For (used by the API only from a trusted proxy).
+//      marked `stale` so the page can say the data may be delayed (after a 429 the next visitor's read tries again at once).
+//  - Reads and writes pass the visitor's address on as X-Forwarded-For (used by the API only from a trusted proxy). The callers give
+//    `visitorAddressOf` (visitor.ts): the socket's address, or behind a proxy listed in STATUS_TRUSTED_PROXIES the nearest forwarded
+//    address that is not a listed proxy, so each visitor has its own bucket of the API's address limit.
 import { ErrorResponseTolerant, Slug } from '@dozor/contracts/common';
 import {
   PUBLIC_CACHE_SECONDS,
@@ -113,7 +115,7 @@ const notFound: ApiFailure = { ok: false, status: 404, code: 'not_found', field:
 
 function headersFor(accept: string, clientAddress: string | null): Record<string, string> {
   const headers: Record<string, string> = { accept };
-  // Only the visitor's own address (not a chain the visitor could have written): Astro's clientAddress is the socket's.
+  // Only the visitor's own address (visitor.ts), never a chain the visitor could have written.
   if (clientAddress !== null && clientAddress !== '') headers['x-forwarded-for'] = clientAddress;
   return headers;
 }
@@ -226,8 +228,9 @@ function put<V>(map: Map<string, V>, max: number, key: string, value: V): void {
  * Per-process read cache. Fresh for `ttlMs`: a good answer, and a 404 (an unknown page, so a flood of random slugs costs one API
  * request per slug and TTL). 404s live in a bounded map of their own: made-up names can only push out other 404s, never a good answer
  * or its stale fallback. Parallel misses of one key share one load. A transient failure (network, 429, 5xx) serves the last good
- * answer while it is younger than `staleMs`, marked `stale`, and waits another `ttlMs` before the next attempt; other failures are
- * returned and not kept. Oldest entry evicted first.
+ * answer while it is younger than `staleMs`, marked `stale`; after a network failure or a 5xx the next attempt waits another `ttlMs`,
+ * after a 429 (the rate limit of one visitor's address) the next read tries again at once. Other failures are returned and not kept.
+ * Oldest entry evicted first.
  */
 export class ReadCache {
   readonly #entries = new Map<string, Entry>();
@@ -274,7 +277,9 @@ export class ReadCache {
         const last = this.#entries.get(key);
         const age = last === undefined ? Number.POSITIVE_INFINITY : at - last.at;
         if (transient(result) && last !== undefined && last.result.ok && age >= 0 && age < this.staleMs) {
-          const entry: Entry = { at: last.at, checked: at, result: last.result, stale: true };
+          // A 429 is the budget of the visitor whose address this read carried (T-408), not the state of the API: the attempt is not
+          // counted, so the next visitor tries again with their own address. A rate-limited client cannot keep a page stale.
+          const entry: Entry = { at: last.at, checked: result.status === 429 ? last.checked : at, result: last.result, stale: true };
           put(this.#entries, this.maxEntries, key, entry);
           return served<T>(entry);
         }

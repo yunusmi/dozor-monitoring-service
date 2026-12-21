@@ -53,9 +53,21 @@ to 30 days (default 1 day), 1h up to 400 days (default 7), 1d up to 400 (default
   check that was deleted comes back on a change of reach, not on a change of the severity (the limits of unconfirmed domains judge them).
 - **Heartbeat token.** Issued at creation, stored hashed and encrypted (Q-42), never in `config`. No answer of a check carries it
   (create, list, get, change; T-209): only `GET /checks/{id}/heartbeat-url` shows it, see below.
-- **Test (`probe.ts`).** From the cloud only (an agent location is 409 `invalid_state`; kafka, k8s, node are not run yet). Public
-  addresses only; names resolved once and every answer checked; redirects re-checked by the checker; data checkers connect to the
-  address `guardedDial` approved. A refused internal address and a name that does not exist give the same answer (`ENOTFOUND`).
+- **Test (`probe.ts`).** From the cloud only, every kind the worker runs from the cloud: http, ssl, dns, tcp, postgres, redis,
+  rabbitmq, kafka, k8s, node (T-384); a heartbeat only says whether its schedule can fire. An agent location is 409 `invalid_state`
+  until T-410: the agent protocol cannot carry a draft (`check.run_now` names a check of the agent's config.sync, and its `result`
+  answers no request). Public addresses only; names resolved once and every answer checked; redirects re-checked by the checker;
+  data checkers connect to the address `guardedDial` approved, kafka, k8s and node to the address `guardedApprove` approved (also
+  every broker a Kafka cluster advertises). A refused internal address and a name that does not exist give the same answer
+  (`ENOTFOUND`). kafka, k8s and node answer with the codes of their checkers and their conditions as assertions (fixed names, at most
+  50; never error params or the payload) under `CLOUD_INFRA_RULES`, the worker's provisional sets (Q-59, pinned by `checks.test.ts`).
+  Kafka brokers are normalised and audited as the run reads them; an IP address is 400 on its field, as when a check is saved.
+- **Cleartext credentials (Q-86, interim: refuse, as the worker).** A postgres password without `ssl: true`, a redis password
+  without `tls: true`, a rabbitmq login over a management URL that is not `https://`, Kafka SASL without TLS and a secret header
+  over an address that is not `https://` are refused with 200 `{ok: false, error: "cleartext_credentials (field=password|auth|headers)"}`
+  (the code and text of the worker's result). The controller refuses after the names, types and scope of the secrets are checked and
+  before any value is decrypted or anything resolved; nothing is audited (nothing is sent). `cleartextCredentials` mirrors
+  `apps/worker/src/checks/cleartext.ts` (apps do not import each other); `checks.test.ts` pins both to the same answers and rule.
   Since T-202 the run is in the steps of `app/probe-steps.ts`: the handler (step 1: rights, secrets read, audit entry) answers
   `testProbe(...)`; the pipeline commits, runs the probe with no transaction or connection held under `TEST_PROBE_CAPS` (one per
   caller, two per process, one per company: INTERIM, Q-87; the run's time-out plus 2 s), then reads the rights of the caller again
@@ -152,7 +164,7 @@ names the variable, never the value.
 ## Not done here
 
 - SSL checks when an address is changed in the services module (no HTTP check saved): services/ is not owned by T-166.
-- Tests through an agent; tests of kafka, k8s and node from the cloud.
+- Tests through an agent: T-410.
 
 ## Limits of unconfirmed domains (T-199, Q-06)
 

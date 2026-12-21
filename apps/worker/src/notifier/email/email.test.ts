@@ -211,6 +211,19 @@ describe('EmailSender', () => {
     const note = t.statements.find((s) => s.sql.includes('INSERT INTO incident_events'));
     expect(note?.values[2]).toBe(INCIDENT);
     expect(JSON.parse(String(note?.values[3]))).toEqual({ kind: 'delivery_unknown', channel: 'email', outboxId: '77' });
+    // T-378: its incident.event for the panel in the same statement (env and instant put in by the database)
+    expect(note?.sql).toMatch(/^WITH ev AS \(INSERT INTO incident_events .*'note', NULL.* RETURNING incident_id, at\),\s+rt AS \(INSERT INTO outbox/s);
+    const realtime: unknown = JSON.parse(String(note?.values[4]));
+    expect(realtime).toEqual({
+      v: 1,
+      event: {
+        type: 'incident.event',
+        org_id: ORG,
+        env_id: '00000000-0000-4000-8000-000000000000',
+        at: '2000-01-01T00:00:00.000Z',
+        data: { incident_id: INCIDENT, event_id: note?.values[1], event_type: 'note' },
+      },
+    });
     // the note carries keys only, never the address
     expect(JSON.stringify(note?.values)).not.toContain('a@example.test');
   });

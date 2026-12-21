@@ -25,9 +25,11 @@ import {
 import { lookupStep, OnCallError } from '@dozor/core/oncall';
 import { uuidv7 } from '@dozor/database/client';
 import { notificationsOf } from '../incidents/notifications.ts';
+import { realtimeAt } from '../incidents/realtime.ts';
 import { IncidentStore, type Query } from '../incidents/store.ts';
 import type { Logger } from '../logger.ts';
 import { silentLogger } from '../logger.ts';
+import { writeRealtimeHints } from '../notifier/realtime/write.ts';
 import { type EscalationParams, escalationParamsProblem } from './params.ts';
 import { adminsPayload, checkState, insertOutbox, invalidNoted, INVALID_REASON, lockIncident } from './store.ts';
 
@@ -152,13 +154,13 @@ export class Escalator {
       case 'rearm':
         // The timer of a step that is not due yet stays as it is: nothing to write.
         if (result.reason === 'not_due' && result.rearmAt === incident.escalateAt) return { kind: 'unchanged', reason: 'not_due' };
-        await this.#write(store, result, false);
+        await this.#write(store, result, false, now);
         return { kind: 'rearmed', reason: result.reason, at: result.rearmAt };
       case 'stop':
-        await this.#write(store, result, false);
+        await this.#write(store, result, false, now);
         return { kind: 'stopped', reason: result.reason };
       case 'changed': {
-        const messages = await this.#write(store, result, true);
+        const messages = await this.#write(store, result, true, now);
         return { kind: 'sent', index: result.incident.escalationLevel, sends: result.sends, messages };
       }
     }
@@ -221,7 +223,7 @@ export class Escalator {
         const firstNotice = neverTold && this.#params.manualNeverTold === 'first_notice_and_step';
         const step0: IncidentEventDraft = { type: 'notified', at: now, actorId: null, data: { reason: 'first_notice' } };
         const change = firstNotice ? { ...result, events: [step0, ...result.events] } : result;
-        const messages = await this.#write(store, change, true);
+        const messages = await this.#write(store, change, true, now);
         return { kind: 'escalated', index: result.incident.escalationLevel, restart, firstNotice, messages };
       }
     }
@@ -245,11 +247,15 @@ export class Escalator {
     };
   }
 
-  /** The conditional UPDATE with its events, then (only when `send`) one outbox row per "notified" event. Returns the rows written. */
-  async #write(store: IncidentStore, change: IncidentChange, send: boolean): Promise<number> {
+  /**
+   * The conditional UPDATE with its events, then (only when `send`) one outbox row per "notified" event. Returns the notify rows
+   * written. T-378: the UPDATE also writes the realtime event of the change (incident.escalated for a step, incident.updated for a
+   * rearm or a stop: escalate_at is shown), stamped with the decision instant `now`.
+   */
+  async #write(store: IncidentStore, change: IncidentChange, send: boolean, now: number): Promise<number> {
     const problem = timerProblem(change);
     if (problem !== null) throw new Error(`escalation timer defect: ${problem}`);
-    await store.applyChange(change);
+    await store.applyChange(change, { at: now, logger: this.#logger });
     if (!send) return 0;
     const payloads = notificationsOf(
       { incidentId: change.incidentId, envId: change.incident.envId, severity: change.incident.severity, events: change.events, stamp: { planBase: change.incident.planBase } },
@@ -261,7 +267,8 @@ export class Escalator {
 
   /**
    * A timer that cannot be decided: logged, and the admins of the environment are paged once per incident (the note event is the
-   * mark; the row is locked, so two workers never both write it). The incident row itself is not changed.
+   * mark; the row is locked, so two workers never both write it). The incident row itself is not changed. T-378: the panel hears of
+   * the note as `incident.event` (once, with it; a payload the contract refuses is logged and left out).
    */
   async #timerInvalid(
     scope: EscalationScope,
@@ -273,8 +280,18 @@ export class Escalator {
     this.#invalid(where, field);
     if (await invalidNoted(scope.query, scope.orgId, incident.id)) return { kind: 'invalid', field, paged: false };
     const store = new IncidentStore(scope.query, scope.orgId, this.#newId);
-    await store.appendEvents(incident.id, [{ type: 'note', at: now, actorId: null, data: { kind: INVALID_REASON, field } }]);
+    const [eventId] = await store.appendEvents(incident.id, [{ type: 'note', at: now, actorId: null, data: { kind: INVALID_REASON, field } }]);
     await insertOutbox(scope.query, scope.orgId, adminsPayload(incident));
+    if (eventId !== undefined) {
+      const event = {
+        type: 'incident.event',
+        org_id: scope.orgId,
+        env_id: incident.envId,
+        at: realtimeAt(now),
+        data: { incident_id: incident.id, event_id: eventId, event_type: 'note' },
+      } as const;
+      await writeRealtimeHints(scope.query, scope.orgId, [event], this.#logger);
+    }
     return { kind: 'invalid', field, paged: true };
   }
 

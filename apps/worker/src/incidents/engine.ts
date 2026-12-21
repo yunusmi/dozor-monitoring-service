@@ -8,7 +8,8 @@
 //     result of a round decides it at once, a silent location is waited for until the deadline (then the sweep decides it).
 //  3. A decided round: the cursor moves by compare-and-set, the verdict is stored once, the outcome is applied as conditional updates
 //     (core Expect), each with its events and one outbox row per "notified" event (notifications.ts). Closing happens here, in the
-//     database, on the first round that does not confirm the failure (Q-43).
+//     database, on the first round that does not confirm the failure (Q-43). Every change and every opening also writes its realtime
+//     event for the panel in its own statement (realtime.ts, T-378).
 //  4. After a round that confirms a failure: the maintenance label of the own incident may be lifted, and the incidents the check feeds
 //     may send their repeat (core decideMaintenanceLift, decideRepeatNotification).
 // Any conflict (zero rows, the unique open incident, a deadlock) rolls the whole transaction back and the caller runs it again.
@@ -35,6 +36,7 @@ import { type Notified, notificationsOf, recoveryOf } from './notifications.ts';
 import { ADMINS_POLICY_ID, chooseBinding, gapAfterStepZero, NO_GAP, type OpeningPolicy, openingPolicy } from './policy.ts';
 import { type EngineParams, INTERIM_ENGINE_PARAMS } from './params.ts';
 import { type AlertRules, type CheckColumns, clampQuorum, cooldownsMs, effectiveColumns, RULE_BOUNDS } from './alert-rules.ts';
+import type { RealtimeStamp } from './realtime.ts';
 import { RulesCache, type RulesCacheOptions, type RulesLookup } from './rules-cache.ts';
 import { agentOf, expectedLocations, heartbeatRound, roundDeadline, trimHistory } from './rounds.ts';
 import {
@@ -412,7 +414,7 @@ export class IncidentEngine {
         break;
       case 'close': {
         for (const closure of [...outcome.closed].sort(byIncident)) {
-          await store.applyChange(closure);
+          await store.applyChange(closure, this.#stamp(now));
           const recovery = recoveryOf(closure, closure.incident.envId, closure.incident.severity);
           if (recovery !== null) {
             // The message is recorded like every other one, with its reason.
@@ -442,7 +444,7 @@ export class IncidentEngine {
         const payloads = notificationsOf(about(outcome.incident, outcome.events), this.#unknownReason);
         // The company row is held from here to COMMIT by every opening of the company: one statement after the lock (T-222). The alert
         // of an opening is always new (core opening.ts); openIncident refuses any other.
-        const opened = await store.openIncident(incident, outcome.events, outcome.alert, payloads, { checkId: check.id, envId }, opens);
+        const opened = await store.openIncident(incident, outcome.events, outcome.alert, payloads, { checkId: check.id, envId }, opens, this.#stamp(now));
         fed = opened.fed;
         if (!opened.opened) {
           // T-279: the place was read before the company row was granted; an archive that held it meanwhile is seen only now. Nothing was
@@ -455,14 +457,14 @@ export class IncidentEngine {
         break;
       }
       case 'update':
-        await this.#apply(store, outcome.change, report);
+        await this.#apply(store, outcome.change, now, report);
         await store.upsertAlert(outcome.alert);
         break;
       case 'group': {
         // The root change and the own change each send by their own events: a first_notice of a released own incident goes to its
         // step-0 audience even when the root sends nothing.
         const changes = outcome.own === null ? [outcome.change] : [outcome.change, outcome.own];
-        for (const change of changes.sort(byIncident)) await this.#apply(store, change, report);
+        for (const change of changes.sort(byIncident)) await this.#apply(store, change, now, report);
         await store.upsertAlert(outcome.alert);
         break;
       }
@@ -500,7 +502,7 @@ export class IncidentEngine {
           params: p.lift,
         });
         if (lift.kind === 'changed') {
-          await this.#apply(store, lift, report);
+          await this.#apply(store, lift, now, report);
           incident = lift.incident;
           if (lift.warnings.length > 0) this.#logger.warn('incident.lift_warnings', { ...where, warnings: lift.warnings });
         } else if (lift.kind === 'error') {
@@ -521,15 +523,26 @@ export class IncidentEngine {
         continue;
       }
       if (repeat.warnings.length > 0) this.#logger.warn('incident.repeat_warnings', { ...where, warnings: repeat.warnings });
-      if (repeat.status === 'notify') await this.#apply(store, repeat.change, report);
+      if (repeat.status === 'notify') await this.#apply(store, repeat.change, now, report);
     }
   }
 
-  /** One change: its conditional update and events, then one outbox row per "notified" event, by its reason. */
-  async #apply(store: IncidentStore, change: IncidentChange, report: EngineReport): Promise<void> {
-    await store.applyChange(change);
+  /**
+   * One change: its conditional update (with its realtime event, T-378) and events, then one outbox row per "notified" event, by its
+   * reason.
+   */
+  async #apply(store: IncidentStore, change: IncidentChange, now: number, report: EngineReport): Promise<void> {
+    await store.applyChange(change, this.#stamp(now));
     report.changed += 1;
     await this.#send(store, notificationsOf(about(change.incident, change.events), this.#unknownReason), report);
+  }
+
+  /**
+   * T-378: every change the engine writes carries one realtime event for the panel, in the statement of the change, stamped with the
+   * decision instant that went into the rows (`now`, also the `at` of its events).
+   */
+  #stamp(now: number): RealtimeStamp {
+    return { at: now, logger: this.#logger };
   }
 
   async #send(store: IncidentStore, payloads: Parameters<IncidentStore['notify']>[0], report: EngineReport): Promise<void> {

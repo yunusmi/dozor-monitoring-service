@@ -5,7 +5,7 @@ import { EngineConflict } from '../incidents/conflict.ts';
 import type { Logger } from '../logger.ts';
 import { Escalator, lookupFor, timerProblem } from './escalator.ts';
 import { type EscalationParams, escalationParamsProblem, INTERIM_ESCALATION_PARAMS } from './params.ts';
-import { type Call, CHECK, COPY, INCIDENT, incidentRow, MIN, ORG, scriptedQuery, SERVICE, T0, USER_A } from './testing.ts';
+import { type Call, CHECK, COPY, ENV, INCIDENT, incidentRow, MIN, ORG, scriptedQuery, SERVICE, T0, USER_A } from './testing.ts';
 
 const ACTOR = '0190a1b2-c3d4-7e5f-8a9b-00000000bbb1';
 
@@ -47,16 +47,31 @@ function db(o: Db = {}) {
     [/FROM maintenance_windows/, () => o.windows ?? []],
     [/FROM checks c/, () => [o.check ?? { present: true, verdict: 'fail' }]],
     [/FROM incident_events WHERE org_id = \$1 AND incident_id = \$2 AND type = 'note'/, () => (o.noted === true ? [{ found: 1 }] : [])],
-    [/^UPDATE incidents/,() => Array.from({ length: o.updated ?? 1 }, () => ({ id: INCIDENT }))],
+    // T-378: the UPDATE of a change carries its realtime row (WITH ch AS (UPDATE ...), rt AS (INSERT INTO outbox ...) SELECT ...)
+    [/^(WITH ch AS \()?UPDATE incidents/, () => Array.from({ length: o.updated ?? 1 }, () => ({ id: INCIDENT }))],
     [/^INSERT INTO incident_events/, () => []],
     [/^INSERT INTO outbox/, () => []],
   ]);
 }
 
+const isRealtimeInsert = (c: Call): boolean => c.sql.startsWith('INSERT INTO outbox') && c.sql.includes("'realtime'");
+/** The notify rows (the realtime rows of T-378 are read by realtimeOf). */
 const outboxOf = (calls: readonly Call[]) =>
-  calls.filter((c) => c.sql.startsWith('INSERT INTO outbox')).map((c) => JSON.parse(String(c.values[1])) as Record<string, unknown>);
-const updateOf = (calls: readonly Call[]) => calls.find((c) => c.sql.startsWith('UPDATE incidents'));
-const position = (calls: readonly Call[], prefix: string) => calls.findIndex((c) => c.sql.startsWith(prefix));
+  calls
+    .filter((c) => c.sql.startsWith('INSERT INTO outbox') && !isRealtimeInsert(c))
+    .map((c) => JSON.parse(String(c.values[1])) as Record<string, unknown>);
+const updateOf = (calls: readonly Call[]) => calls.find((c) => /^(WITH ch AS \()?UPDATE incidents/.test(c.sql));
+const position = (calls: readonly Call[], prefix: string) => calls.findIndex((c) => c.sql.startsWith(prefix) || c.sql.startsWith(`WITH ch AS (${prefix}`));
+/**
+ * The realtime events written: the payload of the UPDATE of a change (its last value; the statement puts the stored number in) and the
+ * rows written on their own (incident.event).
+ */
+const realtimeOf = (calls: readonly Call[]) =>
+  calls.flatMap((c) => {
+    if (c.sql.startsWith('WITH ch AS (UPDATE incidents')) return [JSON.parse(String(c.values.at(-1))) as { v: number; event: Record<string, unknown> }];
+    if (isRealtimeInsert(c)) return [JSON.parse(String(c.values[1])) as { v: number; event: Record<string, unknown> }];
+    return [];
+  });
 
 const escalator = (params: EscalationParams = INTERIM_ESCALATION_PARAMS, logger?: Logger) =>
   new Escalator({ params, ...(logger === undefined ? {} : { logger }), newId: () => '0190a1b2-c3d4-7e5f-8a9b-000000000e00' });
@@ -113,7 +128,7 @@ describe('Escalator.fire (timer)', () => {
     const outcome = await escalator().fire({ query, orgId: ORG }, INCIDENT, T0 + 5 * MIN);
     expect(outcome).toEqual({ kind: 'sent', index: 1, sends: 'step', messages: 1 });
     const update = updateOf(calls);
-    expect(update?.sql).toMatch(/^UPDATE incidents SET escalated = \$\d+, escalation_level = \$\d+, escalate_at = \$\d+/);
+    expect(update?.sql).toMatch(/^WITH ch AS \(UPDATE incidents SET escalated = \$\d+, escalation_level = \$\d+, escalate_at = \$\d+/);
     expect(update?.sql).toMatch(/status IS NOT DISTINCT FROM/);
     expect(update?.values).toEqual(expect.arrayContaining([true, 1, new Date(T0 + 10 * MIN)]));
     // escalated is set before anything is sent: the UPDATE comes before the outbox row (and both commit together).
@@ -353,6 +368,80 @@ describe('Escalator.manual (a person)', () => {
     expect(await escalator().manual({ query: actor.query, orgId: ORG }, INCIDENT, '', T0)).toEqual({ kind: 'invalid', field: 'trigger.actorId' });
     const copy = db({ row: incidentRow({ escalation_policy_snapshot: null }) });
     expect(await escalator().manual({ query: copy.query, orgId: ORG }, INCIDENT, ACTOR, T0)).toMatchObject({ kind: 'invalid' });
-    expect([...actor.calls, ...copy.calls].some((c) => c.sql.startsWith('UPDATE'))).toBe(false);
+    expect([...actor.calls, ...copy.calls].some((c) => c.sql.startsWith('UPDATE') || c.sql.startsWith('WITH') || c.sql.startsWith('INSERT'))).toBe(false);
+  });
+});
+
+describe('realtime events of the escalation (T-378)', () => {
+  const at = (ms: number): string => new Date(ms).toISOString();
+  const event = (type: string, ms: number, status = 'triggered') => ({
+    v: 1,
+    event: { type, org_id: ORG, env_id: ENV, at: at(ms), data: { incident_id: INCIDENT, number: Number.MAX_SAFE_INTEGER, status, severity: 'critical' } },
+  });
+
+  it('a step sent by the timer: ONE incident.escalated in the statement of its UPDATE, with the stored number put in by the statement', async () => {
+    const { query, calls } = db();
+    expect(await escalator().fire({ query, orgId: ORG }, INCIDENT, T0 + 5 * MIN)).toMatchObject({ kind: 'sent', index: 1 });
+    expect(realtimeOf(calls)).toEqual([event('incident.escalated', T0 + 5 * MIN)]);
+    const update = updateOf(calls);
+    // inserted only with a matched UPDATE (it selects from its RETURNING) and with the number of that row
+    expect(update?.sql).toMatch(/\), rt AS \(INSERT INTO outbox \(org_id, kind, payload\)\s+SELECT \$1, 'realtime', jsonb_set\(\$\d+::jsonb, '\{event,data,number\}', to_jsonb\(i\.number\)\) FROM ch JOIN incidents i ON i\.org_id = \$1 AND i\.id = ch\.id\) SELECT ch\.id FROM ch$/);
+    // no statement of its own: the transaction keeps its round trips
+    expect(calls.filter(isRealtimeInsert)).toEqual([]);
+  });
+
+  it('a rearm and a stop change escalate_at, which the panel shows: incident.updated; nothing written, nothing sent', async () => {
+    const early = db({ row: incidentRow({ escalate_at: new Date(T0 + MIN) }) });
+    expect(await escalator().fire({ query: early.query, orgId: ORG }, INCIDENT, T0 + MIN)).toMatchObject({ kind: 'rearmed' });
+    expect(realtimeOf(early.calls)).toEqual([event('incident.updated', T0 + MIN)]);
+    const end = db({ row: incidentRow({ escalation_level: 2, last_step_at: new Date(T0 + 10 * MIN), escalate_at: new Date(T0 + 10 * MIN) }) });
+    expect(await escalator().fire({ query: end.query, orgId: ORG }, INCIDENT, T0 + 11 * MIN)).toEqual({ kind: 'stopped', reason: 'exhausted' });
+    expect(realtimeOf(end.calls)).toEqual([event('incident.updated', T0 + 11 * MIN)]);
+    for (const quiet of [db(), db({ row: null }), db({ row: incidentRow({ status: 'acknowledged', acked_at: new Date(T0) }) })]) {
+      await escalator().fire({ query: quiet.query, orgId: ORG }, INCIDENT, T0 + 4 * MIN);
+      expect(realtimeOf(quiet.calls)).toEqual([]);
+    }
+  });
+
+  it('a person escalates an acknowledged incident: incident.escalated with the status as stored after the change', async () => {
+    const { query, calls } = db({ row: incidentRow({ status: 'acknowledged', acked_at: new Date(T0), escalate_at: null }) });
+    expect(await escalator().manual({ query, orgId: ORG }, INCIDENT, ACTOR, T0 + MIN)).toMatchObject({ kind: 'escalated' });
+    expect(realtimeOf(calls)).toEqual([event('incident.escalated', T0 + MIN, 'acknowledged')]);
+  });
+
+  it('the note to the admins about a broken timer reaches the panel once, as incident.event with the id of the note', async () => {
+    const broken = { escalation_policy_snapshot: { policyId: 'p', levels: [] } };
+    const first = db({ row: incidentRow(broken) });
+    expect(await escalator().fire({ query: first.query, orgId: ORG }, INCIDENT, T0 + 5 * MIN)).toMatchObject({ kind: 'invalid', paged: true });
+    const note = first.calls.find((c) => c.sql.startsWith('INSERT INTO incident_events'));
+    expect(note?.values).toContain('0190a1b2-c3d4-7e5f-8a9b-000000000e00');
+    expect(realtimeOf(first.calls)).toEqual([
+      {
+        v: 1,
+        event: {
+          type: 'incident.event',
+          org_id: ORG,
+          env_id: ENV,
+          at: at(T0 + 5 * MIN),
+          data: { incident_id: INCIDENT, event_id: '0190a1b2-c3d4-7e5f-8a9b-000000000e00', event_type: 'note' },
+        },
+      },
+    ]);
+    // after the note (the realtime row is written last, in the same transaction)
+    expect(first.calls.findIndex(isRealtimeInsert)).toBeGreaterThan(position(first.calls, 'INSERT INTO incident_events'));
+    const again = db({ row: incidentRow(broken), noted: true });
+    await escalator().fire({ query: again.query, orgId: ORG }, INCIDENT, T0 + 6 * MIN);
+    expect(realtimeOf(again.calls)).toEqual([]);
+  });
+
+  it('an event the contract refuses is logged (code and type, never a value) and left out; the step still goes', async () => {
+    const { logger, lines } = recordingLogger();
+    const { query, calls } = db({ row: incidentRow({ env_id: 'not-an-environment' }) });
+    expect(await escalator(INTERIM_ESCALATION_PARAMS, logger).fire({ query, orgId: ORG }, INCIDENT, T0 + 5 * MIN)).toMatchObject({ kind: 'sent', index: 1 });
+    expect(updateOf(calls)?.sql).toMatch(/^UPDATE incidents /);
+    expect(realtimeOf(calls)).toEqual([]);
+    expect(outboxOf(calls)).toHaveLength(1);
+    expect(lines).toEqual([{ level: 'error', event: 'realtime.event_refused', fields: { code: 'invalid', type: 'incident.escalated' } }]);
+    expect(JSON.stringify(lines)).not.toContain('not-an-environment');
   });
 });

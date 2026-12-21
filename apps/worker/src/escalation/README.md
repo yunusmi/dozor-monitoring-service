@@ -31,6 +31,13 @@ its own template event `escalation_invalid` and a built-in text ("the escalation
 stopped"), to the admins' own contacts only: no company channel gets it, whatever the routes of `escalation` say. INTERIM Q-103 (open):
 the admins' personal rules apply and the incident severity is used (`ADMINS_PAGE_INTERIM_Q103` in the notifier's `audience.ts`).
 
+## The panel (T-378)
+
+Every change the escalator writes carries its realtime event in the statement of its UPDATE (`IncidentStore.applyChange` with a stamp,
+incidents/realtime.ts): `incident.escalated` for a step (timer or person), `incident.updated` for a rearm or a stop (escalate_at is
+shown). The note to the admins about a timer that cannot be decided is announced once as `incident.event` (`event_type` `note`, the id
+of the note). Two timers never write two events: the row lock (`SKIP LOCKED`) lets one decide, and the other finds nothing due.
+
 ## For other tasks
 
 - T-055 (API incidents): ack = core `acknowledge` applied with `changeStatement` (../incidents/rows.ts) in the request transaction, plus

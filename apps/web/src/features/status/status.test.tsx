@@ -449,8 +449,11 @@ describe('P1 lost update and leaving', () => {
     type(await nameInput(), 'Черновик');
     void app.app.router.navigate({ to: '/other' });
     const dialog = await screen.findByRole('alertdialog', { name: 'Выйти без публикации?' });
-    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Остаться' }));
-    click(within(dialog).getByRole('button', { name: 'Остаться' }));
+    const stay = within(dialog).getByRole('button', { name: 'Остаться' });
+    // The dialog moves the focus in an effect after it is in the DOM (ModalSurface): on a loaded machine the effect may run after
+    // findByRole has resolved, so the focus is awaited, still on exactly this button.
+    await waitFor(() => { expect(document.activeElement).toBe(stay); });
+    click(stay);
     await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
     expect((await nameInput()).value).toBe('Черновик');
     void app.app.router.navigate({ to: '/other' });

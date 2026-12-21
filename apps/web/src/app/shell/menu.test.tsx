@@ -300,6 +300,27 @@ describe('"Мой профиль" (X1 has no menu entry)', () => {
   });
 });
 
+// D15 (found by the T-374 E2E run): the visible initials of the avatar trigger contradicted its name "Профиль: <name>" (axe
+// label-content-name-mismatch). The initials are drawn by CSS from data-initials; the trigger has no text, its name is unchanged.
+describe('the avatar trigger of the compact layouts (D15)', () => {
+  const cases = [
+    { locale: 'ru', name: 'Профиль: Аня Ковалёва' },
+    { locale: 'en', name: 'Profile: Аня Ковалёва' },
+  ] as const;
+  for (const c of cases) {
+    it(`has no text node for the initials and keeps its name (${c.locale})`, async () => {
+      const base = snapshotWithRole('viewer');
+      await renderApp({ width: 834, path: '/incidents', fake: { snapshot: { ...base, user: { ...base.user, locale: c.locale } } } });
+      const trigger = await screen.findByRole('button', { name: c.name });
+      expect(trigger.textContent).toBe('');
+      const avatar = trigger.querySelector('.app-avatar-initials');
+      expect(avatar?.getAttribute('data-initials')).toBe('АК');
+      expect(avatar?.getAttribute('aria-hidden')).toBe('true');
+      expect(avatar?.childNodes.length).toBe(0);
+    });
+  }
+});
+
 // Screens without a menu entry inside the app: probe features with the real ids of the parents (services.nav, alerting.notifications.nav);
 // the fixtures bring incidents.nav.
 const sectionMessages = defineMessages('section-probe', {

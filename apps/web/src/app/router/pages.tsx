@@ -8,9 +8,7 @@ import { ErrorScreen } from '../../features/states/ErrorScreen';
 import { appMessages } from '../i18n/app-messages';
 import { reportError } from '../report';
 import { useServices, useSessionState } from '../services';
-import { ForbiddenError, SessionLoadError, SignedOutError, safeNextPath } from './guards';
-
-const ONBOARDING_PATH = '/onboarding';
+import { ForbiddenError, ONBOARDING_PATH, SessionLoadError, SignedOutError, safeNextPath } from './guards';
 
 /** X8: the boundaries. They sit INSIDE the shell when a screen fails (the rest of the app keeps working). */
 

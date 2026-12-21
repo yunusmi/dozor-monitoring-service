@@ -23,8 +23,20 @@ export function useServices(): AppServices {
   return value;
 }
 
+function companyOf(state: SessionState): string | null {
+  return state.status === 'authenticated' ? (state.company?.id ?? null) : null;
+}
+
+/**
+ * The client of the screen: bound to the company this render shows (ApiClient.forCompany), the company of its query keys. A request
+ * that a query of this screen fires after the shell has moved to another company (before the re-render) is not sent; it never asks
+ * with the new company's header for a key of the old one. Re-renders only when the company changes, not on every session change.
+ */
 export function useApi(): ApiClient {
-  return useServices().api;
+  const { api, session } = useServices();
+  const read = () => companyOf(session.getState());
+  const company = useSyncExternalStore(session.subscribe, read, read);
+  return api.forCompany(company);
 }
 
 export function useRegistry(): FeatureRegistry {

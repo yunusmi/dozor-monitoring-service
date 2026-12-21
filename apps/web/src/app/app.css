@@ -72,6 +72,8 @@ html, body, #root { min-height: 100%; }
 }
 .app-rail-bottom { margin-top: auto; }
 .app-avatar-button { width: 44px; height: 44px; padding: 0; background: transparent; border: 0; border-radius: 50%; box-shadow: none; }
+/* the initials of the profile trigger: drawn, not text (ScopeMenu.tsx ProfileMenu) */
+.app-avatar-initials::before { content: attr(data-initials); }
 
 /* narrow */
 .app-shell-narrow .dz-topbar { position: sticky; top: 0; z-index: 20; padding: 0 16px; gap: 12px; }

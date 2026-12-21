@@ -14419,7 +14419,8 @@
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "apps/status/src/**"
+        "apps/status/src/**",
+        "apps/status/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -6381,7 +6381,11 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/overview/**",
         "apps/web/src/features/agents/**",
-        "apps/web/src/features/graph/**"
+        "apps/web/src/features/graph/**",
+        "apps/web/src/app/public/query-state.tsx",
+        "apps/web/src/app/public.ts",
+        "apps/web/src/features/heartbeat/**",
+        "apps/web/src/features/alerting/**"
       ],
       "acceptance": [
         "the web environments screens of T-041 (built against a fake) work against the real endpoints",
@@ -13191,7 +13195,7 @@
         "README.md",
         "infra/agent/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "engines and CI require >= 22.23",
         "local node upgraded",
@@ -13199,12 +13203,26 @@
         "owner 2026-12-21: the development laptop runs Node 26.15; move engines, CI, the agent image and the production images (T-406) to Node 26 after T-407",
         "from the T-407 review: before CI moves to Node 26, a @dozor/checkers test reaches cutByClose on Node 26 and the hostile one-byte-chunk case is strict per runtime (CI on Node 22 is their only guard today)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged e841f68a; checkers 3253, http.test 12x3, harness 2303, distroless node26 image smoke v26.15.1 uid 65532; main gate GREEN"
+      ],
+      "review": "reviewer ACCEPT (no blockers)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
-      "claimedAt": "2026-12-21T17:31:00.755Z"
+      "claimedAt": "2026-12-21T17:31:00.755Z",
+      "verification": {
+        "gate": null,
+        "waived": "manual Android and prod compose checks are not touched by this change; main gate GREEN",
+        "review": "reviewer ACCEPT (no blockers)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-21T18:58:23.606Z"
+      }
     },
     {
       "id": "T-367",
@@ -13444,7 +13462,7 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "e2e contract project green without the bridge",
         "reviewed endpoint-table row",
@@ -13453,14 +13471,28 @@
         "from T-375: an account without a company opening a role-guarded page directly (reload of /) is redirected to /onboarding by the guard (app/router/guards.ts requireAccess) instead of a ForbiddenError",
         "migration 0004-14: environments own_read RLS policy (account scope, env_scope applied in SQL) so GET /me/orgs returns environments; owns widen to the migration, core recorded.ts and migrations.integration.ts after T-353 merges, endpoint-table after T-179"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 66ef9cf6; web 2381, contracts 377, api me 8, IT me-orgs 4/4, E2E 56 green on t374a; main gate GREEN"
+      ],
+      "review": "reviewer r1 changes (cache race, account-route header, /me/orgs cut), r2 ACCEPT",
       "blockers": [
         "Q-46: owner answer pending (recommendation: the web follows the API as built and the API adds GET /me/orgs)"
       ],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-21T10:49:37.529Z"
+      "claimedAt": "2026-12-21T10:49:37.529Z",
+      "verification": {
+        "gate": null,
+        "waived": "manual Android and prod compose checks are not touched by this change; main gate GREEN",
+        "review": "reviewer r1 changes (cache race, account-route header, /me/orgs cut), r2 ACCEPT",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-21T18:58:23.333Z"
+      }
     },
     {
       "id": "T-375",
@@ -13680,7 +13712,7 @@
         "packages/database/migrations/0004-16*",
         "packages/database/src/models/ops/area.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reversible migration with catalog",
         "oncall_load no longer null: pages per person and period",
@@ -14012,7 +14044,7 @@
       "owns": [
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "discoveries listed and offered as checks",
         "tests"
@@ -14069,7 +14101,7 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/all-endpoints.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reviewed endpoint-table row (after T-179/T-374 free the table)",
         "scope tested",
@@ -14080,8 +14112,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T18:58:24.133Z"
     },
     {
       "id": "T-394",
@@ -14649,18 +14681,89 @@
         "apps/api/src/modules/ws/address.test.ts",
         "apps/web/src/features/states/DozorNotices.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "the test is deterministic (no wall-clock waits that scale with load) and passes 20 runs in a row under the full gate",
         "behaviour under test unchanged",
         "status.test.tsx: the focus assertion waits for the focus move (no synchronous read after an async dialog open) and passes 20 runs in a row under load"
       ],
+      "evidence": [
+        "merged 5ff529c4; ws+agents 340, gateway.test 20/20, status 20/20, push 3/3; main gate GREEN"
+      ],
+      "review": "reviewer ACCEPT (trustOf spoofing checked)",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T16:28:44.821Z",
+      "verification": {
+        "gate": null,
+        "waived": "manual Android and prod compose checks are not touched by this change; main gate GREEN",
+        "review": "reviewer ACCEPT (trustOf spoofing checked)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-21T18:58:23.886Z"
+      }
+    },
+    {
+      "id": "T-412",
+      "phase": 1,
+      "priority": "P2",
+      "title": "O4 discovery consent and subnet (found during T-391): the O4 mockup says the agent scans standard ports in the given subnet 'если разрешите', but the install commands onboarding gets do not enable discovery or carry subnets; add the consent and subnet to O4 and to the install the server returns",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-391"
+      ],
+      "owns": [
+        "apps/api/src/modules/agents/install.ts",
+        "apps/api/src/modules/agents/install.test.ts",
+        "packages/contracts/src/agents/**",
+        "apps/web/src/features/onboarding/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "O4 offers the consent and a subnet as in the mockup",
+        "the returned install enables discovery with that subnet only when allowed",
+        "validated like the T3 agents fields",
+        "tests"
+      ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": "backend",
-      "claimedAt": "2026-12-21T16:28:44.821Z"
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-413",
+      "phase": 1,
+      "priority": "P2",
+      "title": "API fills the optional list fields the web screens show (found during T-167): S2 service rows summary {state, checks}, S3/G1 check rows stats {p95_ms, recent}, K2 graph node state, per the contracts and the mockups",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/services/**",
+        "apps/api/src/modules/checks/**",
+        "apps/api/src/modules/graph/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "fields filled from the stored results with the same rules as /overview (p95 ignores null latencies, archived env rules)",
+        "scope and cross-company tests",
+        "bounded queries",
+        "web shows real states without changes or with a small follow-up"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

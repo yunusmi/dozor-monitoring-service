@@ -9,7 +9,14 @@ let demoSource: Promise<OnboardingSource> | null = null;
 
 function loadDemo(): Promise<OnboardingSource> {
   demoSource ??= import('./fake').then((m) => {
-    const fake = m.createFakeOnboardingSource();
+    // the items of the O4 mockup
+    const fake = m.createFakeOnboardingSource({
+      discovered: [
+        { kind: 'postgres', host: '10.0.4.12', port: 5432 },
+        { kind: 'redis', host: '10.0.4.20', port: 6379 },
+        { kind: 'rabbitmq', host: '10.0.4.31', port: 15672 },
+      ],
+    });
     // the demo agent connects a few seconds after the command is shown
     setTimeout(() => { fake.connect(); }, 6000);
     return fake;

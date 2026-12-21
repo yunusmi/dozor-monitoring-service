@@ -12,6 +12,8 @@ import type { OnboardingSource } from './source';
 const probeMessages = defineMessages('ob-probe', { ru: { title: 'Проба' }, en: { title: 'Probe' } });
 /** The wait after a 429 of a probe in the tests. */
 export const RATE_WAIT_MS = 20;
+/** The discovery card of O4 in the tests: asks again every 20 ms while nothing is reported, for 200 ms. */
+export const DISCOVERY_TIMING = { pollMs: 20, maxWaitMs: 200 } as const;
 const holder: { source: OnboardingSource | null; channels: AlertingSource; maxWaitMs: number | undefined; rateWaitMs: number } = {
   source: null,
   channels: createFakeAlertingSource(),
@@ -35,7 +37,7 @@ const loaders: ModuleLoaders = {
             access: { kind: 'signed-in' },
             layout: 'bare',
             title: probeMessages.ref('title'),
-            component: () => Promise.resolve({ default: () => (holder.source === null ? null : <OnboardingView source={holder.source} channels={holder.channels} pollMs={20} rateLimitWaitMs={holder.rateWaitMs} {...(holder.maxWaitMs === undefined ? {} : { maxWaitMs: holder.maxWaitMs })} />) }),
+            component: () => Promise.resolve({ default: () => (holder.source === null ? null : <OnboardingView source={holder.source} channels={holder.channels} pollMs={20} discovery={DISCOVERY_TIMING} rateLimitWaitMs={holder.rateWaitMs} {...(holder.maxWaitMs === undefined ? {} : { maxWaitMs: holder.maxWaitMs })} />) }),
           },
         ],
       }),

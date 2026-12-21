@@ -6,9 +6,11 @@
 # Backends talk TLS with a private CA (certs job); only web and status are published, on DOZOR_BIND (127.0.0.1 by default) for the
 # owner's reverse proxy, which terminates TLS. The optional profile `proxy` (Caddy) does that instead; `admin` and `site` are optional too.
 # Secrets come only from the environment file (environment.example lists every variable); each service gets only the ones it needs.
-# Networks: `front` (web, status, admin, site, proxy and api; subnet DOZOR_SUBNET) and `backend` (internal, no way out: postgres,
+# Networks: `front` (web, status, admin, site, proxy and api; the /24 subnet DOZOR_FRONT_PREFIX.0) and `backend` (internal, no way out: postgres,
 # redis, rabbitmq, rabbitmq-init, api, worker; migrate and backup share the namespace of postgres). The worker reaches the internet
 # (checks, notifications) through `egress`, where nothing listens. An internet-facing container never reaches a datastore.
+# Fixed front addresses (the trust lists name them): .1 the docker gateway (a reverse proxy on this host arrives from it), .10 web,
+# .11 status, .12 admin, .20 proxy (Caddy). Containers without a fixed address get one from .128/25, so they never take these.
 # Third-party images are pinned by digest; the node image is pinned in the Dockerfile.
 name: dozor
 
@@ -216,9 +218,10 @@ services:
       - DATABASE_CA_FILE=/certs/ca/ca.crt
       - NODE_EXTRA_CA_CERTS=/certs/ca/ca.crt
       - AMQP_URL=amqps://dozor_api:${DOZOR_RABBITMQ_API_PASSWORD}@rabbitmq:5671/dozor
-      # The front subnet: web, status, admin and the docker gateway (a reverse proxy on this host). A value in the environment
-      # file REPLACES it, so a proxy on another machine is added as `<DOZOR_SUBNET>,<proxy address>` (README.md, section 2).
-      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-${DOZOR_SUBNET:-172.29.73.0/24}}
+      # Who may set X-Forwarded-For: the gateway (a reverse proxy on this host), web, status (it passes the visitor address, T-408),
+      # admin and Caddy. A value in the environment file REPLACES this list: a proxy on another machine is added to all of it
+      # (README.md, section 2).
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-${DOZOR_FRONT_PREFIX:-172.29.73}.1,${DOZOR_FRONT_PREFIX:-172.29.73}.10,${DOZOR_FRONT_PREFIX:-172.29.73}.11,${DOZOR_FRONT_PREFIX:-172.29.73}.12,${DOZOR_FRONT_PREFIX:-172.29.73}.20}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:?set ENCRYPTION_KEY in the environment file}
       - CLOUD_PROBE_DENY_CIDRS=${CLOUD_PROBE_DENY_CIDRS:?set CLOUD_PROBE_DENY_CIDRS in the environment file}
       - CLOUD_PROBE_RESOLVERS
@@ -313,6 +316,9 @@ services:
       PROXY_TARGET: http://api:3000
       PROXY_PREFIXES: /api/,/public/
       WS_PREFIXES: /ws,/agent
+    networks:
+      front:
+        ipv4_address: ${DOZOR_FRONT_PREFIX:-172.29.73}.10
     ports:
       - '${DOZOR_BIND:-127.0.0.1}:${DOZOR_WEB_PORT:-8080}:8080'
     healthcheck:
@@ -330,6 +336,12 @@ services:
       - STATUS_API_URL=http://api:3000
       - STATUS_PUBLIC_URL
       - STATUS_OWN_HOSTS
+      # The reverse proxy in front of the status app (T-408): addresses/CIDR (>= /8 IPv4, >= /32 IPv6, at most 64); X-Forwarded-For
+      # is read only from these. Default: the gateway (a proxy on this host) and Caddy. A proxy on another machine: its address too.
+      - STATUS_TRUSTED_PROXIES=${STATUS_TRUSTED_PROXIES:-${DOZOR_FRONT_PREFIX:-172.29.73}.1,${DOZOR_FRONT_PREFIX:-172.29.73}.20}
+    networks:
+      front:
+        ipv4_address: ${DOZOR_FRONT_PREFIX:-172.29.73}.11
     ports:
       - '${DOZOR_BIND:-127.0.0.1}:${DOZOR_STATUS_PORT:-8081}:4321'
     healthcheck:
@@ -351,6 +363,9 @@ services:
       PROXY_PREFIXES: /api/admin/
       # the operator panel never carries the tenant cookie and opens no WebSocket (apps/admin/vite.config.ts)
       STRIP_COOKIES: 'on'
+    networks:
+      front:
+        ipv4_address: ${DOZOR_FRONT_PREFIX:-172.29.73}.12
     ports:
       - '${DOZOR_BIND:-127.0.0.1}:${DOZOR_ADMIN_PORT:-8082}:8080'
 
@@ -416,14 +431,18 @@ services:
     cap_add: [NET_BIND_SERVICE]
     security_opt: ['no-new-privileges:true']
     logging: *logging
-    networks: [front]
+    networks:
+      front:
+        ipv4_address: ${DOZOR_FRONT_PREFIX:-172.29.73}.20
 
 networks:
-  # internet-facing services and the API; the default TRUSTED_PROXIES of the API is this subnet
+  # internet-facing services and the API; fixed addresses below .128 (see the top of this file), the others from .128/25
   front:
     ipam:
       config:
-        - subnet: ${DOZOR_SUBNET:-172.29.73.0/24}
+        - subnet: ${DOZOR_FRONT_PREFIX:-172.29.73}.0/24
+          gateway: ${DOZOR_FRONT_PREFIX:-172.29.73}.1
+          ip_range: ${DOZOR_FRONT_PREFIX:-172.29.73}.128/25
   # the datastores: no route out, and no internet-facing container is attached
   backend:
     internal: true

@@ -13426,7 +13426,7 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "e2e contract project green without the bridge",
         "reviewed endpoint-table row",

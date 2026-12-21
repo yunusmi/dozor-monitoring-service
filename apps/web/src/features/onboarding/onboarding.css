@@ -70,5 +70,13 @@
 .ob-channel { display: flex; align-items: center; gap: 12px; font-size: 13px; }
 .ob-channel-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin-right: auto; overflow-wrap: anywhere; }
 .ob-found li { display: flex; align-items: center; gap: 10px; font-size: 13px; overflow-wrap: anywhere; }
+/* O4 found rows as the mockup: a grey type icon, the name, «добавить» small at the right (the ghost button keeps the kit's accent text, 24px target) */
+.ob-card-found { gap: 10px; }
+.ob-col-tight { gap: 10px; }
+.ob-found-icon { display: inline-flex; flex: none; color: var(--color-neutral-400); }
+.ob-found-name { min-width: 0; }
+.ob-found-end { margin-left: auto; flex: none; text-align: right; }
+.ob-found-add.dz-btn { font-size: 11px; min-height: 24px; padding-block: 2px; }
+.ob-found-failed { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; flex: 0 1 auto; }
 .ob-lockset { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
 .ob-bare { border: 0; margin: 0; padding: 0; min-width: 0; }

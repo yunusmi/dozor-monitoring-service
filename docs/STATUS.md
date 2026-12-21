@@ -1,6 +1,6 @@
 # Status
 
-**2026-12-15.** The Mac handoff of 2026-12-10 is void: the owner sold the MacBook and the Mac session never started. All work,
+**2026-12-20.** The Mac handoff of 2026-12-10 is void: the owner sold the MacBook and the Mac session never started. All work,
 including heavy integration runs and the gate, continues on the Windows laptop. The roadmap is `.claude/tasks/roadmap.json`; read it
 in `TASKS.md`. Decisions are in `docs/DECISIONS.md`, deferred review minors in `docs/MINORS.md`, **owner questions with
 recommendations in `docs/OWNER_QUESTIONS.md`**. The product spec is in git since 2026-12-10: `design_handoffs/design_handoff_dozor/`.
@@ -44,6 +44,9 @@ recommendations in `docs/OWNER_QUESTIONS.md`**. The product spec is in git since
 - Reply to the owner in Russian.
 
 ## Checkpoint
+- Merged on 2026-12-20: T-190 (gate tests in six parallel shards, 173 s -> ~40 s), T-255 (tenant scope in two round trips), T-249
+  (teams on invites, 0004-11). main's node_modules was repaired (`pnpm install --frozen-lockfile --force`: `@emnapi/core` links were
+  missing since 2026-12-01 and broke the status app's typecheck).
 - Tracker (2026-12-15): 314 CONFIGURED; 21 TODO and 3 BLOCKED are migrations queued one at a time, owner-blocked work, mobile and the
   end-of-project runs (see `TASKS.md`). main is 131 commits ahead of origin (only the owner pushes).
 - Merged on 2026-12-15 (Windows): T-308 (invite page), T-349 (history indexes, 0004-07/08), T-330 (janitor minors), T-186
@@ -66,17 +69,23 @@ recommendations in `docs/OWNER_QUESTIONS.md`**. The product spec is in git since
 - iOS and Android code has never been compiled (package 5, with the owner on the Mac).
 
 ## In flight
-- T-249 (teams on invites, migration 0004-11) and T-255 (fewer round trips in the tenant scope; explicit file owns so it never touches
-  catalog.ts or migrations.integration.ts), each in `.claude/worktrees/T-NNN` with slots `t249a/b`, `t255a/b`.
+- T-270 (durable status subscriber links, migration 0004-12), slots `t270a/b`.
+- T-120 (web E2E of prototypes 1 and 2, Playwright, own API/worker/web on its slots `t120a/b`): started early on the owner's go
+  (2026-12-20) so defects are fixed in parallel with the last migrations. No iOS: the owner has no Mac.
+
+## Owner decisions of 2026-12-20
+- The full database integration suite (~4 h) runs ONCE per batch of migration tasks; each task merges on targeted runs (its migration
+  block, the per-migration step test, catalog, affected API/worker integration). The batch run on main follows the last migration below.
+- Old test slots and merged worktrees on the local stand are removed (kept: active tasks; T-072, T-164, T-289 hold unmerged or
+  uncommitted work and wait for a look).
+- iOS work waits (no Mac). Owner questions are answered later.
 
 ## Next
-- Migrations one at a time after T-249 (0004-12 onwards): T-270 (durable status subscriber links), T-329 (retention grants), T-275
-  (on-call storage follow-ups), T-196 (engine clock on incident_events.at). T-257 (catalog dump covers more kinds; rewrites every
-  recorded hash) last, alone.
-- T-190 (gate.test.mjs speed) is harness work: subagents may not change the harness, so the orchestrator does it.
+- Migrations one at a time (0004-13 onwards): T-329 (retention grants), T-275 (on-call storage follow-ups), T-196 (engine clock on
+  incident_events.at). T-257 (catalog dump covers more kinds; rewrites every recorded hash) last, alone. Then the batch full DB run.
 - Waiting for the owner: T-353 (Q-06), T-068 (agent self-update, T-075 question), T-082/T-235 (AI model, Q-13), T-167 (Q-46),
-  T-324 (Q-119), T-230 and package 5 (mobile).
-- At the end: batched minors (`docs/MINORS.md` and the minors tasks), T-121 security review, T-120 E2E, qa-live, full gate.
+  T-324 (Q-119), T-263 (Q-106), T-178, T-179, T-197/T-198/T-207 (operator panel, Q-24); mobile T-230, T-313, T-317.
+- At the end: batched minors (`docs/MINORS.md` and the minors tasks), T-121 security review, T-122 production images, qa-live, full gate.
 
 ## Waits for the owner
 - `docs/OWNER_QUESTIONS.md`: every interim choice with a recommendation (today: T-205, T-323, T-334, T-314, T-253).
@@ -90,6 +99,7 @@ recommendations in `docs/OWNER_QUESTIONS.md`**. The product spec is in git since
   - migration 0004-09 builds a plain index on incident_alerts (T-186): quiet window; worker engine writes wait up to their 10 s scope timeout, then retry;
   - migration 0004-10 builds a plain index on heartbeat_runs (T-192): quiet window; API heartbeat signal inserts wait up to their 30 s scope timeout;
   - migration 0004-11 adds invites.teams (T-249): run it before the API and the worker (a new build on the old schema fails every invite read), and switch all API instances together (an old instance drops the teams of an invite on resend or accept);
+  - migration 0004-12 adds subscriber link hashes (T-270): migration, then API, then worker (rollback: worker, API, down); during a rolling API deploy a v2 link opened on an old instance answers token_invalid, and an old instance stopping a subscriber via v1 does not clear confirm_hash, so a v2 confirm link under 24 h old could resubscribe the address: switch all API instances together; keep the pre-T-270 STATUS_LINK_KEYS key listed as long as old (v1) unsubscribe links in sent mail must work;
   - T-301: deploy the API before the workers, keep `TELEGRAM_CALLBACK_KEYS` on the API (verify-only) until old buttons no longer matter, then unset it and remove the legacy branch; register every company bot again (save or test its channel) after the deploy and before removing any keyring key;
   - every worker sets `WORKER_NOTIFIER=on|off`; status mail needs `STATUS_LINK_KEYS` and `STATUS_PUBLIC_URL`; scheduled sends
     `WORKER_SCHEDULED_SENDS`; domain re-verification `DOMAIN_REVERIFY_*` (T-277);

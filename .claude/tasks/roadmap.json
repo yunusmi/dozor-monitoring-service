@@ -14627,7 +14627,10 @@
       "owns": [
         "apps/api/src/modules/ws/gateway.test.ts",
         "apps/web/src/features/status/status.test.tsx",
-        "apps/api/src/modules/push/authenticator.test.ts"
+        "apps/api/src/modules/push/authenticator.test.ts",
+        "apps/api/src/modules/ws/address.ts",
+        "apps/api/src/modules/ws/address.test.ts",
+        "apps/web/src/features/states/DozorNotices.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -14153,7 +14153,7 @@
         "apps/web/src/features/search/messages.ts",
         "apps/web/src/features/search/useSearchRows.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reviewed endpoint-table row (after T-179/T-374 free the table)",
         "scope tested",

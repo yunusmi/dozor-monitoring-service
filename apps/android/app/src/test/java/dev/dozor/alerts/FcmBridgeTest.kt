@@ -213,7 +213,7 @@ class FcmBridgeTest {
 
     // ---- the real alerts graph: a new token goes the registration path (POST /me/devices) ----
 
-    private class MemoryPrefs : SharedPreferences {
+    internal class MemoryPrefs : SharedPreferences {
         val map = HashMap<String, Any?>()
         override fun getAll(): MutableMap<String, *> = HashMap(map)
         override fun getString(key: String, defValue: String?) = map[key] as String? ?: defValue
@@ -239,13 +239,17 @@ class FcmBridgeTest {
         }
     }
 
-    private class Graph(signedIn: String?) {
+    /** [sessionLoading]: the session is still being read, so pages are judged by the account of the last session start (as on a cold start). */
+    internal class Graph(signedIn: String?, tokenSource: PushTokenSource = PushTokenSource.NONE, sessionLoading: Boolean = false) {
         val registered = mutableListOf<RegisterDeviceBody>()
         val prefs = AlertPrefs(MemoryPrefs())
         var user: String? = signedIn
+        var shadeCleared = 0
         val graph: AlertsGraph
 
         init {
+            // A signed-in session always went through its session start, which records its account.
+            if (signedIn != null) prefs.sessionUser = signedIn
             val spent = HashedSpentTokens()
             val noSession = object : SessionActions {
                 override suspend fun owner(): SessionOwner? = null
@@ -267,6 +271,9 @@ class FcmBridgeTest {
                 clock = { 5_000L },
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
                 criticalAllowed = { true },
+                tokenSource = tokenSource,
+                pageUser = if (sessionLoading) ({ prefs.sessionUser }) else ({ user }),
+                cancelNotifications = { shadeCleared++ },
             )
         }
     }

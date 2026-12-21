@@ -199,8 +199,8 @@ describe('PersonNoticePlanner', () => {
     expect(await planner.handle(row({ kind: 'digest', payload: digest }))).toEqual({ kind: 'sent' });
     expect(statements.filter((s) => s.sql.startsWith('INSERT INTO outbox'))).toEqual([]);
     expect(logger.lines.find((l) => l.event === 'notifier.notices')?.fields).toMatchObject({ deliveries: 1, written: 0 });
-    // the lookup of existing children reads both kinds of child, notices included
-    expect(statements.find((s) => s.sql.includes("payload->>'key'"))?.sql).toContain("IN ('delivery', 'notice')");
+    // the lookup of existing children reads every kind of child, notices and holds (T-369) included
+    expect(statements.find((s) => s.sql.includes("payload->>'key'"))?.sql).toContain("IN ('delivery', 'notice', 'notice_hold')");
   });
 
   it('refuses every message it does not plan, and a malformed policy at construction', async () => {

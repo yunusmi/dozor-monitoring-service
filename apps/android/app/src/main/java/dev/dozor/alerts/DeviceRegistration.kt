@@ -1,6 +1,10 @@
 package dev.dozor.alerts
 
 import dev.dozor.core.api.ApiClient
+import dev.dozor.core.api.ApiException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -76,5 +80,58 @@ object RegistrationPolicy {
     fun accepted(userId: String, origin: String, pushToken: String, criticalAllowed: Boolean, lastSent: Sent?, nowMillis: Long): Sent {
         val since = if (lastSent != null && lastSent.userId == userId && lastSent.origin == origin) lastSent.ownerSinceMillis else nowMillis
         return Sent(userId, origin, HashedSpentTokens.hash(pushToken), criticalAllowed, since)
+    }
+}
+
+/** What the registration reads and writes ([AlertPrefs] on the device, a map in the tests). */
+interface RegistrationStore {
+    /** The FCM token of this phone, or null before FCM gave one. */
+    val pushToken: String?
+
+    /** The account of the current session start (set at its start, cleared at its end); null when nobody is signed in. */
+    val sessionUser: String?
+
+    /** What the server last accepted, with its owner ([DeviceOwner]). */
+    var lastSent: RegistrationPolicy.Sent?
+}
+
+/**
+ * `POST /me/devices` for an account when the token, the account, the origin or `critical_allowed` changed since the server last
+ * accepted it. One at a time ([lock]): a new token (onNewToken and onRegistered may both fire), the D5 card and a session start can
+ * ask together, and each reads its inputs and writes [RegistrationStore.lastSent] inside the lock, so an older call never writes after
+ * a newer one. A call for an account that is no longer the session's ([RegistrationStore.sessionUser]), before or after the request,
+ * records nothing: the record (and with it [DeviceOwner], which lets the session act on pages) never names an account that did not
+ * just register. A failure is retried at the next chance (a session start, a new token, the D5 card coming back to the screen).
+ */
+class RegistrationSync(
+    private val registrar: DeviceRegistrar,
+    private val store: RegistrationStore,
+    private val origin: () -> String?,
+    private val criticalAllowed: () -> Boolean,
+    private val clock: () -> Long,
+) {
+    private val lock = Mutex()
+
+    /** True when the server accepted a registration in this call. */
+    suspend fun sync(user: String?): Boolean = lock.withLock {
+        if (user == null || user != store.sessionUser) return@withLock false
+        val at = origin() ?: return@withLock false
+        val token = store.pushToken ?: return@withLock false
+        val critical = criticalAllowed()
+        val last = store.lastSent
+        if (!RegistrationPolicy.needed(user, at, token, critical, last)) return@withLock false
+        val body = RegisterDeviceBody.of(token, critical) ?: return@withLock false
+        try {
+            registrar.register(body)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            return@withLock false // next chance
+        }
+        // The session moved during the request (a sign-out, another account, another region): whose token the server got is not
+        // known here, so nothing is recorded and the next session start registers again.
+        if (user != store.sessionUser || origin() != at) return@withLock false
+        store.lastSent = RegistrationPolicy.accepted(user, at, body.pushToken, critical, last, clock())
+        true
     }
 }

@@ -21,10 +21,22 @@
 .profile-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
 .profile-qr-box { padding: 0; line-height: 0; border-radius: var(--radius-md); overflow: hidden; max-width: 100%; }
 .profile-snooze { display: flex; flex-direction: column; gap: 8px; }
+.profile-contact-block { display: flex; flex-direction: column; gap: 8px; }
+.profile-rules-form { display: flex; flex-direction: column; gap: 16px; }
+.profile-rule-edit { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 12px; border: 0; border-radius: var(--radius-md); background: var(--color-surface); min-width: 0; }
+.profile-rule-legend { padding: 0; font-size: 13px; color: var(--color-neutral-300); }
+.profile-steps { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.profile-step { display: grid; grid-template-columns: minmax(0, 1fr) 120px auto; gap: 8px; align-items: end; }
+.profile-quiet { display: grid; grid-template-columns: repeat(2, minmax(0, 140px)); gap: 8px 12px; align-items: end; }
+.profile-quiet .profile-meta { grid-column: 1 / -1; }
+.profile-devices { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; align-self: stretch; }
+.profile-device { display: flex; flex-direction: column; gap: 6px; }
+.profile-device .profile-contact { background: var(--color-bg); }
 @media (max-width: 1023px) {
   .profile-page { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 767px) {
   .profile-rule { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .profile-card { padding: 14px; }
+  .profile-step { grid-template-columns: minmax(0, 1fr) 96px auto; }
 }

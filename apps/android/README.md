@@ -138,14 +138,15 @@ app/src/main/java/dev/dozor/
   auth           AuthSource (+ HttpAuthSource, FakeAuthSource), SessionManager, validation, view models, screens
   services       M3/M4: ServicesSource (+ Http), view model, list and detail screens, health states
   oncall         schedules, the pure rules (OnCallLogic), java.time formatting (OnCallTime), view model, screen, swap sheet
-  profile        /me: ProfileSource (+ Http), validation (name, language, time zone), ViewerProfile, view model, screen
+  profile        /me: ProfileSource (+ Http), validation, ViewerProfile, view model, screen; T-395: notification rules
+                 (wire, switch mapping, editor), Telegram link, M8 test alert
   widgets        D6: WidgetStore (data per session owner), WidgetSink, RemoteViews renderers and AppWidgetProviders
   core/session   CompositeSessionObserver (company + names + queue + viewer + widgets follow one session)
   core/company   T-394: CompanyRoutes (which calls carry X-Dozor-Org), CompanySource (+ Http; FakeCompanySource in src/demo),
                  CompanyStore (choice, picker state, lost membership, scope generation), MemberDirectory (names), choice store
   incidents      D3/D4 screens and view models, IncidentsRepository (send or queue), HttpIncidentsSource, Countdown,
                  QueueSessionObserver; incidents/queue: OfflineQueue, QueuedAction, FileQueueStorage
-  shell          DozorApp (root), MainShell (top bar, bottom navigation, incidents tab, placeholders, profile)
+  shell          DozorApp (root, M7/M8 onboarding), MainShell (top bar, bottom navigation, tabs), PermissionsScreen (M7)
   AppContainer, DozorApplication, MainActivity
 app/src/main/res        strings (values = Russian, values-en = English), Phosphor icons, Inter font
 app/src/debug/res/xml   debug-only network security config
@@ -269,7 +270,7 @@ Assumptions, each a guess to check against the real API:
    the app itself follows the device language. Time zone is picked from the JDK's region zones (searchable). The form keeps what was
    typed until a save succeeds. The session store (`StoredSession`) is not updated by a profile edit (the auth package belongs to
    another task): after a restart the profile screen reads `GET /me` again and `ViewerProfile` is refilled from it.
-7. Not here: sessions list and revoke, notification rules (`/me/notification-rules`), device registration, the pairing code.
+7. Not here: sessions list and revoke, device registration, the pairing code (notification rules: T-395, below).
 8. The company switcher, the picker and the "Company · Role" line of the header are part of T-394 (see "Company" below).
 
 ## Company: X-Dozor-Org, picker, names and role (T-394)
@@ -330,6 +331,78 @@ company from the token. T-415 adds the company id to pushes.
 Not covered by tests: the screens (Compose) and the view models (they need `kotlinx-coroutines-test`, see below). The rules under
 them are tested in `test/.../core/company`, `incidents/CompanyScopeTest`, `oncall/OnCallNamesTest` and
 `testDemo/.../core/company/FakeCompanySourceTest`.
+
+## Profile switches, Telegram, permissions and test alert (T-395: M5, M7, M8)
+
+**M5 switches.** These are the personal rules of the current company: `GET/PUT /me/notification-rules`, a company route, so it
+carries `X-Dozor-Org`. Code: `profile/NotificationRules.kt`, `NotificationRulesViewModel.kt`.
+- The view model is keyed by user and company, and it resets on the scope generation.
+- With no company, a note is shown instead.
+- The mapping is all in `NotificationSwitchMapping` (owner decision: parity with iOS `NotificationToggles`):
+  - Critical / Warning: a rule of that severity exists.
+  - "Только в мою смену": `only_on_shift` on every rule.
+  - "Тихие часы": `quiet_hours` on every rule except Critical. On sets 00:00-08:00 in the profile time zone; the label shows the
+    window the rules share.
+  - "Recovery": the optional top-level `recovery` field of T-392. It is shown only when the GET answer has it, and sent only with
+    its own switch, because an absent key keeps the stored choice.
+- **Known risk (owner question):** while the worker's interim policy of T-221 (`withoutRule: all_verified_contacts`) holds, a
+  person with no rule for a severity gets every verified contact at once. Switching Critical or Warning "off" therefore means
+  "all contacts", not "silence".
+- **Wire format.** It is built by hand (`NotificationRulesWire`).
+  - Read side: a rule the app cannot read fully (missing steps, a bound broken, a wrong type) makes the whole answer
+    `malformed_response`. A PUT replaces the document, so writing back a partial list would delete rules.
+  - Write side: exactly the keys of `UserRulesBody`. `quiet_hours` is sent as an explicit null.
+  - Unknown keys inside a rule are not echoed back.
+- **Saving.** The switch moves at once and the PUT sends the whole document.
+  - **Which company.** GET and PUT name the company of the view model (`ApiClient.forCompany`), never "the current company":
+    `CompanyStore` switches its current id before the scope generation moves, so a tap in between would otherwise replace the
+    new company's rules with the old one's. The document also remembers its scope generation; a switch after it moved sends nothing.
+  - **Outcome.** Only an answered 4xx (not 408, not `idempotency_in_progress`) is a refusal: the switch goes back and the error
+    is shown. Anything else (no connection, timeout, 5xx, an unreadable answer) may have been applied, so the document is dropped
+    and read again, and the screen says "the change may have been saved, the rules were loaded again". A failed re-read leaves no
+    switches, only a retry, so no switch is ever built on a stale document.
+  - One save at a time: the switches are disabled while one runs.
+  - Each switch press gets a new `Idempotency-Key`.
+  - Switching off and on again on the same screen restores the old steps.
+
+**M5 Telegram and server rows.**
+- "Telegram · Подключить" asks for `POST /me/telegram/link` (an account route) and opens the link at once with `ACTION_VIEW`.
+- Only `https://t.me/<name 1-64>?start=<[A-Za-z0-9_-] 1-100>` (at most 200 characters) is accepted (`TelegramLinks`).
+- The link is a credential: never shown, logged or stored. `toString` hides it, and it lives in the view model state only until the
+  screen opens it.
+- 503 `unavailable` says that Telegram is not set up on this server. The demo fake answers so, unless a URL is set in a test.
+- The app cannot know whether Telegram is already linked, because no endpoint says so. The row always offers "Подключить".
+- "Сервер" shows the host of the session's API, for example `ru.dozor.dev` or `10.0.2.2:3000`.
+
+**M7, step 2 of 3 after sign-in.** Shown once per account and region on this phone (`OnboardingStore`, app-private preferences
+`dozor_onboarding`), after the company is resolved and before the shell.
+- Two cards:
+  - Critical alerts: notifications, the critical channel, its Do Not Disturb bypass and, on Android 14, the full-screen alert.
+  - Notifications: the Android 13 runtime permission.
+- The mockup's "Календарь" row is left out (owner decision).
+- The main button fixes the next missing item: the runtime permission first, then the system page of the channel or of full-screen
+  intents. It becomes "Дальше" once everything is allowed.
+- Battery optimization stays with the profile's D5 card.
+- "Позже" and Back skip the rest. Leaving M7 in any way marks it seen.
+
+**M8 test alert.** A local notification on the critical channel (`critical_v1`), 10 s after the screen opens (owner decision, as on
+iOS: no endpoint pages oneself). It tests the channel, its sound and the Do Not Disturb bypass on this phone, not delivery through
+FCM, and it shows no full-screen D1.
+- It runs after M7 and from the profile card "Отправить себе".
+- How it is posted:
+  - A 250 ms ticker posts it while the phone is awake.
+  - An `ELAPSED_REALTIME_WAKEUP` alarm with a listener (no receiver, no permission) wakes a phone that slept after locking.
+    Whichever comes first posts, once.
+  - The notification has its own tag, so it never replaces a page.
+- The checklist is read from the phone:
+  - "locked": the keyguard is up or the screen is off;
+  - "Do Not Disturb": the interruption filter, which needs no permission;
+  - the alert: waiting, posted, or not shown (notifications off or channel muted, checked just before posting).
+
+Tests: `test/.../profile/NotificationRulesTest` (wire, mapping, editor, HTTP paths and headers), `TelegramAndTestAlertTest`,
+`test/.../shell/OnboardingTest`, `testDemo/.../profile/FakeProfileSourceTest`, `core/ApiClientTest` (the new `put`). The screens and
+the view models themselves are not unit-tested (no `kotlinx-coroutines-test`); their state changes live in `RulesEditor` and
+`TestAlertLogic`, which are tested. Not run on an emulator yet.
 
 ### Widgets (D6) and the manifest
 

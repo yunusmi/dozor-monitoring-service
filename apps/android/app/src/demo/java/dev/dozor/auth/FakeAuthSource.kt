@@ -10,7 +10,8 @@ import kotlinx.coroutines.delay
  * In-memory stand-in for the backend: previews, unit tests and the `demo` flavor. Deterministic, no network, no clock.
  * Demo accounts (all passwords are fake, for this class only):
  *  - [DEMO_EMAIL] / [DEMO_PASSWORD]: signs straight in;
- *  - [MFA_EMAIL] / [DEMO_PASSWORD]: asks for the second factor ([TOTP_CODE] or [BACKUP_CODE]);
+ *  - [MFA_EMAIL] / [DEMO_PASSWORD]: asks for the second factor ([TOTP_CODE] or [BACKUP_CODE]); a wrong one reports the tries
+ *    left and the [MFA_MAX_FAILURES]th locks the account for the life of the fake;
  *  - any new email: sign-up works, the email code is [EMAIL_CODE].
  */
 class FakeAuthSource(
@@ -18,7 +19,10 @@ class FakeAuthSource(
     private val latencyMillis: Long = 0,
 ) : AuthSource {
 
-    private class Account(val user: ApiUser, val password: String, val mfa: Boolean, var verified: Boolean)
+    private class Account(val user: ApiUser, val password: String, val mfa: Boolean, var verified: Boolean) {
+        /** Wrong second factors in a row (TOTP and backup codes share it, as on the server); reset by a right one. */
+        var failedMfa = 0
+    }
 
     private val accounts = HashMap<String, Account>()
     private val liveRefreshTokens = HashSet<String>()
@@ -85,17 +89,32 @@ class FakeAuthSource(
 
     override suspend fun mfaWithCode(ticket: String, code: String): AuthSession {
         enter("mfaWithCode")
-        val account = accountOf(ticket)
-        if (code != TOTP_CODE) fail(ApiErrorCode.INVALID_CODE, 401)
-        return issue(account.user)
+        return secondFactor(accountOf(ticket), code == TOTP_CODE, "body.code")
     }
 
     override suspend fun mfaWithBackupCode(ticket: String, backupCode: String): AuthSession {
         enter("mfaWithBackupCode")
-        val account = accountOf(ticket)
-        if (backupCode != BACKUP_CODE) fail(ApiErrorCode.INVALID_CODE, 401)
-        return issue(account.user)
+        return secondFactor(accountOf(ticket), backupCode == BACKUP_CODE, "body.backup_code")
     }
+
+    /**
+     * The server's counter (T-162): a wrong code answers 400 `invalid_code` with the tries left (the header, here already parsed
+     * as the API client does); the last allowed failure locks instead, 423 `account_locked`, and a lock refuses even the right
+     * code. The fake has no clock, so a lock lasts until the fake is recreated (the server's lasts [MFA_LOCK_SECONDS]).
+     */
+    private fun secondFactor(account: Account, right: Boolean, field: String): AuthSession {
+        if (account.failedMfa >= MFA_MAX_FAILURES) throw locked()
+        if (right) {
+            account.failedMfa = 0
+            return issue(account.user)
+        }
+        account.failedMfa += 1
+        val left = MFA_MAX_FAILURES - account.failedMfa
+        if (left == 0) throw locked()
+        throw ApiException(ApiErrorCode.INVALID_CODE, 400, field = field, attemptsLeft = left)
+    }
+
+    private fun locked() = ApiException(ApiErrorCode.ACCOUNT_LOCKED, 423, retryAfterSeconds = MFA_LOCK_SECONDS)
 
     override suspend fun refresh(refreshToken: String): MobileTokens {
         enter("refresh")
@@ -143,5 +162,9 @@ class FakeAuthSource(
         const val TOTP_CODE = "654321"
         const val BACKUP_CODE = "demo-backup-0001"
         const val TOTP_SECRET = "JBSWY3DPEHPK3PXP"
+
+        /** Server AUTH_LIMITS.maxFailures and lockMs (apps/api auth settings). */
+        const val MFA_MAX_FAILURES = 5
+        const val MFA_LOCK_SECONDS = 15L * 60
     }
 }

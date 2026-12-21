@@ -8461,7 +8461,7 @@
         "apps/android/app/src/main/res/values/strings.xml",
         "apps/android/app/src/main/res/values-en/strings.xml"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "both apps show tries left from the header",
         "pairing QR life follows expires_at",
@@ -8471,7 +8471,10 @@
         "an over-long or unsafe OAuth next is treated as absent and the sign-in kept (T-224)",
         "remember is not sent by the apps"
       ],
-      "evidence": [],
+      "evidence": [
+        "Android part e241262e: Gradle demo+live test/assemble OK (ErrorMapper 19, AuthUiState 6, HttpAuthSource 16, FakeAuthSource 14), mutations 3/3 caught, check-diff OK 13 files; pairing QR life moved to T-403, no OAuth on Android, iOS in T-399",
+        "Android part: review r1 ACCEPT; e241262e Gradle demo+live test/assemble OK, mutations 3/3; pairing QR life in T-403, iOS in T-399"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -11895,7 +11898,8 @@
         "janitor deletes expired account tokens and archived-environment deploys at the boundary (tests)",
         "the janitor writes audit rows with source system",
         "delivered outbox rows older than the retention are pruned",
-        "from the 2026-12-21 re-audit: the audit log is pruned after 365 days (Q-62 item 3)"
+        "from the 2026-12-21 re-audit: the audit log is pruned after 365 days (Q-62 item 3)",
+        "from the T-401 review: the audit pruning keeps the newest audit_log row per object_id with object_type service_dep and action agents.trafficDep (it is the only memory that a removed traffic suggestion must not return), with a test"
       ],
       "evidence": [],
       "review": null,
@@ -13734,13 +13738,16 @@
         "apps/worker/src/escalation/README.md",
         "apps/api/src/modules/incidents/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "critical repeats and escalation are not muted by snooze",
         "non-critical notices are",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "266527cc+115b1460: worker unit 1371/1371, escalation.integration.ts 19/19 on t385a, lint/typecheck OK, check-diff OK 6 files, gate --base main GREEN",
+        "review r1 ACCEPT; 115b1460 worker unit 1371, escalation IT 19/19 on t385a, gate --base main GREEN"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -14188,10 +14195,13 @@
         "no packet capture",
         "unit and integration tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "cc5c5127: api unit 1473/1473, agents IT 36/36 on t401a/b, lint/tsc OK, check-diff OK 7 files; gate red only on @dozor/checkers under Node 26 (T-407)",
+        "r1: the never-suggest-again memory lives only in audit_log, which T-329 prunes after 365 days (Q-62); constraint moved to T-329; README to fix; removed manual edges and confirmed reverse edges"
+      ],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-21T12:09:44.840Z"
     },

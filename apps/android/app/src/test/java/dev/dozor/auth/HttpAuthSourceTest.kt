@@ -11,6 +11,7 @@ import dev.dozor.core.reply
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -25,6 +26,15 @@ class HttpAuthSourceTest {
         assertTrue(outcome is LoginOutcome.Authenticated)
         assertEquals("https://ru.dozor.dev/api/v1/auth/login", t.requests.single().url)
         assertFalse(t.requests.single().headers.containsKey("Authorization"))
+    }
+
+    @Test
+    fun loginSendsOnlyEmailAndPasswordNeverRemember() = runBlocking {
+        // `remember` is the web form's "Запомнить на 30 дней" (a longer cookie); the apps keep their refresh token instead (T-162, T-230).
+        val t = FakeTransport { reply(200, SESSION_JSON) }
+        source(t).login("a@b.test", "pw")
+        assertEquals("""{"email":"a@b.test","password":"pw"}""", t.requests.single().body)
+        assertFalse(t.requests.single().body.orEmpty().contains("remember"))
     }
 
     @Test
@@ -65,6 +75,48 @@ class HttpAuthSourceTest {
         assertEquals("""{"ticket":"tk","code":"123456"}""", t.requests[0].body)
         assertEquals("""{"ticket":"tk","backup_code":"abcd-efgh"}""", t.requests[1].body)
         assertTrue(t.requests.all { it.url.endsWith("/api/v1/auth/mfa") })
+    }
+
+    private fun mfaFailure(t: FakeTransport, backup: Boolean = false): ApiException =
+        try {
+            runBlocking { if (backup) source(t).mfaWithBackupCode("tk", "abcd-efgh") else source(t).mfaWithCode("tk", "000000") }
+            throw AssertionError("expected a failure")
+        } catch (e: ApiException) {
+            e
+        }
+
+    @Test
+    fun aWrongSecondFactorCarriesTheTriesLeftFromTheHeader() {
+        val wrongTotp = FakeTransport {
+            reply(400, """{"error":{"code":"invalid_code","message":"x","field":"body.code"}}""", mapOf("x-dozor-attempts-left" to "3"))
+        }
+        val e = mfaFailure(wrongTotp)
+        assertEquals(ApiErrorCode.INVALID_CODE, e.code)
+        assertEquals(3, e.attemptsLeft)
+
+        val wrongBackup = FakeTransport {
+            reply(400, """{"error":{"code":"invalid_code","message":"x","field":"body.backup_code"}}""", mapOf("x-dozor-attempts-left" to "1"))
+        }
+        assertEquals(1, mfaFailure(wrongBackup, backup = true).attemptsLeft)
+    }
+
+    @Test
+    fun aWrongSecondFactorWithoutOrWithABadHeaderHasNoCount() {
+        val none = FakeTransport { reply(400, """{"error":{"code":"invalid_code","message":"x"}}""") }
+        assertNull(mfaFailure(none).attemptsLeft)
+        val bad = FakeTransport { reply(400, """{"error":{"code":"invalid_code","message":"x"}}""", mapOf("x-dozor-attempts-left" to "-1")) }
+        assertNull(mfaFailure(bad).attemptsLeft)
+    }
+
+    @Test
+    fun aLockNeverShowsACountAndKeepsRetryAfter() {
+        val t = FakeTransport {
+            reply(423, """{"error":{"code":"account_locked","message":"x"}}""", mapOf("retry-after" to "900", "x-dozor-attempts-left" to "0"))
+        }
+        val e = mfaFailure(t)
+        assertEquals(ApiErrorCode.ACCOUNT_LOCKED, e.code)
+        assertNull(e.attemptsLeft)
+        assertEquals(900L, e.retryAfterSeconds)
     }
 
     @Test

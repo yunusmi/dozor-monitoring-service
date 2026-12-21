@@ -79,6 +79,8 @@ interface NewIncident {
   readonly level?: number;
   readonly status?: 'triggered' | 'acknowledged';
   readonly maintenance?: boolean;
+  /** The severity of the incident; default 'critical'. */
+  readonly severity?: 'warning' | 'critical';
 }
 
 /** An incident told at T (step 0 sent), its timer at T + 5 min, as the engine leaves it after an opening. */
@@ -90,7 +92,7 @@ async function insertIncident(c: Company, n: NewIncident): Promise<string> {
     await query(
       `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, severity, status, title, started_at,
          escalate_at, last_step_at, last_notified_at, escalation_level, maintenance, acked_at, escalation_policy_snapshot, opened_round_at)
-       VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), 'check', $3, $4, $5, 'critical', $6, 'gateway',
+       VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), 'check', $3, $4, $5, $14, $6, 'gateway',
          $7, $8, $9, $9, $10, $11, $12, $13, $7)`,
       [
         c.orgId,
@@ -106,6 +108,7 @@ async function insertIncident(c: Company, n: NewIncident): Promise<string> {
         n.maintenance ?? false,
         n.status === 'acknowledged' ? new Date(T) : null,
         JSON.stringify(n.snapshot ?? copy(userTargets(users(3)))),
+        n.severity ?? 'critical',
       ],
     );
   });
@@ -643,7 +646,7 @@ describe('escalation and the notifier', () => {
   });
 });
 
-// ---- T-268: a snooze mutes the repeats to one person; the escalation goes on (BUSINESS_LOGIC 4) ----
+// ---- T-268: a snooze mutes the repeats to one person; the escalation goes on (BUSINESS_LOGIC 4); T-385 (Q-40): non-critical only ----
 
 describe('escalation and a snooze', () => {
   /** The timer's step of `id`, then its outbox row fanned out by the real fan-out (no broker): the people of the children. */
@@ -660,21 +663,43 @@ describe('escalation and a snooze', () => {
     return children.map((row) => String((row['payload'] as { target: { userId?: string } }).target.userId)).sort();
   }
 
-  it('the next step names the snoozed person again: he is skipped, the other person is paged, the level moves on', async () => {
+  it('a warning incident: the next step names the snoozed person again, he is skipped, the other person is paged, the level moves on', async () => {
     const c = await createCompany(app, 1);
     const a = await memberWithEmail(c, 'engineer');
     const b = await memberWithEmail(c, 'engineer');
-    const id = await insertIncident(c, { checkId: c.checkIds[0]!, snapshot: copy([[{ type: 'user', userId: a.userId }], [{ type: 'user', userId: a.userId }, { type: 'user', userId: b.userId }]]) });
+    const id = await insertIncident(c, {
+      checkId: c.checkIds[0]!,
+      severity: 'warning',
+      snapshot: copy([[{ type: 'user', userId: a.userId }], [{ type: 'user', userId: a.userId }, { type: 'user', userId: b.userId }]]),
+    });
     await q(c, "INSERT INTO incident_snoozes (org_id, incident_id, user_id, until) VALUES ($1, $2, $3, now() + interval '30 minutes')", [c.orgId, id, a.userId]);
     expect(await stepAndFanout(c, id)).toEqual([b.userId]);
     expect((await stateOf(c, id)).level).toBe(1);
   });
 
-  it('control: a snooze that has ended mutes nothing', async () => {
+  it('T-385 (Q-40): a critical incident pages the snoozed person on the next step too; the level moves on', async () => {
     const c = await createCompany(app, 1);
     const a = await memberWithEmail(c, 'engineer');
     const b = await memberWithEmail(c, 'engineer');
-    const id = await insertIncident(c, { checkId: c.checkIds[0]!, snapshot: copy([[{ type: 'user', userId: a.userId }], [{ type: 'user', userId: a.userId }, { type: 'user', userId: b.userId }]]) });
+    const id = await insertIncident(c, {
+      checkId: c.checkIds[0]!,
+      severity: 'critical',
+      snapshot: copy([[{ type: 'user', userId: a.userId }], [{ type: 'user', userId: a.userId }, { type: 'user', userId: b.userId }]]),
+    });
+    await q(c, "INSERT INTO incident_snoozes (org_id, incident_id, user_id, until) VALUES ($1, $2, $3, now() + interval '30 minutes')", [c.orgId, id, a.userId]);
+    expect(await stepAndFanout(c, id)).toEqual([a.userId, b.userId].sort());
+    expect((await stateOf(c, id)).level).toBe(1);
+  });
+
+  it('control: a snooze that has ended mutes nothing (a warning incident, the severity a snooze mutes)', async () => {
+    const c = await createCompany(app, 1);
+    const a = await memberWithEmail(c, 'engineer');
+    const b = await memberWithEmail(c, 'engineer');
+    const id = await insertIncident(c, {
+      checkId: c.checkIds[0]!,
+      severity: 'warning',
+      snapshot: copy([[{ type: 'user', userId: a.userId }], [{ type: 'user', userId: a.userId }, { type: 'user', userId: b.userId }]]),
+    });
     await q(c, "INSERT INTO incident_snoozes (org_id, incident_id, user_id, until) VALUES ($1, $2, $3, now() - interval '1 minute')", [c.orgId, id, a.userId]);
     expect(await stepAndFanout(c, id)).toEqual([a.userId, b.userId].sort());
   });

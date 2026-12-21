@@ -3,7 +3,6 @@ import { Button } from '@dozor/ui/button';
 import { Dialog, DialogText } from '@dozor/ui/dialog';
 import { Field } from '@dozor/ui/field';
 import { Input } from '@dozor/ui/input';
-import { Tag } from '@dozor/ui/tag';
 import { ArrowLeft } from '@phosphor-icons/react/dist/ssr/ArrowLeft';
 import { Info } from '@phosphor-icons/react/dist/ssr/Info';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
@@ -14,11 +13,23 @@ import { ApiError, isAbort, queryKey, useActionKey, useLeaveGuard, useSession } 
 import { LevelCard } from './LevelCard';
 import { SimulationPanel } from './SimulationPanel';
 import { messages } from './messages';
-import { DEFAULT_DELAY_MIN, MAX_LEVELS, draftOf, emptyDraft, isDirty, levelIndexOf, levelKey, problemsOf, writeOf, type Directory, type PolicyDraft, type PolicyRow } from './model';
+import { BindingsCard } from './BindingsCard';
+import { DEFAULT_DELAY_MIN, MAX_LEVELS, bindingIndexOf, bindingProblemsOf, draftOf, emptyDraft, isDirty, levelIndexOf, levelKey, problemsOf, writeOf, type Directory, type PolicyDraft, type PolicyRow } from './model';
 import { issueText } from './present';
 import type { PoliciesSource } from './source';
 
-type ServerProblem = 'conflict' | 'forbidden' | 'unknown' | 'other';
+type ServerProblem = 'conflict' | 'forbidden' | 'unknown' | 'binding' | 'other';
+
+/**
+ * The binding the server refused (`validation_failed` with the field `body.bindings[i]` or `body.bindings[i].service_id`: the same one
+ * twice, or a service it does not know). `n` is 1-based; null when the error is about something else.
+ */
+export function refusedBinding(error: unknown): { readonly n: number; readonly service: boolean } | null {
+  if (!(error instanceof ApiError) || error.code !== 'validation_failed' || error.field === undefined) return null;
+  const m = /(?:^|\.)bindings\[(\d{1,3})\](\.service_id)?/.exec(error.field);
+  if (m?.[1] === undefined) return null;
+  return { n: Number(m[1]) + 1, service: m[2] !== undefined };
+}
 
 /** What a failed write means. The code decides, never the message text. An unknown outcome is never called "not saved". */
 export function readServerProblem(error: unknown): ServerProblem {
@@ -28,6 +39,7 @@ export function readServerProblem(error: unknown): ServerProblem {
   if (error.mayHaveBeenApplied || error.status >= 500 || error.status === 408 || error.code === 'invalid_response' || error.code === 'idempotency_in_progress') return 'unknown';
   if (error.code === 'conflict') return 'conflict';
   if (error.status === 403 || error.code === 'forbidden') return 'forbidden';
+  if (refusedBinding(error) !== null) return 'binding';
   return 'other';
 }
 
@@ -42,7 +54,7 @@ export interface PolicyEditorProps {
   onBack: () => void;
 }
 
-const NO_DIRECTORY: Directory = { people: [], schedules: [], channels: [] };
+const NO_DIRECTORY: Directory = { people: [], schedules: [], channels: [], services: [] };
 
 function move<T>(list: readonly T[], from: number, to: number): T[] {
   const copy = [...list];
@@ -65,6 +77,8 @@ export function PolicyEditor({ source, row, canEdit, companyData, now, onBack }:
   const [saved, setSaved] = useState<PolicyRow | null>(row);
   const [attempted, setAttempted] = useState(false);
   const [problem, setProblem] = useState<ServerProblem | null>(null);
+  const [refused, setRefused] = useState<{ readonly n: number; readonly service: boolean } | null>(null);
+  const [bindingNote, setBindingNote] = useState('');
   const [notice, setNotice] = useState('');
   const [backAsk, setBackAsk] = useState(false);
   const [moveNote, setMoveNote] = useState('');
@@ -72,7 +86,12 @@ export function PolicyEditor({ source, row, canEdit, companyData, now, onBack }:
   const headingRef = useRef<HTMLHeadingElement>(null);
   const stayRef = useRef<HTMLButtonElement>(null);
 
-  const readOnly = !canEdit || (row !== null && !row.editable);
+  // The draft is built once, from what the server showed at open. A member limited to some environments got only the bindings of the
+  // services they see: if their rights widen while the editor is open, that partial draft must never be written back (the PATCH replaces
+  // the whole list and would delete the hidden bindings). So the right to edit is frozen at open; reopening reads the full policy.
+  const [fullView] = useState(() => canEdit && companyData);
+  const rightsWidened = !fullView && canEdit && companyData;
+  const readOnly = !canEdit || !fullView || (row !== null && !row.editable);
   const listKey = queryKey({ orgId, envId: null }, 'policies', 'list');
   const dirQuery = useQuery({
     queryKey: queryKey({ orgId, envId: null }, 'policies', 'directory'),
@@ -95,13 +114,17 @@ export function PolicyEditor({ source, row, canEdit, companyData, now, onBack }:
       action.settle(error);
       const next = readServerProblem(error);
       setProblem(next);
+      setRefused(next === 'binding' ? refusedBinding(error) : null);
       // an unknown outcome: it may be saved already, so refresh the list instead of guessing
       if (next === 'unknown') await client.invalidateQueries({ queryKey: listKey });
     },
   });
 
   const dir: Directory | undefined = companyData ? dirQuery.data : NO_DIRECTORY;
-  const problems = dir === undefined ? [] : problemsOf(draft, dir, saved?.id ?? 'new');
+  // the policy's own problems (they also stop the simulation) and those of where it applies (they only stop a save)
+  const policyProblems = dir === undefined ? [] : problemsOf(draft, dir, saved?.id ?? 'new');
+  const bindingProblems = dir === undefined ? [] : bindingProblemsOf(draft, dir);
+  const problems = [...policyProblems, ...bindingProblems];
   const dirty = isDirty(draft, baseline) && !readOnly;
   // a link, Ctrl+K, browser back, a reload or closing the tab: asked too, not only our own Back button
   const blocker = useLeaveGuard(dirty);
@@ -155,6 +178,17 @@ export function PolicyEditor({ source, row, canEdit, companyData, now, onBack }:
   const repeatError = showErrors ? codesAt('repeatTimes')[0] : undefined;
   const pauseError = showErrors ? codesAt('repeatPauseMin')[0] : undefined;
   const listError = showErrors ? (codesAt('levels')[0] ?? codesAt('version')[0]) : undefined;
+  const bindingErrors = new Map<number, string[]>();
+  if (showErrors) {
+    for (const p of bindingProblems) {
+      const i = bindingIndexOf(p.path);
+      if (i === null) continue;
+      const own = bindingErrors.get(i) ?? [];
+      if (!own.includes(p.code)) own.push(p.code);
+      bindingErrors.set(i, own);
+    }
+  }
+  const bindingListErrors = showErrors ? [...new Set(codesAt('bindings'))] : [];
 
   let body;
   if (dirQuery.isError) {
@@ -225,6 +259,7 @@ export function PolicyEditor({ source, row, canEdit, companyData, now, onBack }:
   const failure =
     problem === 'unknown' ? { title: t('maybeSavedTitle'), text: t('maybeSavedText') }
     : problem === 'forbidden' ? { title: t('saveFailedTitle'), text: t('forbiddenText') }
+    : problem === 'binding' ? { title: t('saveFailedTitle'), text: refused === null ? t('saveFailedText') : t(refused.service ? 'serverBindingService' : 'serverBinding', { n: refused.n }) }
     : problem === 'other' ? { title: t('saveFailedTitle'), text: t('saveFailedText') }
     : null;
 
@@ -249,6 +284,7 @@ export function PolicyEditor({ source, row, canEdit, companyData, now, onBack }:
         <p role="status" className="dz-sr-only">{moveNote}</p>
         {!canEdit && <p className="policies-quiet dz-text-muted">{t('readOnlyNote')}</p>}
         {!companyData && <p className="policies-quiet dz-text-muted">{t('limitedNote')}</p>}
+        {rightsWidened && <p className="policies-quiet dz-text-muted">{t('reopenNote')}</p>}
         {canEdit && row !== null && !row.editable && <p className="policies-quiet dz-text-muted">{t('unreadableNote')}</p>}
         {failure !== null && (
           <Banner tone="problem" icon={<Warning size={20} />} title={failure.title} announce="assertive">{failure.text}</Banner>
@@ -256,21 +292,19 @@ export function PolicyEditor({ source, row, canEdit, companyData, now, onBack }:
         {body}
       </div>
       <aside className="policies-aside" aria-label={t('title')}>
-        <section className="policies-panel-block" aria-labelledby="policies-applies-title">
-          <h2 id="policies-applies-title" className="policies-kicker">{t('appliesTitle')}</h2>
-          {saved === null || saved.bindings.length === 0 ? (
-            <p className="policies-quiet dz-text-muted">{t('appliesNone')}</p>
-          ) : (
-            <ul className="policies-bindings">
-              {saved.bindings.map((b, i) => (
-                <li key={`${b.serviceId ?? ''}-${b.checkKind ?? ''}-${b.severity ?? ''}-${String(i)}`}>
-                  <span>{b.serviceId === null ? t('bindAnyService') : t('bindService')} · {b.checkKind ?? t('bindAnyKind')}</span>
-                  <Tag variant="neutral">{b.severity === 'critical' ? t('sevCritical') : b.severity === 'warning' ? t('sevWarning') : t('sevAny')}</Tag>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        <BindingsCard
+          bindings={draft.bindings}
+          appliesNowhere={draft.appliesNowhere}
+          // names only for a member who may read the company's services, and only once they are loaded
+          directory={companyData ? (dir ?? null) : null}
+          // nothing to pick from until the lists are loaded: the rules are shown, not edited, meanwhile
+          readOnly={readOnly || dir === undefined}
+          bindingErrors={bindingErrors}
+          listErrors={bindingListErrors}
+          onChange={(next) => { patch({ bindings: next.bindings, appliesNowhere: next.appliesNowhere }); }}
+          onAnnounce={setBindingNote}
+        />
+        <p role="status" className="dz-sr-only">{bindingNote}</p>
         {companyData && dir !== undefined && (
           <SimulationPanel
             draft={draft}

@@ -151,7 +151,7 @@ describe('roles and environment scope: deny by default', () => {
     const items = screen.getAllByRole('listitem');
     expect(items).toHaveLength(1);
     expect(items[0]?.textContent).toContain('development');
-    expect(screen.queryByRole('button', { name: /Новое окружение|Копировать|Переименовать|Архивировать/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Новое окружение|Копировать|Переименовать|в архив/ })).toBeNull();
     expect(screen.getByText('Вам доступны только ваши окружения.')).toBeTruthy();
   });
 
@@ -160,8 +160,8 @@ describe('roles and environment scope: deny by default', () => {
     expect(screen.getByRole('button', { name: 'Новое окружение' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Копировать окружение production' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Переименовать окружение production' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Архивировать окружение production' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Архивировать окружение staging' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Отправить в архив окружение production' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Отправить в архив окружение staging' })).toBeTruthy();
   });
 });
 
@@ -246,7 +246,7 @@ describe('unique names', () => {
 describe('delete confirmation', () => {
   it('asks first, says what is lost, and only the confirm button deletes', async () => {
     const { source } = await open();
-    const opener = screen.getByRole('button', { name: 'Архивировать окружение staging' });
+    const opener = screen.getByRole('button', { name: 'Отправить в архив окружение staging' });
     opener.focus();
     fireEvent.click(opener);
     const dialog = await screen.findByRole('alertdialog', { name: 'Архивировать окружение «staging»?' });
@@ -272,13 +272,13 @@ describe('delete confirmation', () => {
     await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
     expect(source.calls.removes).toEqual([STAGING.id]);
     expect(await screen.findByText(/Окружение «staging» в архиве/)).toBeTruthy();
-    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Архивировать окружение staging' })).toBeNull(); });
+    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Отправить в архив окружение staging' })).toBeNull(); });
     expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
   });
 
   it('a failed delete keeps the dialog with an alert', async () => {
     await open(OWNER, { fail: (c) => (c === 'remove' ? new ApiError({ code: 'validation_failed', status: 400, message: 'x' }) : null) });
-    fireEvent.click(screen.getByRole('button', { name: 'Архивировать окружение staging' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить в архив окружение staging' }));
     const dialog = await screen.findByRole('alertdialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Архивировать окружение' }));
     expect((await within(dialog).findByRole('alert')).textContent).toContain('Не получилось сохранить');
@@ -583,7 +583,7 @@ describe('an unknown outcome is not a refusal', () => {
 
   it('delete: a lost answer says it may be deleted already', async () => {
     await open(OWNER, { fail: (c) => (c === 'remove' ? new Error('network') : null) });
-    fireEvent.click(screen.getByRole('button', { name: 'Архивировать окружение staging' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить в архив окружение staging' }));
     const dialog = await screen.findByRole('alertdialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Архивировать окружение' }));
     expect((await within(dialog).findByRole('alert')).textContent).toContain('Изменение могло уже сохраниться');
@@ -756,7 +756,7 @@ describe('T-115: the session follows every change of the environment set', () =>
 
     before = loads(app);
     setSessionEnvironments(app, ['production', 'sandbox']);
-    fireEvent.click(screen.getByRole('button', { name: 'Архивировать окружение Stage 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить в архив окружение Stage 2' }));
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Архивировать окружение' }));
     await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
     expect(loads(app)).toBeGreaterThan(before);
@@ -777,7 +777,7 @@ describe('T-115: the session follows every change of the environment set', () =>
     app.app.queryClient.setQueryData(WHOLE, 'whole');
     setSessionEnvironments(app, ['production']);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Архивировать окружение staging' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Отправить в архив окружение staging' }));
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Архивировать окружение' }));
     await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
 
@@ -851,7 +851,7 @@ describe('Q-65: archive, 409 reasons, restore', () => {
     return app;
   }
   const askArchive = async (name = 'staging'): Promise<HTMLElement> => {
-    fireEvent.click(screen.getByRole('button', { name: `Архивировать окружение ${name}` }));
+    fireEvent.click(screen.getByRole('button', { name: `Отправить в архив окружение ${name}` }));
     return screen.findByRole('alertdialog');
   };
   const confirmArchive = (dialog: HTMLElement): void => { fireEvent.click(within(dialog).getByRole('button', { name: 'Архивировать окружение' })); };
@@ -1108,4 +1108,44 @@ describe('Q-65: archive, 409 reasons, restore', () => {
     expect(restoreDeadline({ ...SAMPLE_ARCHIVED[0] as never as typeof DEV, archivedAt: '2026-11-20T10:00:00.000Z' })?.toISOString()).toBe('2026-12-20T10:00:00.000Z');
     expect(restoreDeadline({ ...DEV, archivedAt: null })).toBeNull();
   });
+});
+
+// T-377 D8 (from T-375; axe label-content-name-mismatch, WCAG 2.5.3 Label in Name): the archive button said «В архив» and was named
+// "Архивировать окружение …". axe takes every text node of a button as its visible label, keeps letters and digits only, and wants
+// those words as a contiguous run of the accessible name; the same rule is applied here to the three row buttons.
+describe('a11y: the row buttons keep their visible text inside their names (T-377 D8)', () => {
+  const words = (s: string): string[] => s.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter((w) => w !== '');
+  function labelInName(visible: string, name: string): boolean {
+    const label = words(visible);
+    const all = words(name);
+    if (label.length === 0) return true;
+    for (let i = 0; i + label.length <= all.length; i++) if (label.every((w, j) => all[i + j] === w)) return true;
+    return false;
+  }
+
+  it('the rule is not vacuous: the old archive name fails it', () => {
+    expect(labelInName('В архив', 'Архивировать окружение staging')).toBe(false);
+    expect(labelInName('В архив', 'Отправить в архив окружение staging')).toBe(true);
+    expect(labelInName('Archive', 'Archive environment staging')).toBe(true);
+  });
+
+  const cases = [
+    { locale: 'ru', visible: ['Копировать', 'Переименовать', 'В архив'], name: (env: string) => [`Копировать окружение ${env}`, `Переименовать окружение ${env}`, `Отправить в архив окружение ${env}`] },
+    { locale: 'en', visible: ['Copy', 'Rename', 'Archive'], name: (env: string) => [`Copy environment ${env}`, `Rename environment ${env}`, `Archive environment ${env}`] },
+  ] as const;
+  for (const c of cases) {
+    it(`copy, rename and archive of a row (${c.locale})`, async () => {
+      await open({ role: 'owner', locale: c.locale });
+      const list = screen.getByRole('list', { name: c.locale === 'ru' ? 'Окружения компании' : 'Environments of the company' });
+      const row = within(list).getAllByRole('listitem').find((li) => li.querySelector('.env-row-name')?.textContent === STAGING?.name);
+      if (row === undefined) throw new Error('no staging row');
+      const buttons = within(row).getAllByRole('button');
+      const named: { name: string; text: string }[] = [];
+      within(row).queryAllByRole('button', { name: (name, el) => { named.push({ name, text: el.textContent ?? '' }); return true; } });
+      expect(buttons).toHaveLength(3);
+      expect(named.map((b) => b.text)).toEqual(c.visible);
+      expect(named.map((b) => b.name)).toEqual(c.name(STAGING?.name ?? '?'));
+      for (const b of named) expect(labelInName(b.text, b.name), `${b.text} in ${b.name}`).toBe(true);
+    });
+  }
 });

@@ -42,7 +42,9 @@ export function PoliciesView({ source, now = Date.now }: { source: PoliciesSourc
   const wasEditing = useRef(false);
 
   const list = useQuery({
-    queryKey: queryKey({ orgId, envId: null }, 'policies', 'list'),
+    // a limited member gets only the bindings of the services they see: that answer is cached apart from the full one, so a widened
+    // scope never opens the editor over a partial list (the editor's invalidations use the 'list' prefix and reach both)
+    queryKey: queryKey({ orgId, envId: null }, 'policies', 'list', companyData ? 'full' : 'scoped'),
     queryFn: ({ signal }) => source.list(signal),
     enabled: allowed,
     // a refusal (4xx) is final; only a flaky network or a 5xx is worth one more try

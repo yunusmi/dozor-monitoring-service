@@ -121,7 +121,7 @@ describe('where a heartbeat check lives (T-331)', () => {
     }
 
     // the janitor: every incident is far past the 7 days, so it closes exactly those whose check it sees as gone
-    const step = await tenant(c, (q) => closeOrphans(q, c.orgId, { at, orphanDays: 7, ackOnResolve: 'leave_null', limit: 100, newId: uuidv7 }));
+    const step = await tenant(c, (q) => closeOrphans(q, c.orgId, { at, orphanDays: 7, ackOnResolve: 'leave_null', limit: 100, newId: uuidv7, realtime: null }));
     const closed = new Set<string>();
     for (const [pair, incidentId] of incidents) {
       const status = (await tenant(c, (q) => q('SELECT status FROM incidents WHERE org_id = $1 AND id = $2', [c.orgId, incidentId])))[0]?.['status'];

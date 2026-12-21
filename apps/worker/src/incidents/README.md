@@ -17,6 +17,7 @@ Results -> rounds -> incidents, in the transaction of the result writer (`../res
 | `params.ts` | INTERIM values of the open questions (Q-04, Q-16, Q-27, Q-29, Q-31, Q-41, Q-55) in one place |
 | `alert-rules.ts` | the company's alert rules (T-339): stored documents read field by field, defaults + environment override, what the engine takes |
 | `rules-cache.ts` | the rules per (company, environment): row-version check every settle, bounded LRU, TTL |
+| `realtime.ts` | T-378: the realtime event of every incident change (`incident.opened/updated/escalated/resolved`), written by the statement of the change itself (notifier/realtime/README.md, "Incident changes of the worker") |
 
 ## Locks and conflicts
 

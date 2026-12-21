@@ -488,3 +488,61 @@ describe('rotation: focus', () => {
     await waitFor(() => expect(document.activeElement?.textContent).toBe('Ротация'));
   });
 });
+
+// T-377 D14 (axe label-content-name-mismatch on `.oncall-cell > .oncall-block.is-now`, WCAG 2.5.3 Label in Name). axe takes as the
+// visible label of a button every text node inside it, aria-hidden or not, joined with nothing between them (so "АК" + "Аня Ковалёва"
+// is "АКАня Ковалёва"), keeps letters and digits only, and wants those words as a contiguous run of the accessible name.
+const words = (s: string): string[] => s.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter((w) => w !== '');
+function labelInName(visible: string, name: string): boolean {
+  const label = words(visible);
+  const all = words(name);
+  if (label.length === 0) return true;
+  for (let i = 0; i + label.length <= all.length; i++) if (label.every((w, j) => all[i + j] === w)) return true;
+  return false;
+}
+/** Every button of the grid with its accessible name as Testing Library computes it. */
+function gridButtons(): { name: string; el: HTMLElement }[] {
+  const board = document.querySelector<HTMLElement>('.oncall-board');
+  if (board === null) throw new Error('no grid');
+  const out: { name: string; el: HTMLElement }[] = [];
+  within(board).queryAllByRole('button', { name: (name, el) => { out.push({ name, el: el as HTMLElement }); return true; } });
+  return out;
+}
+
+describe('a11y: the accessible name of a shift contains its visible text (T-377 D14)', () => {
+  it('the helper is not vacuous: the old markup (initials as text) fails it, a name without the person fails it', () => {
+    expect(labelInName('АКАня Ковалёва', 'Назначить подмену: Аня Ковалёва, 27.11, 10:00 — 04.12, 10:00')).toBe(false);
+    expect(labelInName('Аня Ковалёва', 'Назначить подмену: 27.11, 10:00 — 04.12, 10:00')).toBe(false);
+    expect(labelInName('Аня Ковалёва', 'Назначить подмену: Аня Ковалёва, 27.11, 10:00 — 04.12, 10:00')).toBe(true);
+    expect(labelInName('Ковалёва Аня', 'Назначить подмену: Аня Ковалёва')).toBe(false);
+  });
+
+  for (const locale of ['ru', 'en'] as const) {
+    it(`the current shift and every other clickable shift (${locale})`, async () => {
+      await open({ role: 'owner', locale });
+      const buttons = gridButtons();
+      expect(buttons.length).toBeGreaterThanOrEqual(2);
+      const now = document.querySelector<HTMLElement>('.oncall-cell > .oncall-block.is-now');
+      expect(now).not.toBeNull();
+      const current = buttons.find((b) => b.el === now);
+      expect(current?.el.textContent).toBe('Аня Ковалёва');
+      expect(current?.name).toMatch(locale === 'ru' ? /^Назначить подмену: Аня Ковалёва, / : /^Assign an override: Аня Ковалёва, /);
+      for (const b of buttons) expect(labelInName(b.el.textContent ?? '', b.name), `${b.el.textContent ?? ''} in ${b.name}`).toBe(true);
+    });
+  }
+
+  it('the avatar still shows the initials (drawn from data-initials), hidden from screen readers, with no text node', async () => {
+    await open();
+    const now = document.querySelector<HTMLElement>('.oncall-cell > .oncall-block.is-now');
+    const avatar = now?.querySelector<HTMLElement>('.oncall-avatar');
+    expect(avatar?.dataset['initials']).toBe('АК');
+    expect(avatar?.getAttribute('aria-hidden')).toBe('true');
+    expect(avatar?.textContent).toBe('');
+    // the rotation chips use the same avatar
+    const chip = document.querySelector<HTMLElement>('.oncall-chip .oncall-avatar');
+    expect(chip?.dataset['initials']).toMatch(/^\p{Lu}{1,2}$/u);
+    expect(chip?.textContent).toBe('');
+    // nobody on call: a dash, as before
+    expect(Array.from(document.querySelectorAll<HTMLElement>('.oncall-block.is-nobody .oncall-avatar')).every((a) => a.dataset['initials'] === '–')).toBe(true);
+  });
+});

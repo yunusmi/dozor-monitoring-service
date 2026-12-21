@@ -15,6 +15,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { ErrorScreen, ListEmpty, isAbort, isApiError, queryKey, useApi, useFormat, useI18n, useSession } from '../../app/public';
+import { Avatar } from './Avatar';
 import { OverrideDialog, mayHaveBeenApplied } from './OverrideDialog';
 import { Rotation } from './Rotation';
 import { messages, type MessageKey } from './messages';
@@ -356,7 +357,7 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
                   const style = { left: `${String(b.left)}%`, width: `max(calc(${String(b.width)}% - 3px), 6px)` };
                   const body = (
                     <>
-                      <span className="oncall-avatar" aria-hidden="true">{b.userId === null ? '–' : initials(name)}</span>
+                      <Avatar initials={b.userId === null ? '–' : initials(name)} />
                       <span className="oncall-block-name">{name}</span>
                     </>
                   );

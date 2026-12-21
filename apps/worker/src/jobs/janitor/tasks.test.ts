@@ -58,7 +58,7 @@ function incidentRow(orphanedSince: number, over: Row = {}): Row {
   };
 }
 
-const input = { at: AT, orphanDays: 7, ackOnResolve: 'leave_null' as const, limit: 50, newId: () => '01900000-0000-7000-8000-0000000000ee' };
+const input = { at: AT, orphanDays: 7, ackOnResolve: 'leave_null' as const, limit: 50, newId: () => '01900000-0000-7000-8000-0000000000ee', realtime: null };
 
 describe('closeOrphans', () => {
   it('asks for candidates at or past at - orphanDays and closes them as core says: resolved, orphaned, timers off, no outbox', async () => {
@@ -74,6 +74,28 @@ describe('closeOrphans', () => {
     expect(JSON.parse(String(events?.values[5]))).toEqual({ reason: 'orphaned', mttrMs: 10 * DAY_MS });
     expect(fake.calls.some((c) => /outbox/i.test(c.sql))).toBe(false);
     expect(fake.calls).toHaveLength(3);
+  });
+
+  it('T-378 with the realtime logger (as janitor.ts calls it): the incident.resolved event rides in the UPDATE, no statement more', async () => {
+    const fake = recorder((sql) => (sql === ORPHANS_SQL ? [incidentRow(AT - 7 * DAY_MS)] : [{ id: INC }]));
+    const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
+    expect(await closeOrphans(fake.query, ORG, { ...input, realtime: logger })).toEqual({ closed: 1, corruptIds: [], read: 1 });
+    const update = fake.calls[1];
+    expect(update?.sql).toMatch(
+      /^WITH ch AS \(UPDATE incidents SET status = \$3, resolved_at = \$4, escalate_at = \$5, closed_round_at = \$6 WHERE org_id = \$1 AND id = \$2 AND status IS NOT DISTINCT FROM \$7 RETURNING id\), rt AS \(INSERT INTO outbox \(org_id, kind, payload\)\s+SELECT \$1, 'realtime', jsonb_set\(\$8::jsonb, '\{event,data,number\}', to_jsonb\(i\.number\)\) FROM ch JOIN incidents i ON i\.org_id = \$1 AND i\.id = ch\.id\) SELECT ch\.id FROM ch$/,
+    );
+    expect(JSON.parse(String(update?.values[7]))).toEqual({
+      v: 1,
+      event: {
+        type: 'incident.resolved',
+        org_id: ORG,
+        env_id: '01900000-0000-7000-8000-0000000000e1',
+        at: new Date(AT).toISOString(),
+        data: { incident_id: INC, number: Number.MAX_SAFE_INTEGER, status: 'resolved', severity: 'critical' },
+      },
+    });
+    // no notify row: only the INSERT of the events follows
+    expect(fake.calls.map((c) => c.sql.slice(0, 30))).toEqual([ORPHANS_SQL.slice(0, 30), 'WITH ch AS (UPDATE incidents S', 'INSERT INTO incident_events (o']);
   });
 
   it('keeps an incident one millisecond inside the boundary open even if the statement returned it (core decides again)', async () => {
@@ -261,7 +283,7 @@ describe('closeOrphans with the alert rules per environment (T-339)', () => {
 });
 
 describe('closeOverAge (max_open_days, T-339)', () => {
-  const age = { at: AT, ackOnResolve: 'leave_null' as const, limit: 50, newId: () => '01900000-0000-7000-8000-0000000000ee' };
+  const age = { at: AT, ackOnResolve: 'leave_null' as const, limit: 50, newId: () => '01900000-0000-7000-8000-0000000000ee', realtime: null };
   /** An incident started `startedAgo` ms before AT. */
   const started = (startedAgo: number, over: Row = {}) => incidentRow(0, { started_at: new Date(AT - startedAgo), ...over });
 

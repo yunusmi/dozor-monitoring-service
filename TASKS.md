@@ -310,7 +310,7 @@
 | T-404 | Android tablet layout (owner answer Q-127, 2026-12-21; M11): two-pane layout on large screens, no new dependency; Wear OS later | mobile | T-403 | ⬜ TODO |  |  |
 | T-405 | Android D4 "Позвать на помощь" pages the next escalation level with a note "help requested by X" (owner answer Q-128, 2026-12-21; no new endpoint) | mobile | T-404 | ⬜ TODO |  |  |
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
-| T-408 | Status page passes the real visitor address to the API (found during T-406 review): Astro clientAddress is the proxy socket, so every status-page visitor shares one API rate-limit bucket | backend |  | ♻️ CHANGES_REQUESTED |  |  |
+| T-408 | Status page passes the real visitor address to the API (found during T-406 review): Astro clientAddress is the proxy socket, so every status-page visitor shares one API rate-limit bucket | backend |  | 🔍 IN_REVIEW |  |  |
 | T-409 | Web: palette silence action targets an unregistered route /maintenance/new (found during T-377) | frontend | T-377 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation

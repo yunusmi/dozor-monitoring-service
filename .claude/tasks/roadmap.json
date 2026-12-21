@@ -14467,7 +14467,7 @@
         "apps/status/src/**",
         "apps/status/README.md"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the status app forwards the visitor address taken from a trusted proxy header only when the request comes from a configured trusted proxy (Astro security.allowedDomains or an explicit trusted-proxy setting), never from an untrusted client",
         "one client hammering random slugs cannot exhaust other visitors' rate limit",
@@ -14477,7 +14477,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-21T14:09:56.705Z"
     },

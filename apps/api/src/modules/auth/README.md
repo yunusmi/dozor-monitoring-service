@@ -64,9 +64,11 @@ switched by the owner in the orgs module). It reuses what sign-in has: TOTP of /
 error code `mfa_required`, answered 403 (the session is valid; the company is closed to it until A3). Account routes (/me/mfa/setup,
 /me/mfa/enable) are never company routes, so the person can always switch TOTP on.
 
-- Reads in the tenant scope of the request: org_settings (tenant policy) and user_credentials (`self` policy: only the row of
-  app.user_id). The pipeline opens the tenant scope of every session request with the person (`scopePerson`); a scope without
-  app.user_id sees no credentials and is refused (fail closed).
+- Reads: org_settings in the tenant scope of the request (tenant policy). Only when it requires a second factor, user_credentials in
+  an account scope of the person (`secondFactorReader`: `db.user`, `self` policy, their own row only): a second connection for one
+  primary-key read. The tenant scope of a company request never gets app.user_id for this: that would open every account table of
+  the person (sessions, refresh tokens, credentials, backup codes) to every company handler. A row the read cannot see, or a failed
+  read, is no second factor or an error (fail closed).
 - Parameters without a default (open product points): `owners` `required` | `exempt`; `grace` for sessions that exist when the
   requirement is switched on: only `none` can be built (no column keeps the time of the switch). Shipped `SHIPPED_COMPANY_MFA`
   (INTERIM): owners included, no grace.
@@ -75,6 +77,9 @@ error code `mfa_required`, answered 403 (the session is valid; the company is cl
   tokens and API tokens are not bound (Q-132). A session that exists when the requirement is switched on is refused from its next
   company request. Sign-in itself cannot tell that a company requires it: org_settings has no policy for the account scope of
   login, so the web client sends the person to setup on the first 403 `mfa_required`.
+- Wired in the realtime gateway too (`ws/access.ts`, `DatabaseAccess.subscription`, same shipped policy): no subscription (4403) for a
+  refused member; switching the requirement on asks for a company-wide recheck, which closes open ones. Switching one's own TOTP off
+  (/me/mfa/disable, me module) asks for none: an open socket keeps the company until its periodic recheck (~2.5 min).
 
 ## Left (see the T-030 report)
 

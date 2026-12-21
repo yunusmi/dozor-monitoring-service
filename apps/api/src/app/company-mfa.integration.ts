@@ -1,9 +1,11 @@
 // T-382: the company-required second factor end to end on the database of the slot: the real sign-in (session cookie and app access
-// token), the real TOTP setup of /me/mfa, the owner's switch of the orgs module, and the check of the request pipeline.
+// token), the real TOTP setup of /me/mfa, the owner's switch of the orgs module, the check of the request pipeline, and the realtime
+// gateway /ws (a subscription of a refused member is closed and never made again until TOTP is on).
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { parseKeyring } from '@dozor/crypto/keyring';
+import type { WsServerEvent } from '@dozor/contracts/ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, KEY, type Person } from '../../test/support.ts';
 import {
@@ -22,6 +24,8 @@ import type { AuthMail } from '../modules/auth/mail.ts';
 import { defineAuthModules } from '../modules/auth/module.ts';
 import { defineMeModule } from '../modules/me/module.ts';
 import { defineOrgsModule } from '../modules/orgs/module.ts';
+import { defineWsModule, REALTIME, type Realtime } from '../modules/ws/module.ts';
+import { DEFAULT_OPTIONS } from '../modules/ws/protocol.ts';
 import { createApi } from './bootstrap.ts';
 import { createLogger } from './logger.ts';
 import type { ApiDatabase } from './tokens.ts';
@@ -38,7 +42,13 @@ beforeAll(async () => {
     database: db,
     keyring: parseKeyring(KEY),
     logger: createLogger(() => undefined),
-    modules: [auth.auth, defineMeModule(auth.core), { name: 'orgs', module: defineOrgsModule(auth.core, { delivery: { deliver: () => Promise.resolve() }, previewEmail: 'full', mfaSwitch: 'own_second_factor' }) }],
+    modules: [
+      auth.auth,
+      defineMeModule(auth.core),
+      { name: 'orgs', module: defineOrgsModule(auth.core, { delivery: { deliver: () => Promise.resolve() }, previewEmail: 'full', mfaSwitch: 'own_second_factor' }) },
+      // No spread of the company-wide recheck: the test waits for it, not for a random delay.
+      { name: 'ws', module: defineWsModule({ ...DEFAULT_OPTIONS, broadcastSpreadMs: 0 }) },
+    ],
     limits: { address: { limit: 100_000, windowMs: 60_000 }, caller: { limit: 100_000, windowMs: 60_000 } },
   });
   await app.listen(0, '127.0.0.1');
@@ -189,5 +199,86 @@ describe('company-required second factor in the pipeline (T-382)', () => {
     await enableTotp(owner);
     expect((await call(org.path, { method: 'PATCH', cookie: owner.cookie, body: { mfa_required: true } })).status).toBe(200);
     expect(codeOf(await call(org.path, { cookie: stranger.cookie }))).toBe('not_found');
+  });
+});
+
+describe('company-required second factor on the realtime gateway (T-382)', () => {
+  const realtime = (): Realtime => app.get<Realtime>(REALTIME, { strict: false });
+  const wsUrl = (): string => `${api.base.replace(/^http/, 'ws')}/ws`;
+  const until = async (check: () => boolean, ms = 5000): Promise<void> => {
+    const end = Date.now() + ms;
+    while (!check()) {
+      if (Date.now() > end) throw new Error('timed out');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+  const productionOf = async (orgId: string): Promise<string> => {
+    const rows = await db.tenant(orgId, ({ models, transaction }) => models.Environment.findAll({ attributes: ['id'], transaction }));
+    const id = rows[0]?.id;
+    if (id === undefined) throw new Error('no environment');
+    return id;
+  };
+  const publish = (orgId: string, envId: string, number: number): Promise<void> => {
+    const event: WsServerEvent = {
+      type: 'incident.opened',
+      org_id: orgId,
+      env_id: envId,
+      at: new Date().toISOString(),
+      data: { incident_id: randomUUID(), number, status: 'triggered', severity: 'critical' },
+    };
+    return realtime().withCommit((stage) =>
+      db.tenant(orgId, (scope) => {
+        realtime().publish(stage, scope, event);
+        return Promise.resolve();
+      }),
+    );
+  };
+  /** A socket of the app (bearer, no Origin) subscribed to the company; `numbers`: the incident numbers it received. */
+  async function socket(token: string, orgId: string, envId: string) {
+    const ws = new WebSocket(wsUrl(), { headers: { authorization: `Bearer ${token}` } });
+    const got: number[] = [];
+    ws.onmessage = (m) => {
+      const parsed = JSON.parse(String(m.data)) as { type?: string; data?: { number?: number } };
+      if (parsed.type === 'incident.opened') got.push(parsed.data?.number ?? -1);
+    };
+    ws.onerror = () => undefined;
+    const closed = new Promise<number>((resolve) => ws.addEventListener('close', (e) => resolve(e.code)));
+    await new Promise<void>((resolve) => ws.addEventListener('open', () => resolve()));
+    ws.send(JSON.stringify({ type: 'subscribe', org_id: orgId, env_ids: [envId] }));
+    return { ws, got, closed };
+  }
+
+  it('switched on: the open subscription of a member without TOTP is closed (4403) and gets no later event; a new one is refused until TOTP is on', async () => {
+    const owner = await account();
+    const member = await account();
+    const org = await company(owner, member);
+    const envId = await productionOf(org.orgId);
+    await enableTotp(owner);
+    const token = await appToken(member);
+
+    const open = await socket(token, org.orgId, envId);
+    await until(() => {
+      void publish(org.orgId, envId, 1);
+      return open.got.length > 0;
+    });
+
+    expect((await call(org.path, { method: 'PATCH', cookie: owner.cookie, body: { mfa_required: true } })).status).toBe(200);
+    expect(await open.closed).toBe(4403);
+    open.got.length = 0;
+    await publish(org.orgId, envId, 2);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(open.got).toEqual([]);
+
+    const again = await socket(token, org.orgId, envId);
+    expect(await again.closed).toBe(4403);
+
+    // TOTP switched on: the same app session subscribes again and receives the company's events.
+    await enableTotp(member);
+    const allowed = await socket(token, org.orgId, envId);
+    await until(() => {
+      void publish(org.orgId, envId, 3);
+      return allowed.got.length > 0;
+    });
+    allowed.ws.close(1000);
   });
 });

@@ -26,6 +26,10 @@ the session ended, 4403 no membership (also a company that does not exist, or a 
 - `subscribe` reads the membership and the environments in a **tenant scope of the named company** (RLS), like every request.
   No membership: 4403. The subscription gets `env_ids ∩ member scope ∩ environments of the company`; an asked environment outside it
   is dropped silently (an old list in a tab), it is never subscribed.
+- A company that requires a second factor (T-382, `org_settings.mfa_required`) gives no subscription (4403) to a member without
+  TOTP, owners included (the shipped policy of `auth/company-mfa.ts`, the same as the HTTP check, which answers 403 `mfa_required`).
+  The credentials are read only then, in an account scope of the person: that check holds two connections for a moment. The orgs
+  module asks for a company-wide recheck when the requirement is switched on, which closes open subscriptions of such members.
 - Delivery (`policy.ts` `mayReceive`): the company of the event must be the subscription's; an event of an environment needs that
   environment; an event without environment (`env_id: null`) goes to unlimited members, and to limited members only for
   company-wide objects (`schedule.changed`), following core `objectView` (an object in no environment is hidden from them).
@@ -45,7 +49,7 @@ Frame 16 KiB (ws closes with 1009 before parsing) · 20 messages per minute · 4
 per connection · 20 connections per person · 10 000 per process · the address limit of the foundation counts each upgrade, the caller
 limit each signed-in connection · at most 8 access checks (authentication, membership reads) in flight per process, the rest wait
 in order, so a company-wide recheck cannot drain the database pool (size `maxChecksInFlight` at a quarter of `poolMax` of the app
-database or less; each check holds one connection for a few milliseconds) · at most 2 000 checks waiting: one more closes its
+database or less; each check holds one connection for a few milliseconds, two in a company that requires a second factor) · at most 2 000 checks waiting: one more closes its
 connection with 1013, and waiters of closed connections are dropped, never run · the 30 s subscribe timer stops when a `subscribe`
 arrives, so waiting for a check never ends in 4408 · access generations are kept per company for one recheck interval (at most
 10 000), and at most one spread recheck is pending per connection · backpressure: a client with more than 256 KiB queued is closed with 1013 (it reconnects and refetches

@@ -52,6 +52,8 @@ function fakeDatabase(): ApiDatabase {
           },
         },
         Environment: { findAll: () => Promise.resolve((ENVIRONMENTS[orgId] ?? []).map((id) => ({ id }))) },
+        // No settings row: the company does not require a second factor (T-382), no credentials are read.
+        OrgSettings: { findOne: () => Promise.resolve(null) },
       },
     });
   };

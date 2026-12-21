@@ -84,8 +84,10 @@ Company-required second factor (T-382, BUSINESS_LOGIC 1, `org_settings.mfa_requi
 - Switching it ON is ruled by `mfaSwitch` of the module options (`mfa-policy.ts`, no default; shipped `own_second_factor`, INTERIM,
   open product point): the owner needs their own TOTP first, else 409 `invalid_state` on `body.mfa_required`. Off is never refused.
 - The audit entry of the company has `mfaRequired` in before and after (the diff keeps the changed keys only).
-- Enforcement on the use of a session (a member without TOTP refused the company with 403 `mfa_required`) is
-  `auth/company-mfa.ts`; see the README of auth for what is wired and what is not.
+- Enforcement on the use of a session (a member without TOTP refused the company with 403 `mfa_required`, and its sockets) is
+  `auth/company-mfa.ts`; see the README of auth for what is wired and what is not. Switching it on asks the ws module for a
+  company-wide recheck after the COMMIT (`accessChanged(ctx, orgId, null)`); the switch-on rule reads the owner's own credentials in
+  their account scope (the tenant scope of the request has no app.user_id).
 
 Tests: `pnpm --filter @dozor/api exec vitest run src/modules/orgs` (unit) and, with two slots,
 `DOZOR_IT_DATABASES=dozor_tNNN,dozor_tNNNb pnpm exec vitest run --config test/vitest.integration.config.ts src/modules/orgs` in `apps/api`.

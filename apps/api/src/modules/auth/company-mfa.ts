@@ -6,10 +6,12 @@
 //
 // The pipeline imports this file, and app/index.ts re-exports the pipeline: so this file imports TYPES only from app/ (no runtime cycle).
 //
-// The reads run in the tenant scope of the request: org_settings by its tenant policy, user_credentials by its `self` policy, which shows
-// the row of app.user_id only. A scope opened for another person (or without one) sees no credentials and is refused: fail closed.
-import type { TenantScope } from '@dozor/database/client';
-import type { ApiModels } from '../../app/index.ts';
+// org_settings is read in the tenant scope of the request (tenant policy). user_credentials is NOT: the tenant scope of a company request
+// carries no app.user_id (that would open every account table of the person, sessions and secrets included, to every company handler).
+// The credentials are read in an account scope of the person (db.user, `self` policy), opened only when the company requires a second
+// factor: a second connection for that one primary-key read. A scope that cannot see the row reads no second factor: fail closed.
+import type { TenantScope, UserScope } from '@dozor/database/client';
+import type { ApiDatabase, ApiModels } from '../../app/index.ts';
 
 /**
  * OPEN product point (T-382): whether the requirement binds the owners too.
@@ -49,10 +51,18 @@ export async function loadMfaRequired(scope: TenantScope<ApiModels>): Promise<bo
 }
 
 /** Whether the person has a second factor switched on (TOTP enabled). Only the person's own row is visible (`self` policy). */
-export async function hasSecondFactor(scope: TenantScope<ApiModels>, userId: string): Promise<boolean> {
+export async function hasSecondFactor(scope: UserScope<ApiModels>, userId: string): Promise<boolean> {
   const row = await scope.models.UserCredential.findOne({ where: { userId }, attributes: ['userId', 'totpEnabledAt'], transaction: scope.transaction });
   // A value the read did not bring (undefined) counts as none: fail closed.
   return row !== null && row.totpEnabledAt != null;
+}
+
+/** Whether a person has a second factor, read outside the tenant scope of the request. */
+export type SecondFactorReader = (userId: string) => Promise<boolean>;
+
+/** The reader of the API: an account scope of the person (app.user_id only), one read of their own credentials row. */
+export function secondFactorReader(db: ApiDatabase): SecondFactorReader {
+  return (userId) => db.user(userId, (scope) => hasSecondFactor(scope, userId));
 }
 
 export interface CompanyMfaFacts {
@@ -68,16 +78,18 @@ export function companyMfaRefused(facts: CompanyMfaFacts, policy: CompanyMfaPoli
 }
 
 /**
- * The check of one request of a member to a company, in the transaction of the request: true when the member is refused. Reads the
- * credentials only when the company requires a second factor, so a company without the requirement costs one primary-key read.
+ * The check of one request of a member to a company: true when the member is refused. The requirement is read in the transaction of the
+ * request; the credentials only when the company requires a second factor (through `readSecondFactor`), so a company without the
+ * requirement costs one primary-key read and no second connection.
  */
 export async function companySecondFactorMissing(
   scope: TenantScope<ApiModels>,
   member: { readonly userId: string; readonly role: string },
   policy: CompanyMfaPolicy,
+  readSecondFactor: SecondFactorReader,
 ): Promise<boolean> {
   const required = await loadMfaRequired(scope);
   if (!required) return false;
-  const secondFactor = await hasSecondFactor(scope, member.userId);
+  const secondFactor = await readSecondFactor(member.userId);
   return companyMfaRefused({ required, role: member.role, secondFactor }, policy);
 }

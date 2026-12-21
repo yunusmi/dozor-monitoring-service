@@ -1,5 +1,6 @@
 // T-382: the company-required second factor in the request pipeline, through Nest and Express with a database stand-in that knows the
-// two rows the check reads (org_settings, user_credentials). The real policies and the real sign-in: company-mfa.integration.ts.
+// two rows the check reads: org_settings in the tenant scope, user_credentials in an account scope of the person (the tenant scope of a
+// company request carries no app.user_id). The real policies and the real sign-in: company-mfa.integration.ts.
 import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
 import { Controller, Injectable, type INestApplication, Module, type Type } from '@nestjs/common';
@@ -28,12 +29,15 @@ const state = {
   roles: { [OWNER]: 'owner', [MEMBER]: 'engineer' } as Record<string, string>,
   /** app.user_id of every tenant scope opened (null: none). */
   scopes: [] as (string | null)[],
+  /** app.user_id of every account scope opened. */
+  userScopes: [] as string[],
   credentialReads: [] as string[],
   handled: 0,
 };
 
 function fakeDatabase(): ApiDatabase {
-  const tenantScope = (orgId: string, userId: string | null) => ({
+  // No UserCredential model here: a read of the credentials in the tenant scope would fail the request (500).
+  const tenantScope = (orgId: string) => ({
     orgId,
     transaction: { LOCK: { SHARE: 'share', UPDATE: 'update', NO_KEY_UPDATE: 'no_key_update', KEY_SHARE: 'key_share' } },
     query: () => Promise.reject(new Error('no raw statements here')),
@@ -49,6 +53,13 @@ function fakeDatabase(): ApiDatabase {
       Environment: { findAll: () => Promise.resolve([]) },
       AuditLog: { create: () => Promise.resolve(undefined) },
       OrgSettings: { findOne: () => Promise.resolve(state.required === null ? null : { orgId: ORG, mfaRequired: state.required }) },
+    },
+  });
+  const userScope = (userId: string) => ({
+    userId,
+    transaction: {},
+    query: () => Promise.reject(new Error('no raw statements here')),
+    models: {
       // The `self` policy: only the row of app.user_id is visible.
       UserCredential: {
         findOne: ({ where }: { where: { userId: string } }) => {
@@ -65,9 +76,12 @@ function fakeDatabase(): ApiDatabase {
       const options = typeof second === 'function' ? {} : (second as { userId?: string });
       const fn = (typeof second === 'function' ? second : third) as (scope: unknown) => Promise<unknown>;
       state.scopes.push(options.userId ?? null);
-      return fn(tenantScope(orgId, options.userId ?? null));
+      return fn(tenantScope(orgId));
     },
-    user: (userId: string, fn: (scope: unknown) => Promise<unknown>) => fn({ userId, transaction: {}, models: {}, query: () => Promise.reject(new Error('none')) }),
+    user: (userId: string, fn: (scope: unknown) => Promise<unknown>) => {
+      state.userScopes.push(userId);
+      return fn(userScope(userId));
+    },
     lookup: () => Promise.reject(new Error('no lookups here')),
     close: () => Promise.resolve(),
   } as unknown as ApiDatabase;
@@ -141,6 +155,7 @@ beforeEach(() => {
   state.required = false;
   state.totp = new Set();
   state.scopes = [];
+  state.userScopes = [];
   state.credentialReads = [];
   state.handled = 0;
 });
@@ -154,19 +169,22 @@ const asPerson = (userId: string) => ({ 'x-test-user': userId });
 const company = `/orgs/${ORG}/t/mfa`;
 
 describe('company-required second factor in the pipeline (T-382)', () => {
-  it('not required: a member without TOTP passes; one read of the settings, no read of the credentials', async () => {
+  it('not required: a member without TOTP passes; one read of the settings, no account scope, no read of the credentials', async () => {
     expect(await get(company, asPerson(MEMBER))).toMatchObject({ status: 200 });
     state.required = null; // no settings row: the default of the column
     expect(await get(company, asPerson(MEMBER))).toMatchObject({ status: 200 });
     expect(state.credentialReads).toEqual([]);
+    expect(state.userScopes).toEqual([]);
+    expect(state.scopes).toEqual([null, null]);
     expect(state.handled).toBe(2);
   });
 
-  it('required: a member without TOTP is refused 403 mfa_required (no field) before the handler; the scope carries the person', async () => {
+  it('required: a member without TOTP is refused 403 mfa_required (no field) before the handler; the credentials come from an account scope of the person, the tenant scope gets no person', async () => {
     state.required = true;
     expect(await get(company, asPerson(MEMBER))).toEqual({ status: 403, code: 'mfa_required', field: undefined });
     expect(state.handled).toBe(0);
-    expect(state.scopes).toEqual([MEMBER]);
+    expect(state.scopes).toEqual([null]);
+    expect(state.userScopes).toEqual([MEMBER]);
     expect(state.credentialReads).toEqual([MEMBER]);
   });
 
@@ -206,6 +224,7 @@ describe('company-required second factor in the pipeline (T-382)', () => {
     const action: Principal = { kind: 'action_token', orgId: ORG, userId: MEMBER, incidentId: INCIDENT, tokenId: TOKEN, source: 'push' };
     expect((await get(company, { 'x-test-action-token': JSON.stringify(action) })).status).toBe(200);
     expect(state.credentialReads).toEqual([]);
+    expect(state.userScopes).toEqual([]);
     expect(state.scopes).toEqual([null, null]);
   });
 });

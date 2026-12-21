@@ -20,7 +20,7 @@ import { createApi } from '../../app/bootstrap.ts';
 import { createLogger } from '../../app/logger.ts';
 import type { ApiDatabase, ApiModels } from '../../app/tokens.ts';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
-import { companySecondFactorMissing, SHIPPED_COMPANY_MFA } from '../auth/company-mfa.ts';
+import { companySecondFactorMissing, secondFactorReader, SHIPPED_COMPANY_MFA } from '../auth/company-mfa.ts';
 import { defineAuthCore } from '../auth/core.ts';
 import { SETTINGS } from '../auth/integration-support.ts';
 import { defineAuthModules } from '../auth/module.ts';
@@ -1301,9 +1301,10 @@ describe('company-required second factor (T-382)', () => {
   const settingsOf = (company: Company) =>
     db.tenant(company.orgId, ({ models, transaction }) => models.OrgSettings.findAll({ attributes: ['orgId', 'mfaRequired'], transaction }));
 
-  const checked = (company: Company, scopeUser: string | null, member: Person, role: string) =>
-    db.tenant(company.orgId, scopeUser === null ? {} : { userId: scopeUser }, async (scope) =>
-      (await companySecondFactorMissing(scope, { userId: member.userId, role }, SHIPPED_COMPANY_MFA)) ? 'refused' : 'passes',
+  /** The check as the pipeline runs it: the tenant scope of the company without a person, the credentials through the reader. */
+  const checked = (company: Company, member: Person, role: string) =>
+    db.tenant(company.orgId, async (scope) =>
+      (await companySecondFactorMissing(scope, { userId: member.userId, role }, SHIPPED_COMPANY_MFA, secondFactorReader(db))) ? 'refused' : 'passes',
     );
 
   it('every member reads it; a company without a settings row is not required', async () => {
@@ -1377,20 +1378,26 @@ describe('company-required second factor (T-382)', () => {
     }
   });
 
-  it('the check of a request on the real policies: without TOTP refused (owners too), with it passes; a scope of another person or of nobody sees no credentials and refuses', async () => {
+  it('the check of a request on the real policies: without TOTP refused (owners too), with it passes; the tenant scope sees no credentials, the reader only the own row', async () => {
     const t = await team();
     await withSecondFactor(t.engineer);
     await withSecondFactor(t.owner);
     // Not required yet: everyone passes.
-    expect(await checked(t.company, t.viewer.userId, t.viewer, 'viewer')).toBe('passes');
+    expect(await checked(t.company, t.viewer, 'viewer')).toBe('passes');
     expect((await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: true } })).status).toBe(200);
-    expect(await checked(t.company, t.viewer.userId, t.viewer, 'viewer')).toBe('refused');
-    expect(await checked(t.company, t.engineer.userId, t.engineer, 'engineer')).toBe('passes');
-    expect(await checked(t.company, t.owner.userId, t.owner, 'owner')).toBe('passes');
+    expect(await checked(t.company, t.viewer, 'viewer')).toBe('refused');
+    expect(await checked(t.company, t.engineer, 'engineer')).toBe('passes');
+    expect(await checked(t.company, t.owner, 'owner')).toBe('passes');
     const bareOwner = await createPerson(db);
     await makeOwner(t.company, bareOwner);
-    expect(await checked(t.company, bareOwner.userId, bareOwner, 'owner')).toBe('refused');
-    expect(await checked(t.company, t.viewer.userId, t.engineer, 'engineer')).toBe('refused');
-    expect(await checked(t.company, null, t.engineer, 'engineer')).toBe('refused');
+    expect(await checked(t.company, bareOwner, 'owner')).toBe('refused');
+    // Why the credentials are read in an account scope: the tenant scope of the company (no app.user_id) sees none, not even of members.
+    const fromTenant = await db.tenant(t.company.orgId, ({ models, transaction }) => models.UserCredential.findAll({ attributes: ['userId'], transaction }));
+    expect(fromTenant).toEqual([]);
+    // The account scope of a person sees their own row only.
+    const seen = await db.user(t.viewer.userId, ({ models, transaction }) => models.UserCredential.findAll({ attributes: ['userId'], transaction }));
+    expect(seen.every((row) => row.userId === t.viewer.userId)).toBe(true);
+    expect(await secondFactorReader(db)(t.engineer.userId)).toBe(true);
+    expect(await secondFactorReader(db)(t.viewer.userId)).toBe(false);
   });
 });

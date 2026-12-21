@@ -65,7 +65,7 @@ const create = (over: Record<string, unknown> = {}) => ({
 });
 
 beforeAll(async () => {
-  db = new MemoryDb(['MaintenanceWindow']);
+  db = new MemoryDb(['MaintenanceWindow', 'OrgSettings']);
   ({ app, base } = await startApi(db.database(), [apiModule]));
 });
 afterAll(async () => {

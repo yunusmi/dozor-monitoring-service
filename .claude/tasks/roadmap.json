@@ -13840,12 +13840,14 @@
       "owns": [
         "apps/web/src/features/policies/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "bindings editable on create and edit",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "698a67c4: web policies 64 tests, web typecheck/lint, check-diff OK 11 files, gate --base main GREEN (web 2329)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

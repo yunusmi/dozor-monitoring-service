@@ -14953,7 +14953,8 @@
         "apps/web/src/features/agents/install.ts",
         "apps/web/src/features/agents/install.test.ts",
         "apps/agent/src/settings.ts",
-        "apps/agent/src/settings.test.ts"
+        "apps/agent/src/settings.test.ts",
+        "apps/web/src/features/agents/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -1,5 +1,10 @@
+// @vitest-environment jsdom
+import { isRedirect } from '@tanstack/react-router';
 import { describe, expect, it } from 'vitest';
-import { safeNextPath } from './guards';
+import type { AppServices } from '../services';
+import { FAKE_SNAPSHOT } from '../session/fake';
+import type { SessionState } from '../session/store';
+import { ForbiddenError, ONBOARDING_PATH, requireAccess, safeNextPath } from './guards';
 
 const ORIGIN = 'https://app.dozor.test';
 const TAB = String.fromCharCode(9);
@@ -74,5 +79,46 @@ describe('safeNextPath', () => {
   it('the origin is the one passed in, so a return address built for another origin is refused', () => {
     expect(safeNextPath('/x', 'http://localhost:3000')).toBe('/x');
     expect(safeNextPath('http://localhost:3000/x', 'http://localhost:3000')).toBeNull();
+  });
+});
+
+describe('requireAccess: an account without a company (T-375 D4, T-374)', () => {
+  const company = FAKE_SNAPSHOT.companies[0];
+  if (company === undefined) throw new Error('fixture');
+  const services = (state: SessionState): AppServices => ({ session: { ready: () => Promise.resolve(state) } }) as unknown as AppServices;
+  const noCompany: SessionState = { status: 'authenticated', snapshot: { user: FAKE_SNAPSHOT.user, companies: [] }, company: null, environment: null };
+  const viewer: SessionState = { status: 'authenticated', snapshot: FAKE_SNAPSHOT, company: { ...company, role: 'viewer' }, environment: null };
+  const here = { href: '/' };
+  const withWizard = { loginPath: '/login', onboardingPath: ONBOARDING_PATH };
+  const thrown = async (run: Promise<void>): Promise<unknown> => run.then(() => 'passed', (error: unknown) => error);
+
+  it('a page that needs a role sends it to the wizard (a redirect, never a ForbiddenError)', async () => {
+    const error = await thrown(requireAccess(services(noCompany), { kind: 'role', minRole: 'viewer' }, here, withWizard));
+    expect(isRedirect(error)).toBe(true);
+    expect(error).not.toBeInstanceOf(ForbiddenError);
+    expect(isRedirect(error) ? error.options.href : null).toBe('/onboarding');
+    const admin = await thrown(requireAccess(services(noCompany), { kind: 'role', minRole: 'admin', unrestrictedScope: true }, { href: '/settings/members' }, withWizard));
+    expect(isRedirect(admin) ? admin.options.href : null).toBe('/onboarding');
+  });
+
+  it('the wizard itself and other signed-in pages open (no loop)', async () => {
+    expect(await thrown(requireAccess(services(noCompany), { kind: 'signed-in' }, { href: '/onboarding' }, withWizard))).toBe('passed');
+  });
+
+  it('without a wizard route the denial stays a ForbiddenError (the page explains it)', async () => {
+    const error = await thrown(requireAccess(services(noCompany), { kind: 'role', minRole: 'viewer' }, here, { loginPath: '/login', onboardingPath: null }));
+    expect(error).toBeInstanceOf(ForbiddenError);
+  });
+
+  it('a user WITH a company is never sent to the wizard: a role denial stays a denial', async () => {
+    const error = await thrown(requireAccess(services(viewer), { kind: 'role', minRole: 'admin' }, { href: '/settings/members' }, withWizard));
+    expect(error).toBeInstanceOf(ForbiddenError);
+    expect(isRedirect(error)).toBe(false);
+    expect(await thrown(requireAccess(services(viewer), { kind: 'role', minRole: 'viewer' }, here, withWizard))).toBe('passed');
+  });
+
+  it('no session still goes to sign-in, not to the wizard', async () => {
+    const error = await thrown(requireAccess(services({ status: 'signed-out' }), { kind: 'role', minRole: 'viewer' }, here, withWizard));
+    expect(isRedirect(error) ? error.options.href : null).toMatch(/^\/login(\?|$)/);
   });
 });

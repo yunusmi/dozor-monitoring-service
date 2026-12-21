@@ -13,7 +13,7 @@ import type { AuthRequest, Authenticator, Principal } from '../../app/auth.ts';
 import { createApi, type ApiDependencies } from '../../app/bootstrap.ts';
 import { ApiError } from '../../app/errors.ts';
 import { createLogger } from '../../app/logger.ts';
-import type { ApiDatabase } from '../../app/tokens.ts';
+import type { ApiDatabase, Clock } from '../../app/tokens.ts';
 import { defineWsModule, REALTIME, type Realtime } from './module.ts';
 import { CLOSE, DEFAULT_OPTIONS } from './protocol.ts';
 
@@ -104,8 +104,11 @@ interface Started {
   readonly logs: string[];
 }
 
-/** The API as the process builds it (createApi installs the ws adapter), with test modules, limits and a database stand-in. */
-async function start(limits?: ApiDependencies['limits'], trustedProxies?: readonly string[]): Promise<Started> {
+/**
+ * The API as the process builds it (createApi installs the ws adapter), with test modules, limits and a database stand-in. A clock
+ * freezes the windows of the limits (a slow, loaded run never sees one end between two connections).
+ */
+async function start(limits?: ApiDependencies['limits'], trustedProxies?: readonly string[], clock?: Clock): Promise<Started> {
   const scopes: string[] = [];
   const logs: string[] = [];
   const database = fakeDatabase(scopes);
@@ -119,6 +122,7 @@ async function start(limits?: ApiDependencies['limits'], trustedProxies?: readon
     ],
     limits: limits ?? { address: { limit: 10_000, windowMs: 60_000 }, caller: { limit: 10_000, windowMs: 60_000 } },
     ...(trustedProxies === undefined ? {} : { trustedProxies }),
+    ...(clock === undefined ? {} : { clock }),
   });
   await app.listen(0, '127.0.0.1');
   const http = (await app.getUrl()).replace('[::1]', '127.0.0.1').replace('localhost', '127.0.0.1');
@@ -427,48 +431,48 @@ describe('the gateway on the wire', () => {
 });
 
 describe('the address limit of the foundation covers upgrades', () => {
+  // One upgrade per address in a window that never ends: the clock is frozen, so a slow, loaded run cannot start a new window between
+  // two connections of a case.
+  const ONE_PER_WINDOW: ApiDependencies['limits'] = { address: { limit: 1, windowMs: 60_000 }, caller: { limit: 100, windowMs: 60_000 } };
+  const frozen: Clock = () => new Date(at);
+
+  /**
+   * How the gateway answered an upgrade without a credential, by the close code alone: 4401 = let through by the address limit and
+   * refused by the authentication behind it, 1013 = refused by the address limit. A close always comes, also when the handshake fails
+   * (1006), so no step waits for an event that may never fire (`open` does not fire after a failed handshake). Each case awaits one
+   * answer before it opens the next connection, so the limit counts the upgrades in the order of the case.
+   */
+  const answer = (url: string, forwardedFor?: string): Promise<number> =>
+    raw(url, forwardedFor === undefined ? {} : { 'x-forwarded-for': forwardedFor }).closed;
+
   it('above it a connection is closed with 1013', async () => {
-    const limited = await start({ address: { limit: 1, windowMs: 60_000 }, caller: { limit: 100, windowMs: 60_000 } });
+    const limited = await start(ONE_PER_WINDOW, undefined, frozen);
     try {
-      const first = raw(limited.url, browser(ALICE));
-      await first.opened;
-      const second = raw(limited.url, browser(ALICE));
-      expect(await second.closed).toBe(CLOSE.tryLater);
-      first.ws.close(1000);
-      await first.closed;
+      expect(await answer(limited.url)).toBe(CLOSE.unauthenticated);
+      expect(await answer(limited.url)).toBe(CLOSE.tryLater);
     } finally {
       await limited.app.close();
     }
   });
 
   it('behind TRUSTED_PROXIES the bucket is the forwarded client, like HTTP', async () => {
-    const proxied = await start({ address: { limit: 1, windowMs: 60_000 }, caller: { limit: 100, windowMs: 60_000 } }, ['127.0.0.1']);
+    const proxied = await start(ONE_PER_WINDOW, ['127.0.0.1'], frozen);
     try {
-      const a = raw(proxied.url, { ...browser(ALICE), 'x-forwarded-for': '203.0.113.1' });
-      await a.opened;
-      // Another client behind the same proxy has its own bucket.
-      const b = raw(proxied.url, { ...browser(ALICE), 'x-forwarded-for': '203.0.113.2' });
-      await b.opened;
+      expect(await answer(proxied.url, '203.0.113.1')).toBe(CLOSE.unauthenticated);
+      // Another client behind the same proxy has its own bucket: let through, not refused with 1013.
+      expect(await answer(proxied.url, '203.0.113.2')).toBe(CLOSE.unauthenticated);
       // The first client again: over its limit. A spoofed left part of the chain does not help (the nearest untrusted address counts).
-      const again = raw(proxied.url, { ...browser(ALICE), 'x-forwarded-for': '198.51.100.7, 203.0.113.1' });
-      expect(await again.closed).toBe(CLOSE.tryLater);
-      a.ws.close(1000);
-      b.ws.close(1000);
-      await Promise.all([a.closed, b.closed]);
+      expect(await answer(proxied.url, '198.51.100.7, 203.0.113.1')).toBe(CLOSE.tryLater);
     } finally {
       await proxied.app.close();
     }
   });
 
   it('without TRUSTED_PROXIES X-Forwarded-For is ignored: the socket address is the key', async () => {
-    const direct = await start({ address: { limit: 1, windowMs: 60_000 }, caller: { limit: 100, windowMs: 60_000 } });
+    const direct = await start(ONE_PER_WINDOW, undefined, frozen);
     try {
-      const a = raw(direct.url, { ...browser(ALICE), 'x-forwarded-for': '203.0.113.1' });
-      await a.opened;
-      const b = raw(direct.url, { ...browser(ALICE), 'x-forwarded-for': '203.0.113.2' });
-      expect(await b.closed).toBe(CLOSE.tryLater);
-      a.ws.close(1000);
-      await a.closed;
+      expect(await answer(direct.url, '203.0.113.1')).toBe(CLOSE.unauthenticated);
+      expect(await answer(direct.url, '203.0.113.2')).toBe(CLOSE.tryLater);
     } finally {
       await direct.app.close();
     }

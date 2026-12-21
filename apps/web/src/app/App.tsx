@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { MAX_SUBSCRIBED_ENVS } from './api/contracts';
+import { cancelOnCompanySwitch } from './api/company-switch';
 import { isRetryable } from './api/errors';
 import { isScopedKey, KEY_ROOT } from './api/keys';
 import { startRealtime, type ChannelLike, type RealtimeOptions } from './api/realtime';
@@ -161,6 +162,9 @@ function SessionEffects({ queryClient, router }: { queryClient: QueryClient; rou
     const message: SessionMessage = { kind: 'session', userId };
     channel.current?.postMessage(message);
   }, [state.status, userId]);
+
+  // Another company: its queries are cancelled before they can ask with the header of the new one (api/company-switch.ts).
+  useEffect(() => cancelOnCompanySwitch(session, queryClient), [session, queryClient]);
 
   // Coming back to the tab after a while: the cookie may belong to somebody else by now, or be gone.
   useEffect(() => {

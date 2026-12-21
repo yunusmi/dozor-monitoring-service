@@ -6,9 +6,10 @@
 #   (verify.ts the result, see README.md)
 #   docker build -f infra/agent/Dockerfile --build-arg VERSION=X.Y.Z -t <registry>/agent:X.Y.Z release
 #
-# The build context is the release directory. The run image is pinned by digest (resolved 2026-12-02 for the moving tag
-# :nonroot); the release pipeline refreshes it (`docker buildx imagetools inspect <image>`) and may pass it as --build-arg RUN_IMAGE.
-ARG RUN_IMAGE=gcr.io/distroless/nodejs22-debian12:nonroot@sha256:13593b7570658e8477de39e2f4a1dd25db2f836d68a0ba771251572d23bb4f8e
+# The build context is the release directory. Node 26 (owner decision 2026-12-21, T-366). The run image is pinned by digest
+# (resolved 2026-12-21 for the moving tag :nonroot, Node 26.15.1); the release pipeline refreshes it
+# (`docker buildx imagetools inspect <image>`) and may pass it as --build-arg RUN_IMAGE.
+ARG RUN_IMAGE=gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1999add58ac3e8267655ac284abb7a518edd4bc39c2d41fa77beb50844421661
 
 FROM ${RUN_IMAGE}
 ARG VERSION

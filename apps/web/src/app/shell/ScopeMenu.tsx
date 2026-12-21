@@ -1,4 +1,4 @@
-import { Avatar } from '@dozor/ui/avatar';
+import { initialsOf } from '@dozor/ui/avatar';
 import { Menu, type MenuItem } from '@dozor/ui/menu';
 import { Buildings } from '@phosphor-icons/react/dist/ssr/Buildings';
 import { Check } from '@phosphor-icons/react/dist/ssr/Check';
@@ -111,7 +111,9 @@ export function ProfileMenu() {
       align="end"
       items={[...profile, ...scope, ...prefs]}
       triggerClassName="app-avatar-button"
-      trigger={<Avatar name={name} size="sm" decorative />}
+      // The initials are drawn by CSS (::before, data-initials), not a text node: the trigger's name stays "Профиль: <name>", and its
+      // visible text no longer contradicts that name (WCAG 2.5.3, axe label-content-name-mismatch, D15 found by the T-374 E2E run).
+      trigger={<span className="dz-avatar dz-avatar-sm app-avatar-initials" data-initials={initialsOf(name)} aria-hidden="true" />}
     />
   );
 }

@@ -2,20 +2,20 @@
 // PARAMETERS of the code that uses them (nothing below is imported by the logic), listed here in one place; reference: Q-46.
 // When the backend decides, change this file only, and strike the entry.
 //
-//  1. companiesPath: the call that lists the user's companies with role, env_scope and environments. API.md has `GET /me` and
-//     `GET /orgs/{org}`, no list. Assumed answer: `{items: [{id, name, slug, timezone, role, env_scope, environments: [{id, key, name}]}]}`
-//     (`env_scope: null` = every environment; anything else, or missing, = limited).
+//  1. DECIDED (Q-46, T-374): the companies of the user come from `GET /me/orgs` (contract `me.orgs.list`), answer
+//     `{items: [{id, name, slug, timezone, role, env_scope, environments: [{id, key, name}]}]}` (`env_scope: null` = every environment;
+//     anything else, or missing, = limited).
 //  2. "Who is on call now": no endpoint exists; the panel shows "not known" and never invents a person.
-//  3. CSRF: strategy, cookie name and header name are not fixed. double-submit is assumed. A readable cookie without the `__Host-`
-//     prefix can be overwritten from a sibling subdomain; if the server uses double-submit it should use a `__Host-` name (and then
-//     this one changes). The client FAILS CLOSED without the cookie, so a first-time visitor can only sign in if the server sets the
-//     cookie on an earlier anonymous GET (backend requirement, not stated anywhere yet).
-//  4. How a company is chosen on paths without `{org}` and how the web client says "cookie, not tokens" (Q-46 itself): the panel
-//     sends no org header today.
+//  3. DECIDED (Q-46, T-374): CSRF is checked by the API from `Sec-Fetch-Site` / `Origin`, which the browser sets on a same-origin fetch
+//     (strategy `fetch-metadata`, api/csrf.ts). No cookie, no header of the client; the API must be called on the page's own origin.
+//  4. DECIDED (Q-46, T-374): the web client is the cookie session (no `X-Dozor-Client` header; the mobile apps send one and get tokens),
+//     and on company paths without `{org}` the company is named by `X-Dozor-Org` (the id of the company of the screen, never on an
+//     account route; api/client.ts companyHeaders, forCompany).
 //  5. WebSocket: the URL `/ws` of the same origin (API.md has `wss://dozor.dev/ws`), the subscribe message of the contract, and the
 //     close codes 1008/4401/4403 as "refused": none of the codes is in the contracts. A refusal makes the client re-probe the session,
 //     it never signs out by itself.
 //  6. Regional hosts: the API base is a parameter (`apiBase`); a region-to-host map comes from the contracts (T-024, Q-10), not from here.
+//     A host other than the page's own would also need another CSRF strategy (3).
 import type { CsrfStrategy } from './api/csrf';
 
 export interface ApiAssumptions {
@@ -28,7 +28,7 @@ export interface ApiAssumptions {
 export const API_ASSUMPTIONS: ApiAssumptions = {
   apiBase: '/api/v1',
   companiesPath: '/me/orgs',
-  csrf: { strategy: 'double-submit', cookieName: 'dozor_csrf', headerName: 'X-CSRF-Token' },
+  csrf: { strategy: 'fetch-metadata' },
   wsPath: '/ws',
 };
 

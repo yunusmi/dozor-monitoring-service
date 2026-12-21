@@ -68,7 +68,7 @@ export interface ServiceSummary {
   readonly checks: number;
 }
 
-export interface ServiceRow extends ServiceRecord {
+export interface ServiceRow extends Omit<ServiceRecord, 'summary'> {
   /** null: the server did not say. */
   readonly summary: ServiceSummary | null;
 }

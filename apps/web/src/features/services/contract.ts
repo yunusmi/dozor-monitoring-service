@@ -35,8 +35,21 @@ export const KNOWN_SERVICE_TYPES: readonly string[] = SERVICE_TYPES;
 /** A kind of check the form of features/checks (K1) can edit: a kind of a newer server is shown, never offered for editing. */
 export const isEditableCheckKind = (kind: string): boolean => (CHECK_KINDS as readonly string[]).includes(kind);
 
+/**
+ * `summary` of a service and `stats` of a check (T-413) are optional parts of the contract that the rows read on their own and
+ * tolerantly (source.ts: a malformed one is "no data"). They are left out of the contract parse, so one bad extension never fails a
+ * whole page.
+ */
+function without(raw: unknown, key: string): unknown {
+  if (!isRecord(raw) || !(key in raw)) return raw;
+  const rest: Record<string, unknown> = { ...raw };
+  delete rest[key];
+  return rest;
+}
+const rowsWithout = (raw: unknown, key: string): unknown => (Array.isArray(raw) ? raw.map((row: unknown) => without(row, key)) : raw);
+
 export function parseService(raw: unknown) {
-  const parsed = CLIENT_SERVICE.safeParse(raw);
+  const parsed = CLIENT_SERVICE.safeParse(without(raw, 'summary'));
   return parsed.success ? parsed.data : null;
 }
 
@@ -47,7 +60,7 @@ export function parseServiceEnv(raw: unknown) {
 }
 
 export function parseServicePage(raw: unknown) {
-  const parsed = CLIENT_SERVICE_PAGE.safeParse(raw);
+  const parsed = CLIENT_SERVICE_PAGE.safeParse(isRecord(raw) ? { ...raw, items: rowsWithout(raw['items'], 'summary') } : raw);
   return parsed.success ? parsed.data : null;
 }
 
@@ -128,7 +141,7 @@ function readSsl(config: Record<string, unknown>): SslView | null {
 
 /** The list answer must be a list of checks of the contract; a row that does not match is an error (a half list would hide a check). */
 export function parseChecks(raw: unknown): CheckRecord[] {
-  const parsed = CLIENT_CHECKS.safeParse(raw);
+  const parsed = CLIENT_CHECKS.safeParse(rowsWithout(raw, 'stats'));
   if (!parsed.success) throw new TypeError('checks: the answer does not match the contract');
   return (parsed.data as unknown[]).map((row) => {
     if (!isRecord(row)) throw new TypeError('checks: a row is not an object');

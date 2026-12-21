@@ -5,7 +5,7 @@ package dev.dozor.alerts
  * channel's user settings (and its DND bypass) under its id, and an app cannot raise a channel's importance or sound later, so a
  * change of those needs a new id (_v2). It is deliberately not the wire value: the server's "critical" ([PushKeys.CRITICAL_CHANNEL],
  * contracts ANDROID_CRITICAL_CHANNEL) only selects [CRITICAL] in [AlertRouting.channelOf].
- * [SHIFT_REMINDERS] is created now so the settings page matches D5; nothing posts to it yet.
+ * [SHIFT_REMINDERS] gets the `shift_reminder` notice of the worker (24 h before a shift).
  */
 enum class AlertChannel(val id: String, val importance: Importance, val bypassDnd: Boolean) {
     CRITICAL("critical_v1", Importance.HIGH, bypassDnd = true),
@@ -40,8 +40,9 @@ object AlertRouting {
 
     fun plan(push: AlertPush): AlertPlan = when (push) {
         // A page without an incident (a policy with nobody to page, for example) is a configuration problem: an ordinary notice.
+        // A shift reminder (worker notifier/oncall texts.ts, event shift_reminder) goes to its own D5 channel; still no buttons.
         is NoticePush -> AlertPlan(
-            channel = AlertChannel.WARNINGS,
+            channel = if (push.event == PushKeys.EVENT_SHIFT_REMINDER) AlertChannel.SHIFT_REMINDERS else AlertChannel.WARNINGS,
             fullScreen = false,
             actions = emptyList(),
             publicOnLockScreen = false,
@@ -72,8 +73,12 @@ object AlertRouting {
         else -> AlertChannel.WARNINGS
     }
 
+    /** The one "sign in to answer" notice of pages for another account (T-317). Neither an incident (odd) nor a notice (even, > 0). */
+    const val SIGN_IN_NOTICE_ID = 0
+
     /** Stable, positive, and never the id of a notice (odd ids are incidents, even ones notices). */
     fun incidentId(incidentId: String): Int = (incidentId.lowercase().hashCode() and 0x3FFFFFFF) * 2 + 1
 
-    fun noticeId(event: String): Int = (event.hashCode() and 0x3FFFFFFF) * 2
+    /** Even and never [SIGN_IN_NOTICE_ID]. */
+    fun noticeId(event: String): Int = ((event.hashCode() and 0x3FFFFFFF) * 2).takeIf { it != SIGN_IN_NOTICE_ID } ?: 2
 }

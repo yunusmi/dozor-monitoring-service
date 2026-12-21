@@ -10,6 +10,7 @@
 //   kind notify, source digest | shift_reminder | slo_burn
 //                                      the scheduled sends of T-328 (schemas in ../digest/payload.ts, delivered by T-340: notifier/oncall)
 //   kind notify, source notice         one notice to one address or contact (a child of a swap notice or a scheduled send, T-340)
+//   kind notify, source notice_hold    a swap notice or reminder held through quiet hours (T-369, a child of it; notifier/oncall)
 //   kind notify, source channel_test   the push test of a channel to the phones of the person who asked (T-333, ../channel-test/payload.ts)
 //
 // Payloads hold keys; a child of an email channel also holds the address (the channel may change later, the message was meant for the
@@ -30,6 +31,7 @@ import {
   SloBurnSchema,
 } from '../digest/payload.ts';
 import { type ChannelTestMessage, readChannelTest } from '../channel-test/payload.ts';
+import { MAX_HOLD_HOPS } from './params.ts';
 
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 const epochMs = z.number().int().min(0).max(8.64e15);
@@ -193,6 +195,27 @@ export const NoticeSchema = z.strictObject({
 });
 export type Notice = z.infer<typeof NoticeSchema>;
 
+/**
+ * T-369: a swap notice or a shift reminder held through quiet hours. The outbox holds a row at most MAX_WAIT_MS (Q-52), so a longer
+ * wait is a chain: each hop is a row due at the next step time or MAX_WAIT_MS later, whichever is first; when it is taken the planner
+ * checks again that the notice still matters (the swap still asked, the shift not long started, still this person's shift), writes the
+ * notices that are due and, while some are not, the next hop. Hops and notices are all children of the first row (`parent`), so the
+ * keys of its children make every notice and every hop once, whichever hop or copy writes it.
+ */
+export const NoticeHoldSchema = z.strictObject({
+  v: z.literal(1),
+  source: z.literal('notice_hold'),
+  /** The outbox row of the swap notice or the reminder: the notices are its children. */
+  parent: outboxId,
+  /** Unique among the children of the parent (notifier/oncall holdKey). */
+  key: z.string().min(1).max(1_000),
+  hop: z.number().int().min(1).max(MAX_HOLD_HOPS),
+  /** The instant of the parent (its created_at): delays and quiet hours count from it, as when it was first planned. */
+  at: epochMs,
+  about: z.union([OncallSwapSchema, ShiftReminderSchema]),
+});
+export type NoticeHold = z.infer<typeof NoticeHoldSchema>;
+
 export type Message =
   | { readonly kind: 'incident'; readonly payload: IncidentNotify }
   | { readonly kind: 'round_invalid'; readonly payload: RoundInvalid }
@@ -202,6 +225,8 @@ export type Message =
   | { readonly kind: 'shift_reminder'; readonly payload: ShiftReminder }
   | { readonly kind: 'slo_burn'; readonly payload: SloBurn }
   | { readonly kind: 'notice'; readonly payload: Notice }
+  /** T-369: planned again by notifier/oncall when it is due. */
+  | { readonly kind: 'notice_hold'; readonly payload: NoticeHold }
   /** T-333: sent by the push sender to the phones of the person who asked (../channel-test/push.ts). */
   | ChannelTestMessage;
 
@@ -232,6 +257,10 @@ export function readMessage(kind: string, payload: unknown): Message | null {
   if (kind === 'notify' && source === 'notice') {
     const parsed = NoticeSchema.safeParse(payload);
     return parsed.success ? { kind: 'notice', payload: parsed.data } : null;
+  }
+  if (kind === 'notify' && source === 'notice_hold') {
+    const parsed = NoticeHoldSchema.safeParse(payload);
+    return parsed.success ? { kind: 'notice_hold', payload: parsed.data } : null;
   }
   // T-333: the reader of the channel test module (kind notify only)
   if (source === 'channel_test') return readChannelTest(kind, payload);

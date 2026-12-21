@@ -143,7 +143,10 @@ class AlertActionsTest {
     ) : SessionActions {
         val performed = ArrayList<List<Any?>>()
         var lookups = 0
-        override suspend fun owner() = owner
+
+        /** Answers of the first owner() calls, before [owner] (an account switch during a press). */
+        val firstOwners = ArrayList<SessionOwner?>()
+        override suspend fun owner() = if (firstOwners.isNotEmpty()) firstOwners.removeAt(0) else owner
         override suspend fun lookup(incidentId: String): IncidentSnapshot {
             lookups++
             if (hangLookup) awaitCancellation()
@@ -155,8 +158,8 @@ class AlertActionsTest {
         }
     }
 
-    private fun target(token: String? = "dz_ack_tok", level: Int? = null, receivedAt: Long? = 2_000) =
-        ActionTarget(id, 147, token, level, receivedAt)
+    private fun target(token: String? = "dz_ack_tok", level: Int? = null, receivedAt: Long? = 2_000, recipient: String? = "u-a") =
+        ActionTarget(id, 147, token, level, receivedAt, recipient)
 
     private fun handler(
         tokens: FakeTokens,
@@ -188,9 +191,16 @@ class AlertActionsTest {
     }
 
     @Test
-    fun aRefusedTokenWithNobodySignedInAsksToSignIn() = runBlocking {
-        val r = handler(FakeTokens(ApiException(ApiErrorCode.TOKEN_EXPIRED, 401)), FakeSession(owner = null)).handle(target(), AlertAction.SNOOZE)
-        assertEquals(AlertResult.SignInNeeded, r)
+    fun withNobodySignedInNothingIsSentNotEvenTheToken() = runBlocking {
+        // T-317: a page is nobody's while nobody is signed in; its one-time token stays unspent
+        val tokens = FakeTokens()
+        val spent = HashedSpentTokens()
+        for (action in AlertAction.entries) {
+            val r = handler(tokens, FakeSession(owner = null), spent).handle(target(level = 1), action)
+            assertEquals("$action", AlertResult.SignInNeeded, r)
+        }
+        assertTrue(tokens.sent.isEmpty())
+        assertFalse(spent.contains("dz_ack_tok"))
     }
 
     @Test
@@ -202,9 +212,12 @@ class AlertActionsTest {
     }
 
     @Test
-    fun noAnswerAndNobodySignedInIsOffline() = runBlocking {
-        val r = handler(FakeTokens(ApiException(ApiErrorCode.TIMEOUT)), FakeSession(owner = null)).handle(target(), AlertAction.ACK)
+    fun noAnswerWhenTheSessionMayNotQueueThisPageIsOffline() = runBlocking {
+        // the page is this account's, but the device is not registered to it yet: the token got no answer, nothing to queue with
+        val session = FakeSession()
+        val r = handler(FakeTokens(ApiException(ApiErrorCode.TIMEOUT)), session, device = null).handle(target(), AlertAction.ACK)
         assertEquals(AlertResult.Offline, r)
+        assertTrue(session.performed.isEmpty())
     }
 
     @Test
@@ -278,10 +291,12 @@ class AlertActionsTest {
         val userB = SessionOwner("u-b", origin)
         for (fail in listOf(ApiException(ApiErrorCode.TOKEN_EXPIRED, 401), ApiException(ApiErrorCode.NETWORK))) {
             val session = FakeSession(owner = userB, outcome = ActionOutcome.Sent)
+            val tokens = FakeTokens(fail)
             for (action in AlertAction.entries) {
-                val r = handler(FakeTokens(fail), session).handle(target(level = 1), action)
+                val r = handler(tokens, session).handle(target(level = 1), action)
                 assertEquals("$action $fail", AlertResult.SignInNeeded, r)
             }
+            assertTrue(tokens.sent.isEmpty()) // T-317: A's token is not even tried in B's session
             assertTrue(session.performed.isEmpty())
             assertEquals(0, session.lookups)
         }
@@ -289,12 +304,73 @@ class AlertActionsTest {
 
     @Test
     fun aPageFromBeforeTheCurrentOwnersRegistrationIsNotActedOnWithTheSession() = runBlocking {
-        // B is signed in and the device is registered to B since 3000; the page came at 2000 (it was A's)
+        // B is signed in and the device is registered to B since 3000; the page (addressed to B) came at 2000
         val session = FakeSession(owner = SessionOwner("u-b", origin))
         val r = handler(FakeTokens(ApiException(ApiErrorCode.TOKEN_INVALID, 401)), session, device = DeviceOwner("u-b", origin, 3_000))
-            .handle(target(receivedAt = 2_000), AlertAction.ACK)
+            .handle(target(receivedAt = 2_000, recipient = "u-b"), AlertAction.ACK)
         assertEquals(AlertResult.SignInNeeded, r)
         assertTrue(session.performed.isEmpty())
+    }
+
+    // ---- T-317: the recipient of the page must be the signed-in account ----
+
+    @Test
+    fun aPageOfThePreviousAccountArrivingAfterTheNewRegistrationSendsNothing() = runBlocking {
+        // A signed out, B signed in and registered the device at 3000; A's page (sent before the server moved the token) arrives
+        // at 5000, after B's registration, with A's valid one-time token. FallbackGuard alone would not stop it for the session
+        // step; the recipient check stops everything, the token included.
+        val userB = SessionOwner("u-b", origin)
+        val deviceB = DeviceOwner("u-b", origin, sinceMillis = 3_000)
+        val tokens = FakeTokens()
+        val spent = HashedSpentTokens()
+        val session = FakeSession(owner = userB)
+        for (action in AlertAction.entries) {
+            val r = handler(tokens, session, spent, device = deviceB).handle(target(receivedAt = 5_000, recipient = "u-a"), action)
+            assertEquals("$action", AlertResult.SignInNeeded, r)
+        }
+        assertTrue(tokens.sent.isEmpty())
+        assertFalse(spent.contains("dz_ack_tok"))
+        assertTrue(session.performed.isEmpty())
+        assertEquals(0, session.lookups)
+        // the same page addressed to B is B's: it acts
+        assertEquals(
+            AlertResult.Done(viaToken = true),
+            handler(tokens, session, spent, device = deviceB).handle(target(receivedAt = 5_000, recipient = "u-b"), AlertAction.ACK),
+        )
+    }
+
+    @Test
+    fun aPageWithoutARecipientSendsNothing() = runBlocking {
+        val tokens = FakeTokens()
+        val session = FakeSession()
+        for (recipient in listOf(null, "")) {
+            for (action in AlertAction.entries) {
+                assertEquals(AlertResult.SignInNeeded, handler(tokens, session).handle(target(level = 1, recipient = recipient), action))
+            }
+        }
+        assertTrue(tokens.sent.isEmpty())
+        assertTrue(session.performed.isEmpty())
+        assertEquals(0, session.lookups)
+    }
+
+    @Test
+    fun anAccountSwitchDuringAPressNeverActsWithTheNewSession() = runBlocking {
+        // the press starts in A's session (the device is A's); A's token is refused; by then B is signed in on the same origin
+        val session = FakeSession(owner = SessionOwner("u-b", origin))
+        session.firstOwners += userA
+        val r = handler(FakeTokens(ApiException(ApiErrorCode.TOKEN_INVALID, 401)), session).handle(target(level = 1), AlertAction.ACK)
+        assertEquals(AlertResult.SignInNeeded, r)
+        assertTrue(session.performed.isEmpty())
+    }
+
+    @Test
+    fun theRecipientIsComparedWithoutCase() {
+        assertTrue(RecipientGuard.mine("AAAAAAAA-1111-4111-8111-111111111111", "aaaaaaaa-1111-4111-8111-111111111111"))
+        assertFalse(RecipientGuard.mine("u-a", "u-b"))
+        assertFalse(RecipientGuard.mine(null, "u-a"))
+        assertFalse(RecipientGuard.mine("u-a", null))
+        assertFalse(RecipientGuard.mine("", ""))
+        assertFalse(RecipientGuard.mine(null, null))
     }
 
     @Test
@@ -371,10 +447,11 @@ class AlertActionsTest {
     }
 
     @Test
-    fun signedOutTheOneUseTokenAloneMayEscalateWithoutALevel() = runBlocking {
+    fun withoutARegistrationTheOneUseTokenAloneMayEscalateWithoutALevel() = runBlocking {
+        // the page is this account's, but the session may not act for it: no lookup, the token alone escalates (one use)
         val tokens = FakeTokens()
-        val session = FakeSession(owner = null)
-        assertEquals(AlertResult.Done(viaToken = true), handler(tokens, session).handle(target(), AlertAction.ESCALATE))
+        val session = FakeSession()
+        assertEquals(AlertResult.Done(viaToken = true), handler(tokens, session, device = null).handle(target(), AlertAction.ESCALATE))
         assertEquals(0, session.lookups)
         assertEquals(ActionBody.Escalate(null), tokens.sent.single().first.body)
     }

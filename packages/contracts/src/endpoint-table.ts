@@ -63,7 +63,7 @@ export const ENDPOINT_TABLE: readonly string[] = [
   "checks.delete DELETE /api/v1/checks/{id} auth=S+B+T(checks:write) resp=204:application/json role=engineer action=checks.manage flags=--A p604dbe33q-b- r-",
   "checks.test POST /api/v1/checks/test auth=S+B resp=200:application/json role=engineer action=checks.test flags=--- p-q-b03564d6d r4ff3f735",
   "checks.results GET /api/v1/checks/{id}/results auth=S+B resp=200:application/json role=viewer action=checks.view flags=--- p604dbe33qb32f5427b- r059a144c",
-  "checks.notRunning GET /api/v1/checks/not-running auth=S+B resp=200:application/json role=viewer action=checks.view flags=--- p-q-b- r4e88c836",
+  "checks.notRunning GET /api/v1/checks/not-running auth=S+B resp=200:application/json role=viewer action=checks.view flags=--- p-q-b- r55557ce5",
   "checks.get GET /api/v1/checks/{id} auth=S+B+T(checks:write) resp=200:application/json role=viewer action=checks.view flags=--- p604dbe33q-b- rf950a766",
   "checks.runNow POST /api/v1/checks/{id}/run auth=S+B resp=202:application/json role=engineer action=checks.manage flags=IRA p604dbe33q-b- r3b30bf5c",
   "checks.heartbeatUrl GET /api/v1/checks/{id}/heartbeat-url auth=S+B resp=200:application/json role=engineer action=checks.manage flags=--A p604dbe33q-b- rc3903a37",

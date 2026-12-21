@@ -63,7 +63,7 @@ export const NOTICE_SENDERS: ReadonlySet<NoticeChannel> = new Set<NoticeChannel>
 export interface RouterOptions {
   /** incident and round_invalid messages. */
   readonly fanout: MessageHandler;
-  /** oncall_swap, digest, shift_reminder and slo_burn messages (notifier/oncall). */
+  /** oncall_swap, digest, shift_reminder and slo_burn messages, and the holds of notices (T-369) (notifier/oncall). */
   readonly planner: MessageHandler;
 }
 
@@ -89,6 +89,8 @@ export class MessageRouter implements MessageHandler {
       case 'digest':
       case 'shift_reminder':
       case 'slo_burn':
+      // T-369: a swap notice or reminder held through quiet hours is planned again by the same planner
+      case 'notice_hold':
         return this.#o.planner.handle(row, signal);
       // sent on their channel by the consumer itself (a missing sender waits there without counting an attempt)
       case 'notice':

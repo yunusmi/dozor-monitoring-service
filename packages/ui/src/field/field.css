@@ -1,8 +1,8 @@
 .dz-field > label {
   display: block; font-size: 12px; margin-bottom: 5px;
-  color: color-mix(in srgb, var(--color-text) 70%, transparent);
+  color: var(--color-text-label);
 }
-.dz-field-hint { margin: 5px 0 0; font-size: 12px; color: color-mix(in srgb, var(--color-text) 55%, transparent); }
+.dz-field-hint { margin: 5px 0 0; font-size: 12px; color: var(--color-text-muted); }
 .dz-field-error {
   display: flex; align-items: flex-start; gap: 6px; margin: 5px 0 0; font-size: 12px; color: var(--color-accent-200);
 }

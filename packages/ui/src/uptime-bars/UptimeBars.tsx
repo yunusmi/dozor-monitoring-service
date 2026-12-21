@@ -17,7 +17,8 @@ export interface UptimeBarsProps {
   /** md: 20px, lg: 22px (the overview table), xl: 28px (the service page, C1). */
   size?: 'md' | 'lg' | 'xl';
   /**
-   * shape (default): a day that was down is 3px taller, so up/down differ in shape and not only in colour.
+   * shape (default): a day that was down is 3px taller and a degraded day is 60% high, so up/degraded/down differ in shape and not
+   * only in colour.
    * none: exactly the mockup. Open question for the owner (Q-45): the default may be flipped here, in one place.
    */
   cue?: 'shape' | 'none';

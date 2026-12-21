@@ -14971,7 +14971,15 @@
       "owns": [
         "apps/worker/src/notifier/push/**",
         "apps/android/app/src/main/java/dev/dozor/alerts/**",
-        "apps/android/app/src/test/java/dev/dozor/alerts/**"
+        "apps/android/app/src/test/java/dev/dozor/alerts/**",
+        "apps/android/app/src/main/java/dev/dozor/incidents/IncidentsRepository.kt",
+        "apps/android/app/src/main/java/dev/dozor/incidents/IncidentsSource.kt",
+        "apps/android/app/src/demo/java/dev/dozor/incidents/FakeIncidentsSource.kt",
+        "apps/android/app/src/testDemo/java/dev/dozor/incidents/IncidentsRepositoryTest.kt",
+        "apps/android/app/src/test/java/dev/dozor/incidents/CompanyScopeTest.kt",
+        "apps/android/app/src/main/java/dev/dozor/core/company/CompanyStore.kt",
+        "packages/contracts/src/push/index.ts",
+        "packages/contracts/src/push/push.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

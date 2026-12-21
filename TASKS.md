@@ -272,7 +272,7 @@
 | T-363 | Telegram X8 banner does not go stale (found during the T-300 review): GET /api/v1/telegram/problems ignores disabled channels, and a channel disable or a chat/topic/bot edit clears its telegram_chat_… | backend | T-300 | ⚙️ CONFIGURED | orchestrator after main merge: api telegram + channels integration 30/30 on t363a/b; api typecheck+lint green, unit 1375/1375; check-diff OK 5 files |  |
 | T-364 | A company push channel on a rule or policy step pages nobody (found during T-333, data correctness): notifier core audience.ts addChannel lets type push fall into the email branch, reports notifier.e… | backend | T-300 | ⚙️ CONFIGURED | worker typecheck+lint green; worker unit 1275/1275 (implementer), notifier 502/502 (reviewer); audience.test 32 (4 fail before the fix); check-diff OK 2 files; unit-only change, no integration surface |  |
 | T-365 | Web contracts boundary test red on main (found during T-303): features/heartbeat/fake.ts imports @dozor/contracts/checks directly since T-209; move the import behind features/heartbeat/contract.ts (o… | frontend | T-209 | ⚙️ CONFIGURED | web typecheck+lint green; web test 84 files 2222 passed incl. contracts-boundary 8/8 and heartbeat 19/19; check-diff OK 2 files |  |
-| T-366 | Node >= 22.23 everywhere (owner answer to Q-38, 2026-12-20): engines minimum, CI matrix, this machine; HashDoS fix of 22.12 | orchestrator |  | ⬜ TODO |  |  |
+| T-366 | Node 26 everywhere (owner 2026-12-21: stay on Node 26; was Node >= 22.23 from Q-38): engines minimum, CI, images, docs | orchestrator | T-407 | ⬜ TODO |  |  |
 | T-367 | On-call overrides and rotations (owner accepted the T-351 recommendations, 2026-12-20): DELETE /schedules/{id}/overrides/{id} (admin/engineer, audited) with a delete action in the web; PATCH layers c… | backend |  | ⬜ TODO |  |  |
 | T-368 | Web follow-ups accepted by the owner (2026-12-20): secret expiry banner window 14 days like SSL (T-343), hide «Проверить сейчас» for cloud-only checks (T-253), a channel added in onboarding step 4 ge… | frontend |  | ⬜ TODO |  |  |
 | T-369 | Swap requests and shift reminders are delivered after quiet hours instead of dropped (owner accepted the T-340 recommendation, 2026-12-20) | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT (no blockers); ead9151f worker unit 1369, IT t369a 15/15, gate GREEN; minors in docs/MINORS.md |  |
@@ -313,6 +313,7 @@
 | T-404 | Android tablet layout (owner answer Q-127, 2026-12-21; M11): two-pane layout on large screens, no new dependency; Wear OS later | mobile | T-403 | ⬜ TODO |  |  |
 | T-405 | Android D4 "Позвать на помощь" pages the next escalation level with a note "help requested by X" (owner answer Q-128, 2026-12-21; no new endpoint) | mobile | T-404 | ⬜ TODO |  |  |
 | T-406 | First deploy on the owner's own server (split from T-122, owner 2026-12-21: right after T-374): production images of api, worker, web, status (and admin, site if they build), one-server compose with … | implementer |  | 🟡 IN_PROGRESS |  |  |
+| T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

@@ -13167,10 +13167,12 @@
       "id": "T-366",
       "phase": 1,
       "priority": "P2",
-      "title": "Node >= 22.23 everywhere (owner answer to Q-38, 2026-12-20): engines minimum, CI matrix, this machine; HashDoS fix of 22.12",
+      "title": "Node 26 everywhere (owner 2026-12-21: stay on Node 26; was Node >= 22.23 from Q-38): engines minimum, CI, images, docs",
       "agent": "orchestrator",
       "model": "sonnet",
-      "deps": [],
+      "deps": [
+        "T-407"
+      ],
       "owns": [
         "package.json",
         ".github/workflows/ci.yml",
@@ -13181,7 +13183,8 @@
       "acceptance": [
         "engines and CI require >= 22.23",
         "local node upgraded",
-        "unit, harness and gate green on the new Node"
+        "unit, harness and gate green on the new Node",
+        "owner 2026-12-21: the development laptop runs Node 26.15; move engines, CI, the agent image and the production images (T-406) to Node 26 after T-407"
       ],
       "evidence": [],
       "review": null,
@@ -14338,6 +14341,31 @@
       "retries": 0,
       "claimedBy": "implementer",
       "claimedAt": "2026-12-21T12:12:22.632Z"
+    },
+    {
+      "id": "T-407",
+      "phase": 1,
+      "priority": "P2",
+      "title": "@dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADER_OVERFLOW; hostile servers never-throw test; chunked with byte 9)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/checkers/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "the three failing tests pass under Node 26.15 and still pass under Node 22 semantics where the behaviour differs (assert the safety property, not one Node's error code: headers are cut off, no throw outside the run, no loop block, bounded memory, nothing left open)",
+        "if Node 26 changes what a probe reports to users (error kind or message), the change is explicit and tested",
+        "no new dependencies",
+        "full @dozor/checkers suite green under Node 26"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T12:49:33.302Z"
     }
   ]
 }

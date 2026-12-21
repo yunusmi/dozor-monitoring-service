@@ -13730,7 +13730,7 @@
         "apps/api/src/modules/checks/checks.test.ts",
         "apps/api/src/modules/agents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a test of an agent location runs on the agent and returns its result or a clear timeout",
         "kafka/k8s/node tests run",
@@ -13740,8 +13740,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-21T15:05:05.632Z"
     },
     {
       "id": "T-385",

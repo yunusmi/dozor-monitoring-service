@@ -519,13 +519,13 @@ describe('Janitor', () => {
       if (after === C2) return [incident(GOOD)];
       return [];
     };
-    const updates = (calls: readonly Call[]): unknown[] => calls.filter((c) => c.sql.startsWith('UPDATE incidents')).map((c) => c.values[1]);
+    const updates = (calls: readonly Call[]): unknown[] => calls.filter((c) => /^(WITH ch AS \()?UPDATE incidents/.test(c.sql)).map((c) => c.values[1]);
 
     it('orphans: the next step reads after the last incident of a full page, past stepsPerTask while the budget lasts, so a later one is closed', async () => {
       const log = logger();
       const f = fake((call) => {
         if (call.sql === ORPHANS_SQL) return pages(call.values[5]);
-        if (call.sql.startsWith('UPDATE incidents')) return [{ id: call.values[1] }];
+        if (/^(WITH ch AS \()?UPDATE incidents/.test(call.sql)) return [{ id: call.values[1] }];
         return base([ORG1])(call);
       });
       const report = await new Janitor({ db: f.db, logger: log, params: PARAMS, rowsPerStatement: 1, stepsPerTask: 1 }).tick();
@@ -539,7 +539,7 @@ describe('Janitor', () => {
       const f = fake((call) => {
         if (call.sql === LIFECYCLE_RULES_SQL) return [{ part: 'd', env_id: null, doc: { max_open_days: 30 } }];
         if (call.sql === OVER_AGE_SQL) return pages(call.values[5]);
-        if (call.sql.startsWith('UPDATE incidents')) return [{ id: call.values[1] }];
+        if (/^(WITH ch AS \()?UPDATE incidents/.test(call.sql)) return [{ id: call.values[1] }];
         return base([ORG1])(call);
       });
       const report = await janitor(f.db, { rowsPerStatement: 1, stepsPerTask: 1 }).tick();
@@ -552,7 +552,7 @@ describe('Janitor', () => {
       let now = 0;
       const f = fake((call) => {
         if (call.sql === ORPHANS_SQL) return pages(call.values[5]);
-        if (call.sql.startsWith('UPDATE incidents')) return [{ id: call.values[1] }];
+        if (/^(WITH ch AS \()?UPDATE incidents/.test(call.sql)) return [{ id: call.values[1] }];
         return base([ORG1])(call);
       });
       const j = janitor(f.db, { rowsPerStatement: 1, stepsPerTask: 2, budgetMs: 10, clock: () => (now += 100) });
@@ -570,7 +570,7 @@ describe('Janitor', () => {
         if (call.sql === COMPANIES_SQL) return [ORG1, ORG2].filter((id) => typeof call.values[0] !== 'string' || id > call.values[0]).map((id) => ({ id }));
         if (call.sql === LIFECYCLE_RULES_SQL) return [{ part: 'd', env_id: null, doc: { max_open_days: 30 } }];
         if (call.sql === ORPHANS_SQL || call.sql === OVER_AGE_SQL) return pages(call.values[5]);
-        if (call.sql.startsWith('UPDATE incidents')) return [{ id: call.values[1] }];
+        if (/^(WITH ch AS \()?UPDATE incidents/.test(call.sql)) return [{ id: call.values[1] }];
         return base([])(call);
       });
       // past the budget at once: one company per tick, one step per task

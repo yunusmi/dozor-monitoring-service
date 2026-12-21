@@ -4,6 +4,7 @@ import dev.dozor.core.api.ApiErrorCode
 import dev.dozor.core.api.ApiException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -36,15 +37,17 @@ class FakeProfileSourceTest {
 
     @Test
     fun theDemoRulesAreTheMockupsAndAPutReplacesThem() = runBlocking {
-        val s = NotificationSwitchMapping.states(source.notificationRules())
+        val s = NotificationSwitchMapping.states(source.notificationRules("A"))
         assertTrue(s.critical && s.warning && s.onlyOnShift && !s.quietHours)
         assertEquals(false, s.recovery)
-        val next = NotificationSwitchMapping.apply(source.notificationRules(), NotificationSwitch.QUIET_HOURS, true, "Europe/Moscow")
-        val stored = source.putNotificationRules(next.copy(recovery = null), "k-1")
+        val next = NotificationSwitchMapping.apply(source.notificationRules("A"), NotificationSwitch.QUIET_HOURS, true, "Europe/Moscow")
+        val stored = source.putNotificationRules("A", next.copy(recovery = null), "k-1")
         // An absent recovery keeps the stored one (T-392).
         assertEquals(false, stored.recovery)
-        assertTrue(NotificationSwitchMapping.states(source.notificationRules()).quietHours)
-        assertEquals(1, source.ruleWrites.size)
+        assertTrue(NotificationSwitchMapping.states(source.notificationRules("A")).quietHours)
+        assertEquals(listOf("A"), source.ruleWrites.map { it.first })
+        // Another company keeps its own rules.
+        assertFalse(NotificationSwitchMapping.states(source.notificationRules("B")).quietHours)
     }
 
     @Test
@@ -58,7 +61,7 @@ class FakeProfileSourceTest {
         )
         for (doc in bad) {
             try {
-                runBlocking { source.putNotificationRules(doc, "k") }
+                runBlocking { source.putNotificationRules("A", doc, "k") }
                 fail("accepted: $doc")
             } catch (e: ApiException) {
                 assertEquals(ApiErrorCode.VALIDATION_FAILED, e.code)
@@ -89,7 +92,11 @@ class FakeProfileSourceTest {
     @Test
     fun offlineFailsEveryCall() {
         source.offline = true
-        for (call in listOf<suspend () -> Unit>({ source.notificationRules() }, { source.telegramLink() })) {
+        for (call in listOf<suspend () -> Unit>(
+            { source.notificationRules("A") },
+            { source.putNotificationRules("A", NotificationRules(emptyList(), null), "k") },
+            { source.telegramLink() },
+        )) {
             try {
                 runBlocking { call() }
                 fail()

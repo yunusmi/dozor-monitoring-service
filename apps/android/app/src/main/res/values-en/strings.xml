@@ -356,6 +356,7 @@
     <string name="notif_hint_limit">There are already ten rules; no new one can be added.</string>
     <string name="notif_load_failed">Could not load the notification rules.</string>
     <string name="notif_save_failed">The change was not saved.</string>
+    <string name="notif_maybe_saved">No answer from the server: the change may have been saved. The rules were loaded again.</string>
     <string name="notif_no_company">Notification rules appear once you are in a company.</string>
     <!-- M5 test alert card, Telegram and server rows. -->
     <string name="test_alert_title">Test alert</string>

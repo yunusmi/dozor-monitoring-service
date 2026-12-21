@@ -353,7 +353,14 @@ carries `X-Dozor-Org`. Code: `profile/NotificationRules.kt`, `NotificationRulesV
     `malformed_response`. A PUT replaces the document, so writing back a partial list would delete rules.
   - Write side: exactly the keys of `UserRulesBody`. `quiet_hours` is sent as an explicit null.
   - Unknown keys inside a rule are not echoed back.
-- **Saving.** The switch moves at once and the PUT sends the whole document. A refusal puts the switch back and shows the error.
+- **Saving.** The switch moves at once and the PUT sends the whole document.
+  - **Which company.** GET and PUT name the company of the view model (`ApiClient.forCompany`), never "the current company":
+    `CompanyStore` switches its current id before the scope generation moves, so a tap in between would otherwise replace the
+    new company's rules with the old one's. The document also remembers its scope generation; a switch after it moved sends nothing.
+  - **Outcome.** Only an answered 4xx (not 408, not `idempotency_in_progress`) is a refusal: the switch goes back and the error
+    is shown. Anything else (no connection, timeout, 5xx, an unreadable answer) may have been applied, so the document is dropped
+    and read again, and the screen says "the change may have been saved, the rules were loaded again". A failed re-read leaves no
+    switches, only a retry, so no switch is ever built on a stale document.
   - One save at a time: the switches are disabled while one runs.
   - Each switch press gets a new `Idempotency-Key`.
   - Switching off and on again on the same screen restores the old steps.

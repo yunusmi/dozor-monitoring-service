@@ -25,15 +25,29 @@ enum class RulesHint {
     RULE_LIMIT,
 }
 
+/** What the screen says about the last thing that happened. */
+enum class RulesNotice {
+    /** A save got no definite answer (no connection, timeout, 5xx, an unreadable answer): it may have been applied, so the rules were read again. */
+    MAYBE_SAVED,
+}
+
 data class RulesState(
     /** What the switches show: the server's document, or the one being saved (the switch moves at once). */
     val doc: NotificationRules? = null,
-    /** The last document the server confirmed; a failed save goes back to it. */
+    /** The last document the server confirmed; a refused save goes back to it. */
     val confirmed: NotificationRules? = null,
+    /** The company the document was read from; every PUT goes there and nowhere else. */
+    val companyId: String? = null,
+    /** The scope generation the document was read in; a switch after it moved sends nothing. */
+    val generation: Long? = null,
     val loading: Boolean = false,
     /** The switch whose save is on the wire; every switch waits until it is answered (one save at a time). */
     val saving: NotificationSwitch? = null,
+    /** The last load failed, or the last save was refused (then the switch is back where it was). */
     val error: ApiErrorCode? = null,
+    /** [error] belongs to a save (true) or to a load (false). */
+    val errorOfSave: Boolean = false,
+    val notice: RulesNotice? = null,
     val hint: RulesHint? = null,
     /** Rules switched off on this screen, by severity, so switching on again gives their steps back. */
     val removed: Map<String, UserRule> = emptyMap(),
@@ -41,19 +55,29 @@ data class RulesState(
     val switches: SwitchStates? get() = doc?.let(NotificationSwitchMapping::states)
 }
 
+/** What the view model sends for a switch: the company and generation of the document, and the body. */
+data class RulesPut(val companyId: String, val generation: Long, val body: NotificationRules)
+
 /** The pure state changes of the M5 switches (the view model only runs the calls). */
 object RulesEditor {
-    fun loading(state: RulesState): RulesState = state.copy(loading = true, error = null)
+    fun loading(state: RulesState): RulesState = state.copy(loading = true, error = null, errorOfSave = false)
 
-    fun loaded(state: RulesState, doc: NotificationRules): RulesState =
-        state.copy(doc = doc, confirmed = doc, loading = false, error = null, saving = null)
+    fun loaded(state: RulesState, doc: NotificationRules, companyId: String, generation: Long): RulesState =
+        state.copy(doc = doc, confirmed = doc, companyId = companyId, generation = generation, loading = false, error = null, saving = null)
 
-    fun loadFailed(state: RulesState, code: ApiErrorCode): RulesState = state.copy(loading = false, error = code)
+    /** Nothing readable: the switches stay hidden until a load works (a stale document is never a base for a switch). */
+    fun loadFailed(state: RulesState, code: ApiErrorCode): RulesState =
+        state.copy(loading = false, error = code, errorOfSave = false)
 
-    /** The next state and the body to PUT; a null body: nothing is sent (not loaded, a save running, or nothing changes). */
-    fun toggle(state: RulesState, switch: NotificationSwitch, on: Boolean, timezone: String): Pair<RulesState, NotificationRules?> {
+    /**
+     * The next state and what to PUT; null: nothing is sent (not loaded, a load or save running, nothing changes, or the document is
+     * of an older scope: another company or session since it was read, [generation] is the current one).
+     */
+    fun toggle(state: RulesState, switch: NotificationSwitch, on: Boolean, timezone: String, generation: Long): Pair<RulesState, RulesPut?> {
         val doc = state.doc ?: return state to null
+        val company = state.companyId ?: return state to null
         if (state.saving != null || state.loading) return state to null
+        if (state.generation != generation) return state to null
         val severity = when (switch) {
             NotificationSwitch.CRITICAL -> NotificationSwitchMapping.CRITICAL
             NotificationSwitch.WARNING -> NotificationSwitchMapping.WARNING
@@ -79,24 +103,41 @@ object RulesEditor {
         // The recovery key goes out only with its own switch: an absent key keeps the stored choice (T-392), so a rules change made
         // here never overwrites a recovery choice made elsewhere meanwhile.
         val body = if (switch == NotificationSwitch.RECOVERY) next else next.copy(recovery = null)
-        return state.copy(doc = next, saving = switch, error = null, hint = null, removed = removed) to body
+        val sending = state.copy(doc = next, saving = switch, error = null, errorOfSave = false, notice = null, hint = null, removed = removed)
+        return sending to RulesPut(company, generation, body)
     }
 
     /** The server's answer is what the switches show from now on. A server that never knew recovery keeps it hidden. */
     fun saved(state: RulesState, answer: NotificationRules): RulesState =
-        state.copy(doc = answer, confirmed = answer, saving = null, error = null)
+        state.copy(doc = answer, confirmed = answer, saving = null, error = null, errorOfSave = false)
 
-    /** The switch goes back; the person sees why. */
-    fun saveFailed(state: RulesState, code: ApiErrorCode): RulesState =
-        state.copy(doc = state.confirmed, saving = null, error = code)
+    /**
+     * A definite refusal: the server answered 4xx, so nothing was applied. 408 (the server gave up waiting, the request may still be
+     * running) and `idempotency_in_progress` (the first try of this key is still running) are not definite.
+     */
+    fun isRefusal(e: ApiException): Boolean =
+        e.httpStatus in 400..499 && e.httpStatus != 408 && e.code != ApiErrorCode.IDEMPOTENCY_IN_PROGRESS
+
+    /** Refused: the switch goes back; the person sees why. */
+    fun saveRefused(state: RulesState, code: ApiErrorCode): RulesState =
+        state.copy(doc = state.confirmed, saving = null, error = code, errorOfSave = true)
+
+    /**
+     * No definite answer: the change may or may not be stored. Neither the old nor the new document is trusted; the switches hide
+     * and the rules are read again ([loading]), so the next switch is built on what the server really has.
+     */
+    fun saveUnknown(state: RulesState): RulesState =
+        state.copy(doc = null, confirmed = null, saving = null, loading = true, error = null, errorOfSave = false, notice = RulesNotice.MAYBE_SAVED)
 }
 
 /**
- * M5 switches of the current company. Keyed by user and company in the shell, and reset when the scope generation moves (sign-out,
- * another account, another company): personal rules belong to one company, nothing of another stays on screen.
+ * M5 switches of [companyId]. Keyed by user and company in the shell, and reset when the scope generation moves (sign-out, another
+ * account, another company): personal rules belong to one company, nothing of another stays on screen, and every call names
+ * [companyId] itself (never "the current company", which a switch changes before this view model is reset).
  */
 class NotificationRulesViewModel(
     private val source: ProfileSource,
+    private val companyId: String,
     private val scopeGeneration: StateFlow<Long>,
     /** The profile time zone (quiet hours are written in it). */
     private val timezone: () -> String,
@@ -128,15 +169,19 @@ class NotificationRulesViewModel(
 
     fun load() {
         if (_state.value.saving != null) return
+        _state.update(RulesEditor::loading)
+        read()
+    }
+
+    private fun read() {
         val mine = ++epoch
         loadJob?.cancel()
         val generation = scopeGeneration.value
-        _state.update(RulesEditor::loading)
         loadJob = viewModelScope.launch {
             try {
-                val doc = source.notificationRules()
+                val doc = source.notificationRules(companyId)
                 if (mine != epoch || generation != scopeGeneration.value) return@launch
-                _state.update { RulesEditor.loaded(it, doc) }
+                _state.update { RulesEditor.loaded(it, doc, companyId, generation) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
@@ -147,22 +192,27 @@ class NotificationRulesViewModel(
     }
 
     fun set(switch: NotificationSwitch, on: Boolean) {
-        val (next, body) = RulesEditor.toggle(_state.value, switch, on, timezone())
+        val (next, put) = RulesEditor.toggle(_state.value, switch, on, timezone(), scopeGeneration.value)
         _state.value = next
-        if (body == null) return
+        if (put == null) return
         val mine = ++epoch
-        val generation = scopeGeneration.value
         val key = newKey()
         saveJob = viewModelScope.launch {
             try {
-                val answer = source.putNotificationRules(body, key)
-                if (mine != epoch || generation != scopeGeneration.value) return@launch
+                val answer = source.putNotificationRules(put.companyId, put.body, key)
+                if (mine != epoch || put.generation != scopeGeneration.value) return@launch
                 _state.update { RulesEditor.saved(it, answer) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
-                if (mine == epoch && generation == scopeGeneration.value) _state.update { RulesEditor.saveFailed(it, e.code) }
-                if (e.code == ApiErrorCode.NOT_FOUND) onScopeMissing()
+                if (mine != epoch || put.generation != scopeGeneration.value) return@launch
+                if (RulesEditor.isRefusal(e)) {
+                    _state.update { RulesEditor.saveRefused(it, e.code) }
+                    if (e.code == ApiErrorCode.NOT_FOUND) onScopeMissing()
+                } else {
+                    _state.update(RulesEditor::saveUnknown)
+                    read()
+                }
             }
         }
     }

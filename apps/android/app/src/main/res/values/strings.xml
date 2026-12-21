@@ -373,6 +373,7 @@
     <string name="notif_hint_limit">Правил уже десять, новое добавить нельзя.</string>
     <string name="notif_load_failed">Не удалось загрузить правила уведомлений.</string>
     <string name="notif_save_failed">Изменение не сохранено.</string>
+    <string name="notif_maybe_saved">Ответ сервера не пришёл: изменение могло сохраниться. Правила загружены заново.</string>
     <string name="notif_no_company">Правила уведомлений появятся, когда вы будете в компании.</string>
     <!-- M5 test alert card, Telegram and server rows. -->
     <string name="test_alert_title">Тестовый алерт</string>

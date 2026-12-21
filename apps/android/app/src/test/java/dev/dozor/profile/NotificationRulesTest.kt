@@ -225,48 +225,123 @@ class NotificationRulesTest {
 
     // ---- the editor (what the view model does with the switches) ----
 
-    private fun loaded(doc: NotificationRules = mockup) = RulesEditor.loaded(RulesState(), doc)
+    private val companyA = "c0ffee00-0000-4000-8000-00000000000a"
+
+    private fun loaded(doc: NotificationRules = mockup, generation: Long = 7) = RulesEditor.loaded(RulesState(), doc, companyA, generation)
+
+    private fun toggle(state: RulesState, switch: NotificationSwitch, on: Boolean, generation: Long = 7) =
+        RulesEditor.toggle(state, switch, on, "UTC", generation)
 
     @Test
     fun aSwitchMovesAtOnceAndSendsTheBodyWithoutRecovery() {
-        val (state, body) = RulesEditor.toggle(loaded(), NotificationSwitch.WARNING, false, "UTC")
+        val (state, put) = toggle(loaded(), NotificationSwitch.WARNING, false)
         assertEquals(NotificationSwitch.WARNING, state.saving)
         assertFalse(state.switches!!.warning)
-        assertEquals(listOf("critical"), body!!.rules.map { it.severity })
+        assertEquals(listOf("critical"), put!!.body.rules.map { it.severity })
         // The recovery key goes out only with its own switch (absent = the stored choice is kept).
-        assertNull(body.recovery)
+        assertNull(put.body.recovery)
         assertEquals(mockup.rules.last(), state.removed["warning"])
     }
 
     @Test
+    fun thePutGoesToTheCompanyAndGenerationTheDocumentWasReadIn() {
+        val (_, put) = toggle(loaded(), NotificationSwitch.WARNING, false)
+        assertEquals(companyA, put!!.companyId)
+        assertEquals(7L, put.generation)
+    }
+
+    @Test
+    fun aDocumentOfAnOlderScopeSendsNothing() {
+        // The company (or session) moved after the document was read: a tap in that window must not replace the rules of the new
+        // company with the old one's.
+        val state = loaded(generation = 7)
+        val (same, put) = toggle(state, NotificationSwitch.WARNING, false, generation = 8)
+        assertNull(put)
+        assertSame(state, same)
+    }
+
+    @Test
     fun theRecoverySwitchSendsTheRecoveryKey() {
-        val (_, body) = RulesEditor.toggle(loaded(), NotificationSwitch.RECOVERY, true, "UTC")
-        assertEquals(true, body!!.recovery)
+        val (_, put) = toggle(loaded(), NotificationSwitch.RECOVERY, true)
+        assertEquals(true, put!!.body.recovery)
     }
 
     @Test
     fun oneSaveAtATime() {
-        val (saving, _) = RulesEditor.toggle(loaded(), NotificationSwitch.WARNING, false, "UTC")
-        val (same, body) = RulesEditor.toggle(saving, NotificationSwitch.CRITICAL, false, "UTC")
+        val (saving, _) = toggle(loaded(), NotificationSwitch.WARNING, false)
+        val (same, put) = toggle(saving, NotificationSwitch.CRITICAL, false)
         assertSame(saving, same)
-        assertNull(body)
-        assertNull(RulesEditor.toggle(RulesState(), NotificationSwitch.CRITICAL, false, "UTC").second)
-        assertNull(RulesEditor.toggle(RulesEditor.loading(loaded()), NotificationSwitch.CRITICAL, false, "UTC").second)
+        assertNull(put)
+        assertNull(toggle(RulesState(), NotificationSwitch.CRITICAL, false).second)
+        assertNull(toggle(RulesEditor.loading(loaded()), NotificationSwitch.CRITICAL, false).second)
     }
 
     @Test
     fun aRefusalPutsTheSwitchBackAndSaysWhy() {
-        val (saving, _) = RulesEditor.toggle(loaded(), NotificationSwitch.WARNING, false, "UTC")
-        val failed = RulesEditor.saveFailed(saving, ApiErrorCode.VALIDATION_FAILED)
+        val (saving, _) = toggle(loaded(), NotificationSwitch.WARNING, false)
+        val failed = RulesEditor.saveRefused(saving, ApiErrorCode.VALIDATION_FAILED)
         assertEquals(mockup, failed.doc)
         assertTrue(failed.switches!!.warning)
         assertNull(failed.saving)
         assertEquals(ApiErrorCode.VALIDATION_FAILED, failed.error)
+        assertTrue(failed.errorOfSave)
+    }
+
+    @Test
+    fun onlyAnAnswered4xxIsADefiniteRefusal() {
+        assertTrue(RulesEditor.isRefusal(ApiException(ApiErrorCode.VALIDATION_FAILED, 422)))
+        assertTrue(RulesEditor.isRefusal(ApiException(ApiErrorCode.FORBIDDEN, 403)))
+        assertTrue(RulesEditor.isRefusal(ApiException(ApiErrorCode.NOT_FOUND, 404)))
+        assertTrue(RulesEditor.isRefusal(ApiException(ApiErrorCode.RATE_LIMITED, 429)))
+        assertTrue(RulesEditor.isRefusal(ApiException(ApiErrorCode.CONFLICT, 409)))
+        // No answer, or an answer that does not say "not applied": the change may be stored.
+        for (unknown in listOf(
+            ApiException(ApiErrorCode.NETWORK),
+            ApiException(ApiErrorCode.TIMEOUT),
+            ApiException(ApiErrorCode.RESPONSE_TOO_LARGE),
+            ApiException(ApiErrorCode.MALFORMED_RESPONSE, 200),
+            ApiException(ApiErrorCode.MALFORMED_RESPONSE),
+            ApiException(ApiErrorCode.INTERNAL, 500),
+            ApiException(ApiErrorCode.UNAVAILABLE, 503),
+            ApiException(ApiErrorCode.UNKNOWN, 408),
+            ApiException(ApiErrorCode.IDEMPOTENCY_IN_PROGRESS, 409),
+            ApiException(ApiErrorCode.UNKNOWN, 302),
+        )) {
+            assertFalse(unknown.message, RulesEditor.isRefusal(unknown))
+        }
+    }
+
+    @Test
+    fun anUnknownOutcomeTrustsNeitherDocumentAndReadsAgain() {
+        val (saving, _) = toggle(loaded(), NotificationSwitch.WARNING, false)
+        val unknown = RulesEditor.saveUnknown(saving)
+        // Neither the old value (it may be stored) nor the new one (it may not): the switches hide until the GET answers.
+        assertNull(unknown.doc)
+        assertNull(unknown.confirmed)
+        assertNull(unknown.switches)
+        assertNull(unknown.saving)
+        assertTrue(unknown.loading)
+        assertEquals(RulesNotice.MAYBE_SAVED, unknown.notice)
+        assertNull(toggle(unknown, NotificationSwitch.WARNING, true).second)
+        // The re-read is what the next switch is built on; the notice stays to explain the refresh.
+        val stored = NotificationRules(listOf(mockup.rules.first()), recovery = false)
+        val reread = RulesEditor.loaded(unknown, stored, companyA, 7)
+        assertEquals(stored, reread.doc)
+        assertEquals(RulesNotice.MAYBE_SAVED, reread.notice)
+        assertFalse(reread.switches!!.warning)
+        // A failed re-read leaves no document at all (a retry is offered), and its error is a load error.
+        val failed = RulesEditor.loadFailed(unknown, ApiErrorCode.NETWORK)
+        assertNull(failed.doc)
+        assertFalse(failed.errorOfSave)
+        assertNull(toggle(failed, NotificationSwitch.WARNING, true).second)
+        // The next switch clears the notice.
+        val (next, _) = toggle(reread, NotificationSwitch.WARNING, true)
+        assertNull(next.notice)
     }
 
     @Test
     fun theServersAnswerIsWhatStays() {
-        val (saving, _) = RulesEditor.toggle(loaded(), NotificationSwitch.WARNING, false, "UTC")
+        val (saving, _) = toggle(loaded(), NotificationSwitch.WARNING, false)
         val stored = NotificationRules(listOf(mockup.rules.first()), recovery = true)
         val saved = RulesEditor.saved(saving, stored)
         assertEquals(stored, saved.doc)
@@ -277,58 +352,62 @@ class NotificationRulesTest {
     @Test
     fun aSwitchThatCannotMoveSaysWhyAndSendsNothing() {
         val onlyCritical = loaded(NotificationRules(listOf(mockup.rules.first()), null))
-        val (quiet, body) = RulesEditor.toggle(onlyCritical, NotificationSwitch.QUIET_HOURS, true, "UTC")
-        assertNull(body)
+        val (quiet, put) = toggle(onlyCritical, NotificationSwitch.QUIET_HOURS, true)
+        assertNull(put)
         assertEquals(RulesHint.QUIET_NEEDS_A_RULE, quiet.hint)
-        val (shift, _) = RulesEditor.toggle(loaded(NotificationRules(emptyList(), null)), NotificationSwitch.ONLY_ON_SHIFT, true, "UTC")
+        val (shift, _) = toggle(loaded(NotificationRules(emptyList(), null)), NotificationSwitch.ONLY_ON_SHIFT, true)
         assertEquals(RulesHint.SHIFT_NEEDS_A_RULE, shift.hint)
-        val (limit, _) = RulesEditor.toggle(loaded(NotificationRules(List(10) { mockup.rules[1] }, null)), NotificationSwitch.CRITICAL, true, "UTC")
+        val (limit, _) = toggle(loaded(NotificationRules(List(10) { mockup.rules[1] }, null)), NotificationSwitch.CRITICAL, true)
         assertEquals(RulesHint.RULE_LIMIT, limit.hint)
         // The same value again is not a problem: no hint, nothing sent.
-        val (same, none) = RulesEditor.toggle(loaded(), NotificationSwitch.CRITICAL, true, "UTC")
+        val (same, none) = toggle(loaded(), NotificationSwitch.CRITICAL, true)
         assertNull(same.hint)
         assertNull(none)
     }
 
     @Test
     fun offOnInTheEditorRestoresTheSteps() {
-        val (off, _) = RulesEditor.toggle(loaded(), NotificationSwitch.CRITICAL, false, "UTC")
+        val (off, _) = toggle(loaded(), NotificationSwitch.CRITICAL, false)
         val confirmed = RulesEditor.saved(off, off.doc!!)
-        val (on, body) = RulesEditor.toggle(confirmed, NotificationSwitch.CRITICAL, true, "UTC")
-        assertEquals(mockup.rules.first().steps, body!!.rules.single { it.severity == "critical" }.steps)
+        val (on, put) = toggle(confirmed, NotificationSwitch.CRITICAL, true)
+        assertEquals(mockup.rules.first().steps, put!!.body.rules.single { it.severity == "critical" }.steps)
         assertEquals(NotificationSwitch.CRITICAL, on.saving)
     }
 
     // ---- HTTP ----
 
-    private fun api(t: FakeTransport) = ApiClient(
+    /** The client of the app: its "current company" is B (a switch is under way). */
+    private fun api(t: FakeTransport, current: String? = "c0ffee00-0000-4000-8000-00000000000b") = ApiClient(
         config = { ApiConfig.forRegion(Region.RU) },
         transport = t,
         accessToken = { "tok" },
-        company = { "c0ffee00-0000-4000-8000-000000000001" },
+        company = { current },
     )
 
     @Test
-    fun rulesAreReadAndReplacedOnTheCompanyRoute() = runBlocking {
+    fun rulesAreReadAndReplacedForTheNamedCompanyNotTheCurrentOne() = runBlocking {
         val t = FakeTransport { reply(200, """{"rules":[],"recovery":false}""") }
         val source = HttpProfileSource(api(t))
-        assertEquals(NotificationRules(emptyList(), false), source.notificationRules())
-        source.putNotificationRules(NotificationRules(emptyList(), null), "key-1")
+        assertEquals(NotificationRules(emptyList(), false), source.notificationRules(companyA))
+        source.putNotificationRules(companyA, NotificationRules(emptyList(), null), "key-1")
         val (get, put) = t.requests
         assertEquals("GET", get.method)
         assertEquals("https://ru.dozor.dev/api/v1/me/notification-rules", get.url)
-        assertEquals("c0ffee00-0000-4000-8000-000000000001", get.headers[CompanyRoutes.HEADER])
+        assertEquals(companyA, get.headers[CompanyRoutes.HEADER])
         assertEquals("PUT", put.method)
         assertEquals("""{"rules":[]}""", put.body)
         assertEquals("key-1", put.headers["Idempotency-Key"])
-        assertEquals("c0ffee00-0000-4000-8000-000000000001", put.headers[CompanyRoutes.HEADER])
+        assertEquals(companyA, put.headers[CompanyRoutes.HEADER])
+        // Even with no current company at all the call names its own.
+        HttpProfileSource(api(t, current = null)).putNotificationRules(companyA, NotificationRules(emptyList(), null), "key-2")
+        assertEquals(companyA, t.requests.last().headers[CompanyRoutes.HEADER])
     }
 
     @Test
     fun aGarbledRulesAnswerIsAnError() {
         val t = FakeTransport { reply(200, """{"rules":[{"severity":"warning"}]}""") }
         try {
-            runBlocking { HttpProfileSource(api(t)).notificationRules() }
+            runBlocking { HttpProfileSource(api(t)).notificationRules(companyA) }
             fail()
         } catch (e: ApiException) {
             assertEquals(ApiErrorCode.MALFORMED_RESPONSE, e.code)

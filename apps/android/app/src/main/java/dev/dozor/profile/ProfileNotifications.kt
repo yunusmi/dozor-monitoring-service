@@ -69,6 +69,14 @@ fun NotificationSwitchesSection(vm: NotificationRulesViewModel?) {
         val state by vm.state.collectAsState()
         LaunchedEffect(vm) { vm.load() }
         val sw = state.switches
+        if (state.notice == RulesNotice.MAYBE_SAVED) {
+            Text(
+                stringResource(R.string.notif_maybe_saved),
+                style = Dozor.type.caption,
+                color = c.textSecondary,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
         if (sw == null) {
             if (state.error != null) {
                 ErrorNotice(stringResource(R.string.notif_load_failed) + " " + stringResource((state.error ?: ApiErrorCode.UNKNOWN).generalMessageRes()))
@@ -110,7 +118,10 @@ fun NotificationSwitchesSection(vm: NotificationRulesViewModel?) {
             )
         }
         val error = state.error
-        if (error != null) ErrorNotice(stringResource(R.string.notif_save_failed) + " " + stringResource(error.generalMessageRes()))
+        if (error != null) {
+            val lead = if (state.errorOfSave) R.string.notif_save_failed else R.string.notif_load_failed
+            ErrorNotice(stringResource(lead) + " " + stringResource(error.generalMessageRes()))
+        }
     }
 }
 

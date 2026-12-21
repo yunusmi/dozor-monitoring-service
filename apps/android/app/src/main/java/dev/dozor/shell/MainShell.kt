@@ -187,6 +187,7 @@ fun MainShell(
                             factory = factory {
                                 NotificationRulesViewModel(
                                     deps.profile,
+                                    company.id,
                                     deps.scopeGeneration,
                                     timezone = { deps.viewer.me.value?.timezone ?: user.timezone },
                                     onScopeMissing = onScopeMissing,

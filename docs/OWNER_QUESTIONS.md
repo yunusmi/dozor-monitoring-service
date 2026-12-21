@@ -195,3 +195,6 @@ Full texts of Q-NN are in `.claude/tasks/roadmap.json` (`questions`; 102 of 122 
 
 ## T-391 (O4 discovered services)
 - Q-130: what «добавить» on a discovered item creates is not in the spec. Built (interim, one constant DISCOVERY_QUICK_ADD): a service of the found type named host:port without an address, in production if the agent serves it (else the agent's first environment), plus a TCP check of host:port from this agent only. A real postgres/redis/rabbitmq/kafka check needs credentials, so it is left to the services section. Recommendation: keep this.
+
+## T-412 (agent discovery networks)
+- Q-131: may an agent be told to scan public address ranges? Neither the T3 page nor the agent refuses them today; scanning a public range from a customer's network would port-scan third parties. Built (interim, T-412): only private ranges (RFC 1918 and 100.64.0.0/10), IPv4, no host bits, at most 100 networks and 4096 addresses in total (the agent's own limits). Recommendation: keep private only.

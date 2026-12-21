@@ -157,7 +157,7 @@ class ApiClient(
                     continue
                 }
             }
-            throw ErrorMapper.map(answer.status, answer.body, answer.headers["retry-after"])
+            throw ErrorMapper.map(answer.status, answer.body, answer.headers["retry-after"], answer.headers[ATTEMPTS_LEFT_HEADER])
         }
     }
 

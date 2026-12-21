@@ -11457,7 +11457,7 @@
         "apps/android/app/src/main/java/dev/dozor/alerts/**",
         "apps/android/app/src/test/java/dev/dozor/alerts/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a page whose recipient differs from the signed-in user (or arrives with no recipient after T-314 ships) sends nothing and shows the sign-in notice on iOS and Android",
         "tests for a page of the previous account arriving after the new registration",
@@ -11478,8 +11478,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-21T10:38:00.040Z"
     },
     {
       "id": "T-318",

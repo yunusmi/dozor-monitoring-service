@@ -13708,7 +13708,7 @@
         "packages/database/migrations/0004-16*",
         "packages/database/src/models/ops/area.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reversible migration with catalog",
         "oncall_load no longer null: pages per person and period",

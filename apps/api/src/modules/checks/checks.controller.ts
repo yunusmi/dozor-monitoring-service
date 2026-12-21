@@ -114,9 +114,21 @@ function withNormalisedHost(draft: TestDraft): TestDraft {
       return { ...draft, config: { ...draft.config, host: host(draft.config.host) } };
     case 'redis':
       return { ...draft, config: { ...draft.config, host: host(draft.config.host) } };
+    case 'kafka':
+      return { ...draft, config: { ...draft.config, brokers: normalisedBrokers(draft.config.brokers) } };
     default:
       return draft;
   }
+}
+
+/** Brokers of a Kafka draft as a run reads them (checkAddresses): `host:port`, the host normalised, an IP address refused. */
+export function normalisedBrokers(brokers: readonly string[]): string[] {
+  const normalised = checkAddresses('kafka', { brokers: [...brokers] }, 'cloud')['brokers'];
+  if (!Array.isArray(normalised) || normalised.length !== brokers.length) throw new FoundationError('the brokers of a Kafka draft were not normalised');
+  return normalised.map((broker) => {
+    if (typeof broker !== 'string') throw new FoundationError('a normalised broker is host:port');
+    return broker;
+  });
 }
 
 /** Where a test run goes, for its audit record: the normalised host and port, or the URL. */
@@ -563,6 +575,8 @@ export class ChecksController {
       checkHeartbeat(asJson(draft.config), ctx.now.getTime());
       return { ok: true, status: null, latency_ms: null, phases: { dns: null, tcp: null, tls: null, ttfb: null }, body_preview: null, assertions: [{ name: 'schedule', ok: true }], error: null };
     }
+    // T-384: the agent protocol cannot carry a draft (`check.run_now` names a check of the agent's config.sync, and its `result` has
+    // no request to answer); until it has a test message of its own, a test through an agent is refused here, before anything runs.
     if (draft.run_from.startsWith('agent:')) throw new ApiError('invalid_state', 'a test through an agent is not available yet', { field: 'body.run_from' });
     if (!runsFromTheCloud(draft.kind)) throw new ApiError('invalid_state', 'this kind of check cannot be tested from the cloud yet', { field: 'body.kind' });
     const timeoutMs = draft.timeout_ms ?? TEST_DEFAULT_TIMEOUT_MS;

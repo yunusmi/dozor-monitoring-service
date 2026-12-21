@@ -13232,13 +13232,15 @@
         "apps/api/src/modules/secrets/**",
         "apps/api/src/modules/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "uses list shows Telegram channels",
         "delete, rename and retype refused with 409 naming the channels",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "1e0451bf: api unit 1434, secrets+alerting unit 120, IT secrets+alerting 81/81 (t370a/b), 3 mutations caught, check-diff OK, gate GREEN"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

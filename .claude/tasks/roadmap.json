@@ -13729,7 +13729,10 @@
         "T-369"
       ],
       "owns": [
-        "apps/worker/src/notifier/core/**"
+        "apps/worker/src/notifier/core/**",
+        "apps/worker/src/escalation/escalation.integration.ts",
+        "apps/worker/src/escalation/README.md",
+        "apps/api/src/modules/incidents/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

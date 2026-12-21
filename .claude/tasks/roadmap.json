@@ -13185,7 +13185,9 @@
         ".github/workflows/harness.yml",
         ".nvmrc",
         "infra/agent/Dockerfile",
-        "packages/checkers/src/node/shared/http.test.ts"
+        "packages/checkers/src/node/shared/http.test.ts",
+        "README.md",
+        "infra/agent/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

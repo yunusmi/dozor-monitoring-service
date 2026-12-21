@@ -1,5 +1,5 @@
 import { ApiError } from '../../app/public';
-import type { AgentInfo, CreateBody, SecretInfo, ServiceInfo, StoredCheck, TestOutcome } from './contract';
+import { testBodyIsValid, type AgentInfo, type CreateBody, type SecretInfo, type ServiceInfo, type StoredCheck, type TestOutcome } from './contract';
 import type { LatestResult, SeenCert } from './cert';
 import type { CheckFormSource } from './source';
 
@@ -80,6 +80,8 @@ export const FAKE_CHECKS: readonly StoredCheck[] = [
   },
 ];
 
+const isObject = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
 const passed = (): TestOutcome => ({
   ok: true,
   status: 200,
@@ -123,7 +125,14 @@ export function createFakeCheckFormSource(options: FakeOptions = {}): FakeCheckF
     async test(body) {
       calls.tests.push(body);
       await enter('test');
+      // the refusals of the API (checks.controller runTestOf), before any outcome: a body outside the contract, an HTTP test without its
+      // service (T-166), a run through an agent (no test message in the agent protocol yet, T-410)
+      if (!testBodyIsValid(body) || !isObject(body)) throw new ApiError({ code: 'validation_failed', status: 400, message: 'invalid body' });
+      if (body['kind'] === 'http' && body['service_id'] === undefined) throw new ApiError({ code: 'validation_failed', status: 400, message: 'an HTTP check is tested against the address of its service', field: 'body.service_id' });
+      if (typeof body['run_from'] === 'string' && body['run_from'].startsWith('agent:')) throw new ApiError({ code: 'invalid_state', status: 409, message: 'a test through an agent is not available yet', field: 'body.run_from' });
       if (options.outcome !== undefined) return options.outcome(body);
+      // a heartbeat is passive: the API only says whether the schedule can fire
+      if (body['kind'] === 'heartbeat') return { ok: true, status: null, latencyMs: null, phases: { dns: null, tcp: null, tls: null, ttfb: null }, bodyPreview: null, assertions: [{ name: 'schedule', ok: true }], error: null };
       if (JSON.stringify(body).includes('down')) return { ...passed(), ok: false, status: null, latencyMs: null, error: 'connection refused', assertions: [], bodyPreview: null };
       return passed();
     },

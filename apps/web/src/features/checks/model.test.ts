@@ -30,8 +30,15 @@ describe('every kind of the contract', () => {
     const built = build(draftOf(kind, FILLED[kind]), FAKE_SERVICE, ctx);
     expect(built.errors).toEqual({});
     expect(built.body?.kind).toBe(kind);
-    const test = testBody(built.body!, FAKE_SERVICE.envs[0]!.envId, 'fra');
+    const test = testBody(built.body!, FAKE_SERVICE.id, FAKE_SERVICE.envs[0]!.envId, 'fra');
     expect(test).not.toBeNull();
+    // the API refuses an HTTP test without its service (T-166) and judges every test by the environments of the service
+    expect(test).toMatchObject({ kind, service_id: FAKE_SERVICE.id, env_id: FAKE_SERVICE.envs[0]!.envId });
+  });
+
+  it('a test body without a service id the contract accepts is never made', () => {
+    const built = build(draftOf('http', FILLED['http']), FAKE_SERVICE, ctx);
+    expect(testBody(built.body!, 'not-a-uuid', FAKE_SERVICE.envs[0]!.envId, 'fra')).toBeNull();
   });
 
   it.each(CHECK_KINDS.filter((k) => k !== 'heartbeat' && k !== 'http' && k !== 'node'))('%s: an empty form says which fields are required', (kind) => {

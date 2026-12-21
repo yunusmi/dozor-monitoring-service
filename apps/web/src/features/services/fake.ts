@@ -162,7 +162,7 @@ function historyPage(fixture: HistoryFixture, cursor: string | null): HistoryPag
 }
 
 function conflict(): ApiError {
-  return new ApiError({ code: 'conflict', status: 409, message: 'already exists', field: 'name' });
+  return new ApiError({ code: 'conflict', status: 409, message: 'already exists', field: 'body.name' });
 }
 
 const same = (a: string, b: string): boolean => a.normalize('NFC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase() === b.normalize('NFC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase();

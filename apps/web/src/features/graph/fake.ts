@@ -1,4 +1,4 @@
-import type { DepEdge } from '@dozor/core/config';
+import { wouldCreateCycle, type DepEdge } from '@dozor/core/config';
 import { ApiError } from '../../app/public';
 import type { GraphData, GraphNode, GraphSource } from './source';
 
@@ -53,8 +53,12 @@ export function createFakeGraphSource(options: FakeGraphOptions = {}): FakeGraph
     },
     async confirmEdge(from: string, to: string) {
       await enter('confirmEdge');
+      // as PATCH /services/{from}/deps/{to}: a gone edge is 404; a confirmation that would close a cycle of counted edges is refused
       const found = fake.data.edges.find((e) => e.from === from && e.to === to);
-      if (found === undefined) throw new ApiError({ code: 'not_found', status: 404, message: 'not found' });
+      if (found === undefined) throw new ApiError({ code: 'not_found', status: 404, message: 'no such dependency' });
+      if (!found.confirmed && wouldCreateCycle(fake.data.edges.filter((e) => e !== found), { from, to }) !== null) {
+        throw new ApiError({ code: 'dependency_cycle', status: 409, message: 'cycle', field: 'params.to' });
+      }
       fake.data = { ...fake.data, edges: fake.data.edges.map((e) => (e === found ? { ...e, confirmed: true } : e)) };
     },
   };

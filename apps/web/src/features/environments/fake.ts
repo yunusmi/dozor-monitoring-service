@@ -70,8 +70,8 @@ export function createFakeEnvironmentsSource(initial: readonly EnvironmentRow[] 
     if (failure !== null) throw failure;
   };
   const checkFree = (name: string, key: string, exceptId?: string): void => {
-    if (rows.some((r) => r.id !== exceptId && normalizeName(r.name) === normalizeName(name))) throw conflict('name');
-    if (exceptId === undefined && rows.some((r) => r.key === key)) throw conflict('key');
+    if (rows.some((r) => r.id !== exceptId && normalizeName(r.name) === normalizeName(name))) throw conflict('body.name');
+    if (exceptId === undefined && rows.some((r) => r.key === key)) throw conflict('body.key');
   };
   // what the list counts again after an archive (T-350: the archived list serves no summary; the archive resolved its incidents)
   const kept = new Map<string, EnvironmentRow['summary']>();

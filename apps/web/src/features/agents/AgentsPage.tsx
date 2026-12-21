@@ -84,13 +84,14 @@ function AgentRowView({ agent, canManage, onRemove }: { agent: AgentRow; canMana
 function NotRunningSection({ source }: { source: AgentsSource }) {
   const t = messages.useT();
   const query = useNotRunning(source, true);
-  const list = query.data ?? [];
+  const list = query.data?.items ?? [];
   if (query.isError) return <Banner tone="problem" announce="polite" title={t('orphansLoadError')} action={<Button variant="secondary" onClick={() => { void query.refetch(); }}>{t('retry')}</Button>} />;
   if (list.length === 0) return null;
   return (
     <section className="agents-section" aria-labelledby="agents-orphans-h">
       <h2 id="agents-orphans-h" className="agents-h2">{t('orphansTitle')} <span className="agents-count dz-text-muted">{t('orphansCount', { count: list.length })}</span></h2>
       <p className="agents-note dz-text-muted">{t('orphansText')}</p>
+      {query.data?.truncated === true && <p className="agents-note dz-text-muted" role="note">{t('orphansTruncated', { count: list.length })}</p>}
       <div className="agents-scroll" role="region" aria-label={t('orphansTitle')} tabIndex={0}>
         <Table className="agents-table" caption={t('orphansTitle')}>
           <thead><tr><Th>{t('colCheck')}</Th><Th>{t('colService')}</Th><Th>{t('colReason')}</Th></tr></thead>

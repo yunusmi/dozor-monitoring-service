@@ -82,6 +82,15 @@ class FcmBridge(
         return outcome
     }
 
+    /**
+     * FCM dropped messages it held for this phone (too many waiting, or offline for weeks). Which ones is not known, so nothing is
+     * shown: a fixed log line only. The incident list would be the place to mark stale, but no such hook exists in the alerts
+     * package (the list lives in dev.dozor.incidents and refreshes itself every 30 s and on entry, see IncidentsListScreen).
+     */
+    fun onDeleted() {
+        log("push deleted_on_server")
+    }
+
     companion object {
         const val TOPIC_PREFIX = "/topics/"
 

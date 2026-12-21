@@ -26,11 +26,14 @@ data class ActionTarget(
     val escalationLevel: Int?,
     /** When this device received the page ([IncidentPush.receivedAtMillis]); null: unknown, so never acted on with a session. */
     val receivedAtMillis: Long? = null,
+    /** Whom the page was sent to ([IncidentPush.recipient]); null: nobody's, so never acted on ([RecipientGuard]). */
+    val recipient: String? = null,
 ) {
     override fun toString(): String = "ActionTarget(token=${if (actionToken != null) "***" else "none"})"
 
     companion object {
-        fun of(push: IncidentPush) = ActionTarget(push.incidentId, push.number, push.actionToken, push.escalationLevel, push.receivedAtMillis)
+        fun of(push: IncidentPush) =
+            ActionTarget(push.incidentId, push.number, push.actionToken, push.escalationLevel, push.receivedAtMillis, push.recipient)
     }
 }
 
@@ -119,8 +122,8 @@ data class DeviceOwner(val userId: String, val origin: String, val sinceMillis: 
 /**
  * May a button fall back to the signed-in session? Only for the account the device is registered to, at the same origin, and only
  * for a page that arrived after that registration: a page of user A must never be acted on with user B's session (A signed out,
- * B signed in on the same phone, A's token expired). Pure: unit-tested. The server side (the device token moving to the newest user,
- * a recipient id in the push) is T-314.
+ * B signed in on the same phone, A's token expired). Pure: unit-tested. It comes after [RecipientGuard] (the page names the signed-in
+ * account, T-314/T-317), which alone already stops a page of A that arrives after B registered.
  */
 object FallbackGuard {
     fun allows(current: SessionOwner?, device: DeviceOwner?, receivedAtMillis: Long?): Boolean =
@@ -142,10 +145,13 @@ sealed interface AlertResult {
     /** The server refused it (already taken, a role that may not act, ...). */
     data class Refused(val code: ApiErrorCode) : AlertResult
 
-    /** The token did not work, and the session may not act for this page (nobody signed in, or another account). */
+    /**
+     * Nothing was sent: the page is not the signed-in account's (another recipient, no recipient, nobody signed in), or its token
+     * did not work and the session may not act for this page.
+     */
     data object SignInNeeded : AlertResult
 
-    /** No connection, and nobody signed in to queue it with. */
+    /** No answer to the token, and the session may not queue it for this page. */
     data object Offline : AlertResult
 
     /** It cannot be done safely from here (an escalation whose level is unknown): the incident screen can. */
@@ -182,13 +188,18 @@ sealed interface TokenNext {
 
 /**
  * One press of Ack, Escalate or Snooze, from the notification (D2) or the full-screen alert (D1):
- *  1. with the push's action token, when it has one that was not used yet: works without a session and without opening the app;
+ *  0. only for the account the page was sent to ([RecipientGuard], T-317): a page of another account, one without a recipient, or
+ *     a press with nobody signed in sends nothing at all (not even its own token) and answers "sign in";
+ *  1. with the push's action token, when it has one that was not used yet: works without opening the app;
  *  2. if the token is refused as a credential (401 token_invalid / token_expired) or there was no answer, with the signed-in
  *     session through [SessionActions] (which queues the action when offline);
  *  3. a refusal of the action itself is final.
  * A token is marked spent BEFORE it is sent: the server burns it on first use whatever the outcome, so it is never sent twice.
- * The session is used only when [FallbackGuard] allows it for this page. The token request and the level lookup are each bounded
- * ([tokenTimeoutMillis], [lookupTimeoutMillis]), so a slow network still ends in the session's offline queue inside the receiver's time.
+ * The session is used only when [FallbackGuard] allows it for this page, and only if the signed-in account is still the one read at
+ * the start of the press. The token request and the level lookup are each bounded ([tokenTimeoutMillis], [lookupTimeoutMillis]);
+ * the session step ([SessionActions.perform]: its own request, then its offline queue) is NOT bounded here, by design: cutting it
+ * could lose an action or leave it unknown whether it was queued. So a press usually ends within a few seconds, but on a slow network
+ * it can outlast the receiver's time (see [AlertActionReceiver]).
  *
  * Escalation pages people, so it is guarded (T-289): the request carries `expect_level`, the level the person saw. The level is
  * taken from the push if it has one, else read with the session BEFORE anything is sent (read after a lost answer it could already
@@ -214,6 +225,8 @@ class AlertActionHandler(
         } catch (e: Exception) {
             null
         }
+        // Not this account's page (or nobody signed in): nothing leaves the phone, the token stays unspent.
+        if (owner == null || !RecipientGuard.mine(target.recipient, owner.userId)) return AlertResult.SignInNeeded
         val mayUseSession = FallbackGuard.allows(owner, deviceOwner(), target.receivedAtMillis)
 
         var level = if (action == AlertAction.ESCALATE) target.escalationLevel else null
@@ -263,8 +276,17 @@ class AlertActionHandler(
             }
         }
 
-        if (!mayUseSession) return if (owner == null && transient) AlertResult.Offline else AlertResult.SignInNeeded
+        if (!mayUseSession) return if (transient) AlertResult.Offline else AlertResult.SignInNeeded
         if (action == AlertAction.ESCALATE && level == null) return AlertResult.OpenApp
+        // The account may have changed while the token was on its way: the session acts only for the one read at the start.
+        val still = try {
+            session.owner()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        if (still != owner) return AlertResult.SignInNeeded
 
         return when (val outcome = session.perform(action, target.incidentId, level, snoozeMinutes)) {
             ActionOutcome.Sent -> AlertResult.Done(viaToken = false)
@@ -276,7 +298,10 @@ class AlertActionHandler(
     }
 
     companion object {
-        /** About 4 s per network step: lookup plus token stay well inside the receiver's 9 s, leaving time to queue. */
+        /**
+         * About 4 s per bounded network step: lookup plus token stay inside the receiver's 9 s. The session step after them is not
+         * bounded (see the class comment).
+         */
         const val STEP_TIMEOUT_MILLIS = 3_500L
     }
 }

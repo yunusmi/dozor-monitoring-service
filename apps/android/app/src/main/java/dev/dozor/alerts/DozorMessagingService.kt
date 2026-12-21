@@ -25,4 +25,9 @@ class DozorMessagingService : FirebaseMessagingService() {
     override fun onRegistered(token: String) {
         PushEntry.bridge(this).onNewToken(token)
     }
+
+    /** FCM dropped pages it held for this phone: a fixed log line ([FcmBridge.onDeleted]). */
+    override fun onDeletedMessages() {
+        PushEntry.bridge(this).onDeleted()
+    }
 }

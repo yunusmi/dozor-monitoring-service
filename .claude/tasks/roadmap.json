@@ -12735,7 +12735,8 @@
         "apps/api/src/modules/status/status.integration.ts",
         "packages/database/src/models/core/values.ts",
         "apps/worker/src/incidents/**",
-        "packages/contracts/src/endpoint-table.ts,packages/contracts/src/contract.test.ts"
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/contract.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

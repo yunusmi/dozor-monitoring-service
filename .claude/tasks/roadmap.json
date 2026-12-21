@@ -6365,7 +6365,7 @@
       ]
     },
     {
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "notes": [],
       "id": "T-167",
       "title": "Web screens of T-038, T-039, T-040, T-041, T-064, T-076 against the real services/checks endpoints (split from T-032)",
@@ -6395,7 +6395,9 @@
         "heartbeat and graph stop importing QueryState, ActionError and listQueryTexts from features/agents/shared.tsx: move them to app/public (or an app/actor.ts re-exported by it) or @dozor/ui (T-168 review)",
         "the check test form sends service_id (an HTTP test without it is validation_failed since T-166)",
         "the T-076 heartbeat fake matches the real API: answers {ok:true}, unknown tokens a uniform 404, POST only, token from the check (T-074)"
-      ]
+      ],
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-21T18:10:35.984Z"
     },
     {
       "id": "T-168",
@@ -14063,7 +14065,9 @@
       "owns": [
         "packages/contracts/src/search/**",
         "apps/api/src/modules/search/**",
-        "apps/web/src/features/search/source.ts"
+        "apps/web/src/features/search/source.ts",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/all-endpoints.ts"
       ],
       "status": "TODO",
       "acceptance": [

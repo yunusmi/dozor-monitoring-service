@@ -9810,7 +9810,7 @@
         "apps/worker/src/config.test.ts",
         "apps/worker/src/worker.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CONFIGURED",
       "acceptance": [
         "reversible migration",
         "old unsubscribe links survive key rotation",
@@ -9818,9 +9818,10 @@
         "from the T-090 review: confirm/unsubscribe links survive a slug rename (sign the org id, look the page up by org and page id)"
       ],
       "evidence": [
-        "0a014bf0: v2 links with stored SHA-256 hashes (0004-12); db unit 620, api 1435, worker 1331; DB IT 0004-12+catalog+models+rls 1721; API IT public/status/status-page/domains 105; worker IT notifier/status 5/5; check-diff OK; gate GREEN"
+        "0a014bf0: v2 links with stored SHA-256 hashes (0004-12); db unit 620, api 1435, worker 1331; DB IT 0004-12+catalog+models+rls 1721; API IT public/status/status-page/domains 105; worker IT notifier/status 5/5; check-diff OK; gate GREEN",
+        "0a014bf0; DB IT 1721, API IT 105, worker IT 5/5, units green, gate GREEN in WT; reviewer reran public 59 and notifier/status 21"
       ],
-      "review": null,
+      "review": "r1 ACCEPT (a8ed66521d3bc3dd1), no blockers; rollout window and v1 key retention in STATUS ops notes, other minors in MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",

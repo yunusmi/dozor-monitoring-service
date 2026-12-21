@@ -5,23 +5,34 @@
 | `GET /secrets` | `secrets.manage` | names, types, `used_by`, `value_env_ids`, `ca_expires_at`; never a value |
 | `POST /secrets` | `secrets.manage` | values checked (`values.ts`) and encrypted per environment (`store.ts`); company row `NO KEY UPDATE` for the cap and the name |
 | `PATCH /secrets/{id}` | `secrets.manage` | rename, retype, rotate; secret row `NO KEY UPDATE`; values that stay are re-read for a new type or name |
-| `DELETE /secrets/{id}` | `secrets.manage` | secret and value rows `FOR UPDATE`; `409 conflict` while a webhook channel signs with it |
+| `DELETE /secrets/{id}` | `secrets.manage` | secret and value rows `FOR UPDATE`; `409 conflict` while a webhook or telegram channel names it |
 
-## Webhook channels that sign with a secret (T-177, found during T-339)
+## Channels that name a secret (T-177 webhooks, T-370 telegram bots)
 
-`webhookUses` (`usage.ts`) counts the webhook channels of the company whose `hmac_secret` names the secret
-(`webhookChannelsSigningWith` of the alerting module). With a count above 0:
+`channelUses` (`usage.ts`) reads the channels of the company that name the secret, in one statement (`channelsNamingSecret` of the
+alerting module): webhook channels whose `hmac_secret` and telegram channels whose `bot_token` is `{secret: name}`, enabled or not,
+each only on its own type (the places the contract and the worker read). It answers the first `MAX_NAMED_CHANNELS` (5) by name, and
+the count of each kind; a count that is not a whole number fails closed. Telegram bot tokens count since T-370 (owner answer to the
+T-177 question, 2026-12-20). With any channel:
 
-- every value written under the name (create, rotation, a rename onto the name) must pass `webhookSecretProblem` (16..256 bytes),
-  `400 validation_failed` on `body.values.N.value` (or `body.name` / `body.type` for values that stay);
+- every value written under the name (create, rotation, a rename onto the name) must fit every kind that names it, `400
+  validation_failed` on `body.values.N.value` (or `body.name` / `body.type` for values that stay): `webhookSecretProblem` (16..256
+  bytes) for a webhook, the BotFather form (`BOT_TOKEN` of alerting telegram.ts, the rule the channels API applies on save) for a
+  telegram bot;
 - a rename or a type change of the secret is `409 conflict` (field `body.name` / `body.type`), as for checks: the channel names it and
   accepts only a `password` or `token` secret;
-- a deletion is `409 conflict` (unlike a check, which may lose its secret): the worker never sends unsigned, so the channel would go
-  silent. Remove the channel or point it at another secret first.
+- a deletion is `409 conflict` without a field (unlike a check, which may lose its secret): the worker never sends a webhook unsigned,
+  and a telegram channel whose bot secret is gone cannot send (`telegram.bot_secret_missing`), so the channel would go silent. Remove
+  the channel or point it at another secret first.
+
+The message of the 409 names the channels: `notification channels use this secret: "Ops bot" (telegram), "Hooks" (webhook) and 2 more;
+change them first` (stored channel names, each cut at 100 characters; never a URL, a chat id or a value). Code and field are the
+same as before T-370; only the text names the channels now. The API answer keeps `used_by` = the checks (the contract has no field for
+channels; the screen counts checks).
 
 The secret row is locked before the count (`NO KEY UPDATE` for PATCH, `FOR UPDATE` for DELETE) and the channels API locks it
-`FOR SHARE` while it saves a reference, so a channel saved at the same time is either counted or finds no secret. A `bot_token`
-reference of a Telegram channel is not counted here (not asked; see the T-177 report).
+`FOR SHARE` while it saves a reference (`assertSecretsUsable`, both `hmac_secret` and `bot_token`), so a channel saved at the same time
+is either counted or finds no secret (integration tests for a webhook delete, a telegram delete and a telegram rename).
 
 ## CA expiry: `secret_values.not_after` (T-169)
 

@@ -8,13 +8,12 @@ import type { Keyring } from '@dozor/crypto/keyring';
 import { ApiError, Ctx, FoundationError, KEYRING, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
 import { type EnvScope, liveScope, mayChangeWhole, mayWriteValues, type Reader, seesSecret, shownSecret, shownValueEnvIds, visibleCheckIds } from './access.ts';
 import { archivedEnvIds, caExpiries, companyEnvIds, countSecrets, loadSecrets, lockCompany, readValues, secretNameTaken, setNotAfter, writeValue } from './store.ts';
-import { checkUses, headerUses, webhookUses } from './usage.ts';
+import { type ChannelUses, channelsRefusal, channelsUse, channelUses, checkUses, headerUses } from './usage.ts';
 import { checkValue, type SecretType, type ValueUsage, valueError } from './values.ts';
 import { type StoredSecret, secretAudit, secretView } from './view.ts';
 
 /** The list of the contract holds at most this many secrets, so a company has at most this many. */
 export const MAX_SECRETS = 1000;
-const WEBHOOK_IN_USE = 'webhook channels sign with this secret; change them first';
 
 type Tenant = NonNullable<RequestContext['tenant']>;
 interface ValueWrite {
@@ -64,8 +63,12 @@ function checkWrites(type: SecretType, values: readonly ValueWrite[], usage: Val
 }
 
 async function usageOf(tenant: Tenant, name: string): Promise<ValueUsage> {
-  return { headers: await headerUses(tenant, name), webhooks: await webhookUses(tenant, name) };
+  const { webhooks, telegrams } = await channelUses(tenant, name);
+  return { headers: await headerUses(tenant, name), webhooks, telegrams };
 }
+
+/** The 409 of a secret that channels name (webhook signing keys since T-177, telegram bot tokens since T-370), naming them. */
+const channelsConflict = (uses: ChannelUses, field?: string): ApiError => new ApiError('conflict', channelsRefusal(uses), field === undefined ? {} : { field });
 
 @Controller()
 export class SecretsController {
@@ -156,10 +159,9 @@ export class SecretsController {
       const used = ((await checkUses(tenant, stored.name)).get(stored.name) ?? []).length > 0;
       if (used && renamed) throw new ApiError('conflict', 'checks use this secret by its name; change them first', { field: 'body.name' });
       if (used && retyped) throw new ApiError('conflict', 'checks use this secret with its type; change them first', { field: 'body.type' });
-      // Webhook channels name it too and accept only a password or token secret (alerting channels.ts, T-310).
-      if ((await webhookUses(tenant, stored.name)) > 0) {
-        throw new ApiError('conflict', WEBHOOK_IN_USE, { field: renamed ? 'body.name' : 'body.type' });
-      }
+      // Webhook and telegram channels name it too and accept only a password or token secret (alerting channels.ts, T-310, T-370).
+      const channels = await channelUses(tenant, stored.name);
+      if (channelsUse(channels)) throw channelsConflict(channels, renamed ? 'body.name' : 'body.type');
     }
     if (renamed && (await secretNameTaken(tenant, name, stored.id))) throw new ApiError('conflict', 'a secret with this name exists', { field: 'body.name' });
 
@@ -203,9 +205,12 @@ export class SecretsController {
     if (stored === undefined || !seesSecret(reader.envScope, envsOf(stored))) throw new ApiError('not_found', 'no such secret');
     if (!mayChangeWhole(reader.envScope, envsOf(stored))) throw scopeDenied();
     // Allowed while checks use it (the screen of T-042 warns); those checks then fail with a missing secret. Refused while a webhook
-    // channel signs with it: the worker never sends unsigned, so the channel would go silent (T-177, found during T-339). The secret row
-    // is locked above and a channel save locks it FOR SHARE, so a channel saved concurrently is either counted here or finds no secret.
-    if ((await webhookUses(tenant, stored.name)) > 0) throw new ApiError('conflict', WEBHOOK_IN_USE);
+    // channel signs with it: the worker never sends unsigned, so the channel would go silent (T-177, found during T-339). Refused while
+    // a telegram channel's company bot is it: the worker could no longer send as that bot (T-370, owner answer of 2026-12-20). The
+    // secret row is locked above and a channel save locks it FOR SHARE, so a channel saved concurrently is either counted here or finds
+    // no secret.
+    const channels = await channelUses(tenant, stored.name);
+    if (channelsUse(channels)) throw channelsConflict(channels);
     await models.Secret.destroy({ where: { id: stored.id }, transaction });
     await ctx.audit.record({ objectType: 'secret', objectId: stored.id, before: secretAudit(stored) });
     return undefined;

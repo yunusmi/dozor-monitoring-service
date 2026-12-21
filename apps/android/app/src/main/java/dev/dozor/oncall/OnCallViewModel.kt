@@ -42,6 +42,8 @@ class OnCallViewModel(
     private val userId: String,
     private val sink: WidgetSink = WidgetSink.None,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** A list call answered "not found": the company itself may be gone for this person (T-394), the shell re-reads the companies. */
+    private val onScopeMissing: () -> Unit = {},
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(OnCallState())
@@ -96,6 +98,7 @@ class OnCallViewModel(
                 throw e
             } catch (e: ApiException) {
                 if (id == requestId) _state.update { it.copy(loading = false, error = e.code) }
+                if (e.code == ApiErrorCode.NOT_FOUND) onScopeMissing()
             } catch (e: IllegalArgumentException) {
                 // An id that is not a plain id never reaches the URL: report it like any failed load instead of crashing.
                 if (id == requestId) _state.update { it.copy(loading = false, error = ApiErrorCode.UNKNOWN) }

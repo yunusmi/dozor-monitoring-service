@@ -140,7 +140,9 @@ app/src/main/java/dev/dozor/
   oncall         schedules, the pure rules (OnCallLogic), java.time formatting (OnCallTime), view model, screen, swap sheet
   profile        /me: ProfileSource (+ Http), validation (name, language, time zone), ViewerProfile, view model, screen
   widgets        D6: WidgetStore (data per session owner), WidgetSink, RemoteViews renderers and AppWidgetProviders
-  core/session   CompositeSessionObserver (queue + viewer + widgets follow one session)
+  core/session   CompositeSessionObserver (company + names + queue + viewer + widgets follow one session)
+  core/company   T-394: CompanyRoutes (which calls carry X-Dozor-Org), CompanySource (+ Http; FakeCompanySource in src/demo),
+                 CompanyStore (choice, picker state, lost membership, scope generation), MemberDirectory (names), choice store
   incidents      D3/D4 screens and view models, IncidentsRepository (send or queue), HttpIncidentsSource, Countdown,
                  QueueSessionObserver; incidents/queue: OfflineQueue, QueuedAction, FileQueueStorage
   shell          DozorApp (root), MainShell (top bar, bottom navigation, incidents tab, placeholders, profile)
@@ -256,9 +258,9 @@ Assumptions, each a guess to check against the real API:
 3. Times are shown in the schedule zone with its UTC offset and, when it reads differently, a second line in the viewer's zone
    (`OnCallTime`, java.time, the offset is taken at the instant, so a clock change is right; unknown zone names fall back to UTC).
    The viewer's zone is the profile zone (`ViewerProfile`, so an edit applies at once), else the one stored at sign-in.
-4. Names: the contracts list members only under `GET /orgs/{org}/members` and the app does not know the company reference, so the
-   live source returns no names: the viewer is "You", others "Member abcd" (short id). `OnCallSource.names()` is the one place to
-   change when the session carries the company. The demo fake has names.
+4. Names: since T-394 the live source names people from `GET /orgs/{org}/members` of the current company (`MemberDirectory`, see
+   "Company" below); the viewer is still "You", and a person the list does not know (or a failed read) is "Member abcd" (short id).
+   The demo fake has its own names.
 5. Swap (M6): `POST /schedules/{id}/swap-requests` with `{to_user_id, starts_at, ends_at}` (exactly the contract); the sheet offers
    my next five shifts and the other members of the layers; the answer is ignored (a 2xx is success). Accepting a request is for
    the other person's device; there is no list of swap requests in the contracts.
@@ -268,6 +270,66 @@ Assumptions, each a guess to check against the real API:
    typed until a save succeeds. The session store (`StoredSession`) is not updated by a profile edit (the auth package belongs to
    another task): after a restart the profile screen reads `GET /me` again and `ViewerProfile` is refilled from it.
 7. Not here: sessions list and revoke, notification rules (`/me/notification-rules`), device registration, the pairing code.
+8. The company switcher, the picker and the "Company · Role" line of the header are part of T-394 (see "Company" below).
+
+## Company: X-Dozor-Org, picker, names and role (T-394)
+
+The API runs company routes for the company named by `X-Dozor-Org` when the path has no `{org}` (Q-46, T-374; without it they answer
+`validation_failed`). Code: `core/company`.
+
+- **Which requests carry it:** `CompanyRoutes.carriesHeader` follows the web client's `isAccountPath` rules.
+  - Account routes never carry it: sign-in and everything under `/auth`, `/invites`, `/heartbeat` and `/telegram/webhook`, plus
+    `POST /orgs`, `/me` and `/me/{orgs,sessions,mfa,devices,pairing-code,password,telegram}`.
+  - `/me/shift`, `/me/notification-rules` and `/me/swap-requests` are company routes and carry it.
+  - `/orgs/{org}...` names the company in its path and carries nothing.
+- **When the header is read:** `ApiClient` reads the company once per request, so the re-send after a refresh keeps it.
+- **No company:** a company route without a company is refused locally (`validation_failed` on the header) and nothing is sent.
+- **Clients without a company provider:** the client of an alert's action token has none and names no company. The server takes
+  the company from the token.
+- **Choosing the company:** `CompanyStore` (a `SessionObserver`) reads `GET /me/orgs` at every session start: at most 200,
+  `truncated` is not shown (product decision).
+  - The stored choice is used if the company is still in the list.
+  - With exactly one company, it is chosen automatically.
+  - With several and no valid choice, a full-screen picker opens before any company screen.
+  - With none, the company tabs show "no company yet" and ask the server nothing.
+  - A failed first read shows a retry. A failed re-read keeps the chosen company, because offline is not a lost membership.
+- **Where the choice is kept:** one slot in the settings preferences: `region|userId`, the id and the name of the company. It
+  survives a sign-out, and another account never reads it.
+- **Switching company:** Profile shows "Компания · Сменить" when there are several.
+- **Lost membership:** the API answers `not_found` for a company the caller is not in (never `forbidden`). When a list call
+  (incidents, environments, schedules, services) gets it, the store re-reads `/me/orgs`. Re-reads run one at a time, at most every
+  10 s, and also happen on every entry into the shell. If the chosen company is gone:
+  - the choice is dropped;
+  - a dialog says "you are no longer a member of «X»";
+  - the store resolves again (the only company left, or the picker).
+- **No data across companies:** `CompanyStore.generation` moves on sign-in, sign-out, a switch and a lost company.
+  - The incident, services and on-call view models reset on it and their keys include the company id.
+  - The shell is keyed by the company, so tabs and open screens start afresh.
+  - The profile follows the session only.
+  - Leaving a company wipes the widget data of the session (`onLeft`).
+  - Answers that arrive late for an older session or an older read are dropped.
+- **Offline queue:** a queued action keeps the company it was taken in (`QueuedAction.org`) and is sent there after a switch, so
+  it is not lost to a "not found" under another company.
+  - Files written before T-394 have no company. Such an action goes out with the current company, and waits (not counted as an
+    attempt) while no company is known yet.
+  - A stored company id that is not a plain id is refused and reported, never sent elsewhere.
+- **Names:** `MemberDirectory` reads `GET /orgs/{org}/members` once per company (5 min cache, keyed by the company, cleared with
+  the session). The name is used, else the email.
+  - On call names people (M6).
+  - The incident list says "ведёт Аня К." for an incident someone else took (D3).
+  - A failed read means no names, never a failed tab.
+- **Profile header (M5):** the name, then "Company · Role", then the email.
+- **Demo:** `FakeCompanySource` (two companies, so the picker shows). The other fakes ignore the company, so a switch shows the
+  same demo data.
+
+**Known risk (T-415): alert actions taken through the session.** A push carries no company id, so an action on an alert taken
+through the session goes out with the company currently chosen. A page of another company, or a press before the company list is
+read, is then refused, and the user is told to open the app. The action-token path is not affected, because the server takes the
+company from the token. T-415 adds the company id to pushes.
+
+Not covered by tests: the screens (Compose) and the view models (they need `kotlinx-coroutines-test`, see below). The rules under
+them are tested in `test/.../core/company`, `incidents/CompanyScopeTest`, `oncall/OnCallNamesTest` and
+`testDemo/.../core/company/FakeCompanySourceTest`.
 
 ### Widgets (D6) and the manifest
 

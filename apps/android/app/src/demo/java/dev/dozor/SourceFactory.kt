@@ -5,6 +5,9 @@ import dev.dozor.auth.AuthSource
 import dev.dozor.auth.FakeAuthSource
 import dev.dozor.core.api.ApiClient
 import dev.dozor.core.api.ApiUser
+import dev.dozor.core.company.CompanySource
+import dev.dozor.core.company.FakeCompanySource
+import dev.dozor.core.company.MemberDirectory
 import dev.dozor.oncall.FakeOnCallSource
 import dev.dozor.oncall.OnCallSource
 import dev.dozor.profile.FakeProfileSource
@@ -28,7 +31,10 @@ object SourceFactory {
 
     fun servicesSource(api: ApiClient): ServicesSource = FakeServicesSource(latencyMillis = 300)
 
-    fun onCallSource(api: ApiClient): OnCallSource = FakeOnCallSource(clock = System::currentTimeMillis, latencyMillis = 300)
+    /** The fake has its own names; [members] is used by the live flavor only. */
+    fun onCallSource(api: ApiClient, members: MemberDirectory): OnCallSource = FakeOnCallSource(clock = System::currentTimeMillis, latencyMillis = 300)
+
+    fun companySource(api: ApiClient): CompanySource = FakeCompanySource(latencyMillis = 300)
 
     /** [currentUser] is the signed-in person; the fake starts from it. */
     fun profileSource(api: ApiClient, currentUser: () -> ApiUser?): ProfileSource =

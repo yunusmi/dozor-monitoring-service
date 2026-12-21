@@ -18,11 +18,18 @@ interface OnCallSource {
     /** `POST /schedules/{id}/swap-requests`. A 2xx is success whatever the body holds. */
     suspend fun requestSwap(scheduleId: String, toUserId: String, startMillis: Long, endMillis: Long)
 
-    /** Display names by user id. The contracts have no directory without a company reference, see [HttpOnCallSource]. */
+    /** Display names by user id of the people of the current company. */
     suspend fun names(): Map<String, String>
 }
 
-class HttpOnCallSource(private val api: ApiClient) : OnCallSource {
+/**
+ * @param directory names of the current company (T-394: `GET /orgs/{org}/members` through
+ *   [dev.dozor.core.company.MemberDirectory]); without one every other person is "member abcd".
+ */
+class HttpOnCallSource(
+    private val api: ApiClient,
+    private val directory: suspend () -> Map<String, String> = { emptyMap() },
+) : OnCallSource {
 
     override suspend fun schedules(): List<Schedule> =
         api.get(ApiPaths.SCHEDULES, ListSerializer(ApiSchedule.serializer())).map { it.toDomain() }
@@ -42,10 +49,6 @@ class HttpOnCallSource(private val api: ApiClient) : OnCallSource {
         )
     }
 
-    /**
-     * ASSUMPTION: names are listed by `GET /orgs/{org}/members`, but the app does not know the company reference yet (the
-     * session answer carries none), so there is no directory call. People other than the viewer show as "member" with a short
-     * id until the session carries the company; the screens already take a name map.
-     */
-    override suspend fun names(): Map<String, String> = emptyMap()
+    /** The member list of the current company, read and cached by the directory; a failed read is an empty map, never an error. */
+    override suspend fun names(): Map<String, String> = directory()
 }

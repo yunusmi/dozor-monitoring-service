@@ -65,7 +65,11 @@ function gate(): { wait: Promise<void>; open: () => void } {
 }
 
 const auditCount = (c: Company): Promise<number> => tenant(c, async (q) => Number((await q('SELECT count(*)::int AS n FROM audit_log'))[0]?.['n']));
-const outboxCount = (c: Company): Promise<number> => tenant(c, async (q) => Number((await q('SELECT count(*)::int AS n FROM outbox'))[0]?.['n']));
+// T-378: the notify rows; a closing writes no message, only its realtime event (realtimeOf)
+const outboxCount = (c: Company): Promise<number> =>
+  tenant(c, async (q) => Number((await q("SELECT count(*)::int AS n FROM outbox WHERE kind <> 'realtime'"))[0]?.['n']));
+const realtimeOf = (c: Company): Promise<unknown[]> =>
+  tenant(c, async (q) => (await q("SELECT payload->'event' AS event FROM outbox WHERE kind = 'realtime' ORDER BY id")).map((r) => r['event']));
 
 const SNAPSHOT = JSON.stringify({ policyId: 'admins', version: 0, repeatTimes: 0, repeatPauseMin: 15, levels: [{ delayMin: 0, targets: [] }] });
 
@@ -106,7 +110,7 @@ async function incidentState(c: Company, id: string): Promise<IncidentState> {
   });
 }
 
-const orphanInput = (at: number) => ({ at, orphanDays: 7, ackOnResolve: 'leave_null' as const, limit: 100, newId: uuidv7 });
+const orphanInput = (at: number) => ({ at, orphanDays: 7, ackOnResolve: 'leave_null' as const, limit: 100, newId: uuidv7, realtime: silentLogger });
 
 describe('orphaned incidents (BUSINESS_LOGIC 4: closed after 7 days)', () => {
   it('closes the incident of a deleted check exactly 7 days after its last sign, keeps one a millisecond younger and one of a live check', async () => {
@@ -131,13 +135,25 @@ describe('orphaned incidents (BUSINESS_LOGIC 4: closed after 7 days)', () => {
     expect((await incidentState(c, running)).status).toBe('triggered');
     // no recovery message, no audit row
     expect([await auditCount(c), await outboxCount(c)]).toEqual([audit, outbox]);
+    // T-378: the panel hears of the closing once, with the stored number, at the janitor's clock
+    const numberOf = async (id: string): Promise<unknown> => (await tenant(c, (q) => q('SELECT number FROM incidents WHERE id = $1', [id])))[0]?.['number'];
+    const resolved = async (id: string, ms: number) => ({
+      type: 'incident.resolved',
+      org_id: c.orgId,
+      env_id: c.envId,
+      at: new Date(ms).toISOString(),
+      data: { incident_id: id, number: await numberOf(id), status: 'resolved', severity: 'critical' },
+    });
+    expect(await realtimeOf(c)).toEqual([await resolved(old, at)]);
 
     // a second run (or a second worker after the first committed) changes nothing
     expect(await tenant(c, (q) => closeOrphans(q, c.orgId, orphanInput(at)))).toEqual({ closed: 0, corruptIds: [], read: 0 });
     expect((await incidentState(c, old)).events).toHaveLength(1);
+    expect(await realtimeOf(c)).toHaveLength(1);
     // the younger one goes once its 7 days are full
     expect(await tenant(c, (q) => closeOrphans(q, c.orgId, orphanInput(at + 1)))).toMatchObject({ closed: 1 });
     expect((await incidentState(c, inside)).status).toBe('resolved');
+    expect(await realtimeOf(c)).toEqual([await resolved(old, at), await resolved(inside, at + 1)]);
   });
 
   it('counts a switched-off service from the round cursor of the check (its last round), and closes on that round clock', async () => {
@@ -225,7 +241,7 @@ describe('orphaned incidents (BUSINESS_LOGIC 4: closed after 7 days)', () => {
     });
     const none = { closed: 0, corruptIds: [], read: 0 };
     expect(await tenant(c, (q) => closeOrphans(q, c.orgId, orphanInput(at)))).toEqual(none);
-    const age = { at, maxOpenDays: 1, envMaxOpenDays: new Map<string, number | null>(), ackOnResolve: 'leave_null' as const, limit: 100, newId: uuidv7 };
+    const age = { at, maxOpenDays: 1, envMaxOpenDays: new Map<string, number | null>(), ackOnResolve: 'leave_null' as const, limit: 100, newId: uuidv7, realtime: silentLogger };
     expect(await tenant(c, (q) => closeOverAge(q, c.orgId, age))).toEqual(none);
     expect(await incidentState(c, id)).toMatchObject({ status: 'resolved', resolvedAt: at - 39 * DAY_MS, events: [] });
   });
@@ -1114,15 +1130,20 @@ describe('lifecycle of the alert rules per environment (T-339)', () => {
       ackOnResolve: 'leave_null' as const,
       limit: 100,
       newId: uuidv7,
+      realtime: silentLogger,
     };
     expect(await tenant(c, (q) => closeOverAge(q, c.orgId, input))).toEqual({ closed: 1, corruptIds: [], read: 1 });
     expect(await incidentState(c, old)).toMatchObject({ status: 'resolved', resolvedAt: at, escalateAt: null, events: [{ type: 'resolved', actor: null, data: { reason: 'orphaned', mttrMs: 30 * DAY_MS } }] });
     expect((await incidentState(c, younger)).status).toBe('triggered');
     expect((await incidentState(c, unlimited)).status).toBe('triggered');
     expect([await auditCount(c), await outboxCount(c)]).toEqual([audit, outbox]);
+    const announced = async (): Promise<unknown[]> =>
+      (await realtimeOf(c)).map((e) => (typeof e === 'object' && e !== null && 'data' in e && typeof e.data === 'object' && e.data !== null && 'incident_id' in e.data ? e.data.incident_id : null));
+    expect(await announced()).toEqual([old]);
     // a second run changes nothing; the younger one goes once its 30 days are full
     expect(await tenant(c, (q) => closeOverAge(q, c.orgId, input))).toEqual({ closed: 0, corruptIds: [], read: 0 });
     expect(await tenant(c, (q) => closeOverAge(q, c.orgId, { ...input, at: at + 1 }))).toMatchObject({ closed: 1 });
+    expect(await announced()).toEqual([old, younger]);
   });
 
   it('a tick of the janitor applies both (wired), and an unusable stored document leaves the environment on the interim values', async () => {

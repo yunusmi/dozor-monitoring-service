@@ -21,6 +21,8 @@ import { ResultWriter } from '../results/writer.ts';
 import type { RunResult } from '../runner/runner.ts';
 import { runKey } from '../schedule/slots.ts';
 import { IncidentEngine } from './engine.ts';
+import { logRefusal, timelineWithEvent } from './realtime.ts';
+import type { Statement } from './rows.ts';
 import { lockCheckDue } from './store.ts';
 
 let app: App;
@@ -315,6 +317,46 @@ describe('the escalation timer writes one event per change (T-378)', () => {
   });
 });
 
+// ---- timeline entries outside the engine (the mail note, the automatic status page update) -----------------------------------------
+
+describe('a timeline entry writes its incident.event in its own statement (T-378)', () => {
+  it('the env of the incident and the instant of the entry; a transaction that rolls back after it leaves neither', async () => {
+    const c = await createCompany(app, 1);
+    const { id } = await insertIncident(c, c.checkIds[0] ?? '');
+    const note = (eventId: string): Statement =>
+      timelineWithEvent(
+        c.orgId,
+        {
+          insert: {
+            sql: `INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data) VALUES ($1, $2, $3, 'note', NULL, $4::jsonb)`,
+            values: [c.orgId, eventId, id, JSON.stringify({ kind: 'delivery_unknown', channel: 'email', outboxId: '1' })],
+          },
+          incidentId: id,
+          eventId,
+          eventType: 'note',
+        },
+        logRefusal(silentLogger, 'incident.event'),
+      );
+    const crashed = note(uuidv7());
+    await expect(
+      app.tenant(c.orgId, async ({ query }) => {
+        await query(crashed.sql, crashed.values);
+        throw new Error('crash');
+      }),
+    ).rejects.toThrow('crash');
+    expect(await incidentEvents(c)).toEqual([]);
+    const eventId = uuidv7();
+    const written = note(eventId);
+    await q(c, written.sql, [...written.values]);
+    const [row] = await q(c, 'SELECT at FROM incident_events WHERE id = $1', [eventId]);
+    const at = row?.['at'];
+    if (!(at instanceof Date)) throw new Error('no entry');
+    expect(await incidentEvents(c)).toEqual([
+      { type: 'incident.event', org_id: c.orgId, env_id: c.envId, at: at.toISOString(), data: { incident_id: id, event_id: eventId, event_type: 'note' } },
+    ]);
+  });
+});
+
 // ---- janitor ---------------------------------------------------------------------------------------------------------------------
 
 describe('the janitor closings (T-378)', () => {
@@ -339,15 +381,15 @@ describe('the janitor closings (T-378)', () => {
   };
   const logger: Logger = silentLogger;
 
-  it('with the logger an orphan closing writes ONE incident.resolved with its number; a second run writes none; without it none', async () => {
+  it('with the logger an orphan closing writes ONE incident.resolved with its number; a second run writes none; with null none', async () => {
     const c = await createCompany(app, 2);
     const [gone, other] = c.checkIds as [string, string];
     const at = await dbNow(c);
     const orphan = await oldIncident(c, gone, at - 9 * DAY);
     const silent = await oldIncident(c, other, at - 9 * DAY);
     await q(c, 'DELETE FROM checks WHERE org_id = $1', [c.orgId]);
-    const input = { at, orphanDays: 7, ackOnResolve: 'leave_null' as const, limit: 1, newId: uuidv7 };
-    // one page each (limit 1): the first with the logger, the second as the janitor of today calls it
+    const input = { at, orphanDays: 7, ackOnResolve: 'leave_null' as const, limit: 1, newId: uuidv7, realtime: null };
+    // one page each (limit 1): the first with the logger, the second with realtime null (no event)
     expect(await app.tenant(c.orgId, ({ query }) => closeOrphans(query, c.orgId, { ...input, realtime: logger }))).toMatchObject({ closed: 1 });
     expect(await app.tenant(c.orgId, ({ query }) => closeOrphans(query, c.orgId, input))).toMatchObject({ closed: 1 });
     expect(await app.tenant(c.orgId, ({ query }) => closeOrphans(query, c.orgId, { ...input, realtime: logger }))).toMatchObject({ closed: 0 });

@@ -44,16 +44,21 @@ into the rows, `data: {incident_id, number, status, severity}` as stored after t
 
 | Change | Event | Where |
 |---|---|---|
-| incident opened | `incident.opened` | engine (openIncident); agent offline: `insertIncident(n, stamp)`, NOT passed by agents/sweep.ts yet |
-| closed (round, janitor orphan or age closing) | `incident.resolved` | engine (closure); janitor `closeOrphans`/`closeOverAge` with `realtime: logger` (NOT passed by janitor.ts yet) |
+| incident opened | `incident.opened` | engine (openIncident); agent offline: agents/sweep.ts `insertIncident(n, stamp)` |
+| closed (round, janitor orphan or age closing) | `incident.resolved` | engine (closure); janitor `closeOrphans`/`closeOverAge` with `realtime: logger` (janitor.ts passes `null` until its unit fakes, janitor.test.ts, read the wrapped UPDATE) |
 | escalation step sent (timer or a person) | `incident.escalated` | escalation/escalator.ts `#write` |
 | any other change of the row: last alert and alert count of a failing round, severity raise, label lift, grouping, release, repeat, timer rearm or stop | `incident.updated` | engine `#apply`, escalator `#write` |
 | acknowledged | `incident.acked` | API (`realtime.publish`); the worker never acknowledges (`changeEventType` maps it anyway) |
 | note to the admins about a timer that cannot be decided | `incident.event` (`event_type` `note`, `event_id` of the note) | escalator `#timerInvalid`, `writeRealtimeHints` after the note |
+| note of a mail with an unknown result | `incident.event` (`note`) | notifier/email/email.ts `noteUnknown`, `timelineWithEvent` |
+| automatic status page update of a Critical opening | `incident.event` (`status_page`) | notifier/status/auto.ts `publishAutoUpdates`, `timelineWithEvent`; a refused event is the problem code `status.auto_realtime_refused` (the fan-out logs it) |
+
+`timelineWithEvent` wraps the INSERT of the one `incident_events` row (`WITH ev AS (INSERT ... RETURNING incident_id, at), rt AS
+(INSERT INTO outbox ...)`): the env_id of the incident and the `at` of the entry (database clock) are put in by the statement over
+placeholders the payload was checked with, so the event exists if and only if the entry does.
 
 A recovery `notified` entry that follows a closing is part of the closing (one event, `incident.resolved`). The heartbeat sweep and the
-round sweep reach incidents only through the engine, so they need nothing of their own. Not emitted yet (outside T-378): the
-timeline entries of notifier/email (`note`) and notifier/status (`status_page`), and the agent sweep's openings (above).
+round sweep reach incidents only through the engine, so they need nothing of their own.
 
 Volume: a failing round of an open incident touches its row (`last_alert_at`, the alert count of the detail), so an open incident
 writes one `incident.updated` per decided failing round, the same rate as its `service.state` rows (one per result writer change):

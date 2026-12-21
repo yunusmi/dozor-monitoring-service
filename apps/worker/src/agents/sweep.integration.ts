@@ -76,7 +76,10 @@ const realtimeOf = (c: Company) =>
     (await query("SELECT payload FROM outbox WHERE org_id = $1 AND kind = 'realtime' ORDER BY id", [c.orgId])).map((row) => row['payload']),
   );
 
-type Work<T> = (scope: TenantScope<Record<string, never>>) => Promise<T>;
+/** The types of the realtime events of the company, oldest first. */
+const types = async (c: Company): Promise<unknown[]> => (await realtimeOf(c)).map((p) => (p as { event: { type: unknown } }).event.type);
+
+type Work<T> =(scope: TenantScope<Record<string, never>>) => Promise<T>;
 
 /** The app database whose tenant scopes run the whole work and then roll back (a judgement that never commits). */
 function rollingBack(inner: App): App {
@@ -98,6 +101,18 @@ function rollingBack(inner: App): App {
 const offlinePayload = (c: Company, agentId: string, at: string) => ({
   v: 1,
   event: { type: 'agent.status', org_id: c.orgId, env_id: null, at, data: { agent_id: agentId, status: 'offline' } },
+});
+
+/** T-378: the incident.opened payload of an agent incident (its environment, its number, the judgement time). */
+const openedPayload = (c: Company, incident: Record<string, unknown>, at: string) => ({
+  v: 1,
+  event: {
+    type: 'incident.opened',
+    org_id: c.orgId,
+    env_id: incident['env_id'],
+    at,
+    data: { incident_id: incident['id'], number: incident['number'], status: 'triggered', severity: 'warning' },
+  },
 });
 
 const noDataOf = (c: Company) =>
@@ -163,14 +178,16 @@ describe('AgentOfflineSweep', () => {
     const startedAt = await app.tenant(c.orgId, async ({ query }) => query('SELECT started_at FROM incidents WHERE org_id = $1', [c.orgId]));
     const started = [...new Set(startedAt.map((row) => (row['started_at'] instanceof Date ? row['started_at'].toISOString() : 'not a time')))];
     expect(started).toHaveLength(1);
-    expect(await realtimeOf(c)).toEqual([offlinePayload(c, agentId, started[0] ?? '')]);
+    // T-378: and one incident.opened per incident, in ITS environment (never company-wide), written with the insert, before it
+    const at = started[0] ?? '';
+    expect(await realtimeOf(c)).toEqual([...incidents.map((i) => openedPayload(c, i, at)), offlinePayload(c, agentId, at)]);
 
     // judged once: the next tick does not select it, a direct judgement finds it offline
     expect(await s.tick()).toEqual({ selected: 0, offline: 0, opened: 0, skipped: 0, failed: 0 });
     expect(await s.judge({ orgId: c.orgId, id: agentId })).toEqual({ status: 'skipped', reason: 'not_online' });
     expect(await incidentsOf(c)).toHaveLength(2);
     // no second event for a judgement that changed nothing
-    expect(await realtimeOf(c)).toHaveLength(1);
+    expect(await realtimeOf(c)).toHaveLength(3);
   });
 
   it('a judgement that rolls back leaves no event (T-287: the event exists only if the judgement commits)', async () => {
@@ -181,9 +198,9 @@ describe('AgentOfflineSweep', () => {
     expect(errors).toEqual(['agent.offline_failed']);
     expect(await agentStatus(c, agentId)).toBe('online');
     expect(await realtimeOf(c)).toEqual([]);
-    // judged again for real: one event
+    // judged again for real: one agent event and one incident.opened per incident (T-378)
     expect(await sweep().judge({ orgId: c.orgId, id: agentId })).toMatchObject({ status: 'offline' });
-    expect(await realtimeOf(c)).toHaveLength(1);
+    expect(await types(c)).toEqual(['incident.opened', 'incident.opened', 'agent.status']);
   });
 
   it('opens none in an environment whose agent incident is still open', async () => {
@@ -201,6 +218,9 @@ describe('AgentOfflineSweep', () => {
       [1, c.envId],
       [2, c.disabledEnvId],
     ]);
+    // T-378: only the opening is announced, in its environment, with its number
+    const opened = (await realtimeOf(c)).filter((p) => (p as { event: { type: string } }).event.type === 'incident.opened');
+    expect(opened).toEqual([expect.objectContaining({ event: expect.objectContaining({ env_id: c.disabledEnvId, data: expect.objectContaining({ number: 2 }) as unknown }) as unknown })]);
   });
 
   it('leaves fresh and never seen agents alone, including one the API would judge already (inside the grace)', async () => {
@@ -280,8 +300,8 @@ describe('AgentOfflineSweep', () => {
     await app.tenant(c.orgId, async ({ query }) => apiMarkOffline(query, c, agentId));
     expect(await incidentsOf(c)).toHaveLength(2);
     expect(await noDataOf(c)).toHaveLength(2);
-    // one judgement, one event (the sweep that found it offline already writes none)
-    expect(await realtimeOf(c)).toHaveLength(1);
+    // one judgement, its events once (the sweep that found it offline already writes none)
+    expect(await types(c)).toEqual(['incident.opened', 'incident.opened', 'agent.status']);
   });
 
   it('skips an agent removed between the selection and the judgement', async () => {

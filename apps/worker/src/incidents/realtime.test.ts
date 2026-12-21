@@ -8,9 +8,11 @@ import {
   changeStatementWithEvent,
   changeWithEvent,
   incidentPayload,
+  logRefusal,
   NUMBER_PLACEHOLDER,
   realtimeAt,
   realtimeInsert,
+  timelineWithEvent,
 } from './realtime.ts';
 import { ORPHANS_SQL } from '../jobs/janitor/statements.ts';
 import { closeOrphans } from '../jobs/janitor/tasks.ts';
@@ -187,6 +189,50 @@ describe('changeWithEvent: the UPDATE of a change and its realtime row in ONE st
   });
 });
 
+describe('timelineWithEvent: a timeline entry and its incident.event in ONE statement', () => {
+  const EVENT = '0190a1b2-c3d4-7e5f-8a9b-0000000000c1';
+  const insert = {
+    sql: `INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data) VALUES ($1, $2, $3, 'note', NULL, $4::jsonb)`,
+    values: [ORG, EVENT, INCIDENT, '{}'],
+  };
+  const entry = { insert, incidentId: INCIDENT, eventId: EVENT, eventType: 'note' };
+
+  it('the entry RETURNING its incident and instant, the row from it with the env and instant of the database, the payload last', () => {
+    const refused: string[] = [];
+    const s = timelineWithEvent(ORG, entry, (error) => refused.push(error.code));
+    expect(refused).toEqual([]);
+    expect(s.values.slice(0, 4)).toEqual(insert.values);
+    expect(s.sql).toContain(`WITH ev AS (${insert.sql} RETURNING incident_id, at)`);
+    expect(s.sql).toContain("jsonb_set(jsonb_set($5::jsonb, '{event,env_id}', to_jsonb(i.env_id)), '{event,at}', to_jsonb(to_char(ev.at AT TIME ZONE 'UTC'");
+    expect(s.sql).toContain('FROM ev JOIN incidents i ON i.org_id = $1 AND i.id = ev.incident_id');
+    const stored: unknown = JSON.parse(String(s.values[4]));
+    expect(readRealtimePayload(ORG, stored)).toEqual({
+      ok: true,
+      event: {
+        type: 'incident.event',
+        org_id: ORG,
+        env_id: '00000000-0000-4000-8000-000000000000',
+        at: '2000-01-01T00:00:00.000Z',
+        data: { incident_id: INCIDENT, event_id: EVENT, event_type: 'note' },
+      },
+    });
+  });
+
+  it('a refused event goes to onRefused by code and the entry is written alone; logRefusal logs code and type, never a value', () => {
+    const r = recording();
+    const s = timelineWithEvent(ORG, { ...entry, eventType: 'x'.repeat(40) }, logRefusal(r.logger, 'incident.event'));
+    expect(s).toBe(insert);
+    expect(r.lines).toEqual([{ event: 'realtime.event_refused', fields: { code: 'invalid', type: 'incident.event' } }]);
+    expect(JSON.stringify(r.lines)).not.toContain('xxxx');
+  });
+
+  it('another statement shape is a defect, never an entry without its event', () => {
+    const none = () => undefined;
+    expect(() => timelineWithEvent(ORG, { ...entry, insert: { ...insert, sql: `${insert.sql} RETURNING id` } }, none)).toThrow(/unknown shape/);
+    expect(() => timelineWithEvent(ORG, { ...entry, insert: { ...insert, sql: 'INSERT INTO outbox (org_id) VALUES ($1)' } }, none)).toThrow(/unknown shape/);
+  });
+});
+
 describe('the janitor closings with and without the realtime logger', () => {
   const DAY = 86_400_000;
   const orphanRow = {
@@ -226,7 +272,7 @@ describe('the janitor closings with and without the realtime logger', () => {
     };
     return { query, calls };
   };
-  const input = { at: AT, orphanDays: 7, ackOnResolve: 'leave_null' as const, limit: 10, newId: () => '0190a1b2-c3d4-7e5f-8a9b-000000000e01' };
+  const input = { at: AT, orphanDays: 7, ackOnResolve: 'leave_null' as const, limit: 10, newId: () => '0190a1b2-c3d4-7e5f-8a9b-000000000e01', realtime: null };
 
   it('with it: incident.resolved at the janitor clock in the UPDATE of the closing, no statement more; without it: the plain UPDATE', async () => {
     const on = fake();

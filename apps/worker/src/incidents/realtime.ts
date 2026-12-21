@@ -1,5 +1,6 @@
 // The realtime events of incident changes made by the worker (T-378): the engine (openings, closings, updates, groupings, lifts,
-// repeats), the escalation timer (steps, rearms, stops, a note to the admins), the janitor (orphan and age closings) and, through the
+// repeats), the escalation timer (steps, rearms, stops, a note to the admins), the janitor (orphan and age closings), the agent sweep
+// (offline openings), the timeline entries of the mail note and the automatic status page update (timelineWithEvent) and, through the
 // engine, the heartbeat sweep and the round sweep. Every event is an outbox row of kind `realtime` (notifier/realtime/README.md) written
 // IN THE STATEMENT of the change it reports, so it exists if and only if that change commits: a conflict, a rollback or a redelivered
 // result that changes nothing writes none, and a change that commits writes exactly one. No statement is added to a transaction.
@@ -62,15 +63,23 @@ export function incidentPayload(
     at: realtimeAt(stamp.at),
     data: { incident_id: incident.id, number: NUMBER_PLACEHOLDER, status: incident.status, severity: incident.severity },
   };
-  return checked(orgId, event, type, stamp.logger);
+  return checked(orgId, event, logRefusal(stamp.logger, type));
 }
 
-function checked(orgId: string, event: unknown, type: string, logger: Logger): string | null {
+/** What a writer does with an event the contract refused (the change goes on without it). */
+export type OnRefused = (error: RealtimeEventError) => void;
+
+/** Logs a refused event of `type` (`realtime.event_refused {code, type}`, issue paths, never a value). */
+export function logRefusal(logger: Logger, type: string): OnRefused {
+  return (error) => logger.error('realtime.event_refused', error, { code: error.code, type });
+}
+
+function checked(orgId: string, event: unknown, onRefused: OnRefused): string | null {
   try {
     return JSON.stringify(realtimePayload(orgId, event));
   } catch (error) {
     if (!(error instanceof RealtimeEventError)) throw error;
-    logger.error('realtime.event_refused', error, { code: error.code, type });
+    onRefused(error);
     return null;
   }
 }
@@ -110,4 +119,49 @@ export function changeStatementWithEvent(
 ): Statement {
   const payload = stamp === null ? null : incidentPayload(orgId, changeEventType(change), change.incident, stamp);
   return changeWithEvent(orgId, change, payload);
+}
+
+/** The env and instant a timeline payload is checked with before the statement puts the stored ones in (fixed lengths: the size holds). */
+const TIMELINE_ENV_PLACEHOLDER = '00000000-0000-4000-8000-000000000000';
+const TIMELINE_AT_PLACEHOLDER = '2000-01-01T00:00:00.000Z';
+const TIMELINE_HEAD = 'INSERT INTO incident_events ';
+
+/** One timeline entry the worker writes outside the engine (the note of an unknown mail delivery, the automatic status page update). */
+export interface TimelineEntry {
+  /** The INSERT of the one incident_events row, without RETURNING. */
+  readonly insert: Statement;
+  readonly incidentId: string;
+  readonly eventId: string;
+  /** incident_events.type, the event_type of the panel. */
+  readonly eventType: string;
+}
+
+/**
+ * The INSERT of one timeline entry with its `incident.event` realtime row in the same statement: the row exists if and only if the
+ * entry does, with the env of the incident and the instant the entry got (its `at`, the database clock), both put in by the statement.
+ * The payload is checked with placeholders first; a refused one goes to `onRefused` (logRefusal, or a problem code of the caller) and
+ * the entry is written without it. The statement returns no rows the caller reads.
+ */
+export function timelineWithEvent(orgId: string, entry: TimelineEntry, onRefused: OnRefused): Statement {
+  // The shape this wraps; another one is a defect of the caller, never a silent entry without its event.
+  if (!entry.insert.sql.startsWith(TIMELINE_HEAD) || /\bRETURNING\b/i.test(entry.insert.sql)) throw new Error('the timeline statement has an unknown shape');
+  const event = {
+    type: 'incident.event',
+    org_id: orgId,
+    env_id: TIMELINE_ENV_PLACEHOLDER,
+    at: TIMELINE_AT_PLACEHOLDER,
+    data: { incident_id: entry.incidentId, event_id: entry.eventId, event_type: entry.eventType },
+  };
+  const payload = checked(orgId, event, onRefused);
+  if (payload === null) return entry.insert;
+  const values = [...entry.insert.values, payload];
+  const at = `to_jsonb(to_char(ev.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`;
+  const stamped = `jsonb_set(jsonb_set($${values.length}::jsonb, '{event,env_id}', to_jsonb(i.env_id)), '{event,at}', ${at})`;
+  return {
+    sql: `WITH ev AS (${entry.insert.sql} RETURNING incident_id, at),
+         rt AS (INSERT INTO outbox (org_id, kind, payload)
+                SELECT $1, '${REALTIME_KIND}', ${stamped} FROM ev JOIN incidents i ON i.org_id = $1 AND i.id = ev.incident_id)
+         SELECT 1 AS written FROM ev`,
+    values,
+  };
 }

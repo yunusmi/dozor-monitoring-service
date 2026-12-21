@@ -146,10 +146,10 @@ export interface OrphanInput {
   /** Only incidents after this id (the walk of the caller, T-330); null or absent: from the first. */
   readonly after?: string | null;
   /**
-   * T-378: the logger of the realtime events. Given: every closing writes its `incident.resolved` event for the panel in the statement of
-   * the closing (incidents/realtime.ts, stamped `at`); absent: no event (the caller decides, janitor.ts passes it).
+   * T-378: the logger of the realtime events, no default. A logger: every closing writes its `incident.resolved` event for the panel in
+   * the statement of the closing (incidents/realtime.ts, stamped `at`); null: no event (tests of the statements only). janitor.ts passes it.
    */
-  readonly realtime?: Logger;
+  readonly realtime: Logger | null;
 }
 
 /**
@@ -215,7 +215,7 @@ async function closeByCore(
   }
   closed.sort((a, b) => (a.incidentId < b.incidentId ? -1 : a.incidentId > b.incidentId ? 1 : 0));
   // T-378: with a logger, the incident.resolved event of each closing goes with its UPDATE (one statement, nothing added).
-  const stamp = input.realtime === undefined ? null : { at: input.at, logger: input.realtime };
+  const stamp = input.realtime === null ? null : { at: input.at, logger: input.realtime };
   for (const change of closed) {
     const update = changeStatementWithEvent(orgId, change, stamp);
     if ((await query(update.sql, update.values)).length === 0) throw new Error('an incident changed under its lock');
@@ -240,7 +240,7 @@ export interface OverAgeInput {
   /** Only incidents after this id (the walk of the caller, T-330); null or absent: from the first. */
   readonly after?: string | null;
   /** T-378: as OrphanInput.realtime. */
-  readonly realtime?: Logger;
+  readonly realtime: Logger | null;
 }
 
 /**

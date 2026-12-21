@@ -398,6 +398,7 @@ export class Janitor {
           ackOnResolve: p.ackOnResolve,
           limit: this.#rows,
           newId: this.#newId,
+          realtime: null,
           after: this.#walks.get(`orphans:${orgId}`) ?? null,
         });
       },
@@ -424,6 +425,7 @@ export class Janitor {
           ackOnResolve: p.ackOnResolve,
           limit: this.#rows,
           newId: this.#newId,
+          realtime: null,
           after: this.#walks.get(`max_open:${orgId}`) ?? null,
         });
       },

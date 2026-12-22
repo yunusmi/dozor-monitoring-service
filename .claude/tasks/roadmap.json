@@ -14392,7 +14392,7 @@
         "apps/android/app/src/main/res/drawable/ph_play.xml",
         "apps/android/app/src/main/res/drawable/ph_bell_slash.xml"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "per mockup",
         "unit tests; builds"

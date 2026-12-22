@@ -4,11 +4,12 @@
 // removal and the archive of an environment.
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { Injectable, type INestApplication, Module, type Type } from '@nestjs/common';
+import { Inject, Injectable, type INestApplication, Module, type Type } from '@nestjs/common';
 import { ErrorResponse } from '@dozor/contracts/common';
 import { Invite, InvitePreview, Member, Org } from '@dozor/contracts/orgs';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { decrypt } from '@dozor/crypto/envelope';
+import { enrolTotp } from '@dozor/crypto/totp';
 import { issueToken, parseToken, verifyToken } from '@dozor/crypto/tokens';
 import { type TenantScope, uuidv7 } from '@dozor/database/client';
 import { findInviteByHash } from '@dozor/database/models/core';
@@ -17,12 +18,14 @@ import { AuditRecorder } from '../../app/audit.ts';
 import type { AuthRequest, Authenticator, Principal } from '../../app/auth.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import { createLogger } from '../../app/logger.ts';
-import type { ApiDatabase, ApiModels } from '../../app/tokens.ts';
+import { type ApiDatabase, type ApiModels, DATABASE } from '../../app/tokens.ts';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
+import { companySecondFactorMissing, hasSecondFactor, SHIPPED_COMPANY_MFA } from '../auth/company-mfa.ts';
 import { defineAuthCore } from '../auth/core.ts';
 import { SETTINGS } from '../auth/integration-support.ts';
 import { defineAuthModules } from '../auth/module.ts';
 import { SessionService } from '../auth/sessions.ts';
+import { TOTP } from '../auth/settings.ts';
 import { acceptInvite, noInvite } from './accept.ts';
 import { ACCEPT_THROTTLE } from './accept.controller.ts';
 import type { LoginThrottle } from '../auth/throttle.ts';
@@ -34,10 +37,13 @@ import { defineOrgsModule } from './module.ts';
 @Injectable()
 class HeaderAuthenticator implements Authenticator {
   readonly kind = 'session' as const;
-  authenticate(request: AuthRequest): Promise<Principal | null> {
+  constructor(@Inject(DATABASE) private readonly database: ApiDatabase) {}
+  /** The second factor as the session authenticator reads it (T-382): in the person's account scope, before any tenant scope. */
+  async authenticate(request: AuthRequest): Promise<Principal | null> {
     const user = request.headers['x-test-user'];
-    if (typeof user !== 'string') return Promise.resolve(null);
-    return Promise.resolve({ kind: 'user', userId: user, via: 'session', sessionId: null, source: 'web' });
+    if (typeof user !== 'string') return null;
+    const secondFactor = await this.database.user(user, (scope) => hasSecondFactor(scope, user));
+    return { kind: 'user', userId: user, via: 'session', sessionId: null, source: 'web', secondFactor };
   }
 }
 
@@ -69,7 +75,7 @@ function withHeaderAuth(orgs: Type<unknown>): Type<unknown> {
 const testCore = defineAuthCore({ settings: SETTINGS, mailer: { send: () => undefined } });
 /** Small enough to reach in a test: 6 letters a company a day, 3 an address across companies, the real 60 s per address. */
 const TEST_LIMITS: InviteMailLimits = { cooldownMs: 60_000, dailyPerCompany: 6, dailyPerAddress: 3, windowMs: 24 * 3600 * 1000 };
-const CapturingOrgs = withHeaderAuth(defineOrgsModule(testCore, { delivery: capture, inviteLimits: TEST_LIMITS, previewEmail: 'full' }));
+const CapturingOrgs = withHeaderAuth(defineOrgsModule(testCore, { delivery: capture, inviteLimits: TEST_LIMITS, previewEmail: 'full', mfaSwitch: 'own_second_factor' }));
 /** The clock of the apps with the stub authenticator; `later` moves it past the cooldown of an address. */
 let offset = 0;
 const clock = (): Date => new Date(Date.now() + offset);
@@ -77,7 +83,7 @@ const later = (ms = 60_000): void => {
   offset += ms;
 };
 /** The module as shipped (the default delivery: the outbox row of the letter) with the stub authenticator. */
-const ShippedOrgs = withHeaderAuth(defineOrgsModule(testCore, { previewEmail: 'full' }));
+const ShippedOrgs = withHeaderAuth(defineOrgsModule(testCore, { previewEmail: 'full', mfaSwitch: 'own_second_factor' }));
 
 let db: ApiDatabase;
 let app: INestApplication;
@@ -113,7 +119,7 @@ async function startSignin(): Promise<{ app: INestApplication; base: string }> {
       database: db,
       keyring: parseKeyring(KEY),
       logger: createLogger(() => undefined),
-      modules: [auth.auth, { name: 'orgs', module: defineOrgsModule(auth.core, { delivery: capture, previewEmail: 'full' }) }],
+      modules: [auth.auth, { name: 'orgs', module: defineOrgsModule(auth.core, { delivery: capture, previewEmail: 'full', mfaSwitch: 'own_second_factor' }) }],
       trustedProxies: ['127.0.0.1'],
       limits: { address: { limit: 100_000, windowMs: 60_000 }, caller: { limit: 100_000, windowMs: 60_000 } },
     }),
@@ -1285,5 +1291,118 @@ describe('invites', () => {
     for (const token of presented) expect(logged).not.toContain(token);
     expect(logged).not.toContain(address);
     expect(logged).not.toContain('dz_inv_');
+  });
+});
+
+describe('company-required second factor (T-382)', () => {
+  /** The person's TOTP switched on, as /me/mfa/enable leaves it (a sealed secret and the time). */
+  async function withSecondFactor(person: Person): Promise<void> {
+    const totp = enrolTotp(parseKeyring(KEY), { userId: person.userId, issuer: TOTP.issuer, accountName: person.email, digits: TOTP.digits, periodSeconds: TOTP.periodSeconds });
+    await db.user(person.userId, ({ models, transaction }) => models.UserCredential.create({ userId: person.userId, totpSecretEnc: totp.envelope, totpEnabledAt: new Date() }, { transaction }));
+  }
+
+  const settingsOf = (company: Company) =>
+    db.tenant(company.orgId, ({ models, transaction }) => models.OrgSettings.findAll({ attributes: ['orgId', 'mfaRequired'], transaction }));
+
+  /** The second factor as the session authenticator reads it: in the person's account scope (sessions.ts). */
+  const secondFactor = (person: Person) => db.user(person.userId, (scope) => hasSecondFactor(scope, person.userId));
+  /** The check as the pipeline runs it: the second factor read first (one scope at a time), then the tenant scope without a person. */
+  const checked = async (company: Company, member: Person, role: string) => {
+    const has = await secondFactor(member);
+    return db.tenant(company.orgId, async (scope) => ((await companySecondFactorMissing(scope, { role }, SHIPPED_COMPANY_MFA, has)) ? 'refused' : 'passes'));
+  };
+
+  it('every member reads it; a company without a settings row is not required', async () => {
+    const t = await team();
+    expect(await settingsOf(t.company)).toEqual([]);
+    expect(Org.parse((await call(t.org, t.viewer)).body).mfa_required).toBe(false);
+  });
+
+  it('the owner with a second factor switches it on and off: answered, stored (the missing row is made), audited with before and after', async () => {
+    const t = await team();
+    await withSecondFactor(t.owner);
+    const on = await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: true } });
+    expect(on.status).toBe(200);
+    expect(Org.parse(on.body).mfa_required).toBe(true);
+    expect((await settingsOf(t.company)).map((row) => row.mfaRequired)).toEqual([true]);
+    // The pipeline now refuses the engineer without TOTP (app/company-mfa.*); the owner reads it.
+    expect(errorOf(await call(t.org, t.engineer)).code).toBe('mfa_required');
+    expect(Org.parse((await call(t.org, t.owner)).body).mfa_required).toBe(true);
+    const off = await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: false } });
+    expect(Org.parse(off.body).mfa_required).toBe(false);
+    const entries = await audit(t.company, 'orgs.update');
+    expect(entries.map((entry) => entry.diff)).toEqual([
+      { before: { mfaRequired: false }, after: { mfaRequired: true } },
+      { before: { mfaRequired: true }, after: { mfaRequired: false } },
+    ]);
+    expect(entries.every((entry) => entry.actorId === t.owner.userId && entry.objectType === 'org')).toBe(true);
+  });
+
+  it('only the owner: an admin is refused on body.mfa_required, also with the stored value and beside other fields; nothing changes', async () => {
+    const t = await team();
+    await withSecondFactor(t.admin);
+    for (const body of [{ mfa_required: true }, { mfa_required: false }, { name: 'Renamed', mfa_required: true }]) {
+      expect(errorOf(await call(t.org, t.admin, { method: 'PATCH', body }))).toEqual({ code: 'forbidden', field: 'body.mfa_required' });
+    }
+    expect(errorOf(await call(t.org, t.engineer, { method: 'PATCH', body: { mfa_required: true } })).code).toBe('forbidden');
+    expect(errorOf(await call(t.org, t.limited, { method: 'PATCH', body: { mfa_required: true } })).code).toBe('env_scope_denied');
+    expect(Org.parse((await call(t.org, t.owner)).body)).toMatchObject({ name: 'IT', mfa_required: false });
+    expect(await settingsOf(t.company)).toEqual([]);
+    expect(await audit(t.company, 'orgs.update')).toEqual([]);
+    // The admin keeps every other field.
+    expect((await call(t.org, t.admin, { method: 'PATCH', body: { name: 'Renamed' } })).status).toBe(200);
+  });
+
+  it('own_second_factor: an owner without one cannot switch it on (409 on body.mfa_required, nothing written); off passes', async () => {
+    const t = await team();
+    expect(errorOf(await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: true, name: 'Renamed' } }))).toEqual({ code: 'invalid_state', field: 'body.mfa_required' });
+    expect(Org.parse((await call(t.org, t.owner)).body)).toMatchObject({ name: 'IT', mfa_required: false });
+    expect(await settingsOf(t.company)).toEqual([]);
+    expect((await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: false } })).status).toBe(200);
+    // Switched on by another owner who has one: the owner without one is now refused the company altogether (shipped policy: owners
+    // included), switching it off too, until the other owner switches it off.
+    const second = await createPerson(db);
+    await makeOwner(t.company, second);
+    await withSecondFactor(second);
+    expect((await call(t.org, second, { method: 'PATCH', body: { mfa_required: true } })).status).toBe(200);
+    expect(errorOf(await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: false } })).code).toBe('mfa_required');
+    expect(Org.parse((await call(t.org, second, { method: 'PATCH', body: { mfa_required: false } })).body).mfa_required).toBe(false);
+    expect((await call(t.org, t.owner)).status).toBe(200);
+  });
+
+  it('two owners switching it on at once in companies without a settings row: both answered, one row (serialised on the company row)', async () => {
+    for (let round = 0; round < 5; round += 1) {
+      const t = await team();
+      const second = await createPerson(db);
+      await makeOwner(t.company, second);
+      await withSecondFactor(t.owner);
+      await withSecondFactor(second);
+      const answers = await Promise.all([t.owner, second].map((owner) => call(t.org, owner, { method: 'PATCH', body: { mfa_required: true } })));
+      expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+      expect((await settingsOf(t.company)).map((row) => row.mfaRequired)).toEqual([true]);
+    }
+  });
+
+  it('the check of a request on the real policies: without TOTP refused (owners too), with it passes; the tenant scope sees no credentials, the account scope only the own row', async () => {
+    const t = await team();
+    await withSecondFactor(t.engineer);
+    await withSecondFactor(t.owner);
+    // Not required yet: everyone passes.
+    expect(await checked(t.company, t.viewer, 'viewer')).toBe('passes');
+    expect((await call(t.org, t.owner, { method: 'PATCH', body: { mfa_required: true } })).status).toBe(200);
+    expect(await checked(t.company, t.viewer, 'viewer')).toBe('refused');
+    expect(await checked(t.company, t.engineer, 'engineer')).toBe('passes');
+    expect(await checked(t.company, t.owner, 'owner')).toBe('passes');
+    const bareOwner = await createPerson(db);
+    await makeOwner(t.company, bareOwner);
+    expect(await checked(t.company, bareOwner, 'owner')).toBe('refused');
+    // Why the credentials are read in an account scope: the tenant scope of the company (no app.user_id) sees none, not even of members.
+    const fromTenant = await db.tenant(t.company.orgId, ({ models, transaction }) => models.UserCredential.findAll({ attributes: ['userId'], transaction }));
+    expect(fromTenant).toEqual([]);
+    // The account scope of a person sees their own row only.
+    const seen = await db.user(t.viewer.userId, ({ models, transaction }) => models.UserCredential.findAll({ attributes: ['userId'], transaction }));
+    expect(seen.every((row) => row.userId === t.viewer.userId)).toBe(true);
+    expect(await secondFactor(t.engineer)).toBe(true);
+    expect(await secondFactor(t.viewer)).toBe(false);
   });
 });

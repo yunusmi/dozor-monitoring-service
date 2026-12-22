@@ -60,6 +60,8 @@ export function fakeDatabase(members: Readonly<Record<string, TestMember>>, audi
       },
       Org: { findOne: ({ where }: { where: { id?: string } }) => Promise.resolve(where.id === ORG ? { id: ORG, slug: 'acme' } : null) },
       Environment: { findAll: () => Promise.resolve(envIds.map((id) => ({ id }))) },
+      // No settings row: the company does not require a second factor (T-382), so the pipeline reads no credentials.
+      OrgSettings: { findOne: () => Promise.resolve(null) },
       AuditLog: { create: (row: unknown) => Promise.resolve(audits.push(row)) },
     },
   });

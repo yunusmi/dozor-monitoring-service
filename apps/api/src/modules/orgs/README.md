@@ -6,7 +6,7 @@ The action of every route is the one of its descriptor (T-144); no route names i
 |---|---|---|
 | `POST /orgs` | none, `newOrg` | company, settings, environments (core `validateEnvironmentSet`, on-call on for production only), creator as owner; slug found by savepoint retries (`slug.ts`) |
 | `GET /orgs/{org}` | `view` | company-wide: a member limited to some environments is refused (Q-57 open) |
-| `PATCH /orgs/{org}` | `org.settings`, `ai_enabled` also `org.ai` | before/after audited |
+| `PATCH /orgs/{org}` | `org.settings`, `ai_enabled` also `org.ai`, `mfa_required` also `org.mfa_policy` (owner) | before/after audited (the company row and `mfaRequired` of org_settings); `accountRows` (the owner's own credentials for the switch-on rule) |
 | `POST /orgs/{org}/leave` | `org.leave` (reach `self`) | any member, limited too (Q-39 16); company row, then own row, owners locked before counting; the last owner gets 409 `conflict` |
 | `GET /orgs/{org}/members` | `view` | at most 1000, oldest first; Q-57 open, so a limited member is refused |
 | `PATCH /orgs/{org}/members/{user}` | `roles.manage` | core `validateMemberUpdate`; owner rows `FOR NO KEY UPDATE` when the target is an owner |
@@ -74,6 +74,20 @@ Invites:
   fits. Answered in `Invite`, the preview and the company export; the audit snapshots of an invite and of the new member name them.
   Deploy order: migration 0004-11, then the API and the worker (both load the Invite model), then the web (it sends `teams` only
   when the form names some, and reads a missing `Invite.teams` as none).
+
+Company-required second factor (T-382, BUSINESS_LOGIC 1, `org_settings.mfa_required`):
+
+- `GET /orgs/{org}` and every `Org` answer carry `mfa_required`; a company without a settings row (seeds, tests) reads the default of the
+  column, false. Only the owner sends `mfa_required` (`org.mfa_policy`): anyone else is 403 `forbidden` on `body.mfa_required`, also
+  with the stored value and beside other fields, before anything is written. A missing settings row is inserted by the first switch;
+  the company row (NO KEY UPDATE) serialises the switches, so two owners at once never race on that insert.
+- Switching it ON is ruled by `mfaSwitch` of the module options (`mfa-policy.ts`, no default; shipped `own_second_factor`, INTERIM,
+  open product point): the owner needs their own TOTP first, else 409 `invalid_state` on `body.mfa_required`. Off is never refused.
+- The audit entry of the company has `mfaRequired` in before and after (the diff keeps the changed keys only).
+- Enforcement on the use of a session (a member without TOTP refused the company with 403 `mfa_required`, and its sockets) is
+  `auth/company-mfa.ts`; see the README of auth for what is wired and what is not. Switching it on asks the ws module for a
+  company-wide recheck after the COMMIT (`accessChanged(ctx, orgId, null)`); the switch-on rule takes the owner's own second factor from
+  their session (`principal.secondFactor`, read by the authenticator; no second connection, no app.user_id in the tenant scope).
 
 Tests: `pnpm --filter @dozor/api exec vitest run src/modules/orgs` (unit) and, with two slots,
 `DOZOR_IT_DATABASES=dozor_tNNN,dozor_tNNNb pnpm exec vitest run --config test/vitest.integration.config.ts src/modules/orgs` in `apps/api`.

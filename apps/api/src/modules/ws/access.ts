@@ -1,14 +1,18 @@
 // Who is connecting, and what may they subscribe to. Authentication uses the authenticators of the modules (T-030 brings session and
-// bearer; tests bring a stub); the membership is read in a tenant scope of the company the client names, like every request does.
+// bearer; tests bring a stub); the membership is read in a tenant scope of the company the client names, like every request does, and a
+// company that requires a second factor the person has not switched on is closed to them like on HTTP (T-382, auth/company-mfa.ts).
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import { loadMember, StoredAccessError } from '@dozor/database/models/core';
 import { ApiError, type ApiDatabase, type Authenticator, type AuthRequest, readCookie } from '../../app/index.ts';
+import { companySecondFactorMissing, secondFactorOf, SHIPPED_COMPANY_MFA } from '../auth/company-mfa.ts';
 import { resolveSubscription, type Subscription } from './policy.ts';
 
 /** A person on a connection. Only people subscribe: API tokens, agents and one-time tokens are refused (4401). */
 export interface Caller {
   readonly userId: string;
   readonly via: 'session' | 'bearer';
+  /** T-382: TOTP switched on, as the authenticator read it with the session (every recheck authenticates again). */
+  readonly secondFactor: boolean;
 }
 
 /** `cancelled`: the connection that asks is gone; a check still waiting for a slot is skipped (CheckCancelled). */
@@ -22,7 +26,10 @@ export interface AccessChecker {
    * itself failed (the database is down), or ChecksQueueFull / CheckCancelled. `cookieAllowed`: the Origin may use the cookie session.
    */
   authenticate(request: AuthRequest, cookieAllowed: boolean, options?: CheckOptions): Promise<Caller | null>;
-  /** Null: not a member of this company (or it does not exist). Throws like `authenticate`. */
+  /**
+   * Null: not a member of this company (or it does not exist), or a member the company refuses until they switch a second factor on
+   * (T-382; the same 4403, the HTTP requests of the client answer 403 mfa_required). Throws like `authenticate`.
+   */
   subscription(caller: Caller, orgId: string, envIds: readonly string[], options?: CheckOptions): Promise<Subscription | null>;
 }
 
@@ -152,7 +159,7 @@ export class DatabaseAccess implements AccessChecker {
       throw error;
     }
     if (principal === null || principal.kind !== 'user') return null;
-    return { userId: principal.userId.toLowerCase(), via: way };
+    return { userId: principal.userId.toLowerCase(), via: way, secondFactor: secondFactorOf(principal) };
   }
 
   async subscription(caller: Caller, orgId: string, envIds: readonly string[], options: CheckOptions = {}): Promise<Subscription | null> {
@@ -161,6 +168,11 @@ export class DatabaseAccess implements AccessChecker {
         this.database.tenant(orgId.toLowerCase(), async (scope) => {
           const member = await loadMember(scope, caller.userId, 'none');
           if (member === null) return null;
+          // T-382, the check of the request pipeline with the same (shipped) policy; the second factor is the caller's, read with the
+          // session (no second connection while this one is held). A recheck applies it to open subscriptions: the orgs module asks
+          // for a company-wide one when the requirement is switched on.
+          const refused = await companySecondFactorMissing(scope, member, SHIPPED_COMPANY_MFA, caller.secondFactor);
+          if (refused) return null;
           // Archived environments are not environments of the company here (Q-65): nobody subscribes to one, and the recheck that the
           // archive asks for (accessChanged, company-wide) drops the subscriptions that named it, also those of an unlimited member.
           const environments = await scope.models.Environment.findAll({ attributes: ['id'], where: { archivedAt: null }, transaction: scope.transaction });

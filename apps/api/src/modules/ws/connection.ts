@@ -293,8 +293,10 @@ export class Connection {
       this.close(CLOSE.unauthenticated);
       return;
     }
+    // The caller as authenticated now (T-382: a second factor switched off since is seen by the subscriptions below).
+    this.#caller = again;
     for (const [org, held] of [...this.#subscriptions]) {
-      const subscription = await this.context.access.subscription(caller, org, held.requested, this.#checks);
+      const subscription = await this.context.access.subscription(again, org, held.requested, this.#checks);
       if (this.isClosed) return;
       if (subscription === null) {
         this.close(CLOSE.forbidden);

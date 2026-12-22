@@ -458,6 +458,8 @@ function fakeDatabase(roles: Record<string, StoredRole>, audits: unknown[]): Api
           return Promise.resolve({ id, slug: ORGS[id] });
         },
       },
+      // No settings row: the company does not require a second factor (T-382), so the pipeline reads no credentials.
+      OrgSettings: { findOne: () => Promise.resolve(null) },
       AuditLog: { create: (row: unknown) => Promise.resolve(audits.push(row)) },
       AccountAuditLog: { create: (row: unknown) => Promise.resolve(audits.push(row)) },
     },

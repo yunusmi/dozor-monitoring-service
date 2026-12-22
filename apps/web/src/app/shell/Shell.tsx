@@ -6,8 +6,9 @@ import { Tag } from '@dozor/ui/tag';
 import { Eye } from '@phosphor-icons/react/dist/ssr/Eye';
 import { List } from '@phosphor-icons/react/dist/ssr/List';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
-import { Outlet, useRouter } from '@tanstack/react-router';
-import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ShieldCheck } from '@phosphor-icons/react/dist/ssr/ShieldCheck';
+import { Outlet, useRouter, useRouterState } from '@tanstack/react-router';
+import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { OfflineBanner } from '../../features/states/Banners';
 import { Boundary } from '../Boundary';
@@ -15,6 +16,7 @@ import { appMessages } from '../i18n/app-messages';
 import { ErrorPage, PendingPage } from '../router/pages';
 import { usePageTitle } from '../router/title';
 import { useServices, useSessionState } from '../services';
+import { SECOND_FACTOR_SETUP_PATH } from '../session/second-factor';
 import { DesktopAlerts } from './DesktopAlerts';
 import { shellMessages } from './shell-messages';
 import { ShellSlotContext, useLayout, type Layout } from './layout';
@@ -72,12 +74,33 @@ function NavGroup({ layout, onNavigate }: { layout: Layout | 'drawer'; onNavigat
  * The banner slot above the page: what is true of the whole app, not of one screen. Today: no network (shown only while the browser has
  * none; "retry" asks the data again) and features that failed to load. Quiet when there is nothing to say.
  */
+/**
+ * T-382: a company refused the person for a missing second factor; the app has sent them to the setup. Shown until they leave the setup
+ * page (the next refused company call raises it again).
+ */
+function SecondFactorBanner() {
+  const t = appMessages.useT();
+  const { secondFactor } = useServices();
+  const raised = useSyncExternalStore(secondFactor.subscribe, secondFactor.isRaised, secondFactor.isRaised);
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  useEffect(() => {
+    if (pathname !== SECOND_FACTOR_SETUP_PATH) secondFactor.clear();
+  }, [pathname, secondFactor]);
+  if (!raised) return null;
+  return (
+    <Banner tone="notice" announce="polite" icon={<ShieldCheck size={18} />} title={t('secondFactorTitle')}>
+      {t('secondFactorText')}
+    </Banner>
+  );
+}
+
 function ShellBanners({ failed }: { failed: number }) {
   const t = appMessages.useT();
   const router = useRouter();
   const queryClient = useQueryClient();
   return (
     <div className="app-banners">
+      <SecondFactorBanner />
       <OfflineBanner onRetry={() => { void router.invalidate(); void queryClient.refetchQueries({ type: 'active' }); }} />
       {failed > 0 && (
         <Banner

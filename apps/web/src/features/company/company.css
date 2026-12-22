@@ -20,6 +20,7 @@
 .company-row-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .company-row-title { font-size: 13px; }
 .company-row-sub { font-size: 12px; overflow-wrap: anywhere; }
+.company-mfa { display: flex; flex-direction: column; gap: 4px; }
 @media (max-width: 768px) {
   .company-usage { grid-template-columns: minmax(0, 1fr); }
   .company-fields { grid-template-columns: minmax(0, 1fr); }

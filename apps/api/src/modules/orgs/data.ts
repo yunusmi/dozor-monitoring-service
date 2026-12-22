@@ -70,7 +70,7 @@ export async function ownerCount(scope: ModelScope, lock: boolean): Promise<numb
   return rows.length;
 }
 
-export function orgResponse(row: OrgRow): z.input<typeof OrgResponse> {
+export function orgResponse(row: OrgRow, mfaRequired: boolean): z.input<typeof OrgResponse> {
   return {
     id: row.id,
     name: row.name,
@@ -79,7 +79,19 @@ export function orgResponse(row: OrgRow): z.input<typeof OrgResponse> {
     timezone: row.timezone,
     ai_enabled: row.aiEnabled,
     created_at: row.createdAt.toISOString(),
+    mfa_required: mfaRequired,
   };
+}
+
+/**
+ * Sets `org_settings.mfa_required` (T-382). The caller holds the company row NO KEY UPDATE (loadOrg 'change'), which serialises every
+ * change of the settings, so the missing row of an older company is inserted here without a race (the INSERT takes FOR KEY SHARE on
+ * the company row, which does not conflict with the caller's own lock).
+ */
+export async function storeMfaRequired(scope: TenantScope<ApiModels>, mfaRequired: boolean): Promise<void> {
+  const { models, transaction, orgId } = scope;
+  const [updated] = await models.OrgSettings.update({ mfaRequired }, { where: { orgId }, transaction });
+  if (updated === 0) await models.OrgSettings.create({ orgId, mfaRequired }, { transaction });
 }
 
 /** The company of the scope; a missing row inside its own tenant scope is a defect (the pipeline resolved it). */

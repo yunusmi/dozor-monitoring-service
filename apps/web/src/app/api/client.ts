@@ -15,6 +15,11 @@ export interface ApiClientOptions {
   maxBodyBytes?: number;
   /** Called ONCE per signed-in period when the server says the session is gone (401 unauthenticated). */
   onUnauthenticated?: () => void;
+  /**
+   * T-382: called on every 403 `mfa_required` of the CURRENT session: a company requires two-factor authentication the person has not
+   * switched on. The session stays (it is no 401); the handler sends the person to the setup (session/second-factor.ts).
+   */
+  onSecondFactorRequired?: () => void;
   fetch?: typeof fetch;
   /** Source of `document.cookie`; replaceable in tests. */
   cookies?: () => string;
@@ -307,6 +312,8 @@ export class ApiClient {
         if (response.status === 401 && err.code === 'unauthenticated' && options.skipUnauthenticatedHandler !== true) {
           this.fireUnauthenticated(epoch);
         }
+        // The epoch is current here (an answer of an older session was dropped above).
+        if (response.status === 403 && err.code === 'mfa_required') this.opts.onSecondFactorRequired?.();
         throw err;
       }
       try {

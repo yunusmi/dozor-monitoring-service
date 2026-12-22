@@ -71,7 +71,7 @@ const incident = (id: string, envId: string, rootServiceId: string | null, start
   db.insert('Incident', { orgId: ORG, id, envId, rootServiceId, startedAt: new Date(db.now.getTime() + startsAfterMs) });
 
 beforeAll(async () => {
-  db = new MemoryDb(['Deploy', 'Incident', 'IncidentEvent']);
+  db = new MemoryDb(['Deploy', 'Incident', 'IncidentEvent', 'OrgSettings']);
   ({ app, base } = await startApi(db.database(), [apiModule]));
 });
 afterAll(async () => {
@@ -195,7 +195,7 @@ describe('link to incidents (core findDeployLink, 30 minutes)', () => {
 
 describe('fail closed', () => {
   it('without the ops models (T-023) the answer is 500 and nothing is written', async () => {
-    const bare = new MemoryDb([]);
+    const bare = new MemoryDb(['OrgSettings']);
     bare.tables = structuredClone(db.tables);
     const started = await startApi(bare.database(), [apiModule]);
     try {

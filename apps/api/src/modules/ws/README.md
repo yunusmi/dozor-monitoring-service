@@ -26,6 +26,11 @@ the session ended, 4403 no membership (also a company that does not exist, or a 
 - `subscribe` reads the membership and the environments in a **tenant scope of the named company** (RLS), like every request.
   No membership: 4403. The subscription gets `env_ids ∩ member scope ∩ environments of the company`; an asked environment outside it
   is dropped silently (an old list in a tab), it is never subscribed.
+- A company that requires a second factor (T-382, `org_settings.mfa_required`) gives no subscription (4403) to a member without
+  TOTP, owners included (the shipped policy of `auth/company-mfa.ts`, the same as the HTTP check, which answers 403 `mfa_required`).
+  The second factor is the caller's, read by the session authenticator with the session (`Caller.secondFactor`; every recheck
+  authenticates again): the check takes no second connection. The orgs module asks for a company-wide recheck when the requirement
+  is switched on, which closes open subscriptions of such members.
 - Delivery (`policy.ts` `mayReceive`): the company of the event must be the subscription's; an event of an environment needs that
   environment; an event without environment (`env_id: null`) goes to unlimited members, and to limited members only for
   company-wide objects (`schedule.changed`), following core `objectView` (an object in no environment is hidden from them).

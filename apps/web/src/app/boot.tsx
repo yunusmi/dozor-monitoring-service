@@ -12,6 +12,7 @@ import { loadFeatures, type FeatureRegistry, type ModuleLoaders } from './featur
 import { buildRouter, type AppRouter } from './router/buildRouter';
 import type { AppServices } from './services';
 import { createHttpBootstrap } from './session/http-bootstrap';
+import { SecondFactorNotice, secondFactorTarget } from './session/second-factor';
 import { SessionStore } from './session/store';
 import type { SessionBootstrap } from './session/types';
 
@@ -56,11 +57,20 @@ export async function createApp(options: BootOptions): Promise<BootResult> {
   const queryClient = createQueryClient();
 
   let session: SessionStore | null = null;
+  // Set once the router exists: a refused company call before that only raises the notice.
+  let appRouter: AppRouter | null = null;
+  const secondFactor = new SecondFactorNotice();
   const api = new ApiClient({
     baseUrl: options.apiBase,
     csrf: options.csrf,
     ...(options.fetch ? { fetch: options.fetch } : {}),
     onUnauthenticated: () => { session?.markSignedOut(); },
+    // T-382: a company requires 2FA the person has not switched on: to the setup with a notice, the session kept.
+    onSecondFactorRequired: () => {
+      secondFactor.raise();
+      const target = appRouter === null ? null : secondFactorTarget(appRouter.state.location.pathname);
+      if (appRouter !== null && target !== null) void appRouter.navigate({ to: target });
+    },
     // X-Dozor-Org on company paths without {org} (Q-46): the company the shell is on, none before the session knows one. Screens get a
     // client bound to the company they render (useApi, ApiClient.forCompany), which also stops asking once the shell has moved on.
     company: () => {
@@ -71,8 +81,9 @@ export async function createApp(options: BootOptions): Promise<BootResult> {
   const bootstrap = options.bootstrap ?? createHttpBootstrap({ client: api, companiesPath: options.companiesPath });
   session = new SessionStore(bootstrap);
   const createChannel = 'createChannel' in options ? options.createChannel : browserChannel();
-  const services: AppServices = { api, session, bootstrap, registry, createChannel };
+  const services: AppServices = { api, session, bootstrap, registry, createChannel, secondFactor };
   const router = buildRouter({ services, ...(options.history ? { history: options.history } : {}), ...(options.loginPath !== undefined ? { loginPath: options.loginPath } : {}) });
+  appRouter = router;
 
   const wsUrl = options.wsUrl;
   const realtime: RealtimeConfig | null =

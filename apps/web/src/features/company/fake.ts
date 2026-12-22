@@ -4,6 +4,8 @@ import { FAKE_SNAPSHOT } from '../../app/session/fake';
 
 export interface FakeCompany extends CompanySource {
   readonly calls: string[];
+  /** Every patch sent, in order (what the screen asked the server to change). */
+  readonly patches: CompanyPatch[];
   /** The Idempotency-Key of every attempt to leave, failed ones too. */
   readonly leaves: string[];
   readonly info: () => CompanyInfo;
@@ -26,6 +28,7 @@ export const SAMPLE_INFO: CompanyInfo = {
   region: 'eu',
   timezone: 'Europe/Moscow',
   ai_enabled: true,
+  mfa_required: false,
   created_at: '2026-06-01T10:00:00.000Z',
 };
 
@@ -43,6 +46,7 @@ export function createFakeCompanySource(options: FakeCompanyOptions = {}): FakeC
   let info = options.info ?? SAMPLE_INFO;
   const members = options.members ?? SAMPLE_MEMBERS;
   const calls: string[] = [];
+  const patches: CompanyPatch[] = [];
   const leaves: string[] = [];
   const enter = (call: string): Promise<void> => {
     calls.push(call);
@@ -51,12 +55,14 @@ export function createFakeCompanySource(options: FakeCompanyOptions = {}): FakeC
   };
   return {
     calls,
+    patches,
     leaves,
     info: () => info,
     async get() { await enter('get'); return info; },
     async update(patch: CompanyPatch) {
+      patches.push(patch);
       await enter('update');
-      info = { ...info, ...(patch.name === undefined ? {} : { name: patch.name }), ...(patch.timezone === undefined ? {} : { timezone: patch.timezone }), ...(patch.aiEnabled === undefined ? {} : { ai_enabled: patch.aiEnabled }) };
+      info = { ...info, ...(patch.name === undefined ? {} : { name: patch.name }), ...(patch.timezone === undefined ? {} : { timezone: patch.timezone }), ...(patch.aiEnabled === undefined ? {} : { ai_enabled: patch.aiEnabled }), ...(patch.mfaRequired === undefined ? {} : { mfa_required: patch.mfaRequired }) };
       return info;
     },
     async usage() {

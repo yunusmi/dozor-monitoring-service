@@ -62,8 +62,79 @@ class FakeServicesSource(private val latencyMillis: Long = 0) : ServicesSource {
         }
     }
 
+    // ---- M4: checks, silence, run now (the company is ignored, like the other fakes: a demo has one data set) ----
+
+    /** Test hook: the next action (silence or run) fails with this, then the hook clears. */
+    @Volatile
+    var failNextAction: ApiException? = null
+
+    /** Every action that reached the "server": kind, id, Idempotency-Key. */
+    val actions: MutableList<Triple<String, String, String>> = java.util.Collections.synchronizedList(ArrayList())
+
+    private val windows = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun check(id: String, kind: String, target: String, runFrom: List<String>, p95: Int?, state: CheckState, interval: Int? = 30) =
+        ServiceCheck(id, kind, target, interval, runFrom, CheckEnvs.OfService, p95, state)
+
+    private fun checksOf(serviceId: String, envId: String?): List<ServiceCheck> {
+        val prod = envId == null || envId == "env-prod"
+        val d = defs.firstOrNull { it.id == serviceId } ?: throw ApiException(ApiErrorCode.NOT_FOUND, 404)
+        val short = d.id.removePrefix("svc-")
+        return when {
+            // The mockup's gateway: four endpoints, one failing; two of them run through the agent, so "Проверить сейчас" asks which.
+            d.id == "svc-gateway" -> listOf(
+                check("chk-gw-api", "http", "GET /api", CLOUD, 92, CheckState.UP),
+                check("chk-gw-push", "http", "GET /push-api/health", listOf(AGENT), if (prod) 210 else 120, if (prod) CheckState.DOWN else CheckState.UP),
+                check("chk-gw-notify", "http", "GET /notifications-api/health", listOf(AGENT), 140, CheckState.UP),
+                check("chk-gw-ping", "http", "POST /api/v1/ping", CLOUD, 61, CheckState.UP),
+            )
+            d.type == "http" -> listOf(check("chk-$short-health", "http", "GET /health", CLOUD, 80 + short.length * 7, CheckState.UP))
+            d.type == "postgres" -> listOf(check("chk-$short", "postgres", "db.internal:5432/main", listOf(AGENT), 18, CheckState.UP))
+            d.type == "redis" -> listOf(check("chk-$short", "redis", "cache.internal:6379", listOf(AGENT), 2, CheckState.UP))
+            d.type == "cron" -> listOf(check("chk-$short", "heartbeat", "0 3 * * * \u00b7 Europe/Moscow", emptyList(), null, CheckState.UP, interval = null))
+            d.type == "k8s" -> emptyList()
+            else -> listOf(check("chk-$short", "tcp", "$short.internal:443", CLOUD, 40, CheckState.UP))
+        }
+    }
+
+    override suspend fun checks(companyId: String, serviceId: String, envId: String?): List<ServiceCheck> {
+        gate()
+        if (envId != null && environments.none { it.id == envId }) throw ApiException(ApiErrorCode.NOT_FOUND, 404)
+        return checksOf(serviceId, envId)
+    }
+
+    override suspend fun silence(companyId: String, plan: SilencePlan, idempotencyKey: String) {
+        gate()
+        failNextAction?.let { failNextAction = null; throw it }
+        if (defs.none { it.id == plan.serviceId }) throw ApiException(ApiErrorCode.VALIDATION_FAILED, 400, field = "body.service_ids")
+        if (plan.endsAtMillis <= plan.startsAtMillis) throw ApiException(ApiErrorCode.VALIDATION_FAILED, 400, field = "body.ends_at")
+        actions += Triple("silence", plan.serviceId, idempotencyKey)
+        windows.merge(plan.serviceId, plan.endsAtMillis) { a, b -> maxOf(a, b) }
+    }
+
+    override suspend fun silencedUntil(companyId: String, serviceId: String, nowMillis: Long): Long? {
+        gate()
+        return windows[serviceId]?.takeIf { it > nowMillis }
+    }
+
+    override suspend fun runCheck(companyId: String, checkId: String, idempotencyKey: String): RunReport {
+        gate()
+        failNextAction?.let { failNextAction = null; throw it }
+        val check = defs.asSequence().flatMap { checksOf(it.id, null) }.firstOrNull { it.id == checkId }
+            ?: throw ApiException(ApiErrorCode.NOT_FOUND, 404)
+        // As the API (T-253): a check without an agent location (cloud only, heartbeat) is 409 and nothing is sent.
+        if (!check.runsOnAgent) throw ApiException(ApiErrorCode.INVALID_STATE, 409)
+        actions += Triple("run", checkId, idempotencyKey)
+        return RunReport(sent = check.agentLocations.size, asked = check.agentLocations.size)
+    }
+
     private suspend fun gate() {
         if (latencyMillis > 0) delay(latencyMillis)
         if (offline) throw ApiException(ApiErrorCode.NETWORK)
+    }
+
+    private companion object {
+        val CLOUD = listOf("fra", "hel")
+        const val AGENT = "agent:aaaaaaaa-0000-4000-8000-000000000001"
     }
 }

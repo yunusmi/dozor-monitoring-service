@@ -14392,7 +14392,7 @@
         "apps/android/app/src/main/res/drawable/ph_play.xml",
         "apps/android/app/src/main/res/drawable/ph_bell_slash.xml"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "per mockup",
         "unit tests; builds"
@@ -14400,7 +14400,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "mobile",
       "claimedAt": "2026-12-21T23:54:55.971Z"
     },

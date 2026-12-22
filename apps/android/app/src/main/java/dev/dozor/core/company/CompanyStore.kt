@@ -285,12 +285,17 @@ class CompanyStore(
     }
 
     /**
-     * The offline cache moves to the new scope BEFORE the generation does, so a view model of the new company that starts on the bump
-     * already reads and writes the new scope; a switch wipes the old company's lists first.
+     * Order matters for the offline cache:
+     *  1. [current] (what `X-Dozor-Org` carries) moves first, so a cache ticket for the new company can only be taken once requests
+     *     already name it: a refresh of the old company's view model never gets a ticket of the new one for an answer of the old one.
+     *     A ticket of the old company taken before is voided by the wipe/enter that follows.
+     *  2. The cache moves to the new scope (a switch wipes the old company's lists first).
+     *  3. Then [_state] becomes Ready, which is what creates the new company's view models, and the generation moves.
      */
     private suspend fun choose(company: Company, companies: List<Company>, confirmed: Boolean = true) {
         val o = owner ?: return
         val previous = current
+        current = company.id
         val cacheScope = CacheScope(o, company.id)
         when {
             previous == company.id -> offline.enter(cacheScope) // the same scope: nothing changes
@@ -300,7 +305,6 @@ class CompanyStore(
             }
             else -> offline.enter(cacheScope)
         }
-        current = company.id
         _state.value = CompanyState.Ready(company, companies, confirmed)
         // An unconfirmed company is the stored choice itself: nothing to write.
         val stored = choices.read()

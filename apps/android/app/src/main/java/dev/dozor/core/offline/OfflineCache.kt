@@ -168,7 +168,9 @@ class OfflineCache(
     private suspend fun <T> saveLocked(ticket: CacheTicket, slot: CacheSlot, serializer: KSerializer<T>, value: T, atMillis: Long): Boolean =
         mutex.withLock {
             if (!valid(ticket)) return@withLock false
-            val old = envelope(slot)
+            // A stored slot "from the future" (the phone's clock was moved back) is never shown by load(), so it counts as absent here
+            // too; otherwise it would block every save of this list.
+            val old = envelope(slot)?.takeIf { it.savedAt <= clock() + MAX_FUTURE_SKEW_MILLIS }
             if (old != null && old.owner == ticket.scope.owner && old.org == ticket.scope.companyId && old.savedAt > atMillis) {
                 return@withLock false // an older answer arrived late
             }

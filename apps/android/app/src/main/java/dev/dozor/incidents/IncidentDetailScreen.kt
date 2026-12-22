@@ -193,15 +193,14 @@ private fun DetailBody(
                 color = c.onProblem,
             )
         }
-        if (state.error != null) {
-            Text(stringResource(R.string.detail_load_failed), style = Dozor.type.caption, color = c.onProblem)
-        }
+        // A failed reload is said by the stale banner above (T-397), with the time of what is shown.
 
         DozorButton(stringResource(R.string.detail_actions), onClick = onOpenActions, busy = state.busy)
 
         Column(verticalArrangement = Arrangement.spacedBy(DozorSpacing.s4)) {
             Kicker(stringResource(R.string.timeline_title))
-            if (detail.timeline.isEmpty()) {
+            // The row of the list standing in offline has no timeline yet; the note above says it loads later.
+            if (detail.timeline.isEmpty() && !state.partial) {
                 Text(stringResource(R.string.timeline_empty), style = Dozor.type.body, color = c.textSecondary)
             }
             detail.timeline.forEach { TimelineRow(it) }

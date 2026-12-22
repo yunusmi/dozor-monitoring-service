@@ -6,6 +6,7 @@ import dev.dozor.core.offline.CacheScope
 import dev.dozor.core.offline.CacheSlot
 import dev.dozor.core.offline.MemoryOfflineStorage
 import dev.dozor.core.offline.OfflineCache
+import dev.dozor.core.offline.OfflineStorage
 import dev.dozor.core.offline.Payload
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -183,6 +184,36 @@ class CompanyStoreOfflineTest {
         assertFalse(cache.saveNow(old, CacheSlot.SERVICES, Payload.serializer(), Payload(listOf("late a1")), now))
         assertTrue(saveNow())
         assertEquals(Payload(listOf("x")), loadNow())
+    }
+
+    /** Watches every disk call the cache makes while the store switches company. */
+    private class WatchingStorage(private val inner: MemoryOfflineStorage, private val watch: () -> Unit) : OfflineStorage {
+        override suspend fun read(name: String, maxBytes: Int): String? = inner.read(name, maxBytes).also { watch() }
+        override suspend fun write(name: String, text: String) = inner.write(name, text).also { watch() }
+        override suspend fun delete(name: String) = inner.delete(name).also { watch() }
+    }
+
+    @Test
+    fun aTicketOfTheNewCompanyExistsOnlyOnceRequestsNameIt() = runBlocking {
+        // While the cache moves (wipe, enter), whenever a ticket names a company, the header (currentId) already names that company:
+        // an old view model's refresh can never take a ticket of the new company for a request that still carries the old one.
+        lateinit var watched: CompanyStore
+        lateinit var watchedCache: OfflineCache
+        val seen = ArrayList<Pair<String?, String?>>()
+        watchedCache = OfflineCache(WatchingStorage(storage) {
+            seen += watchedCache.ticket()?.scope?.companyId to watched.currentId()
+        }, { now }, io = Dispatchers.Unconfined)
+        watched = newStore(watchedCache)
+        watched.started("ru", "u-1")
+        watched.select("a1")
+        seen.clear()
+        watched.select("b2")
+        assertTrue(seen.isNotEmpty())
+        for ((ticketCompany, header) in seen) {
+            if (ticketCompany != null) assertEquals(ticketCompany, header)
+        }
+        assertTrue(seen.all { it.second == "b2" }) // the header moved before the cache did
+        assertEquals("b2", watchedCache.ticket()?.scope?.companyId)
     }
 
     @Test

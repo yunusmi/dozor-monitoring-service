@@ -120,7 +120,6 @@
     <string name="countdown_due">Escalating now…</string>
     <string name="detail_escalated">Already handed to the next level.</string>
     <string name="detail_actions">Actions</string>
-    <string name="detail_load_failed">Could not load the incident.</string>
     <string name="timeline_title">Timeline</string>
     <string name="timeline_empty">No events yet.</string>
     <string name="timeline_opened">Incident opened</string>

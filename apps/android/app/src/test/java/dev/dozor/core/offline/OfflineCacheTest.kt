@@ -141,6 +141,17 @@ class OfflineCacheTest {
     }
 
     @Test
+    fun aSlotSavedInTheFutureNeverBlocksTheNextSave() {
+        // Saved while the phone's clock ran ahead; the clock is now back to normal.
+        assertTrue(save(anna, Payload(listOf("ahead")), at = now + OfflineCache.MAX_FUTURE_SKEW_MILLIS + 1))
+        assertTrue(save(anna, Payload(listOf("now")), at = now))
+        assertEquals(Cached(Payload(listOf("now")), now), load())
+        // Within the allowed skew a stored slot is trusted and an older answer is still refused.
+        assertTrue(save(anna, Payload(listOf("skew")), at = now + OfflineCache.MAX_FUTURE_SKEW_MILLIS))
+        assertFalse(save(anna, Payload(listOf("older")), at = now))
+    }
+
+    @Test
     fun anOlderAnswerNeverReplacesANewerOne() {
         assertTrue(save(anna, Payload(listOf("new")), at = now))
         assertFalse(save(anna, Payload(listOf("old")), at = now - 1))

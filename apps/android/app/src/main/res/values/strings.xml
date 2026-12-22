@@ -131,7 +131,6 @@
     <string name="countdown_due">Эскалация выполняется…</string>
     <string name="detail_escalated">Инцидент уже передан следующему уровню.</string>
     <string name="detail_actions">Действия</string>
-    <string name="detail_load_failed">Не удалось загрузить инцидент.</string>
     <string name="timeline_title">Хронология</string>
     <string name="timeline_empty">Событий пока нет.</string>
     <string name="timeline_opened">Инцидент открыт</string>

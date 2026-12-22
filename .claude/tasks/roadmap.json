@@ -13814,7 +13814,7 @@
         "apps/api/test/vitest.integration.config.ts",
         "apps/api/src/modules/ws/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "only the owner switches it, audited",
         "a member without 2FA is sent to set it up and cannot use the company until then",

@@ -3,9 +3,9 @@ import { Controller, Inject } from '@nestjs/common';
 import { can, isProductionEnvironment, validateEnvironmentSet, validateMemberLeave } from '@dozor/core/config';
 import { orgsCreate, orgsGet, orgsLeave, orgsUpdate } from '@dozor/contracts/orgs';
 import { fromEnvScope, toEnvScope } from '@dozor/database/models/core';
-import { type ApiDatabase, ApiError, auditSnapshot, Ctx, DATABASE, FoundationError, Route, type RequestContext } from '../../app/index.ts';
+import { ApiError, auditSnapshot, Ctx, FoundationError, Route, type RequestContext } from '../../app/index.ts';
 import { ACCESS_CHANGES, type AccessChanges, announceAccessChange } from './access-changes.ts';
-import { loadMfaRequired, type SecondFactorReader, secondFactorReader } from '../auth/company-mfa.ts';
+import { loadMfaRequired, secondFactorOf } from '../auth/company-mfa.ts';
 import { findMembership, loadOrg, memberOf, memberSnapshot, orgResponse, ownerCount, storeMfaRequired, tenantOf } from './data.ts';
 import { environmentSetError, refuse } from './errors.ts';
 import { MFA_SWITCH, type MfaSwitchRule, mfaSwitchRefusal } from './mfa-policy.ts';
@@ -20,16 +20,10 @@ function orgSnapshot(row: Parameters<typeof auditSnapshot>[0], mfaRequired: bool
 
 @Controller()
 export class OrgsController {
-  /** The owner's own second factor for the switch-on rule (T-382): read in their account scope, the tenant scope has no app.user_id. */
-  readonly #secondFactor: SecondFactorReader;
-
   constructor(
     @Inject(ACCESS_CHANGES) private readonly access: AccessChanges,
     @Inject(MFA_SWITCH) private readonly mfaSwitch: MfaSwitchRule,
-    @Inject(DATABASE) database: ApiDatabase,
-  ) {
-    this.#secondFactor = secondFactorReader(database);
-  }
+  ) {}
 
   /**
    * A new company in ONE transaction: the company with a free slug, its settings, the environments (production mandatory), the creator
@@ -70,7 +64,7 @@ export class OrgsController {
    * Name and time zone: org.settings; the AI switch also needs org.ai (both owner and admin today, checked apart all the same); the
    * company-required second factor needs org.mfa_policy (owner only, T-382), whatever value is sent. Every check of a field comes
    * before any write. The company row is locked first (NO KEY UPDATE), which also serialises the changes of org_settings. The owner's
-   * own credentials for the switch-on rule (mfa-policy.ts) are read in their account scope, only when the requirement is turned on.
+   * own second factor for the switch-on rule (mfa-policy.ts) is the one their session was authenticated with (no second connection).
    */
   @Route(orgsUpdate)
   async update(@Ctx() ctx: RequestContext<typeof orgsUpdate>): Promise<unknown> {
@@ -89,7 +83,7 @@ export class OrgsController {
     const before = orgSnapshot(stored, storedMfa);
     if (mfaRequired !== undefined) {
       const turningOn = mfaRequired && !storedMfa;
-      const refusal = mfaSwitchRefusal(this.mfaSwitch, turningOn, turningOn && (await this.#secondFactor(member.userId)));
+      const refusal = mfaSwitchRefusal(this.mfaSwitch, turningOn, turningOn && secondFactorOf(ctx.principal));
       if (refusal !== null) {
         throw new ApiError('invalid_state', 'switch on your own second factor before requiring it from the company', { field: 'body.mfa_required' });
       }

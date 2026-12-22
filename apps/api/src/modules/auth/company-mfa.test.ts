@@ -2,7 +2,8 @@
 // The reads against the real policies of org_settings and user_credentials: orgs.integration.ts and app/company-mfa.integration.ts.
 import type { TenantScope } from '@dozor/database/client';
 import { describe, expect, it } from 'vitest';
-import type { ApiDatabase, ApiModels } from '../../app/tokens.ts';
+import type { Principal } from '../../app/auth.ts';
+import type { ApiModels } from '../../app/tokens.ts';
 import {
   checkCompanyMfaPolicy,
   companyMfaRefused,
@@ -10,7 +11,8 @@ import {
   EXISTING_SESSION_GRACES,
   OWNERS_UNDER_COMPANY_MFA,
   companySecondFactorMissing,
-  secondFactorReader,
+  hasSecondFactor,
+  secondFactorOf,
   SHIPPED_COMPANY_MFA,
 } from './company-mfa.ts';
 
@@ -61,11 +63,8 @@ describe('the policy is a parameter without a default', () => {
   });
 });
 
-/**
- * A tenant scope with org_settings only (it has no credentials to read: the tenant scope carries no app.user_id), and a reader of the
- * second factor; both record what was asked.
- */
-function fakeScope(settings: { mfaRequired: boolean } | null, secondFactor: boolean) {
+/** A tenant scope with org_settings only (the tenant scope carries no app.user_id: no credentials there); records what was asked. */
+function fakeScope(settings: { mfaRequired: boolean } | null) {
   const asked: string[] = [];
   const scope = {
     orgId: '0190a5b0-0000-7000-8000-0000000000aa',
@@ -74,77 +73,62 @@ function fakeScope(settings: { mfaRequired: boolean } | null, secondFactor: bool
       OrgSettings: { findOne: (options: { where: Record<string, unknown> }) => { asked.push(`settings:${String(options.where['orgId'])}`); return Promise.resolve(settings); } },
     },
   };
-  const read = (userId: string) => {
-    asked.push(`second factor:${userId}`);
-    return Promise.resolve(secondFactor);
-  };
-  return { scope: scope as unknown as TenantScope<ApiModels>, read, asked };
+  return { scope: scope as unknown as TenantScope<ApiModels>, asked };
 }
 
 const MEMBER = { userId: '0190a5b0-0000-7000-8000-000000000001', role: 'engineer' };
 
 describe('the check of a request', () => {
-  it('not required (or no settings row): passes after one read, the second factor is not read', async () => {
+  it('not required (or no settings row): passes after one read of the settings, whatever the second factor', async () => {
     for (const settings of [{ mfaRequired: false }, null]) {
-      const { scope, read, asked } = fakeScope(settings, false);
-      expect(await companySecondFactorMissing(scope, MEMBER, EVERYONE, read)).toBe(false);
-      expect(asked).toEqual([`settings:${scope.orgId}`]);
+      for (const secondFactor of [true, false]) {
+        const { scope, asked } = fakeScope(settings);
+        expect(await companySecondFactorMissing(scope, MEMBER, EVERYONE, secondFactor)).toBe(false);
+        expect(asked).toEqual([`settings:${scope.orgId}`]);
+      }
     }
   });
 
-  it('required and TOTP on: passes; the second factor of the member is read', async () => {
-    const { scope, read, asked } = fakeScope({ mfaRequired: true }, true);
-    expect(await companySecondFactorMissing(scope, MEMBER, EVERYONE, read)).toBe(false);
-    expect(asked).toEqual([`settings:${scope.orgId}`, `second factor:${MEMBER.userId}`]);
-  });
-
-  it('required and no second factor: refused', async () => {
-    const { scope, read } = fakeScope({ mfaRequired: true }, false);
-    expect(await companySecondFactorMissing(scope, MEMBER, EVERYONE, read)).toBe(true);
+  it('required: refused without a second factor, passes with one; one read of the settings and nothing else', async () => {
+    const without = fakeScope({ mfaRequired: true });
+    expect(await companySecondFactorMissing(without.scope, MEMBER, EVERYONE, false)).toBe(true);
+    const withOne = fakeScope({ mfaRequired: true });
+    expect(await companySecondFactorMissing(withOne.scope, MEMBER, EVERYONE, true)).toBe(false);
+    expect(withOne.asked).toEqual([`settings:${withOne.scope.orgId}`]);
   });
 
   it('owners exempt: the owner passes without TOTP, an admin does not', async () => {
-    const owner = fakeScope({ mfaRequired: true }, false);
-    expect(await companySecondFactorMissing(owner.scope, { ...MEMBER, role: 'owner' }, OWNERS_FREE, owner.read)).toBe(false);
-    const admin = fakeScope({ mfaRequired: true }, false);
-    expect(await companySecondFactorMissing(admin.scope, { ...MEMBER, role: 'admin' }, OWNERS_FREE, admin.read)).toBe(true);
+    expect(await companySecondFactorMissing(fakeScope({ mfaRequired: true }).scope, { role: 'owner' }, OWNERS_FREE, false)).toBe(false);
+    expect(await companySecondFactorMissing(fakeScope({ mfaRequired: true }).scope, { role: 'admin' }, OWNERS_FREE, false)).toBe(true);
   });
 
-  it('a failed read is passed on, never taken for "not required" or for a second factor', async () => {
-    const { scope, read } = fakeScope(null, false);
-    const broken = { ...scope, models: { OrgSettings: { findOne: () => Promise.reject(new Error('db down')) } } } as unknown as TenantScope<ApiModels>;
-    await expect(companySecondFactorMissing(broken, MEMBER, EVERYONE, read)).rejects.toThrow('db down');
-    const required = fakeScope({ mfaRequired: true }, false);
-    await expect(companySecondFactorMissing(required.scope, MEMBER, EVERYONE, () => Promise.reject(new Error('pool timeout')))).rejects.toThrow('pool timeout');
+  it('a failed read is passed on, never taken for "not required"', async () => {
+    const broken = { ...fakeScope(null).scope, models: { OrgSettings: { findOne: () => Promise.reject(new Error('db down')) } } } as unknown as TenantScope<ApiModels>;
+    await expect(companySecondFactorMissing(broken, MEMBER, EVERYONE, false)).rejects.toThrow('db down');
   });
 });
 
-describe('the reader of the second factor', () => {
-  /** A database whose account scope answers the given credentials row; records the person of every scope opened. */
-  function fakeDb(credentials: { totpEnabledAt?: Date | null } | null) {
-    const opened: string[] = [];
-    const asked: unknown[] = [];
-    const db = {
-      tenant: () => Promise.reject(new Error('no tenant scope here')),
-      user: (userId: string, fn: (scope: unknown) => Promise<unknown>) => {
-        opened.push(userId);
-        return fn({ userId, transaction: {}, models: { UserCredential: { findOne: (options: { where: unknown }) => { asked.push(options.where); return Promise.resolve(credentials); } } } });
-      },
-    };
-    return { db: db as unknown as ApiDatabase, opened, asked };
-  }
+describe('the second factor of the authentication', () => {
+  const person = { kind: 'user', userId: MEMBER.userId, via: 'session', sessionId: null, source: 'web' } as const;
 
-  it('reads the own credentials row of the person in an account scope of that person', async () => {
-    const { db, opened, asked } = fakeDb({ totpEnabledAt: new Date('2026-12-01T00:00:00Z') });
-    expect(await secondFactorReader(db)(MEMBER.userId)).toBe(true);
-    expect(opened).toEqual([MEMBER.userId]);
-    expect(asked).toEqual([{ userId: MEMBER.userId }]);
+  it('only a person whose authenticator said true has one; missing, false or any other principal: none (fail closed)', () => {
+    expect(secondFactorOf({ ...person, secondFactor: true })).toBe(true);
+    expect(secondFactorOf({ ...person, secondFactor: false })).toBe(false);
+    expect(secondFactorOf(person)).toBe(false);
+    const others: Principal[] = [
+      { kind: 'anonymous' },
+      { kind: 'token', tokenId: MEMBER.userId, orgId: MEMBER.userId, scopes: [], envScope: null },
+      { kind: 'agent', agentId: MEMBER.userId, orgId: MEMBER.userId },
+    ];
+    for (const principal of others) expect(secondFactorOf(principal)).toBe(false);
   });
 
-  it('no TOTP, a row whose read did not bring the column, no row (or one the scope cannot see): no second factor', async () => {
-    // {} : undefined is not a second factor either (fail closed).
-    for (const credentials of [{ totpEnabledAt: null }, {}, null]) {
-      expect(await secondFactorReader(fakeDb(credentials).db)(MEMBER.userId)).toBe(false);
-    }
+  it('the read of the authenticator: the own credentials row; no TOTP, a column the read did not bring, no row: none', async () => {
+    const asked: unknown[] = [];
+    const scopeWith = (row: { totpEnabledAt?: Date | null } | null) =>
+      ({ transaction: {}, models: { UserCredential: { findOne: (options: { where: unknown }) => { asked.push(options.where); return Promise.resolve(row); } } } }) as unknown as Parameters<typeof hasSecondFactor>[0];
+    expect(await hasSecondFactor(scopeWith({ totpEnabledAt: new Date('2026-12-01T00:00:00Z') }), MEMBER.userId)).toBe(true);
+    expect(asked).toEqual([{ userId: MEMBER.userId }]);
+    for (const row of [{ totpEnabledAt: null }, {}, null]) expect(await hasSecondFactor(scopeWith(row), MEMBER.userId)).toBe(false);
   });
 });

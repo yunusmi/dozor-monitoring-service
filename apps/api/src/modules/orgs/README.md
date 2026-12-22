@@ -86,8 +86,8 @@ Company-required second factor (T-382, BUSINESS_LOGIC 1, `org_settings.mfa_requi
 - The audit entry of the company has `mfaRequired` in before and after (the diff keeps the changed keys only).
 - Enforcement on the use of a session (a member without TOTP refused the company with 403 `mfa_required`, and its sockets) is
   `auth/company-mfa.ts`; see the README of auth for what is wired and what is not. Switching it on asks the ws module for a
-  company-wide recheck after the COMMIT (`accessChanged(ctx, orgId, null)`); the switch-on rule reads the owner's own credentials in
-  their account scope (the tenant scope of the request has no app.user_id).
+  company-wide recheck after the COMMIT (`accessChanged(ctx, orgId, null)`); the switch-on rule takes the owner's own second factor from
+  their session (`principal.secondFactor`, read by the authenticator; no second connection, no app.user_id in the tenant scope).
 
 Tests: `pnpm --filter @dozor/api exec vitest run src/modules/orgs` (unit) and, with two slots,
 `DOZOR_IT_DATABASES=dozor_tNNN,dozor_tNNNb pnpm exec vitest run --config test/vitest.integration.config.ts src/modules/orgs` in `apps/api`.

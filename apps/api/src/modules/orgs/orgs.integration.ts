@@ -4,7 +4,7 @@
 // removal and the archive of an environment.
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { Injectable, type INestApplication, Module, type Type } from '@nestjs/common';
+import { Inject, Injectable, type INestApplication, Module, type Type } from '@nestjs/common';
 import { ErrorResponse } from '@dozor/contracts/common';
 import { Invite, InvitePreview, Member, Org } from '@dozor/contracts/orgs';
 import { parseKeyring } from '@dozor/crypto/keyring';
@@ -18,9 +18,9 @@ import { AuditRecorder } from '../../app/audit.ts';
 import type { AuthRequest, Authenticator, Principal } from '../../app/auth.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import { createLogger } from '../../app/logger.ts';
-import type { ApiDatabase, ApiModels } from '../../app/tokens.ts';
+import { type ApiDatabase, type ApiModels, DATABASE } from '../../app/tokens.ts';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
-import { companySecondFactorMissing, secondFactorReader, SHIPPED_COMPANY_MFA } from '../auth/company-mfa.ts';
+import { companySecondFactorMissing, hasSecondFactor, SHIPPED_COMPANY_MFA } from '../auth/company-mfa.ts';
 import { defineAuthCore } from '../auth/core.ts';
 import { SETTINGS } from '../auth/integration-support.ts';
 import { defineAuthModules } from '../auth/module.ts';
@@ -37,10 +37,13 @@ import { defineOrgsModule } from './module.ts';
 @Injectable()
 class HeaderAuthenticator implements Authenticator {
   readonly kind = 'session' as const;
-  authenticate(request: AuthRequest): Promise<Principal | null> {
+  constructor(@Inject(DATABASE) private readonly database: ApiDatabase) {}
+  /** The second factor as the session authenticator reads it (T-382): in the person's account scope, before any tenant scope. */
+  async authenticate(request: AuthRequest): Promise<Principal | null> {
     const user = request.headers['x-test-user'];
-    if (typeof user !== 'string') return Promise.resolve(null);
-    return Promise.resolve({ kind: 'user', userId: user, via: 'session', sessionId: null, source: 'web' });
+    if (typeof user !== 'string') return null;
+    const secondFactor = await this.database.user(user, (scope) => hasSecondFactor(scope, user));
+    return { kind: 'user', userId: user, via: 'session', sessionId: null, source: 'web', secondFactor };
   }
 }
 
@@ -1301,11 +1304,13 @@ describe('company-required second factor (T-382)', () => {
   const settingsOf = (company: Company) =>
     db.tenant(company.orgId, ({ models, transaction }) => models.OrgSettings.findAll({ attributes: ['orgId', 'mfaRequired'], transaction }));
 
-  /** The check as the pipeline runs it: the tenant scope of the company without a person, the credentials through the reader. */
-  const checked = (company: Company, member: Person, role: string) =>
-    db.tenant(company.orgId, async (scope) =>
-      (await companySecondFactorMissing(scope, { userId: member.userId, role }, SHIPPED_COMPANY_MFA, secondFactorReader(db))) ? 'refused' : 'passes',
-    );
+  /** The second factor as the session authenticator reads it: in the person's account scope (sessions.ts). */
+  const secondFactor = (person: Person) => db.user(person.userId, (scope) => hasSecondFactor(scope, person.userId));
+  /** The check as the pipeline runs it: the second factor read first (one scope at a time), then the tenant scope without a person. */
+  const checked = async (company: Company, member: Person, role: string) => {
+    const has = await secondFactor(member);
+    return db.tenant(company.orgId, async (scope) => ((await companySecondFactorMissing(scope, { role }, SHIPPED_COMPANY_MFA, has)) ? 'refused' : 'passes'));
+  };
 
   it('every member reads it; a company without a settings row is not required', async () => {
     const t = await team();
@@ -1378,7 +1383,7 @@ describe('company-required second factor (T-382)', () => {
     }
   });
 
-  it('the check of a request on the real policies: without TOTP refused (owners too), with it passes; the tenant scope sees no credentials, the reader only the own row', async () => {
+  it('the check of a request on the real policies: without TOTP refused (owners too), with it passes; the tenant scope sees no credentials, the account scope only the own row', async () => {
     const t = await team();
     await withSecondFactor(t.engineer);
     await withSecondFactor(t.owner);
@@ -1397,7 +1402,7 @@ describe('company-required second factor (T-382)', () => {
     // The account scope of a person sees their own row only.
     const seen = await db.user(t.viewer.userId, ({ models, transaction }) => models.UserCredential.findAll({ attributes: ['userId'], transaction }));
     expect(seen.every((row) => row.userId === t.viewer.userId)).toBe(true);
-    expect(await secondFactorReader(db)(t.engineer.userId)).toBe(true);
-    expect(await secondFactorReader(db)(t.viewer.userId)).toBe(false);
+    expect(await secondFactor(t.engineer)).toBe(true);
+    expect(await secondFactor(t.viewer)).toBe(false);
   });
 });

@@ -5,8 +5,10 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { parseKeyring } from '@dozor/crypto/keyring';
+import { createAppDatabase, parseDatabaseUrl } from '@dozor/database/client';
 import type { WsServerEvent } from '@dozor/contracts/ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { url } from '../../test/slots.ts';
 import { addMember, appDatabase, type Company, KEY, type Person } from '../../test/support.ts';
 import {
   call as authCall,
@@ -26,7 +28,7 @@ import { defineMeModule } from '../modules/me/module.ts';
 import { defineOrgsModule } from '../modules/orgs/module.ts';
 import { defineWsModule, REALTIME, type Realtime } from '../modules/ws/module.ts';
 import { DEFAULT_OPTIONS } from '../modules/ws/protocol.ts';
-import { createApi } from './bootstrap.ts';
+import { createApi, defineApiModels } from './bootstrap.ts';
 import { createLogger } from './logger.ts';
 import type { ApiDatabase } from './tokens.ts';
 
@@ -35,11 +37,11 @@ let api: TestAuthApi;
 let app: INestApplication;
 const mails: AuthMail[] = [];
 
-beforeAll(async () => {
-  db = appDatabase();
+/** The API of these tests (auth, me, orgs, ws) on `database`. */
+async function startApp(database: ApiDatabase): Promise<INestApplication> {
   const auth = defineAuthModules({ settings: SETTINGS, mailer: { send: (mail) => void mails.push(mail) }, sessionEvents: { sessionEnded: () => undefined } });
-  app = await createApi({
-    database: db,
+  const started = await createApi({
+    database,
     keyring: parseKeyring(KEY),
     logger: createLogger(() => undefined),
     modules: [
@@ -51,7 +53,13 @@ beforeAll(async () => {
     ],
     limits: { address: { limit: 100_000, windowMs: 60_000 }, caller: { limit: 100_000, windowMs: 60_000 } },
   });
-  await app.listen(0, '127.0.0.1');
+  await started.listen(0, '127.0.0.1');
+  return started;
+}
+
+beforeAll(async () => {
+  db = appDatabase();
+  app = await startApp(db);
   const base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
   api = {
     app,
@@ -280,5 +288,49 @@ describe('company-required second factor on the realtime gateway (T-382)', () =>
       return allowed.got.length > 0;
     });
     allowed.ws.close(1000);
+  });
+});
+
+describe('company-required second factor on a small pool (T-382)', () => {
+  // The check must never take a second connection while the request holds its tenant one: with nested scopes, two requests holding
+  // both connections of this pool would each wait for a third until the acquire time-out (503), and every other company with them.
+  const ACQUIRE_MS = 5_000;
+
+  it('pool of 2: many concurrent requests of members with and without TOTP to a company that requires it all answer, none waits for the pool', async () => {
+    const owner = await account();
+    const withTotp = await account();
+    const without = await account();
+    const org = await company(owner, withTotp, without);
+    await enableTotp(owner);
+    await enableTotp(withTotp);
+    expect((await call(org.path, { method: 'PATCH', cookie: owner.cookie, body: { mfa_required: true } })).status).toBe(200);
+
+    const small = createAppDatabase(
+      { ...parseDatabaseUrl(url('dozor_app')), tls: false, poolMax: 2, acquireTimeoutMs: ACQUIRE_MS, connectTimeoutMs: 15_000, scopeTimeoutMs: 30_000, applicationName: 'dozor-api-it-t382-pool' },
+      defineApiModels,
+    );
+    const smallApp = await startApp(small);
+    try {
+      const smallBase = (await smallApp.getUrl()).replace('[::1]', '127.0.0.1');
+      const onSmall: TestAuthApi = { ...api, app: smallApp, base: smallBase, host: new URL(smallBase).host, close: () => smallApp.close() };
+      const people = [owner, withTotp, without];
+      const started = Date.now();
+      const answers = await Promise.all(
+        Array.from({ length: 12 }, (_, i) => {
+          const person = people[i % people.length] ?? owner;
+          return authCall(onSmall, `/api/v1${i % 2 === 0 ? org.path : `${org.path}/members`}`, { cookie: person.cookie });
+        }),
+      );
+      const took = Date.now() - started;
+      const outcome = answers.map((answer, i) => [people[i % people.length] === without ? 'without' : 'with', answer.status, codeOf(answer)]);
+      for (const [who, status, code] of outcome) {
+        if (who === 'without') expect([status, code]).toEqual([403, 'mfa_required']);
+        else expect(status).toBe(200);
+      }
+      expect(took).toBeLessThan(ACQUIRE_MS);
+    } finally {
+      await smallApp.close();
+      await small.close();
+    }
   });
 });

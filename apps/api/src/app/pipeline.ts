@@ -41,13 +41,7 @@ import { stateOf } from './request-state.ts';
 import type { RouteDefinition } from './route.ts';
 import { type ApiDatabase, type ApiModels, AUTHENTICATORS, CLOCK, type Clock, DATABASE, KEYRING, LOGGER, PROBE_SLOTS } from './tokens.ts';
 // The one module file the foundation reads (T-382): it imports only types from app/, so there is no cycle through app/index.ts.
-import {
-  type CompanyMfaPolicy,
-  companySecondFactorMissing,
-  type SecondFactorReader,
-  secondFactorReader,
-  SHIPPED_COMPANY_MFA,
-} from '../modules/auth/company-mfa.ts';
+import { type CompanyMfaPolicy, companySecondFactorMissing, SHIPPED_COMPANY_MFA, secondFactorOf } from '../modules/auth/company-mfa.ts';
 
 /**
  * Q-46 (open): how a request on a path without `{org}` names its company. Until it is answered the client sends the id or the slug of
@@ -130,21 +124,16 @@ const COMPANY_MFA: CompanyMfaPolicy = SHIPPED_COMPANY_MFA;
 /**
  * T-382: a signed-in person (session cookie or app access token) is refused a company that requires a second factor they have not
  * switched on: 403 `mfa_required` (the session stays valid). Runs right after the member is read, before the role check. The requirement
- * is read in the transaction of the request; only when it is on, the person's credentials are read in an account scope of their own
- * (`read`, a second connection): the tenant scope keeps no app.user_id, so company handlers never see account rows (sessions, secrets).
+ * is read in the transaction of the request; the second factor is the one the session authenticator read with the session
+ * (`principal.secondFactor`): no second connection is taken while the tenant one is held, and the tenant scope keeps no app.user_id.
  *   - Account routes (`minRole: 'user'`: /me, /me/mfa/*, /me/orgs, sessions) and public ones (sign-in, sign-out) have no tenant scope
  *     and are never checked: a refused person can always switch TOTP on, and sign out.
  *   - Every company route is checked, leaving the company too (no exemption; a person who will not set it up can be removed).
  *   - Not bound (open owner questions, Q-132): action tokens of push and Telegram, API tokens, agents and path secrets.
  */
-async function checkCompanySecondFactor(
-  tenant: TenantScope<ApiModels>,
-  principal: Principal,
-  member: Member | null,
-  read: SecondFactorReader,
-): Promise<void> {
+async function checkCompanySecondFactor(tenant: TenantScope<ApiModels>, principal: Principal, member: Member | null): Promise<void> {
   if (member === null || principal.kind !== 'user') return;
-  if (await companySecondFactorMissing(tenant, { userId: member.userId, role: member.role }, COMPANY_MFA, read)) {
+  if (await companySecondFactorMissing(tenant, member, COMPANY_MFA, secondFactorOf(principal))) {
     throw new ApiError('mfa_required', 'this company requires a second factor: switch it on in your profile first', { status: 403 });
   }
 }
@@ -260,8 +249,6 @@ function toResponse(outcome: Outcome, personal: boolean): Response {
 export class RequestPipeline implements NestInterceptor {
   /** The authenticator of API tokens, which may read a token again in the transaction of the request (`reread`). */
   readonly #tokens: Authenticator | undefined;
-  /** T-382: the second factor of a person, read in their own account scope (company-mfa.ts). */
-  readonly #secondFactor: SecondFactorReader;
 
   constructor(
     @Inject(DATABASE) private readonly database: ApiDatabase,
@@ -272,7 +259,6 @@ export class RequestPipeline implements NestInterceptor {
     @Inject(KEYRING) private readonly keyring: Keyring,
   ) {
     this.#tokens = authenticators.find((authenticator) => authenticator.kind === 'api_token');
-    this.#secondFactor = secondFactorReader(database);
   }
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
@@ -400,7 +386,7 @@ export class RequestPipeline implements NestInterceptor {
       if (stored === null) throw notFound();
       member = { userId: stored.userId, role: stored.role, envScope: stored.envScope };
     }
-    await checkCompanySecondFactor(tenant, now, member, this.#secondFactor);
+    await checkCompanySecondFactor(tenant, now, member);
     if (action === null) return;
     if (member !== null) {
       checkMember(member, action, needsCompanyEnvs(member, action) ? await companyEnvIdsOf(tenant) : undefined);
@@ -524,7 +510,7 @@ export class RequestPipeline implements NestInterceptor {
       const stored = await loadMember(tenant, person, lockOf(endpoint));
       if (stored === null) throw notFound();
       member = { userId: stored.userId, role: stored.role, envScope: stored.envScope };
-      await checkCompanySecondFactor(tenant, principal, member, this.#secondFactor);
+      await checkCompanySecondFactor(tenant, principal, member);
     }
     if (action !== null) {
       if (member !== null) {

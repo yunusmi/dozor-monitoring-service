@@ -1,6 +1,7 @@
-// T-382: the company-required second factor in the request pipeline, through Nest and Express with a database stand-in that knows the
-// two rows the check reads: org_settings in the tenant scope, user_credentials in an account scope of the person (the tenant scope of a
-// company request carries no app.user_id). The real policies and the real sign-in: company-mfa.integration.ts.
+// T-382: the company-required second factor in the request pipeline, through Nest and Express with a database stand-in. The check reads
+// org_settings in the tenant scope; the second factor is the one the session authenticator put on the principal, so no other scope is
+// ever opened while the tenant one is held (the stand-in refuses an account scope). Also step 3 of a detached probe (#recheck).
+// The real policies and the real sign-in: company-mfa.integration.ts.
 import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
 import { Controller, Injectable, type INestApplication, Module, type Type } from '@nestjs/common';
@@ -11,6 +12,7 @@ import { z } from 'zod';
 import type { AuthRequest, Authenticator, Principal } from './auth.ts';
 import { createApi } from './bootstrap.ts';
 import { Ctx, type RequestContext } from './context.ts';
+import { type Detached, detached } from './probe-steps.ts';
 import { createLogger } from './logger.ts';
 import { Route } from './route.ts';
 import type { ApiDatabase } from './tokens.ts';
@@ -29,10 +31,14 @@ const state = {
   roles: { [OWNER]: 'owner', [MEMBER]: 'engineer' } as Record<string, string>,
   /** app.user_id of every tenant scope opened (null: none). */
   scopes: [] as (string | null)[],
-  /** app.user_id of every account scope opened. */
+  /** app.user_id of every account scope asked for WHILE a tenant scope was open (none may be: a second connection while one is held). */
   userScopes: [] as string[],
-  credentialReads: [] as string[],
+  openTenantScopes: 0,
   handled: 0,
+  /** Step 2 of the probe route switches the requirement on (the owner's switch while the probe runs). */
+  switchOnDuringProbe: false,
+  settled: 0,
+  audits: 0,
 };
 
 function fakeDatabase(): ApiDatabase {
@@ -51,23 +57,13 @@ function fakeDatabase(): ApiDatabase {
       },
       Org: { findOne: () => Promise.resolve({ id: ORG, slug: 'acme' }) },
       Environment: { findAll: () => Promise.resolve([]) },
-      AuditLog: { create: () => Promise.resolve(undefined) },
-      OrgSettings: { findOne: () => Promise.resolve(state.required === null ? null : { orgId: ORG, mfaRequired: state.required }) },
-    },
-  });
-  const userScope = (userId: string) => ({
-    userId,
-    transaction: {},
-    query: () => Promise.reject(new Error('no raw statements here')),
-    models: {
-      // The `self` policy: only the row of app.user_id is visible.
-      UserCredential: {
-        findOne: ({ where }: { where: { userId: string } }) => {
-          state.credentialReads.push(where.userId);
-          if (where.userId !== userId) return Promise.resolve(null);
-          return Promise.resolve({ userId: where.userId, totpEnabledAt: state.totp.has(where.userId) ? new Date() : null });
+      AuditLog: {
+        create: () => {
+          state.audits += 1;
+          return Promise.resolve(undefined);
         },
       },
+      OrgSettings: { findOne: () => Promise.resolve(state.required === null ? null : { orgId: ORG, mfaRequired: state.required }) },
     },
   });
   return {
@@ -76,11 +72,18 @@ function fakeDatabase(): ApiDatabase {
       const options = typeof second === 'function' ? {} : (second as { userId?: string });
       const fn = (typeof second === 'function' ? second : third) as (scope: unknown) => Promise<unknown>;
       state.scopes.push(options.userId ?? null);
-      return fn(tenantScope(orgId));
+      state.openTenantScopes += 1;
+      return fn(tenantScope(orgId)).finally(() => {
+        state.openTenantScopes -= 1;
+      });
     },
+    // An account scope on its own (an account route) is one connection; inside an open tenant scope it would be hold-and-wait.
     user: (userId: string, fn: (scope: unknown) => Promise<unknown>) => {
-      state.userScopes.push(userId);
-      return fn(userScope(userId));
+      if (state.openTenantScopes > 0) {
+        state.userScopes.push(userId);
+        return Promise.reject(new Error('a second connection while the tenant one is held'));
+      }
+      return fn({ userId, transaction: {}, models: {}, query: () => Promise.reject(new Error('none')) });
     },
     lookup: () => Promise.reject(new Error('no lookups here')),
     close: () => Promise.resolve(),
@@ -98,6 +101,17 @@ const companyRead = defineEndpoint({
   response: z.object({ ok: z.literal(true) }),
   summary: 'a company route',
 });
+const probeRun = defineEndpoint({
+  ...orgPath,
+  id: 't.mfa.probe',
+  action: 'services.manage',
+  method: 'POST',
+  path: '/api/v1/orgs/{org}/t/mfa/probe',
+  auth: USER,
+  minRole: 'engineer',
+  response: z.object({ ok: z.literal(true) }),
+  summary: 'a detached probe',
+});
 const accountRead = defineEndpoint({ ...NONE, id: 't.mfa.account', minRole: 'user', method: 'GET', path: '/api/v1/t/mfa/me', auth: USER, response: z.object({ user: Uuid }), summary: 'an account route' });
 
 @Controller()
@@ -106,6 +120,26 @@ class MfaTestController {
   company(): { ok: true } {
     state.handled += 1;
     return { ok: true };
+  }
+
+  /** Step 1 records its attempt; step 2 may switch the requirement on; step 3 counts the settles (what it would write). */
+  @Route(probeRun)
+  async probe(@Ctx() ctx: RequestContext<typeof probeRun>): Promise<Detached> {
+    await ctx.audit.record({ objectType: 'service', objectId: ORG, before: null, after: { probe: 'started' } });
+    return detached({
+      caps: { name: 't.mfa', perProcess: 4, perCompany: 4, perCaller: 4, timeoutMs: 5_000 },
+      probe: () => {
+        if (state.switchOnDuringProbe) state.required = true;
+        return Promise.resolve(1);
+      },
+      settle: {
+        kind: 'transaction',
+        run: () => {
+          state.settled += 1;
+          return Promise.resolve({ ok: true });
+        },
+      },
+    });
   }
 
   @Route(accountRead)
@@ -123,7 +157,8 @@ function stub(kind: 'session' | 'api_token' | 'action_token', header: string): T
     authenticate(request: AuthRequest): Promise<Principal | null> {
       const raw = request.headers[header];
       if (typeof raw !== 'string') return Promise.resolve(null);
-      if (kind === 'session') return Promise.resolve({ kind: 'user', userId: raw, via: 'session', sessionId: null, source: 'web' });
+      // The second factor as the session authenticator reads it with the session (sessions.ts).
+      if (kind === 'session') return Promise.resolve({ kind: 'user', userId: raw, via: 'session', sessionId: null, source: 'web', secondFactor: state.totp.has(raw) });
       return Promise.resolve(JSON.parse(raw) as Principal);
     }
   }
@@ -156,8 +191,10 @@ beforeEach(() => {
   state.totp = new Set();
   state.scopes = [];
   state.userScopes = [];
-  state.credentialReads = [];
   state.handled = 0;
+  state.switchOnDuringProbe = false;
+  state.settled = 0;
+  state.audits = 0;
 });
 
 async function get(path: string, headers: Record<string, string>): Promise<{ status: number; code: unknown; field: unknown }> {
@@ -169,23 +206,21 @@ const asPerson = (userId: string) => ({ 'x-test-user': userId });
 const company = `/orgs/${ORG}/t/mfa`;
 
 describe('company-required second factor in the pipeline (T-382)', () => {
-  it('not required: a member without TOTP passes; one read of the settings, no account scope, no read of the credentials', async () => {
+  it('not required: a member without TOTP passes; one read of the settings, no account scope', async () => {
     expect(await get(company, asPerson(MEMBER))).toMatchObject({ status: 200 });
     state.required = null; // no settings row: the default of the column
     expect(await get(company, asPerson(MEMBER))).toMatchObject({ status: 200 });
-    expect(state.credentialReads).toEqual([]);
     expect(state.userScopes).toEqual([]);
     expect(state.scopes).toEqual([null, null]);
     expect(state.handled).toBe(2);
   });
 
-  it('required: a member without TOTP is refused 403 mfa_required (no field) before the handler; the credentials come from an account scope of the person, the tenant scope gets no person', async () => {
+  it('required: a member without TOTP is refused 403 mfa_required (no field) before the handler; the second factor comes from the authentication: no account scope, the tenant scope gets no person', async () => {
     state.required = true;
     expect(await get(company, asPerson(MEMBER))).toEqual({ status: 403, code: 'mfa_required', field: undefined });
     expect(state.handled).toBe(0);
     expect(state.scopes).toEqual([null]);
-    expect(state.userScopes).toEqual([MEMBER]);
-    expect(state.credentialReads).toEqual([MEMBER]);
+    expect(state.userScopes).toEqual([]);
   });
 
   it('required: a member with TOTP passes; switched off again, the member without passes again', async () => {
@@ -208,13 +243,11 @@ describe('company-required second factor in the pipeline (T-382)', () => {
   it('a stranger is not_found as before: the company is never confirmed by an mfa_required', async () => {
     state.required = true;
     expect(await get(company, asPerson(STRANGER))).toMatchObject({ status: 404, code: 'not_found' });
-    expect(state.credentialReads).toEqual([]);
   });
 
   it('an account route is never checked: a refused person still reaches it', async () => {
     state.required = true;
     expect(await get('/t/mfa/me', asPerson(MEMBER))).toMatchObject({ status: 200 });
-    expect(state.credentialReads).toEqual([]);
   });
 
   it('not bound (open owner questions): an API token and an action token pass, their tenant scope has no person added', async () => {
@@ -223,8 +256,39 @@ describe('company-required second factor in the pipeline (T-382)', () => {
     expect((await get(company, { 'x-test-api-token': JSON.stringify(token) })).status).toBe(200);
     const action: Principal = { kind: 'action_token', orgId: ORG, userId: MEMBER, incidentId: INCIDENT, tokenId: TOKEN, source: 'push' };
     expect((await get(company, { 'x-test-action-token': JSON.stringify(action) })).status).toBe(200);
-    expect(state.credentialReads).toEqual([]);
     expect(state.userScopes).toEqual([]);
     expect(state.scopes).toEqual([null, null]);
+  });
+
+  it('every check of this file opened no account scope', () => {
+    expect(state.userScopes).toEqual([]);
+  });
+});
+
+describe('step 3 of a detached probe checks it again (#recheck)', () => {
+  const post = async (userId: string): Promise<{ status: number; code: unknown }> => {
+    const response = await fetch(`${base}/api/v1/orgs/${ORG}/t/mfa/probe`, { method: 'POST', headers: { ...asPerson(userId), 'content-type': 'application/json' } });
+    const body = (await response.json()) as { error?: { code?: unknown } };
+    return { status: response.status, code: body.error?.code };
+  };
+
+  it('not switched: step 1 records its attempt, step 3 settles', async () => {
+    expect(await post(MEMBER)).toEqual({ status: 201, code: undefined });
+    expect([state.audits, state.settled]).toEqual([1, 1]);
+  });
+
+  it('switched on while the probe ran: 403 mfa_required at step 3, the settle never runs (nothing of it is written); only the attempt of step 1 stays', async () => {
+    state.switchOnDuringProbe = true;
+    expect(await post(MEMBER)).toEqual({ status: 403, code: 'mfa_required' });
+    expect(state.settled).toBe(0);
+    expect(state.audits).toBe(1);
+    expect(state.userScopes).toEqual([]);
+  });
+
+  it('switched on while the probe ran, a member with TOTP: settles', async () => {
+    state.totp.add(MEMBER);
+    state.switchOnDuringProbe = true;
+    expect(await post(MEMBER)).toEqual({ status: 201, code: undefined });
+    expect(state.settled).toBe(1);
   });
 });

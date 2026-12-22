@@ -73,7 +73,7 @@ class FakeAccess implements AccessChecker {
     const via = wayOf(request, cookieAllowed);
     const user = via === 'bearer' ? String(request.headers.authorization).slice('Bearer '.length) : via === 'session' ? request.headers['x-user'] : undefined;
     if (via === null || typeof user !== 'string' || this.signedOut.has(user)) return Promise.resolve(null);
-    return Promise.resolve({ userId: user, via });
+    return Promise.resolve({ userId: user, via, secondFactor: false });
   }
   async subscription(caller: Caller, orgId: string, envIds: readonly string[]) {
     this.subscriptionCalls += 1;

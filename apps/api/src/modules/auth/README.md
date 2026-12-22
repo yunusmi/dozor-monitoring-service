@@ -64,11 +64,12 @@ switched by the owner in the orgs module). It reuses what sign-in has: TOTP of /
 error code `mfa_required`, answered 403 (the session is valid; the company is closed to it until A3). Account routes (/me/mfa/setup,
 /me/mfa/enable) are never company routes, so the person can always switch TOTP on.
 
-- Reads: org_settings in the tenant scope of the request (tenant policy). Only when it requires a second factor, user_credentials in
-  an account scope of the person (`secondFactorReader`: `db.user`, `self` policy, their own row only): a second connection for one
-  primary-key read. The tenant scope of a company request never gets app.user_id for this: that would open every account table of
-  the person (sessions, refresh tokens, credentials, backup codes) to every company handler. A row the read cannot see, or a failed
-  read, is no second factor or an error (fail closed).
+- Reads: org_settings in the tenant scope of the request (tenant policy), one primary-key read. The second factor is NOT read there:
+  `SessionService.authenticate` reads `user_credentials.totp_enabled_at` in the account scope it already holds for the session
+  (`hasSecondFactor`, `self` policy) and the authenticators put it on the principal (`secondFactor`; missing counts as none). Rule:
+  never acquire a connection while holding one (a nested account scope beside the tenant one was hold-and-wait on the pool: ten
+  parallel requests of one member starved every company). The tenant scope of a company request never gets app.user_id either: that
+  would open every account table of the person (sessions, refresh tokens, credentials, backup codes) to every company handler.
 - Parameters without a default (open product points): `owners` `required` | `exempt`; `grace` for sessions that exist when the
   requirement is switched on: only `none` can be built (no column keeps the time of the switch). Shipped `SHIPPED_COMPANY_MFA`
   (INTERIM): owners included, no grace.
@@ -79,7 +80,16 @@ error code `mfa_required`, answered 403 (the session is valid; the company is cl
   login, so the web client sends the person to setup on the first 403 `mfa_required`.
 - Wired in the realtime gateway too (`ws/access.ts`, `DatabaseAccess.subscription`, same shipped policy): no subscription (4403) for a
   refused member; switching the requirement on asks for a company-wide recheck, which closes open ones. Switching one's own TOTP off
-  (/me/mfa/disable, me module) asks for none: an open socket keeps the company until its periodic recheck (~2.5 min).
+  (/me/mfa/disable, me module) asks for none: an open socket keeps the company until its periodic recheck (~2.5 min), which
+  authenticates again and so reads the second factor again.
+- Left to the owner, open question Q-132 (one-time actions from notifications and what binds them), not fixed in code:
+  - I1: an action token is not bound. The Telegram «Беру» acknowledgement (telegram/ack.ts) and push actions still act in a company
+    that requires a second factor, for a member without one.
+  - M1: leaving the company is refused like every company route: a member without TOTP who wants to leave must set it up first or
+    be removed by an admin.
+  - M2: the owner's switch-on rule takes the owner's second factor as their session read it at the start of the request. An owner
+    who switches TOTP off in another tab while the switch runs can turn the requirement on without one; they are then refused the
+    company (account routes stay open) until they switch TOTP on again.
 
 ## Left (see the T-030 report)
 

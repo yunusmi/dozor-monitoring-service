@@ -4,13 +4,15 @@
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import { loadMember, StoredAccessError } from '@dozor/database/models/core';
 import { ApiError, type ApiDatabase, type Authenticator, type AuthRequest, readCookie } from '../../app/index.ts';
-import { companySecondFactorMissing, type SecondFactorReader, secondFactorReader, SHIPPED_COMPANY_MFA } from '../auth/company-mfa.ts';
+import { companySecondFactorMissing, secondFactorOf, SHIPPED_COMPANY_MFA } from '../auth/company-mfa.ts';
 import { resolveSubscription, type Subscription } from './policy.ts';
 
 /** A person on a connection. Only people subscribe: API tokens, agents and one-time tokens are refused (4401). */
 export interface Caller {
   readonly userId: string;
   readonly via: 'session' | 'bearer';
+  /** T-382: TOTP switched on, as the authenticator read it with the session (every recheck authenticates again). */
+  readonly secondFactor: boolean;
 }
 
 /** `cancelled`: the connection that asks is gone; a check still waiting for a slot is skipped (CheckCancelled). */
@@ -132,7 +134,6 @@ export class ConcurrencyLimit {
 export class DatabaseAccess implements AccessChecker {
   readonly #byKind: ReadonlyMap<string, Authenticator>;
   readonly #limit: ConcurrencyLimit;
-  readonly #secondFactor: SecondFactorReader;
 
   /** `authenticators`: AUTHENTICATORS of the foundation (every module's); only session and bearer are used here. */
   constructor(
@@ -142,7 +143,6 @@ export class DatabaseAccess implements AccessChecker {
   ) {
     this.#byKind = new Map(authenticators.filter((a) => a.kind === 'session' || a.kind === 'bearer').map((a) => [a.kind, a]));
     this.#limit = new ConcurrencyLimit(limits.maxInFlight, limits.maxWaiting);
-    this.#secondFactor = secondFactorReader(database);
   }
 
   async authenticate(request: AuthRequest, cookieAllowed: boolean, options: CheckOptions = {}): Promise<Caller | null> {
@@ -159,7 +159,7 @@ export class DatabaseAccess implements AccessChecker {
       throw error;
     }
     if (principal === null || principal.kind !== 'user') return null;
-    return { userId: principal.userId.toLowerCase(), via: way };
+    return { userId: principal.userId.toLowerCase(), via: way, secondFactor: secondFactorOf(principal) };
   }
 
   async subscription(caller: Caller, orgId: string, envIds: readonly string[], options: CheckOptions = {}): Promise<Subscription | null> {
@@ -168,10 +168,10 @@ export class DatabaseAccess implements AccessChecker {
         this.database.tenant(orgId.toLowerCase(), async (scope) => {
           const member = await loadMember(scope, caller.userId, 'none');
           if (member === null) return null;
-          // T-382, the check of the request pipeline with the same (shipped) policy: the credentials only when the company requires a
-          // second factor, in an account scope of the person (a second connection inside this check's slot). A recheck applies it to
-          // open subscriptions: the orgs module asks for a company-wide one when the requirement is switched on.
-          const refused = await companySecondFactorMissing(scope, { userId: member.userId, role: member.role }, SHIPPED_COMPANY_MFA, this.#secondFactor);
+          // T-382, the check of the request pipeline with the same (shipped) policy; the second factor is the caller's, read with the
+          // session (no second connection while this one is held). A recheck applies it to open subscriptions: the orgs module asks
+          // for a company-wide one when the requirement is switched on.
+          const refused = await companySecondFactorMissing(scope, member, SHIPPED_COMPANY_MFA, caller.secondFactor);
           if (refused) return null;
           // Archived environments are not environments of the company here (Q-65): nobody subscribes to one, and the recheck that the
           // archive asks for (accessChanged, company-wide) drops the subscriptions that named it, also those of an unlimited member.

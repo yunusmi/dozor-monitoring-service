@@ -62,23 +62,14 @@ function fakeDatabase(): ApiDatabase {
         },
         Environment: { findAll: ({ where }: { where?: Record<string, unknown> }) => Promise.resolve(orgId === ORG ? environmentsWhere(where) : []) },
         OrgSettings: { findOne: () => Promise.resolve(orgId !== ORG || MFA.required === null ? null : { orgId, mfaRequired: MFA.required }) },
-        // No UserCredential: the tenant scope has no app.user_id, the credentials are read in an account scope (below).
+        // No UserCredential: the tenant scope has no app.user_id; the second factor comes with the authentication (Caller).
       },
     });
   };
-  // The account scope of a person: their own credentials row only (the `self` policy).
-  const user = (userId: string, fn: (scope: unknown) => Promise<unknown>): Promise<unknown> => {
+  // No account scope may be opened by a check: it would be a second connection while the tenant one is held (hold-and-wait).
+  const user = (userId: string): Promise<unknown> => {
     MFA.userScopes.push(userId);
-    return fn({
-      userId,
-      transaction: {},
-      models: {
-        UserCredential: {
-          findOne: ({ where }: { where: { userId: string } }) =>
-            Promise.resolve(where.userId !== userId ? null : { userId, totpEnabledAt: MFA.totp.has(userId) ? new Date() : null }),
-        },
-      },
-    });
+    return Promise.reject(new Error('a second connection while one is held'));
   };
   return { models: {}, tenant, user, lookup: () => Promise.reject(new Error('no lookups')), close: () => Promise.resolve() } as unknown as ApiDatabase;
 }
@@ -102,8 +93,8 @@ async function archived<T>(envId: string, fn: () => Promise<T>): Promise<T> {
 
 describe('DatabaseAccess.subscription', () => {
   const access = new DatabaseAccess([], fakeDatabase(), { maxInFlight: 2, maxWaiting: 10 });
-  const alice: Caller = { userId: ALICE, via: 'session' };
-  const limited: Caller = { userId: LIMITED, via: 'session' };
+  const alice: Caller = { userId: ALICE, via: 'session', secondFactor: false };
+  const limited: Caller = { userId: LIMITED, via: 'session', secondFactor: false };
 
   it('an archived environment is never subscribed, also for an unlimited member', async () => {
     expect((await access.subscription(alice, ORG, [PROD, STAGE]))?.envIds).toEqual(new Set([PROD, STAGE]));
@@ -120,38 +111,31 @@ describe('DatabaseAccess.subscription', () => {
     expect((await access.subscription(limited, ORG, [STAGE]))?.envIds).toEqual(new Set([STAGE]));
   });
 
-  it('T-382: a company that requires a second factor gives no subscription to a member without one (owners too); with one it does', async () => {
+  it('T-382: a company that requires a second factor gives no subscription to a caller without one (owners too); with one it does; no second connection is ever opened', async () => {
     MFA.userScopes = [];
     try {
-      // Not required, or no settings row: subscribed, and the credentials are never read.
       for (const required of [false, null]) {
         MFA.required = required;
         expect(await access.subscription(alice, ORG, [PROD])).not.toBeNull();
       }
-      expect(MFA.userScopes).toEqual([]);
       MFA.required = true;
       expect(await access.subscription(alice, ORG, [PROD])).toBeNull();
       expect(await access.subscription(limited, ORG, [STAGE])).toBeNull();
-      // Read in the person's own account scope, one per check.
-      expect(MFA.userScopes).toEqual([ALICE, LIMITED]);
-      MFA.totp.add(ALICE);
-      expect((await access.subscription(alice, ORG, [PROD]))?.envIds).toEqual(new Set([PROD]));
+      expect((await access.subscription({ ...alice, secondFactor: true }, ORG, [PROD]))?.envIds).toEqual(new Set([PROD]));
       expect(await access.subscription(limited, ORG, [STAGE])).toBeNull();
+      expect(MFA.userScopes).toEqual([]);
     } finally {
       MFA.required = false;
-      MFA.totp.clear();
     }
   });
 
-  it('T-382: a failed read of the second factor is an error of the check (1011), never a subscription', async () => {
-    const broken = fakeDatabase();
-    const failing = new DatabaseAccess([], { ...broken, user: () => Promise.reject(new Error('pool timeout')) }, { maxInFlight: 2, maxWaiting: 10 });
-    MFA.required = true;
-    try {
-      await expect(failing.subscription(alice, ORG, [PROD])).rejects.toThrow('pool timeout');
-    } finally {
-      MFA.required = false;
-    }
+  it('T-382: the caller carries the second factor its authenticator read; missing is none', async () => {
+    const withSession = (secondFactor: boolean | undefined) =>
+      new DatabaseAccess([{ kind: 'session', authenticate: () => Promise.resolve({ kind: 'user', userId: ALICE, via: 'session', sessionId: null, source: 'web', ...(secondFactor === undefined ? {} : { secondFactor }) }) }], fakeDatabase(), { maxInFlight: 2, maxWaiting: 10 });
+    const request = { method: 'GET', headers: {}, params: {}, cookie: () => undefined };
+    expect(await withSession(true).authenticate(request, true)).toEqual({ userId: ALICE, via: 'session', secondFactor: true });
+    expect((await withSession(false).authenticate(request, true))?.secondFactor).toBe(false);
+    expect((await withSession(undefined).authenticate(request, true))?.secondFactor).toBe(false);
   });
 });
 
@@ -163,7 +147,7 @@ class StubSession implements Authenticator {
     if (raw === undefined) return Promise.resolve(null);
     const [secret, userId] = raw.split('.');
     if (secret !== SECRET || userId === undefined) return Promise.resolve(null);
-    return Promise.resolve({ kind: 'user', userId, via: 'session', sessionId: null, source: 'web' });
+    return Promise.resolve({ kind: 'user', userId, via: 'session', sessionId: null, source: 'web', secondFactor: MFA.totp.has(userId) });
   }
 }
 @Module({ providers: [StubSession], exports: [StubSession] })

@@ -19,12 +19,12 @@ import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ActionError, QueryState, listQueryTexts, useActionKey, useActor, useFormat, useSession, type ActionTexts } from '../../app/public';
 import {
-  DEFAULT_ALLOW_CIDRS,
   DISCOVERY_PRIVATE_RANGES,
   MAX_DISCOVERY_ADDRESSES,
   MAX_DISCOVERY_NETWORKS,
+  formDiscoveryProblem,
   parseDiscoveryCidrs,
-  type DiscoveryNetworksProblem,
+  type FormDiscoveryProblem,
 } from './contract';
 import { useAgents, useEnvironmentChoices, useNotRunning, useRefreshAgents } from './data';
 import { AGENT_REGIONS, DOCKER_TOKEN_STEP, HELM_TOKEN_STEP, dockerCommand, helmCommand, parseCidrs, MAX_CIDRS, type AgentRegion, type InstallInput } from './install';
@@ -45,8 +45,8 @@ function listed(items: readonly string[]): string {
   return items.length > 3 ? `${shown.join(', ')}, …` : shown.join(', ');
 }
 
-/** The error under the discovery networks, from the contract's own reason, in the words of O4 (T-414). */
-export function discoveryText(t: AgentsT, problem: DiscoveryNetworksProblem): string {
+/** The error under the discovery networks: the reasons of the contract in the words of O4, then the networks outside the allowed ones (T-414). */
+export function discoveryText(t: AgentsT, problem: FormDiscoveryProblem): string {
   switch (problem.kind) {
     case 'empty':
       return t('discoveryEmpty');
@@ -58,8 +58,8 @@ export function discoveryText(t: AgentsT, problem: DiscoveryNetworksProblem): st
       return t('discoveryPublic', { ranges: DISCOVERY_PRIVATE_RANGES.join(', '), list: listed(problem.items) });
     case 'too_large':
       return t('discoveryTooLarge', { addresses: problem.addresses, count: MAX_DISCOVERY_ADDRESSES });
-    case 'allow_too_many':
-      return t('discoveryAllowTooMany', { defaults: DEFAULT_ALLOW_CIDRS.join(', '), count: problem.max, outside: problem.outside });
+    case 'not_allowed':
+      return t('discoveryNotAllowed', { list: listed(problem.items) });
   }
 }
 
@@ -221,9 +221,10 @@ function CreateAgentFlow({ source, onClose }: { source: AgentsSource; onClose: (
   const nameError = trimmed === '' ? 'empty' : trimmed.length > NAME_MAX ? 'long' : null;
   const allowed = parseCidrs(allow);
   const allowError = allowed.invalid.length > 0 ? 'invalid' : allowed.tooMany ? 'many' : allowed.cidrs.length === 0 ? 'empty' : null;
-  // the rule of the contract, the one the agent applies at start and POST /agents checks again (T-412, T-414)
+  // the rule of the contract, the one the agent applies at start and POST /agents checks again (T-412, T-414); and each network
+  // inside one of the typed allowed networks: the agent scans only what DOZOR_ALLOW_CIDRS permits, and that list is never widened here
   const scanned = parseDiscoveryCidrs(scan);
-  const scanProblem = discovery ? scanned.problem : null;
+  const scanProblem = discovery ? formDiscoveryProblem(scanned, allowed.cidrs) : null;
   const envsEmpty = envIds.length === 0;
   const listText = (e: string | null, p: ReturnType<typeof parseCidrs>, empty: string): string | undefined =>
     e === null ? undefined : e === 'empty' ? empty : e === 'many' ? t('allowTooMany', { count: MAX_CIDRS }) : t('allowInvalid', { list: p.invalid.slice(0, 3).join(', ') });

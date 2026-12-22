@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseNetworks } from '../onboarding/contract';
 import { messages as onboarding } from '../onboarding/messages';
-import { parseDiscoveryCidrs } from './contract';
+import { formDiscoveryProblem, parseDiscoveryCidrs } from './contract';
 import { parseCidrs } from './install';
 import { messages } from './messages';
 
@@ -68,6 +68,43 @@ describe('discovery networks of T3: the rule of the contract (T-414)', () => {
     for (const raw of lists) expect(parseDiscoveryCidrs(raw), raw).toEqual(parseNetworks(raw));
   });
 
+  describe('the T3 form: inside the typed allowed networks (I-1), no limit of the commands allow list (M-1)', () => {
+    const form = (raw: string, allow: readonly string[]) => formDiscoveryProblem(parseDiscoveryCidrs(raw), allow);
+
+    it('takes a network inside one allowed network, the same network included', () => {
+      expect(form('10.0.4.0/24, 10.0.8.0/24', ['10.0.0.0/8', '10.0.8.0/24'])).toBeNull();
+      expect(form('192.168.1.0/24', ['10.0.0.0/8', '192.168.1.0/24'])).toBeNull();
+      expect(form('10.0.4.7/32', ['10.0.4.0/24'])).toBeNull();
+    });
+
+    it('refuses the networks outside, in their order, and never widens the allowed ones', () => {
+      const allow = ['10.0.0.0/8'];
+      expect(form('10.0.4.0/24 192.168.1.0/24 172.16.0.0/24', allow)).toEqual({ kind: 'not_allowed', items: ['192.168.1.0/24', '172.16.0.0/24'] });
+      expect(allow).toEqual(['10.0.0.0/8']);
+      // partly inside, or covered only by two allowed networks together: outside
+      expect(form('10.0.4.0/24', ['10.0.4.0/25'])).toEqual({ kind: 'not_allowed', items: ['10.0.4.0/24'] });
+      expect(form('10.0.4.0/23', ['10.0.4.0/24', '10.0.5.0/24'])).toEqual({ kind: 'not_allowed', items: ['10.0.4.0/23'] });
+      // an IPv6 or a broken allowed entry contains nothing; no allowed networks at all: everything is outside
+      expect(form('10.0.4.0/24', ['fd00::/8', 'nonsense'])).toEqual({ kind: 'not_allowed', items: ['10.0.4.0/24'] });
+      expect(form('10.0.4.0/24', [])).toEqual({ kind: 'not_allowed', items: ['10.0.4.0/24'] });
+    });
+
+    it('says the reasons of the contract first', () => {
+      expect(form('fd00::/8 192.168.1.0/24', ['10.0.0.0/8'])).toEqual({ kind: 'invalid', items: ['fd00::/8'] });
+      expect(form('8.8.8.0/24', ['0.0.0.0/0'])).toEqual({ kind: 'not_private', items: ['8.8.8.0/24'] });
+      expect(form('10.0.0.0/16', ['10.0.0.0/8'])).toEqual({ kind: 'too_large', addresses: 65536 });
+      expect(form('', ['10.0.0.0/8'])).toEqual({ kind: 'empty' });
+    });
+
+    it('leaves out allow_too_many of the contract, and only it', () => {
+      const raw = many(99, (i) => `172.16.0.${i}/32`);
+      expect(parseDiscoveryCidrs(raw).problem?.kind).toBe('allow_too_many');
+      expect(form(raw, ['172.16.0.0/12'])).toBeNull();
+      // the networks outside the allowed ones are still refused behind it
+      expect(form(raw, ['10.0.0.0/8'])).toMatchObject({ kind: 'not_allowed' });
+    });
+  });
+
   it('says it in the words of O4, ru and en', () => {
     const pairs = [
       ['discoveryNetworksHint', 'scanNetworksHint'],
@@ -76,7 +113,6 @@ describe('discovery networks of T3: the rule of the contract (T-414)', () => {
       ['discoveryPublic', 'scanPublic'],
       ['discoveryTooMany', 'scanTooMany'],
       ['discoveryTooLarge', 'scanTooLarge'],
-      ['discoveryAllowTooMany', 'scanAllowTooMany'],
     ] as const;
     for (const locale of ['ru', 'en'] as const) {
       for (const [mine, theirs] of pairs) expect(messages[locale][mine], `${locale} ${mine}`).toBe(onboarding[locale][theirs]);

@@ -327,6 +327,31 @@ describe('PushSender', () => {
     expect(q.apnsCalls[0]?.message.payload['aps']).toMatchObject({ alert: { title: 'Проверка не работает: неверные данные раунда: checkout' } });
   });
 
+  it('T-415: every page names the company of its row (org_id), on iOS and Android, with and without an incident; never its name', async () => {
+    const round = delivery({
+      event: 'round_invalid',
+      subject: { type: 'round_invalid', checkId: INCIDENT, envId: ENV, roundAt: NOW, field: 'incident.status' },
+    });
+    for (const payload of [delivery(), delivery({ event: 'recovery' }), round]) {
+      const db = database({ incident: payload.event === 'recovery' ? { status: 'resolved' } : {} });
+      const p = providers();
+      await new PushSender({ app: db.app, logger: memoryLogger(), apns: p.apns, fcm: p.fcm, issue }).handle(taken(payload), signal());
+      expect(p.fcmCalls[0]?.message.data['org_id']).toBe(ORG);
+      const dozor = p.apnsCalls[0]?.message.payload['dozor'];
+      // a page without an incident has no `dozor` on iOS (nothing to act on)
+      if (payload.event === 'round_invalid') expect(dozor).toBeUndefined();
+      else expect(dozor).toMatchObject({ org_id: ORG, recipient: USER });
+    }
+    // the company of the row, not a constant: another tenant's row names that tenant
+    const OTHER = '0190a5b2-0000-7000-8000-0000000000ff';
+    const db = database();
+    const p = providers();
+    await new PushSender({ app: db.app, logger: memoryLogger(), apns: p.apns, fcm: p.fcm, issue }).handle({ ...taken(delivery()), orgId: OTHER }, signal());
+    expect(db.scopes[0]?.orgId).toBe(OTHER);
+    expect(p.fcmCalls[0]?.message.data['org_id']).toBe(OTHER);
+    expect(p.apnsCalls[0]?.message.payload['dozor']).toMatchObject({ org_id: OTHER });
+  });
+
   it('refuses a delivery of another channel and a company channel target', async () => {
     const db = database();
     const p = providers();
@@ -403,6 +428,8 @@ describe('PushSender notices', () => {
     expect(p.fcmCalls[0]?.message).toMatchObject({ priority: 'NORMAL', data: { event: 'oncall.swap.requested', severity: 'warning', alert_title: 'Shift swap request from Anna' } });
     expect(p.fcmCalls[0]?.message.data).not.toHaveProperty('action_token');
     expect(String(p.fcmCalls[0]?.message.data['alert_body'])).toContain('Schedule: Backend');
+    // T-415: a notice names its company too (FCM; on iOS it has no `dozor`)
+    expect(p.fcmCalls[0]?.message.data['org_id']).toBe(ORG);
   });
 
   it('a critical burn alert is critical without breaking through (nothing to act on): priority 10, still active', async () => {

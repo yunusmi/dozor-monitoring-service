@@ -26,6 +26,12 @@ export const PushData = z.object({
    */
   recipient: Uuid.optional(),
   /**
+   * The id of the company the page belongs to (T-415), never its name. An app that acts on the page with its session (not the action
+   * token) sends it as `X-Dozor-Org`, so a page of another company than the one chosen in the app is acted on in its own company.
+   * Optional for pushes sent before T-415 and for older apps (additive): an app without it uses the company chosen in it.
+   */
+  org_id: Uuid.optional(),
+  /**
    * The `escalation_level` of the incident as of this page (T-312), a decimal string as every value here. Sent only together with
    * `action_token` and only when the notifier knows the level of the page exactly (never a later one). The app sends it as
    * `expect_level` of `POST /incidents/{id}/escalate` without a GET first; absent, the app reads the incident as before. At most six

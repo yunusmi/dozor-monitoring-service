@@ -41,6 +41,16 @@ The registration (`RegistrationSync`) runs one call at a time; each reads its in
 call for an account that is no longer the session's, before or after its request, records nothing. So a late answer for the previous
 account can never make it the device owner again.
 
+## In which company the session acts (T-415)
+Since T-415 every page carries `org_id`, the id of its company (never its name). `IncidentPush.org` / `ActionTarget.org` keep it
+(lower-cased, an id only; anything else is none), and it survives the trip through our own extras. `AlertActionHandler` hands it to
+`SessionActions.lookup` and `perform`, so the session path sends `X-Dozor-Org` of the page's company, not of the company chosen in
+the app (under another company the incident is "not found"). A page without it (a server before T-415) leaves the company to the
+session (the chosen one). The token path needs nothing: the server takes the company from the token.
+`ContainerSessionActions` hands it to `IncidentsRepository.perform(org = ...)` (the queued action keeps it, `QueuedAction.org`) and
+`IncidentsRepository.get(id, org)` (the level lookup, `ApiClient.forCompany`). A press on a page without a company before the company
+list of the session is read (a cold start) is queued, not refused, and goes out once a company is known.
+
 ## Time of a press
 The token request and the level lookup are bounded (3.5 s each). The session step after them (its request, then its offline queue)
 is not, by design: a timeout there could drop an action or leave it unknown whether it was queued. The notification receiver holds the

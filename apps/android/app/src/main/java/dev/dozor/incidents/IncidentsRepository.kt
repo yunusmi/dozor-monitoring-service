@@ -72,7 +72,8 @@ class IncidentsRepository(
 
     suspend fun list(filter: IncidentFilter, userId: String, cursor: String?): IncidentPage = source.list(filter, userId, cursor)
 
-    suspend fun get(id: String): IncidentDetail = source.get(id)
+    /** [org]: the company to read it in (an alert of another company, T-415); null: the current one. */
+    suspend fun get(id: String, org: String? = null): IncidentDetail = source.get(id, org)
 
     /** What is waiting to be sent (for the "waiting" notes on the screens). */
     val queued get() = queue.actions
@@ -93,13 +94,30 @@ class IncidentsRepository(
     /**
      * Actions of one incident run one at a time, so the "does it have queued actions" check and the send or enqueue that follows
      * cannot interleave with another action of the same incident (online FIFO).
+     *
+     * [org] is the company the action belongs to when the caller knows it better than the current one: an alert of another company
+     * (T-415, the push names its company). Null: the current company.
      */
-    suspend fun perform(kind: IncidentAction, incidentId: String, minutes: Int? = null, text: String? = null, expectLevel: Int? = null): ActionOutcome =
+    suspend fun perform(
+        kind: IncidentAction,
+        incidentId: String,
+        minutes: Int? = null,
+        text: String? = null,
+        expectLevel: Int? = null,
+        org: String? = null,
+    ): ActionOutcome =
         scope.async {
-            incidentLocks.getOrPut(incidentId) { Mutex() }.withLock { performNow(kind, incidentId, minutes, text, expectLevel) }
+            incidentLocks.getOrPut(incidentId) { Mutex() }.withLock { performNow(kind, incidentId, minutes, text, expectLevel, org) }
         }.await()
 
-    private suspend fun performNow(kind: IncidentAction, incidentId: String, minutes: Int?, text: String?, expectLevel: Int?): ActionOutcome {
+    private suspend fun performNow(
+        kind: IncidentAction,
+        incidentId: String,
+        minutes: Int?,
+        text: String?,
+        expectLevel: Int?,
+        org: String?,
+    ): ActionOutcome {
         val note = text?.trim()
         if (kind == IncidentAction.NOTE && (note.isNullOrEmpty() || note.length > HttpIncidentsSource.MAX_NOTE_LENGTH)) {
             return ActionOutcome.Rejected(ApiErrorCode.VALIDATION_FAILED)
@@ -115,13 +133,16 @@ class IncidentsRepository(
             text = if (kind == IncidentAction.NOTE) note else null,
             expectLevel = if (kind == IncidentAction.ESCALATE) expectLevel else null,
             createdAtMillis = clock(),
-            org = company?.invoke(),
+            org = org ?: company?.invoke(),
         )
         // The session this action belongs to. If the user signs out (or another account signs in) while it is on the wire, a
         // later enqueue is refused instead of landing in the next user's queue.
         val gen = queue.session() ?: return ActionOutcome.SessionEnded
         // Something for this incident is already waiting: stay behind it.
         if (queue.hasPending(incidentId)) return enqueue(action, gen)
+        // No company known yet (an alert pressed right after a cold start, before /me/orgs answered, on a page that names none): the
+        // client would refuse it unnamed. It waits in the queue like for a connection and goes out once a company is known (flushNow).
+        if (action.org == null && company != null) return enqueue(action, gen)
         return try {
             source.send(action)
             ActionOutcome.Sent

@@ -540,14 +540,14 @@ describe('details', () => {
   it('each step puts the focus on its heading', async () => {
     await mountWizard(createFakeOnboardingSource(), WITHOUT_COMPANY);
     const first = await screen.findByRole('heading', { level: 1, name: 'Расскажите о компании' });
-    expect(document.activeElement).toBe(first);
+    await waitFor(() => { expect(document.activeElement).toBe(first); });
     await fillCompany();
     click(button('Дальше'));
     const second = await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
-    expect(document.activeElement).toBe(second);
+    await waitFor(() => { expect(document.activeElement).toBe(second); });
     click(button('Пропустить'));
     const third = await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
-    expect(document.activeElement).toBe(third);
+    await waitFor(() => { expect(document.activeElement).toBe(third); });
   });
 
   it('"Проверить все" is disabled while a probe is running', async () => {

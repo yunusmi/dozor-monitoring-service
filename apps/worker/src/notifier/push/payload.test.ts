@@ -216,6 +216,77 @@ describe('the recipient (T-314): the user id of the person paged, so the app of 
   });
 });
 
+describe('the company of the page (T-415): its id, so the app acts with the session in the company of the page', () => {
+  const USER = '0190a5b2-0000-7000-8000-0000000000aa';
+  const ORG = '0190a5b2-0000-7000-8000-0000000000bb';
+
+  it('APNs: org_id in the `dozor` part of an incident page, with the recipient, also of a recovery; it still validates for the app', () => {
+    for (const page of [content({ recipient: USER, orgId: ORG }), content({ recipient: USER, orgId: ORG, event: 'recovery', actionToken: null })]) {
+      const { payload } = apnsMessage(page, true);
+      expect(payload['dozor']).toMatchObject({ recipient: USER, org_id: ORG });
+      expect(ApnsPayload.parse(payload).dozor?.org_id).toBe(ORG);
+    }
+  });
+
+  it('APNs: a page without an incident has no `dozor`, so no company either', () => {
+    const { payload } = apnsMessage(content({ orgId: ORG, event: 'round_invalid', incident: null, actionToken: null }), true);
+    expect(payload).not.toHaveProperty('dozor');
+    expect(JSON.stringify(payload)).not.toContain(ORG);
+  });
+
+  it('FCM: in the data of every message, with and without an incident; nothing else is added', () => {
+    const before = fcmMessage(content({ recipient: USER })).data;
+    const incident = fcmMessage(content({ recipient: USER, orgId: ORG })).data;
+    expect(incident).toEqual({ ...before, org_id: ORG });
+    expect(FcmDataMessage.parse({ data: incident }).data.org_id).toBe(ORG);
+    const notice = fcmMessage(content({ recipient: USER, orgId: ORG, event: 'round_invalid', incident: null, actionToken: null })).data;
+    expect(Object.keys(notice).sort()).toEqual(['alert_body', 'alert_title', 'event', 'org_id', 'recipient', 'severity']);
+    expect(notice['org_id']).toBe(ORG);
+    expect(FcmDataMessage.safeParse({ data: notice }).success).toBe(true);
+  });
+
+  it('it does not need a recipient: each of the two is checked on its own', () => {
+    expect(fcmMessage(content({ orgId: ORG })).data).toMatchObject({ org_id: ORG });
+    expect(fcmMessage(content({ orgId: ORG })).data).not.toHaveProperty('recipient');
+    expect(apnsMessage(content({ orgId: ORG }), true).payload['dozor']).toMatchObject({ org_id: ORG });
+  });
+
+  it.each<string | null | undefined>([null, undefined, '', 'acme', 'Acme Corp', `${ORG} `, ` ${ORG}`, `${ORG}\n`, ORG.replaceAll('-', ''), `${ORG}0`, 'x'.repeat(5000)])(
+    'anything but an id (%j) is left out, and the page still validates (the app then uses the company chosen in it)',
+    (bad) => {
+      // undefined: a builder that states no company at all (a channel test before PushSender stamps it)
+      const page = bad === undefined ? content() : content({ orgId: bad });
+      const apns = apnsMessage(page, true).payload;
+      expect(apns['dozor']).not.toHaveProperty('org_id');
+      expect(ApnsPayload.safeParse(apns).success).toBe(true);
+      const incident = fcmMessage(page).data;
+      expect(incident).not.toHaveProperty('org_id');
+      const { data } = fcmMessage({ ...page, event: 'round_invalid', incident: null, actionToken: null });
+      expect(data).not.toHaveProperty('org_id');
+      expect(FcmDataMessage.safeParse({ data }).success).toBe(true);
+    },
+  );
+
+  it('the largest page (every field at its limit, the longest token, recipient and company) still fits in 4 KB with both on board', () => {
+    const page = content({
+      alertTitle: '漢'.repeat(ALERT_TITLE_MAX * 2),
+      alertBody: '漢'.repeat(ALERT_BODY_MAX * 10),
+      incident: { ...INCIDENT, number: 9_999_999_999, title: '漢'.repeat(INCIDENT_TITLE_MAX * 2), escalationLevel: 999_999 },
+      actionToken: 'T'.repeat(512),
+      recipient: USER,
+      orgId: ORG,
+    });
+    const apns = apnsMessage(page, true).payload;
+    expect(Buffer.byteLength(JSON.stringify(apns))).toBeLessThanOrEqual(MAX_PUSH_BYTES);
+    expect(apns['dozor']).toMatchObject({ org_id: ORG, recipient: USER, escalation_level: '999999' });
+    expect(ApnsPayload.safeParse(apns).success).toBe(true);
+    const { data } = fcmMessage(page);
+    expect(Buffer.byteLength(JSON.stringify(data))).toBeLessThanOrEqual(MAX_PUSH_BYTES);
+    expect(data).toMatchObject({ org_id: ORG, recipient: USER });
+    expect(FcmDataMessage.safeParse({ data }).success).toBe(true);
+  });
+});
+
 describe('against the contracts of the mobile apps (T-304: action_token, category and dozor optional, thread-id, FCM event and alert text)', () => {
   it('a recovery (no token, no category) and a round_invalid page (no dozor) validate for APNs; a recovery validates for FCM', () => {
     const recovery = content({ event: 'recovery', actionToken: null });

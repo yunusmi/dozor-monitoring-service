@@ -28,12 +28,16 @@ data class ActionTarget(
     val receivedAtMillis: Long? = null,
     /** Whom the page was sent to ([IncidentPush.recipient]); null: nobody's, so never acted on ([RecipientGuard]). */
     val recipient: String? = null,
+    /** The company of the page ([IncidentPush.org], T-415): the session path acts there. Null: the company chosen in the app. */
+    val org: String? = null,
 ) {
     override fun toString(): String = "ActionTarget(token=${if (actionToken != null) "***" else "none"})"
 
     companion object {
         fun of(push: IncidentPush) =
-            ActionTarget(push.incidentId, push.number, push.actionToken, push.escalationLevel, push.receivedAtMillis, push.recipient)
+            ActionTarget(
+                push.incidentId, push.number, push.actionToken, push.escalationLevel, push.receivedAtMillis, push.recipient, push.org,
+            )
     }
 }
 
@@ -99,15 +103,19 @@ class HttpTokenActionSender(private val apiFor: (token: String) -> ApiClient) : 
 /** What the incident looks like to the signed-in session right now (`GET /incidents/{id}`). */
 data class IncidentSnapshot(val escalationLevel: Int, val open: Boolean)
 
-/** The signed-in session's way to act: the same path (and offline queue) the incident screens use. */
+/**
+ * The signed-in session's way to act: the same path (and offline queue) the incident screens use. [org] is the company of the page
+ * (T-415, [ActionTarget.org]): its requests carry it as `X-Dozor-Org`, whatever company is chosen in the app. Null (a page of a
+ * server before T-415): the chosen company.
+ */
 interface SessionActions {
     /** Who is signed in, and against which API origin; null when nobody. Reads the stored session first in a cold process. */
     suspend fun owner(): SessionOwner?
 
     /** Throws [ApiException]. */
-    suspend fun lookup(incidentId: String): IncidentSnapshot
+    suspend fun lookup(incidentId: String, org: String?): IncidentSnapshot
 
-    suspend fun perform(action: AlertAction, incidentId: String, expectLevel: Int?, snoozeMinutes: Int): ActionOutcome
+    suspend fun perform(action: AlertAction, incidentId: String, expectLevel: Int?, snoozeMinutes: Int, org: String?): ActionOutcome
 }
 
 /** The signed-in account as the session fallback sees it. */
@@ -233,7 +241,7 @@ class AlertActionHandler(
         if (action == AlertAction.ESCALATE && level == null && mayUseSession) {
             try {
                 // null: no answer in time, the level stays unknown
-                val snapshot = withTimeoutOrNull(lookupTimeoutMillis) { session.lookup(target.incidentId) }
+                val snapshot = withTimeoutOrNull(lookupTimeoutMillis) { session.lookup(target.incidentId, target.org) }
                 if (snapshot != null) {
                     if (!snapshot.open) return AlertResult.AlreadyResolved
                     level = snapshot.escalationLevel
@@ -288,7 +296,8 @@ class AlertActionHandler(
         }
         if (still != owner) return AlertResult.SignInNeeded
 
-        return when (val outcome = session.perform(action, target.incidentId, level, snoozeMinutes)) {
+        // In the company of the page (T-415), not the one chosen in the app: under another company the incident is "not found".
+        return when (val outcome = session.perform(action, target.incidentId, level, snoozeMinutes, target.org)) {
             ActionOutcome.Sent -> AlertResult.Done(viaToken = false)
             ActionOutcome.Queued -> AlertResult.Queued
             is ActionOutcome.Rejected -> AlertResult.Refused(outcome.code)

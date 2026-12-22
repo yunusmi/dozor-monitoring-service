@@ -1,5 +1,7 @@
 package dev.dozor.shell
 
+import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Modifier
@@ -14,6 +16,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -24,9 +28,14 @@ import dev.dozor.auth.MfaSetupScreen
 import dev.dozor.auth.MfaSetupViewModel
 import dev.dozor.auth.SessionState
 import dev.dozor.auth.SignedOutFlow
+import dev.dozor.core.api.ApiConfig
+import dev.dozor.core.api.Region
 import dev.dozor.core.company.CompanyNotice
 import dev.dozor.core.company.CompanyState
 import dev.dozor.core.design.Dozor
+import dev.dozor.profile.TestAlertDevice
+import dev.dozor.profile.TestAlertScreen
+import dev.dozor.profile.TestAlertViewModel
 import kotlinx.coroutines.launch
 
 /** Root: splash while the store is read, the signed-out flow, or the signed-in shell. */
@@ -35,6 +44,7 @@ fun DozorApp(container: AppContainer) {
     val sessionState by container.session.state.collectAsState()
     LaunchedEffect(Unit) { container.session.restore() }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     when (val s = sessionState) {
         SessionState.Loading -> Box(Modifier.fillMaxSize().background(Dozor.colors.bg))
@@ -52,6 +62,23 @@ fun DozorApp(container: AppContainer) {
         }
         is SessionState.SignedIn -> {
             var mfaSetupRun by rememberSaveable { mutableIntStateOf(0) } // 0 = closed; each open gets a fresh view model
+            // M8 opened from the profile: the run number only grows, so every opening gets a fresh view model.
+            var testAlertRun by rememberSaveable { mutableIntStateOf(0) }
+            var testAlertOpen by rememberSaveable { mutableStateOf(false) }
+            // M7/M8 after sign-in, once per account on this phone (T-395).
+            val onboardingStore = remember(context) {
+                OnboardingStore(context.getSharedPreferences(OnboardingStore.FILE, Context.MODE_PRIVATE))
+            }
+            val onboardingKey = PermissionOnboarding.key(container.session.activeRegion, s.user.id)
+            var onboarding by rememberSaveable(onboardingKey) {
+                mutableStateOf(PermissionOnboarding.firstStage(onboardingStore.done(onboardingKey)))
+            }
+            val finishOnboarding = { next: OnboardingStage ->
+                onboardingStore.markDone(onboardingKey)
+                onboarding = next
+            }
+            // M5 "Сервер": the host of the session's API (the local backend in debug builds).
+            val serverHost = remember(s.user.id) { serverHostOf(container.session.activeRegion, container.region, container.localBackendUrl) }
             val companies = container.shellDeps.companies
             val companyState by companies.state.collectAsState()
             val notice by companies.notice.collectAsState()
@@ -73,25 +100,80 @@ fun DozorApp(container: AppContainer) {
                     is CompanyState.Choose -> CompanyPickerScreen(cs.companies, onPick = { id -> scope.launch { companies.select(id) } }, onSignOut = signOut)
                     CompanyState.NoCompany, is CompanyState.Ready -> {
                         val ready = cs as? CompanyState.Ready
-                        // A new company is a new shell: tabs, open screens and view models (keyed by the company too) start afresh.
-                        key(ready?.company?.id) {
-                            MainShell(
-                                user = s.user,
-                                company = ready?.company,
-                                companies = ready?.companies.orEmpty(),
-                                onPickCompany = { id -> scope.launch { companies.select(id) } },
-                                incidents = container.incidents,
-                                deps = container.shellDeps,
-                                clock = container.clock,
-                                onOpenMfaSetup = { mfaSetupRun += 1 },
-                                onSignOut = signOut,
-                            )
+                        when (onboarding) {
+                            // M7, once per account on this phone, before the first shell. Leaving it in any way marks it seen.
+                            OnboardingStage.PERMISSIONS -> {
+                                BackHandler { finishOnboarding(OnboardingStage.DONE) }
+                                PermissionsScreen(
+                                    onNext = { finishOnboarding(OnboardingStage.TEST_ALERT) },
+                                    onLater = { finishOnboarding(OnboardingStage.DONE) },
+                                )
+                            }
+                            // M8 right after M7.
+                            OnboardingStage.TEST_ALERT -> {
+                                val vm = viewModel<TestAlertViewModel>(
+                                    key = "test-alert-onboarding-${s.user.id}",
+                                    factory = factory { TestAlertViewModel(TestAlertDevice(context)) },
+                                )
+                                val close = {
+                                    vm.stop()
+                                    onboarding = OnboardingStage.DONE
+                                }
+                                BackHandler(onBack = close)
+                                TestAlertScreen(vm, onboarding = true, onClose = close)
+                            }
+                            OnboardingStage.DONE -> if (testAlertOpen) {
+                                // M8 from the profile card: a fresh view model per opening.
+                                val vm = viewModel<TestAlertViewModel>(
+                                    key = "test-alert-$testAlertRun",
+                                    factory = factory { TestAlertViewModel(TestAlertDevice(context)) },
+                                )
+                                val close = {
+                                    vm.stop()
+                                    testAlertOpen = false
+                                }
+                                BackHandler(onBack = close)
+                                TestAlertScreen(vm, onboarding = false, onClose = close)
+                            } else {
+                                // A new company is a new shell: tabs, open screens and view models (keyed by the company too) start afresh.
+                                key(ready?.company?.id) {
+                                    MainShell(
+                                        user = s.user,
+                                        company = ready?.company,
+                                        companies = ready?.companies.orEmpty(),
+                                        onPickCompany = { id -> scope.launch { companies.select(id) } },
+                                        incidents = container.incidents,
+                                        deps = container.shellDeps,
+                                        clock = container.clock,
+                                        onOpenMfaSetup = { mfaSetupRun += 1 },
+                                        onSignOut = signOut,
+                                        serverHost = serverHost,
+                                        onOpenTestAlert = {
+                                            testAlertRun += 1
+                                            testAlertOpen = true
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+/** The host the session talks to ("ru.dozor.dev", "10.0.2.2:3000"); null when no valid origin can be built. */
+internal fun serverHostOf(activeRegion: String?, pickerRegion: Region, localBackendUrl: String?): String? =
+    try {
+        ServerLabel.of(ApiConfig.of(Region.fromWire(activeRegion) ?: pickerRegion, localBackendUrl).origin)
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+
+/** "https://ru.dozor.dev" -> "ru.dozor.dev". */
+object ServerLabel {
+    fun of(origin: String): String = origin.substringAfter("://").trimEnd('/')
 }
 
 internal fun <T : ViewModel> factory(build: () -> T): ViewModelProvider.Factory =

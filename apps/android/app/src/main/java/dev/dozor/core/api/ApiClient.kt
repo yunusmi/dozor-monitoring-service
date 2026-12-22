@@ -78,6 +78,15 @@ class ApiClient(
         idempotencyKey: String? = null,
     ): T = decode(send("PATCH", path, json.encodeToString(bodySerializer, body), emptyMap(), true, idempotencyKey), response)
 
+    /** PUT with a JSON body and a JSON answer (`PUT /me/notification-rules`: the whole document is replaced). */
+    suspend fun <B, T> put(
+        path: String,
+        body: B,
+        bodySerializer: SerializationStrategy<B>,
+        response: DeserializationStrategy<T>,
+        idempotencyKey: String? = null,
+    ): T = decode(send("PUT", path, json.encodeToString(bodySerializer, body), emptyMap(), true, idempotencyKey), response)
+
     /** POST without a body, JSON answer. */
     suspend fun <T> postEmpty(
         path: String,

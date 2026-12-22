@@ -1,6 +1,7 @@
 import { ApiError } from '../../app/public';
 import { testBodyIsValid, type AgentInfo, type CreateBody, type SecretInfo, type ServiceInfo, type StoredCheck, type TestOutcome } from './contract';
 import type { LatestResult, SeenCert } from './cert';
+import type { PickableService, ServicePickSource } from './pick';
 import type { CheckFormSource } from './source';
 
 export type FakeCall = 'service' | 'agents' | 'secrets' | 'test' | 'create' | 'check' | 'update' | 'remove' | 'latest';
@@ -12,6 +13,8 @@ export interface FakeOptions {
   /** Decides a test run; default: passes (a host that contains `down` does not). */
   outcome?: (body: unknown) => TestOutcome;
   service?: ServiceInfo;
+  /** T-390: several services, read and saved to by id (an id that is not there answers 404); wins over `service`. */
+  services?: readonly ServiceInfo[];
   agents?: readonly AgentInfo[];
   secrets?: readonly SecretInfo[];
   /** Saved checks the edit mode reads (default: FAKE_CHECKS); an id that is not there answers 404. */
@@ -37,6 +40,7 @@ const ENV_STAGE = '00000000-0000-4000-8000-0000000000e2';
 export const FAKE_SERVICE: ServiceInfo = {
   id: '00000000-0000-4000-8000-000000000a01',
   name: 'gateway',
+  managedBy: null,
   envs: [
     { envId: ENV_PROD, baseUrl: 'https://gateway.padelapp.club', enabled: true, label: 'production' },
     { envId: ENV_STAGE, baseUrl: 'https://gateway.stage.padelapp.club', enabled: true, label: 'staging' },
@@ -111,9 +115,12 @@ export function createFakeCheckFormSource(options: FakeOptions = {}): FakeCheckF
       await enter('latest');
       return { result: options.latest?.(checkId, envId) ?? null, cert: options.cert?.(checkId, envId) ?? null };
     },
-    async service() {
+    async service(id) {
       await enter('service');
-      return options.service ?? FAKE_SERVICE;
+      if (options.services === undefined) return options.service ?? FAKE_SERVICE;
+      const found = options.services.find((s) => s.id === id);
+      if (found === undefined) throw gone();
+      return found;
     },
     async agents() {
       await enter('agents');
@@ -140,7 +147,7 @@ export function createFakeCheckFormSource(options: FakeOptions = {}): FakeCheckF
     async create(serviceId, body, key) {
       calls.creates.push({ serviceId, body, key });
       await enter('create');
-      if (serviceId !== FAKE_SERVICE.id && options.service === undefined) throw new ApiError({ code: 'not_found', status: 404, message: 'not found' });
+      if (options.services !== undefined ? !options.services.some((s) => s.id === serviceId) : serviceId !== FAKE_SERVICE.id && options.service === undefined) throw gone();
       return { id: `00000000-0000-4000-8000-${String(next++).padStart(12, '0')}` };
     },
     async check(id) {
@@ -171,6 +178,28 @@ export function createFakeCheckFormSource(options: FakeOptions = {}): FakeCheckF
       calls.removes.push(id);
       await enter('remove');
       if (!saved.delete(id)) throw gone();
+    },
+  };
+}
+
+/** T-390: the services of the picker of `/checks/new` (default: FAKE_SERVICE). */
+export const pickOf = (s: ServiceInfo): PickableService => ({ id: s.id, name: s.name, envIds: s.envs.map((e) => e.envId) });
+
+export interface FakeServicePick extends ServicePickSource {
+  /** How many times the list was read. */
+  readonly reads: () => number;
+}
+
+export function createFakeServicePickSource(list: readonly PickableService[] = [pickOf(FAKE_SERVICE)], options: { delayMs?: number; fail?: () => Error | null } = {}): FakeServicePick {
+  let reads = 0;
+  return {
+    reads: () => reads,
+    async services() {
+      reads += 1;
+      if (options.delayMs !== undefined) await new Promise((r) => setTimeout(r, options.delayMs));
+      const failure = options.fail?.() ?? null;
+      if (failure !== null) throw failure;
+      return list;
     },
   };
 }

@@ -138,14 +138,15 @@ app/src/main/java/dev/dozor/
   auth           AuthSource (+ HttpAuthSource, FakeAuthSource), SessionManager, validation, view models, screens
   services       M3/M4: ServicesSource (+ Http), view model, list and detail screens, health states
   oncall         schedules, the pure rules (OnCallLogic), java.time formatting (OnCallTime), view model, screen, swap sheet
-  profile        /me: ProfileSource (+ Http), validation (name, language, time zone), ViewerProfile, view model, screen
+  profile        /me: ProfileSource (+ Http), validation, ViewerProfile, view model, screen; T-395: notification rules
+                 (wire, switch mapping, editor), Telegram link, M8 test alert
   widgets        D6: WidgetStore (data per session owner), WidgetSink, RemoteViews renderers and AppWidgetProviders
   core/session   CompositeSessionObserver (company + names + queue + viewer + widgets follow one session)
   core/company   T-394: CompanyRoutes (which calls carry X-Dozor-Org), CompanySource (+ Http; FakeCompanySource in src/demo),
                  CompanyStore (choice, picker state, lost membership, scope generation), MemberDirectory (names), choice store
   incidents      D3/D4 screens and view models, IncidentsRepository (send or queue), HttpIncidentsSource, Countdown,
                  QueueSessionObserver; incidents/queue: OfflineQueue, QueuedAction, FileQueueStorage
-  shell          DozorApp (root), MainShell (top bar, bottom navigation, incidents tab, placeholders, profile)
+  shell          DozorApp (root, M7/M8 onboarding), MainShell (top bar, bottom navigation, tabs), PermissionsScreen (M7)
   AppContainer, DozorApplication, MainActivity
 app/src/main/res        strings (values = Russian, values-en = English), Phosphor icons, Inter font
 app/src/debug/res/xml   debug-only network security config
@@ -248,8 +249,8 @@ Assumptions, each a guess to check against the real API:
 1. Services tab: `GET /environments` for the pills, then `GET /services?env=<id>&limit=200` (up to 5 pages by `next_cursor`) and
    `GET /services/graph?env=<id>` for the state of each service (`ServiceState` lives on graph nodes only). If only the graph call
    fails the list still shows, every state "no data". An unknown state is "no data", never healthy. The service screen (M4) is
-   reduced to what the contracts give: addresses per environment and dependencies (unconfirmed edges marked, Q-39). The endpoints
-   list, "check now" and "silence 1 h" of the mockup need check and silence endpoints that are not part of T-113.
+   reduced to what the contracts give: addresses per environment and dependencies (unconfirmed edges marked, Q-39). T-396 adds
+   the checks, "Проверить сейчас" and "Тишина 1 ч" (see "Service screen M4 (T-396)" below).
 2. On call tab: `GET /schedules`, then `GET /schedules/{id}/timeline?from=now-1h&to=now+28d` (ISO UTC, whole seconds). The server
    decides who is on call (Q-32 `anchor_date` plus the ISO `handoff_dow`; Q-40 never both layers, a vacation does not shift the
    rotation, nobody on call alerts the company admins; Q-44 newer override wins). The app only presents it: neighbours of one layer
@@ -269,8 +270,86 @@ Assumptions, each a guess to check against the real API:
    the app itself follows the device language. Time zone is picked from the JDK's region zones (searchable). The form keeps what was
    typed until a save succeeds. The session store (`StoredSession`) is not updated by a profile edit (the auth package belongs to
    another task): after a restart the profile screen reads `GET /me` again and `ViewerProfile` is refilled from it.
-7. Not here: sessions list and revoke, notification rules (`/me/notification-rules`), device registration, the pairing code.
+7. Not here: sessions list and revoke, device registration, the pairing code (notification rules: T-395, below).
 8. The company switcher, the picker and the "Company · Role" line of the header are part of T-394 (see "Company" below).
+
+## Service screen M4 (T-396)
+
+Code: `services/ServiceChecks.kt` (wire, rules), `ServiceDetailViewModel.kt` (state changes in `ServiceDetailLogic`),
+`ServiceDetailScreen.kt`. The screen has its own view model, keyed in the shell by user, company, service and the environment of
+the list, and reset on the scope generation. Every call names the company the screen was opened in (`ApiClient.forCompany`).
+Layout as the mockup: the header with "Падает 1 из 4", the checks, then the two buttons at the bottom. The addresses and
+dependencies of T-113 stay below the checks. The 24 h chart (p95, uptime) is T-398.
+
+- **Checks:** `GET /services/{id}/checks?env=<environment of the list>`.
+  - A row shows its target: "GET /api" for HTTP, as in the mockup; the other kinds follow the web list (`host:port`, a schedule, ...).
+  - The value is the p95 of the last 24 h (`stats.p95_ms`).
+  - A check whose last hourly bar (`stats.recent`) is `down` is outlined and says "сбой". No HTTP status is shown, the API serves none.
+  - Failing checks come first; otherwise the server's order is kept.
+  - Rows without a usable id are dropped, at most 1000 are read, and an answer that is not a list is `malformed_response`.
+- **"Тишина 1 ч":** `POST /maintenance` with exactly the keys of the contract.
+  - The body: `title` "Тишина с телефона (1 ч)", `starts_at` now in whole seconds, `ends_at` an hour later, `service_ids` [the
+    service], `message` "", `suppress_alerts` true.
+  - A window has no environment, so it silences every environment; the confirmation says so.
+  - After loading, `GET /maintenance?from=now&to=now` (first page, 200) tells whether a non-repeating, alert-suppressing window of
+    the service is open. If one is, the screen says "Приглушено до 10:41" and the button is disabled. A failed read changes nothing.
+  - The window is timed by the phone's clock (the API takes the times it is sent):
+    - A phone that runs ahead starts the window later than the press.
+    - A phone that runs behind ends it earlier: the window silences less than the hour it promised. A phone more than an hour
+      behind creates a window that is already over and silences nothing.
+    - "Приглушено до" and the confirmation show the end that was sent.
+- **"Проверить сейчас":** `POST /checks/{id}/run`, shown only for checks with an `agent:<uuid>` location. Cloud-only checks and
+  heartbeats are never offered: the API answers 409 for them, because the cloud runs on its own grid.
+  - None runnable: hidden. One: the button runs it. Several: a bottom sheet asks which (owner decision).
+  - The answer `{runs[{agent_id, outcome}]}` gives "sent to the agent", or "sent to 1 of 2 agents".
+  - A 2xx the app cannot read still counts as sent.
+  - 409 `invalid_state` says that the agent is offline or does not have the check; 429 says to wait a few seconds.
+- **Who sees the buttons.** These are the server rules, and the server decides again.
+  - Silence (`maintenance.manage`): engineer, admin or owner, with `env_scope` null. A member limited to some environments is
+    refused by the API (`env_scope_denied`).
+  - Run now (`checks.manage` on the check): engineer or above. A limited member must cover every environment of the check: its
+    `env_ids`, or with null every environment of its service.
+    - The app cannot check this beforehand: the API shows a limited reader only the environments in its scope, both of the check and
+      of the service. So a check that also runs in an environment out of scope looks covered.
+    - The button stays, and the server's `env_scope_denied` is shown as "Нет прав на одно из окружений проверки".
+    - The client check is only a pre-filter. It hides the button only when what the app sees already names an environment out of
+      scope, or cannot be read.
+  - A role or a scope the app cannot read hides both (owner decision). A person who sees neither button gets a one-line note.
+  - **Known limitation (accepted):** the API leaves archived environments out of the run-now rule. If the app is shown one, it can
+    hide the button for a limited member who could run the check.
+  - `env_scope` is read from `GET /me/orgs` into `Company.envScope`:
+    - `null`: every environment;
+    - a list: only those environments (an empty list: none);
+    - absent, malformed, or over 100: unknown.
+- **Outcome.** The same rule as the M5 switches.
+  - An answered 4xx (not 408, not `idempotency_in_progress`), or a local refusal before sending (a malformed id), is a refusal:
+    the reason is shown.
+  - Anything else (no connection, timeout, 5xx) may have been applied. The screen says so and reads the checks and the window
+    again; the text does not claim that the re-read worked.
+  - **Retries never double an action** (review fix, as iOS `ServiceDetailStore.silence`). An attempt without a definite answer keeps
+    its frozen body and its `Idempotency-Key` (`PendingSilence`, `PendingRun` in the state; decisions in `ServiceDetailLogic`).
+    - "Тишина 1 ч": the next press resends the same window and key while the window has not ended (exactly at its end a new hour
+      starts, with a new key). The confirmation names the frozen end (`proposedEnd`).
+    - "Проверить сейчас": the next press of the same check resends its key. Another check gets a new key.
+    - The attempt is dropped on success and on a definite refusal: the next press is a new action with a new key.
+  - One action runs at a time.
+  - A press is refused locally when the checks are not loaded or were read in another scope generation. An answer that arrives
+    after the scope moved is dropped.
+- **Icons:** `ph_play` and `ph_bell_slash` were written from the Phosphor 2.1 regular paths, not copied from an export. Compare
+  them with the export when convenient.
+- **Demo:** the gateway has the mockup's four endpoints, one failing, two of them through an agent (the picker shows). The
+  databases have one agent check, and the cron services have a heartbeat (no run button). Silence windows are kept in memory.
+  Both demo companies have every environment.
+
+Tests:
+- `test/.../services/ServiceChecksTest`: the wire, targets, bounds exactly at the limit, window boundaries, the silence body, the
+  role and scope rules, the run button, refusal or "may have been applied", and the state changes.
+- `HttpServiceActionsTest`: paths, the opened company's header while another is current, keys, unreadable 2xx, nothing sent for a
+  bad id.
+- `test/.../core/company/EnvScopeTest`.
+- `testDemo/.../services/FakeServicesSourceTest`.
+
+The view model itself is not unit-tested (no `kotlinx-coroutines-test`, see below). Nothing has run on an emulator yet.
 
 ## Company: X-Dozor-Org, picker, names and role (T-394)
 
@@ -313,6 +392,11 @@ The API runs company routes for the company named by `X-Dozor-Org` when the path
   - Files written before T-394 have no company. Such an action goes out with the current company, and waits (not counted as an
     attempt) while no company is known yet.
   - A stored company id that is not a plain id is refused and reported, never sent elsewhere.
+- **Alerts of another company (T-415):** every push names its company (`org_id`, the id only). A session-path Ack, Escalate or
+  Snooze on a page, and the level lookup before an escalation, carry that company's `X-Dozor-Org`, not the chosen one
+  (`IncidentsRepository.perform(org = ...)`, `get(id, org)`); a queued action keeps it. A page without it (a server before
+  T-415) uses the chosen company. A press on such a page before `/me/orgs` has answered (a cold start) is queued, not refused,
+  and goes out once a company is known. The token path names no company: the server takes it from the token.
 - **Names:** `MemberDirectory` reads `GET /orgs/{org}/members` once per company (5 min cache, keyed by the company, cleared with
   the session). The name is used, else the email.
   - On call names people (M6).
@@ -330,6 +414,78 @@ company from the token. T-415 adds the company id to pushes.
 Not covered by tests: the screens (Compose) and the view models (they need `kotlinx-coroutines-test`, see below). The rules under
 them are tested in `test/.../core/company`, `incidents/CompanyScopeTest`, `oncall/OnCallNamesTest` and
 `testDemo/.../core/company/FakeCompanySourceTest`.
+
+## Profile switches, Telegram, permissions and test alert (T-395: M5, M7, M8)
+
+**M5 switches.** These are the personal rules of the current company: `GET/PUT /me/notification-rules`, a company route, so it
+carries `X-Dozor-Org`. Code: `profile/NotificationRules.kt`, `NotificationRulesViewModel.kt`.
+- The view model is keyed by user and company, and it resets on the scope generation.
+- With no company, a note is shown instead.
+- The mapping is all in `NotificationSwitchMapping` (owner decision: parity with iOS `NotificationToggles`):
+  - Critical / Warning: a rule of that severity exists.
+  - "Только в мою смену": `only_on_shift` on every rule.
+  - "Тихие часы": `quiet_hours` on every rule except Critical. On sets 00:00-08:00 in the profile time zone; the label shows the
+    window the rules share.
+  - "Recovery": the optional top-level `recovery` field of T-392. It is shown only when the GET answer has it, and sent only with
+    its own switch, because an absent key keeps the stored choice.
+- **Known risk (owner question):** while the worker's interim policy of T-221 (`withoutRule: all_verified_contacts`) holds, a
+  person with no rule for a severity gets every verified contact at once. Switching Critical or Warning "off" therefore means
+  "all contacts", not "silence".
+- **Wire format.** It is built by hand (`NotificationRulesWire`).
+  - Read side: a rule the app cannot read fully (missing steps, a bound broken, a wrong type) makes the whole answer
+    `malformed_response`. A PUT replaces the document, so writing back a partial list would delete rules.
+  - Write side: exactly the keys of `UserRulesBody`. `quiet_hours` is sent as an explicit null.
+  - Unknown keys inside a rule are not echoed back.
+- **Saving.** The switch moves at once and the PUT sends the whole document.
+  - **Which company.** GET and PUT name the company of the view model (`ApiClient.forCompany`), never "the current company":
+    `CompanyStore` switches its current id before the scope generation moves, so a tap in between would otherwise replace the
+    new company's rules with the old one's. The document also remembers its scope generation; a switch after it moved sends nothing.
+  - **Outcome.** Only an answered 4xx (not 408, not `idempotency_in_progress`) is a refusal: the switch goes back and the error
+    is shown. Anything else (no connection, timeout, 5xx, an unreadable answer) may have been applied, so the document is dropped
+    and read again, and the screen says "the change may have been saved, the rules were loaded again". A failed re-read leaves no
+    switches, only a retry, so no switch is ever built on a stale document.
+  - One save at a time: the switches are disabled while one runs.
+  - Each switch press gets a new `Idempotency-Key`.
+  - Switching off and on again on the same screen restores the old steps.
+
+**M5 Telegram and server rows.**
+- "Telegram · Подключить" asks for `POST /me/telegram/link` (an account route) and opens the link at once with `ACTION_VIEW`.
+- Only `https://t.me/<name 1-64>?start=<[A-Za-z0-9_-] 1-100>` (at most 200 characters) is accepted (`TelegramLinks`).
+- The link is a credential: never shown, logged or stored. `toString` hides it, and it lives in the view model state only until the
+  screen opens it.
+- 503 `unavailable` says that Telegram is not set up on this server. The demo fake answers so, unless a URL is set in a test.
+- The app cannot know whether Telegram is already linked, because no endpoint says so. The row always offers "Подключить".
+- "Сервер" shows the host of the session's API, for example `ru.dozor.dev` or `10.0.2.2:3000`.
+
+**M7, step 2 of 3 after sign-in.** Shown once per account and region on this phone (`OnboardingStore`, app-private preferences
+`dozor_onboarding`), after the company is resolved and before the shell.
+- Two cards:
+  - Critical alerts: notifications, the critical channel, its Do Not Disturb bypass and, on Android 14, the full-screen alert.
+  - Notifications: the Android 13 runtime permission.
+- The mockup's "Календарь" row is left out (owner decision).
+- The main button fixes the next missing item: the runtime permission first, then the system page of the channel or of full-screen
+  intents. It becomes "Дальше" once everything is allowed.
+- Battery optimization stays with the profile's D5 card.
+- "Позже" and Back skip the rest. Leaving M7 in any way marks it seen.
+
+**M8 test alert.** A local notification on the critical channel (`critical_v1`), 10 s after the screen opens (owner decision, as on
+iOS: no endpoint pages oneself). It tests the channel, its sound and the Do Not Disturb bypass on this phone, not delivery through
+FCM, and it shows no full-screen D1.
+- It runs after M7 and from the profile card "Отправить себе".
+- How it is posted:
+  - A 250 ms ticker posts it while the phone is awake.
+  - An `ELAPSED_REALTIME_WAKEUP` alarm with a listener (no receiver, no permission) wakes a phone that slept after locking.
+    Whichever comes first posts, once.
+  - The notification has its own tag, so it never replaces a page.
+- The checklist is read from the phone:
+  - "locked": the keyguard is up or the screen is off;
+  - "Do Not Disturb": the interruption filter, which needs no permission;
+  - the alert: waiting, posted, or not shown (notifications off or channel muted, checked just before posting).
+
+Tests: `test/.../profile/NotificationRulesTest` (wire, mapping, editor, HTTP paths and headers), `TelegramAndTestAlertTest`,
+`test/.../shell/OnboardingTest`, `testDemo/.../profile/FakeProfileSourceTest`, `core/ApiClientTest` (the new `put`). The screens and
+the view models themselves are not unit-tested (no `kotlinx-coroutines-test`); their state changes live in `RulesEditor` and
+`TestAlertLogic`, which are tested. Not run on an emulator yet.
 
 ### Widgets (D6) and the manifest
 

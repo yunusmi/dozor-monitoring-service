@@ -50,8 +50,62 @@ class FakeProfileSource(
         return current
     }
 
+    /** The personal rules of each company (they belong to a company, like `user_rules.org_id`). Each starts like the M5 mockup. */
+    val rulesByCompany = HashMap<String, NotificationRules>()
+
+    fun rulesOf(companyId: String): NotificationRules = rulesByCompany.getOrPut(companyId) { MOCKUP_RULES }
+
+    /** Every rules document that reached the "server", with the company it went to. */
+    val ruleWrites = ArrayList<Pair<String, NotificationRules>>()
+
+    /** The link the fake answers; null: 503 `unavailable` (no shared bot, so the demo never opens a real Telegram chat). */
+    var telegramUrl: String? = null
+
+    override suspend fun notificationRules(companyId: String): NotificationRules {
+        gate()
+        return rulesOf(companyId)
+    }
+
+    override suspend fun putNotificationRules(companyId: String, rules: NotificationRules, idempotencyKey: String): NotificationRules {
+        gate()
+        if (idempotencyKey.isBlank()) throw ApiException(ApiErrorCode.VALIDATION_FAILED, 422)
+        if (!valid(rules)) throw ApiException(ApiErrorCode.VALIDATION_FAILED, 422, field = "rules")
+        ruleWrites += companyId to rules
+        // An absent recovery keeps the stored one (T-392).
+        val stored = NotificationRules(rules.rules, rules.recovery ?: rulesOf(companyId).recovery)
+        rulesByCompany[companyId] = stored
+        return stored
+    }
+
+    override suspend fun telegramLink(): TelegramLink {
+        gate()
+        val url = telegramUrl ?: throw ApiException(ApiErrorCode.UNAVAILABLE, 503)
+        return TelegramLinks.from(ApiTelegramLink(url, "2026-12-22T10:10:00Z"))
+    }
+
+    /** The checks of the contract and of Q-52 (`PERSONAL_RULE_LIMITS`: at most 10 steps, delays up to one hour). */
+    private fun valid(doc: NotificationRules): Boolean =
+        doc.rules.size <= NotificationRulesWire.MAX_RULES && doc.rules.all { r ->
+            r.severity in setOf("critical", "warning") &&
+                r.steps.size in 1..NotificationRulesWire.MAX_STEPS &&
+                r.steps.all { it.channel in setOf("push", "telegram", "email") && it.delaySeconds in 0..3600 } &&
+                (r.quietHours == null || (CLOCK.matches(r.quietHours.from) && CLOCK.matches(r.quietHours.to)))
+        }
+
     private suspend fun gate() {
         if (latencyMillis > 0) delay(latencyMillis)
         if (offline) throw ApiException(ApiErrorCode.NETWORK)
+    }
+
+    private companion object {
+        val CLOCK = Regex("^([01][0-9]|2[0-3]):[0-5][0-9]$")
+
+        val MOCKUP_RULES = NotificationRules(
+            rules = listOf(
+                UserRule("critical", listOf(RuleStep("push", 0), RuleStep("telegram", 60)), null, onlyOnShift = true),
+                UserRule("warning", listOf(RuleStep("push", 0)), null, onlyOnShift = true),
+            ),
+            recovery = false,
+        )
     }
 }

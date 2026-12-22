@@ -18,6 +18,15 @@ import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ActionError, QueryState, listQueryTexts, useActionKey, useActor, useFormat, useSession, type ActionTexts } from '../../app/public';
+import {
+  DEFAULT_ALLOW_CIDRS,
+  DISCOVERY_PRIVATE_RANGES,
+  MAX_DISCOVERY_ADDRESSES,
+  MAX_DISCOVERY_NETWORKS,
+  formDiscoveryProblem,
+  parseDiscoveryCidrs,
+  type FormDiscoveryProblem,
+} from './contract';
 import { useAgents, useEnvironmentChoices, useNotRunning, useRefreshAgents } from './data';
 import { AGENT_REGIONS, DOCKER_TOKEN_STEP, HELM_TOKEN_STEP, dockerCommand, helmCommand, parseCidrs, MAX_CIDRS, type AgentRegion, type InstallInput } from './install';
 import { messages, type AgentsT } from './messages';
@@ -28,6 +37,34 @@ import './agents.css';
 
 const NAME_MAX = 120;
 const ENVS_SHOWN = 3;
+/** Room for the most networks the contract takes, each with a separator (as O4). */
+const MAX_DISCOVERY_TEXT = MAX_DISCOVERY_NETWORKS * 20;
+
+/** At most three of the entries the person typed, each cut short: a pasted wall of text never fills the error (as O4). */
+function listed(items: readonly string[]): string {
+  const shown = items.slice(0, 3).map((s) => (s.length > 24 ? `${s.slice(0, 23)}…` : s));
+  return items.length > 3 ? `${shown.join(', ')}, …` : shown.join(', ');
+}
+
+/** The error under the discovery networks: the reasons of the contract in the words of O4, then the networks outside the allowed ones (T-414). */
+export function discoveryText(t: AgentsT, problem: FormDiscoveryProblem): string {
+  switch (problem.kind) {
+    case 'empty':
+      return t('discoveryEmpty');
+    case 'too_many':
+      return t('discoveryTooMany', { count: MAX_DISCOVERY_NETWORKS });
+    case 'invalid':
+      return t('discoveryInvalid', { list: listed(problem.items) });
+    case 'not_private':
+      return t('discoveryPublic', { ranges: DISCOVERY_PRIVATE_RANGES.join(', '), list: listed(problem.items) });
+    case 'too_large':
+      return t('discoveryTooLarge', { addresses: problem.addresses, count: MAX_DISCOVERY_ADDRESSES });
+    case 'allow_too_many':
+      return t('discoveryAllowTooMany', { defaults: DEFAULT_ALLOW_CIDRS.join(', '), count: problem.max, outside: problem.outside });
+    case 'not_allowed':
+      return t('discoveryNotAllowed', { list: listed(problem.items) });
+  }
+}
 
 function actionTexts(t: AgentsT, maybe?: string): ActionTexts {
   return { failed: t('actionFailed'), forbidden: t('actionForbidden'), maybe: maybe ?? t('maybeApplied') };
@@ -187,18 +224,21 @@ function CreateAgentFlow({ source, onClose }: { source: AgentsSource; onClose: (
   const nameError = trimmed === '' ? 'empty' : trimmed.length > NAME_MAX ? 'long' : null;
   const allowed = parseCidrs(allow);
   const allowError = allowed.invalid.length > 0 ? 'invalid' : allowed.tooMany ? 'many' : allowed.cidrs.length === 0 ? 'empty' : null;
-  const scanned = parseCidrs(scan);
-  const scanError = !discovery ? null : scanned.invalid.length > 0 ? 'invalid' : scanned.tooMany ? 'many' : scanned.cidrs.length === 0 ? 'empty' : null;
+  // the rule of the contract, the one the agent applies at start and POST /agents checks again (T-412, T-414); and each network
+  // inside one of the typed allowed networks: the agent scans only what DOZOR_ALLOW_CIDRS permits, and that list is never widened here
+  const scanned = parseDiscoveryCidrs(scan);
+  const scanProblem = discovery ? formDiscoveryProblem(scanned, allowed.cidrs) : null;
   const envsEmpty = envIds.length === 0;
   const listText = (e: string | null, p: ReturnType<typeof parseCidrs>, empty: string): string | undefined =>
     e === null ? undefined : e === 'empty' ? empty : e === 'many' ? t('allowTooMany', { count: MAX_CIDRS }) : t('allowInvalid', { list: p.invalid.slice(0, 3).join(', ') });
 
   const submit = (): void => {
     setTouched(true);
-    if (nameError !== null || envsEmpty || allowError !== null || scanError !== null || busy) return;
+    if (nameError !== null || envsEmpty || allowError !== null || scanProblem !== null || busy) return;
     setBusy(true);
     setError(null);
-    source.createAgent({ name: trimmed, envIds }, key()).then(
+    // the consent goes to the server as O4 sends it: the server checks the same networks again and keeps nothing wider
+    source.createAgent({ name: trimmed, envIds, discovery: discovery ? { cidrs: scanned.cidrs } : null }, key()).then(
       (answer) => {
         settle();
         setIssued({ name: answer.agent.name, token: answer.token, install: { name: answer.agent.name, region, allowCidrs: allowed.cidrs, discoveryCidrs: discovery ? scanned.cidrs : null } });
@@ -260,8 +300,13 @@ function CreateAgentFlow({ source, onClose }: { source: AgentsSource; onClose: (
         <Checkbox label={t('discoveryLabel')} checked={discovery} onChange={(e) => { setDiscovery(e.target.checked); }} />
         <p className="agents-hint dz-text-muted">{t('discoveryHint')}</p>
         {discovery && (
-          <Field label={t('fieldDiscovery')} required error={touched ? listText(scanError, scanned, t('discoveryEmpty')) : undefined}>
-            {(control) => <Textarea {...control} rows={2} spellCheck={false} autoComplete="off" value={scan} onChange={(e) => { setScan(e.target.value); }} />}
+          <Field
+            label={t('fieldDiscovery')}
+            hint={t('discoveryNetworksHint', { count: MAX_DISCOVERY_ADDRESSES })}
+            required
+            error={touched && scanProblem !== null ? discoveryText(t, scanProblem) : undefined}
+          >
+            {(control) => <Textarea {...control} rows={2} spellCheck={false} autoComplete="off" maxLength={MAX_DISCOVERY_TEXT} value={scan} onChange={(e) => { setScan(e.target.value); }} />}
           </Field>
         )}
         <ActionError error={error} texts={actionTexts(t, t('maybeCreated'))} className="agents-banner" />

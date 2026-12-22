@@ -47,9 +47,11 @@ import dev.dozor.incidents.IncidentsRepository
 import dev.dozor.incidents.RejectionsDialog
 import dev.dozor.oncall.OnCallScreen
 import dev.dozor.oncall.OnCallViewModel
+import dev.dozor.profile.NotificationRulesViewModel
 import dev.dozor.profile.ProfileScreen
 import dev.dozor.profile.ProfileViewModel
 import dev.dozor.services.ServiceDetailScreen
+import dev.dozor.services.ServiceDetailViewModel
 import dev.dozor.services.ServicesScreen
 import dev.dozor.services.ServicesViewModel
 
@@ -78,6 +80,10 @@ fun MainShell(
     clock: () -> Long,
     onOpenMfaSetup: () -> Unit,
     onSignOut: () -> Unit,
+    /** M5 "Сервер": the host of the session's API; null hides the row. */
+    serverHost: String? = null,
+    /** M5 "Тестовый алерт": opens M8. */
+    onOpenTestAlert: () -> Unit = {},
 ) {
     val c = Dozor.colors
     var tabName by rememberSaveable { mutableStateOf(MainTab.Incidents.name) }
@@ -176,7 +182,25 @@ fun MainShell(
                             key = "profile-${user.id}",
                             factory = factory { ProfileViewModel(deps.profile, deps.sessionGeneration, deps.viewer, user) },
                         )
-                        ProfileScreen(vm, company, companies, onPickCompany, onOpenMfaSetup, onSignOut)
+                        // The personal rules ARE company data (user_rules has org_id): keyed by the company and reset by the scope.
+                        val rulesVm = if (company == null) null else viewModel<NotificationRulesViewModel>(
+                            key = "rules-$scopeKey",
+                            factory = factory {
+                                NotificationRulesViewModel(
+                                    deps.profile,
+                                    company.id,
+                                    deps.scopeGeneration,
+                                    timezone = { deps.viewer.me.value?.timezone ?: user.timezone },
+                                    onScopeMissing = onScopeMissing,
+                                )
+                            },
+                        )
+                        ProfileScreen(
+                            vm, company, companies, onPickCompany, onOpenMfaSetup, onSignOut,
+                            rulesVm = rulesVm,
+                            serverHost = serverHost,
+                            onOpenTestAlert = onOpenTestAlert,
+                        )
                     }
                     MainTab.Incidents -> {
                         val id = openId
@@ -199,10 +223,20 @@ fun MainShell(
                     }
                     MainTab.Services -> {
                         val id = serviceId
-                        if (servicesVm == null) {
+                        if (servicesVm == null || company == null) {
                             NoCompanyNotice()
                         } else if (id != null) {
-                            ServiceDetailScreen(servicesItems.firstOrNull { it.id == id }, servicesItems, servicesEnvironments)
+                            // M4 (T-396): its own view model, keyed by the company, the service and the environment of the list, so its
+                            // calls name the company it was opened in. Role and scope are passed fresh: a re-read of /me/orgs applies at once.
+                            val item = servicesItems.firstOrNull { it.id == id }
+                            val envId = servicesState?.envId
+                            val detailVm = if (item == null) null else viewModel<ServiceDetailViewModel>(
+                                key = "service-$scopeKey-$id-$envId",
+                                factory = factory {
+                                    ServiceDetailViewModel(deps.services, company.id, id, envId, deps.scopeGeneration, clock, onScopeMissing)
+                                },
+                            )
+                            ServiceDetailScreen(item, servicesItems, servicesEnvironments, detailVm, company.role, company.envScope, clock)
                         } else {
                             ServicesScreen(servicesVm, onOpen = { serviceId = it.id })
                         }

@@ -131,6 +131,77 @@ class CompanyScopeTest {
         assertEquals("k-bad", queue.rejections.value.single().key)
     }
 
+    // ---- T-415: an alert names its company; a press before the company is known waits instead of being refused ----
+
+    @Test
+    fun anActionWithTheCompanyOfItsPageGoesThereNotToTheCurrentOne() = runBlocking {
+        open()
+        assertEquals(ActionOutcome.Sent, repo.perform(IncidentAction.ACK, "inc-1", org = companyB))
+        assertEquals(companyB, orgOf(0))
+        // the current company is not touched: the next screen call is still A's
+        repo.list(IncidentFilter.ALL, "u-1", null)
+        assertEquals(companyA, orgOf(1))
+    }
+
+    @Test
+    fun anOfflineActionKeepsTheCompanyOfItsPage() = runBlocking {
+        open()
+        online = false
+        assertEquals(ActionOutcome.Queued, repo.perform(IncidentAction.SNOOZE, "inc-1", minutes = 10, org = companyB))
+        assertEquals(companyB, queue.actions.value.single().org)
+        online = true
+        assertEquals(FlushResult.Done(sent = 1, remaining = 0), repo.flushNow())
+        assertEquals(companyB, transport.requests.last().headers[CompanyRoutes.HEADER])
+    }
+
+    @Test
+    fun theIncidentIsReadInTheCompanyOfThePage() = runBlocking {
+        open()
+        // the fake answers every GET with an empty list, so the detail does not decode: only the header matters here
+        runCatching { repo.get("inc-1", org = companyB) }
+        assertEquals(companyB, orgOf(0))
+        runCatching { repo.get("inc-1") }
+        assertEquals(companyA, orgOf(1))
+    }
+
+    @Test
+    fun aPressBeforeTheCompanyIsKnownIsQueuedNotRefused() = runBlocking {
+        open()
+        current = null // a cold start: /me/orgs has not answered yet, and the page names no company (a server before T-415)
+        for (kind in listOf(IncidentAction.ACK, IncidentAction.ESCALATE)) {
+            assertEquals("$kind", ActionOutcome.Queued, repo.perform(kind, "inc-$kind", expectLevel = 1))
+        }
+        assertTrue(transport.requests.isEmpty())
+        assertTrue(queue.rejections.value.isEmpty())
+        assertEquals(listOf<String?>(null, null), queue.actions.value.map { it.org })
+        // it waits like for a connection: not counted as an attempt
+        assertEquals(FlushResult.Done(sent = 0, remaining = 2), repo.flushNow())
+        assertTrue(transport.requests.isEmpty())
+        assertEquals(listOf(0, 0), queue.actions.value.map { it.attempts })
+        // the company is known: they go out there
+        current = companyA
+        assertEquals(FlushResult.Done(sent = 2, remaining = 0), repo.flushNow())
+        assertEquals(listOf<String?>(companyA, companyA), transport.requests.map { it.headers[CompanyRoutes.HEADER] })
+    }
+
+    @Test
+    fun aPressOnAPageThatNamesItsCompanyDoesNotWaitForTheList() = runBlocking {
+        open()
+        current = null
+        assertEquals(ActionOutcome.Sent, repo.perform(IncidentAction.ACK, "inc-1", org = companyB))
+        assertEquals(companyB, orgOf(0))
+        assertTrue(queue.actions.value.isEmpty())
+    }
+
+    @Test
+    fun aBrokenCompanyIsRefusedAndNeverSentElsewhere() = runBlocking {
+        open()
+        val outcome = repo.perform(IncidentAction.ACK, "inc-1", org = "a b\r\nX: 1")
+        assertTrue("$outcome", outcome is ActionOutcome.Rejected)
+        assertTrue(transport.requests.isEmpty())
+        assertTrue(queue.actions.value.isEmpty())
+    }
+
     @Test
     fun theRowNamesWhoTookAnIncidentWhenItIsSomeoneElse() {
         fun inc(status: IncidentStatus, by: String?) = Incident(

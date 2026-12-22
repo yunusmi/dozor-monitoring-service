@@ -253,8 +253,8 @@ class FcmBridgeTest {
             val spent = HashedSpentTokens()
             val noSession = object : SessionActions {
                 override suspend fun owner(): SessionOwner? = null
-                override suspend fun lookup(incidentId: String) = IncidentSnapshot(0, true)
-                override suspend fun perform(action: AlertAction, incidentId: String, expectLevel: Int?, snoozeMinutes: Int) =
+                override suspend fun lookup(incidentId: String, org: String?) = IncidentSnapshot(0, true)
+                override suspend fun perform(action: AlertAction, incidentId: String, expectLevel: Int?, snoozeMinutes: Int, org: String?) =
                     ActionOutcome.Sent
             }
             // The stub framework of JVM tests: the context is never used on these paths (no page is drawn).

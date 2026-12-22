@@ -145,6 +145,32 @@ class PushParserTest {
     }
 
     @Test
+    fun theCompanyOfThePageIsReadAsAnIdOnly() {
+        val org = "33333333-3333-4333-8333-333333333333"
+        assertEquals(org, (PushParser.parse(critical(mapOf("org_id" to org))) as IncidentPush).org)
+        assertEquals(org, (PushParser.parse(critical(mapOf("org_id" to org.uppercase()))) as IncidentPush).org)
+        // a page of a server before T-415
+        assertNull((PushParser.parse(critical()) as IncidentPush).org)
+        // anything but an id is no company: the session then uses the one chosen in the app
+        for (bad in listOf("", "acme", "Acme Corp", " $org", "$org ", "$org\r\nX-Evil: 1", org.replace("-", ""), "${org}0", "x".repeat(5000))) {
+            assertNull(bad, (PushParser.parse(critical(mapOf("org_id" to bad))) as IncidentPush).org)
+        }
+    }
+
+    @Test
+    fun theCompanySurvivesTheTripThroughOurOwnExtras() {
+        val org = "33333333-3333-4333-8333-333333333333"
+        val p = PushParser.parseIncoming(critical(mapOf("org_id" to org)), nowMillis = 5_000) as IncidentPush
+        val back = PushParser.parse(PushParser.toData(p)) as IncidentPush
+        assertEquals(p, back)
+        assertEquals(org, ActionTarget.of(back).org)
+        // no company: none is written, none comes back
+        val none = PushParser.parse(critical()) as IncidentPush
+        assertFalse(PushParser.toData(none).containsKey("org_id"))
+        assertNull((PushParser.parse(PushParser.toData(none)) as IncidentPush).org)
+    }
+
+    @Test
     fun theTokenIsNeverPrinted() {
         val p = PushParser.parse(critical()) as IncidentPush
         assertFalse(p.toString().contains("dz_ack_"))

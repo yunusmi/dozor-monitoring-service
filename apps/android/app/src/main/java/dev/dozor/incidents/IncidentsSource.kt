@@ -14,8 +14,11 @@ interface IncidentsSource {
     /** `GET /incidents`. [userId] is the signed-in user (the "mine" filter). */
     suspend fun list(filter: IncidentFilter, userId: String, cursor: String?): IncidentPage
 
-    /** `GET /incidents/{id}`: the incident with its timeline. */
-    suspend fun get(id: String): IncidentDetail
+    /**
+     * `GET /incidents/{id}`: the incident with its timeline. [org]: the company to read it in (an alert of another company than the
+     * chosen one, T-415); null: the chosen company.
+     */
+    suspend fun get(id: String, org: String? = null): IncidentDetail
 
     /**
      * Performs one action with the idempotency key of [action]. A 2xx is success whatever the body holds.
@@ -39,8 +42,8 @@ class HttpIncidentsSource(private val api: ApiClient) : IncidentsSource {
             IncidentFilter.ALL -> page(withCursor(mapOf("limit" to PAGE_SIZE), cursor))
         }
 
-    override suspend fun get(id: String): IncidentDetail =
-        api.get(ApiPaths.incident(id), ApiIncidentDetail.serializer()).toDomain()
+    override suspend fun get(id: String, org: String?): IncidentDetail =
+        (org?.let { api.forCompany(it) } ?: api).get(ApiPaths.incident(id), ApiIncidentDetail.serializer()).toDomain()
 
     override suspend fun send(action: QueuedAction) {
         val path = ApiPaths.incident(action.incidentId, "/" + pathOf(action.kind))

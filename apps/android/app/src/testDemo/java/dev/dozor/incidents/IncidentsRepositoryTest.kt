@@ -212,6 +212,24 @@ class IncidentsRepositoryTest {
     }
 
     @Test
+    fun theCompanyOfAnAlertWinsOverTheCurrentOneAndAColdStartWaits() = runBlocking {
+        // T-415: the action carries the company its page names; without one and before the company is known, it is queued
+        open()
+        var current: String? = "11111111-1111-4111-8111-111111111111"
+        val page = "22222222-2222-4222-8222-222222222222"
+        val r = IncidentsRepository(server, queue, scope, { now }, { "k-${++keyCounter}" }, 3_600_000, company = { current })
+        assertEquals(ActionOutcome.Sent, r.perform(IncidentAction.ACK, "inc-147", org = page))
+        assertEquals(page, server.received.last().org)
+        current = null
+        assertEquals(ActionOutcome.Queued, r.perform(IncidentAction.SNOOZE, "inc-146", minutes = 10))
+        assertEquals(1, server.received.size)
+        current = "11111111-1111-4111-8111-111111111111"
+        assertEquals(FlushResult.Done(sent = 1, remaining = 0), r.flushNow())
+        assertEquals(null, server.received.last().org) // sent with the current company of the client
+        assertEquals(2, server.received.size)
+    }
+
+    @Test
     fun twoActionsOfOneIncidentOnTheOnlinePathStayInOrder() = runBlocking {
         open()
         val a = async(Dispatchers.Default) { repo.perform(IncidentAction.NOTE, "inc-147", text = "one") }

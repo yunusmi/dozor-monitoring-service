@@ -314,6 +314,11 @@ The API runs company routes for the company named by `X-Dozor-Org` when the path
   - Files written before T-394 have no company. Such an action goes out with the current company, and waits (not counted as an
     attempt) while no company is known yet.
   - A stored company id that is not a plain id is refused and reported, never sent elsewhere.
+- **Alerts of another company (T-415):** every push names its company (`org_id`, the id only). A session-path Ack, Escalate or
+  Snooze on a page, and the level lookup before an escalation, carry that company's `X-Dozor-Org`, not the chosen one
+  (`IncidentsRepository.perform(org = ...)`, `get(id, org)`); a queued action keeps it. A page without it (a server before
+  T-415) uses the chosen company. A press on such a page before `/me/orgs` has answered (a cold start) is queued, not refused,
+  and goes out once a company is known. The token path names no company: the server takes it from the token.
 - **Names:** `MemberDirectory` reads `GET /orgs/{org}/members` once per company (5 min cache, keyed by the company, cleared with
   the session). The name is used, else the email.
   - On call names people (M6).

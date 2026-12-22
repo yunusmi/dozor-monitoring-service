@@ -8,8 +8,11 @@
 //         incident has no `dozor`, so no recipient either: it carries no token, nothing to act on (iOS shows its alert as it is).
 //         With the action token `dozor` (and the FCM data) also carries escalation_level, the level of the page (T-312, pageLevel), as a
 //         string; the app sends it as expect_level of the escalate action. No token, or a level not known exactly: no escalation_level.
+//         `org_id` (T-415) is the id of the company of the page, beside the recipient: the app sends it as X-Dozor-Org when it acts
+//         with its session (a page of another company than the one chosen in the app). The id only, never the company name.
 //   FCM   a DATA message (the app draws it, so it can use the channel `critical` with bypass DND and a full-screen intent):
-//         priority HIGH for a critical incident, NORMAL otherwise; every data value is a string; the recipient in every message.
+//         priority HIGH for a critical incident, NORMAL otherwise; every data value is a string; the recipient and org_id in every
+//         message.
 //
 // The push of a recovery or of a page without an incident (round_invalid) carries no action token and no category: nothing to press.
 // Both providers refuse more than 4096 bytes; the body text is shortened until the whole payload fits.
@@ -85,12 +88,27 @@ export interface PushContent {
    * anything but a user id, is left out of the push, which the app treats as "not mine" (fails closed).
    */
   readonly recipient: string | null;
+  /**
+   * T-415: the id of the company the page belongs to (the tenant of the delivery). The app sends it as `X-Dozor-Org` when it acts on
+   * the page with its session, so an action on a page of another company than the chosen one does not go to the chosen one (404).
+   * The id only, never the company name. PushSender.handle stamps it on every page it sends. Absent, null or anything but an id:
+   * left out, and the app uses the company chosen in it, as before T-415.
+   */
+  readonly orgId?: string | null;
 }
 
-/** The recipient when it is a user id, otherwise nothing (see PushContent.recipient). */
-function recipientOf(content: PushContent): { recipient: string } | Record<string, never> {
-  const value = content.recipient;
-  return value !== null && PushData.shape.recipient.safeParse(value).success ? { recipient: value } : {};
+interface Routing {
+  readonly recipient?: string;
+  readonly org_id?: string;
+}
+
+/** The recipient and the company of the page, each only when it is an id (see PushContent.recipient and orgId). */
+function routingOf(content: PushContent): Routing {
+  const { recipient, orgId } = content;
+  return {
+    ...(recipient !== null && PushData.shape.recipient.safeParse(recipient).success ? { recipient } : {}),
+    ...(typeof orgId === 'string' && PushData.shape.incident_id.safeParse(orgId).success ? { org_id: orgId } : {}),
+  };
 }
 
 export type InterruptionLevel = 'critical' | 'time-sensitive' | 'active';
@@ -127,9 +145,9 @@ function levelOf(incident: PushIncident, token: string | null): { escalation_lev
   return PushData.shape.escalation_level.safeParse(value).success ? { escalation_level: value } : {};
 }
 
-function pushData(incident: PushIncident, token: string | null, recipient: { recipient: string } | Record<string, never>): Record<string, string> {
+function pushData(incident: PushIncident, token: string | null, routing: Routing): Record<string, string> {
   return {
-    ...recipient,
+    ...routing,
     incident_id: incident.id,
     number: String(incident.number),
     severity: incident.severity,
@@ -173,7 +191,7 @@ export function apnsMessage(content: PushContent, criticalAllowed: boolean): Apn
       sound,
       ...(content.incident === null ? {} : { 'thread-id': content.incident.id }),
     },
-    ...(content.incident === null ? {} : { dozor: pushData(content.incident, content.actionToken, recipientOf(content)) }),
+    ...(content.incident === null ? {} : { dozor: pushData(content.incident, content.actionToken, routingOf(content)) }),
   }));
   return { payload, priority: level === 'active' && content.severity === 'warning' ? 5 : 10, level };
 }
@@ -187,7 +205,7 @@ export function fcmMessage(content: PushContent): FcmMessage {
   const critical = isCriticalPage(content);
   const title = clip(content.alertTitle, ALERT_TITLE_MAX);
   const data = fitted(content.alertBody, (body) => ({
-    ...(content.incident === null ? { severity: content.severity, ...recipientOf(content) } : pushData(content.incident, content.actionToken, recipientOf(content))),
+    ...(content.incident === null ? { severity: content.severity, ...routingOf(content) } : pushData(content.incident, content.actionToken, routingOf(content))),
     event: content.event,
     alert_title: title,
     alert_body: body,

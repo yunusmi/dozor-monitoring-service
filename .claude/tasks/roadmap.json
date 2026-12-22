@@ -14449,7 +14449,7 @@
         "apps/android/app/src/main/java/dev/dozor/AppContainer.kt",
         "apps/android/app/src/main/res/drawable/ph_wifi_slash.xml"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "cached lists after restart offline",
         "banner with time",

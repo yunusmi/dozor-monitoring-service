@@ -13812,9 +13812,12 @@
         "apps/api/src/modules/slo/slo.test.ts",
         "apps/api/test/http.ts",
         "apps/api/test/vitest.integration.config.ts",
-        "apps/api/src/modules/ws/**"
+        "apps/api/src/modules/ws/**",
+        "apps/api/src/app/auth.ts",
+        "apps/api/src/app/auth.test.ts",
+        "apps/api/src/app/request-state.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "only the owner switches it, audited",
         "a member without 2FA is sent to set it up and cannot use the company until then",
@@ -13823,7 +13826,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-21T21:19:52.584Z"
     },

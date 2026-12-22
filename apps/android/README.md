@@ -249,8 +249,8 @@ Assumptions, each a guess to check against the real API:
 1. Services tab: `GET /environments` for the pills, then `GET /services?env=<id>&limit=200` (up to 5 pages by `next_cursor`) and
    `GET /services/graph?env=<id>` for the state of each service (`ServiceState` lives on graph nodes only). If only the graph call
    fails the list still shows, every state "no data". An unknown state is "no data", never healthy. The service screen (M4) is
-   reduced to what the contracts give: addresses per environment and dependencies (unconfirmed edges marked, Q-39). The endpoints
-   list, "check now" and "silence 1 h" of the mockup need check and silence endpoints that are not part of T-113.
+   reduced to what the contracts give: addresses per environment and dependencies (unconfirmed edges marked, Q-39). T-396 adds
+   the checks, "Проверить сейчас" and "Тишина 1 ч" (see "Service screen M4 (T-396)" below).
 2. On call tab: `GET /schedules`, then `GET /schedules/{id}/timeline?from=now-1h&to=now+28d` (ISO UTC, whole seconds). The server
    decides who is on call (Q-32 `anchor_date` plus the ISO `handoff_dow`; Q-40 never both layers, a vacation does not shift the
    rotation, nobody on call alerts the company admins; Q-44 newer override wins). The app only presents it: neighbours of one layer
@@ -272,6 +272,84 @@ Assumptions, each a guess to check against the real API:
    another task): after a restart the profile screen reads `GET /me` again and `ViewerProfile` is refilled from it.
 7. Not here: sessions list and revoke, device registration, the pairing code (notification rules: T-395, below).
 8. The company switcher, the picker and the "Company · Role" line of the header are part of T-394 (see "Company" below).
+
+## Service screen M4 (T-396)
+
+Code: `services/ServiceChecks.kt` (wire, rules), `ServiceDetailViewModel.kt` (state changes in `ServiceDetailLogic`),
+`ServiceDetailScreen.kt`. The screen has its own view model, keyed in the shell by user, company, service and the environment of
+the list, and reset on the scope generation. Every call names the company the screen was opened in (`ApiClient.forCompany`).
+Layout as the mockup: the header with "Падает 1 из 4", the checks, then the two buttons at the bottom. The addresses and
+dependencies of T-113 stay below the checks. The 24 h chart (p95, uptime) is T-398.
+
+- **Checks:** `GET /services/{id}/checks?env=<environment of the list>`.
+  - A row shows its target: "GET /api" for HTTP, as in the mockup; the other kinds follow the web list (`host:port`, a schedule, ...).
+  - The value is the p95 of the last 24 h (`stats.p95_ms`).
+  - A check whose last hourly bar (`stats.recent`) is `down` is outlined and says "сбой". No HTTP status is shown, the API serves none.
+  - Failing checks come first; otherwise the server's order is kept.
+  - Rows without a usable id are dropped, at most 1000 are read, and an answer that is not a list is `malformed_response`.
+- **"Тишина 1 ч":** `POST /maintenance` with exactly the keys of the contract.
+  - The body: `title` "Тишина с телефона (1 ч)", `starts_at` now in whole seconds, `ends_at` an hour later, `service_ids` [the
+    service], `message` "", `suppress_alerts` true.
+  - A window has no environment, so it silences every environment; the confirmation says so.
+  - After loading, `GET /maintenance?from=now&to=now` (first page, 200) tells whether a non-repeating, alert-suppressing window of
+    the service is open. If one is, the screen says "Приглушено до 10:41" and the button is disabled. A failed read changes nothing.
+  - The window is timed by the phone's clock (the API takes the times it is sent):
+    - A phone that runs ahead starts the window later than the press.
+    - A phone that runs behind ends it earlier: the window silences less than the hour it promised. A phone more than an hour
+      behind creates a window that is already over and silences nothing.
+    - "Приглушено до" and the confirmation show the end that was sent.
+- **"Проверить сейчас":** `POST /checks/{id}/run`, shown only for checks with an `agent:<uuid>` location. Cloud-only checks and
+  heartbeats are never offered: the API answers 409 for them, because the cloud runs on its own grid.
+  - None runnable: hidden. One: the button runs it. Several: a bottom sheet asks which (owner decision).
+  - The answer `{runs[{agent_id, outcome}]}` gives "sent to the agent", or "sent to 1 of 2 agents".
+  - A 2xx the app cannot read still counts as sent.
+  - 409 `invalid_state` says that the agent is offline or does not have the check; 429 says to wait a few seconds.
+- **Who sees the buttons.** These are the server rules, and the server decides again.
+  - Silence (`maintenance.manage`): engineer, admin or owner, with `env_scope` null. A member limited to some environments is
+    refused by the API (`env_scope_denied`).
+  - Run now (`checks.manage` on the check): engineer or above. A limited member must cover every environment of the check: its
+    `env_ids`, or with null every environment of its service.
+    - The app cannot check this beforehand: the API shows a limited reader only the environments in its scope, both of the check and
+      of the service. So a check that also runs in an environment out of scope looks covered.
+    - The button stays, and the server's `env_scope_denied` is shown as "Нет прав на одно из окружений проверки".
+    - The client check is only a pre-filter. It hides the button only when what the app sees already names an environment out of
+      scope, or cannot be read.
+  - A role or a scope the app cannot read hides both (owner decision). A person who sees neither button gets a one-line note.
+  - **Known limitation (accepted):** the API leaves archived environments out of the run-now rule. If the app is shown one, it can
+    hide the button for a limited member who could run the check.
+  - `env_scope` is read from `GET /me/orgs` into `Company.envScope`:
+    - `null`: every environment;
+    - a list: only those environments (an empty list: none);
+    - absent, malformed, or over 100: unknown.
+- **Outcome.** The same rule as the M5 switches.
+  - An answered 4xx (not 408, not `idempotency_in_progress`), or a local refusal before sending (a malformed id), is a refusal:
+    the reason is shown.
+  - Anything else (no connection, timeout, 5xx) may have been applied. The screen says so and reads the checks and the window
+    again; the text does not claim that the re-read worked.
+  - **Retries never double an action** (review fix, as iOS `ServiceDetailStore.silence`). An attempt without a definite answer keeps
+    its frozen body and its `Idempotency-Key` (`PendingSilence`, `PendingRun` in the state; decisions in `ServiceDetailLogic`).
+    - "Тишина 1 ч": the next press resends the same window and key while the window has not ended (exactly at its end a new hour
+      starts, with a new key). The confirmation names the frozen end (`proposedEnd`).
+    - "Проверить сейчас": the next press of the same check resends its key. Another check gets a new key.
+    - The attempt is dropped on success and on a definite refusal: the next press is a new action with a new key.
+  - One action runs at a time.
+  - A press is refused locally when the checks are not loaded or were read in another scope generation. An answer that arrives
+    after the scope moved is dropped.
+- **Icons:** `ph_play` and `ph_bell_slash` were written from the Phosphor 2.1 regular paths, not copied from an export. Compare
+  them with the export when convenient.
+- **Demo:** the gateway has the mockup's four endpoints, one failing, two of them through an agent (the picker shows). The
+  databases have one agent check, and the cron services have a heartbeat (no run button). Silence windows are kept in memory.
+  Both demo companies have every environment.
+
+Tests:
+- `test/.../services/ServiceChecksTest`: the wire, targets, bounds exactly at the limit, window boundaries, the silence body, the
+  role and scope rules, the run button, refusal or "may have been applied", and the state changes.
+- `HttpServiceActionsTest`: paths, the opened company's header while another is current, keys, unreadable 2xx, nothing sent for a
+  bad id.
+- `test/.../core/company/EnvScopeTest`.
+- `testDemo/.../services/FakeServicesSourceTest`.
+
+The view model itself is not unit-tested (no `kotlinx-coroutines-test`, see below). Nothing has run on an emulator yet.
 
 ## Company: X-Dozor-Org, picker, names and role (T-394)
 

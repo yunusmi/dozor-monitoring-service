@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -157,91 +156,5 @@ private fun ServiceRow(item: ServiceItem, onClick: () -> Unit) {
             Text(sub, style = Dozor.type.caption, color = c.textMuted, maxLines = 1)
         }
         Text(state, style = Dozor.type.caption.copy(fontSize = 13.sp), color = item.health.textColor())
-    }
-}
-
-/** M4 (reduced): one service, its addresses per environment and its dependencies, from what the list already loaded. */
-@Composable
-fun ServiceDetailScreen(item: ServiceItem?, all: List<ServiceItem>, environments: List<ServiceEnvironment>) {
-    val c = Dozor.colors
-    if (item == null) {
-        Text(
-            stringResource(R.string.service_gone),
-            style = Dozor.type.body,
-            color = c.textSecondary,
-            modifier = Modifier.padding(top = DozorSpacing.s6),
-        )
-        return
-    }
-    val byId = all.associateBy { it.id }
-    val dependents = all.filter { other -> other.deps.any { it.dependsOnId == item.id } }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = DozorSpacing.s4, bottom = DozorSpacing.s8),
-        verticalArrangement = Arrangement.spacedBy(DozorSpacing.s6),
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(DozorSpacing.s2)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DozorSpacing.s3)) {
-                HealthDot(item.health, 10.dp)
-                Text(item.name, style = Dozor.type.title, color = c.text)
-            }
-            val sub = listOfNotNull(
-                ServiceTypes.label(item.type),
-                item.ownerTeam?.let { stringResource(R.string.service_team, it) },
-            ).joinToString(" \u00b7 ")
-            Text(sub, style = Dozor.type.caption, color = c.textMuted)
-            Text(stringResource(item.health.labelRes()), style = Dozor.type.body, color = item.health.textColor())
-        }
-
-        Section(stringResource(R.string.service_envs)) {
-            if (item.envs.isEmpty()) Muted(stringResource(R.string.service_envs_none))
-            item.envs.forEach { e ->
-                val name = environments.firstOrNull { it.id == e.envId }?.name ?: e.envId.take(8)
-                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(name, style = Dozor.type.body, color = c.text)
-                        Text(e.baseUrl ?: stringResource(R.string.service_no_address), style = Dozor.type.mono.copy(fontSize = 12.sp), color = c.textMuted, maxLines = 1)
-                    }
-                    if (!e.enabled) Text(stringResource(R.string.service_env_off), style = Dozor.type.caption, color = c.textMuted)
-                }
-            }
-        }
-
-        Section(stringResource(R.string.service_deps)) {
-            if (item.deps.isEmpty()) Muted(stringResource(R.string.service_deps_none))
-            item.deps.forEach { d -> RelatedRow(byId[d.dependsOnId], d.dependsOnId, if (d.confirmed) null else stringResource(R.string.service_dep_unconfirmed)) }
-        }
-
-        if (dependents.isNotEmpty()) {
-            Section(stringResource(R.string.service_dependents)) {
-                dependents.forEach { RelatedRow(it, it.id, null) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(DozorSpacing.s1)) {
-        Kicker(title)
-        content()
-    }
-}
-
-@Composable
-private fun Muted(text: String) {
-    Text(text, style = Dozor.type.body, color = Dozor.colors.textMuted)
-}
-
-@Composable
-private fun RelatedRow(other: ServiceItem?, fallbackId: String, note: String?) {
-    val c = Dozor.colors
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp),
-        horizontalArrangement = Arrangement.spacedBy(DozorSpacing.s4),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        HealthDot(other?.health ?: ServiceHealth.NO_DATA)
-        Text(other?.name ?: fallbackId.take(8), style = Dozor.type.body, color = c.text, modifier = Modifier.weight(1f), maxLines = 1)
-        if (note != null) Text(note, style = Dozor.type.caption, color = c.textMuted)
     }
 }

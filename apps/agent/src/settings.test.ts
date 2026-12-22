@@ -73,6 +73,68 @@ describe('settings', () => {
   });
 });
 
+describe('discovery networks: the rule of the contract (T-414)', () => {
+  const load = (cidrs: string) => loadSettings(env({ DOZOR_DISCOVERY: 'consent', DOZOR_DISCOVERY_CIDRS: cidrs }), io()).discovery;
+  const refusal = (cidrs: string): string => {
+    try {
+      load(cidrs);
+    } catch (error) {
+      if (error instanceof SettingsError) {
+        expect(error.variable).toBe('DOZOR_DISCOVERY_CIDRS');
+        return error.message;
+      }
+      throw error;
+    }
+    return expect.unreachable('the networks were accepted');
+  };
+
+  it('takes private IPv4 networks up to the limits, exactly at them included', () => {
+    // 4096 addresses exactly: 16 x /24 over the four private ranges
+    const sixteen = Array.from({ length: 16 }, (_, i) => `10.0.${i}.0/24`).join(',');
+    expect(load(sixteen)?.cidrs).toHaveLength(16);
+    expect(load('10.0.0.0/20')).toEqual({ cidrs: ['10.0.0.0/20'] });
+    expect(load(' 172.16.0.0/24 , 192.168.1.0/24,100.64.0.0/24 ,, ')).toEqual({ cidrs: ['172.16.0.0/24', '192.168.1.0/24', '100.64.0.0/24'] });
+    // 100 networks exactly (/32 each)
+    expect(load(Array.from({ length: 100 }, (_, i) => `10.0.0.${i}/32`).join(','))?.cidrs).toHaveLength(100);
+  });
+
+  it('leaves the limit of the install commands allow list to its own DOZOR_ALLOW_CIDRS', () => {
+    // 99 networks outside the default allow list: the forms refuse them (allow_too_many), the agent takes its allow list as given
+    expect(load(Array.from({ length: 99 }, (_, i) => `172.16.0.${i}/32`).join(','))?.cidrs).toHaveLength(99);
+  });
+
+  it('refuses IPv6, host bits and anything that is not an IPv4 network', () => {
+    for (const bad of ['fd00::/8', '10.0.4.1/24', '10.0.4.0', '10.0.4.0/33', '300.0.0.0/8', 'ten', '10.0.4.0/24/1']) {
+      expect(refusal(bad), bad).toContain('IPv4 networks in CIDR notation without host bits');
+    }
+  });
+
+  it('refuses public networks, also the ones next to a private range', () => {
+    for (const bad of ['8.8.8.0/24', '172.32.0.0/24', '100.128.0.0/24', '11.0.0.0/24', '10.0.4.0/24,1.1.1.0/24']) {
+      expect(refusal(bad), bad).toBe('DOZOR_DISCOVERY_CIDRS: private networks only (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10)');
+    }
+  });
+
+  it('refuses more than 4096 addresses together and more than 100 networks', () => {
+    expect(refusal('10.0.0.0/19')).toBe('DOZOR_DISCOVERY_CIDRS: at most 4096 addresses together, the networks hold 8192');
+    expect(refusal('10.0.0.0/20,10.0.16.0/32')).toContain('the networks hold 4097');
+    // an overlap counts twice, as the forms count it
+    expect(refusal('10.0.0.0/20,10.0.0.0/20')).toContain('the networks hold 8192');
+    expect(refusal(Array.from({ length: 101 }, (_, i) => `10.0.0.${i}/32`).join(','))).toBe('DOZOR_DISCOVERY_CIDRS: at most 100 networks');
+  });
+
+  it('refuses an empty list and never repeats the entries in the error', () => {
+    expect(refusal(' , ,')).toBe('DOZOR_DISCOVERY_CIDRS: name the networks discovery may scan, as CIDRs');
+    expect(refusal('203.0.113.0/24')).not.toContain('203.0.113');
+  });
+
+  it('describes the rule in the help', () => {
+    const out: string[] = [];
+    main({ argv: ['--help'], env: {}, out: (l) => out.push(l), err: () => undefined, onSignal: () => undefined, exit: () => undefined });
+    expect(out.join('\n')).toContain('private ones only (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10)');
+  });
+});
+
 describe('logs', () => {
   it('are JSON lines, redacted by packages/crypto, and never hold a secret the agent knows', () => {
     const lines: string[] = [];

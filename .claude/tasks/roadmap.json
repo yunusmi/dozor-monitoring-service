@@ -13812,7 +13812,10 @@
         "apps/api/src/modules/slo/slo.test.ts",
         "apps/api/test/http.ts",
         "apps/api/test/vitest.integration.config.ts",
-        "apps/api/src/modules/ws/**"
+        "apps/api/src/modules/ws/**",
+        "apps/api/src/app/auth.ts",
+        "apps/api/src/app/auth.test.ts",
+        "apps/api/src/app/request-state.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -13823,7 +13826,7 @@
       "evidence": [],
       "review": null,
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-21T21:19:52.584Z"
     },
@@ -14392,17 +14395,31 @@
         "apps/android/app/src/main/res/drawable/ph_play.xml",
         "apps/android/app/src/main/res/drawable/ph_bell_slash.xml"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "per mockup",
         "unit tests; builds"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged f32c46ed; Gradle demo 581 / live 501 tests, both APKs, by the executor; executor gate GREEN --base main; the change is Android only, which the gate skips"
+      ],
+      "review": "reviewer opus: APPROVED round 2 (2fb13f56), B1 duplicate window closed and the server replay confirmed",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "mobile",
-      "claimedAt": "2026-12-21T23:54:55.971Z"
+      "claimedAt": "2026-12-21T23:54:55.971Z",
+      "verification": {
+        "gate": null,
+        "waived": "Android-only change: the gate skips the Android build, run by hand by the executor; main gate GREEN at gate-main17 before the merge",
+        "review": "reviewer opus: APPROVED round 2 (2fb13f56), B1 duplicate window closed and the server replay confirmed",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-22T00:25:16.924Z"
+      }
     },
     {
       "id": "T-397",
@@ -14421,9 +14438,18 @@
         "apps/android/app/src/main/java/dev/dozor/oncall/**",
         "apps/android/app/src/main/AndroidManifest.xml",
         "apps/android/app/src/test/java/dev/dozor/core/**",
-        "apps/android/app/src/test/java/dev/dozor/incidents/**"
+        "apps/android/app/src/test/java/dev/dozor/incidents/**",
+        "apps/android/app/src/main/res/values/strings.xml",
+        "apps/android/app/src/main/res/values-en/strings.xml",
+        "apps/android/README.md",
+        "apps/android/app/src/test/java/dev/dozor/services/**",
+        "apps/android/app/src/test/java/dev/dozor/oncall/**",
+        "apps/android/app/src/main/java/dev/dozor/shell/MainShell.kt",
+        "apps/android/app/src/testDemo/java/dev/dozor/incidents/**",
+        "apps/android/app/src/main/java/dev/dozor/AppContainer.kt",
+        "apps/android/app/src/main/res/drawable/ph_wifi_slash.xml"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "cached lists after restart offline",
         "banner with time",
@@ -14433,8 +14459,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-22T00:25:23.887Z"
     },
     {
       "id": "T-398",
@@ -14572,7 +14598,7 @@
         "apps/web/src/features/services/**",
         "apps/web/src/features/checks/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the note on the service page and the check page when managed_by is terraform",
         "saving an edit asks for confirmation that Terraform may overwrite it",

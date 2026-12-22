@@ -51,6 +51,7 @@ import dev.dozor.profile.NotificationRulesViewModel
 import dev.dozor.profile.ProfileScreen
 import dev.dozor.profile.ProfileViewModel
 import dev.dozor.services.ServiceDetailScreen
+import dev.dozor.services.ServiceDetailViewModel
 import dev.dozor.services.ServicesScreen
 import dev.dozor.services.ServicesViewModel
 
@@ -222,10 +223,20 @@ fun MainShell(
                     }
                     MainTab.Services -> {
                         val id = serviceId
-                        if (servicesVm == null) {
+                        if (servicesVm == null || company == null) {
                             NoCompanyNotice()
                         } else if (id != null) {
-                            ServiceDetailScreen(servicesItems.firstOrNull { it.id == id }, servicesItems, servicesEnvironments)
+                            // M4 (T-396): its own view model, keyed by the company, the service and the environment of the list, so its
+                            // calls name the company it was opened in. Role and scope are passed fresh: a re-read of /me/orgs applies at once.
+                            val item = servicesItems.firstOrNull { it.id == id }
+                            val envId = servicesState?.envId
+                            val detailVm = if (item == null) null else viewModel<ServiceDetailViewModel>(
+                                key = "service-$scopeKey-$id-$envId",
+                                factory = factory {
+                                    ServiceDetailViewModel(deps.services, company.id, id, envId, deps.scopeGeneration, clock, onScopeMissing)
+                                },
+                            )
+                            ServiceDetailScreen(item, servicesItems, servicesEnvironments, detailVm, company.role, company.envScope, clock)
                         } else {
                             ServicesScreen(servicesVm, onOpen = { serviceId = it.id })
                         }

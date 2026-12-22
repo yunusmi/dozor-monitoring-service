@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.dozor.core.api.ApiErrorCode
 import dev.dozor.core.api.ApiException
+import dev.dozor.core.offline.CacheSlot
+import dev.dozor.core.offline.OfflineCache
 import dev.dozor.widgets.OnCallWidgetData
 import dev.dozor.widgets.WidgetSink
 import kotlinx.coroutines.CancellationException
@@ -31,6 +33,10 @@ data class OnCallState(
     val error: ApiErrorCode? = null,
     val swapBusy: Boolean = false,
     val swapNotice: SwapNotice? = null,
+    /** When the data on screen was answered by the server (the phone's clock); null while nothing is shown. */
+    val dataAtMillis: Long? = null,
+    /** The data on screen comes from the offline cache of an earlier run (T-397). */
+    val fromCache: Boolean = false,
 ) {
     val schedule: Schedule? get() = schedules.firstOrNull { it.id == scheduleId }
 }
@@ -44,6 +50,8 @@ class OnCallViewModel(
     private val clock: () -> Long = System::currentTimeMillis,
     /** A list call answered "not found": the company itself may be gone for this person (T-394), the shell re-reads the companies. */
     private val onScopeMissing: () -> Unit = {},
+    /** The duty of an earlier run (T-397): shown until this run's first answer, and every answer is saved for the next run. */
+    private val offline: OfflineCache = OfflineCache.disabled(),
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(OnCallState())
@@ -52,7 +60,11 @@ class OnCallViewModel(
     private var requestId = 0
     private var job: Job? = null
 
+    /** The server answered in this run: the cache never replaces what it said. */
+    private var answered = false
+
     init {
+        restoreCached()
         viewModelScope.launch {
             var seen = sessionGeneration.value
             sessionGeneration.collect { g ->
@@ -60,15 +72,37 @@ class OnCallViewModel(
                     seen = g
                     requestId += 1
                     job?.cancel()
+                    answered = false
                     _state.value = OnCallState()
                 }
             }
         }
     }
 
+    /**
+     * The saved schedules, the one shown and its shifts, unless the server answered first or the scope moved. The schedule picker
+     * appears only with data, so nobody can pick a schedule before this lands.
+     */
+    private fun restoreCached() {
+        val ticket = offline.ticket() ?: return
+        val generation = sessionGeneration.value
+        viewModelScope.launch {
+            val cached = offline.load(ticket, CacheSlot.ONCALL, OnCallSnapshot.serializer()) ?: return@launch
+            if (answered || generation != sessionGeneration.value) return@launch
+            val restored = OnCallCache.restore(cached.value) ?: return@launch
+            _state.update {
+                it.copy(
+                    schedules = restored.schedules, scheduleId = restored.scheduleId, shifts = restored.shifts, names = restored.names,
+                    loaded = true, dataAtMillis = cached.savedAtMillis, fromCache = true,
+                )
+            }
+        }
+    }
+
     fun selectSchedule(id: String) {
         if (id == _state.value.scheduleId) return
-        _state.update { it.copy(scheduleId = id, shifts = emptyList(), loaded = false, error = null) }
+        // Another schedule: what is shown (and when it was answered) belongs to the old one.
+        _state.update { it.copy(scheduleId = id, shifts = emptyList(), loaded = false, error = null, dataAtMillis = null, fromCache = false) }
         refresh()
     }
 
@@ -76,11 +110,13 @@ class OnCallViewModel(
         val id = ++requestId
         job?.cancel()
         val generation = sessionGeneration.value
+        val ticket = offline.ticket()
         if (!silent) _state.update { it.copy(loading = true, error = null) }
         job = viewModelScope.launch {
             try {
                 var schedules = _state.value.schedules
-                if (schedules.isEmpty() || !silent) schedules = source.schedules()
+                // Saved schedules are never trusted for longer than it takes to ask again.
+                if (schedules.isEmpty() || !silent || _state.value.fromCache) schedules = source.schedules()
                 val chosen = schedules.firstOrNull { it.id == _state.value.scheduleId }?.id ?: schedules.firstOrNull()?.id
                 val now = clock()
                 val shifts = if (chosen == null) emptyList() else source.timeline(chosen, now - HOUR, now + WINDOW_MILLIS)
@@ -92,7 +128,17 @@ class OnCallViewModel(
                     _state.value.names // names are decoration: keep what is known
                 }
                 if (id != requestId) return@launch
-                _state.update { it.copy(schedules = schedules, scheduleId = chosen, shifts = shifts, names = names, loaded = true, loading = false, error = null) }
+                answered = true
+                val at = clock()
+                _state.update {
+                    it.copy(
+                        schedules = schedules, scheduleId = chosen, shifts = shifts, names = names, loaded = true, loading = false, error = null,
+                        dataAtMillis = at, fromCache = false,
+                    )
+                }
+                if (generation == sessionGeneration.value) {
+                    offline.save(ticket, CacheSlot.ONCALL, OnCallSnapshot.serializer(), OnCallCache.snapshotOf(schedules, chosen, shifts, names), at)
+                }
                 if (generation == sessionGeneration.value) publish(schedules, chosen, shifts, now, generation)
             } catch (e: CancellationException) {
                 throw e

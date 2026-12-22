@@ -13,6 +13,8 @@ import dev.dozor.core.company.CompanySource
 import dev.dozor.core.company.CompanyStore
 import dev.dozor.core.company.MemberDirectory
 import dev.dozor.core.company.PrefsCompanyChoiceStore
+import dev.dozor.core.offline.FileOfflineStorage
+import dev.dozor.core.offline.OfflineCache
 import dev.dozor.core.session.CompositeSessionObserver
 import dev.dozor.core.storage.TokenStore
 import dev.dozor.oncall.OnCallSource
@@ -77,14 +79,20 @@ class AppContainer(context: Context) {
      * generation of company data. Leaving a company wipes the widget data of the session, so no widget shows the company left behind.
      */
     val companies: CompanyStore by lazy {
-        CompanyStore(companySource, PrefsCompanyChoiceStore(prefs), onLeft = {
-            val user = (session.state.value as? SessionState.SignedIn)?.user?.id
-            if (user != null) {
-                widgetStore.publishServices(user, null)
-                widgetStore.publishIncident(user, null)
-                widgetStore.publishOnCall(user, null)
-            }
-        })
+        CompanyStore(
+            companySource,
+            PrefsCompanyChoiceStore(prefs),
+            onLeft = {
+                val user = (session.state.value as? SessionState.SignedIn)?.user?.id
+                if (user != null) {
+                    widgetStore.publishServices(user, null)
+                    widgetStore.publishIncident(user, null)
+                    widgetStore.publishOnCall(user, null)
+                }
+            },
+            // T-397: the lists of the session's company, kept across a restart in the app-private files directory.
+            offline = OfflineCache(FileOfflineStorage(File(app.filesDir, "dozor_offline"))),
+        )
     }
 
     /** Names of the people of the current company (on call, "ведёт ..." on incidents). */

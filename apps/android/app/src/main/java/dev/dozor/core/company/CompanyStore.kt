@@ -3,6 +3,9 @@ package dev.dozor.core.company
 import dev.dozor.auth.SessionObserver
 import dev.dozor.core.api.ApiErrorCode
 import dev.dozor.core.api.ApiException
+import dev.dozor.core.offline.CacheScope
+import dev.dozor.core.offline.OfflineCache
+import dev.dozor.core.offline.OfflineStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,8 +35,12 @@ sealed interface CompanyState {
     /** Several companies and no valid stored choice: the person picks one before any company screen opens. */
     data class Choose(val companies: List<Company>) : CompanyState
 
-    /** Requests of company routes carry [company]. */
-    data class Ready(val company: Company, val companies: List<Company>) : CompanyState
+    /**
+     * Requests of company routes carry [company]. [confirmed] false: the list could not be read for lack of a connection, and the
+     * company is the one this account chose last on this phone (T-397), so the offline lists can be shown. Its role and scope are
+     * unknown, and the list is read again until the server confirms it or says it is gone.
+     */
+    data class Ready(val company: Company, val companies: List<Company>, val confirmed: Boolean = true) : CompanyState
 }
 
 /** Said once to the person. */
@@ -69,6 +76,11 @@ object CompanyResolver {
  *
  * A lost membership: the API answers `not_found` for a company the caller is not in (never `forbidden`). A list call that gets it asks
  * for [recheckSoon]; a fresh list without the chosen company drops the choice, says so once ([notice]) and resolves again.
+ *
+ * Offline (T-397): the [offline] cache follows the same scope. A session start adopts the account (any other account's lists go), a
+ * chosen company is entered (any other company's lists go), and a sign-out, a switch, a lost company or "no company any more" wipe it.
+ * When the first read of a session finds no connection, the company this account chose last on this phone is used unconfirmed
+ * ([CompanyState.Ready.confirmed] false), so a restart without a connection still shows the saved lists.
  */
 class CompanyStore(
     private val source: CompanySource,
@@ -78,6 +90,8 @@ class CompanyStore(
     private val recheckGapMillis: Long = 10_000,
     /** A chosen company was left (switch or lost membership) inside a session: drop what was kept for it outside the view models (widgets). */
     private val onLeft: () -> Unit = {},
+    /** The saved lists of the session's company (T-397); the default keeps nothing. */
+    val offline: OfflineCache = OfflineCache.disabled(),
 ) : SessionObserver {
     private val lock = Mutex()
 
@@ -113,11 +127,13 @@ class CompanyStore(
 
     override suspend fun started(region: String?, userId: String) {
         lock.withLock {
-            owner = "${region ?: ""}|$userId"
+            val o = "${region ?: ""}|$userId"
+            owner = o
             session += 1
             current = null
             _notice.value = null
             _state.value = CompanyState.Loading
+            offline.adopt(o) // lists of another account never survive into this session
             bump()
         }
         // Read at once, not only when a screen opens: an alert action on a page that names no company (a server before T-415) needs
@@ -133,6 +149,7 @@ class CompanyStore(
             current = null
             _notice.value = null
             _state.value = CompanyState.SignedOut
+            offline.wipe() // sign-out, a dead session, an account change: nothing of it stays on the phone
             bump()
         }
     }
@@ -162,13 +179,36 @@ class CompanyStore(
                 val code = (e as? ApiException)?.code ?: ApiErrorCode.UNKNOWN
                 when (_state.value) {
                     is CompanyState.Ready, is CompanyState.Choose, CompanyState.NoCompany -> Unit // keep what the person has
-                    else -> _state.value = CompanyState.Failed(code)
+                    else -> if (!useLastChoiceOffline(code)) _state.value = CompanyState.Failed(code)
                 }
                 return
             }
             apply(list)
         }
     }
+
+    /**
+     * No connection and no company yet (a restart offline): the company this account chose last on this phone, unconfirmed, so the
+     * saved lists can be shown. Only for "no connection": an answer of the server is never second-guessed. False: nothing stored.
+     */
+    private suspend fun useLastChoiceOffline(code: ApiErrorCode): Boolean {
+        if (!OfflineStatus.isNoConnection(code)) return false
+        val o = owner ?: return false
+        val stored = choices.read()?.takeIf { it.owner == o } ?: return false
+        val company = Company(
+            id = stored.companyId,
+            name = stored.companyName,
+            slug = "",
+            timezone = "UTC",
+            role = CompanyRole.UNKNOWN, // role-gated actions stay hidden until the server confirms
+            envScope = EnvScope.Unknown,
+        )
+        choose(company, listOf(company), confirmed = false)
+        return true
+    }
+
+    /** The company in use was not confirmed by the server yet (see [CompanyState.Ready.confirmed]). */
+    val unconfirmed: Boolean get() = (_state.value as? CompanyState.Ready)?.confirmed == false
 
     /**
      * On entering the shell: a retry after a failed first read, or a quiet re-read (a lost membership or a new company is noticed).
@@ -214,7 +254,7 @@ class CompanyStore(
         _notice.value = null
     }
 
-    private fun apply(list: CompanyList) {
+    private suspend fun apply(list: CompanyList) {
         val companies = list.items
         val o = owner ?: return
         val stored = choices.read()?.takeIf { it.owner == o }
@@ -225,6 +265,7 @@ class CompanyStore(
             val name = chosenNow?.takeIf { it.id == wanted }?.label ?: stored?.takeIf { it.companyId == wanted }?.companyName ?: ""
             _notice.value = CompanyNotice.Lost(name)
             if (stored != null) choices.clear()
+            offline.wipe() // the saved lists of a company the person is no longer in, also when it was never entered in this run
         }
         when (val outcome = CompanyResolver.resolve(companies, if (lost) null else wanted)) {
             CompanyResolver.Outcome.None -> unset(CompanyState.NoCompany)
@@ -233,24 +274,45 @@ class CompanyStore(
         }
     }
 
-    private fun unset(next: CompanyState) {
+    private suspend fun unset(next: CompanyState) {
         val had = current
         current = null
         _state.value = next
-        if (had != null) left()
+        if (had != null) {
+            offline.wipe()
+            left()
+        }
     }
 
-    private fun choose(company: Company, companies: List<Company>) {
+    /**
+     * Order matters for the offline cache:
+     *  1. [current] (what `X-Dozor-Org` carries) moves first, so a cache ticket for the new company can only be taken once requests
+     *     already name it: a refresh of the old company's view model never gets a ticket of the new one for an answer of the old one.
+     *     A ticket of the old company taken before is voided by the wipe/enter that follows.
+     *  2. The cache moves to the new scope (a switch wipes the old company's lists first).
+     *  3. Then [_state] becomes Ready, which is what creates the new company's view models, and the generation moves.
+     */
+    private suspend fun choose(company: Company, companies: List<Company>, confirmed: Boolean = true) {
         val o = owner ?: return
         val previous = current
         current = company.id
-        _state.value = CompanyState.Ready(company, companies)
+        val cacheScope = CacheScope(o, company.id)
+        when {
+            previous == company.id -> offline.enter(cacheScope) // the same scope: nothing changes
+            previous != null -> {
+                offline.wipe()
+                offline.enter(cacheScope)
+            }
+            else -> offline.enter(cacheScope)
+        }
+        _state.value = CompanyState.Ready(company, companies, confirmed)
+        // An unconfirmed company is the stored choice itself: nothing to write.
         val stored = choices.read()
-        if (stored == null || stored.owner != o || stored.companyId != company.id || stored.companyName != company.label) {
+        if (confirmed && (stored == null || stored.owner != o || stored.companyId != company.id || stored.companyName != company.label)) {
             choices.write(StoredChoice(o, company.id, company.label))
         }
         when {
-            previous == company.id -> Unit // the same company (a re-read, a rename): what the screens show stays valid
+            previous == company.id -> Unit // the same company (a re-read, a rename, a confirmation): what the screens show stays valid
             previous != null -> left()
             else -> bump()
         }

@@ -40,6 +40,9 @@ import dev.dozor.core.design.DozorButton
 import dev.dozor.core.design.DozorSpacing
 import dev.dozor.core.design.DozorTextButton
 import dev.dozor.core.design.ErrorNotice
+import dev.dozor.core.offline.OfflineStatus
+import dev.dozor.core.offline.StaleBanner
+import dev.dozor.core.offline.StaleKind
 import kotlinx.coroutines.delay
 
 private const val AUTO_REFRESH_MILLIS = 30_000L
@@ -65,7 +68,22 @@ fun IncidentsListScreen(
         }
     }
 
+    // T-397: data that is not this run's fresh answer (saved from an earlier run, or the last refresh failed) says so, with its time.
+    val stale = OfflineStatus.of(state.error, state.dataAtMillis, state.fromCache)
+    val shownAt = state.dataAtMillis
+
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(DozorSpacing.s3)) {
+        if (stale != null && shownAt != null) {
+            StaleBanner(stale, shownAt, clock, onRetry = { vm.refresh() })
+            if (stale == StaleKind.NO_CONNECTION) {
+                Text(
+                    stringResource(R.string.offline_queue_hint),
+                    style = Dozor.type.caption,
+                    color = Dozor.colors.textSecondary,
+                    modifier = Modifier.padding(horizontal = DozorSpacing.s3),
+                )
+            }
+        }
         FilterChips(state.filter, vm::setFilter)
         if (queuedCount > 0) {
             Text(
@@ -76,10 +94,10 @@ fun IncidentsListScreen(
             )
         }
         when {
-            state.loading && state.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            state.loading && state.items.isEmpty() && shownAt == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Dozor.colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
             }
-            state.error != null && state.items.isEmpty() -> Column(
+            state.error != null && state.items.isEmpty() && shownAt == null -> Column(
                 Modifier.fillMaxWidth().padding(top = DozorSpacing.s6),
                 verticalArrangement = Arrangement.spacedBy(DozorSpacing.s4),
             ) {
@@ -96,16 +114,6 @@ fun IncidentsListScreen(
                 Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(DozorSpacing.s3),
             ) {
-                if (state.error != null) {
-                    item(key = "refresh-failed") {
-                        Text(
-                            stringResource(R.string.incidents_refresh_failed),
-                            style = Dozor.type.caption,
-                            color = Dozor.colors.onProblem,
-                            modifier = Modifier.padding(horizontal = DozorSpacing.s3),
-                        )
-                    }
-                }
                 items(state.items, key = { it.id }) { incident ->
                     IncidentRow(incident, me, state.names, now) { onOpen(incident) }
                 }

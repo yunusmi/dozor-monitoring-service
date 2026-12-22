@@ -113,7 +113,6 @@
     <string name="incidents_empty">Инцидентов нет.</string>
     <string name="incidents_retry">Повторить</string>
     <string name="incidents_load_more">Показать ещё</string>
-    <string name="incidents_refresh_failed">Не удалось обновить список.</string>
     <string name="incident_number">INC-%1$d</string>
     <string name="severity_critical">Критично</string>
     <string name="severity_warning">Предупреждение</string>
@@ -132,7 +131,6 @@
     <string name="countdown_due">Эскалация выполняется…</string>
     <string name="detail_escalated">Инцидент уже передан следующему уровню.</string>
     <string name="detail_actions">Действия</string>
-    <string name="detail_load_failed">Не удалось загрузить инцидент.</string>
     <string name="timeline_title">Хронология</string>
     <string name="timeline_empty">Событий пока нет.</string>
     <string name="timeline_opened">Инцидент открыт</string>
@@ -239,7 +237,6 @@
     <string name="oncall_you">Вы</string>
     <string name="oncall_member">Участник %1$s</string>
     <string name="oncall_empty">Расписаний пока нет.</string>
-    <string name="oncall_refresh_failed">Не удалось обновить, показаны прошлые данные.</string>
     <string name="oncall_now">Сейчас дежурит</string>
     <string name="oncall_primary">Основной</string>
     <string name="oncall_secondary">Резервный</string>
@@ -442,4 +439,11 @@
     <string name="test_again">Ещё раз</string>
     <string name="test_notification_title">Тестовый алерт Dozor</string>
     <string name="test_notification_body">Так звучит критичный алерт. Ничего делать не нужно.</string>
+
+    <!-- T-397: offline (X8 "телефон без сети"). %1$s is the time of the data shown ("09:32", or the date too when it is not today). -->
+    <string name="offline_banner_no_connection">Нет связи · данные на %1$s</string>
+    <string name="offline_banner_failed">Не удалось обновить · данные на %1$s</string>
+    <string name="offline_banner_cached">Данные на %1$s · обновляем</string>
+    <string name="offline_queue_hint">Подтверждение инцидента сохранится и уйдёт, когда появится сеть.</string>
+    <string name="offline_detail_partial">История инцидента загрузится, когда появится сеть.</string>
 </resources>

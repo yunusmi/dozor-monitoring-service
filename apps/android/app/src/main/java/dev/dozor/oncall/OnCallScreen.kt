@@ -48,6 +48,8 @@ import dev.dozor.core.design.DozorSpacing
 import dev.dozor.core.design.DozorTextButton
 import dev.dozor.core.design.ErrorNotice
 import dev.dozor.core.design.Kicker
+import dev.dozor.core.offline.OfflineStatus
+import dev.dozor.core.offline.StaleBanner
 import dev.dozor.incidents.rememberNow
 import dev.dozor.shell.generalMessageRes
 import kotlinx.coroutines.delay
@@ -140,10 +142,11 @@ private fun OnCallBody(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = DozorSpacing.s4, bottom = DozorSpacing.s8),
         verticalArrangement = Arrangement.spacedBy(DozorSpacing.s6),
     ) {
+        // T-397: data that is not this run's fresh answer says so, with its time.
+        val stale = OfflineStatus.of(state.error, state.dataAtMillis, state.fromCache)
+        val shownAt = state.dataAtMillis
+        if (stale != null && shownAt != null) StaleBanner(stale, shownAt, { now }, onRetry = { vm.refresh() })
         if (state.schedules.size > 1) SchedulePills(state.schedules, state.scheduleId, vm::selectSchedule)
-        if (state.error != null) {
-            Text(stringResource(R.string.oncall_refresh_failed), style = Dozor.type.caption, color = c.onProblem)
-        }
 
         Card {
             Kicker(stringResource(R.string.oncall_now))

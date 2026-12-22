@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.dozor.core.api.ApiErrorCode
 import dev.dozor.core.api.ApiException
+import dev.dozor.core.offline.CacheSlot
+import dev.dozor.core.offline.OfflineCache
 import dev.dozor.widgets.ServicesWidgetData
 import dev.dozor.widgets.WidgetSink
 import kotlinx.coroutines.CancellationException
@@ -23,6 +25,10 @@ data class ServicesState(
     val loading: Boolean = true,
     /** The last load failed. With items on screen it is only a small notice; without, the full error. */
     val error: ApiErrorCode? = null,
+    /** When the data on screen was answered by the server (the phone's clock); null while nothing is shown. */
+    val dataAtMillis: Long? = null,
+    /** The data on screen comes from the offline cache of an earlier run (T-397). */
+    val fromCache: Boolean = false,
 ) {
     val summary: ServicesSummary get() = ServicesSummary.of(items)
 }
@@ -36,6 +42,8 @@ class ServicesViewModel(
     private val clock: () -> Long = System::currentTimeMillis,
     /** A list call answered "not found": the company itself may be gone for this person (T-394), the shell re-reads the companies. */
     private val onScopeMissing: () -> Unit = {},
+    /** The list of an earlier run (T-397): shown until this run's first answer, and every answer is saved for the next run. */
+    private val offline: OfflineCache = OfflineCache.disabled(),
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ServicesState())
@@ -44,7 +52,11 @@ class ServicesViewModel(
     private var requestId = 0
     private var job: Job? = null
 
+    /** The server answered in this run: the cache never replaces what it said. */
+    private var answered = false
+
     init {
+        restoreCached()
         // Sign-out or another account: what this view model shows belongs to the old session, drop it at once.
         viewModelScope.launch {
             var seen = sessionGeneration.value
@@ -53,15 +65,37 @@ class ServicesViewModel(
                     seen = g
                     requestId += 1
                     job?.cancel()
+                    answered = false
                     _state.value = ServicesState()
                 }
             }
         }
     }
 
+    /**
+     * The saved list (its environment and services), unless the server answered first or the scope moved. The pills appear only with
+     * data, so nobody can pick an environment before this lands.
+     */
+    private fun restoreCached() {
+        val ticket = offline.ticket() ?: return
+        val generation = sessionGeneration.value
+        viewModelScope.launch {
+            val cached = offline.load(ticket, CacheSlot.SERVICES, ServicesSnapshot.serializer()) ?: return@launch
+            if (answered || generation != sessionGeneration.value) return@launch
+            val restored = ServicesCache.restore(cached.value) ?: return@launch
+            _state.update {
+                it.copy(
+                    environments = restored.environments, envId = restored.envId, items = restored.items, loaded = true,
+                    dataAtMillis = cached.savedAtMillis, fromCache = true,
+                )
+            }
+        }
+    }
+
     fun selectEnvironment(id: String) {
         if (id == _state.value.envId) return
-        _state.update { it.copy(envId = id, items = emptyList(), loaded = false, error = null) }
+        // Another environment: what is shown (and when it was answered) belongs to the old one.
+        _state.update { it.copy(envId = id, items = emptyList(), loaded = false, error = null, dataAtMillis = null, fromCache = false) }
         refresh()
     }
 
@@ -70,15 +104,27 @@ class ServicesViewModel(
         val id = ++requestId
         job?.cancel()
         val generation = sessionGeneration.value
+        val ticket = offline.ticket()
         if (!silent) _state.update { it.copy(loading = true, error = null) }
         job = viewModelScope.launch {
             try {
                 var envs = _state.value.environments
-                if (envs.isEmpty() || !silent) envs = source.environments()
+                // Saved environments are never trusted for longer than it takes to ask again.
+                if (envs.isEmpty() || !silent || _state.value.fromCache) envs = source.environments()
                 val chosen = ServicesOrder.pickEnvironment(envs, _state.value.envId)
                 val items = if (chosen == null) emptyList() else ServicesOrder.forDisplay(source.services(chosen))
                 if (id != requestId) return@launch
-                _state.update { it.copy(environments = envs, envId = chosen, items = items, loaded = true, loading = false, error = null) }
+                answered = true
+                val at = clock()
+                _state.update {
+                    it.copy(
+                        environments = envs, envId = chosen, items = items, loaded = true, loading = false, error = null,
+                        dataAtMillis = at, fromCache = false,
+                    )
+                }
+                if (generation == sessionGeneration.value) {
+                    offline.save(ticket, CacheSlot.SERVICES, ServicesSnapshot.serializer(), ServicesCache.snapshotOf(envs, chosen, items), at)
+                }
                 if (generation == sessionGeneration.value) publish(envs.firstOrNull { it.id == chosen }, items)
             } catch (e: CancellationException) {
                 throw e

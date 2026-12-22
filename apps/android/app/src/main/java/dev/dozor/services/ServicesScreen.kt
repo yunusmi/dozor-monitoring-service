@@ -41,6 +41,8 @@ import dev.dozor.core.design.DozorButton
 import dev.dozor.core.design.DozorSpacing
 import dev.dozor.core.design.ErrorNotice
 import dev.dozor.core.design.Kicker
+import dev.dozor.core.offline.OfflineStatus
+import dev.dozor.core.offline.StaleBanner
 import dev.dozor.shell.generalMessageRes
 import kotlinx.coroutines.delay
 
@@ -48,7 +50,7 @@ private const val AUTO_REFRESH_MILLIS = 30_000L
 
 /** M3: environment pills, "N of M are healthy", then the services, problems first. */
 @Composable
-fun ServicesScreen(vm: ServicesViewModel, onOpen: (ServiceItem) -> Unit) {
+fun ServicesScreen(vm: ServicesViewModel, onOpen: (ServiceItem) -> Unit, clock: () -> Long = System::currentTimeMillis) {
     val state by vm.state.collectAsState()
     // Entering the screen (also after a sign-out and back in) loads; what is already shown stays until it arrives.
     LaunchedEffect(Unit) { vm.refresh(silent = vm.state.value.loaded) }
@@ -59,13 +61,18 @@ fun ServicesScreen(vm: ServicesViewModel, onOpen: (ServiceItem) -> Unit) {
         }
     }
 
+    // T-397: data that is not this run's fresh answer says so, with its time.
+    val stale = OfflineStatus.of(state.error, state.dataAtMillis, state.fromCache)
+    val shownAt = state.dataAtMillis
+
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(DozorSpacing.s4)) {
+        if (stale != null && shownAt != null) StaleBanner(stale, shownAt, clock, onRetry = { vm.refresh() })
         if (state.environments.size > 1) EnvironmentPills(state.environments, state.envId, vm::selectEnvironment)
         when {
             state.loading && state.items.isEmpty() && !state.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Dozor.colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
             }
-            state.error != null && state.items.isEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(DozorSpacing.s4)) {
+            state.error != null && state.items.isEmpty() && shownAt == null -> Column(verticalArrangement = Arrangement.spacedBy(DozorSpacing.s4)) {
                 ErrorNotice(stringResource((state.error ?: ApiErrorCode.UNKNOWN).generalMessageRes()))
                 DozorButton(stringResource(R.string.incidents_retry), onClick = { vm.refresh() })
             }
@@ -77,16 +84,6 @@ fun ServicesScreen(vm: ServicesViewModel, onOpen: (ServiceItem) -> Unit) {
             )
             else -> LazyColumn(Modifier.fillMaxSize()) {
                 item(key = "summary") { SummaryCard(state.summary) }
-                if (state.error != null) {
-                    item(key = "refresh-failed") {
-                        Text(
-                            stringResource(R.string.services_refresh_failed),
-                            style = Dozor.type.caption,
-                            color = Dozor.colors.onProblem,
-                            modifier = Modifier.padding(top = DozorSpacing.s3, start = DozorSpacing.s3),
-                        )
-                    }
-                }
                 items(state.items, key = { it.id }) { item -> ServiceRow(item) { onOpen(item) } }
             }
         }

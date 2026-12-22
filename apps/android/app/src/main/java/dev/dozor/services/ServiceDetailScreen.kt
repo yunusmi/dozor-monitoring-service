@@ -275,7 +275,8 @@ private fun Actions(
     }
 
     if (confirmSilence) {
-        val until = clock() + SilencePlan.MINUTES * 60_000L
+        // A retry resends the frozen window: the dialog names its end, not a new hour from now.
+        val until = vm.proposedSilenceEnd()
         AlertDialog(
             onDismissRequest = { confirmSilence = false },
             containerColor = c.surface,
@@ -345,6 +346,8 @@ private fun ResultLine(result: ActionResult?) {
             when {
                 result.action == ServiceAction.RUN && result.code == ApiErrorCode.INVALID_STATE -> R.string.service_run_refused_state
                 result.action == ServiceAction.RUN && result.code == ApiErrorCode.RATE_LIMITED -> R.string.service_run_refused_rate
+                // The API shows a limited member only the environments in scope, so the app cannot tell beforehand (see the README).
+                result.action == ServiceAction.RUN && result.code == ApiErrorCode.ENV_SCOPE_DENIED -> R.string.service_run_refused_scope
                 else -> result.code.generalMessageRes()
             },
         ) to true

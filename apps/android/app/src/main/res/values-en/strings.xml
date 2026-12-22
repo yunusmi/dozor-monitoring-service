@@ -210,7 +210,8 @@
     <string name="service_run_sent_partial">Sent to %1$d of %2$d agents (%3$s). The others are not available now.</string>
     <string name="service_run_refused_state">The agent cannot run the check now: it is offline or does not have this check.</string>
     <string name="service_run_refused_rate">The check was just run. Try again in a few seconds.</string>
-    <string name="service_run_maybe">We do not know whether the request reached the agent. The data was loaded again.</string>
+    <string name="service_run_refused_scope">You have no rights in one of the environments of this check.</string>
+    <string name="service_run_maybe">We do not know whether the request reached the agent. Pressing again sends the same request, so the check does not run twice.</string>
     <string name="service_silence">Silence 1 h</string>
     <string name="service_silence_title">Silence from the phone (1 h)</string>
     <string name="service_silence_confirm_title">Silence “%1$s”?</string>
@@ -218,7 +219,7 @@
     <string name="service_silence_confirm_action">Silence</string>
     <string name="service_cancel">Cancel</string>
     <string name="service_silenced_until">Silenced until %1$s.</string>
-    <string name="service_silence_maybe">We do not know whether the silence was saved. The data was loaded again.</string>
+    <string name="service_silence_maybe">We do not know whether the silence was saved. Pressing again sends the same request, so no second window is created.</string>
     <string name="service_actions_unavailable">Silence and run-now are for engineers and admins with access to every environment of the service.</string>
     <string name="error_not_found_item">Not found. It may have been deleted.</string>
     <string name="error_conflict_item">The data has already changed. Refresh the screen.</string>

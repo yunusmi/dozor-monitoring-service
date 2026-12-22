@@ -42,9 +42,22 @@ data class ServiceDetailState(
     /** The action on the wire; one at a time. */
     val running: ServiceAction? = null,
     val result: ActionResult? = null,
+    /**
+     * The last silence without a definite answer: its frozen body and key. The next press sends exactly them again (while the window
+     * has not ended), so a retry never stores a second window. Dropped on success and on a definite refusal.
+     */
+    val pendingSilence: PendingSilence? = null,
+    /** The same for "Проверить сейчас": the check and the key of the last run without a definite answer. */
+    val pendingRun: PendingRun? = null,
 ) {
     val failing: Int get() = checks.count { it.state == CheckState.DOWN }
 }
+
+/** One silence attempt: the body and the `Idempotency-Key` it goes out with, the same on every retry. */
+data class PendingSilence(val plan: SilencePlan, val key: String)
+
+/** One run attempt of one check. */
+data class PendingRun(val checkId: String, val key: String)
 
 /** The pure state changes of M4 (the view model only runs the calls). */
 object ServiceDetailLogic {
@@ -76,21 +89,47 @@ object ServiceDetailLogic {
     fun canStart(s: ServiceDetailState, generation: Long): Boolean =
         s.running == null && s.loaded && s.generation == generation
 
-    fun started(s: ServiceDetailState, action: ServiceAction): ServiceDetailState = s.copy(running = action, result = null)
+    /**
+     * What a press of "Тишина 1 ч" sends: the attempt still pending (same body, same key) while its window has not ended, else a new
+     * plan from now with a new key. iOS `ServiceDetailStore.silence` does the same.
+     */
+    fun silenceAttempt(s: ServiceDetailState, serviceId: String, title: String, nowMillis: Long, newKey: () -> String): PendingSilence =
+        s.pendingSilence?.takeIf { it.plan.serviceId == serviceId && it.plan.endsAtMillis > nowMillis }
+            ?: PendingSilence(SilencePlan.make(serviceId, title, nowMillis), newKey())
+
+    /** The end the confirmation names: the frozen window's when a retry would resend it, else an hour from now. */
+    fun proposedEnd(s: ServiceDetailState, serviceId: String, nowMillis: Long): Long =
+        s.pendingSilence?.plan?.takeIf { it.serviceId == serviceId && it.endsAtMillis > nowMillis }?.endsAtMillis
+            ?: SilencePlan.make(serviceId, "-", nowMillis).endsAtMillis
+
+    /** What a run of [checkId] sends: the pending key of the same check, else a new key. */
+    fun runAttempt(s: ServiceDetailState, checkId: String, newKey: () -> String): PendingRun =
+        s.pendingRun?.takeIf { it.checkId == checkId } ?: PendingRun(checkId, newKey())
+
+    fun startedSilence(s: ServiceDetailState, attempt: PendingSilence): ServiceDetailState =
+        s.copy(running = ServiceAction.SILENCE, result = null, pendingSilence = attempt)
+
+    fun startedRun(s: ServiceDetailState, attempt: PendingRun): ServiceDetailState =
+        s.copy(running = ServiceAction.RUN, result = null, pendingRun = attempt)
 
     fun silenced(s: ServiceDetailState, plan: SilencePlan): ServiceDetailState =
-        s.copy(running = null, silencedUntil = plan.endsAtMillis, result = ActionResult.Silenced(plan.endsAtMillis))
+        s.copy(running = null, silencedUntil = plan.endsAtMillis, result = ActionResult.Silenced(plan.endsAtMillis), pendingSilence = null)
 
     fun ran(s: ServiceDetailState, check: ServiceCheck, report: RunReport): ServiceDetailState =
-        s.copy(running = null, result = ActionResult.RunSent(check.target.ifEmpty { check.kind }, report))
+        s.copy(running = null, result = ActionResult.RunSent(check.target.ifEmpty { check.kind }, report), pendingRun = null)
 
-    /** Refused: the reason is shown. Otherwise "may have been applied" and the caller reads everything again. */
-    fun failed(s: ServiceDetailState, action: ServiceAction, e: ApiException): ServiceDetailState =
-        if (isRefusal(e)) {
-            s.copy(running = null, result = ActionResult.Refused(action, e.code))
-        } else {
-            s.copy(running = null, result = ActionResult.MaybeApplied(action))
+    /**
+     * Refused: the reason is shown and the attempt is dropped (nothing was applied, the next press is a new one). Otherwise "may have
+     * been applied": the attempt is kept for the next press and the caller reads everything again.
+     */
+    fun failed(s: ServiceDetailState, action: ServiceAction, e: ApiException): ServiceDetailState {
+        if (!isRefusal(e)) return s.copy(running = null, result = ActionResult.MaybeApplied(action))
+        val refused = s.copy(running = null, result = ActionResult.Refused(action, e.code))
+        return when (action) {
+            ServiceAction.SILENCE -> refused.copy(pendingSilence = null)
+            ServiceAction.RUN -> refused.copy(pendingRun = null)
         }
+    }
 }
 
 /**
@@ -165,17 +204,23 @@ class ServiceDetailViewModel(
         }
     }
 
-    /** "Тишина 1 ч": one press, one key, one body. [title] is the window title in the app language. */
+    /** The end the confirmation of "Тишина 1 ч" names (the frozen window's on a retry). */
+    fun proposedSilenceEnd(): Long = ServiceDetailLogic.proposedEnd(_state.value, serviceId, clock())
+
+    /**
+     * "Тишина 1 ч". [title] is the window title in the app language. A press after an answer that was not definite resends the same
+     * body with the same key ([ServiceDetailLogic.silenceAttempt]), so the server stores at most one window.
+     */
     fun silence(title: String) {
         val generation = scopeGeneration.value
+        val now = clock()
         if (!ServiceDetailLogic.canStart(_state.value, generation)) return
         val until = _state.value.silencedUntil
-        if (until != null && until > clock()) return
-        val plan = SilencePlan.make(serviceId, title, clock())
-        val key = newKey()
-        act(ServiceAction.SILENCE, generation) {
-            source.silence(companyId, plan, key)
-            return@act { s -> ServiceDetailLogic.silenced(s, plan) }
+        if (until != null && until > now) return
+        val attempt = ServiceDetailLogic.silenceAttempt(_state.value, serviceId, title, now, newKey)
+        act(ServiceAction.SILENCE, generation, start = { ServiceDetailLogic.startedSilence(it, attempt) }) {
+            source.silence(companyId, attempt.plan, attempt.key)
+            return@act { s -> ServiceDetailLogic.silenced(s, attempt.plan) }
         }
     }
 
@@ -184,9 +229,9 @@ class ServiceDetailViewModel(
         val generation = scopeGeneration.value
         if (!ServiceDetailLogic.canStart(_state.value, generation)) return
         if (!check.runsOnAgent || _state.value.checks.none { it.id == check.id }) return
-        val key = newKey()
-        act(ServiceAction.RUN, generation) {
-            val report = source.runCheck(companyId, check.id, key)
+        val attempt = ServiceDetailLogic.runAttempt(_state.value, check.id, newKey)
+        act(ServiceAction.RUN, generation, start = { ServiceDetailLogic.startedRun(it, attempt) }) {
+            val report = source.runCheck(companyId, check.id, attempt.key)
             return@act { s -> ServiceDetailLogic.ran(s, check, report) }
         }
     }
@@ -196,8 +241,13 @@ class ServiceDetailViewModel(
     }
 
     /** Runs [call]; its answer is applied only while the scope is the one the press was made in (a late answer changes nothing). */
-    private fun act(action: ServiceAction, generation: Long, call: suspend () -> (ServiceDetailState) -> ServiceDetailState) {
-        _state.update { ServiceDetailLogic.started(it, action) }
+    private fun act(
+        action: ServiceAction,
+        generation: Long,
+        start: (ServiceDetailState) -> ServiceDetailState,
+        call: suspend () -> (ServiceDetailState) -> ServiceDetailState,
+    ) {
+        _state.update(start)
         actionJob = viewModelScope.launch {
             try {
                 val apply = call()

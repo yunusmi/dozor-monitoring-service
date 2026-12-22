@@ -269,8 +269,10 @@ object ServiceActionRules {
     fun maySilence(role: CompanyRole, scope: EnvScope): Boolean = engineerOrAbove(role) && scope == EnvScope.All
 
     /**
-     * [serviceEnvIds]: every environment the service lists (enabled or not). ASSUMPTION, conservative: the server leaves archived
-     * environments out of the rule, the app cannot see them, so an archived one may hide the button for a limited member.
+     * [serviceEnvIds]: every environment the service lists (enabled or not). For a limited member this is only a pre-filter: the API
+     * shows such a reader only the environments in scope (of the check and of its service), so a check that also runs elsewhere looks
+     * covered and the server answers `env_scope_denied`, which the screen names ("Нет прав на одно из окружений проверки"). It can
+     * hide the button only when what the app sees already shows an environment out of scope, or cannot be read.
      */
     fun mayRun(role: CompanyRole, scope: EnvScope, check: ServiceCheck, serviceEnvIds: Collection<String>): Boolean {
         if (!engineerOrAbove(role) || !check.runsOnAgent) return false

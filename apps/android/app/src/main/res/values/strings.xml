@@ -221,7 +221,8 @@
     <string name="service_run_sent_partial">Отправлено агентам: %1$d из %2$d (%3$s). Остальные сейчас недоступны.</string>
     <string name="service_run_refused_state">Агент сейчас не может выполнить проверку: он не на связи или проверка ему не назначена.</string>
     <string name="service_run_refused_rate">Проверку только что запускали. Попробуйте через несколько секунд.</string>
-    <string name="service_run_maybe">Неизвестно, дошёл ли запрос до агента. Данные загружены заново.</string>
+    <string name="service_run_refused_scope">Нет прав на одно из окружений проверки.</string>
+    <string name="service_run_maybe">Неизвестно, дошёл ли запрос до агента. Повторное нажатие отправит тот же запрос, второй раз проверка не запустится.</string>
     <string name="service_silence">Тишина 1 ч</string>
     <string name="service_silence_title">Тишина с телефона (1 ч)</string>
     <string name="service_silence_confirm_title">Приглушить «%1$s»?</string>
@@ -229,7 +230,7 @@
     <string name="service_silence_confirm_action">Приглушить</string>
     <string name="service_cancel">Отмена</string>
     <string name="service_silenced_until">Приглушено до %1$s.</string>
-    <string name="service_silence_maybe">Неизвестно, сохранилась ли тишина. Данные загружены заново.</string>
+    <string name="service_silence_maybe">Неизвестно, сохранилась ли тишина. Повторное нажатие отправит тот же запрос: второго окна не будет.</string>
     <string name="service_actions_unavailable">Тишина и запуск проверок доступны инженерам и администраторам с доступом ко всем окружениям сервиса.</string>
     <string name="error_not_found_item">Не найдено. Возможно, это уже удалили.</string>
     <string name="error_conflict_item">Данные уже изменились. Обновите экран.</string>

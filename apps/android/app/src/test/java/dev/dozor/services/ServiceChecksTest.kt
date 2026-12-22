@@ -298,14 +298,78 @@ class ServiceChecksTest {
         val loaded = ServiceDetailLogic.loaded(ServiceDetailLogic.loading(fresh), listOf(check()), 1)
         assertTrue(ServiceDetailLogic.canStart(loaded, 1))
         assertFalse(ServiceDetailLogic.canStart(loaded, 2)) // the scope moved since the read
-        assertFalse(ServiceDetailLogic.canStart(ServiceDetailLogic.started(loaded, ServiceAction.RUN), 1))
+        assertFalse(ServiceDetailLogic.canStart(ServiceDetailLogic.startedRun(loaded, PendingRun("c1", "k")), 1))
+    }
+
+    // ---- retries never store a second window (review blocker) ----
+
+    private fun keys(): () -> String {
+        var n = 0
+        return { "key-${++n}" }
+    }
+
+    @Test
+    fun aSilenceWithoutADefiniteAnswerIsResentWithTheSameBodyAndKey() {
+        val newKey = keys()
+        val loaded = ServiceDetailLogic.loaded(ServiceDetailState(), listOf(check()), 1)
+        val first = ServiceDetailLogic.silenceAttempt(loaded, "s1", "t", now, newKey)
+        assertEquals("key-1", first.key)
+        val maybe = ServiceDetailLogic.failed(ServiceDetailLogic.startedSilence(loaded, first), ServiceAction.SILENCE, ApiException(ApiErrorCode.TIMEOUT))
+        assertEquals(first, maybe.pendingSilence)
+        // Ten minutes later: the same window and key, and the confirmation names the frozen end, not a new hour.
+        val later = now + 600_000
+        assertEquals(first, ServiceDetailLogic.silenceAttempt(maybe, "s1", "other title", later, newKey))
+        assertEquals(first.plan.endsAtMillis, ServiceDetailLogic.proposedEnd(maybe, "s1", later))
+        // A reload keeps the attempt.
+        assertEquals(first, ServiceDetailLogic.loaded(maybe, listOf(check()), 1).pendingSilence)
+    }
+
+    @Test
+    fun aFrozenSilenceIsDroppedOnSuccessOnRefusalAndOnceItsWindowEnded() {
+        val newKey = keys()
+        val loaded = ServiceDetailLogic.loaded(ServiceDetailState(), listOf(check()), 1)
+        val first = ServiceDetailLogic.silenceAttempt(loaded, "s1", "t", now, newKey)
+        val running = ServiceDetailLogic.startedSilence(loaded, first)
+        val maybe = ServiceDetailLogic.failed(running, ServiceAction.SILENCE, ApiException(ApiErrorCode.UNAVAILABLE, 503))
+
+        assertNull(ServiceDetailLogic.silenced(running, first.plan).pendingSilence)
+        val refused = ServiceDetailLogic.failed(running, ServiceAction.SILENCE, ApiException(ApiErrorCode.FORBIDDEN, 403))
+        assertNull(refused.pendingSilence)
+        assertEquals("key-2", ServiceDetailLogic.silenceAttempt(refused, "s1", "t", now, newKey).key)
+
+        // Exactly at its end the window is over: a new hour from now with a new key.
+        val end = first.plan.endsAtMillis
+        val fresh = ServiceDetailLogic.silenceAttempt(maybe, "s1", "t", end, newKey)
+        assertEquals("key-3", fresh.key)
+        assertEquals(end, fresh.plan.startsAtMillis)
+        assertEquals(end + 3_600_000, ServiceDetailLogic.proposedEnd(maybe, "s1", end))
+        // Another service never reuses it.
+        assertEquals("key-4", ServiceDetailLogic.silenceAttempt(maybe, "s2", "t", now, newKey).key)
+    }
+
+    @Test
+    fun aRunWithoutADefiniteAnswerReusesItsKeyForTheSameCheckOnly() {
+        val newKey = keys()
+        val loaded = ServiceDetailLogic.loaded(ServiceDetailState(), listOf(check("a"), check("b")), 1)
+        val first = ServiceDetailLogic.runAttempt(loaded, "a", newKey)
+        val maybe = ServiceDetailLogic.failed(ServiceDetailLogic.startedRun(loaded, first), ServiceAction.RUN, ApiException(ApiErrorCode.NETWORK))
+        assertEquals(first, ServiceDetailLogic.runAttempt(maybe, "a", newKey))
+        assertEquals("key-2", ServiceDetailLogic.runAttempt(maybe, "b", newKey).key)
+        assertNull(ServiceDetailLogic.ran(ServiceDetailLogic.startedRun(maybe, first), check("a"), RunReport(1, 1)).pendingRun)
+        val refused = ServiceDetailLogic.failed(ServiceDetailLogic.startedRun(maybe, first), ServiceAction.RUN, ApiException(ApiErrorCode.ENV_SCOPE_DENIED, 403))
+        assertNull(refused.pendingRun)
+        assertEquals(ActionResult.Refused(ServiceAction.RUN, ApiErrorCode.ENV_SCOPE_DENIED), refused.result)
+        // A refused run leaves a pending silence alone (and the other way round).
+        val both = maybe.copy(pendingSilence = PendingSilence(SilencePlan.make("s1", "t", now), "s"))
+        assertEquals(both.pendingSilence, ServiceDetailLogic.failed(both, ServiceAction.RUN, ApiException(ApiErrorCode.CONFLICT, 409)).pendingSilence)
+        assertEquals(first, ServiceDetailLogic.failed(both, ServiceAction.SILENCE, ApiException(ApiErrorCode.CONFLICT, 409)).pendingRun)
     }
 
     @Test
     fun outcomesOfAnAction() {
         val loaded = ServiceDetailLogic.loaded(ServiceDetailState(), listOf(check()), 1)
-        val running = ServiceDetailLogic.started(loaded, ServiceAction.SILENCE)
         val plan = SilencePlan.make("s1", "t", now)
+        val running = ServiceDetailLogic.startedSilence(loaded, PendingSilence(plan, "k"))
         val done = ServiceDetailLogic.silenced(running, plan)
         assertNull(done.running)
         assertEquals(plan.endsAtMillis, done.silencedUntil)
@@ -319,7 +383,7 @@ class ServiceChecksTest {
         assertEquals(ActionResult.MaybeApplied(ServiceAction.SILENCE), maybe.result)
         assertNull(maybe.running)
 
-        val ran = ServiceDetailLogic.ran(ServiceDetailLogic.started(loaded, ServiceAction.RUN), check(), RunReport(1, 2))
+        val ran = ServiceDetailLogic.ran(ServiceDetailLogic.startedRun(loaded, PendingRun("c1", "k")), check(), RunReport(1, 2))
         assertEquals(ActionResult.RunSent("GET /x", RunReport(1, 2)), ran.result)
     }
 

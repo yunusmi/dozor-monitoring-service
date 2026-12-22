@@ -293,7 +293,11 @@ dependencies of T-113 stay below the checks. The 24 h chart (p95, uptime) is T-3
   - A window has no environment, so it silences every environment; the confirmation says so.
   - After loading, `GET /maintenance?from=now&to=now` (first page, 200) tells whether a non-repeating, alert-suppressing window of
     the service is open. If one is, the screen says "Приглушено до 10:41" and the button is disabled. A failed read changes nothing.
-  - The window starts by the phone's clock, so a phone that runs ahead starts it later.
+  - The window is timed by the phone's clock (the API takes the times it is sent):
+    - A phone that runs ahead starts the window later than the press.
+    - A phone that runs behind ends it earlier: the window silences less than the hour it promised. A phone more than an hour
+      behind creates a window that is already over and silences nothing.
+    - "Приглушено до" and the confirmation show the end that was sent.
 - **"Проверить сейчас":** `POST /checks/{id}/run`, shown only for checks with an `agent:<uuid>` location. Cloud-only checks and
   heartbeats are never offered: the API answers 409 for them, because the cloud runs on its own grid.
   - None runnable: hidden. One: the button runs it. Several: a bottom sheet asks which (owner decision).
@@ -304,10 +308,15 @@ dependencies of T-113 stay below the checks. The 24 h chart (p95, uptime) is T-3
   - Silence (`maintenance.manage`): engineer, admin or owner, with `env_scope` null. A member limited to some environments is
     refused by the API (`env_scope_denied`).
   - Run now (`checks.manage` on the check): engineer or above. A limited member must cover every environment of the check: its
-    `env_ids`, or with null every environment the service lists.
+    `env_ids`, or with null every environment of its service.
+    - The app cannot check this beforehand: the API shows a limited reader only the environments in its scope, both of the check and
+      of the service. So a check that also runs in an environment out of scope looks covered.
+    - The button stays, and the server's `env_scope_denied` is shown as "Нет прав на одно из окружений проверки".
+    - The client check is only a pre-filter. It hides the button only when what the app sees already names an environment out of
+      scope, or cannot be read.
   - A role or a scope the app cannot read hides both (owner decision). A person who sees neither button gets a one-line note.
-  - **Known limitation (accepted):** the API leaves archived environments out of the run-now rule. The app cannot see them, so an
-    archived environment of the service can hide the button for a limited member who could run the check.
+  - **Known limitation (accepted):** the API leaves archived environments out of the run-now rule. If the app is shown one, it can
+    hide the button for a limited member who could run the check.
   - `env_scope` is read from `GET /me/orgs` into `Company.envScope`:
     - `null`: every environment;
     - a list: only those environments (an empty list: none);
@@ -315,8 +324,15 @@ dependencies of T-113 stay below the checks. The 24 h chart (p95, uptime) is T-3
 - **Outcome.** The same rule as the M5 switches.
   - An answered 4xx (not 408, not `idempotency_in_progress`), or a local refusal before sending (a malformed id), is a refusal:
     the reason is shown.
-  - Anything else (no connection, timeout, 5xx) shows "may have been applied" and reads the checks and the window again.
-  - Each press gets a new `Idempotency-Key`. One action runs at a time.
+  - Anything else (no connection, timeout, 5xx) may have been applied. The screen says so and reads the checks and the window
+    again; the text does not claim that the re-read worked.
+  - **Retries never double an action** (review fix, as iOS `ServiceDetailStore.silence`). An attempt without a definite answer keeps
+    its frozen body and its `Idempotency-Key` (`PendingSilence`, `PendingRun` in the state; decisions in `ServiceDetailLogic`).
+    - "Тишина 1 ч": the next press resends the same window and key while the window has not ended (exactly at its end a new hour
+      starts, with a new key). The confirmation names the frozen end (`proposedEnd`).
+    - "Проверить сейчас": the next press of the same check resends its key. Another check gets a new key.
+    - The attempt is dropped on success and on a definite refusal: the next press is a new action with a new key.
+  - One action runs at a time.
   - A press is refused locally when the checks are not loaded or were read in another scope generation. An answer that arrives
     after the scope moved is dropped.
 - **Icons:** `ph_play` and `ph_bell_slash` were written from the Phosphor 2.1 regular paths, not copied from an export. Compare

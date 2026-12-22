@@ -14572,7 +14572,7 @@
         "apps/web/src/features/services/**",
         "apps/web/src/features/checks/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the note on the service page and the check page when managed_by is terraform",
         "saving an edit asks for confirmation that Terraform may overwrite it",
@@ -14584,8 +14584,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-22T00:12:47.860Z"
     },
     {
       "id": "T-403",

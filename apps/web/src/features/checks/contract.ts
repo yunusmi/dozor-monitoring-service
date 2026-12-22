@@ -169,6 +169,8 @@ export interface ServiceEnvEntry {
 export interface ServiceInfo {
   readonly id: string;
   readonly name: string;
+  /** `managed_by` of the service as sent (the client schema reads it as any string): `terraform` makes the form say so (T-402). */
+  readonly managedBy: string | null;
   readonly envs: readonly ServiceEnvEntry[];
 }
 
@@ -176,7 +178,7 @@ export function parseServiceInfo(raw: unknown): ServiceInfo | null {
   const parsed = CLIENT_SERVICE.safeParse(raw);
   if (!parsed.success) return null;
   const s = parsed.data;
-  return { id: s.id, name: s.name, envs: s.envs.map((e) => ({ envId: e.env_id, baseUrl: e.base_url, enabled: e.enabled })) };
+  return { id: s.id, name: s.name, managedBy: s.managed_by, envs: s.envs.map((e) => ({ envId: e.env_id, baseUrl: e.base_url, enabled: e.enabled })) };
 }
 
 export interface AgentInfo {

@@ -6,6 +6,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useRef, useState, type ReactNode } from 'react';
 import { readDeleteProblem, type DeleteProblem } from './logic';
 import { messages } from './messages';
+import { isTerraform } from './Terraform';
 
 interface ConfirmDeleteProps {
   title: string;
@@ -94,7 +95,7 @@ export function DeleteServiceDialog({ name, managedBy, remove, onClose, onDone }
         <li>{t('deleteServicePolicies')}</li>
       </ul>
       <DialogText>{t('deleteServiceKeeps')}</DialogText>
-      {managedBy === 'terraform' && <DialogText>{t('deleteTerraform')}</DialogText>}
+      {isTerraform(managedBy) && <DialogText>{t('deleteTerraform')}</DialogText>}
     </ConfirmDelete>
   );
 }
@@ -102,6 +103,8 @@ export function DeleteServiceDialog({ name, managedBy, remove, onClose, onDone }
 export interface DeleteCheckDialogProps {
   /** What the person knows the check by (method and path, or its kind). */
   name: string;
+  /** `managed_by` of the service of the check (a check has no mark of its own): a check of its configuration may come back. */
+  managedBy: string | null;
   remove: () => Promise<void>;
   onClose: () => void;
   /** `notice`: the sentence for the status line of the screen the person lands on. */
@@ -109,7 +112,7 @@ export interface DeleteCheckDialogProps {
 }
 
 /** S3 (a row of the endpoints) and K1 (a saved check): delete one check. */
-export function DeleteCheckDialog({ name, remove, onClose, onDone }: DeleteCheckDialogProps) {
+export function DeleteCheckDialog({ name, managedBy, remove, onClose, onDone }: DeleteCheckDialogProps) {
   const t = messages.useT();
   return (
     <ConfirmDelete
@@ -122,6 +125,7 @@ export function DeleteCheckDialog({ name, remove, onClose, onDone }: DeleteCheck
     >
       <DialogText>{t('deleteCheckLead')}</DialogText>
       <DialogText>{t('deleteCheckKeeps')}</DialogText>
+      {isTerraform(managedBy) && <DialogText>{t('deleteCheckTerraform')}</DialogText>}
     </ConfirmDelete>
   );
 }

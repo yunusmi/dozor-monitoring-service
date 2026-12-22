@@ -15,6 +15,8 @@ const subject = (actor: Actor) => ({ role: actor.role, envScope: actor.unrestric
 export const canViewCompany = (actor: Actor): boolean => can(subject(actor), 'view');
 /** Name, time zone (org.settings) and the AI switch (org.ai): owner and admin without an environment restriction. */
 export const canEditCompany = (actor: Actor): boolean => can(subject(actor), 'org.settings') && can(subject(actor), 'org.ai');
+/** The company-required second factor (T-382): owner only (org.mfa_policy); the others see it read-only. */
+export const canRequireMfa = (actor: Actor): boolean => can(subject(actor), 'org.mfa_policy');
 /** The export of all data: owner only. */
 export const canExport = (actor: Actor): boolean => can(subject(actor), 'org.export');
 /** Leaving is for every member of a known role (Q-39 16), the limited ones too. Unknown role: nothing. */

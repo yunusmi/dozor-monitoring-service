@@ -38,6 +38,11 @@ export const Org = z.object({
   timezone: IanaTimeZone,
   ai_enabled: z.boolean(),
   created_at: Timestamp,
+  /**
+   * T-382 (BUSINESS_LOGIC 1: 2FA "may become a mandatory policy of the company"; org_settings.mfa_required): every member must have
+   * the second factor (TOTP) switched on to use the company. Changed by the owner only (core `org.mfa_policy`).
+   */
+  mfa_required: z.boolean(),
 });
 
 export const MAX_ENVIRONMENTS_AT_CREATE = LIMITS.environments;
@@ -57,10 +62,16 @@ export const CreateOrgRequest = z
     z.refine((o) => o.environments.some((e) => e.key === PRODUCTION_KEY), { message: 'production is mandatory', path: ['environments'] }),
     z.refine((o) => new Set(o.environments.map((e) => e.key)).size === o.environments.length, { message: 'environment keys must be unique', path: ['environments'] }),
   );
+/**
+ * `mfa_required` (T-382): owner only (core `org.mfa_policy`); sent by anyone else, also with the stored value, it is 403 `forbidden`
+ * on `body.mfa_required`, like `ai_enabled` for a role without `org.ai`. Switching it on may need the owner's own second factor
+ * first (409 `invalid_state` on `body.mfa_required`; a setting of the server, see the orgs module of the API).
+ */
 export const UpdateOrgRequest = z.strictObject({
   name: Name.optional(),
   timezone: IanaTimeZone.optional(),
   ai_enabled: z.boolean().optional(),
+  mfa_required: z.boolean().optional(),
 });
 
 export const OrgParams = z.strictObject({ org: OrgRef });

@@ -26,6 +26,11 @@ export type Principal =
       readonly via: 'session' | 'bearer';
       readonly sessionId: string | null;
       readonly source: (typeof AUDIT_SOURCES)[number];
+      /**
+       * T-382: whether the person had a second factor (TOTP) switched on, read with the session in the authenticator's own account
+       * scope, so a company that requires one is checked without a second connection. Missing: none (fail closed).
+       */
+      readonly secondFactor?: boolean;
     }
   /** An API token of a company with its effective scopes and environments (already narrowed to the rights of its creator). */
   | {

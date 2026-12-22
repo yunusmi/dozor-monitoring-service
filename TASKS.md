@@ -280,22 +280,21 @@
 | T-375 | Web defects found by the E2E run (found during T-120): D5 empty-state CTAs /schedules/new and /agents/new lead to 404; D7 the SLO dialog sends limit/cursor to GET /services/{id}/checks (400); D4 Forb… | frontend |  | ⚙️ CONFIGURED | bc99cd60; web unit 2306, reviewer targeted 490/490 on the merged branch; check-diff OK; gate GREEN |  |
 | T-376 | Light theme contrast (found during T-120, Q-45): token pairs failing WCAG AA (app switcher env, notes, hints, onboarding counters, auth divider) retuned; D12 dark theme: the submit button of the new … | frontend |  | ⚙️ CONFIGURED | review r1 changes, r2 CONFIRMED; 10256358: ui 128 browser + contrast 18, web 2306, admin 56, site 23, status 115; E2E desktop-light/dark on t376a: no color-contrast violation (6 failures are D14 axe … | Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA) |
 | T-381 | BL 7 / Q1: status-page subscriptions by Telegram and webhook (today 400 unsupported), with delivery (handoff gap, coverage re-audit 2026-12-21) | backend | T-372 | ⬜ TODO |  |  |
-| T-382 | Company-required 2FA (org_settings.mfa_required): owner switch in X2, enforced at sign-in and session use (handoff gap, coverage re-audit 2026-12-21) | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-382 | Company-required 2FA (org_settings.mfa_required): owner switch in X2, enforced at sign-in and session use (handoff gap, coverage re-audit 2026-12-21) | backend |  | 🔍 IN_REVIEW |  |  |
 | T-383 | BL 1: owner transfers company ownership (core org.transfer_ownership exists; no contract, route or screen) (handoff gap, coverage re-audit 2026-12-21) | backend | T-382 | ⬜ TODO |  |  |
 | T-385 | Snooze mutes only non-critical notices (owner answer Q-40); SNOOZE_INTERIM mutes critical repeats and escalation too (handoff gap, coverage re-audit 2026-12-21) | backend | T-369 | ⚙️ CONFIGURED | review r1 ACCEPT; 115b1460 worker unit 1371, escalation IT 19/19 on t385a, gate --base main GREEN |  |
 | T-387 | On-call: edit layer settings (rotation length, handover time, restrictions) - API endpoint and web R1 (handoff gap, coverage re-audit 2026-12-21) | backend | T-386, T-367 | ⬜ TODO |  |  |
-| T-397 | Android offline: cache that survives a restart and the "Нет связи · данные на HH:MM" banner (handoff gap, coverage re-audit 2026-12-21) | mobile | T-396 | 🟡 IN_PROGRESS |  |  |
+| T-397 | Android offline: cache that survives a restart and the "Нет связи · данные на HH:MM" banner (handoff gap, coverage re-audit 2026-12-21) | mobile | T-396 | 🔍 IN_REVIEW |  |  |
 | T-398 | Android: status-page update from the incident, incident sparkline and M4 24 h chart (p95, uptime), shift export to calendar (handoff gap, coverage re-audit 2026-12-21) | mobile | T-397 | ⬜ TODO |  |  |
 | T-399 | iOS parity (needs a Mac): X-Dozor-Org and company picker, token refresh and server sign-out, QR sign-in, status-page update, charts, calendar, persistent offline cache, recipient guard (handoff gap, … | mobile |  | ⛔ BLOCKED |  | no Mac (owner sold it, 2026-12-14) |
 | T-401 | BL 2 / K2 traffic-found dependencies (owner answer Q-125, 2026-12-21): an unconfirmed dependency edge (source traffic) when a host:port from the agent discovery matches an address of another service … | backend |  | ⚙️ CONFIGURED | review r1 changes, r2 CONFIRMED; 425d3dee api unit 1475, agents IT 38/38 on t401a/b, gate --base main GREEN |  |
-| T-402 | Web: a service or check with managed_by=terraform shows a "managed by Terraform" note and asks for confirmation before an edit (owner answer Q-124, 2026-12-21) | frontend | T-390 | 🟡 IN_PROGRESS |  |  |
 | T-403 | Android QR sign-in with the Google code scanner (owner answer Q-126, 2026-12-21; new dependency play-services-code-scanner approved) | mobile | T-398 | ⬜ TODO |  |  |
 | T-404 | Android tablet layout (owner answer Q-127, 2026-12-21; M11): two-pane layout on large screens, no new dependency; Wear OS later | mobile | T-403 | ⬜ TODO |  |  |
 | T-405 | Android D4 "Позвать на помощь" pages the next escalation level with a note "help requested by X" (owner answer Q-128, 2026-12-21; no new endpoint) | mobile | T-404 | ⬜ TODO |  |  |
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 | T-410 | POST /checks/test through an agent: agent protocol check.test / test.result with a request id, agent runs a draft once, API relays and waits (split from T-384; the run_now relay cannot carry a draft) | backend | T-384 | ⬜ TODO |  |  |
-| T-414 | T3 agents page and the agent read discovery networks through the shared contracts validator (found during T-412): T3 web accepts IPv6, host bits and ranges over 4096 addresses that the agent refuses … | frontend | T-412 | 🔍 IN_REVIEW |  |  |
 | T-416 | Store and honour the personal M5 Recovery switch (found during T-392): table user_notification_settings (migration 0004-17), GET/PUT /me/notification-rules read and write recovery with audit, the wor… | backend | T-392 | ⬜ TODO |  |  |
+| T-418 | Heartbeat page schedule save asks about Terraform like K1 (found during T-402, Q-124): HeartbeatPage saves PATCH /checks/:id with no managed-by-Terraform note or confirmation | frontend | T-402 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -426,7 +425,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 42 — `tasks.mjs render --scope all`
+Closed: 44 — `tasks.mjs render --scope all`
 
 ## Open questions
 

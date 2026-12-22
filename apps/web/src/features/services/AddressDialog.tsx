@@ -12,6 +12,7 @@ import { setEnvRequestIsValid, type SetEnvRequest } from './contract';
 import { addressProblem, needsAddress, readSetEnvProblem, type SetEnvProblem } from './logic';
 import { messages } from './messages';
 import type { ServiceRow, ServicesSource } from './source';
+import { isTerraform, useTerraformGuard } from './Terraform';
 import { useRefreshServices } from './useServices';
 
 export interface AddressDialogProps {
@@ -67,6 +68,8 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
   const baseUrl = withAddress ? clean : (stored?.base_url ?? null);
   const unchanged = stored !== undefined && stored.enabled === enabled && stored.base_url === baseUrl;
   const nameOf = (id: string): string => envs.find((e) => e.id === id)?.name ?? '';
+  const managed = isTerraform(service.managed_by);
+  const terraform = useTerraformGuard(managed);
 
   const mutation = useMutation({
     mutationFn: (v: { envId: string; request: SetEnvRequest }) => source.setEnv(service.id, v.envId, v.request),
@@ -102,8 +105,11 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
       setProblem('other');
       return;
     }
-    setProblem(null);
-    mutation.mutate({ envId, request });
+    // Q-124: a Terraform service is saved only after the person agrees that the next apply may overwrite the change (no refusal)
+    terraform.guard(() => {
+      setProblem(null);
+      mutation.mutate({ envId, request });
+    });
   };
 
   let addressError: string | null = null;
@@ -112,51 +118,55 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
   const banner = problem === null ? null : problemBanner(t, problem);
 
   return (
-    <Dialog
-      open
-      onClose={() => { if (!mutation.isPending) onClose(); }}
-      title={t('addressTitle', { name: service.name })}
-      actions={
-        <>
-          <Button variant="ghost" onClick={onClose} disabled={mutation.isPending}>{t('cancel')}</Button>
-          <Button variant="primary" type="submit" form={formId} loading={mutation.isPending} disabled={unchanged}>
-            {mutation.isPending ? t('addressSaving') : t('addressSave')}
-          </Button>
-        </>
-      }
-    >
-      <form id={formId} className="svc-form" onSubmit={submit} noValidate>
-        {banner !== null && <Banner tone={banner.tone} icon={<Warning size={20} />} title={banner.title} announce="assertive">{banner.text}</Banner>}
-        <Field label={t('addressEnvLabel')} hint={t('addressEnvHint')}>
-          {(control) => (
-            <Select {...control} value={envId} disabled={mutation.isPending} onChange={(e) => { pickEnv(e.target.value); }}>
-              {envs.map((env) => <option key={env.id} value={env.id}>{env.name}</option>)}
-            </Select>
+    <>
+      <Dialog
+        open
+        onClose={() => { if (!mutation.isPending) onClose(); }}
+        title={t('addressTitle', { name: service.name })}
+        actions={
+          <>
+            <Button variant="ghost" onClick={onClose} disabled={mutation.isPending}>{t('cancel')}</Button>
+            <Button variant="primary" type="submit" form={formId} loading={mutation.isPending} disabled={unchanged}>
+              {mutation.isPending ? t('addressSaving') : t('addressSave')}
+            </Button>
+          </>
+        }
+      >
+        <form id={formId} className="svc-form" onSubmit={submit} noValidate>
+          {banner !== null && <Banner tone={banner.tone} icon={<Warning size={20} />} title={banner.title} announce="assertive">{banner.text}</Banner>}
+          <Field label={t('addressEnvLabel')} hint={t('addressEnvHint')}>
+            {(control) => (
+              <Select {...control} value={envId} disabled={mutation.isPending} onChange={(e) => { pickEnv(e.target.value); }}>
+                {envs.map((env) => <option key={env.id} value={env.id}>{env.name}</option>)}
+              </Select>
+            )}
+          </Field>
+          {withAddress ? (
+            <AddressRow
+              key={envId}
+              source={source}
+              envId={envId}
+              envName={nameOf(envId)}
+              type={service.type}
+              value={value}
+              error={addressError}
+              onChange={(next) => { setValue(next); if (problem === 'field') setProblem(null); }}
+              onBlur={() => { setTouched(true); }}
+            />
+          ) : (
+            <p className="svc-quiet">{t('addressNoAddress')}</p>
           )}
-        </Field>
-        {withAddress ? (
-          <AddressRow
-            key={envId}
-            source={source}
-            envId={envId}
-            envName={nameOf(envId)}
-            type={service.type}
-            value={value}
-            error={addressError}
-            onChange={(next) => { setValue(next); if (problem === 'field') setProblem(null); }}
-            onBlur={() => { setTouched(true); }}
-          />
-        ) : (
-          <p className="svc-quiet">{t('addressNoAddress')}</p>
-        )}
-        <div className="svc-switch">
-          <Toggle checked={enabled} onChange={setEnabled} label={t('addressEnabled')} disabled={mutation.isPending} aria-describedby={`${formId}-enabled`} />
-          <p id={`${formId}-enabled`} className="svc-quiet">{t('addressEnabledHint')}</p>
-        </div>
-        {withAddress && <p className="svc-quiet">{t('addressSslNote')}</p>}
-        {service.managed_by === 'terraform' && <p className="svc-quiet">{t('addressTerraform')}</p>}
-        {unchanged && <p className="svc-quiet">{t('addressUnchanged')}</p>}
-      </form>
-    </Dialog>
+          <div className="svc-switch">
+            <Toggle checked={enabled} onChange={setEnabled} label={t('addressEnabled')} disabled={mutation.isPending} aria-describedby={`${formId}-enabled`} />
+            <p id={`${formId}-enabled`} className="svc-quiet">{t('addressEnabledHint')}</p>
+          </div>
+          {withAddress && <p className="svc-quiet">{t('addressSslNote')}</p>}
+          {managed && <p className="svc-quiet">{t('terraformChange')}</p>}
+          {unchanged && <p className="svc-quiet">{t('addressUnchanged')}</p>}
+        </form>
+      </Dialog>
+      {/* a sibling, not a child: no event of the question bubbles through the form of the dialog under it */}
+      {terraform.dialog}
+    </>
   );
 }

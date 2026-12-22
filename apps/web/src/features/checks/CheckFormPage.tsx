@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useActionKey, useApi, useSession } from '../../app/public';
 import { DeleteCheckDialog } from '../services/DeleteDialogs';
 import { leaveNotice } from '../services/notice';
+import { isTerraform, TerraformNote, useTerraformGuard } from '../services/Terraform';
 import { isForbidden } from '../services/useServices';
 import { daysFromTest, levelOfDays, thresholdsOf } from './cert';
 import { CertPanel } from './CertInfo';
@@ -237,6 +238,10 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
   const [nowMs] = useState(() => now());
   const ctx = useMemo(() => ({ nowMs, timezone }), [nowMs, timezone]);
   const editing = check !== null;
+  // Q-124 (T-402): a saved check of a Terraform service is saved only after the person agrees that the next apply may overwrite it.
+  // A new check is not asked: it is not in the configuration, so no apply writes over it (the note says it stays out of it).
+  const managed = isTerraform(service.managedBy);
+  const terraform = useTerraformGuard(managed && editing);
 
   const envs = useMemo<readonly EnvOption[]>(() => {
     const names = new Map((company?.environments ?? []).map((e) => [e.id, e.name]));
@@ -458,8 +463,11 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
       setSaveProblem('saveErrorRejectedEdit');
       return;
     }
-    setSaveProblem(null);
-    update.mutate(plan.body);
+    const body = plan.body;
+    terraform.guard(() => {
+      setSaveProblem(null);
+      update.mutate(body);
+    });
   };
 
   const baseUrl = service.envs.find((e) => e.envId === testEnv)?.baseUrl ?? null;
@@ -514,9 +522,12 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
         </>
       )}
       {check !== null && deleting && (
-        <DeleteCheckDialog name={checkName(check, t)} remove={() => source.remove(check.id)} onClose={() => { setDeleting(false); }} onDone={onDeleted} />
+        <DeleteCheckDialog name={checkName(check, t)} managedBy={service.managedBy} remove={() => source.remove(check.id)} onClose={() => { setDeleting(false); }} onDone={onDeleted} />
       )}
 
+      {terraform.dialog}
+
+      {managed && <TerraformNote subject={editing ? 'check' : 'newCheck'} className="chk-quiet" />}
       {stale && <p className="chk-warn" role="status">{t('serviceStale')}</p>}
       {check !== null && check.kind === 'ssl' && (
         <CertPanel

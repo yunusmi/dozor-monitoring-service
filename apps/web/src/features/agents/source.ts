@@ -10,7 +10,7 @@ import type { useApi } from '../../app/public';
  *
  * What the contract has (API.md, packages/contracts/src/agents):
  *   GET    /agents                -> Agent[]                              any member
- *   POST   /agents  {name, env_ids} -> CreatedAgent {agent, token, install}   admin; the ONLY answer with the token `dz_agent_...`
+ *   POST   /agents  {name, env_ids, discovery?} -> CreatedAgent {agent, token, install}   admin; the ONLY answer with the token `dz_agent_...`
  *   DELETE /agents/{id}           -> 204                                  admin
  *   GET    /environments          -> Environment[]                        the environments to pick for a new agent
  *
@@ -24,7 +24,8 @@ import type { useApi } from '../../app/public';
  *      which stays in `docker inspect` and the shell history (infra/agent/README.md). The commands are built in install.ts
  *      from README, with the token in a file, DOZOR_ALLOW_CIDRS (required) and DOZOR_REGION.
  *   3. The Agent has no check count, ping time or `where` (the mockup T3 shows them): the screen shows what the contract has.
- *   4. Allowed networks, region and discovery consent are not sent to the server: they only shape the install commands.
+ *   4. Allowed networks and region are not sent to the server: they only shape the install commands. The discovery consent IS sent
+ *      (`discovery: {cidrs}`, T-412, as O4 sends it), so the server checks the same networks again (T-414).
  */
 export type AgentRow = ReturnType<typeof AGENT.parse>;
 export interface AgentEnvironment {
@@ -54,6 +55,8 @@ export interface IssuedAgent {
 export interface CreateAgentInput {
   readonly name: string;
   readonly envIds: readonly string[];
+  /** null: no consent, the request carries no `discovery`. Otherwise the person allowed discovery for exactly these networks. */
+  readonly discovery: { readonly cidrs: readonly string[] } | null;
 }
 
 /** `key` is the Idempotency-Key of the user ACTION (the same for every retry of it). */
@@ -114,7 +117,7 @@ export function createHttpAgentsSource(api: ReturnType<typeof useApi>): AgentsSo
     listEnvironments: (signal) => api.request({ path: '/environments', signal, parse: parseEnvironments }),
     listNotRunning: (signal) => api.request({ path: '/checks/not-running', signal, parse: parseNotRunningList }),
     createAgent: (input, key) =>
-      api.request({ method: 'POST', idempotencyKey: key, path: '/agents', body: { name: input.name, env_ids: input.envIds }, parse: parseCreatedAgent }),
+      api.request({ method: 'POST', idempotencyKey: key, path: '/agents', body: { name: input.name, env_ids: input.envIds, ...(input.discovery === null ? {} : { discovery: { cidrs: input.discovery.cidrs } }) }, parse: parseCreatedAgent }),
     deleteAgent: (id) => api.request({ method: 'DELETE', path: `/agents/${encodeURIComponent(id)}`, parse: () => undefined }),
   };
 }

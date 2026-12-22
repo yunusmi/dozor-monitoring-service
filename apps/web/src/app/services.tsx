@@ -3,6 +3,7 @@ import type { ApiClient } from './api/client';
 import type { ChannelLike } from './api/realtime';
 import type { FeatureRegistry } from './features/registry';
 import type { SessionBootstrap } from './session/types';
+import type { SecondFactorNotice } from './session/second-factor';
 import type { SessionState, SessionStore } from './session/store';
 
 /** Long-lived objects of the app, created once in main.tsx (or by a test) and handed down by context. */
@@ -11,6 +12,8 @@ export interface AppServices {
   readonly session: SessionStore;
   readonly bootstrap: SessionBootstrap;
   readonly registry: FeatureRegistry;
+  /** T-382: a company refused the person for a missing second factor (session/second-factor.ts). */
+  readonly secondFactor: SecondFactorNotice;
   /** Cross-tab messages about the session (sign-in, sign-out, another account); absent where BroadcastChannel is. */
   readonly createChannel?: ((name: string) => ChannelLike) | undefined;
 }

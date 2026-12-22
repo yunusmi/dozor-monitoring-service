@@ -11,6 +11,7 @@ import { findSessionByTokenHash } from '@dozor/database/models/core';
 import type { UserScope } from '@dozor/database/client';
 import { type ApiDatabase, type ApiModels, ApiError, DATABASE } from '../../app/index.ts';
 import type { ClientKind } from './http.ts';
+import { hasSecondFactor } from './company-mfa.ts';
 import { AUTH_LIMITS } from './settings.ts';
 
 export interface SessionStart {
@@ -49,6 +50,8 @@ export interface ActiveSession {
   readonly sessionId: string;
   readonly userId: string;
   readonly client: ClientKind;
+  /** TOTP switched on, read in the same transaction as the session (T-382: the company-required second factor). */
+  readonly secondFactor: boolean;
 }
 
 const after = (now: Date, ms: number): Date => new Date(now.getTime() + ms);
@@ -147,7 +150,9 @@ export class SessionService {
         await models.Session.update(patch, { where: { id: row.id, userId: row.userId }, transaction });
       }
       const client: ClientKind = row.client === 'ios' || row.client === 'android' ? row.client : 'web';
-      return { sessionId: row.id, userId: row.userId, client };
+      // T-382: read here, in the one scope authentication holds, never later beside a tenant scope (no second connection per request).
+      const secondFactor = await hasSecondFactor({ models, transaction }, row.userId);
+      return { sessionId: row.id, userId: row.userId, client, secondFactor };
     });
   }
 

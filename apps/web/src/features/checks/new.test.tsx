@@ -21,6 +21,7 @@ const OTHER_ENV = '00000000-0000-4000-8000-0000000000e9';
 const service = (n: number, name: string, envIds: readonly string[], host: string): ServiceInfo => ({
   id: `00000000-0000-4000-8000-00000000a0${String(n).padStart(2, '0')}`,
   name,
+  managedBy: null,
   envs: envIds.map((envId) => ({ envId, baseUrl: `https://${host}`, enabled: true })),
 });
 const GATEWAY = service(1, 'gateway', [DEMO_ENV_PROD_ID, DEMO_ENV_STAGING_ID], 'gateway.example.com');

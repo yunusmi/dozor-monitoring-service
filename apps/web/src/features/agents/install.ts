@@ -47,7 +47,10 @@ export interface CidrParse {
   readonly tooMany: boolean;
 }
 
-/** Splits on commas, spaces and new lines; duplicates are dropped, the order is kept. */
+/**
+ * The allowed networks (DOZOR_ALLOW_CIDRS), any CIDR. Splits on commas, spaces and new lines; duplicates are dropped, the order is
+ * kept. The discovery networks have the narrower rule of the contract: parseDiscoveryCidrs of contract.ts.
+ */
 export function parseCidrs(raw: string): CidrParse {
   const items = [...new Set(raw.split(/[\s,]+/).filter((s) => s !== ''))];
   return { cidrs: items.filter(isCidr), invalid: items.filter((s) => !isCidr(s)), tooMany: items.length > MAX_CIDRS };

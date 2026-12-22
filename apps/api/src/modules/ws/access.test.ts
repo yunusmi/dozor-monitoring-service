@@ -1,6 +1,8 @@
 // DatabaseAccess and archived environments (Q-65, T-177): the subscription check never grants an archived environment, and the
 // company-wide recheck that an archive asks for (accessChanged with userId null) drops it from open subscriptions. A database stand-in
 // that applies the `archivedAt` condition the way the database would: a reader that forgets it is seen here.
+// T-382: a company that requires a second factor refuses a subscription of a member without one, and the company-wide recheck asked for
+// when the requirement is switched on closes an open one (4403) before another event of the company reaches it.
 import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
 import { type INestApplication, Injectable, Module } from '@nestjs/common';
@@ -34,6 +36,9 @@ const ENVIRONMENTS = new Map<string, Date | null>([
   [STAGE, null],
 ]);
 
+/** org_settings.mfa_required of ORG (null: no settings row) and the people with TOTP switched on (user_credentials). */
+const MFA = { required: false as boolean | null, totp: new Set<string>(), userScopes: [] as string[] };
+
 /** Answers `archivedAt: null` (live only) or no condition (all); any other condition is refused, so the test sees what is asked. */
 function environmentsWhere(where: Record<string, unknown> | undefined): { id: string }[] {
   const all = [...ENVIRONMENTS.entries()];
@@ -56,10 +61,17 @@ function fakeDatabase(): ApiDatabase {
           },
         },
         Environment: { findAll: ({ where }: { where?: Record<string, unknown> }) => Promise.resolve(orgId === ORG ? environmentsWhere(where) : []) },
+        OrgSettings: { findOne: () => Promise.resolve(orgId !== ORG || MFA.required === null ? null : { orgId, mfaRequired: MFA.required }) },
+        // No UserCredential: the tenant scope has no app.user_id; the second factor comes with the authentication (Caller).
       },
     });
   };
-  return { models: {}, tenant, user: () => Promise.reject(new Error('no user scopes')), lookup: () => Promise.reject(new Error('no lookups')), close: () => Promise.resolve() } as unknown as ApiDatabase;
+  // No account scope may be opened by a check: it would be a second connection while the tenant one is held (hold-and-wait).
+  const user = (userId: string): Promise<unknown> => {
+    MFA.userScopes.push(userId);
+    return Promise.reject(new Error('a second connection while one is held'));
+  };
+  return { models: {}, tenant, user, lookup: () => Promise.reject(new Error('no lookups')), close: () => Promise.resolve() } as unknown as ApiDatabase;
 }
 
 const event = (envId: string, number: number): WsServerEvent => ({
@@ -81,8 +93,8 @@ async function archived<T>(envId: string, fn: () => Promise<T>): Promise<T> {
 
 describe('DatabaseAccess.subscription', () => {
   const access = new DatabaseAccess([], fakeDatabase(), { maxInFlight: 2, maxWaiting: 10 });
-  const alice: Caller = { userId: ALICE, via: 'session' };
-  const limited: Caller = { userId: LIMITED, via: 'session' };
+  const alice: Caller = { userId: ALICE, via: 'session', secondFactor: false };
+  const limited: Caller = { userId: LIMITED, via: 'session', secondFactor: false };
 
   it('an archived environment is never subscribed, also for an unlimited member', async () => {
     expect((await access.subscription(alice, ORG, [PROD, STAGE]))?.envIds).toEqual(new Set([PROD, STAGE]));
@@ -98,6 +110,33 @@ describe('DatabaseAccess.subscription', () => {
     // Restored: there again.
     expect((await access.subscription(limited, ORG, [STAGE]))?.envIds).toEqual(new Set([STAGE]));
   });
+
+  it('T-382: a company that requires a second factor gives no subscription to a caller without one (owners too); with one it does; no second connection is ever opened', async () => {
+    MFA.userScopes = [];
+    try {
+      for (const required of [false, null]) {
+        MFA.required = required;
+        expect(await access.subscription(alice, ORG, [PROD])).not.toBeNull();
+      }
+      MFA.required = true;
+      expect(await access.subscription(alice, ORG, [PROD])).toBeNull();
+      expect(await access.subscription(limited, ORG, [STAGE])).toBeNull();
+      expect((await access.subscription({ ...alice, secondFactor: true }, ORG, [PROD]))?.envIds).toEqual(new Set([PROD]));
+      expect(await access.subscription(limited, ORG, [STAGE])).toBeNull();
+      expect(MFA.userScopes).toEqual([]);
+    } finally {
+      MFA.required = false;
+    }
+  });
+
+  it('T-382: the caller carries the second factor its authenticator read; missing is none', async () => {
+    const withSession = (secondFactor: boolean | undefined) =>
+      new DatabaseAccess([{ kind: 'session', authenticate: () => Promise.resolve({ kind: 'user', userId: ALICE, via: 'session', sessionId: null, source: 'web', ...(secondFactor === undefined ? {} : { secondFactor }) }) }], fakeDatabase(), { maxInFlight: 2, maxWaiting: 10 });
+    const request = { method: 'GET', headers: {}, params: {}, cookie: () => undefined };
+    expect(await withSession(true).authenticate(request, true)).toEqual({ userId: ALICE, via: 'session', secondFactor: true });
+    expect((await withSession(false).authenticate(request, true))?.secondFactor).toBe(false);
+    expect((await withSession(undefined).authenticate(request, true))?.secondFactor).toBe(false);
+  });
 });
 
 @Injectable()
@@ -108,7 +147,7 @@ class StubSession implements Authenticator {
     if (raw === undefined) return Promise.resolve(null);
     const [secret, userId] = raw.split('.');
     if (secret !== SECRET || userId === undefined) return Promise.resolve(null);
-    return Promise.resolve({ kind: 'user', userId, via: 'session', sessionId: null, source: 'web' });
+    return Promise.resolve({ kind: 'user', userId, via: 'session', sessionId: null, source: 'web', secondFactor: MFA.totp.has(userId) });
   }
 }
 @Module({ providers: [StubSession], exports: [StubSession] })
@@ -204,6 +243,61 @@ describe('the recheck after an archive (accessChanged, company-wide)', () => {
       });
     } finally {
       ws.close(1000);
+    }
+  });
+
+  it('T-382: switched on, the company-wide recheck closes the socket of a member without a second factor (4403) before another event reaches it', async () => {
+    const origin = new URL(url.replace(/^ws/, 'http')).origin;
+    const ws = new WebSocket(url, { headers: { cookie: `dz_session=${SECRET}.${ALICE}`, origin } });
+    const got: string[] = [];
+    ws.onmessage = (m) => got.push(String(m.data));
+    ws.onerror = () => undefined;
+    const closed = new Promise<number>((resolve) => ws.addEventListener('close', (e) => resolve(e.code)));
+    await new Promise<void>((resolve) => ws.addEventListener('open', () => resolve()));
+    ws.send(JSON.stringify({ type: 'subscribe', org_id: ORG, env_ids: [PROD] }));
+    await until(() => {
+      void publish(event(PROD, 1));
+      return numbers(got, PROD).length > 0;
+    });
+    try {
+      // The owner switches the requirement on; the orgs module asks for the company-wide recheck after the COMMIT.
+      MFA.required = true;
+      await realtime.withCommit((stage) =>
+        database.tenant(ORG, () => {
+          realtime.accessChanged(stage, ORG, null);
+          return Promise.resolve();
+        }),
+      );
+      expect(await closed).toBe(4403);
+      got.length = 0;
+      await publish(event(PROD, 2000));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(numbers(got, PROD)).toEqual([]);
+
+      // A new socket of the same person cannot subscribe again until the second factor is on; then it can.
+      const again = new WebSocket(url, { headers: { cookie: `dz_session=${SECRET}.${ALICE}`, origin } });
+      again.onerror = () => undefined;
+      const refused = new Promise<number>((resolve) => again.addEventListener('close', (e) => resolve(e.code)));
+      await new Promise<void>((resolve) => again.addEventListener('open', () => resolve()));
+      again.send(JSON.stringify({ type: 'subscribe', org_id: ORG, env_ids: [PROD] }));
+      expect(await refused).toBe(4403);
+
+      MFA.totp.add(ALICE);
+      const allowed = new WebSocket(url, { headers: { cookie: `dz_session=${SECRET}.${ALICE}`, origin } });
+      const later: string[] = [];
+      allowed.onmessage = (m) => later.push(String(m.data));
+      allowed.onerror = () => undefined;
+      await new Promise<void>((resolve) => allowed.addEventListener('open', () => resolve()));
+      allowed.send(JSON.stringify({ type: 'subscribe', org_id: ORG, env_ids: [PROD] }));
+      await until(() => {
+        void publish(event(PROD, 3000));
+        return numbers(later, PROD).length > 0;
+      });
+      allowed.close(1000);
+    } finally {
+      MFA.required = false;
+      MFA.totp.clear();
+      if (ws.readyState === ws.OPEN) ws.close(1000);
     }
   });
 });

@@ -13817,7 +13817,7 @@
         "apps/api/src/app/auth.test.ts",
         "apps/api/src/app/request-state.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "only the owner switches it, audited",
         "a member without 2FA is sent to set it up and cannot use the company until then",
@@ -14445,9 +14445,11 @@
         "apps/android/app/src/test/java/dev/dozor/services/**",
         "apps/android/app/src/test/java/dev/dozor/oncall/**",
         "apps/android/app/src/main/java/dev/dozor/shell/MainShell.kt",
-        "apps/android/app/src/testDemo/java/dev/dozor/incidents/**"
+        "apps/android/app/src/testDemo/java/dev/dozor/incidents/**",
+        "apps/android/app/src/main/java/dev/dozor/AppContainer.kt",
+        "apps/android/app/src/main/res/drawable/ph_wifi_slash.xml"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "cached lists after restart offline",
         "banner with time",
@@ -14596,7 +14598,7 @@
         "apps/web/src/features/services/**",
         "apps/web/src/features/checks/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "the note on the service page and the check page when managed_by is terraform",
         "saving an edit asks for confirmation that Terraform may overwrite it",
@@ -14604,12 +14606,26 @@
         "Russian text with i18n keys",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 38a9ed96; web 2731 tests by the executor; main gate GREEN (gate-main18)"
+      ],
+      "review": "reviewer opus: APPROVED, minors only",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-22T00:12:47.860Z"
+      "claimedAt": "2026-12-22T00:12:47.860Z",
+      "verification": {
+        "gate": null,
+        "waived": "skipped checks (yaml, helm, Android, prod compose) are outside this change",
+        "review": "reviewer opus: APPROVED, minors only",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-22T01:17:28.029Z"
+      }
     },
     {
       "id": "T-403",
@@ -15033,18 +15049,32 @@
         "apps/agent/src/settings.test.ts",
         "apps/web/src/features/agents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "T3 refuses what the agent refuses, with the same messages as O4",
         "the agent uses the same validator",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 9040a3e0; agent 122 tests, web agents 59; main gate GREEN (gate-main18)"
+      ],
+      "review": "reviewer opus: APPROVED round 3 (ae1cf677)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-21T22:29:31.291Z"
+      "claimedAt": "2026-12-21T22:29:31.291Z",
+      "verification": {
+        "gate": null,
+        "waived": "skipped checks (yaml, helm, Android, prod compose) are outside this change",
+        "review": "reviewer opus: APPROVED round 3 (ae1cf677)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-22T01:17:27.832Z"
+      }
     },
     {
       "id": "T-415",
@@ -15164,6 +15194,32 @@
         ],
         "at": "2026-12-21T23:54:17.688Z"
       }
+    },
+    {
+      "id": "T-418",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Heartbeat page schedule save asks about Terraform like K1 (found during T-402, Q-124): HeartbeatPage saves PATCH /checks/:id with no managed-by-Terraform note or confirmation",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-402"
+      ],
+      "owns": [
+        "apps/web/src/features/heartbeat/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "note and confirmation as in T-402 when the check's service is managed_by terraform",
+        "no hard refusal",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

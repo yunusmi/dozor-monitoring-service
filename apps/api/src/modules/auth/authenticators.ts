@@ -38,7 +38,7 @@ export class SessionAuthenticator implements Authenticator {
     // CSRF before the database: the same answer for a valid and a forged cookie.
     assertCookieRequestAllowed(request.method, request.headers);
     const session = await this.sessions.authenticate('session', value, this.clock());
-    return { kind: 'user', userId: session.userId, via: 'session', sessionId: session.sessionId, source: 'web' };
+    return { kind: 'user', userId: session.userId, via: 'session', sessionId: session.sessionId, source: 'web', secondFactor: session.secondFactor };
   }
 }
 
@@ -56,6 +56,6 @@ export class BearerAuthenticator implements Authenticator {
     // Only access tokens of the apps; API tokens (dz_ci_, dz_tf_, dz_rd_) and agents go to their own authenticators (T-150).
     if (value === null || !value.startsWith(ACCESS_PREFIX)) return null;
     const session = await this.sessions.authenticate('access', value, this.clock());
-    return { kind: 'user', userId: session.userId, via: 'bearer', sessionId: session.sessionId, source: session.client };
+    return { kind: 'user', userId: session.userId, via: 'bearer', sessionId: session.sessionId, source: session.client, secondFactor: session.secondFactor };
   }
 }

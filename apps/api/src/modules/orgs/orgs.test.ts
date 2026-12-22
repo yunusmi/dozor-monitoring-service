@@ -22,7 +22,8 @@ import { type InviteLetter, invitePayload, OutboxInviteDelivery } from './invite
 import { decrypt, DecryptError } from '@dozor/crypto/envelope';
 import { issueToken } from '@dozor/crypto/tokens';
 import { readInviteMessage } from '../../../../worker/src/notifier/invite/payload.ts';
-import { apiModule, orgsProviders, SHIPPED_PREVIEW_EMAIL } from './module.ts';
+import { apiModule, orgsProviders, SHIPPED_MFA_SWITCH, SHIPPED_PREVIEW_EMAIL } from './module.ts';
+import { MFA_SWITCH, MFA_SWITCH_RULES, type MfaSwitchRule, mfaSwitchRefusal } from './mfa-policy.ts';
 import { maskEmail, type PreviewEmail } from './preview.ts';
 import { FALLBACK_SLUG, randomSlug, randomSuffix, RANDOM_ATTEMPTS, SLUG_ATTEMPTS, withFreeSlug } from './slug.ts';
 
@@ -402,9 +403,9 @@ describe('the invite preview (T-250)', () => {
 
   it('the address mode is given explicitly; anything but full or masked refuses to start', () => {
     expect(SHIPPED_PREVIEW_EMAIL).toBe('full');
-    for (const mode of ['full', 'masked'] as const) expect(orgsProviders({ previewEmail: mode })).toContainEqual(expect.objectContaining({ useValue: mode }));
+    for (const mode of ['full', 'masked'] as const) expect(orgsProviders({ previewEmail: mode, mfaSwitch: 'own_second_factor' })).toContainEqual(expect.objectContaining({ useValue: mode }));
     for (const bad of ['partial', '', undefined]) {
-      expect(() => orgsProviders({ previewEmail: bad as PreviewEmail })).toThrow(/previewEmail/);
+      expect(() => orgsProviders({ previewEmail: bad as PreviewEmail, mfaSwitch: 'own_second_factor' })).toThrow(/previewEmail/);
     }
   });
 
@@ -481,5 +482,30 @@ describe('the invite preview (T-250)', () => {
     it('no token in the logs', () => {
       expect(lines.join('\n')).not.toMatch(/dz_inv_|dz_at_a|nope/);
     });
+  });
+});
+
+describe('company-required second factor: the switch (T-382)', () => {
+  it('switching on under own_second_factor needs the owner to have one; under none it needs nothing', () => {
+    expect(mfaSwitchRefusal('own_second_factor', true, false)).toBe('own_second_factor_missing');
+    expect(mfaSwitchRefusal('own_second_factor', true, true)).toBeNull();
+    expect(mfaSwitchRefusal('none', true, false)).toBeNull();
+  });
+
+  it('switching off, or sending the stored value, is never refused by the rule', () => {
+    for (const rule of MFA_SWITCH_RULES) {
+      expect(mfaSwitchRefusal(rule, false, false)).toBeNull();
+      expect(mfaSwitchRefusal(rule, false, true)).toBeNull();
+    }
+  });
+
+  it('the rule is given explicitly; anything else refuses to start; the shipped one is own_second_factor (INTERIM)', () => {
+    expect(SHIPPED_MFA_SWITCH).toBe('own_second_factor');
+    for (const rule of MFA_SWITCH_RULES) {
+      expect(orgsProviders({ previewEmail: 'full', mfaSwitch: rule })).toContainEqual({ provide: MFA_SWITCH, useValue: rule });
+    }
+    for (const bad of ['owner', '', undefined]) {
+      expect(() => orgsProviders({ previewEmail: 'full', mfaSwitch: bad as MfaSwitchRule })).toThrow(/mfaSwitch/);
+    }
   });
 });

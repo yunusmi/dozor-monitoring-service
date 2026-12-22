@@ -19,6 +19,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ActionError, QueryState, listQueryTexts, useActionKey, useActor, useFormat, useSession, type ActionTexts } from '../../app/public';
 import {
+  DEFAULT_ALLOW_CIDRS,
   DISCOVERY_PRIVATE_RANGES,
   MAX_DISCOVERY_ADDRESSES,
   MAX_DISCOVERY_NETWORKS,
@@ -58,6 +59,8 @@ export function discoveryText(t: AgentsT, problem: FormDiscoveryProblem): string
       return t('discoveryPublic', { ranges: DISCOVERY_PRIVATE_RANGES.join(', '), list: listed(problem.items) });
     case 'too_large':
       return t('discoveryTooLarge', { addresses: problem.addresses, count: MAX_DISCOVERY_ADDRESSES });
+    case 'allow_too_many':
+      return t('discoveryAllowTooMany', { defaults: DEFAULT_ALLOW_CIDRS.join(', '), count: problem.max, outside: problem.outside });
     case 'not_allowed':
       return t('discoveryNotAllowed', { list: listed(problem.items) });
   }

@@ -327,13 +327,14 @@ describe('T3 agents', () => {
       expect(run).toContain('DOZOR_ALLOW_CIDRS=10.0.0.0/8,192.168.1.0/24 ');
     });
 
-    it('M-1: the limit of the allow list of POST /agents commands does not apply here, T3 never builds that list', async () => {
-      // O4 refuses these (99 networks outside its default allow list); T3 puts the typed allowed networks into the command
-      const { source, networks, submit } = await form(undefined, ALL_PRIVATE);
+    it('refuses the list POST /agents would refuse (allow_too_many), even inside the allowed networks, with the message of O4', async () => {
+      // T3 sends the consent to POST /agents, whose contract refuses 99 networks outside its default allow list with a 400
+      const { source, dialog, networks, submit } = await form(undefined, ALL_PRIVATE);
       fireEvent.change(networks, { target: { value: Array.from({ length: 99 }, (_, i) => `172.16.0.${i}/32`).join(',') } });
       submit();
-      await screen.findByRole('dialog', { name: 'Агент acme-dc-9 создан' });
-      expect(source.created[0]?.discovery?.cidrs).toHaveLength(99);
+      expect(await within(dialog).findByText(said('Сетей вне 10.0.0.0/8, 192.168.0.0/16 — 99, можно не больше 98: больше агент не примет в список доступных сетей. Объедините их в подсеть побольше.'))).toBeTruthy();
+      expect(source.calls).not.toContain('createAgent');
+      expect(source.created).toEqual([]);
     });
 
     it('in English, the words of O4 too', async () => {

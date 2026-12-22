@@ -92,6 +92,7 @@ export const messages = defineMessages('agents', {
     discoveryPublic: 'Только частные сети ({ranges}): {list}',
     discoveryTooMany: 'Не больше {count} сетей',
     discoveryTooLarge: 'Слишком много адресов: {addresses}, можно не больше {count}. Укажите подсеть поменьше, например /24.',
+    discoveryAllowTooMany: 'Сетей вне {defaults} — {outside}, можно не больше {count}: больше агент не примет в список доступных сетей. Объедините их в подсеть побольше.',
     // T3 only: the agent scans only inside its allowed networks (T-414)
     discoveryNotAllowed: 'Сеть не входит в доступные сети: {list}',
 
@@ -202,6 +203,7 @@ export const messages = defineMessages('agents', {
     discoveryPublic: 'Private networks only ({ranges}): {list}',
     discoveryTooMany: 'At most {count} networks',
     discoveryTooLarge: 'Too many addresses: {addresses}, at most {count}. Enter a smaller subnet, for example a /24.',
+    discoveryAllowTooMany: '{outside} networks outside {defaults}, at most {count}: the agent takes no more into its allowed networks. Join them into a larger subnet.',
     // T3 only: the agent scans only inside its allowed networks (T-414)
     discoveryNotAllowed: 'Not inside the allowed networks: {list}',
 

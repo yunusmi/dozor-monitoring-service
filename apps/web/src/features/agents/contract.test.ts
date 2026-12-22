@@ -68,7 +68,7 @@ describe('discovery networks of T3: the rule of the contract (T-414)', () => {
     for (const raw of lists) expect(parseDiscoveryCidrs(raw), raw).toEqual(parseNetworks(raw));
   });
 
-  describe('the T3 form: inside the typed allowed networks (I-1), no limit of the commands allow list (M-1)', () => {
+  describe('the T3 form: every reason of the contract, then inside the typed allowed networks (I-1)', () => {
     const form = (raw: string, allow: readonly string[]) => formDiscoveryProblem(parseDiscoveryCidrs(raw), allow);
 
     it('takes a network inside one allowed network, the same network included', () => {
@@ -96,12 +96,20 @@ describe('discovery networks of T3: the rule of the contract (T-414)', () => {
       expect(form('', ['10.0.0.0/8'])).toEqual({ kind: 'empty' });
     });
 
-    it('leaves out allow_too_many of the contract, and only it', () => {
+    it('keeps every reason of the contract, allow_too_many included: POST /agents refuses that list too', () => {
       const raw = many(99, (i) => `172.16.0.${i}/32`);
-      expect(parseDiscoveryCidrs(raw).problem?.kind).toBe('allow_too_many');
-      expect(form(raw, ['172.16.0.0/12'])).toBeNull();
-      // the networks outside the allowed ones are still refused behind it
-      expect(form(raw, ['10.0.0.0/8'])).toMatchObject({ kind: 'not_allowed' });
+      // inside the allowed networks, so only the contract's reason is left
+      expect(form(raw, ['172.16.0.0/12'])).toEqual({ kind: 'allow_too_many', outside: 99, max: 98 });
+      expect(form(raw, ['172.16.0.0/12'])).toEqual(parseDiscoveryCidrs(raw).problem);
+    });
+
+    it('a list that breaks a contract reason AND lies outside the allowed networks: the contract reason first', () => {
+      // all 99 outside 10.0.0.0/8 as well
+      expect(form(many(99, (i) => `172.16.0.${i}/32`), ['10.0.0.0/8'])).toEqual({ kind: 'allow_too_many', outside: 99, max: 98 });
+      // public and outside
+      expect(form('192.168.1.0/24 8.8.8.0/24', ['10.0.0.0/8'])).toEqual({ kind: 'not_private', items: ['8.8.8.0/24'] });
+      // too large and outside
+      expect(form('172.16.0.0/16', ['10.0.0.0/8'])).toEqual({ kind: 'too_large', addresses: 65536 });
     });
   });
 
@@ -113,6 +121,7 @@ describe('discovery networks of T3: the rule of the contract (T-414)', () => {
       ['discoveryPublic', 'scanPublic'],
       ['discoveryTooMany', 'scanTooMany'],
       ['discoveryTooLarge', 'scanTooLarge'],
+      ['discoveryAllowTooMany', 'scanAllowTooMany'],
     ] as const;
     for (const locale of ['ru', 'en'] as const) {
       for (const [mine, theirs] of pairs) expect(messages[locale][mine], `${locale} ${mine}`).toBe(onboarding[locale][theirs]);

@@ -16,6 +16,7 @@ import { EditDialog } from './EditDialog';
 import { EndpointsTab } from './EndpointsTab';
 import { HistoryTab } from './HistoryTab';
 import { SslTab } from './SslTab';
+import { isTerraform, TerraformNote } from './Terraform';
 import { canChange, dotOf, envEntry } from './logic';
 import { messages } from './messages';
 import { leaveNotice, useNotice } from './notice';
@@ -90,6 +91,8 @@ export function ServiceView({ source, deploys, serviceId, now, listPath = '/serv
             <span className="svc-title-name">{service.name}</span>
           </h1>
           <p className="svc-quiet">{service.owner_team === null ? t('serviceMetaNoTeam', { type }) : t('serviceMeta', { type, team: service.owner_team })}</p>
+          {/* Q-124: shown to everybody who sees the service, a viewer too: it explains why a change may not last */}
+          {isTerraform(service.managed_by) && <TerraformNote subject="service" />}
         </div>
         {mayChange && (
           <div className="svc-head-actions">
@@ -127,7 +130,7 @@ export function ServiceView({ source, deploys, serviceId, now, listPath = '/serv
         value={tab}
         onChange={(id) => { setTab(id as TabId); }}
         items={[
-          { id: 'endpoints', label: t('tabEndpoints'), panel: <EndpointsTab source={source} serviceId={service.id} envId={envId} mayAdd={mayChange} onNotice={setNotice} /> },
+          { id: 'endpoints', label: t('tabEndpoints'), panel: <EndpointsTab source={source} serviceId={service.id} managedBy={service.managed_by} envId={envId} mayAdd={mayChange} onNotice={setNotice} /> },
           { id: 'deps', label: t('tabDeps'), panel: <DepsTab source={source} service={service} /> },
           { id: 'ssl', label: t('tabSsl'), panel: <SslTab source={source} serviceId={service.id} envId={envId} mayChange={mayChange} /> },
           { id: 'deploys', label: t('tabDeploys'), panel: <DeploysList source={deploys} serviceId={service.id} name={service.name} /> },

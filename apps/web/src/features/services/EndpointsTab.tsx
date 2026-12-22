@@ -49,6 +49,8 @@ export const checkName = (t: T, row: CheckRow): string => (row.http === null ? t
 export interface EndpointsTabProps {
   source: ServicesSource;
   serviceId: string;
+  /** `managed_by` of the service: the delete of a check of a Terraform service says it may come back (T-402). */
+  managedBy: string | null;
   envId: string | null;
   /** The member may change the service (canChange): add, edit and delete checks. */
   mayAdd: boolean;
@@ -56,7 +58,7 @@ export interface EndpointsTabProps {
   onNotice: (text: string) => void;
 }
 
-export function EndpointsTab({ source, serviceId, envId, mayAdd, onNotice }: EndpointsTabProps) {
+export function EndpointsTab({ source, serviceId, managedBy, envId, mayAdd, onNotice }: EndpointsTabProps) {
   const t = messages.useT();
   const client = useQueryClient();
   const scope = useServicesScope(envId);
@@ -79,6 +81,7 @@ export function EndpointsTab({ source, serviceId, envId, mayAdd, onNotice }: End
     deleting === null ? null : (
       <DeleteCheckDialog
         name={checkName(t, deleting)}
+        managedBy={managedBy}
         remove={() => source.removeCheck(deleting.id)}
         onClose={() => { setDeleting(null); }}
         onDone={(notice) => {

@@ -40,6 +40,7 @@ const ENV_STAGE = '00000000-0000-4000-8000-0000000000e2';
 export const FAKE_SERVICE: ServiceInfo = {
   id: '00000000-0000-4000-8000-000000000a01',
   name: 'gateway',
+  managedBy: null,
   envs: [
     { envId: ENV_PROD, baseUrl: 'https://gateway.padelapp.club', enabled: true, label: 'production' },
     { envId: ENV_STAGE, baseUrl: 'https://gateway.stage.padelapp.club', enabled: true, label: 'staging' },

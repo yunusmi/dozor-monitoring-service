@@ -14093,18 +14093,32 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/overview/OverviewPage.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "G1 \"Новая проверка\" works",
         "A1 wide-layout button opens it",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 33a6db14; web 2619 tests by the executor; main gate GREEN (gate-main17)"
+      ],
+      "review": "reviewer opus: APPROVED, minors only",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-21T22:29:27.606Z"
+      "claimedAt": "2026-12-21T22:29:27.606Z",
+      "verification": {
+        "gate": null,
+        "waived": "skipped checks (yaml, helm, Android, prod compose) are outside this web change",
+        "review": "reviewer opus: APPROVED, minors only",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-22T00:12:39.145Z"
+      }
     },
     {
       "id": "T-391",
@@ -15031,18 +15045,32 @@
         "packages/contracts/src/push/index.ts",
         "packages/contracts/src/push/push.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "push payload carries org id (no other new personal data)",
         "Android alert actions on the session path send X-Dozor-Org of the page's company",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 9c54c1a7; worker 1463, contracts 401; Gradle BUILD SUCCESSFUL by the executor; main gate GREEN (gate-main17)"
+      ],
+      "review": "reviewer opus: APPROVED, minors only",
       "blockers": [],
       "retries": 0,
       "claimedBy": "mobile",
-      "claimedAt": "2026-12-21T22:29:31.502Z"
+      "claimedAt": "2026-12-21T22:29:31.502Z",
+      "verification": {
+        "gate": null,
+        "waived": "Android build is skipped by the gate; ran by hand by the executor",
+        "review": "reviewer opus: APPROVED, minors only",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-22T00:12:39.378Z"
+      }
     },
     {
       "id": "T-416",

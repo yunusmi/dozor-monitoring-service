@@ -46,12 +46,23 @@ describe('T3 speaks the contract', () => {
         ? { body: { agent, token: 'dz_agent_secret', install: { docker: 'docker run ...', helm: 'helm install ...', binary: './dozor-agent' } } }
         : { status: 204 },
     );
-    const issued = await source.createAgent({ name: 'acme-dc-1', envIds: [PROD] }, 'agent-key-0001');
+    const issued = await source.createAgent({ name: 'acme-dc-1', envIds: [PROD], discovery: null }, 'agent-key-0001');
     expect(issued).toMatchObject({ agent: { id: AGENT }, token: 'dz_agent_secret' });
     await source.deleteAgent(AGENT);
     expect(calls.map((c) => [c.endpoint, c.body, c.idempotencyKey])).toEqual([
       ['agents.create', { name: 'acme-dc-1', env_ids: [PROD] }, 'agent-key-0001'],
       ['agents.delete', undefined, null],
     ]);
+  });
+
+  it('T-414: the consent to discovery goes with its networks, as O4 sends it; no consent sends no discovery', async () => {
+    const { source, calls } = open(() => ({ body: { agent, token: 'dz_agent_secret', install: { docker: 'docker run ...', helm: 'helm install ...', binary: './dozor-agent' } } }));
+    await source.createAgent({ name: 'acme-dc-1', envIds: [PROD], discovery: { cidrs: ['10.0.4.0/24', '172.16.0.0/24'] } }, 'agent-key-0002');
+    await source.createAgent({ name: 'acme-dc-2', envIds: [PROD], discovery: null }, 'agent-key-0003');
+    expect(calls.map((c) => c.body)).toEqual([
+      { name: 'acme-dc-1', env_ids: [PROD], discovery: { cidrs: ['10.0.4.0/24', '172.16.0.0/24'] } },
+      { name: 'acme-dc-2', env_ids: [PROD] },
+    ]);
+    expect(calls[1]?.body).not.toHaveProperty('discovery');
   });
 });

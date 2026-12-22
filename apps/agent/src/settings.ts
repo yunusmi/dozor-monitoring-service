@@ -5,6 +5,13 @@
 // DOZOR_TOKEN_FILE (a Docker or Kubernetes secret mounted as a file) is the recommended way in.
 import { readFileSync } from 'node:fs';
 import { hostname as osHostname } from 'node:os';
+import {
+  DISCOVERY_PRIVATE_RANGES,
+  MAX_DISCOVERY_ADDRESSES,
+  MAX_DISCOVERY_NETWORKS,
+  discoveryNetworksProblem,
+  type DiscoveryNetworksProblem,
+} from '@dozor/contracts/agents';
 import { regionEndpoints, REGION_HOSTS } from '@dozor/contracts/common';
 import { parseCidr } from '@dozor/checkers/cloud';
 import { Secret } from './log/redaction.ts';
@@ -13,8 +20,8 @@ export const AGENT_TOKEN = /^dz_agent_[0-9A-Za-z]{49}$/;
 const MAX_TOKEN_FILE_BYTES = 1024;
 const MAX_CA_FILE_BYTES = 256 * 1024;
 const MAX_CIDRS = 100;
-/** Discovery never looks at more addresses than this, whatever networks are named. */
-export const MAX_DISCOVERY_HOSTS = 4096;
+/** Discovery never looks at more addresses than this, whatever networks are named (the contract's rule, T-414). */
+export const MAX_DISCOVERY_HOSTS = MAX_DISCOVERY_ADDRESSES;
 
 export interface Settings {
   /** `wss://<host>/agent`: a host of a region of the contract, or the origin named by DOZOR_URL. Never carries the token. */
@@ -115,15 +122,27 @@ function cidrList(env: Env, variable: string, required: boolean): readonly strin
   return items;
 }
 
-/** Addresses in the networks (IPv4 only; an IPv6 network is never walked). */
-export function discoveryHosts(cidrs: readonly string[]): number {
-  let total = 0;
-  for (const text of cidrs) {
-    const cidr = parseCidr(text);
-    if (cidr === null || cidr.family !== 4) return Number.POSITIVE_INFINITY;
-    total += 2 ** (32 - cidr.prefix);
+/**
+ * Why the networks may not be scanned, in the words of the onboarding form (O4) and of the agents page (T3), which take the same
+ * rule; the entries themselves are not repeated. null: the networks may be scanned.
+ */
+export function discoveryCidrsProblemText(problem: DiscoveryNetworksProblem): string | null {
+  switch (problem.kind) {
+    case 'empty':
+      return 'name the networks discovery may scan, as CIDRs';
+    case 'too_many':
+      return `at most ${MAX_DISCOVERY_NETWORKS} networks`;
+    case 'invalid':
+      return 'IPv4 networks in CIDR notation without host bits only (10.0.4.0/24)';
+    case 'not_private':
+      return `private networks only (${DISCOVERY_PRIVATE_RANGES.join(', ')})`;
+    case 'too_large':
+      return `at most ${MAX_DISCOVERY_ADDRESSES} addresses together, the networks hold ${problem.addresses}`;
+    // a limit of the allow list the install commands build; the agent checks its own DOZOR_ALLOW_CIDRS (cidrList), and this
+    // reason comes last, so ignoring it hides no other one
+    case 'allow_too_many':
+      return null;
   }
-  return total;
 }
 
 function discovery(env: Env): Settings['discovery'] {
@@ -131,10 +150,14 @@ function discovery(env: Env): Settings['discovery'] {
   if (consent === '' || consent === 'off') return null;
   // the one word that gives the consent: a typo or "true" does not
   if (consent !== 'consent') throw new SettingsError('DOZOR_DISCOVERY', 'set it to "consent" to allow discovery, or leave it empty');
-  const cidrs = cidrList(env, 'DOZOR_DISCOVERY_CIDRS', true);
-  if (discoveryHosts(cidrs) > MAX_DISCOVERY_HOSTS) {
-    throw new SettingsError('DOZOR_DISCOVERY_CIDRS', `IPv4 networks of at most ${MAX_DISCOVERY_HOSTS} addresses together`);
-  }
+  const cidrs = (env.DOZOR_DISCOVERY_CIDRS ?? '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item !== '');
+  // the rule of the contract (packages/contracts agents/discovery-networks.ts), the one the forms and POST /agents apply
+  const problem = discoveryNetworksProblem(cidrs);
+  const text = problem === null ? null : discoveryCidrsProblemText(problem);
+  if (text !== null) throw new SettingsError('DOZOR_DISCOVERY_CIDRS', text);
   return { cidrs };
 }
 
@@ -205,7 +228,9 @@ Environment:
                         public ones; the certificate is verified in any case
   AGENT_NAME            the name of this agent (default: the host name)
   DOZOR_DISCOVERY       "consent" allows discovery; anything else: discovery never runs
-  DOZOR_DISCOVERY_CIDRS IPv4 networks discovery may look at, at most ${MAX_DISCOVERY_HOSTS} addresses together.
+  DOZOR_DISCOVERY_CIDRS IPv4 networks discovery may look at, comma separated, without host bits (10.0.4.0/24):
+                        private ones only (${DISCOVERY_PRIVATE_RANGES.join(', ')}),
+                        at most ${MAX_DISCOVERY_NETWORKS} networks and ${MAX_DISCOVERY_HOSTS} addresses together.
                         Discovery only opens a TCP connection to standard ports (PostgreSQL 5432, Redis 6379,
                         RabbitMQ 5672 and 15672, Kafka 9092, Kubernetes API 6443, node-exporter 9100, HTTP 80, 443, 8080)
                         and closes it at once; it sends nothing and reads nothing. Found host:port pairs go to Dozor.

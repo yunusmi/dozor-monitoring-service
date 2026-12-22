@@ -235,8 +235,118 @@ describe('T3 agents', () => {
     click(within(dialog).getByRole('checkbox', { name: /Разрешить поиск/ }));
     click(within(dialog).getByRole('button', { name: 'Создать токен' }));
     expect(await within(dialog).findByText(/Не похоже на сеть в формате CIDR: nonsense/)).toBeTruthy();
-    expect(within(dialog).getByText('Укажите сети для поиска или снимите согласие')).toBeTruthy();
+    expect(within(dialog).getByText('Укажите подсеть или снимите согласие')).toBeTruthy();
     expect(source.calls).not.toContain('createAgent');
+  });
+
+  describe('T-414: the discovery networks follow the rule of the contract, in the words of O4', () => {
+    // numbers come in the locale's grouping (65 536): compared without it, as O4's tests do
+    const ungrouped = (text: string | null): string => (text ?? '').replace(/(\d)\s(?=\d)/g, '$1');
+    const said = (message: string) => (_: string, el: Element | null): boolean => el !== null && el.children.length === 0 && ungrouped(el.textContent) === message;
+    const ALL_PRIVATE = '10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16';
+    async function form(locale: Who['locale'] = undefined, allow = '10.0.0.0/8') {
+      const source = createFakeAgentsSource({ tokenValue: 'dz_agent_T414' });
+      await page(source, { ...OWNER, ...(locale === undefined ? {} : { locale }) });
+      click(await screen.findByRole('button', { name: locale === 'en' ? 'Connect an agent' : 'Подключить агента' }));
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.change(within(dialog).getByLabelText(locale === 'en' ? /Agent name/ : /Имя агента/), { target: { value: 'acme-dc-9' } });
+      click(await within(dialog).findByRole('checkbox', { name: 'production' }));
+      fireEvent.change(within(dialog).getByLabelText(locale === 'en' ? /Allowed networks/ : /Доступные сети/), { target: { value: allow } });
+      click(within(dialog).getByRole('checkbox', { name: locale === 'en' ? /Allow discovery/ : /Разрешить поиск/ }));
+      const networks = within(dialog).getByLabelText(locale === 'en' ? /Networks to scan/ : /Сети для поиска/);
+      const submit = (): void => { click(within(dialog).getByRole('button', { name: locale === 'en' ? 'Create token' : 'Создать токен' })); };
+      const allowed = within(dialog).getByLabelText(locale === 'en' ? /Allowed networks/ : /Доступные сети/);
+      return { source, dialog, networks, allowed, submit };
+    }
+
+    it.each([
+      ['IPv6 and host bits', 'fd00::/8, 10.0.4.1/24', 'Не похоже на сеть IPv4 в формате CIDR: fd00::/8, 10.0.4.1/24'],
+      ['public', '10.0.4.0/24, 8.8.8.0/24', 'Только частные сети (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10): 8.8.8.0/24'],
+      ['too large', '10.0.0.0/16', 'Слишком много адресов: 65536, можно не больше 4096. Укажите подсеть поменьше, например /24.'],
+      ['4097 addresses', '10.0.0.0/20 10.1.0.0/32', 'Слишком много адресов: 4097, можно не больше 4096. Укажите подсеть поменьше, например /24.'],
+      ['101 networks', Array.from({ length: 101 }, (_, i) => `10.0.0.${i}/32`).join(','), 'Не больше 100 сетей'],
+      ['four bad entries, cut to three', 'a b c d', 'Не похоже на сеть IPv4 в формате CIDR: a, b, c, …'],
+    ])('refuses %s with the message of O4 and sends nothing', async (_, typed, message) => {
+      const { source, dialog, networks, submit } = await form();
+      fireEvent.change(networks, { target: { value: typed } });
+      submit();
+      expect(await within(dialog).findByText(said(message))).toBeTruthy();
+      expect(source.calls).not.toContain('createAgent');
+    });
+
+    it('shows the rule under the field and takes the networks exactly at the limits; the consent goes to the server with them', async () => {
+      const { source, dialog, networks, submit } = await form(undefined, ALL_PRIVATE);
+      expect(within(dialog).getByText(said('Частная сеть IPv4, например 10.0.4.0/24; несколько — через запятую. Всего не больше 4096 адресов.'))).toBeTruthy();
+      // 4096 addresses exactly, a repeat once
+      fireEvent.change(networks, { target: { value: '10.0.0.0/21, 172.16.0.0/22\n192.168.0.0/22 10.0.0.0/21' } });
+      submit();
+      const reveal = await screen.findByRole('dialog', { name: 'Агент acme-dc-9 создан' });
+      expect(source.created).toEqual([{ name: 'acme-dc-9', envIds: [expect.any(String)], discovery: { cidrs: ['10.0.0.0/21', '172.16.0.0/22', '192.168.0.0/22'] } }]);
+      expect(within(reveal).getByText(/DOZOR_DISCOVERY_CIDRS=10.0.0.0\/21,172.16.0.0\/22,192.168.0.0\/22/)).toBeTruthy();
+    });
+
+    it('a corrected list clears the error; without the consent nothing about discovery is sent', async () => {
+      const { source, dialog, networks, submit } = await form();
+      fireEvent.change(networks, { target: { value: '8.8.8.0/24' } });
+      submit();
+      await within(dialog).findByText(/Только частные сети/);
+      fireEvent.change(networks, { target: { value: '10.0.4.0/24' } });
+      expect(within(dialog).queryByText(/Только частные сети/)).toBeNull();
+      // the consent withdrawn: a bad list no longer matters and the request has no discovery
+      fireEvent.change(networks, { target: { value: 'fd00::/8' } });
+      click(within(dialog).getByRole('checkbox', { name: /Разрешить поиск/ }));
+      submit();
+      await screen.findByRole('dialog', { name: 'Агент acme-dc-9 создан' });
+      expect(source.created).toEqual([{ name: 'acme-dc-9', envIds: [expect.any(String)], discovery: null }]);
+    });
+
+    it('I-1: refuses a network no allowed network contains, as three and "…", and sends nothing', async () => {
+      const { source, dialog, networks, allowed, submit } = await form();
+      fireEvent.change(networks, { target: { value: '10.0.4.0/24, 192.168.1.0/24, 172.16.0.0/24, 100.64.0.0/24, 172.17.0.0/24' } });
+      submit();
+      expect(await within(dialog).findByText('Сеть не входит в доступные сети: 192.168.1.0/24, 172.16.0.0/24, 100.64.0.0/24, …')).toBeTruthy();
+      expect(within(dialog).getByLabelText(/Сети для поиска/).getAttribute('aria-invalid')).toBe('true');
+      expect(source.calls).not.toContain('createAgent');
+      // only partly inside an allowed network is outside too: the agent would scan half of it
+      fireEvent.change(allowed, { target: { value: '10.0.4.0/25' } });
+      fireEvent.change(networks, { target: { value: '10.0.4.0/24' } });
+      expect(await within(dialog).findByText('Сеть не входит в доступные сети: 10.0.4.0/24')).toBeTruthy();
+      // widening the allowed networks by hand clears it; the form never widens them itself
+      fireEvent.change(allowed, { target: { value: '10.0.4.0/24' } });
+      await waitFor(() => { expect(within(dialog).queryByText(/Сеть не входит в доступные сети/)).toBeNull(); });
+    });
+
+    it('I-1: a network inside an allowed one is taken and goes into the command; the allowed networks stay as typed', async () => {
+      const { source, networks, submit } = await form(undefined, '10.0.0.0/8, 192.168.1.0/24');
+      fireEvent.change(networks, { target: { value: '10.0.4.0/24 192.168.1.0/24' } });
+      submit();
+      const reveal = await screen.findByRole('dialog', { name: 'Агент acme-dc-9 создан' });
+      expect(source.created[0]?.discovery).toEqual({ cidrs: ['10.0.4.0/24', '192.168.1.0/24'] });
+      const run = within(reveal).getByLabelText('Шаг 2: команда установки агента в Docker').textContent;
+      expect(run).toContain('DOZOR_DISCOVERY_CIDRS=10.0.4.0/24,192.168.1.0/24');
+      expect(run).toContain('DOZOR_ALLOW_CIDRS=10.0.0.0/8,192.168.1.0/24 ');
+    });
+
+    it('refuses the list POST /agents would refuse (allow_too_many), even inside the allowed networks, with the message of O4', async () => {
+      // T3 sends the consent to POST /agents, whose contract refuses 99 networks outside its default allow list with a 400
+      const { source, dialog, networks, submit } = await form(undefined, ALL_PRIVATE);
+      fireEvent.change(networks, { target: { value: Array.from({ length: 99 }, (_, i) => `172.16.0.${i}/32`).join(',') } });
+      submit();
+      expect(await within(dialog).findByText(said('Сетей вне 10.0.0.0/8, 192.168.0.0/16 — 99, можно не больше 98: больше агент не примет в список доступных сетей. Объедините их в подсеть побольше.'))).toBeTruthy();
+      expect(source.calls).not.toContain('createAgent');
+      expect(source.created).toEqual([]);
+    });
+
+    it('in English, the words of O4 too', async () => {
+      const { dialog, networks, submit } = await form('en');
+      fireEvent.change(networks, { target: { value: '10.0.4.0/24, 8.8.8.0/24' } });
+      submit();
+      expect(await within(dialog).findByText('Private networks only (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10): 8.8.8.0/24')).toBeTruthy();
+      fireEvent.change(networks, { target: { value: '' } });
+      expect(await within(dialog).findByText('Enter a subnet or withdraw the consent')).toBeTruthy();
+      fireEvent.change(networks, { target: { value: '192.168.1.0/24' } });
+      expect(await within(dialog).findByText('Not inside the allowed networks: 192.168.1.0/24')).toBeTruthy();
+    });
   });
 
   it('limited members see nothing and nothing is requested; viewers cannot change', async () => {

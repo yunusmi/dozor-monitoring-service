@@ -3,6 +3,8 @@ import type { AgentEnvironment, AgentRow, AgentsSource, CreateAgentInput, Issued
 
 export interface FakeAgents extends AgentsSource {
   readonly calls: string[];
+  /** What each createAgent was given, in order (the consent to discovery included). */
+  readonly created: CreateAgentInput[];
   readonly agents: AgentRow[];
   readonly notRunning: NotRunningCheck[];
 }
@@ -48,6 +50,7 @@ export function createFakeAgentsSource(options: FakeAgentsOptions = {}): FakeAge
   const notRunning = [...(options.notRunning ?? SAMPLE_NOT_RUNNING)];
   const environments = options.environments ?? SAMPLE_ENVIRONMENTS;
   const calls: string[] = [];
+  const created: CreateAgentInput[] = [];
   let counter = 0;
 
   async function enter(call: string): Promise<void> {
@@ -59,6 +62,7 @@ export function createFakeAgentsSource(options: FakeAgentsOptions = {}): FakeAge
 
   return {
     calls,
+    created,
     agents,
     notRunning,
     async listAgents() {
@@ -75,6 +79,7 @@ export function createFakeAgentsSource(options: FakeAgentsOptions = {}): FakeAge
     },
     async createAgent(input: CreateAgentInput): Promise<IssuedAgent> {
       await enter('createAgent');
+      created.push(input);
       counter += 1;
       const agent: AgentRow = { id: `a9${String(counter).padStart(6, '0')}-9999-4999-8999-999999999999`, name: input.name, version: null, env_ids: [...input.envIds], last_seen_at: null, ip: null, status: 'offline' };
       agents.push(agent);

@@ -296,6 +296,7 @@
 | T-410 | POST /checks/test through an agent: agent protocol check.test / test.result with a request id, agent runs a draft once, API relays and waits (split from T-384; the run_now relay cannot carry a draft) | backend | T-384 | ⬜ TODO |  |  |
 | T-414 | T3 agents page and the agent read discovery networks through the shared contracts validator (found during T-412): T3 web accepts IPv6, host bits and ranges over 4096 addresses that the agent refuses … | frontend | T-412 | 🔍 IN_REVIEW |  |  |
 | T-416 | Store and honour the personal M5 Recovery switch (found during T-392): table user_notification_settings (migration 0004-17), GET/PUT /me/notification-rules read and write recovery with audit, the wor… | backend | T-392 | ⬜ TODO |  |  |
+| T-418 | Heartbeat page schedule save asks about Terraform like K1 (found during T-402, Q-124): HeartbeatPage saves PATCH /checks/:id with no managed-by-Terraform note or confirmation | frontend | T-402 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

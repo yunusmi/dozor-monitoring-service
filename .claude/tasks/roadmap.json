@@ -15166,6 +15166,32 @@
         ],
         "at": "2026-12-21T23:54:17.688Z"
       }
+    },
+    {
+      "id": "T-418",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Heartbeat page schedule save asks about Terraform like K1 (found during T-402, Q-124): HeartbeatPage saves PATCH /checks/:id with no managed-by-Terraform note or confirmation",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-402"
+      ],
+      "owns": [
+        "apps/web/src/features/heartbeat/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "note and confirmation as in T-402 when the check's service is managed_by terraform",
+        "no hard refusal",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

@@ -14598,7 +14598,7 @@
         "apps/web/src/features/services/**",
         "apps/web/src/features/checks/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the note on the service page and the check page when managed_by is terraform",
         "saving an edit asks for confirmation that Terraform may overwrite it",

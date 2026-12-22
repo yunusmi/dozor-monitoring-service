@@ -14445,7 +14445,9 @@
         "apps/android/app/src/test/java/dev/dozor/services/**",
         "apps/android/app/src/test/java/dev/dozor/oncall/**",
         "apps/android/app/src/main/java/dev/dozor/shell/MainShell.kt",
-        "apps/android/app/src/testDemo/java/dev/dozor/incidents/**"
+        "apps/android/app/src/testDemo/java/dev/dozor/incidents/**",
+        "apps/android/app/src/main/java/dev/dozor/AppContainer.kt",
+        "apps/android/app/src/main/res/drawable/ph_wifi_slash.xml"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

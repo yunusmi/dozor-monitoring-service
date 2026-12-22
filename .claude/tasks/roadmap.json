@@ -14995,7 +14995,7 @@
         "apps/agent/src/settings.test.ts",
         "apps/web/src/features/agents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "T3 refuses what the agent refuses, with the same messages as O4",
         "the agent uses the same validator",

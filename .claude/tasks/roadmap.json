@@ -13817,7 +13817,7 @@
         "apps/api/src/app/auth.test.ts",
         "apps/api/src/app/request-state.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "only the owner switches it, audited",
         "a member without 2FA is sent to set it up and cannot use the company until then",

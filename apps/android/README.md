@@ -467,9 +467,9 @@ follow-up there), so Android is the first with a cache that survives a restart.
   switcher, and the shell re-reads the companies every 15 s until the server confirms it (nothing on screen moves) or says it is gone
   (the lost-company dialog, and its saved lists are wiped). Only "no connection" falls back; any answer of the server shows the
   usual failure screen. Without a stored choice the failure screen shows as before.
-- **Wiring.** `CompanyStore(offline = ...)` defaults to a cache that keeps nothing. The feature is on only when `AppContainer` passes
-  `offline = OfflineCache(FileOfflineStorage(File(app.filesDir, "dozor_offline")))` to the company store; without that argument
-  nothing is saved and the banner still shows for a failed refresh of this run.
+- **Wiring.** `AppContainer` passes `offline = OfflineCache(FileOfflineStorage(File(app.filesDir, "dozor_offline")))` to the
+  company store. `CompanyStore`'s default is a cache that keeps nothing (tests, previews).
+- **Icon.** `res/drawable/ph_wifi_slash.xml`, the regular path of the local `@phosphor-icons/react` 2.1.10 package.
 
 Tests: `test/.../core/offline/OfflineCacheTest` (scope, tickets after a wipe or a switch, age and size exactly at the bound, older
 answers, damaged and foreign files, the file storage), `OfflineStatusTest` (banner kinds, the time label across midnight and zones),

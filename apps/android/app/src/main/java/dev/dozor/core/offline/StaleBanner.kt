@@ -14,13 +14,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -59,7 +54,7 @@ fun StaleBanner(kind: StaleKind, atMillis: Long, clock: () -> Long, onRetry: () 
         horizontalArrangement = Arrangement.spacedBy(DozorSpacing.s3),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(WifiSlash, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
+        Icon(painterResource(R.drawable.ph_wifi_slash), contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
         Text(text, style = Dozor.type.caption.copy(fontSize = 13.sp), color = c.text, modifier = Modifier.weight(1f).padding(vertical = DozorSpacing.s3))
         // While the first refresh is on its way there is nothing to retry yet.
         if (kind != StaleKind.CACHED) {
@@ -70,36 +65,4 @@ fun StaleBanner(kind: StaleKind, atMillis: Long, clock: () -> Long, onRetry: () 
             ) { Text(stringResource(R.string.incidents_retry), style = Dozor.type.caption.copy(fontSize = 13.sp)) }
         }
     }
-}
-
-/**
- * Phosphor "wifi-slash" (regular), drawn as strokes on the 256 grid like the other hand-made icons of the app (the arcs are not
- * broken at the slash as in the original). The drawable folder belongs to another task, so the icon lives in code.
- */
-private val WifiSlash: ImageVector by lazy {
-    val stroke = SolidColor(Color.Black)
-    ImageVector.Builder("ph_wifi_slash", 24.dp, 24.dp, 256f, 256f).apply {
-        path(stroke = stroke, strokeLineWidth = 16f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-            moveTo(48f, 40f)
-            lineTo(208f, 216f)
-        }
-        path(stroke = stroke, strokeLineWidth = 16f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-            moveTo(25f, 98f)
-            arcTo(150f, 150f, 0f, false, true, 231f, 98f)
-        }
-        path(stroke = stroke, strokeLineWidth = 16f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-            moveTo(59f, 132f)
-            arcTo(100f, 100f, 0f, false, true, 197f, 132f)
-        }
-        path(stroke = stroke, strokeLineWidth = 16f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-            moveTo(93f, 164f)
-            arcTo(50f, 50f, 0f, false, true, 163f, 164f)
-        }
-        path(fill = SolidColor(Color.Black)) {
-            moveTo(116f, 200f)
-            arcTo(12f, 12f, 0f, true, true, 140f, 200f)
-            arcTo(12f, 12f, 0f, true, true, 116f, 200f)
-            close()
-        }
-    }.build()
 }

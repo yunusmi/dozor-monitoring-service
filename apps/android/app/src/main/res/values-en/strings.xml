@@ -102,7 +102,6 @@
     <string name="incidents_empty">No incidents.</string>
     <string name="incidents_retry">Retry</string>
     <string name="incidents_load_more">Show more</string>
-    <string name="incidents_refresh_failed">Could not refresh the list.</string>
     <string name="incident_number">INC-%1$d</string>
     <string name="severity_critical">Critical</string>
     <string name="severity_warning">Warning</string>
@@ -228,7 +227,6 @@
     <string name="oncall_you">You</string>
     <string name="oncall_member">Member %1$s</string>
     <string name="oncall_empty">There are no schedules yet.</string>
-    <string name="oncall_refresh_failed">Could not refresh, showing the last data.</string>
     <string name="oncall_now">On call now</string>
     <string name="oncall_primary">Primary</string>
     <string name="oncall_secondary">Secondary</string>
@@ -425,4 +423,11 @@
     <string name="test_again">Again</string>
     <string name="test_notification_title">Dozor test alert</string>
     <string name="test_notification_body">This is how a critical alert sounds. Nothing to do.</string>
+
+    <!-- T-397: offline (X8). %1$s is the time of the data shown ("09:32", or the date too when it is not today). -->
+    <string name="offline_banner_no_connection">No connection · data as of %1$s</string>
+    <string name="offline_banner_failed">Could not refresh · data as of %1$s</string>
+    <string name="offline_banner_cached">Data as of %1$s · refreshing</string>
+    <string name="offline_queue_hint">An acknowledgement is saved and goes out when the connection is back.</string>
+    <string name="offline_detail_partial">The incident history loads when the connection is back.</string>
 </resources>

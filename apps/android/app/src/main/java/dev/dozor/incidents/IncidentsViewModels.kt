@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.dozor.core.api.ApiErrorCode
 import dev.dozor.core.api.ApiException
+import dev.dozor.core.offline.OfflineCache
+import dev.dozor.core.offline.OfflineStatus
 import dev.dozor.widgets.IncidentWidgetData
 import dev.dozor.widgets.WidgetSink
 import kotlinx.coroutines.CancellationException
@@ -24,6 +26,10 @@ data class IncidentsListState(
     val error: ApiErrorCode? = null,
     /** Display names by user id of the company (who took an incident). */
     val names: Map<String, String> = emptyMap(),
+    /** When the data on screen was answered by the server (the phone's clock); null while nothing is shown. */
+    val dataAtMillis: Long? = null,
+    /** The data on screen comes from the offline cache of an earlier run, not from this run's server answer. */
+    val fromCache: Boolean = false,
 )
 
 /** D3: the list of incidents behind the three chips. */
@@ -38,6 +44,11 @@ class IncidentsListViewModel(
     private val names: suspend () -> Map<String, String> = { emptyMap() },
     /** A list call answered "not found": the company itself may be gone for this person (T-394), the shell re-reads the companies. */
     private val onScopeMissing: () -> Unit = {},
+    /**
+     * The lists of an earlier run (T-397): a chip shows its saved first page until this run's first answer, and every first page
+     * answered is saved for the next run. Scoped by account and company inside the cache.
+     */
+    private val offline: OfflineCache = OfflineCache.disabled(),
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(IncidentsListState())
@@ -47,7 +58,11 @@ class IncidentsListViewModel(
     private var job: Job? = null
     private var pages = 0
 
+    /** The server answered the current chip in this run: the cache never replaces what it said. */
+    private var answered = false
+
     init {
+        restoreCached()
         // Sign-out or another account: what this view model shows belongs to the old session, drop it at once.
         viewModelScope.launch {
             var seen = scopeGeneration.value
@@ -57,6 +72,7 @@ class IncidentsListViewModel(
                     requestId += 1
                     job?.cancel()
                     pages = 0
+                    answered = false
                     _state.value = IncidentsListState()
                 }
             }
@@ -67,7 +83,24 @@ class IncidentsListViewModel(
         if (filter == _state.value.filter) return
         _state.value = IncidentsListState(filter = filter)
         pages = 0
+        answered = false
+        restoreCached()
         refresh()
+    }
+
+    /** The saved first page of the current chip, unless the server has answered first, the chip changed or the scope moved meanwhile. */
+    private fun restoreCached() {
+        val ticket = offline.ticket() ?: return
+        val filter = _state.value.filter
+        val generation = scopeGeneration.value
+        viewModelScope.launch {
+            val cached = offline.load(ticket, IncidentsCache.slotOf(filter), IncidentsSnapshot.serializer()) ?: return@launch
+            if (answered || filter != _state.value.filter || generation != scopeGeneration.value) return@launch
+            val restored = IncidentsCache.restore(cached.value)
+            _state.update {
+                it.copy(items = restored.items, names = restored.names, nextCursor = null, dataAtMillis = cached.savedAtMillis, fromCache = true)
+            }
+        }
     }
 
     /** [silent]: the periodic refresh; it keeps what is on screen while loading and never shows the spinner. */
@@ -80,13 +113,26 @@ class IncidentsListViewModel(
         job = viewModelScope.launch {
             try {
                 val generation = scopeGeneration.value
+                val ticket = offline.ticket()
                 val page = repo.list(filter, userId, null)
                 val people = peopleOf(page.items)
                 if (id != requestId) return@launch
                 // The open list is the source of the home-screen widgets (D6); only while this session is still the one that asked.
                 if (filter == IncidentFilter.OPEN && generation == scopeGeneration.value) publishWidgets(page.items)
                 pages = 1
-                _state.update { it.copy(items = page.items, nextCursor = page.nextCursor, loading = false, error = null, names = people ?: it.names) }
+                answered = true
+                val at = clock()
+                _state.update {
+                    it.copy(
+                        items = page.items, nextCursor = page.nextCursor, loading = false, error = null, names = people ?: it.names,
+                        dataAtMillis = at, fromCache = false,
+                    )
+                }
+                // Saved for the next run, only while the scope that asked is still the current one (the cache checks the ticket too).
+                if (generation == scopeGeneration.value) {
+                    val snapshot = IncidentsCache.snapshotOf(page.items, _state.value.names)
+                    offline.save(ticket, IncidentsCache.slotOf(filter), IncidentsSnapshot.serializer(), snapshot, at)
+                }
                 repo.connectionRestored()
             } catch (e: CancellationException) {
                 throw e
@@ -185,7 +231,37 @@ data class IncidentDetailState(
     val notice: ActionNotice? = null,
     /** The note being written. Lives here, not in the sheet: it is cleared only when the note was sent or queued, never on a failure. */
     val noteDraft: String = "",
+    /** When the incident on screen was answered by the server (the phone's clock); null while nothing is shown. */
+    val dataAtMillis: Long? = null,
+    /**
+     * The incident on screen is the row of the list ([IncidentPlaceholder]) because the server could not be reached: no timeline yet.
+     * Actions still go through the repository, so they are sent or queued like any other (T-394 offline queue).
+     */
+    val partial: Boolean = false,
 )
+
+/** The row of the list that stands in for an incident whose screen cannot be loaded without a connection (T-397). */
+data class IncidentPlaceholder(val incident: Incident, val dataAtMillis: Long)
+
+object IncidentDetailFallback {
+    /**
+     * A failed load of D4. Nothing loaded yet and no connection: the row of the list stands in, marked [IncidentDetailState.partial]
+     * with the time of the list. Only for "no connection": an answer of the server (not found, forbidden) is the truth and is shown
+     * as such, and an incident already on screen (fresher than any row) is never replaced.
+     */
+    fun afterFailure(state: IncidentDetailState, placeholder: IncidentPlaceholder?, code: ApiErrorCode): IncidentDetailState =
+        if (state.detail == null && placeholder != null && OfflineStatus.isNoConnection(code)) {
+            state.copy(
+                detail = IncidentDetail(placeholder.incident, timeline = emptyList(), alertCount = 0),
+                loading = false,
+                error = code,
+                dataAtMillis = placeholder.dataAtMillis,
+                partial = true,
+            )
+        } else {
+            state.copy(loading = false, error = code)
+        }
+}
 
 /** D4: one incident with its timeline and the actions of the bottom sheet. */
 class IncidentDetailViewModel(
@@ -195,6 +271,9 @@ class IncidentDetailViewModel(
     private val onActed: () -> Unit = {},
     /** Moves when the session or the company changes (T-394). */
     private val scopeGeneration: StateFlow<Long> = repo.sessionGeneration,
+    /** The row of the list, shown when the first load finds no connection (T-397); dropped when the scope moves. */
+    initialPlaceholder: IncidentPlaceholder? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(IncidentDetailState())
@@ -204,6 +283,9 @@ class IncidentDetailViewModel(
     val queued get() = repo.queued
 
     private var job: Job? = null
+
+    @Volatile
+    private var placeholder: IncidentPlaceholder? = initialPlaceholder?.takeIf { it.incident.id == incidentId }
 
     /** The session changed under this instance (sign-out): its state was wiped, so the next time the screen opens it must load again. */
     @Volatile
@@ -218,6 +300,7 @@ class IncidentDetailViewModel(
                     seen = g
                     job?.cancel()
                     stale = true
+                    placeholder = null // it belongs to the old scope as well
                     _state.value = IncidentDetailState(loading = false) // nothing of the old session stays, the screen is going away
                 }
             }
@@ -242,12 +325,14 @@ class IncidentDetailViewModel(
         job = viewModelScope.launch {
             try {
                 val detail = repo.get(incidentId)
-                _state.update { it.copy(detail = detail, loading = false, error = null) }
+                val at = clock()
+                _state.update { it.copy(detail = detail, loading = false, error = null, dataAtMillis = at, partial = false) }
                 repo.connectionRestored()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
-                _state.update { it.copy(loading = false, error = e.code) }
+                val stand = placeholder
+                _state.update { IncidentDetailFallback.afterFailure(it, stand, e.code) }
             }
         }
     }

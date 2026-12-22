@@ -144,6 +144,8 @@ app/src/main/java/dev/dozor/
   core/session   CompositeSessionObserver (company + names + queue + viewer + widgets follow one session)
   core/company   T-394: CompanyRoutes (which calls carry X-Dozor-Org), CompanySource (+ Http; FakeCompanySource in src/demo),
                  CompanyStore (choice, picker state, lost membership, scope generation), MemberDirectory (names), choice store
+  core/offline   T-397: OfflineCache (saved lists, scoped by account and company), FileOfflineStorage, OfflineStatus and
+                 OfflineTime (what the banner says), StaleBanner (the X8 banner); the snapshot types live next to each list
   incidents      D3/D4 screens and view models, IncidentsRepository (send or queue), HttpIncidentsSource, Countdown,
                  QueueSessionObserver; incidents/queue: OfflineQueue, QueuedAction, FileQueueStorage
   shell          DozorApp (root, M7/M8 onboarding), MainShell (top bar, bottom navigation, tabs), PermissionsScreen (M7)
@@ -414,6 +416,67 @@ company from the token. T-415 adds the company id to pushes.
 Not covered by tests: the screens (Compose) and the view models (they need `kotlinx-coroutines-test`, see below). The rules under
 them are tested in `test/.../core/company`, `incidents/CompanyScopeTest`, `oncall/OnCallNamesTest` and
 `testDemo/.../core/company/FakeCompanySourceTest`.
+
+## Offline: saved lists and the "Нет связи" banner (T-397)
+
+BUSINESS_LOGIC: "Мобильное приложение без сети: показывает кэш с временем, действия ставятся в очередь"; README of the handoff and
+mockup X8: the banner "Нет связи · данные на HH:MM" with "Повторить". iOS keeps the list in memory only (its persistent cache is a
+follow-up there), so Android is the first with a cache that survives a restart.
+
+- **What is saved** (`core/offline/OfflineCache`, one file per list in `files/dozor_offline/`, app-private):
+  - Incidents (D3): the first page of each chip (Open, Mine, All), at most 200 rows, and the names of the people who took them.
+  - Services (M3): the environment pills, the environment shown and its services, at most 1000. The services keep their
+    environment ids and dependencies (the M4 screen shows them), never the base URLs.
+  - On call: the schedules, the one shown, its shifts (the window the screen read, at most 2000) and the names of its people.
+  - Nothing else: no tokens, no secret values, no timeline, no checks. Every file names its account (`region|userId`) and company.
+- **Scope.** The cache follows `CompanyStore`:
+  - a session start adopts the account (any other account's files go);
+  - a chosen company is entered (any other company's files go) before the scope generation moves;
+  - a sign-out, a dead session, a company switch, a lost company and "no company any more" wipe everything.
+  A read or a write carries a ticket taken when the load started; a ticket of an older scope is refused, so a late answer never lands
+  in the next scope. A file that names another scope is never shown.
+- **Fresh wins.** A list shows its saved data only until this run's first answer; a saved list that arrives after an answer is
+  dropped. An older answer never replaces a newer saved one. Saved environments and schedules are asked again on the next refresh.
+- **Bounds** (no limits in the handoff; explicit parameters of `OfflineCache`):
+  - age 24 h (`DEFAULT_MAX_AGE_MILLIS`, the same as the offline queue's): an older list is deleted when it is read, never shown;
+  - size 512 KiB per list (`DEFAULT_MAX_BYTES`): a bigger list is not written, and the older one of that list is deleted (it would be
+    staler than what the server just said); a bigger file is never read;
+  - a list saved more than 5 minutes "in the future" (the phone's clock moved back) is not trusted.
+  - A damaged file, or one of another format version, counts as absent and is deleted. A file that cannot be deleted is overwritten
+    with nothing readable.
+- **Encryption at rest.** No extra layer. The files are in `filesDir`, which Android keeps in credential-encrypted storage (file-based
+  encryption, mandatory since Android 10; on Android 7-9 it depends on the device), and backups are off. That matches iOS, whose queue
+  file relies on the system data protection (`completeUntilFirstUserAuthentication`) and no app-level encryption. The content is what
+  the person sees on screen; the tokens stay in the Keystore-wrapped store.
+- **The banner** (`StaleBanner`, above the list, also on D4): wifi-slash, the text and "Повторить".
+  - "Нет связи · данные на 09:32": the last refresh got no answer (`NETWORK`, `TIMEOUT`).
+  - "Не удалось обновить · данные на 09:32": the server answered an error.
+  - "Данные на 09:32 · обновляем": saved data of an earlier run while the first refresh is on its way (no retry button).
+  - The time is the time of the data shown, in the phone's zone. Data of another day shows the short date too ("21.12.2026 09:32").
+  - The incident list adds the mockup's hint "Подтверждение инцидента сохранится и уйдёт, когда появится сеть." The second sentence
+    of the mockup (alerts keep coming to Telegram and email) is left out: it depends on the person's rules and may be false.
+  - The lists refresh every 30 s (on call 60 s) while shown, so the banner goes away by itself when the connection is back. No
+    connectivity callback was added (no `ACCESS_NETWORK_STATE`).
+- **Actions on a saved incident.** D4 cannot be read without a connection. When the incident is in the list on screen, its row stands
+  in (`IncidentDetailFallback`): tags, title, countdown and the actions, no timeline ("История инцидента загрузится, когда появится
+  сеть"). Its actions go through `IncidentsRepository.perform`, the same path as always: sent, or queued by the T-111 queue. Only "no
+  connection" falls back; an answer of the server (not found, forbidden) is shown as it is, and an incident already loaded is never
+  replaced by the row. An escalation from a saved row sends the level of the row; a stale level pages nobody (server rule).
+- **A restart without a connection.** `GET /me/orgs` cannot be read then. If this account chose a company on this phone before, it is
+  used unconfirmed (`CompanyState.Ready.confirmed = false`): role and scope are unknown (role-gated buttons stay hidden), there is no
+  switcher, and the shell re-reads the companies every 15 s until the server confirms it (nothing on screen moves) or says it is gone
+  (the lost-company dialog, and its saved lists are wiped). Only "no connection" falls back; any answer of the server shows the
+  usual failure screen. Without a stored choice the failure screen shows as before.
+- **Wiring.** `CompanyStore(offline = ...)` defaults to a cache that keeps nothing. The feature is on only when `AppContainer` passes
+  `offline = OfflineCache(FileOfflineStorage(File(app.filesDir, "dozor_offline")))` to the company store; without that argument
+  nothing is saved and the banner still shows for a failed refresh of this run.
+
+Tests: `test/.../core/offline/OfflineCacheTest` (scope, tickets after a wipe or a switch, age and size exactly at the bound, older
+answers, damaged and foreign files, the file storage), `OfflineStatusTest` (banner kinds, the time label across midnight and zones),
+`core/company/CompanyStoreOfflineTest` (adopt, enter, wipe on sign-out, switch, lost and no company; the offline restart with the
+last choice, confirmed later or lost), `incidents/IncidentsCacheTest` (rows, names, bounds, the D4 stand-in), `services/ServicesCacheTest`
+(no base URL ever written), `oncall/OnCallCacheTest`. The view models are not unit-tested (no `kotlinx-coroutines-test`); their
+rules (fresh wins, the stand-in) are in the tested objects. Nothing has run on an emulator yet.
 
 ## Profile switches, Telegram, permissions and test alert (T-395: M5, M7, M8)
 

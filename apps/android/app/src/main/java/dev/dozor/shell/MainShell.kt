@@ -35,12 +35,14 @@ import dev.dozor.R
 import dev.dozor.alerts.IncidentLinks
 import dev.dozor.core.api.ApiUser
 import dev.dozor.core.company.Company
+import dev.dozor.core.company.CompanyState
 import dev.dozor.core.design.Dozor
 import dev.dozor.core.design.DozorSpacing
 import dev.dozor.core.design.DozorTopBar
 import dev.dozor.core.design.contentWidth
 import dev.dozor.incidents.IncidentDetailScreen
 import dev.dozor.incidents.IncidentDetailViewModel
+import dev.dozor.incidents.IncidentPlaceholder
 import dev.dozor.incidents.IncidentsListScreen
 import dev.dozor.incidents.IncidentsListViewModel
 import dev.dozor.incidents.IncidentsRepository
@@ -54,6 +56,10 @@ import dev.dozor.services.ServiceDetailScreen
 import dev.dozor.services.ServiceDetailViewModel
 import dev.dozor.services.ServicesScreen
 import dev.dozor.services.ServicesViewModel
+import kotlinx.coroutines.delay
+
+/** How often a company used without the server's word (T-397, offline restart) is read again. */
+private const val UNCONFIRMED_RECHECK_MILLIS = 15_000L
 
 enum class MainTab(@StringRes val label: Int, @DrawableRes val icon: Int) {
     Incidents(R.string.tab_incidents, R.drawable.ph_siren),
@@ -118,6 +124,17 @@ fun MainShell(
     // never sees what this one loaded. None without a company.
     val scopeKey = "${user.id}-${company?.id}"
     val onScopeMissing = { deps.companies.recheckSoon() }
+    // T-397: the saved lists of this account and company (the cache follows the company store's scope).
+    val offline = deps.companies.offline
+    // A company used without the server's word (a restart without a connection) is read again until it is confirmed or lost.
+    val companyState by deps.companies.state.collectAsState()
+    val unconfirmed = (companyState as? CompanyState.Ready)?.confirmed == false
+    LaunchedEffect(unconfirmed) {
+        while (unconfirmed) {
+            delay(UNCONFIRMED_RECHECK_MILLIS)
+            deps.companies.recheckSoon()
+        }
+    }
     val listVm = if (company == null) null else viewModel<IncidentsListViewModel>(
         key = "incidents-list-$scopeKey",
         factory = factory {
@@ -126,12 +143,13 @@ fun MainShell(
                 scopeGeneration = deps.scopeGeneration,
                 names = deps.members::names,
                 onScopeMissing = onScopeMissing,
+                offline = offline,
             )
         },
     )
     val servicesVm = if (company == null) null else viewModel<ServicesViewModel>(
         key = "services-$scopeKey",
-        factory = factory { ServicesViewModel(deps.services, deps.scopeGeneration, user.id, deps.widgets, clock, onScopeMissing) },
+        factory = factory { ServicesViewModel(deps.services, deps.scopeGeneration, user.id, deps.widgets, clock, onScopeMissing, offline) },
     )
     val servicesState = servicesVm?.state?.collectAsState()?.value
     val servicesItems = servicesState?.items.orEmpty()
@@ -210,7 +228,15 @@ fun MainShell(
                             val vm = viewModel<IncidentDetailViewModel>(
                                 key = "incident-$scopeKey-$id",
                                 factory = factory {
-                                    IncidentDetailViewModel(incidents, id, onActed = { listVm.refreshWidgets() }, scopeGeneration = deps.scopeGeneration)
+                                    // The row of the list stands in when the incident cannot be loaded without a connection (T-397).
+                                    val listed = listVm.state.value
+                                    val row = listed.items.firstOrNull { it.id == id }
+                                    val at = listed.dataAtMillis
+                                    IncidentDetailViewModel(
+                                        incidents, id, onActed = { listVm.refreshWidgets() }, scopeGeneration = deps.scopeGeneration,
+                                        initialPlaceholder = if (row != null && at != null) IncidentPlaceholder(row, at) else null,
+                                        clock = clock,
+                                    )
                                 },
                             )
                             IncidentDetailScreen(vm, user.id, clock, onBack = { openId = null })
@@ -238,7 +264,7 @@ fun MainShell(
                             )
                             ServiceDetailScreen(item, servicesItems, servicesEnvironments, detailVm, company.role, company.envScope, clock)
                         } else {
-                            ServicesScreen(servicesVm, onOpen = { serviceId = it.id })
+                            ServicesScreen(servicesVm, onOpen = { serviceId = it.id }, clock = clock)
                         }
                     }
                     MainTab.OnCall -> {
@@ -248,7 +274,7 @@ fun MainShell(
                             val vm = viewModel<OnCallViewModel>(
                                 key = "oncall-$scopeKey",
                                 factory = factory {
-                                    OnCallViewModel(deps.onCall, deps.scopeGeneration, user.id, deps.widgets, clock, onScopeMissing)
+                                    OnCallViewModel(deps.onCall, deps.scopeGeneration, user.id, deps.widgets, clock, onScopeMissing, offline)
                                 },
                             )
                             OnCallScreen(vm, user.id, viewerZone, clock)

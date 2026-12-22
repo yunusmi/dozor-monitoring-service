@@ -50,6 +50,8 @@ import dev.dozor.core.design.DozorTextButton
 import dev.dozor.core.design.DozorTextField
 import dev.dozor.core.design.ErrorNotice
 import dev.dozor.core.design.Kicker
+import dev.dozor.core.offline.OfflineStatus
+import dev.dozor.core.offline.StaleBanner
 import kotlinx.coroutines.delay
 
 private const val AUTO_REFRESH_MILLIS = 15_000L
@@ -93,15 +95,31 @@ fun IncidentDetailScreen(
                 ErrorNotice(stringResource((state.error ?: ApiErrorCode.UNKNOWN).incidentMessageRes()))
                 DozorButton(stringResource(R.string.incidents_retry), onClick = { vm.load(silent = false) })
             }
-            else -> DetailBody(
-                detail = detail,
-                me = me,
-                clock = clock,
-                state = state,
-                waiting = queued.filter { it.incidentId == detail.incident.id },
-                onOpenActions = { sheetOpen = true },
-                onDismissNotice = vm::dismissNotice,
-            )
+            else -> {
+                // T-397: an incident that is not this moment's answer says so, with the time of what is shown.
+                val stale = OfflineStatus.of(state.error, state.dataAtMillis, fromCache = state.partial)
+                val shownAt = state.dataAtMillis
+                if (stale != null && shownAt != null) {
+                    StaleBanner(stale, shownAt, clock, onRetry = { vm.load(silent = false) }, Modifier.padding(top = DozorSpacing.s3))
+                }
+                if (state.partial) {
+                    Text(
+                        stringResource(R.string.offline_detail_partial),
+                        style = Dozor.type.caption,
+                        color = Dozor.colors.textSecondary,
+                        modifier = Modifier.padding(top = DozorSpacing.s2, start = DozorSpacing.s3),
+                    )
+                }
+                DetailBody(
+                    detail = detail,
+                    me = me,
+                    clock = clock,
+                    state = state,
+                    waiting = queued.filter { it.incidentId == detail.incident.id },
+                    onOpenActions = { sheetOpen = true },
+                    onDismissNotice = vm::dismissNotice,
+                )
+            }
         }
     }
 

@@ -14884,7 +14884,7 @@
         "apps/api/src/modules/checks/checks.controller.ts",
         "apps/api/src/modules/checks/checks.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a test of an agent location runs on the agent and returns its result or a clear timeout or agent_offline",
         "a late result is dropped",
@@ -14897,8 +14897,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-22T01:17:56.804Z"
     },
     {
       "id": "T-411",
@@ -15208,7 +15208,7 @@
       "owns": [
         "apps/web/src/features/heartbeat/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "note and confirmation as in T-402 when the check's service is managed_by terraform",
         "no hard refusal",
@@ -15218,8 +15218,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-22T01:17:57.732Z"
     }
   ]
 }

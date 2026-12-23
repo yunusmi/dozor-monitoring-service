@@ -36,7 +36,6 @@
 | T-105 | Web: mount the X7/X8 states and banners in the app, X6 search inside the Ctrl+K palette (found during T-067) | frontend | T-067 | ⚙️ CONFIGURED | merged; production build ok on the merged branch (index 83.96 kB gzip, Shell 83.88 kB, budget passed); on main web tests green, tsc clean |  |
 | T-106 | Crypto: T-009 review minors (zeroing wording, Cf in TOTP labels, TOTP input normalisation) | backend | T-009 | ⚙️ CONFIGURED | merged; on main 1430 crypto tests green, tsc clean |  |
 | T-107 | Web: T-105 review round 2 minors (css-order plugin fails closed, palette ids, test name) | frontend | T-105 | ⚙️ CONFIGURED | merged; branch: lint, typecheck, 427 web tests, production build green (orchestrator); main gate GREEN before the merge |  |
-| T-068 | Agent self-update: signed release manifest, no downgrade, real version in version.ts (found during T-075) | backend | T-075, T-070 | ⬜ TODO |  |  |
 | T-069 | Agent: flaky scheduler test (scheduler.test.ts:230, values recorded twice; found during the T-075 review) | backend | T-071 | ⚙️ CONFIGURED | merged 0eed5e3; on main 103 agent tests green; 20 runs under load green (implementer) |  |
 | T-077 | Web: css-order unlinked check matches only real kit rules (found during the T-107 review) | frontend | T-107 | ⚙️ CONFIGURED | review ACCEPT (a554dbc67018e0ef8) + minors 1-2 fixed in ddcc905; build/build tests 28/28, lint, typecheck, web build; merged c2edab5 |  |
 | T-108 | core: behaviour follow-ups of the T-014 and T-017 reviews (split from T-019) | backend | T-019 | ⚙️ CONFIGURED | e |  |
@@ -293,6 +292,11 @@
 | T-416 | Store and honour the personal M5 Recovery switch (found during T-392): table user_notification_settings (migration 0004-17), GET/PUT /me/notification-rules read and write recovery with audit, the wor… | backend | T-392 | 🔍 IN_REVIEW | a91d84e1; migration up/down/up on t416a; db 629, api alerting 99, worker notifier 617 unit; alerting.integration 43, notifier.integration 12, db catalog+models+rls 1763; gate --skip-native GREEN |  |
 | T-418 | Heartbeat page schedule save asks about Terraform like K1 (found during T-402, Q-124): HeartbeatPage saves PATCH /checks/:id with no managed-by-Terraform note or confirmation | frontend | T-402 | 🔍 IN_REVIEW | e197fef9; heartbeat 32/32, web lint+typecheck OK, gate GREEN in worktree |  |
 | T-419 | Web K1 shows the outcomes of a test through an agent (found during T-410): the agent location no longer answers 409 invalid_state; show agent_offline, timeout, busy, unsupported, agent_error, secret_… | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-420 | Ownership transfer hardening (owner answer Q-135, 2026-12-23; found during T-383): the transfer asks for the second factor or the password, both the old and the new owner get an e-mail through the ou… | backend | T-383 | ⬜ TODO |  |  |
+| T-421 | Android M5: switching a severity off keeps a minimal push-only personal rule instead of deleting it (owner answer Q-133, 2026-12-23; iOS parity with T-399) | mobile |  | ⬜ TODO |  |  |
+| T-422 | Infrastructure checks: a complete 401 or 403 of the target is a failure that alerts, not no data (owner answer Q-59 part, 2026-12-23) | backend |  | ⬜ TODO |  |  |
+| T-423 | Default min_locations 1 while v1 has one probe location; a check with fewer locations than its min_locations shows a warning (owner answer Q-20, 2026-12-23) | backend | T-419 | ⬜ TODO |  |  |
+| T-424 | Leaked-password check against an offline list (owner answer Q-12, 2026-12-23): password_leaked on sign-up, reset and change | backend |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -423,7 +427,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 47 — `tasks.mjs render --scope all`
+Closed: 48 — `tasks.mjs render --scope all`
 
 ## Open questions
 
@@ -435,16 +439,12 @@ Closed: 47 — `tasks.mjs render --scope all`
 - **Q-08** CPU critical threshold: none (G2) or 98% (DATA_MODEL, prototype 2)? MFA backup codes: 10 (BUSINESS_LOGIC) or 8 (A4)?
 - **Q-09** Uptime strip: 90 days (A1 header, README) but 45 bars drawn; EN1 says "45 days". One bar = 2 days? Also: where bars are anchored, worst day or average, how today (not finished) looks With fixed 2-day bars the strip has 45 or 46 bars depending on the day
 - **Q-11** Telegram: one shared Dozor bot or a bot token per company (S6 shows secret telegram-bot-token, G3 shows @padel_alerts_bot)?
-- **Q-12** Leaked-password check: external HIBP k-anonymity API or an offline list? Matters for the RU region
 - **Q-14** X2 "Sign-in only via" (SSO enforcement) is drawn, but SSO is planned for later. Hide in v1?
 - **Q-16** Severity raise Warning -> Critical on an open incident (I1 INC-144): not described in BUSINESS_LOGIC. Same incident, immediate notification?
 - **Q-17** Domain dozor.dev and store names are not verified (CONTEXT.md). Email provider, APNs and FCM accounts: which?
 - **Q-18** Should design_handoffs/ (16 MB with screenshots) be committed? Not committed and ignored by git for now
-- **Q-20** Are there probes in 3 regions in v1? CONTEXT decisions say yes, the CONTEXT plan moves multi-region probes to "later". With min_locations = 2 and one point no HTTP incident ever opens \| Interim since T-050: the incident engine uses core baseline underProvisioned=block (spec: confirmed by at least min_locations points), so a check with fewer run_from locations than min_locations never opens an in…
 - **Q-21** Which channels win: the routes matrix (BUSINESS_LOGIC 4), the channels of a policy step (R2) or the personal rules (X1, BUSINESS_LOGIC 6)? DATA_MODEL has no place for step channels
 - **Q-22** AI: "similar incidents" as a source and "the model sees only this incident" exclude each other (BUSINESS_LOGIC 11, N2)
-- **Q-23** Deploy link: 30 min after a deploy (BUSINESS_LOGIC 10) or 2 h (N2, EN2)?
-- **Q-24** Where do the operator credentials live (Redis, SMTP, APNs, FCM, OAuth)? README allows only DATABASE_URL and the encryption key Also: DATABASE_MIGRATION_URL and the system role in the server environment?
 - **Q-25** Thresholds: in checks.config or in alert-rules per environment with two levels? (The closing part is answered, see Q-43)
 - **Q-26** Full list of spec contradictions and gaps found by the review of T-006 (endpoints, tables, rules without a task): to be turned into tasks and questions
 - **Q-27** Does the flapping window restart after an incident closes? (2 of 3 may reopen on a single new failure) \| T-050 interim windowAfterClose=keep with 2-of-3: a check alternating fail/ok closes and reopens (pages opened) about every other round.
@@ -466,7 +466,6 @@ Closed: 47 — `tasks.mjs render --scope all`
 - **Q-59** Infrastructure checks: consumer lag exactly at the threshold (BUSINESS_LOGIC 3: greater or equal, K1: greater); a complete 401 or 403 of the target: a failure that alerts, or no data that never alerts (an expired token would go unnoticed); restarts strictly greater; may SASL PLAIN without TLS be allowed at all; where the Kubernetes address, token and CA and the Kafka TLS settings are configured. …
 - **Q-60** Panel: a switch of company or environment drops an unsaved form without a question, is a confirmation wanted? Should users see that live updates are off?
 - **Q-61** Mail: addresses are refused when the local part holds anything but letters, digits and . _ + - (valid ones with an apostrophe are refused; may a person with such an address sign up?); Auto-Submitted on every message, also sign-in codes and invites; a server with a dead first address is not retried on the second. T-029 round 1: also refused are local parts starting with _ or + or ending with -, an…
-- **Q-63** Agent delivery (T-075): is a .cjs file that needs Node.js 22.12+ on the host enough as the binary, or a standalone executable (Node SEA)? Self-update wanted (T-068)? Agent endpoint on bare dozor.dev or only ru./eu.dozor.dev? Registry name, where the public signing key is published, who holds and where is stored the release signing key
 - **Q-66** Mobile critical alert screen (B1, T-101): who gets the full-screen alert inside the app: only the person on call for the incident (and escalation targets), or every signed-in member who can see it? Should a dismissed alert stay dismissed across relaunches?
 - **Q-67** Custom domains of status pages (T-092 review): only subdomains (status.example.com, CNAME to pages.dozor.dev), or also apex domains (example.com) through ALIAS/ANAME or A records? Should Cyrillic domains (.рф, punycode TLDs like xn--p1ai) be accepted (the contract DomainName refuses them today)?
 - **Q-68** Public status API prefix (T-093 review): /api/public/v1/{page}/... as mockup Q2 and the landing docs show, or /public/v1/... under base https://dozor.dev/api/v1 as API.md says? The answer goes into T-090 acceptance and the docs page.
@@ -485,7 +484,6 @@ Closed: 47 — `tasks.mjs render --scope all`
 - **Q-81** Service metrics (README K3: p50/p95/p99, 5xx, slow routes, source Prometheus). T-154 computes them from our own check probes (probe latency, probes per second, failed-probe share, one row per check), because there is no Prometheus integration yet. Keep probe metrics as an interim with honest labels, or hide the metrics card until a real metrics source (Prometheus/OpenTelemetry) exists - and which…
 - **Q-82** T-032 M4: copying an environment with copy.checks=false. Source checks that follow their service stay pinned to the environments they had before the copy, so the new environment gets the service without those checks. The alternative is a switched-off check row in the new environment, but that switches the whole service off there. Is the current behaviour (pinning) acceptable?
 - **Q-85** Incident engine choices made as interim in T-050 (to confirm): (1) policy binding precedence when several bindings match: service beats kind beats severity, ties by policy id; (2) grouping through a healthy service (A depends on B depends on C, C fails, B healthy): A is grouped under C (transitive); (3) repeating maintenance windows: the repeat format is not specified, only the stored occurrence …
-- **Q-86** Cloud checks with credentials over an unencrypted connection (Redis without TLS plus a password, RabbitMQ management over http:// with basic auth, Postgres without ssl): Kafka plain SASL is already refused. Interim since T-171: refused as a configuration no_data (parameter cleartextCredentials=refuse). Allow with a warning instead? Also: TLS with reject_unauthorized=false is encrypted but a man i…
 - **Q-87** T-166 interim choices to confirm: heartbeat token shown to engineer role and up, never to API tokens; password/header secrets may be password, token or login (never ca_cert); the auto SSL check copies the HTTP check locations, interval, timeout and flapping, thresholds 14/3 days, never widened later; unknown secret names refused at save; at most 1000 checks per service; test runs capped at 10 s (…
 - **Q-88** Old password reset links with ?token= (sent before T-030 moved the token into the URL fragment): interim (T-164) the web shows "link expired, request a new one" and never sends the query token. Accept, or honour them once?
 - **Q-89** May a person escalate an incident that is muted by the maintenance label or a maintenance window? Interim (T-051): allow (manualWhileMuted).

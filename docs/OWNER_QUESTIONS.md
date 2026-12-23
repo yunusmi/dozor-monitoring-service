@@ -210,3 +210,5 @@ Full texts of Q-NN are in `.claude/tasks/roadmap.json` (`questions`; 102 of 122 
 
 ## T-383 (ownership transfer)
 - Q-135: (1) no re-authentication or second factor is asked for the transfer and nobody is notified, so a hijacked owner session can hand the company to a cooperating admin with one request. Recommendation: require the second factor (or the password) for the transfer and e-mail the old and new owner through the outbox. (2) In a company that requires 2FA, the new owner without 2FA is blocked from company pages until they enable it (the policy holds); recommendation: refuse the transfer to an admin without 2FA in such a company. (3) The former owner becomes admin (interim); recommendation: keep.
+
+**Answered 2026-12-23 (owner accepted the recommendations):** Q-24, Q-63, Q-58 (secret part), Q-20, Q-12, Q-23, Q-59 (401/403 part), Q-86, Q-129, Q-130, Q-131, Q-132, Q-133, Q-134, Q-135 - see DECISIONS.md 2026-12-23; tasks T-420..T-424.

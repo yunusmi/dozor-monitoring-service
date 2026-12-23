@@ -96,12 +96,14 @@
     {
       "id": "Q-12",
       "text": "Leaked-password check: external HIBP k-anonymity API or an offline list? Matters for the RU region",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-23: recommendation accepted: an offline list of leaked passwords (no external HIBP call), fits the RU region."
     },
     {
       "id": "Q-13",
       "text": "AI summary: which model, and where does it run for the RU region? (owner open question from CONTEXT.md)",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-23: recommendation accepted: a provider interface over plain HTTP (no new dependency); region ru uses YandexGPT (Yandex Cloud Foundation Models, data stays in RU), region eu uses Claude (Anthropic API); without provider keys in the environment the AI is off (code tested on a fake provider, AI controls hidden); the company switch orgs.ai_enabled turns it off per company."
     },
     {
       "id": "Q-14",
@@ -138,7 +140,8 @@
     {
       "id": "Q-20",
       "text": "Are there probes in 3 regions in v1? CONTEXT decisions say yes, the CONTEXT plan moves multi-region probes to \"later\". With min_locations = 2 and one point no HTTP incident ever opens | Interim since T-050: the incident engine uses core baseline underProvisioned=block (spec: confirmed by at least min_locations points), so a check with fewer run_from locations than min_locations never opens an incident; the engine logs a warning per such check. Note (T-050 review): a one-location check under block silently never alerts; the API/UI must show this on the check (follow-up after the answer).",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-23: recommendation accepted: one probe location in v1; the default min_locations becomes 1, and a check whose locations are fewer than its min_locations is shown with a warning."
     },
     {
       "id": "Q-21",
@@ -153,12 +156,14 @@
     {
       "id": "Q-23",
       "text": "Deploy link: 30 min after a deploy (BUSINESS_LOGIC 10) or 2 h (N2, EN2)?",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-23: recommendation accepted: 30 min after a deploy, as BUSINESS_LOGIC 10 (already built: INTERIM_DEPLOY_LINK_WINDOW_MS = 30 min)."
     },
     {
       "id": "Q-24",
       "text": "Where do the operator credentials live (Redis, SMTP, APNs, FCM, OAuth)? README allows only DATABASE_URL and the encryption key Also: DATABASE_MIGRATION_URL and the system role in the server environment?",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-23: recommendation accepted: service credentials (Redis, SMTP, APNs, FCM, OAuth, migration URL) live in the server environment next to DATABASE_URL; the operator panel reads through a separate database login role with audited read-only views (as Q-98)."
     },
     {
       "id": "Q-25",
@@ -344,12 +349,14 @@
     {
       "id": "Q-58",
       "text": "SECURITY: may a member limited to some environments create a check whose header or password references a company-wide secret while the host is their own (the value would be sent to that host)? Also, limited members: they may change alert rules but cannot see them; they see no company profile, channels, routes, templates, digest; an on-call engineer cannot accept a swap of their own shift; dependents and graph edges show names of services outside the scope; there is no read scope for services and checks (a Terraform token cannot read what it manages). Also: an incident whose service has left the environment is closed to limited members, so a dev-only engineer on call cannot acknowledge it (T-017, reading 1): wanted?",
-      "status": "open"
+      "status": "open",
+      "answer": "Owner, 2026-12-23: recommendation accepted: secret part only: a member limited to some environments may not use a company-wide secret; only secrets with a value for their own environments. The other Q-58 items stay open."
     },
     {
       "id": "Q-59",
       "status": "open",
-      "text": "Infrastructure checks: consumer lag exactly at the threshold (BUSINESS_LOGIC 3: greater or equal, K1: greater); a complete 401 or 403 of the target: a failure that alerts, or no data that never alerts (an expired token would go unnoticed); restarts strictly greater; may SASL PLAIN without TLS be allowed at all; where the Kubernetes address, token and CA and the Kafka TLS settings are configured. From the T-073 report: a cluster over the limits (2000 pods, 200 groups, 4 MiB frame), an invalid config, an unsupported answer, a wrong SASL mechanism and a partial 403 are no data and never alert; every deployment is judged by itself; the first node run is at best no data; kafkajs is now needed only by tests (it was kept by an owner decision): keep it as a development dependency or drop it. T-073 round 1: SCRAM without TLS has no switch; an address refused by the policy counts as a failure that alerts; an evicted pod alerts for ever when there are no deployments; an unselected namespace and a mask without groups are no data for ever; topics hidden from the account read as ok; deployments and pods share one label selector; terminating and succeeded pods and ephemeral containers are ignored; small backward steps of iowait. After round 2 of T-073 the choices are parameters without defaults: outcomes for denied, partly denied, address refused, partly unreachable, over limit, unsupported; no groups; SCRAM without TLS; ready scope, restarts at the limit, nothing selected, deployment selector, failed, succeeded and terminating pods, ephemeral containers; CPU step back, first run without a sample. Limits with numbers: about 100,000 partitions with replication 3, or 200 groups with 8,000 partitions each, end as over limit; a broken disk (device_error) can never alert; a finished job pod counted as not ready alerts for ever. From round 3 of T-073: with over limit = no data the end of the run budget also hides a partition without a leader that is already known. From T-024: a Kubernetes check now needs api_url and an exported token secret; an agent installed by Helm inside the cluster would normally use its ServiceAccount (making them optional later is additive); Kafka min_brokers and tls are required without defaults. From the T-098 review: min_brokers is capped by the number of brokers the user entered, though the cluster may list more (5 brokers, 2 entered: min_brokers 4 is refused)"
+      "text": "Infrastructure checks: consumer lag exactly at the threshold (BUSINESS_LOGIC 3: greater or equal, K1: greater); a complete 401 or 403 of the target: a failure that alerts, or no data that never alerts (an expired token would go unnoticed); restarts strictly greater; may SASL PLAIN without TLS be allowed at all; where the Kubernetes address, token and CA and the Kafka TLS settings are configured. From the T-073 report: a cluster over the limits (2000 pods, 200 groups, 4 MiB frame), an invalid config, an unsupported answer, a wrong SASL mechanism and a partial 403 are no data and never alert; every deployment is judged by itself; the first node run is at best no data; kafkajs is now needed only by tests (it was kept by an owner decision): keep it as a development dependency or drop it. T-073 round 1: SCRAM without TLS has no switch; an address refused by the policy counts as a failure that alerts; an evicted pod alerts for ever when there are no deployments; an unselected namespace and a mask without groups are no data for ever; topics hidden from the account read as ok; deployments and pods share one label selector; terminating and succeeded pods and ephemeral containers are ignored; small backward steps of iowait. After round 2 of T-073 the choices are parameters without defaults: outcomes for denied, partly denied, address refused, partly unreachable, over limit, unsupported; no groups; SCRAM without TLS; ready scope, restarts at the limit, nothing selected, deployment selector, failed, succeeded and terminating pods, ephemeral containers; CPU step back, first run without a sample. Limits with numbers: about 100,000 partitions with replication 3, or 200 groups with 8,000 partitions each, end as over limit; a broken disk (device_error) can never alert; a finished job pod counted as not ready alerts for ever. From round 3 of T-073: with over limit = no data the end of the run budget also hides a partition without a leader that is already known. From T-024: a Kubernetes check now needs api_url and an exported token secret; an agent installed by Helm inside the cluster would normally use its ServiceAccount (making them optional later is additive); Kafka min_brokers and tls are required without defaults. From the T-098 review: min_brokers is capped by the number of brokers the user entered, though the cluster may list more (5 brokers, 2 entered: min_brokers 4 is refused)",
+      "answer": "Owner, 2026-12-23: recommendation accepted: 401/403 part only: a complete 401 or 403 of the target of an infrastructure check is a failure that alerts (an expired token must not go unnoticed). The other Q-59 items stay open."
     },
     {
       "id": "Q-60",
@@ -369,8 +376,9 @@
     },
     {
       "id": "Q-63",
-      "status": "open",
-      "text": "Agent delivery (T-075): is a .cjs file that needs Node.js 22.12+ on the host enough as the binary, or a standalone executable (Node SEA)? Self-update wanted (T-068)? Agent endpoint on bare dozor.dev or only ru./eu.dozor.dev? Registry name, where the public signing key is published, who holds and where is stored the release signing key"
+      "status": "answered",
+      "text": "Agent delivery (T-075): is a .cjs file that needs Node.js 22.12+ on the host enough as the binary, or a standalone executable (Node SEA)? Self-update wanted (T-068)? Agent endpoint on bare dozor.dev or only ru./eu.dozor.dev? Registry name, where the public signing key is published, who holds and where is stored the release signing key",
+      "answer": "Owner, 2026-12-23: recommendation accepted: the agent ships as a .cjs bundle that needs Node.js 22.12+ on the host; no self-update for now (T-068 deferred)."
     },
     {
       "id": "Q-64",
@@ -488,8 +496,9 @@
     },
     {
       "id": "Q-86",
-      "status": "open",
-      "text": "Cloud checks with credentials over an unencrypted connection (Redis without TLS plus a password, RabbitMQ management over http:// with basic auth, Postgres without ssl): Kafka plain SASL is already refused. Interim since T-171: refused as a configuration no_data (parameter cleartextCredentials=refuse). Allow with a warning instead? Also: TLS with reject_unauthorized=false is encrypted but a man in the middle can read the password - refuse that too from the cloud?"
+      "status": "answered",
+      "text": "Cloud checks with credentials over an unencrypted connection (Redis without TLS plus a password, RabbitMQ management over http:// with basic auth, Postgres without ssl): Kafka plain SASL is already refused. Interim since T-171: refused as a configuration no_data (parameter cleartextCredentials=refuse). Allow with a warning instead? Also: TLS with reject_unauthorized=false is encrypted but a man in the middle can read the password - refuse that too from the cloud?",
+      "answer": "Owner, 2026-12-23: recommendation accepted: cloud checks with credentials over an unencrypted connection stay refused (as built since T-171)."
     },
     {
       "id": "Q-87",
@@ -3166,22 +3175,26 @@
       ],
       "owns": [
         "apps/api/src/modules/ai/**",
-        "apps/worker/src/ai/**"
+        "apps/worker/src/ai/**",
+        "apps/api/src/modules/incidents/**",
+        "apps/web/src/features/incidents/**",
+        "packages/contracts/src/incidents/**",
+        "packages/contracts/src/ai/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "only data of this incident",
         "untrusted content isolated",
         "company switch",
-        "blocked by Q-13",
+        "Q-13 answered 2026-12-23: provider interface over HTTP, ru=YandexGPT, eu=Claude, off without keys",
         "the screens of T-083 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T09:59:26.947Z"
     },
     {
       "id": "T-083",
@@ -4591,7 +4604,7 @@
         "apps/agent/src/version.ts",
         "apps/agent/build/**"
       ],
-      "status": "TODO",
+      "status": "NOT_APPLICABLE",
       "acceptance": [
         "release manifest {name, version, sha256} signed with Ed25519 (the signature covers name and version, so a renamed older release fails)",
         "the agent refuses versions older than its own",
@@ -4602,7 +4615,9 @@
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
+      "blockers": [
+        "deferred by the owner (Q-63, 2026-12-23): no agent self-update for now"
+      ],
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
@@ -8648,7 +8663,9 @@
       ],
       "status": "TODO",
       "acceptance": [
-        "blocked by Q-99 (which page) and the AI provider decision for the draft"
+        "Q-13 answered 2026-12-23 (same provider as T-082); Q-99 settled by T-268",
+        "draft from the incident timeline only",
+        "tests"
       ],
       "evidence": [],
       "review": null,
@@ -13255,7 +13272,7 @@
         "packages/contracts/src/contract.test.ts",
         "apps/web/src/features/oncall/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reviewed endpoint-table rows",
         "audit entry on delete",
@@ -13267,8 +13284,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T09:13:28.157Z"
     },
     {
       "id": "T-368",
@@ -13379,13 +13396,13 @@
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "packages/database/migrations/0004-1*",
-        "packages/database/src/models/**",
         "packages/database/src/client/integration/migrations.integration.ts",
         "apps/api/src/modules/telegram/**",
-        "apps/api/src/modules/me/**"
+        "apps/api/src/modules/me/**",
+        "packages/database/migrations/0004-18*",
+        "packages/database/src/models/ops/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reversible migration with catalog",
         "linking moves the Telegram id from the previous account in one transaction",
@@ -13396,8 +13413,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T09:43:32.849Z"
     },
     {
       "id": "T-372",
@@ -13802,13 +13819,10 @@
         "apps/api/src/app/company-mfa.test.ts",
         "apps/api/src/app/company-mfa.integration.ts",
         "apps/web/src/app/**",
-        "packages/contracts/src/endpoint-table.ts",
         "apps/api/src/app/http.test.ts",
-        "apps/api/src/modules/alerting/rules.http.test.ts",
         "apps/api/src/modules/analytics/analytics.test.ts",
         "apps/api/src/modules/deploys/http.test.ts",
         "apps/api/src/modules/maintenance/http.test.ts",
-        "apps/api/src/modules/oncall/oncall.http.test.ts",
         "apps/api/src/modules/slo/slo.test.ts",
         "apps/api/test/http.ts",
         "apps/api/test/vitest.integration.config.ts",
@@ -13817,18 +13831,32 @@
         "apps/api/src/app/auth.test.ts",
         "apps/api/src/app/request-state.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "only the owner switches it, audited",
         "a member without 2FA is sent to set it up and cannot use the company until then",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 08b3fe4f; gate-main19 RED only on ws/cluster.test.ts broker-outage timeout under parallel load (passes alone in 10 s); api package rerun 105 files / 1621 tests green"
+      ],
+      "review": "reviewer opus + security review: APPROVED after B1 fix, minors only",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-21T21:19:52.584Z"
+      "claimedAt": "2026-12-21T21:19:52.584Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate always skips yaml/helm/Android/prod compose; the only RED was a load flake, api rerun green",
+        "review": "reviewer opus + security review: APPROVED after B1 fix, minors only",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T09:33:20.584Z"
+      }
     },
     {
       "id": "T-383",
@@ -13845,7 +13873,7 @@
         "packages/contracts/src/orgs/**",
         "apps/web/src/features/company/**"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "owner transfers to an admin member with confirmation",
         "exactly one owner at any time (race tested)",
@@ -13853,12 +13881,14 @@
         "web X2 action",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "15573aac; gate RED only on the missing endpoint-table row (file owned by T-367; row supplied)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T09:33:21.335Z"
     },
     {
       "id": "T-384",
@@ -14449,18 +14479,32 @@
         "apps/android/app/src/main/java/dev/dozor/AppContainer.kt",
         "apps/android/app/src/main/res/drawable/ph_wifi_slash.xml"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "cached lists after restart offline",
         "banner with time",
         "unit tests; builds"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 27842e99; Android demo+live unit tests and assemble by the executor; main gate gate-main19 green except an unrelated api load flake (api rerun green)"
+      ],
+      "review": "reviewer opus: APPROVED after hardening fix 19dc9717, minors only",
       "blockers": [],
       "retries": 0,
       "claimedBy": "mobile",
-      "claimedAt": "2026-12-22T00:25:23.887Z"
+      "claimedAt": "2026-12-22T00:25:23.887Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate never runs Android; Android build/tests run separately",
+        "review": "reviewer opus: APPROVED after hardening fix 19dc9717, minors only",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T09:33:20.827Z"
+      }
     },
     {
       "id": "T-398",
@@ -14478,20 +14522,41 @@
         "apps/android/app/src/main/java/dev/dozor/oncall/**",
         "apps/android/app/src/test/java/dev/dozor/incidents/**",
         "apps/android/app/src/test/java/dev/dozor/services/**",
-        "apps/android/app/src/test/java/dev/dozor/oncall/**"
+        "apps/android/app/src/test/java/dev/dozor/oncall/**",
+        "apps/android/app/src/main/res/values/**",
+        "apps/android/app/src/main/res/values-en/**",
+        "apps/android/app/src/main/res/drawable/**",
+        "apps/android/app/src/demo/java/dev/dozor/incidents/**",
+        "apps/android/app/src/demo/java/dev/dozor/services/**",
+        "apps/android/app/src/main/java/dev/dozor/shell/MainShell.kt"
       ],
-      "status": "TODO",
+      "status": "VERIFIED",
       "acceptance": [
         "per mockups against the real API",
         "no new dependency without the owner",
         "unit tests; builds"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "fb19e65d + 02350a94; demo 690 / live 610 unit tests green, both debug APKs built",
+        "merged f91d2120; demo 690 / live 610 unit tests and both debug APKs by the executor; check-diff OK 27 files"
+      ],
+      "review": "reviewer opus: APPROVED, minors only",
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-23T09:33:21.127Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate never runs Android; Android tests run by the executor",
+        "review": "reviewer opus: APPROVED, minors only",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T10:10:31.876Z"
+      }
     },
     {
       "id": "T-399",
@@ -14641,9 +14706,14 @@
         "apps/android/app/src/main/java/dev/dozor/auth/**",
         "apps/android/app/src/test/java/dev/dozor/auth/**",
         "apps/android/app/build.gradle.kts",
-        "apps/android/gradle/libs.versions.toml"
+        "apps/android/gradle/libs.versions.toml",
+        "apps/android/app/src/main/res/values/**",
+        "apps/android/app/src/main/res/values-en/**",
+        "apps/android/app/src/main/res/drawable/**",
+        "apps/android/app/src/demo/java/dev/dozor/auth/**",
+        "apps/android/app/src/main/AndroidManifest.xml"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "M7 sign-in by QR from the web panel as the handoff shows",
         "no camera permission",
@@ -14656,8 +14726,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-23T10:11:17.288Z"
     },
     {
       "id": "T-404",
@@ -14882,9 +14952,10 @@
         "apps/api/src/modules/agents/**",
         "apps/api/src/modules/checks/probe.ts",
         "apps/api/src/modules/checks/checks.controller.ts",
-        "apps/api/src/modules/checks/checks.test.ts"
+        "apps/api/src/modules/checks/checks.test.ts",
+        "apps/api/src/modules/checks/checks.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a test of an agent location runs on the agent and returns its result or a clear timeout or agent_offline",
         "a late result is dropped",
@@ -14893,7 +14964,9 @@
         "bounded per agent",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "441b6758 + checks.integration fix; agent 138, contracts 406, api 1661 unit; check-test.integration 7/7, run-now 7/7, checks.integration POST /checks/test 9/9 on t410 slots"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -15144,19 +15217,21 @@
         "apps/worker/src/notifier/fanout*.test.ts",
         "apps/worker/src/oncall/**"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "migration reversible with RLS and grants",
         "GET answers recovery and PUT stores it, audited",
         "the worker skips recovery for a person who switched it off, company channels unaffected",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "a91d84e1; migration up/down/up on t416a; db 629, api alerting 99, worker notifier 617 unit; alerting.integration 43, notifier.integration 12, db catalog+models+rls 1763; gate --skip-native GREEN"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T09:13:27.670Z"
     },
     {
       "id": "T-417",
@@ -15208,18 +15283,178 @@
       "owns": [
         "apps/web/src/features/heartbeat/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "note and confirmation as in T-402 when the check's service is managed_by terraform",
         "no hard refusal",
         "tests"
+      ],
+      "evidence": [
+        "e197fef9; heartbeat 32/32, web lint+typecheck OK, gate GREEN in worktree"
+      ],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-22T01:17:57.732Z"
+    },
+    {
+      "id": "T-419",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web K1 shows the outcomes of a test through an agent (found during T-410): the agent location no longer answers 409 invalid_state; show agent_offline, timeout, busy, unsupported, agent_error, secret_missing and the run_from/env_id refusals",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/checks/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "fake and messages follow the T-410 answers",
+        "RU/EN texts",
+        "tests",
+        "branched from feat/T-410-agent-check-test; merged after T-410"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-22T01:17:57.732Z"
+      "claimedAt": "2026-12-23T10:25:13.662Z"
+    },
+    {
+      "id": "T-420",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Ownership transfer hardening (owner answer Q-135, 2026-12-23; found during T-383): the transfer asks for the second factor or the password, both the old and the new owner get an e-mail through the outbox, and in a company that requires 2FA the transfer to an admin without 2FA is refused",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-383"
+      ],
+      "owns": [
+        "apps/api/src/modules/orgs/**",
+        "packages/contracts/src/orgs/**",
+        "apps/web/src/features/company/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "step-up checked server-side",
+        "e-mails through the outbox in the same transaction",
+        "2FA target rule",
+        "web dialog asks for the factor",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-421",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Android M5: switching a severity off keeps a minimal push-only personal rule instead of deleting it (owner answer Q-133, 2026-12-23; iOS parity with T-399)",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/android/app/src/main/java/dev/dozor/profile/**",
+        "apps/android/app/src/test/java/dev/dozor/profile/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "off writes a push-only rule",
+        "on restores the previous steps if known",
+        "unit tests",
+        "builds"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-422",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Infrastructure checks: a complete 401 or 403 of the target is a failure that alerts, not no data (owner answer Q-59 part, 2026-12-23)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/checkers/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every infrastructure checker maps a full 401/403 to a failure with a clear reason",
+        "partial 403 unchanged",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-423",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Default min_locations 1 while v1 has one probe location; a check with fewer locations than its min_locations shows a warning (owner answer Q-20, 2026-12-23)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-419"
+      ],
+      "owns": [
+        "packages/contracts/src/checks/**",
+        "apps/web/src/features/checks/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "contract default 1, existing checks unchanged",
+        "K1 and the check list warn when run_from locations < min_locations",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-424",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Leaked-password check against an offline list (owner answer Q-12, 2026-12-23): password_leaked on sign-up, reset and change",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/auth/**",
+        "packages/core/src/config/credentials.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "offline list bundled (license checked, size reasonable), no network call",
+        "password_leaked on sign-up, reset and change",
+        "web shows the existing text",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

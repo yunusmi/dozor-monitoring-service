@@ -31,7 +31,9 @@ recommendations in `docs/OWNER_QUESTIONS.md`**. The product spec is in git since
 - Work strictly from the design handoff and the coverage map `docs/COVERAGE.md`. Remaining spec features first.
 - **No invented tasks.** Review minors go to `docs/MINORS.md`, batched for the end. Only security or data-correctness findings get a
   task ("found during T-NNN") or are fixed before the merge.
-- Faster waves: larger coherent tasks, several agents in parallel (2-5), one review round for low-risk code, migration tasks one at a time.
+- Faster waves: larger coherent tasks, several agents in parallel (2-5), one review round for low-risk code. Migration tasks may run in parallel
+  (owner, 2026-12-23) at most two at a time: each gets its own migration number and narrow owns, runs only targeted DB tests, and
+  merges one by one (recorded catalog hashes re-checked after each merge); free RAM is the limit.
 - Flow per task: claim → worktree `.claude/worktrees/T-NNN` on `feat/T-NNN-slug` → implementer → IN_REVIEW → `reviewer` agent → the
   orchestrator runs the tests and `check-diff` → CONFIGURED with evidence → decision row in DECISIONS.md, minors in MINORS.md, owner
   questions in OWNER_QUESTIONS.md → merge into main. The executor never approves its own review; a post-review commit is confirmed by

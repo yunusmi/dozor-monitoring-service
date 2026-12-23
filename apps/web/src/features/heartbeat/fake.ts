@@ -34,6 +34,8 @@ export interface FakeHeartbeatOptions {
   delayMs?: number;
   checks?: 'none';
   serviceEnvIds?: string[];
+  /** `managed_by` of the service (default null: managed by hand). */
+  managedBy?: string | null;
 }
 
 export function sampleRuns(now = Date.now()): HeartbeatRun[] {
@@ -69,7 +71,7 @@ export function createFakeHeartbeatSource(options: FakeHeartbeatOptions = {}): F
     check: { id: CHECK_ID, serviceId: SERVICE_ID, cron: '0 2 * * *', tz: 'Europe/Moscow', graceMin: 15, envIds: null, ...options.check },
     async load(): Promise<HeartbeatPage> {
       await enter('load');
-      return { serviceName: 'billing-nightly', serviceEnvIds: fake.serviceEnvIds, checks: served() };
+      return { serviceName: 'billing-nightly', serviceEnvIds: fake.serviceEnvIds, managedBy: options.managedBy ?? null, checks: served() };
     },
     async runs() {
       await enter('runs');

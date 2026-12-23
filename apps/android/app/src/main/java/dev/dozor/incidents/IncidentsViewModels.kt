@@ -6,6 +6,8 @@ import dev.dozor.core.api.ApiErrorCode
 import dev.dozor.core.api.ApiException
 import dev.dozor.core.offline.OfflineCache
 import dev.dozor.core.offline.OfflineStatus
+import dev.dozor.services.ChartWindow
+import dev.dozor.services.ResultBucket
 import dev.dozor.widgets.IncidentWidgetData
 import dev.dozor.widgets.WidgetSink
 import kotlinx.coroutines.CancellationException
@@ -238,7 +240,49 @@ data class IncidentDetailState(
      * Actions still go through the repository, so they are sent or queued like any other (T-394 offline queue).
      */
     val partial: Boolean = false,
+    /** T-398: the minutes of the root check (D4 sparkline); null before the first answer, for a manual incident, or without a check. */
+    val spark: SparkState? = null,
+    /** T-398: the status-page update being written (kept until it was published, never lost on a failure). */
+    val statusDraft: String = "",
+    val statusState: StatusPageState = StatusPageState.INVESTIGATING,
+    val statusBusy: Boolean = false,
+    val statusNotice: StatusOutcome? = null,
+    /** The last update without a definite answer: the next press of the same update resends its body and key. */
+    val pendingStatus: PendingStatus? = null,
 )
+
+/** The sparkline data of [checkId] over [window]. */
+data class SparkState(val checkId: String, val window: ChartWindow, val buckets: List<ResultBucket>)
+
+/** The pure rules of the D4 sparkline and of the status-page state changes (the view model only runs the calls). */
+object IncidentChartLogic {
+    /** The check to draw: the root check of an incident a check opened; none for a manual one. */
+    fun checkOf(incident: Incident): String? = if (incident.manual) null else incident.rootCheckId?.takeIf { it.isNotBlank() }
+
+    /** The window ends now while the incident is open, at its resolution once resolved (the last 30 minutes of the outage). */
+    fun windowOf(incident: Incident, nowMillis: Long): ChartWindow {
+        val resolved = incident.resolvedAtMillis
+        val end = if (incident.status == IncidentStatus.RESOLVED && resolved != null && resolved <= nowMillis) resolved else nowMillis
+        return ChartWindow.sparkline(end)
+    }
+
+    /** A resolved incident's window never moves: read it once. An open one is read again with every refresh. */
+    fun needsRead(current: SparkState?, checkId: String, window: ChartWindow, resolved: Boolean): Boolean =
+        !(resolved && current != null && current.checkId == checkId && current.window == window)
+
+    fun startedStatus(s: IncidentDetailState, attempt: PendingStatus): IncidentDetailState =
+        s.copy(statusBusy = true, statusNotice = null, pendingStatus = attempt)
+
+    /** Published: the draft is cleared. Otherwise it stays; an answer that was not definite keeps the attempt for the next press. */
+    fun finishedStatus(s: IncidentDetailState, outcome: StatusOutcome, attempt: PendingStatus): IncidentDetailState =
+        s.copy(
+            statusBusy = false,
+            statusNotice = outcome,
+            pendingStatus = StatusPageLogic.pendingAfter(outcome, attempt),
+            statusDraft = if (outcome == StatusOutcome.Published) "" else s.statusDraft,
+            statusState = if (outcome == StatusOutcome.Published) StatusPageState.INVESTIGATING else s.statusState,
+        )
+}
 
 /** The row of the list that stands in for an incident whose screen cannot be loaded without a connection (T-397). */
 data class IncidentPlaceholder(val incident: Incident, val dataAtMillis: Long)
@@ -274,6 +318,7 @@ class IncidentDetailViewModel(
     /** The row of the list, shown when the first load finds no connection (T-397); dropped when the scope moves. */
     initialPlaceholder: IncidentPlaceholder? = null,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val newKey: () -> String = { java.util.UUID.randomUUID().toString() },
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(IncidentDetailState())
@@ -283,6 +328,7 @@ class IncidentDetailViewModel(
     val queued get() = repo.queued
 
     private var job: Job? = null
+    private var sparkJob: Job? = null
 
     @Volatile
     private var placeholder: IncidentPlaceholder? = initialPlaceholder?.takeIf { it.incident.id == incidentId }
@@ -299,6 +345,7 @@ class IncidentDetailViewModel(
                 if (g != seen) {
                     seen = g
                     job?.cancel()
+                    sparkJob?.cancel()
                     stale = true
                     placeholder = null // it belongs to the old scope as well
                     _state.value = IncidentDetailState(loading = false) // nothing of the old session stays, the screen is going away
@@ -328,6 +375,7 @@ class IncidentDetailViewModel(
                 val at = clock()
                 _state.update { it.copy(detail = detail, loading = false, error = null, dataAtMillis = at, partial = false) }
                 repo.connectionRestored()
+                loadSpark(detail.incident)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
@@ -365,5 +413,63 @@ class IncidentDetailViewModel(
 
     fun dismissNotice() {
         _state.update { it.copy(notice = null) }
+    }
+
+    /** T-398: reads the sparkline of the incident's root check. A failed read keeps what is shown (the chart is decoration). */
+    private fun loadSpark(incident: Incident) {
+        val checkId = IncidentChartLogic.checkOf(incident)
+        if (checkId == null) {
+            _state.update { it.copy(spark = null) }
+            return
+        }
+        val window = IncidentChartLogic.windowOf(incident, clock())
+        val resolved = incident.status == IncidentStatus.RESOLVED
+        if (!IncidentChartLogic.needsRead(_state.value.spark, checkId, window, resolved)) return
+        val generation = scopeGeneration.value
+        sparkJob?.cancel()
+        sparkJob = viewModelScope.launch {
+            try {
+                val buckets = repo.results(checkId, incident.envId, window)
+                if (generation != scopeGeneration.value) return@launch
+                _state.update { it.copy(spark = SparkState(checkId, window, buckets)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                // no sparkline update; the incident itself is shown as before
+            }
+        }
+    }
+
+    fun setStatusDraft(text: String) {
+        _state.update { it.copy(statusDraft = text.take(StatusPageRules.MAX_MESSAGE)) }
+    }
+
+    fun setStatusState(value: StatusPageState) {
+        _state.update { it.copy(statusState = value) }
+    }
+
+    fun dismissStatusNotice() {
+        _state.update { it.copy(statusNotice = null) }
+    }
+
+    /**
+     * T-398: publishes the draft to the status page, never through the offline queue. Nothing is sent while another publish runs, while
+     * the sheet would not offer it ([StatusPageRules.offered]) or for a message the rules refuse (the sheet shows why).
+     */
+    fun publishStatus() {
+        val s = _state.value
+        if (s.statusBusy) return
+        val incident = s.detail?.incident ?: return
+        if (!StatusPageRules.offered(incident, s.partial, s.error)) return
+        val message = StatusPageRules.check(s.statusDraft) as? StatusMessage.Ok ?: return
+        val generation = scopeGeneration.value
+        val attempt = StatusPageLogic.attempt(s.pendingStatus, incidentId, s.statusState, message.text, newKey)
+        _state.update { IncidentChartLogic.startedStatus(it, attempt) }
+        viewModelScope.launch {
+            val outcome = repo.publishStatus(attempt)
+            if (generation != scopeGeneration.value) return@launch // another session or company: nothing of it is shown
+            _state.update { IncidentChartLogic.finishedStatus(it, outcome, attempt) }
+            load(silent = true) // the timeline gets the status_page event, or shows that nothing changed
+        }
     }
 }

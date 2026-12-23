@@ -249,6 +249,8 @@ data class IncidentDetailState(
     val statusNotice: StatusOutcome? = null,
     /** The last update without a definite answer: the next press of the same update resends its body and key. */
     val pendingStatus: PendingStatus? = null,
+    /** T-405: what the last "Позвать на помощь" came to; null when there is nothing to say. */
+    val helpNotice: HelpOutcome? = null,
 )
 
 /** The sparkline data of [checkId] over [window]. */
@@ -389,7 +391,7 @@ class IncidentDetailViewModel(
         if (_state.value.busy) return
         // The level the screen shows: a second tap, or a retry after a lost answer, then cannot page one level more.
         val expectLevel: Int? = if (kind == IncidentAction.ESCALATE) _state.value.detail?.incident?.escalationLevel else null
-        _state.update { it.copy(busy = true, notice = null) }
+        _state.update { it.copy(busy = true, notice = null, helpNotice = null) }
         viewModelScope.launch {
             val notice: ActionNotice = when (val outcome = repo.perform(kind, incidentId, minutes, text, expectLevel)) {
                 ActionOutcome.Sent -> ActionNotice.Sent(kind)
@@ -413,6 +415,31 @@ class IncidentDetailViewModel(
 
     fun dismissNotice() {
         _state.update { it.copy(notice = null) }
+    }
+
+    /**
+     * T-405: pages the next escalation level and writes [note] ("help requested by X", composed by the screen in the person's
+     * language) to the timeline ([IncidentsRepository.callHelp]). The level sent is the one on screen, so a second press after the level
+     * moved pages nobody. Nothing is sent while another action runs or for an incident that is not open.
+     */
+    fun callHelp(note: String) {
+        val s = _state.value
+        if (s.busy) return
+        val incident = s.detail?.incident ?: return
+        if (!HelpRules.offered(incident)) return
+        val generation = scopeGeneration.value
+        _state.update { it.copy(busy = true, notice = null, helpNotice = null) }
+        viewModelScope.launch {
+            val outcome = repo.callHelp(incidentId, incident.escalationLevel, note)
+            if (generation != scopeGeneration.value) return@launch // another session or company: its state was wiped
+            _state.update { it.copy(busy = false, helpNotice = outcome) }
+            if (outcome !is HelpOutcome.Queued && outcome !is HelpOutcome.NotSaved) load(silent = true) // what the server says now
+            if (outcome is HelpOutcome.Paged) onActed()
+        }
+    }
+
+    fun dismissHelpNotice() {
+        _state.update { it.copy(helpNotice = null) }
     }
 
     /** T-398: reads the sparkline of the incident's root check. A failed read keeps what is shown (the chart is decoration). */

@@ -88,8 +88,35 @@ describe('A2: the incident', () => {
     const rows = sampleIncidents(T0).map((r) => ({ ...r, ai_summary: null }));
     await openIncident(WAITING, OWNER, fakeOf({}, rows));
     const summary = await screen.findByRole('region', { name: 'Сводка' });
-    expect(within(summary).getByText(/Сводки пока нет/)).toBeTruthy();
+    expect(within(summary).getByText('Сводки нет.')).toBeTruthy();
     expect(within(summary).queryByRole('button')).toBeNull();
+  });
+  it('AI off for the company or its region (T-082): no summary card and no AI controls at all', async () => {
+    const rows = sampleIncidents(T0).map((r) => ({ ...r, ai_summary: { state: 'unavailable', reason: 'company_off' } }));
+    await openIncident(WAITING, OWNER, fakeOf({}, rows));
+    expect(await screen.findByRole('button', { name: 'Беру' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Сводка' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Текст для статус-страницы' })).toBeNull();
+  });
+  it('pending and failed say so; the sources of the API carry their kind (T-082)', async () => {
+    const with_ = (doc: ReturnType<typeof sampleIncidents>[number]['ai_summary']) => sampleIncidents(T0).map((r) => ({ ...r, ai_summary: doc }));
+    await openIncident(WAITING, OWNER, fakeOf({}, with_({ state: 'pending' })));
+    expect(within(await screen.findByRole('region', { name: 'Сводка' })).getByText(/Сводка готовится/)).toBeTruthy();
+    cleanup();
+    await openIncident(WAITING, OWNER, fakeOf({}, with_({ state: 'failed' })));
+    expect(within(await screen.findByRole('region', { name: 'Сводка' })).getByText(/Не удалось собрать сводку/)).toBeTruthy();
+    cleanup();
+    const ready = {
+      state: 'ready', happening: 'Шлюз отвечает 503.', cause: 'Возможно, из-за деплоя 1.4.2.', actions: ['Откатить'], sources: ['gateway · http', 'gateway 1.4.2', 'INC-12'],
+      source_refs: [{ kind: 'check', id: uuid(1), label: 'gateway · http' }, { kind: 'deploy', id: uuid(2), label: 'gateway 1.4.2' }, { kind: 'incident', id: uuid(3), label: 'INC-12' }],
+      updated_at: new Date(T0).toISOString(),
+    };
+    await openIncident(WAITING, OWNER, fakeOf({}, with_(ready)));
+    const summary = await screen.findByRole('region', { name: 'Сводка' });
+    expect(within(summary).getByText('проверка: gateway · http')).toBeTruthy();
+    expect(within(summary).getByText('деплой: gateway 1.4.2')).toBeTruthy();
+    expect(within(summary).getByText('похожий инцидент: INC-12')).toBeTruthy();
+    expect(within(summary).getByText('Возможно, из-за деплоя 1.4.2.')).toBeTruthy();
   });
   it('a stranger id and a missing incident are the same "no such incident" screen', async () => {
     await openIncident('history');

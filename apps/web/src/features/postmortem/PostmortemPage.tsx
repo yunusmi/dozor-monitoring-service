@@ -200,7 +200,9 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
       },
       (error) => {
         aiAction.settle(error);
-        return isApiError(error) && (error.status === 403 || error.status === 404 || error.status === 501) ? 'aiUnavailable' : null;
+        // 409 ai_unavailable: AI off for the company or its region (T-082); the statuses are the earlier assumption (source.ts item 2)
+        const off = isApiError(error) && (error.code === 'ai_unavailable' || error.status === 403 || error.status === 404 || error.status === 501);
+        return off ? 'aiUnavailable' : null;
       },
     );
   };
@@ -258,6 +260,8 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
   const editable = known !== null && isEditable(known);
   const next = transitions(status);
   const editing = edit !== null;
+  // Q-13: AI off for the company or its region (the server says so in the incident) hides the AI controls
+  const aiShown = ctx.aiOff !== true;
   const hasOwners = pm !== null && pm.tasks.some((x) => x.ownerId !== null);
 
   let body;
@@ -280,7 +284,7 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
         action={manage ? (
           <div className="pm-empty-actions">
             <Button variant="secondary" onClick={startEmpty}>{t('emptyStart')}</Button>
-            <Button variant="ghost" icon={<Sparkle size={16} aria-hidden="true" />} onClick={askAi}>{t('aiDraft')}</Button>
+            {aiShown && <Button variant="ghost" icon={<Sparkle size={16} aria-hidden="true" />} onClick={askAi}>{t('aiDraft')}</Button>}
           </div>
         ) : undefined}
       />
@@ -321,8 +325,8 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
             <>
               <Button variant="primary" loading={busy} onClick={saveEdit}>{t('save')}</Button>
               <Button variant="ghost" disabled={busy} onClick={() => { if (dirty) openDialog('discard'); else { setEdit(null); setFocusHeading((n) => n + 1); } }}>{t('cancel')}</Button>
-              {editable || pm === null ? <Button variant="ghost" icon={<Sparkle size={16} aria-hidden="true" />} disabled={busy} onClick={askAi}>{t('aiDraft')}</Button> : null}
-              <p className="pm-quiet">{t('aiDraftNote')}</p>
+              {aiShown && (editable || pm === null) ? <Button variant="ghost" icon={<Sparkle size={16} aria-hidden="true" />} disabled={busy} onClick={askAi}>{t('aiDraft')}</Button> : null}
+              {aiShown && <p className="pm-quiet">{t('aiDraftNote')}</p>}
             </>
           ) : (
             pm !== null && manage && (
@@ -331,7 +335,7 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
                 {next.includes('review') && <Button variant="secondary" loading={busy} onClick={() => { move('review'); }}>{t('toReview')}</Button>}
                 {next.includes('published') && <Button variant="primary" disabled={busy} onClick={() => { openDialog('publish'); }}>{t('publish')}</Button>}
                 {next.includes('draft') && <Button variant="ghost" loading={busy} onClick={() => { move('draft'); }}>{t('toDraft')}</Button>}
-                {editable && <Button variant="ghost" icon={<Sparkle size={16} aria-hidden="true" />} disabled={busy} onClick={askAi}>{t('aiDraft')}</Button>}
+                {aiShown && editable && <Button variant="ghost" icon={<Sparkle size={16} aria-hidden="true" />} disabled={busy} onClick={askAi}>{t('aiDraft')}</Button>}
                 {known === 'published' && <p className="pm-quiet">{t('readOnlyPublished')}</p>}
               </>
             )

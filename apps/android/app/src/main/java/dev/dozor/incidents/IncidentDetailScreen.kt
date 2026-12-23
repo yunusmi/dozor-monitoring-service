@@ -65,7 +65,7 @@ import kotlinx.coroutines.delay
 private const val AUTO_REFRESH_MILLIS = 15_000L
 private const val NOTE_MAX = 4000
 
-private enum class SheetPage { MENU, SNOOZE, NOTE, RESOLVE, STATUS }
+private enum class SheetPage { MENU, SNOOZE, NOTE, RESOLVE, STATUS, HELP }
 
 /**
  * D4: tags, title, the escalation countdown, the timeline, and the actions in a bottom sheet.
@@ -80,6 +80,11 @@ fun IncidentDetailScreen(
     /** The person's role and environment scope in the company of [vm]; they only hide what the server would refuse (T-398). */
     role: CompanyRole = CompanyRole.UNKNOWN,
     scope: EnvScope = EnvScope.Unknown,
+    /**
+     * T-405: the signed-in person as the note of "Позвать на помощь" names them ([HelpRules.requesterOf]). Null: the note names
+     * nobody (the server still records the author as `actor_id`).
+     */
+    requester: String? = null,
 ) {
     val state by vm.state.collectAsState()
     val queued by vm.queued.collectAsState()
@@ -130,12 +135,14 @@ fun IncidentDetailScreen(
                     onOpenActions = { sheetOpen = true },
                     onDismissNotice = vm::dismissNotice,
                     onDismissStatusNotice = vm::dismissStatusNotice,
+                    onDismissHelpNotice = vm::dismissHelpNotice,
                 )
             }
         }
     }
 
     val shown = detail
+    val helpNote =if (requester != null) stringResource(R.string.help_note, requester) else stringResource(R.string.help_note_anonymous)
     if (sheetOpen && shown != null) {
         ActionsSheet(
             incident = shown.incident,
@@ -160,6 +167,15 @@ fun IncidentDetailScreen(
                     vm.publishStatus()
                 },
             ),
+            help = HelpSheetModel(
+                permitted = HelpRules.permitted(role, scope, shown.incident),
+                waiting = HelpRules.pending(queued, shown.incident.id),
+                note = helpNote,
+                onConfirm = {
+                    sheetOpen = false
+                    vm.callHelp(helpNote)
+                },
+            ),
         )
     }
 }
@@ -174,6 +190,7 @@ private fun DetailBody(
     onOpenActions: () -> Unit,
     onDismissNotice: () -> Unit,
     onDismissStatusNotice: () -> Unit,
+    onDismissHelpNotice: () -> Unit,
 ) {
     val c = Dozor.colors
     val incident = detail.incident
@@ -219,6 +236,7 @@ private fun DetailBody(
 
         state.notice?.let { NoticeBlock(it, state.noteDraft, onDismissNotice) }
         state.statusNotice?.let { StatusNoticeBlock(it, state.statusDraft, onDismissStatusNotice) }
+        state.helpNotice?.let { HelpNoticeBlock(it, onDismissHelpNotice) }
         waiting.forEach {
             Text(
                 stringResource(R.string.queued_for_incident, stringResource(it.kind.labelRes())),
@@ -332,6 +350,7 @@ private fun ActionsSheet(
     onDismiss: () -> Unit,
     onAct: (IncidentAction, Int?, String?) -> Unit,
     status: StatusSheetModel,
+    help: HelpSheetModel,
 ) {
     val c = Dozor.colors
     var pageName by rememberSaveable { mutableStateOf(SheetPage.MENU.name) }
@@ -375,8 +394,22 @@ private fun ActionsSheet(
                             IncidentAction.SNOOZE -> SheetItem(R.drawable.ph_clock, R.string.action_snooze, R.string.action_snooze_hint, !busy) {
                                 pageName = SheetPage.SNOOZE.name
                             }
-                            IncidentAction.NOTE -> SheetItem(R.drawable.ph_chat_text, R.string.action_note, null, !busy) {
-                                pageName = SheetPage.NOTE.name
+                            IncidentAction.NOTE -> {
+                                SheetItem(R.drawable.ph_chat_text, R.string.action_note, null, !busy) {
+                                    pageName = SheetPage.NOTE.name
+                                }
+                                // T-405 (D4, after the note as in the mockup): open incidents only; without the right it is shown
+                                // disabled with the reason. Offline it is offered: the escalation and the note queue.
+                                if (HelpRules.offered(incident)) {
+                                    val hint = when {
+                                        !help.permitted -> R.string.action_help_denied
+                                        help.waiting -> R.string.action_help_waiting
+                                        else -> R.string.action_help_hint
+                                    }
+                                    SheetItem(R.drawable.ph_user, R.string.action_help, hint, help.permitted && !help.waiting && !busy) {
+                                        pageName = SheetPage.HELP.name
+                                    }
+                                }
                             }
                             IncidentAction.RESOLVE -> SheetItem(R.drawable.ph_check_circle, R.string.action_resolve, null, !busy) {
                                 pageName = SheetPage.RESOLVE.name
@@ -419,6 +452,18 @@ private fun ActionsSheet(
                     DozorTextButton(stringResource(R.string.cancel), onClick = { pageName = SheetPage.MENU.name })
                 }
                 SheetPage.STATUS -> StatusPageForm(status, onCancel = { pageName = SheetPage.MENU.name })
+                SheetPage.HELP -> {
+                    Text(stringResource(R.string.help_title), style = Dozor.type.section, color = c.text, modifier = Modifier.padding(vertical = DozorSpacing.s3))
+                    Text(stringResource(R.string.help_body), style = Dozor.type.body, color = c.textSecondary)
+                    Text(help.note, style = Dozor.type.body, color = c.text, modifier = Modifier.padding(top = DozorSpacing.s2))
+                    DozorButton(
+                        stringResource(R.string.help_confirm),
+                        onClick = help.onConfirm,
+                        enabled = help.permitted && !help.waiting && HelpRules.offered(incident) && !busy,
+                        modifier = Modifier.padding(top = DozorSpacing.s4),
+                    )
+                    DozorTextButton(stringResource(R.string.cancel), onClick = { pageName = SheetPage.MENU.name })
+                }
             }
         }
     }
@@ -436,6 +481,56 @@ private class StatusSheetModel(
     val onStateChange: (StatusPageState) -> Unit,
     val onPublish: () -> Unit,
 )
+
+/** T-405: what the sheet needs for "Позвать на помощь": the right ([HelpRules.permitted]) and the note it writes. */
+private class HelpSheetModel(
+    val permitted: Boolean,
+    /** A call for help of this incident still waits in the queue ([HelpRules.pending]): a second one is not offered. */
+    val waiting: Boolean,
+    val note: String,
+    val onConfirm: () -> Unit,
+)
+
+/** The answer of "Позвать на помощь". Success fades after a while; anything else stays until dismissed. */
+@Composable
+private fun HelpNoticeBlock(outcome: HelpOutcome, onDismiss: () -> Unit) {
+    val c = Dozor.colors
+    val ok = outcome is HelpOutcome.Paged && outcome.note == NoteFate.Sent
+    if (ok) {
+        LaunchedEffect(outcome) {
+            delay(4000)
+            onDismiss()
+        }
+    }
+    val text = when (outcome) {
+        is HelpOutcome.Paged -> when (val note = outcome.note) {
+            NoteFate.Sent -> stringResource(R.string.help_paged)
+            NoteFate.Queued -> stringResource(R.string.help_paged_note_queued)
+            is NoteFate.Failed -> stringResource(
+                R.string.help_paged_note_failed,
+                note.code?.let { stringResource(it.incidentMessageRes()) } ?: stringResource(R.string.help_note_not_saved),
+            )
+        }
+        HelpOutcome.NobodyPaged -> stringResource(R.string.help_nobody)
+        is HelpOutcome.AlreadyAtLevel -> stringResource(R.string.help_already_at_level, outcome.level)
+        HelpOutcome.AlreadyWaiting -> stringResource(R.string.action_help_waiting)
+        is HelpOutcome.Queued -> stringResource(if (outcome.noteSaved) R.string.help_queued else R.string.help_queued_note_not_saved)
+        is HelpOutcome.Rejected -> stringResource(R.string.help_rejected, stringResource(outcome.code.incidentMessageRes()))
+        HelpOutcome.NotSaved -> stringResource(R.string.help_not_saved)
+        HelpOutcome.SessionEnded -> stringResource(R.string.help_rejected, stringResource(ApiErrorCode.UNAUTHENTICATED.incidentMessageRes()))
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .border(1.dp, if (ok) c.outline else c.accent, Dozor.shapes.md)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .padding(DozorSpacing.s4),
+        verticalArrangement = Arrangement.spacedBy(DozorSpacing.s1),
+    ) {
+        Text(text, style = Dozor.type.body, color = if (ok) c.textSecondary else c.onProblem)
+        DozorTextButton(stringResource(R.string.rejected_ok), onClick = onDismiss)
+    }
+}
 
 /** The web dialog of the incident page, as a sheet page: the state, the message, "Опубликовать". */
 @Composable

@@ -13868,7 +13868,8 @@
         "apps/api/src/modules/telegram/README.md",
         "packages/crypto/src/keyring/**",
         "apps/worker/src/worker.ts",
-        "apps/api/src/modules/status/status.integration.ts"
+        "apps/api/src/modules/status/status.integration.ts",
+        "packages/contracts/src/endpoint-table.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -15918,8 +15919,7 @@
       "owns": [
         "packages/contracts/src/oncall/**",
         "apps/api/src/modules/oncall/**",
-        "apps/web/src/features/oncall/**",
-        "packages/contracts/src/endpoint-table.ts"
+        "apps/web/src/features/oncall/**"
       ],
       "status": "VERIFIED",
       "acceptance": [

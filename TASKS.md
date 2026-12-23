@@ -280,7 +280,7 @@
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 | T-425 | E-mail the previous account when its Telegram moves to another Dozor account (owner answer Q-136, 2026-12-23; found during T-371) | backend | T-371, T-427 | 🔍 IN_REVIEW |  |  |
 | T-434 | Mail abuse limits on public auth routes (found during T-121): a per-client window shared by signup, verify-email resend and password forgot, a global budget for mail to new addresses, and the same ti… | backend |  | 🔍 IN_REVIEW |  |  |
-| T-435 | Public surface hardening (found during T-121): public API CORS for GET/HEAD only, HSTS on Caddy and the static/status servers, strict STATUS_LINK_KEYS parsing, more credential header names forced to … | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-435 | Public surface hardening (found during T-121): public API CORS for GET/HEAD only, HSTS on Caddy and the static/status servers, strict STATUS_LINK_KEYS parsing, more credential header names forced to … | backend |  | 🔍 IN_REVIEW |  |  |
 | T-436 | Encryption key rotation (found during T-121): the runbook gives the safe 4-step order from keyring.ts and a re-encryption job re-wraps every envelope under the active key with a per-key report | backend |  | 🔍 IN_REVIEW |  |  |
 | T-437 | Manual incidents read the escalation policy in one statement (found during the T-275 review): apps/api incidents/policy.ts readPolicy still reads head and steps in two statements, so a concurrent PAT… | backend |  | 🟡 IN_PROGRESS |  |  |
 

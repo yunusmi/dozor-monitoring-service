@@ -16203,7 +16203,7 @@
         "apps/web/src/features/checks/model.ts",
         "apps/web/src/features/checks/contract.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "CORS preflight refuses POST on /public",
         "Strict-Transport-Security sent",

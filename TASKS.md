@@ -279,7 +279,6 @@
 | T-375 | Web defects found by the E2E run (found during T-120): D5 empty-state CTAs /schedules/new and /agents/new lead to 404; D7 the SLO dialog sends limit/cursor to GET /services/{id}/checks (400); D4 Forb… | frontend |  | ⚙️ CONFIGURED | bc99cd60; web unit 2306, reviewer targeted 490/490 on the merged branch; check-diff OK; gate GREEN |  |
 | T-376 | Light theme contrast (found during T-120, Q-45): token pairs failing WCAG AA (app switcher env, notes, hints, onboarding counters, auth divider) retuned; D12 dark theme: the submit button of the new … | frontend |  | ⚙️ CONFIGURED | review r1 changes, r2 CONFIRMED; 10256358: ui 128 browser + contrast 18, web 2306, admin 56, site 23, status 115; E2E desktop-light/dark on t376a: no color-contrast violation (6 failures are D14 axe … | Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA) |
 | T-381 | BL 7 / Q1: status-page subscriptions by Telegram and webhook (today 400 unsupported), with delivery (handoff gap, coverage re-audit 2026-12-21) | backend | T-372 | ⬜ TODO |  |  |
-| T-383 | BL 1: owner transfers company ownership (core org.transfer_ownership exists; no contract, route or screen) (handoff gap, coverage re-audit 2026-12-21) | backend | T-382 | 🔍 IN_REVIEW | 15573aac; gate RED only on the missing endpoint-table row (file owned by T-367; row supplied) |  |
 | T-385 | Snooze mutes only non-critical notices (owner answer Q-40); SNOOZE_INTERIM mutes critical repeats and escalation too (handoff gap, coverage re-audit 2026-12-21) | backend | T-369 | ⚙️ CONFIGURED | review r1 ACCEPT; 115b1460 worker unit 1371, escalation IT 19/19 on t385a, gate --base main GREEN |  |
 | T-387 | On-call: edit layer settings (rotation length, handover time, restrictions) - API endpoint and web R1 (handoff gap, coverage re-audit 2026-12-21) | backend | T-386, T-367 | ⬜ TODO |  |  |
 | T-399 | iOS parity (needs a Mac): X-Dozor-Org and company picker, token refresh and server sign-out, QR sign-in, status-page update, charts, calendar, persistent offline cache, recipient guard (handoff gap, … | mobile |  | ⛔ BLOCKED |  | no Mac (owner sold it, 2026-12-14) |
@@ -291,11 +290,12 @@
 | T-416 | Store and honour the personal M5 Recovery switch (found during T-392): table user_notification_settings (migration 0004-17), GET/PUT /me/notification-rules read and write recovery with audit, the wor… | backend | T-392 | 🟡 IN_PROGRESS | a91d84e1; migration up/down/up on t416a; db 629, api alerting 99, worker notifier 617 unit; alerting.integration 43, notifier.integration 12, db catalog+models+rls 1763; gate --skip-native GREEN |  |
 | T-418 | Heartbeat page schedule save asks about Terraform like K1 (found during T-402, Q-124): HeartbeatPage saves PATCH /checks/:id with no managed-by-Terraform note or confirmation | frontend | T-402 | 🔍 IN_REVIEW | e197fef9; heartbeat 32/32, web lint+typecheck OK, gate GREEN in worktree |  |
 | T-419 | Web K1 shows the outcomes of a test through an agent (found during T-410): the agent location no longer answers 409 invalid_state; show agent_offline, timeout, busy, unsupported, agent_error, secret_… | frontend |  | 🟡 IN_PROGRESS |  |  |
-| T-420 | Ownership transfer hardening (owner answer Q-135, 2026-12-23; found during T-383): the transfer asks for the second factor or the password, both the old and the new owner get an e-mail through the ou… | backend | T-383 | ⬜ TODO |  |  |
+| T-420 | Ownership transfer hardening (owner answer Q-135, 2026-12-23; found during T-383): the transfer asks for the second factor or the password, both the old and the new owner get an e-mail through the ou… | backend | T-383 | 🟡 IN_PROGRESS |  |  |
 | T-421 | Android M5: switching a severity off keeps a minimal push-only personal rule instead of deleting it (owner answer Q-133, 2026-12-23; iOS parity with T-399) | mobile |  | 🟡 IN_PROGRESS |  |  |
-| T-422 | Infrastructure checks: a complete 401 or 403 of the target is a failure that alerts, not no data (owner answer Q-59 part, 2026-12-23) | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-422 | Infrastructure checks: a complete 401 or 403 of the target is a failure that alerts, not no data (owner answer Q-59 part, 2026-12-23) | backend |  | 🔍 IN_REVIEW | 58ee7744; checkers 3267 tests, lint, typecheck; agent and worker typecheck; check-diff OK 9 files |  |
 | T-423 | Default min_locations 1 while v1 has one probe location; a check with fewer locations than its min_locations shows a warning (owner answer Q-20, 2026-12-23) | backend | T-419 | ⬜ TODO |  |  |
 | T-424 | Leaked-password check against an offline list (owner answer Q-12, 2026-12-23): password_leaked on sign-up, reset and change | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-425 | E-mail the previous account when its Telegram moves to another Dozor account (owner answer Q-136, 2026-12-23; found during T-371) | backend | T-371 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -426,7 +426,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 49 — `tasks.mjs render --scope all`
+Closed: 50 — `tasks.mjs render --scope all`
 
 ## Open questions
 

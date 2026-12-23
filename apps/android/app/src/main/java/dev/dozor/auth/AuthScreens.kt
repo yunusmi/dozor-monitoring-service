@@ -72,6 +72,7 @@ fun SignedOutFlow(vm: AuthViewModel, config: AuthFlowConfig) {
                 onCancel = { vm.goTo(AuthStep.SignIn) },
             )
             is AuthStep.Mfa -> MfaScreen(state, vm)
+            is AuthStep.PairConfirm -> PairConfirmScreen(step, state, config, vm)
         }
     }
 }
@@ -133,6 +134,7 @@ private fun SignInScreen(
         imeAction = ImeAction.Done, onImeAction = { vm.signIn(email, password) },
     )
     DozorButton(stringResource(R.string.signin_button), onClick = { vm.signIn(email, password) }, busy = state.busy)
+    PairingEntry(state, vm) // T-403: "или · Сканировать QR из веб-панели"
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.signin_no_account), style = Dozor.type.body, color = Dozor.colors.textSecondary)
         DozorTextButton(stringResource(R.string.signin_to_signup), onClick = { vm.goTo(AuthStep.SignUp) }, enabled = !state.busy)

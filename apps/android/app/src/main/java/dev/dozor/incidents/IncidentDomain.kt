@@ -23,6 +23,9 @@ data class Incident(
     /** Opened by hand, not by a failing check. */
     val manual: Boolean = false,
     val hasPostmortem: Boolean = false,
+    /** T-398: the environment of the incident and the check that opened it (the sparkline reads its results); null when unknown. */
+    val envId: String? = null,
+    val rootCheckId: String? = null,
 ) {
     val isOpen: Boolean get() = status != IncidentStatus.RESOLVED
 }
@@ -50,6 +53,8 @@ fun ApiIncident.toDomain() = Incident(
     escalationLevel = escalationLevel,
     manual = manual,
     hasPostmortem = hasPostmortem,
+    envId = envId,
+    rootCheckId = rootCheckId,
 )
 
 fun ApiIncidentEvent.toEntry() = TimelineEntry(

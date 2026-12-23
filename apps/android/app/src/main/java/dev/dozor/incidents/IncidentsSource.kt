@@ -5,6 +5,10 @@ import dev.dozor.core.api.ApiErrorCode
 import dev.dozor.core.api.ApiException
 import dev.dozor.core.api.ApiPaths
 import dev.dozor.incidents.queue.QueuedAction
+import dev.dozor.services.ChartWindow
+import dev.dozor.services.ResultBucket
+import dev.dozor.services.ResultsWire
+import kotlinx.serialization.json.JsonElement
 
 /**
  * The incidents API as the app sees it. Implementations: [HttpIncidentsSource] (the backend) and, in the `demo` flavor
@@ -25,6 +29,21 @@ interface IncidentsSource {
      * Throws [ApiException] otherwise.
      */
     suspend fun send(action: QueuedAction)
+
+    /**
+     * T-398: `POST /incidents/{id}/status-page` with [body] and [idempotencyKey], in company [org] (null: the current one). A 2xx is
+     * success whatever the body holds. The default (a source without the call, the demo fake) refuses locally with `unsupported`
+     * (status 0, nothing sent): a write that was not implemented must never look published, nor "maybe published".
+     */
+    suspend fun statusPage(incidentId: String, body: StatusPageBody, idempotencyKey: String, org: String?) {
+        throw ApiException(ApiErrorCode.UNSUPPORTED)
+    }
+
+    /**
+     * T-398: `GET /checks/{id}/results?env=&from=&to=&step=1m`, the minutes of the incident's root check (its sparkline), oldest first.
+     * The default answers none (the sparkline is not shown): a read, nothing fails open.
+     */
+    suspend fun results(checkId: String, envId: String?, window: ChartWindow): List<ResultBucket> = emptyList()
 }
 
 class HttpIncidentsSource(private val api: ApiClient) : IncidentsSource {
@@ -72,6 +91,22 @@ class HttpIncidentsSource(private val api: ApiClient) : IncidentsSource {
                 api.postUnit(path, NoteBody(text), NoteBody.serializer(), idempotencyKey = key)
             }
         }
+    }
+
+    override suspend fun statusPage(incidentId: String, body: StatusPageBody, idempotencyKey: String, org: String?) {
+        val path = try {
+            ApiPaths.incident(incidentId, "/status-page")
+        } catch (e: IllegalArgumentException) {
+            throw ApiException(ApiErrorCode.VALIDATION_FAILED, field = "params.id", cause = e)
+        }
+        val api = org?.let { this.api.forCompany(it) } ?: this.api
+        api.postUnit(path, body, StatusPageBody.serializer(), idempotencyKey = idempotencyKey)
+    }
+
+    override suspend fun results(checkId: String, envId: String?, window: ChartWindow): List<ResultBucket> {
+        val path = ResultsWire.path(checkId)
+        val query = ResultsWire.query(envId, window.step, window.fromMillis, window.toMillis)
+        return ResultsWire.decode(api.get(path, JsonElement.serializer(), query))
     }
 
     private suspend fun page(query: Map<String, String>): IncidentPage {

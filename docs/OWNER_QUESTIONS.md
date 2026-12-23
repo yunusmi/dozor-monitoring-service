@@ -18,7 +18,7 @@ Interim choices are already built and recorded in docs/DECISIONS.md; each item s
 Full texts of Q-NN are in `.claude/tasks/roadmap.json` (`questions`; 102 of 122 open). The owner answers later; this list is the order.
 
 **Blocking a task (the task cannot start without the answer):**
-- Q-13 (T-082 AI summary, T-235 AI postmortem draft): which AI model, and where it runs for the RU region.
+- ~~Q-13~~ answered 2026-12-23: ru → YandexGPT, eu → Claude, off without keys (T-082, T-235).
 - Q-24 + Q-98 (T-197, T-198, T-207 operator panel): where operator credentials live; how the operator reads across companies under FORCE RLS (recommended: a new login role with audited read-only views).
 - Q-46 (T-167 web screens against the real API): how the company is chosen on paths without {org}, cookie vs token clients, API token scopes, missing endpoints.
 - Q-06 (T-353): checks on a domain whose confirmation was revoked: (a) pause them, recommended; (b) keep running; (c) keep the confirmation.
@@ -204,3 +204,14 @@ Full texts of Q-NN are in `.claude/tasks/roadmap.json` (`questions`; 102 of 122 
 
 ## T-395 (Android M5 switches)
 - Q-133: switching off "Critical" or "Warning" in M5 (iOS and Android) deletes the personal rule of that severity, and under the interim worker policy (withoutRule: all_verified_contacts, T-221) a person without a rule is notified on every verified contact at once - "off" means louder, not silent. The contract cannot express "do not notify me" (a rule needs at least one step). Built (interim): iOS parity, the mapping is one function. Options: (a) "off" keeps a minimal rule (push only); (b) add an explicit "muted" rule to the contract and the worker; (c) hide the severity switches and keep only the X1 rule editor. Recommendation: (a) now, (b) if muting is wanted.
+
+## T-367 (on-call overrides)
+- Q-134: deleting an override (built as the executor chose): (1) an override that has ended cannot be deleted (409), so who was on call stays on record; (2) deleting a running override removes the whole row, its past part included (shortening it to "now" needs an UPDATE grant, a migration); (3) an override made by an accepted swap can be deleted, the swap stays "accepted" and nobody is notified; (4) expected_members on PATCH layers is optional for old clients (the web always sends it). Recommendation: keep (1), (2), (4) as built; for (3) notify both people of the swap later if wanted.
+
+## T-383 (ownership transfer)
+- Q-135: (1) no re-authentication or second factor is asked for the transfer and nobody is notified, so a hijacked owner session can hand the company to a cooperating admin with one request. Recommendation: require the second factor (or the password) for the transfer and e-mail the old and new owner through the outbox. (2) In a company that requires 2FA, the new owner without 2FA is blocked from company pages until they enable it (the policy holds); recommendation: refuse the transfer to an admin without 2FA in such a company. (3) The former owner becomes admin (interim); recommendation: keep.
+
+**Answered 2026-12-23 (owner accepted the recommendations):** Q-24, Q-63, Q-58 (secret part), Q-20, Q-12, Q-23, Q-59 (401/403 part), Q-86, Q-129, Q-130, Q-131, Q-132, Q-133, Q-134, Q-135 - see DECISIONS.md 2026-12-23; tasks T-420..T-424.
+
+## T-371 (Telegram link moves)
+- Q-136: when a Telegram account is linked to a new Dozor account, the previous account loses it silently (no message, no audit on its side; the same as device_claims). A forwarded link could take Telegram alerts away from an on-call person; the only signal is the masked e-mail in the bot's reply. Recommendation: e-mail the previous account "Telegram отключён от вашего аккаунта" through the outbox (small follow-up).

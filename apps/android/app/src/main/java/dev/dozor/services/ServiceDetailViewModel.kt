@@ -49,8 +49,47 @@ data class ServiceDetailState(
     val pendingSilence: PendingSilence? = null,
     /** The same for "Проверить сейчас": the check and the key of the last run without a definite answer. */
     val pendingRun: PendingRun? = null,
+    /** T-398: the 24 h chart of one check (the first of the list, or the row the person tapped); null without checks. */
+    val chart: ChartState? = null,
 ) {
     val failing: Int get() = checks.count { it.state == CheckState.DOWN }
+}
+
+/** The M4 chart of [checkId] over [window]. [buckets] null: not read yet (a re-read of the same check keeps the old bars meanwhile). */
+data class ChartState(
+    val checkId: String,
+    val window: ChartWindow,
+    val buckets: List<ResultBucket>? = null,
+    val loading: Boolean = true,
+    val error: ApiErrorCode? = null,
+)
+
+/** The pure state changes of the M4 chart. */
+object ServiceChartLogic {
+    /** The check to chart: [wanted] while the list still has it, else the first row of the list (failing first), else none. */
+    fun checkToChart(checks: List<ServiceCheck>, wanted: String?): ServiceCheck? =
+        checks.firstOrNull { it.id == wanted } ?: checks.firstOrNull()
+
+    fun requested(s: ServiceDetailState, checkId: String, window: ChartWindow): ServiceDetailState {
+        val keep = s.chart?.takeIf { it.checkId == checkId }?.buckets
+        return s.copy(chart = ChartState(checkId, window, buckets = keep, loading = true, error = null))
+    }
+
+    /** An answer for a check that is no longer the one charted (the person tapped another row meanwhile) is dropped. */
+    fun loaded(s: ServiceDetailState, checkId: String, window: ChartWindow, buckets: List<ResultBucket>): ServiceDetailState {
+        val chart = s.chart ?: return s
+        if (chart.checkId != checkId) return s
+        return s.copy(chart = chart.copy(window = window, buckets = buckets, loading = false, error = null))
+    }
+
+    fun failed(s: ServiceDetailState, checkId: String, code: ApiErrorCode): ServiceDetailState {
+        val chart = s.chart ?: return s
+        if (chart.checkId != checkId) return s
+        return s.copy(chart = chart.copy(loading = false, error = code))
+    }
+
+    /** No checks any more: no chart. */
+    fun cleared(s: ServiceDetailState): ServiceDetailState = s.copy(chart = null)
 }
 
 /** One silence attempt: the body and the `Idempotency-Key` it goes out with, the same on every retry. */
@@ -153,6 +192,7 @@ class ServiceDetailViewModel(
 
     private var loadJob: Job? = null
     private var actionJob: Job? = null
+    private var chartJob: Job? = null
     private var epoch = 0
 
     init {
@@ -164,6 +204,7 @@ class ServiceDetailViewModel(
                     epoch += 1
                     loadJob?.cancel()
                     actionJob?.cancel()
+                    chartJob?.cancel()
                     _state.value = ServiceDetailState()
                 }
             }
@@ -181,6 +222,7 @@ class ServiceDetailViewModel(
                 val checks = source.checks(companyId, serviceId, envId)
                 if (mine != epoch || generation != scopeGeneration.value) return@launch
                 _state.update { ServiceDetailLogic.loaded(it, checks, generation) }
+                chart(_state.value.chart?.checkId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
@@ -189,6 +231,33 @@ class ServiceDetailViewModel(
                 return@launch
             }
             readSilence(mine, generation)
+        }
+    }
+
+    /**
+     * T-398: charts [checkId] (a tapped row) over the last 24 hours; null or a check the list no longer has: the first row. A read
+     * that fails leaves the old bars (if any) with a note; an answer for another check or an older scope is dropped.
+     */
+    fun chart(checkId: String?) {
+        val check = ServiceChartLogic.checkToChart(_state.value.checks, checkId)
+        chartJob?.cancel()
+        if (check == null) {
+            _state.update(ServiceChartLogic::cleared)
+            return
+        }
+        val generation = scopeGeneration.value
+        val window = ChartWindow.day(clock())
+        _state.update { ServiceChartLogic.requested(it, check.id, window) }
+        chartJob = viewModelScope.launch {
+            try {
+                val buckets = source.results(companyId, check.id, envId, window)
+                if (generation != scopeGeneration.value) return@launch
+                _state.update { ServiceChartLogic.loaded(it, check.id, window, buckets) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                if (generation == scopeGeneration.value) _state.update { ServiceChartLogic.failed(it, check.id, e.code) }
+            }
         }
     }
 

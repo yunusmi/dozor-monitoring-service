@@ -99,7 +99,22 @@ export const UpdateAvailable = z.object({
   url: HttpsUrl,
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
 });
-export const ServerToAgent = z.discriminatedUnion('type', [ConfigSync, CheckRunNow, UpdateAvailable]);
+/** The longest test run the server asks of an agent (POST /checks/test, TEST_MAX_TIMEOUT_MS of the API). */
+export const MAX_AGENT_TEST_TIMEOUT_MS = 10_000;
+/**
+ * `check.test` (T-410): run `check` once now, for POST /checks/test, and answer `test.result` with the same `request_id`. The check
+ * is a draft, not a check of config.sync: nothing of it is kept, it is never scheduled and it sends no `result`. It has exactly one
+ * target and `check.id` equals `request_id`. Secret values never travel in it: the config names secrets as config.sync does, and
+ * the agent uses only values it already holds (otherwise its answer is `secret_missing`).
+ */
+export const CheckTest = z.object({
+  type: z.literal('check.test'),
+  request_id: Uuid,
+  check: AgentCheck,
+});
+/** What an agent reads first: a check of a kind it does not know is answered (`unsupported`), never dropped silently. */
+export const CheckTestEnvelope = z.object({ type: z.literal('check.test'), request_id: Uuid, check: z.unknown() });
+export const ServerToAgent = z.discriminatedUnion('type', [ConfigSync, CheckRunNow, CheckTest, UpdateAvailable]);
 export type ServerToAgent = z.infer<typeof ServerToAgent>;
 
 export const Hello = z.strictObject({
@@ -121,5 +136,21 @@ export const CheckResult = z.strictObject({
 export const DiscoveredItem = z.strictObject({ kind: ServiceType, host: text(253, 1), port: z.int().min(1).max(65535) });
 export const DiscoverResult = z.strictObject({ type: z.literal('discover.result'), items: z.array(DiscoveredItem).max(1000) });
 export const AgentHeartbeat = z.strictObject({ type: z.literal('heartbeat') });
-export const AgentToServer = z.discriminatedUnion('type', [Hello, CheckResult, DiscoverResult, AgentHeartbeat]);
+const TestMs = z.number().min(0).max(600_000).nullable();
+/**
+ * The answer of an agent to `check.test` (T-410): the fields of the answer of POST /checks/test (checks TestCheckResponse), bounded
+ * the same way. `error` is a code or a short text (`secret_missing`, `busy`, `timeout`, `unsupported`, the checker's error).
+ */
+export const TestResult = z.strictObject({
+  type: z.literal('test.result'),
+  request_id: Uuid,
+  ok: z.boolean(),
+  status: z.int().min(0).max(999).nullable(),
+  latency_ms: TestMs,
+  phases: z.strictObject({ dns: TestMs, tcp: TestMs, tls: TestMs, ttfb: TestMs }),
+  body_preview: text(4096).nullable(),
+  assertions: z.array(z.strictObject({ name: text(200), ok: z.boolean() })).max(50),
+  error: text(1000).nullable(),
+});
+export const AgentToServer = z.discriminatedUnion('type', [Hello, CheckResult, DiscoverResult, AgentHeartbeat, TestResult]);
 export type AgentToServer = z.infer<typeof AgentToServer>;

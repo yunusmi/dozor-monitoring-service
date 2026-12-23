@@ -1,6 +1,6 @@
 import { rootCertificates } from 'node:tls';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CheckResult } from '@dozor/contracts/agent-protocol';
+import { CheckResult, TestResult } from '@dozor/contracts/agent-protocol';
 import { Agent } from './agent.ts';
 import type { RunContext, RunOutput } from './checks/runners.ts';
 import { Connection, trustedAuthorities, WINDOW_BYTES, WINDOW_COUNT } from './connection/connection.ts';
@@ -233,6 +233,21 @@ describe('agent', () => {
     expect(result).toMatchObject({ check_id: CHECK, env_id: ENV, ok: true, payload: { outcome: 'ok', kind: 'tcp' } });
     expect(Date.parse((result as { payload: { at: string } }).payload.at)).toBeLessThanOrEqual(Date.now());
     await g.waitFor(() => agent.buffer.size === 0);
+  });
+
+  it('answers check.test with test.result of the same request id, sends no result and keeps nothing of the draft', async () => {
+    const { g, agent } = await started();
+    const request = '33333333-3333-4333-8333-333333333333';
+    g.last().socket.send(JSON.stringify({ type: 'check.test', request_id: request, check: { ...tcpCheck, id: request, interval_s: 60 } }));
+    g.last().socket.send(JSON.stringify({ type: 'check.test', request_id: CHECK, check: { ...tcpCheck, kind: 'mysql' } }));
+    const answers = (): { type: string; request_id?: string; error?: unknown }[] => g.last().messages.filter((m): m is { type: string } => (m as { type: string }).type === 'test.result');
+    await g.waitFor(() => answers().length === 2);
+    expect(TestResult.safeParse(answers().find((m) => m.request_id === request)).success).toBe(true);
+    expect(answers().find((m) => m.request_id === request)).toMatchObject({ ok: true, error: null });
+    expect(answers().find((m) => m.request_id === CHECK)).toMatchObject({ ok: false, error: 'unsupported' });
+    expect(g.last().messages.some((m) => (m as { type: string }).type === 'result')).toBe(false);
+    expect(agent.scheduler.size).toBe(0);
+    expect(agent.buffer.size).toBe(0);
   });
 
   it('keeps secrets only in memory and only while a check needs them', async () => {

@@ -1,14 +1,17 @@
 // Messages of the agent protocol (packages/contracts/src/agent-protocol): what the server sends is read here and only here,
 // and nothing leaves the agent without passing the AgentToServer schema.
 import {
+  AgentCheck,
   AgentToServer,
   CheckRunNow,
+  CheckTestEnvelope,
   parseConfigSync,
   SECRET_DELIVERY_DECIDED,
   SecretsDeliver,
   UpdateAvailable,
   type ParsedConfigSync,
 } from '@dozor/contracts/agent-protocol';
+import type { z } from 'zod';
 import { parseBoundedJson, type JsonBounds, type JsonRefusal } from './bounded-json.ts';
 
 /** Largest message of the server, in bytes (the WebSocket refuses a longer frame before it is read). */
@@ -31,6 +34,8 @@ export const SERVER_JSON_BOUNDS: JsonBounds = Object.freeze({
 export type ServerMessage =
   | { readonly type: 'config.sync'; readonly sync: Extract<ParsedConfigSync, { ok: true }> }
   | { readonly type: 'check.run_now'; readonly checkId: string }
+  /** `check`: null when it is not understood (a kind this agent does not know, a broken config); it is answered `unsupported`. */
+  | { readonly type: 'check.test'; readonly requestId: string; readonly check: z.infer<typeof AgentCheck> | null }
   | { readonly type: 'update.available'; readonly version: string }
   | { readonly type: 'secrets.deliver'; readonly secrets: readonly { readonly name: string; readonly envId: string | null; readonly value: string }[] }
   | { readonly type: 'refused'; readonly reason: JsonRefusal | 'not_utf8' | 'not_an_object' | 'unknown_type' | 'invalid' | 'not_decided' };
@@ -70,6 +75,13 @@ export function decodeServerMessage(raw: Buffer | ArrayBuffer | Buffer[] | strin
     case 'check.run_now': {
       const message = CheckRunNow.safeParse(value);
       return message.success ? { type: 'check.run_now', checkId: message.data.check_id } : { type: 'refused', reason: 'invalid' };
+    }
+    case 'check.test': {
+      // Without a request id there is nobody to answer: refused. A check that is not understood is still answered.
+      const envelope = CheckTestEnvelope.safeParse(value);
+      if (!envelope.success) return { type: 'refused', reason: 'invalid' };
+      const check = AgentCheck.safeParse(envelope.data.check);
+      return { type: 'check.test', requestId: envelope.data.request_id.toLowerCase(), check: check.success ? check.data : null };
     }
     case 'update.available': {
       const message = UpdateAvailable.safeParse(value);

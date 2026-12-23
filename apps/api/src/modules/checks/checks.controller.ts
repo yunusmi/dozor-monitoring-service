@@ -8,6 +8,7 @@
 // GET /checks/{id}/heartbeat-url shows it, to people who may change the check, audited (T-209).
 import { Controller, Inject, Optional } from '@nestjs/common';
 import { checksCreate, checksDelete, checksGet, checksHeartbeatUrl, checksList, checksNotRunning, checksResults, checksRunNow, checksTest, checksUpdate, HEARTBEAT_PING_PREFIX, MAX_NOT_RUNNING } from '@dozor/contracts/checks';
+import type { CheckVia } from '@dozor/core/config';
 import { decrypt, encrypt } from '@dozor/crypto/envelope';
 import type { Keyring } from '@dozor/crypto/keyring';
 import { Secret as Hidden } from '@dozor/crypto/redact';
@@ -24,8 +25,20 @@ import { notRunningReason, runEnvIdsOf } from './not-running.ts';
 import { resumeCloudRuns } from './pause.ts';
 import { readResults } from './results.ts';
 import { type AgentRun, RUN_NOW_CAPS, RUN_NOW_GATE, RunNowGate, runNowAnswer, runNowTimedOut } from './run-now.ts';
-import { PROBE_TOOLS, type ProbeTools, refusedAsCleartext, type TestDraft, runsFromTheCloud, TEST_DEFAULT_TIMEOUT_MS, TEST_MAX_TIMEOUT_MS, TEST_PROBE_CAPS, testProbe } from './probe.ts';
-import { assertHeadersUsable, assertLimitedMayUse, lockReferenced, secretRefs, valuesForRun } from './secrets.ts';
+import {
+  agentOfflineAnswer,
+  agentTestProbe,
+  PROBE_TOOLS,
+  type ProbeTools,
+  refusedAsCleartext,
+  type TestDraft,
+  runsFromTheCloud,
+  TEST_DEFAULT_TIMEOUT_MS,
+  TEST_MAX_TIMEOUT_MS,
+  TEST_PROBE_CAPS,
+  testProbe,
+} from './probe.ts';
+import { assertHeadersUsable, assertLimitedMayUse, lockReferenced, secretRefs, valuePlace, valuesForRun } from './secrets.ts';
 import { plannedSslChecks, SSL_DEFAULTS } from './ssl.ts';
 import { readCheckStats, type ShownCheck } from './stats.ts';
 import { subjectOf } from '../services/summary.ts';
@@ -104,9 +117,9 @@ async function checkAgents(tenant: Tenant, runFrom: readonly string[]): Promise<
   });
 }
 
-/** The draft of a test with the host a run uses (as core reads it), never the text as typed. */
-function withNormalisedHost(draft: TestDraft): TestDraft {
-  const host = (value: string): string => hostOrThrow(value, 'cloud', 'body.config.host');
+/** The draft of a test with the host a run uses (as core reads it), never the text as typed. `via`: where it runs from. */
+function withNormalisedHost(draft: TestDraft, via: CheckVia = 'cloud'): TestDraft {
+  const host = (value: string): string => hostOrThrow(value, via, 'body.config.host');
   switch (draft.kind) {
     case 'ssl':
       return { ...draft, config: { ...draft.config, host: host(draft.config.host) } };
@@ -117,15 +130,15 @@ function withNormalisedHost(draft: TestDraft): TestDraft {
     case 'redis':
       return { ...draft, config: { ...draft.config, host: host(draft.config.host) } };
     case 'kafka':
-      return { ...draft, config: { ...draft.config, brokers: normalisedBrokers(draft.config.brokers) } };
+      return { ...draft, config: { ...draft.config, brokers: normalisedBrokers(draft.config.brokers, via) } };
     default:
       return draft;
   }
 }
 
-/** Brokers of a Kafka draft as a run reads them (checkAddresses): `host:port`, the host normalised, an IP address refused. */
-export function normalisedBrokers(brokers: readonly string[]): string[] {
-  const normalised = checkAddresses('kafka', { brokers: [...brokers] }, 'cloud')['brokers'];
+/** Brokers of a Kafka draft as a run reads them (checkAddresses): `host:port`, the host normalised, an IP address refused from the cloud. */
+export function normalisedBrokers(brokers: readonly string[], via: CheckVia = 'cloud'): string[] {
+  const normalised = checkAddresses('kafka', { brokers: [...brokers] }, via)['brokers'];
   if (!Array.isArray(normalised) || normalised.length !== brokers.length) throw new FoundationError('the brokers of a Kafka draft were not normalised');
   return normalised.map((broker) => {
     if (typeof broker !== 'string') throw new FoundationError('a normalised broker is host:port');
@@ -584,9 +597,8 @@ export class ChecksController {
       checkHeartbeat(asJson(draft.config), ctx.now.getTime());
       return { ok: true, status: null, latency_ms: null, phases: { dns: null, tcp: null, tls: null, ttfb: null }, body_preview: null, assertions: [{ name: 'schedule', ok: true }], error: null };
     }
-    // T-384: the agent protocol cannot carry a draft (`check.run_now` names a check of the agent's config.sync, and its `result` has
-    // no request to answer); until it has a test message of its own, a test through an agent is refused here, before anything runs.
-    if (draft.run_from.startsWith('agent:')) throw new ApiError('invalid_state', 'a test through an agent is not available yet', { field: 'body.run_from' });
+    // T-410: a test through an agent runs on the agent (`check.test`), never from the cloud.
+    if (draft.run_from.startsWith('agent:')) return this.agentTestOf(ctx, tenant, draft, envId, service);
     if (!runsFromTheCloud(draft.kind)) throw new ApiError('invalid_state', 'this kind of check cannot be tested from the cloud yet', { field: 'body.kind' });
     const timeoutMs = draft.timeout_ms ?? TEST_DEFAULT_TIMEOUT_MS;
     if (timeoutMs > TEST_MAX_TIMEOUT_MS) throw new ApiError('validation_failed', `a test runs at most ${String(TEST_MAX_TIMEOUT_MS)} ms`, { field: 'body.timeout_ms' });
@@ -625,5 +637,61 @@ export class ChecksController {
     }
     // The audit entry above is committed before the probe sends anything (step 1 ends with this answer).
     return testProbe(this.tools, { draft: run, baseUrl, timeoutMs, secrets: values });
+  }
+
+  /**
+   * A test through an agent (T-410): the agent of this company named in run_from runs the draft once (`check.test`, agents/
+   * check-test.ts) in the steps of the cloud test (rights and secrets checked, audited when it uses secrets, run with no transaction
+   * held). Addresses are judged as for a check through an agent (private addresses allowed; the agent's own networks decide). No
+   * secret value is read or decrypted here: the names must be secrets of the company with a value for the environment (and a limited
+   * caller may use them, Q-58), the agent uses the values it holds. An agent judged offline is answered at once with
+   * `agent_offline` (nothing sent, nothing audited); the rest is in agentTestAnswer.
+   */
+  private async agentTestOf(
+    ctx: RequestContext<typeof checksTest>,
+    tenant: Tenant,
+    draft: Exclude<TestDraft, { readonly kind: 'heartbeat' }>,
+    envId: string,
+    service: StoredService | null,
+  ): Promise<unknown> {
+    const timeoutMs = draft.timeout_ms ?? TEST_DEFAULT_TIMEOUT_MS;
+    if (timeoutMs > TEST_MAX_TIMEOUT_MS) throw new ApiError('validation_failed', `a test runs at most ${String(TEST_MAX_TIMEOUT_MS)} ms`, { field: 'body.timeout_ms' });
+    const agentId = draft.run_from.slice('agent:'.length).toLowerCase();
+    // Only an agent of this company (the tenant scope): another company's agent is the same as none. An agent runs checks only in its
+    // own environments (its config.sync), so a test in another one is refused as well.
+    const agent = await tenant.models.Agent.findOne({ where: { id: agentId }, attributes: ['id', 'status', 'envIds'], transaction: tenant.transaction });
+    if (agent === null) throw new ApiError('validation_failed', 'not an agent of this company', { field: 'body.run_from' });
+    if (!agent.envIds.some((id) => id.toLowerCase() === envId)) throw new ApiError('validation_failed', 'the agent does not run checks in this environment', { field: 'body.env_id' });
+    const commands = this.commands;
+    if (commands === undefined) throw new ApiError('unavailable', 'a test through an agent is not available');
+    this.slots.check(TEST_PROBE_CAPS, tenant.orgId, callerOf(ctx.principal));
+
+    const config = checkAddresses(draft.kind, asJson(draft.config), 'agent');
+    let baseUrl: string | null = null;
+    if (draft.kind === 'http') {
+      const env = service?.envs.find((e) => e.envId === envId);
+      if (env === undefined || env.baseUrl === null) throw new ApiError('validation_failed', 'the service has no address in this environment', { field: 'body.env_id' });
+      checkHttpEndpoints(config, [env], [envId], 'agent');
+      baseUrl = env.baseUrl;
+    }
+    const refs = secretRefs(config);
+    const secrets = await lockReferenced(tenant, draft.kind, refs);
+    assertLimitedMayUse(callerScope(ctx), refs, secrets, [envId]);
+    for (const ref of refs) {
+      const secret = secrets.get(ref.name);
+      if (secret === undefined || valuePlace(secret, envId) === undefined) throw new ApiError('validation_failed', 'the secret has no value for this environment', { field: ref.path });
+    }
+    if (agent.status !== 'online') return agentOfflineAnswer();
+    const run = withNormalisedHost(draft, 'agent');
+    if (refs.length > 0) {
+      // As the cloud test: what, where, in which environment, the names of the secrets (never values), and the agent that uses them.
+      await ctx.audit.record({
+        action: 'checks.test',
+        objectType: 'check',
+        envId,
+        after: { kind: run.kind, target: testTarget(run, baseUrl), env_id: envId, agent_id: agentId, references: [...new Set(refs.map((ref) => ref.name))].sort() },
+      });
+    }
+    return agentTestProbe(commands, { orgId: tenant.orgId, agentId, request: { kind: run.kind, config: run.config, envId, baseUrl, timeoutMs } });
   }
 }

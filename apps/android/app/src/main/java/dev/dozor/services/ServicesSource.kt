@@ -32,6 +32,12 @@ interface ServicesSource {
 
     /** `POST /checks/{id}/run`: "Проверить сейчас" on the agents of the check. */
     suspend fun runCheck(companyId: String, checkId: String, idempotencyKey: String): RunReport
+
+    /**
+     * T-398: `GET /checks/{id}/results?env=&from=&to=&step=`, the aggregated points of one check (M4 chart), oldest first. The default
+     * (a source that has no results, the demo fake) answers none, so the chart says "no data"; it is a read, nothing fails open.
+     */
+    suspend fun results(companyId: String, checkId: String, envId: String?, window: ChartWindow): List<ResultBucket> = emptyList()
 }
 
 class HttpServicesSource(private val api: ApiClient) : ServicesSource {
@@ -88,6 +94,12 @@ class HttpServicesSource(private val api: ApiClient) : ServicesSource {
             // A 2xx whose body is not JSON: the run was accepted, only the details are unknown. Never shown as a failure.
             if (e.code == ApiErrorCode.MALFORMED_RESPONSE && e.httpStatus in 200..299) RunReport(null, null) else throw e
         }
+    }
+
+    override suspend fun results(companyId: String, checkId: String, envId: String?, window: ChartWindow): List<ResultBucket> {
+        val path = ResultsWire.path(checkId)
+        val query = ResultsWire.query(envId, window.step, window.fromMillis, window.toMillis)
+        return ResultsWire.decode(api.forCompany(companyId).get(path, JsonElement.serializer(), query))
     }
 
     private companion object {

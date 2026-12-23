@@ -16666,9 +16666,10 @@
         "apps/android/app/src/main/java/dev/dozor/services/ServicesScreen.kt",
         "apps/android/app/src/main/java/dev/dozor/shell/DozorApp.kt",
         "apps/android/app/src/main/res/values/strings.xml",
-        "apps/android/app/src/main/res/values-en/strings.xml"
+        "apps/android/app/src/main/res/values-en/strings.xml",
+        "apps/android/app/src/test/java/dev/dozor/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "Android unit tests and lint green"
@@ -16677,8 +16678,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-23T17:46:41.021Z"
     },
     {
       "id": "T-446",

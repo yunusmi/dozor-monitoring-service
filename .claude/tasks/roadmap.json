@@ -15895,7 +15895,7 @@
         "apps/api/src/modules/oncall/**",
         "apps/web/src/features/oncall/**"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "PATCH /schedules/{id} handoff_dow/handoff_time with a version check under the schedule lock",
         "the anchor moves by the Q-139 rule",
@@ -15909,8 +15909,8 @@
         "owner question Q-139 (how the rotation anchor moves when the handover changes)"
       ],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T13:51:12.873Z"
     },
     {
       "id": "T-430",
@@ -15927,7 +15927,7 @@
         "apps/worker/src/notifier/core/index.ts",
         "apps/worker/src/worker.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "ownership_email and telegram_moved_email rows are sent by a worker with e-mail configured",
         "without e-mail they wait like invite rows",
@@ -15937,8 +15937,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T13:51:12.486Z"
     },
     {
       "id": "T-431",
@@ -16046,7 +16046,7 @@
       "owns": [
         "apps/web/src/features/alerting/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the flow from the G3 form",
         "expiry and attempts shown",
@@ -16058,8 +16058,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T13:51:12.670Z"
     }
   ]
 }

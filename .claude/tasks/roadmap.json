@@ -16729,7 +16729,7 @@
         "apps/api/src/modules/me/*.test.ts",
         "apps/api/src/modules/auth/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "password_changed is sent through MAIL_GATE.send('account', ...) like auth.controller.ts:377",
         "auth README Mail abuse section describes the four shares as on main",
@@ -16739,8 +16739,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T17:39:56.259Z"
     }
   ]
 }

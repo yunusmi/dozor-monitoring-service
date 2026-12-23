@@ -281,7 +281,13 @@ Code: `services/ServiceChecks.kt` (wire, rules), `ServiceDetailViewModel.kt` (st
 `ServiceDetailScreen.kt`. The screen has its own view model, keyed in the shell by user, company, service and the environment of
 the list, and reset on the scope generation. Every call names the company the screen was opened in (`ApiClient.forCompany`).
 Layout as the mockup: the header with "Падает 1 из 4", the checks, then the two buttons at the bottom. The addresses and
-dependencies of T-113 stay below the checks. The 24 h chart (p95, uptime) is T-398.
+dependencies of T-113 stay below the checks.
+T-398 adds the 24 h chart: `GET /checks/{id}/results?env=&from=&to=&step=1h` of the charted check (the first row, or the row
+tapped), 24 hourly bars (p95 of the hour, else its average; a failing hour in the accent), "p95" from `stats.p95_ms` and the
+uptime of the window rounded down. D4 gets the root-check sparkline (`step=1m`, 30 min, ending at the resolution once resolved)
+and "Обновить статус-страницу" (`POST /incidents/{id}/status-page {state, message}`; engineer+ with every environment only;
+never queued offline, and a retry without a clear answer resends the same key). On call: "В календарь" (`ACTION_INSERT` on
+`CalendarContract.Events`, else an `.ics` share).
 
 - **Checks:** `GET /services/{id}/checks?env=<environment of the list>`.
   - A row shows its target: "GET /api" for HTTP, as in the mockup; the other kinds follow the web list (`host:port`, a schedule, ...).

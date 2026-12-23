@@ -47,9 +47,12 @@ export class TelegramWebhookController {
     if (press === undefined) {
       if (post === undefined) return {};
       // T-372: `/start <code of a channel>` in a group, supergroup or channel of the shared bot confirms that chat (chat-proof.ts)
+      // the contract reads any value of a forward field as true (and a malformed is_automatic_forward too)
+      const forwarded =
+        post.is_automatic_forward === true || [post.forward_origin, post.forward_from, post.forward_from_chat, post.forward_sender_name, post.forward_date].includes(true);
       const proof = await confirmChat(
-        { scopes: ctx.scopes, now: ctx.now },
-        { bot, text: post.text, fromBot: post.from?.is_bot === true, chatId: post.chat.id, chatType: post.chat.type },
+        { scopes: ctx.scopes, now: ctx.now, botUsername: this.settings.botUsername },
+        { bot, text: post.text, fromBot: post.from?.is_bot === true, chatId: post.chat.id, chatType: post.chat.type, chatTitle: post.chat.title, forwarded },
         SHARED_BOT,
       );
       if (proof.result === 'refused') return {};
@@ -58,7 +61,7 @@ export class TelegramWebhookController {
       if (message === undefined) return {};
       // T-302: `/start <code>` in a private chat of the shared bot links the sender's Telegram account (link.ts); anything else: nothing
       const linked = await linkTelegram(
-        { scopes: ctx.scopes, keyring: this.keyring, now: ctx.now },
+        { scopes: ctx.scopes, keyring: this.keyring, now: ctx.now, botUsername: this.settings.botUsername },
         {
           bot,
           text: message.text,

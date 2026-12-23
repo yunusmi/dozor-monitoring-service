@@ -20,9 +20,35 @@ const TgCounter = z.int().min(0).max(2 ** 52);
 
 const TgUser = z.object({ id: TgId, is_bot: z.boolean().optional(), language_code: z.string().max(35).optional() });
 const TgChat = z.object({ id: TgId, type: z.string().max(20) });
+/**
+ * The chat of a message or a channel post, with its `title` (groups and channels, at most 128 characters at Telegram; T-372 keeps it
+ * with a confirmed chat): read as it comes, cleaned by the API; a title of another form is dropped, never refuses the update.
+ */
+const TgPostChat = TgChat.extend({ title: z.string().max(1024).optional().catch(undefined) });
 
-/** A message or a channel post as the webhook reads it. Telegram's text is at most 4096 characters; `from` is missing in some chats. */
-const TgMessage = z.object({ message_id: TgCounter, from: TgUser.optional(), chat: TgChat, text: z.string().max(4096).optional() });
+/**
+ * Only the presence of the field counts (T-372: a forwarded post): any value becomes `true`, so a value of an unexpected form still
+ * marks the post as forwarded and never refuses the update.
+ */
+const Present = z.literal(true).optional().catch(true);
+
+/**
+ * A message or a channel post as the webhook reads it. Telegram's text is at most 4096 characters; `from` is missing in some chats.
+ * The forward fields (Bot API 7.0 `forward_origin`, the older `forward_from`, `forward_from_chat`, `forward_sender_name`, `forward_date`)
+ * and `is_automatic_forward` (a post of a linked channel repeated in its discussion group) mark a post written somewhere else.
+ */
+const TgMessage = z.object({
+  message_id: TgCounter,
+  from: TgUser.optional(),
+  chat: TgPostChat,
+  text: z.string().max(4096).optional(),
+  is_automatic_forward: z.boolean().optional().catch(true),
+  forward_origin: Present,
+  forward_from: Present,
+  forward_from_chat: Present,
+  forward_sender_name: Present,
+  forward_date: Present,
+});
 
 /** The part of an Update the webhook reads; other keys are dropped, other kinds of update are answered and ignored. */
 export const TelegramUpdate = z.object({
@@ -141,6 +167,13 @@ export const ChatProofState = z.object({
   /** The stored chat is the one a code was posted in: the shared bot writes to it. */
   confirmed: z.boolean(),
   confirmed_at: Timestamp.nullable(),
+  /**
+   * The title of the confirmed chat at the confirmation (cleaned of control and format characters, at most 64 code points), null when
+   * not confirmed or Telegram sent none. Whoever holds a code can confirm their own chat: a chat the admin does not know means a leaked
+   * code. Chosen by the owner of that chat: shown as text only.
+   */
+  chat_title: text(128).nullable(),
+  chat_type: z.enum(['group', 'supergroup', 'channel']).nullable(),
   /** The expiry of a code that can still be used; null when there is none. */
   code_expires_at: Timestamp.nullable(),
 });

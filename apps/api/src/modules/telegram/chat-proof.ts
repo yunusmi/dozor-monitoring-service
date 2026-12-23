@@ -8,15 +8,20 @@
 //     keeps working until another chat is confirmed. A newer code replaces an older one.
 //  2. Somebody in the chat posts `/start@<bot> <code>` (the `?startgroup=<code>` link of Telegram adds the bot to a group and posts it).
 //     Telegram sends that update to /api/v1/telegram/webhook/shared (secret header checked before the pipeline, secret.ts).
-//  3. Before the database: the code must have the form; the chat must be a group, a supergroup or a channel (CHAT_PROOF_CHAT_TYPES); a
-//     private chat is told to use a group and uses nothing up; a post of a bot is ignored.
+//  3. Before the database: the code must have the form, after `/start` or `/start@<TELEGRAM_BOT_USERNAME>` (link.ts startPayload; a
+//     command for another bot is not ours); the chat must be a group, a supergroup or a channel (CHAT_PROOF_CHAT_TYPES); a private chat
+//     is told to use a group and uses nothing up; a post of a bot and a forwarded post (also the automatic forward of a linked channel
+//     into its discussion group) are refused: the code must be posted in the chat it confirms.
 //  4. In the tenant scope of the company the code names: the company FOR KEY SHARE (the audit row references it), the channel FOR NO KEY
 //     UPDATE (two updates of one code run one after the other). The hash must equal the pending one (constant time), before its expiry
 //     (refused exactly at it, by the clock of the API). A code that is not the pending one counts an attempt; at CHAT_PROOF_MAX_ATTEMPTS
 //     the pending code is voided (somebody is guessing). The code works once: the pending proof is removed when it is used.
 //  5. The chat id is the id of the chat of THIS update (Telegram's, never a client's): it becomes `config.chat_id` and
 //     `chat_proof.confirmed.chat_id`. The worker writes with the shared bot only when the two are equal (apps/worker notifier/telegram
-//     sender.ts channelAddress), so a PATCH that moves the chat (channels.controller.ts, carryChatProof) needs a new code.
+//     sender.ts channelAddress), so a PATCH that moves the chat (channels.controller.ts, carryChatProof) needs a new code. The title
+//     (chatTitle, cleaned) and the type of the chat are kept with it and listed (telegram.chatProof.list), so an admin sees which chat a
+//     code confirmed: whoever holds a code can move the channel to their own chat. A confirmation in another chat drops `topic_id`
+//     (a topic of the old chat).
 //  6. Audit (source telegram, actor system: whoever posted is a Telegram account, not necessarily a member): a confirmation, and each
 //     refused attempt of a pending code. Never the chat id, the code or the text. Nothing is logged.
 // A migrated group (Telegram moves a group to a new supergroup id, `migrate_to_chat_id`) is NOT followed: the confirmed id is the old
@@ -112,6 +117,33 @@ export interface PendingProof {
 export interface ConfirmedChat {
   readonly chatId: string;
   readonly atMs: number;
+  /**
+   * The title of the chat at the confirmation (chatTitle: cut, no control or format characters), so that an admin sees WHICH chat a code
+   * confirmed (T-372 security review: a leaked code moves the channel to the chat of whoever posts it). Null when Telegram sent none.
+   */
+  readonly title: string | null;
+  /** `group`, `supergroup` or `channel` (CHAT_PROOF_CHAT_TYPES); null when the stored value is not one of them. */
+  readonly type: string | null;
+}
+
+/** The longest chat title kept (code points); the contract bounds it at 128 UTF-16 units. */
+export const MAX_CHAT_TITLE = 64;
+/** Control, format (bidi overrides and isolates, zero-width), surrogate, private-use and line/paragraph separator characters. */
+const UNSHOWN = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/gu;
+
+/**
+ * A chat title as Dozor shows it: the characters above removed, runs of white space made one space, at most MAX_CHAT_TITLE code points
+ * (a longer one cut with `…`); null for a value that is not a string or nothing is left of. Telegram's title is chosen by whoever owns
+ * the chat, so it is never trusted to be plain text.
+ */
+export function chatTitle(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  // Telegram's titles have at most 128 characters: the bound only caps the work on a stored value of another origin
+  // white space first (a line break or a tab still parts two words), then the unshown characters
+  const clean = raw.slice(0, 1024).replace(/\s+/gu, ' ').replace(UNSHOWN, '').replace(/ {2,}/gu, ' ').trim();
+  if (clean === '') return null;
+  const points = Array.from(clean);
+  return points.length <= MAX_CHAT_TITLE ? clean : `${points.slice(0, MAX_CHAT_TITLE - 1).join('').trimEnd()}…`;
 }
 
 export interface ChatProofRecord {
@@ -139,8 +171,11 @@ export function readChatProof(config: unknown): ChatProofRecord {
     attempts < CHAT_PROOF_MAX_ATTEMPTS
       ? { hash: p['hash'], expiresAtMs: p['expires_at'], attempts }
       : null;
+  const type = isRecord(c) ? c['type'] : undefined;
   const confirmed =
-    isRecord(c) && typeof c['chat_id'] === 'string' && CHAT_ID.test(c['chat_id']) && positive(c['at']) ? { chatId: c['chat_id'], atMs: c['at'] } : null;
+    isRecord(c) && typeof c['chat_id'] === 'string' && CHAT_ID.test(c['chat_id']) && positive(c['at'])
+      ? { chatId: c['chat_id'], atMs: c['at'], title: chatTitle(c['title']), type: typeof type === 'string' && CHAT_PROOF_CHAT_TYPES.includes(type) ? type : null }
+      : null;
   return { pending, confirmed };
 }
 
@@ -157,7 +192,9 @@ export function withChatProof(config: Readonly<Record<string, unknown>>, proof: 
     ...rest,
     [CHAT_PROOF_KEY]: {
       ...(proof.pending === null ? {} : { pending: { hash: proof.pending.hash, expires_at: proof.pending.expiresAtMs, attempts: proof.pending.attempts } }),
-      ...(proof.confirmed === null ? {} : { confirmed: { chat_id: proof.confirmed.chatId, at: proof.confirmed.atMs } }),
+      ...(proof.confirmed === null
+        ? {}
+        : { confirmed: { chat_id: proof.confirmed.chatId, at: proof.confirmed.atMs, title: proof.confirmed.title, type: proof.confirmed.type } }),
     },
   };
 }
@@ -191,10 +228,14 @@ export function chatProofState(channelId: string, config: unknown, nowMs: number
   const proof = readChatProof(config);
   const confirmed = chatConfirmed(config);
   const usable = proof.pending !== null && nowMs < proof.pending.expiresAtMs ? proof.pending : null;
+  const shown = confirmed ? proof.confirmed : null;
   return {
     channel_id: channelId,
     confirmed,
-    confirmed_at: confirmed && proof.confirmed !== null ? new Date(proof.confirmed.atMs).toISOString() : null,
+    confirmed_at: shown === null ? null : new Date(shown.atMs).toISOString(),
+    // which chat the code confirmed: a chat the admin does not know means a leaked code (issue a new one in the right chat)
+    chat_title: shown?.title ?? null,
+    chat_type: shown?.type ?? null,
     code_expires_at: usable === null ? null : new Date(usable.expiresAtMs).toISOString(),
   };
 }
@@ -208,12 +249,18 @@ export interface ChatMessage {
   readonly fromBot: boolean;
   readonly chatId: number;
   readonly chatType: string;
+  /** Telegram's title of the chat (any string, chatTitle cleans it); undefined when the update has none. */
+  readonly chatTitle: string | undefined;
+  /** A forwarded post (forward_origin, forward_from*, forward_date, forward_sender_name) or an automatic forward of a linked channel. */
+  readonly forwarded: boolean;
 }
 
 export interface ChatProofDeps {
   /** The request-owned scopes of the webhook; only the tenant scope of the company of the code is opened. */
   readonly scopes: Pick<PublicScopes, 'tenant'>;
   readonly now: Date;
+  /** TELEGRAM_BOT_USERNAME: `/start@<name>` is read only for this bot (startPayload). */
+  readonly botUsername: string | null;
 }
 
 /**
@@ -234,10 +281,12 @@ function shownName(name: string): string {
 
 export async function confirmChat(deps: ChatProofDeps, message: ChatMessage, sharedBot: string): Promise<ChatProofOutcome> {
   if (message.bot !== sharedBot) return { result: 'ignored' };
-  const payload = startPayload(message.text);
+  const payload = startPayload(message.text, deps.botUsername);
   const decoded = payload === null ? null : decodeChatProof(payload);
   if (decoded === null) return { result: 'ignored' };
-  if (message.fromBot) return { result: 'refused' };
+  // a forwarded post was written in another chat: it proves nothing about this one (and a linked channel's post is auto-forwarded into
+  // its discussion group); refused before the database, so it uses up no attempt of the code
+  if (message.fromBot || message.forwarded) return { result: 'refused' };
   if (message.chatType === 'private') return { result: 'private' };
   if (!CHAT_PROOF_CHAT_TYPES.includes(message.chatType) || !Number.isSafeInteger(message.chatId) || message.chatId === 0) return { result: 'refused' };
   const nowMs = deps.now.getTime();
@@ -272,7 +321,11 @@ export async function confirmChat(deps: ChatProofDeps, message: ChatMessage, sha
       return { result: 'refused' };
     }
     const changed = config['chat_id'] !== chatId;
-    const next = withChatProof({ ...config, chat_id: chatId }, { pending: null, confirmed: { chatId, atMs: nowMs } });
+    // a forum topic is a topic of the old chat: kept, the new chat would refuse every message ("message thread not found")
+    const topicCleared = changed && config['topic_id'] !== undefined && config['topic_id'] !== null;
+    const kept = changed ? Object.fromEntries(Object.entries(config).filter(([key]) => key !== 'topic_id')) : config;
+    const confirmed: ConfirmedChat = { chatId, atMs: nowMs, title: chatTitle(message.chatTitle), type: message.chatType };
+    const next = withChatProof({ ...kept, chat_id: chatId }, { pending: null, confirmed });
     await write(next);
     // the X8 banner of the old chat is stale once the chat moved (T-363)
     await clearTelegramProblemOnChange(scope, { type: 'telegram', config }, { id: channelId, type: 'telegram', enabled: row['enabled'] === true, config: next });
@@ -280,7 +333,7 @@ export async function confirmChat(deps: ChatProofDeps, message: ChatMessage, sha
       action: CHAT_PROOF_CONFIRMED,
       objectType: 'notification_channel',
       objectId: channelId,
-      after: { confirmed: true, chat_changed: changed, chat_type: message.chatType },
+      after: { confirmed: true, chat_changed: changed, chat_type: message.chatType, ...(topicCleared ? { topic_cleared: true } : {}) },
     });
     const name = org['name'];
     return { result: 'confirmed', company: typeof name === 'string' ? shownName(name) : '' };

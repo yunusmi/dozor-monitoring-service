@@ -102,7 +102,7 @@ async function codeOf(channelId: string): Promise<string> {
 }
 
 interface Post {
-  readonly chat: { id: number; type: string };
+  readonly chat: { id: number; type: string; title?: string };
   readonly from?: { id: number; is_bot?: boolean; language_code?: string } | null;
   readonly kind?: 'message' | 'channel_post';
   readonly bot?: string;
@@ -123,7 +123,7 @@ async function post(text: string | undefined, where: Post): Promise<Answer> {
   return { status: response.status, body: raw === '' ? {} : (JSON.parse(raw) as Record<string, unknown>) };
 }
 
-const group = (id: number) => ({ id, type: 'supergroup' });
+const group = (id: number, title?: string) => ({ id, type: 'supergroup', ...(title === undefined ? {} : { title }) });
 const command = (code: string) => `/start@${BOT} ${code}`;
 const CONFIRMED = 'Dozor: этот чат подключён к уведомлениям компании «IT»';
 const EXPIRED = 'Код подтверждения устарел. Получите новый в настройках канала Dozor';
@@ -194,7 +194,14 @@ describe('POST /api/v1/telegram/chat-proofs', () => {
     const channels = await call('/api/v1/channels', owner);
     const shown = (channels.body as unknown as { id: string; config: Record<string, unknown> }[]).find((c) => c.id === channel);
     expect(shown?.config).toEqual({ chat_id: config['chat_id'] });
-    expect(await listed(channel)).toEqual({ channel_id: channel, confirmed: false, confirmed_at: null, code_expires_at: new Date(nowMs + CHAT_PROOF_TTL_MS).toISOString() });
+    expect(await listed(channel)).toEqual({
+      channel_id: channel,
+      confirmed: false,
+      confirmed_at: null,
+      chat_title: null,
+      chat_type: null,
+      code_expires_at: new Date(nowMs + CHAT_PROOF_TTL_MS).toISOString(),
+    });
   });
 
   it('is for admins of the whole company, for telegram channels of the shared bot of the own company only', async () => {
@@ -246,16 +253,24 @@ describe('the code posted in the chat (POST /api/v1/telegram/webhook/shared)', (
     expect((await testOf(channel)).body).toEqual({ ok: false, error: TEST_ERRORS.chatUnconfirmed });
     const code = await codeOf(channel);
     const chat = chatId();
-    expect(await post(command(code), { chat: group(chat) })).toEqual(reply(chat, CONFIRMED));
+    // the title is chosen by the owner of the chat: kept cleaned (no bidi override, no zero-width character, no line break)
+    expect(await post(command(code), { chat: group(chat, '\u202eDuty\u200b\nroom') })).toEqual(reply(chat, CONFIRMED));
     const config = await configOf(channel);
-    expect(config).toEqual({ chat_id: String(chat), chat_proof: { confirmed: { chat_id: String(chat), at: nowMs } } });
-    expect(await listed(channel)).toEqual({ channel_id: channel, confirmed: true, confirmed_at: new Date(nowMs).toISOString(), code_expires_at: null });
+    expect(config).toEqual({ chat_id: String(chat), chat_proof: { confirmed: { chat_id: String(chat), at: nowMs, title: 'Duty room', type: 'supergroup' } } });
+    expect(await listed(channel)).toEqual({
+      channel_id: channel,
+      confirmed: true,
+      confirmed_at: new Date(nowMs).toISOString(),
+      chat_title: 'Duty room',
+      chat_type: 'supergroup',
+      code_expires_at: null,
+    });
     expect((await testOf(channel)).body).toEqual({ ok: false, error: TEST_ERRORS.sharedBot });
     const audit = await auditOf(channel);
     expect(audit.at(-1)).toMatchObject({ action: 'telegram.chatProof.confirm', actor_type: 'system', actor_id: null, source: 'telegram' });
     expect(audit.at(-1)?.['diff']).toEqual({ after: { confirmed: true, chat_changed: true, chat_type: 'supergroup' } });
     const seen = `${JSON.stringify(audit)}\n${logs.join('\n')}`;
-    for (const secret of [String(chat), typed, code]) expect(seen).not.toContain(secret);
+    for (const secret of [String(chat), typed, code, 'Duty']) expect(seen).not.toContain(secret);
   });
 
   it('works once: the same code again, here or in another chat, is answered with nothing and changes nothing', async () => {
@@ -336,7 +351,7 @@ describe('the code posted in the chat (POST /api/v1/telegram/webhook/shared)', (
     expect(await post(command(real), { chat: group(chatId()) })).toEqual(NOTHING);
     expect(await post(command(issueChatProof(a.orgId, channel, nowMs).code.expose()), { chat: group(victim) })).toEqual(NOTHING);
     expect((await auditOf(channel)).filter((row) => row['action'] === 'telegram.chatProof.refuse')).toHaveLength(CHAT_PROOF_MAX_ATTEMPTS);
-    expect(await listed(channel)).toEqual({ channel_id: channel, confirmed: false, confirmed_at: null, code_expires_at: null });
+    expect(await listed(channel)).toEqual({ channel_id: channel, confirmed: false, confirmed_at: null, chat_title: null, chat_type: null, code_expires_at: null });
   });
 
   it('a code of company A that names a channel of company B, or a channel that does not exist, confirms nothing', async () => {
@@ -452,5 +467,67 @@ describe('the code posted in the chat (POST /api/v1/telegram/webhook/shared)', (
     await codeOf(channel);
     expect(await listed(channel)).toMatchObject({ confirmed: true });
     expect((await configOf(channel))['chat_id']).toBe(String(chat));
+  });
+
+  it('a leaked code moves the channel to the chat of whoever posts it: the list names that chat, the audit says the chat changed', async () => {
+    const channel = await sharedChannel();
+    const ops = chatId();
+    await post(command(await codeOf(channel)), { chat: group(ops, 'Ops') });
+    expect(await listed(channel)).toMatchObject({ confirmed: true, chat_title: 'Ops', chat_type: 'supergroup' });
+    const leaked = await codeOf(channel);
+    const stranger = chatId();
+    expect(await post(command(leaked), { chat: { id: stranger, type: 'channel', title: 'Not yours' }, from: null, kind: 'channel_post' })).toEqual(reply(stranger, CONFIRMED));
+    expect(await listed(channel)).toMatchObject({ confirmed: true, chat_title: 'Not yours', chat_type: 'channel', confirmed_at: new Date(nowMs).toISOString() });
+    expect((await auditOf(channel)).at(-1)?.['diff']).toEqual({ after: { confirmed: true, chat_changed: true, chat_type: 'channel' } });
+  });
+
+  it('a forwarded post or an automatic forward of a linked channel confirms nothing and uses no attempt; the code still works when posted', async () => {
+    const channel = await sharedChannel();
+    const code = await codeOf(channel);
+    const before = await configOf(channel);
+    for (const extra of [
+      { forward_origin: { type: 'user', date: 1, sender_user: { id: 5, is_bot: false, first_name: 'A' } } },
+      { forward_origin: { type: 'channel', date: 1, chat: { id: -100, type: 'channel' }, message_id: 1 } },
+      { forward_from: { id: 5, is_bot: false, first_name: 'A' }, forward_date: 1 },
+      { forward_from_chat: { id: -100, type: 'channel' }, forward_date: 1 },
+      { forward_sender_name: 'Hidden', forward_date: 1 },
+      { is_automatic_forward: true },
+      { forward_origin: 'odd' },
+    ]) {
+      expect(await post(command(code), { chat: group(chatId()), extra }), JSON.stringify(extra)).toEqual(NOTHING);
+    }
+    expect(await post(command(code), { chat: { id: chatId(), type: 'channel' }, from: null, kind: 'channel_post', extra: { forward_origin: { type: 'hidden_user', date: 1, sender_user_name: 'X' } } })).toEqual(NOTHING);
+    expect(await configOf(channel)).toEqual(before);
+    const chat = chatId();
+    expect(await post(command(code), { chat: group(chat), extra: { is_automatic_forward: false } })).toEqual(reply(chat, CONFIRMED));
+  });
+
+  it('a confirmation in another chat drops the forum topic of the old chat; the same chat keeps it', async () => {
+    const typed = String(chatId());
+    const created = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: `Topic ${randomUUID().slice(0, 6)}`, config: { chat_id: typed, topic_id: 7 } } });
+    expect(created.status).toBe(201);
+    const channel = String(created.body['id']);
+    const same = Number(typed);
+    expect(await post(command(await codeOf(channel)), { chat: group(same) })).toEqual(reply(same, CONFIRMED));
+    expect(await configOf(channel)).toMatchObject({ chat_id: typed, topic_id: 7 });
+    expect((await auditOf(channel)).at(-1)?.['diff']).toEqual({ after: { confirmed: true, chat_changed: false, chat_type: 'supergroup' } });
+    const other = chatId();
+    expect(await post(command(await codeOf(channel)), { chat: group(other) })).toEqual(reply(other, CONFIRMED));
+    const config = await configOf(channel);
+    expect(config['chat_id']).toBe(String(other));
+    expect(config).not.toHaveProperty('topic_id');
+    expect((await auditOf(channel)).at(-1)?.['diff']).toEqual({ after: { confirmed: true, chat_changed: true, chat_type: 'supergroup', topic_cleared: true } });
+    const shown = (await call('/api/v1/channels', owner)).body as unknown as { id: string; config: Record<string, unknown> }[];
+    expect(shown.find((c) => c.id === channel)?.config).toEqual({ chat_id: String(other) });
+  });
+
+  it('reads `/start@<bot>` only for the configured bot (any letter case): a command for another bot uses nothing', async () => {
+    const channel = await sharedChannel();
+    const code = await codeOf(channel);
+    const before = await configOf(channel);
+    for (const text of [`/start@other_bot ${code}`, `/start@${BOT}x ${code}`]) expect(await post(text, { chat: group(chatId()) }), text.slice(0, 30)).toEqual(NOTHING);
+    expect(await configOf(channel)).toEqual(before);
+    const chat = chatId();
+    expect(await post(`/start@${BOT.toUpperCase()} ${code}`, { chat: group(chat) })).toEqual(reply(chat, CONFIRMED));
   });
 });

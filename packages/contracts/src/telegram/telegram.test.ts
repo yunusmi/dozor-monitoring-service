@@ -46,6 +46,37 @@ describe('telegram.webhook update (T-372)', () => {
     expect(broken.channel_post).toBeUndefined();
     expect(TelegramUpdate.parse({ update_id: 1, channel_post: { ...post, text: 'x'.repeat(4097) } }).channel_post).toBeUndefined();
   });
+
+  it('marks a forwarded post whatever the form of the forward field, and keeps the chat title without refusing an odd one', async () => {
+    const { TelegramUpdate } = await import('./index.ts');
+    const post = { message_id: 3, chat: { id: -100123, type: 'supergroup', title: 'Ops' }, text: '/start code' };
+    const plain = TelegramUpdate.parse({ update_id: 1, message: post }).message;
+    expect(plain?.chat.title).toBe('Ops');
+    expect(plain?.is_automatic_forward).toBeUndefined();
+    for (const key of ['forward_origin', 'forward_from', 'forward_from_chat', 'forward_sender_name', 'forward_date'] as const) {
+      for (const value of [{ type: 'user', date: 1 }, 'x', 17, false, null, []]) {
+        const read = TelegramUpdate.parse({ update_id: 1, message: { ...post, [key]: value } }).message;
+        expect(read?.[key], `${key} ${JSON.stringify(value)}`).toBe(true);
+        expect(read?.text).toBe('/start code');
+      }
+      expect(TelegramUpdate.parse({ update_id: 1, message: post }).message?.[key]).toBeUndefined();
+    }
+    expect(TelegramUpdate.parse({ update_id: 1, message: { ...post, is_automatic_forward: true } }).message?.is_automatic_forward).toBe(true);
+    expect(TelegramUpdate.parse({ update_id: 1, message: { ...post, is_automatic_forward: 'yes' } }).message?.is_automatic_forward).toBe(true);
+    expect(TelegramUpdate.parse({ update_id: 1, message: { ...post, is_automatic_forward: false } }).message?.is_automatic_forward).toBe(false);
+    const odd = TelegramUpdate.parse({ update_id: 1, channel_post: { ...post, chat: { ...post.chat, title: 'x'.repeat(5000) } } }).channel_post;
+    expect(odd?.text).toBe('/start code');
+    expect(odd?.chat.title).toBeUndefined();
+  });
+
+  it('lists the title and the type of a confirmed chat as plain bounded text', async () => {
+    const { ChatProofState } = await import('./index.ts');
+    const item = { channel_id: '0190a000-0000-7000-8000-0000000000bb', confirmed: true, confirmed_at: '2026-12-23T12:00:00.000Z', chat_title: 'Ops', chat_type: 'supergroup', code_expires_at: null };
+    expect(ChatProofState.safeParse(item).success).toBe(true);
+    expect(ChatProofState.safeParse({ ...item, chat_title: null, chat_type: null }).success).toBe(true);
+    expect(ChatProofState.safeParse({ ...item, chat_type: 'private' }).success).toBe(false);
+    expect(ChatProofState.safeParse({ ...item, chat_title: 'x'.repeat(129) }).success).toBe(false);
+  });
 });
 
 describe('telegram.webhook answer (T-302)', () => {

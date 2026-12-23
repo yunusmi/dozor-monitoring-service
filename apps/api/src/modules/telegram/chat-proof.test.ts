@@ -14,9 +14,11 @@ import {
   chatConfirmed,
   chatProofState,
   chatProofText,
+  chatTitle,
   confirmChat,
   decodeChatProof,
   issueChatProof,
+  MAX_CHAT_TITLE,
   readChatProof,
   withChatProof,
   withoutChatProof,
@@ -83,14 +85,17 @@ describe('the code of a channel', () => {
 
 describe('the proof in the config', () => {
   const pending = { hash: 'a'.repeat(64), expiresAtMs: NOW + CHAT_PROOF_TTL_MS, attempts: 1 };
-  const confirmed = { chatId: CHAT, atMs: NOW - 1000 };
+  const confirmed = { chatId: CHAT, atMs: NOW - 1000, title: 'Ops', type: 'supergroup' };
 
   it('is written and read back in the form the worker reads (chat_proof.confirmed.chat_id)', () => {
     const config = withChatProof({ chat_id: CHAT, topic_id: 5 }, { pending, confirmed });
     expect(config).toEqual({
       chat_id: CHAT,
       topic_id: 5,
-      chat_proof: { pending: { hash: 'a'.repeat(64), expires_at: NOW + CHAT_PROOF_TTL_MS, attempts: 1 }, confirmed: { chat_id: CHAT, at: NOW - 1000 } },
+      chat_proof: {
+        pending: { hash: 'a'.repeat(64), expires_at: NOW + CHAT_PROOF_TTL_MS, attempts: 1 },
+        confirmed: { chat_id: CHAT, at: NOW - 1000, title: 'Ops', type: 'supergroup' },
+      },
     });
     expect(readChatProof(config)).toEqual({ pending, confirmed });
     expect(chatConfirmed(config)).toBe(true);
@@ -127,6 +132,14 @@ describe('the proof in the config', () => {
     for (const p of pendings) expect(readChatProof({ chat_proof: { pending: p } }).pending).toBeNull();
   });
 
+  it('reads the title and the type of the confirmed chat as shown text only: an odd one is cleaned or null, the chat stays confirmed', () => {
+    const stored = (over: Record<string, unknown>) => ({ chat_id: CHAT, chat_proof: { confirmed: { chat_id: CHAT, at: NOW, ...over } } });
+    expect(readChatProof(stored({})).confirmed).toEqual({ chatId: CHAT, atMs: NOW, title: null, type: null });
+    expect(readChatProof(stored({ title: 5, type: 'private' })).confirmed).toEqual({ chatId: CHAT, atMs: NOW, title: null, type: null });
+    expect(readChatProof(stored({ title: '\u202eevil\u0000 ', type: 'channel' })).confirmed).toEqual({ chatId: CHAT, atMs: NOW, title: 'evil', type: 'channel' });
+    expect(chatConfirmed(stored({ title: 5 }))).toBe(true);
+  });
+
   it('is confirmed only while the stored chat is the confirmed one', () => {
     expect(chatConfirmed(withChatProof({ chat_id: CHAT }, { pending: null, confirmed }))).toBe(true);
     expect(chatConfirmed(withChatProof({ chat_id: '-100999' }, { pending: null, confirmed }))).toBe(false);
@@ -157,22 +170,45 @@ describe('the proof in the config', () => {
     });
   });
 
-  it('lists the state: confirmed, when, and the expiry of a code that still works (none exactly at its expiry)', () => {
+  it('lists the state: confirmed, when, which chat, and the expiry of a code that still works (none exactly at its expiry)', () => {
     const config = withChatProof({ chat_id: CHAT }, { pending, confirmed });
     expect(chatProofState(CHANNEL, config, NOW)).toEqual({
       channel_id: CHANNEL,
       confirmed: true,
       confirmed_at: new Date(NOW - 1000).toISOString(),
+      chat_title: 'Ops',
+      chat_type: 'supergroup',
       code_expires_at: new Date(NOW + CHAT_PROOF_TTL_MS).toISOString(),
     });
     expect(chatProofState(CHANNEL, config, NOW + CHAT_PROOF_TTL_MS - 1)['code_expires_at']).not.toBeNull();
     expect(chatProofState(CHANNEL, config, NOW + CHAT_PROOF_TTL_MS)['code_expires_at']).toBeNull();
-    expect(chatProofState(CHANNEL, { chat_id: '-100999', chat_proof: { confirmed: { chat_id: CHAT, at: NOW } } }, NOW)).toEqual({
+    expect(chatProofState(CHANNEL, { chat_id: '-100999', chat_proof: { confirmed: { chat_id: CHAT, at: NOW, title: 'Ops', type: 'group' } } }, NOW)).toEqual({
       channel_id: CHANNEL,
       confirmed: false,
       confirmed_at: null,
+      chat_title: null,
+      chat_type: null,
       code_expires_at: null,
     });
+  });
+});
+
+describe('the title of a chat (chosen by whoever owns the chat)', () => {
+  it('loses control, bidi, zero-width, separator and lone surrogate characters, keeps letters, emoji and one space between words', () => {
+    expect(chatTitle('Ops  team')).toBe('Ops team');
+    expect(chatTitle('Деж\u200bурные\u202e moc\u2066\u2069')).toBe('Дежурные moc');
+    expect(chatTitle('a\u0007b\u2028c\u2029d\r\ne\tf\u0000')).toBe('ab c d e f');
+    expect(chatTitle('x\ud800y')).toBe('xy');
+    expect(chatTitle('🚨 Alerts')).toBe('🚨 Alerts');
+  });
+
+  it('is null for nothing left or no string, and cut to 64 code points with an ellipsis', () => {
+    for (const raw of [undefined, null, 5, '', '   ', '\u202e\u200b']) expect(chatTitle(raw)).toBeNull();
+    expect(chatTitle('a'.repeat(MAX_CHAT_TITLE))).toBe('a'.repeat(MAX_CHAT_TITLE));
+    const long = chatTitle('🚨'.repeat(200));
+    expect(Array.from(long ?? '')).toHaveLength(MAX_CHAT_TITLE);
+    expect(long?.endsWith('…')).toBe(true);
+    expect((long ?? '').length).toBeLessThanOrEqual(128);
   });
 });
 
@@ -182,14 +218,36 @@ describe('the webhook before the database', () => {
   const deps: ChatProofDeps = {
     scopes: { tenant: () => Promise.reject(new Error('no scope may be opened')) },
     now: new Date(NOW),
+    botUsername: 'Dozor_bot',
   };
-  const message = (over: Partial<ChatMessage>): ChatMessage => ({ bot: 'shared', text: `/start@dozor_bot ${code}`, fromBot: false, chatId: -100777, chatType: 'supergroup', ...over });
+  const message = (over: Partial<ChatMessage>): ChatMessage => ({
+    bot: 'shared',
+    text: `/start@dozor_bot ${code}`,
+    fromBot: false,
+    chatId: -100777,
+    chatType: 'supergroup',
+    chatTitle: 'Ops',
+    forwarded: false,
+    ...over,
+  });
 
   it('ignores what is not a code of a channel, and anything on the path of a company bot', async () => {
     for (const text of [undefined, '', '/start', 'hello', `/start ${code.slice(1)}`, `/help ${code}`, `${code}`, `/start ${code} more`, `/start ${'x'.repeat(300)}`]) {
       expect(await confirmChat(deps, message({ text }), 'shared')).toEqual({ result: 'ignored' });
     }
     expect(await confirmChat(deps, message({ bot: CHANNEL }), 'shared')).toEqual({ result: 'ignored' });
+  });
+
+  it('ignores `/start@<another bot> <code>`, and every `/start@…` while the server has no bot username', async () => {
+    for (const text of [`/start@other_bot ${code}`, `/start@dozor_bot2 ${code}`, `/start@dozor ${code}`]) {
+      expect(await confirmChat(deps, message({ text }), 'shared'), text.slice(0, 20)).toEqual({ result: 'ignored' });
+    }
+    expect(await confirmChat({ ...deps, botUsername: null }, message({}), 'shared')).toEqual({ result: 'ignored' });
+  });
+
+  it('refuses a forwarded post or an automatic forward of a linked channel before the database (no attempt is used)', async () => {
+    expect(await confirmChat(deps, message({ forwarded: true }), 'shared')).toEqual({ result: 'refused' });
+    expect(await confirmChat(deps, message({ forwarded: true, chatType: 'private', chatId: 7001 }), 'shared')).toEqual({ result: 'refused' });
   });
 
   it('answers a code in a private chat with a hint and uses nothing; refuses a bot, a chat of another kind and an impossible id', async () => {
@@ -200,7 +258,7 @@ describe('the webhook before the database', () => {
     expect(await confirmChat(deps, message({ chatId: 1.5 }), 'shared')).toEqual({ result: 'refused' });
   });
 
-  it('accepts `/start <code>` without the bot name too (a code typed by hand)', async () => {
+  it('accepts `/start <code>` without the bot name too (a code typed by hand), and the bot name in any letter case', async () => {
     const opened: string[] = [];
     const spy: ChatProofDeps = {
       scopes: {
@@ -210,9 +268,13 @@ describe('the webhook before the database', () => {
         },
       },
       now: new Date(NOW),
+      botUsername: 'Dozor_bot',
     };
-    await expect(confirmChat(spy, message({ text: `/start ${code}` }), 'shared')).rejects.toThrow('the scope of the company');
-    expect(opened).toEqual([ORG]);
+    for (const text of [`/start ${code}`, `/start@dozor_bot ${code}`, `/start@DOZOR_BOT ${code}`]) {
+      await expect(confirmChat(spy, message({ text }), 'shared')).rejects.toThrow('the scope of the company');
+    }
+    await expect(confirmChat({ ...spy, botUsername: null }, message({ text: `/start ${code}` }), 'shared')).rejects.toThrow('the scope of the company');
+    expect(opened).toEqual([ORG, ORG, ORG, ORG]);
   });
 });
 

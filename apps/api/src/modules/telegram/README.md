@@ -126,14 +126,21 @@ anybody who once started the bot). So the shared bot writes only to a chat in wh
   `sha256("dozor/telegram-chat-proof/v1\0" || bytes)` is stored, in the channel's config (`chat_proof.pending`: `hash`, `expires_at` ms,
   `attempts`), so the code is bound to the company and the channel. INTERIM `CHAT_PROOF_TTL_MS` = 10 min (like the account link),
   `CHAT_PROOF_MAX_ATTEMPTS` = 5. No table, no migration: the config of the channel is the row the proof belongs to.
-- **Use.** `/start <code>` or `/start@bot <code>` as a `message` (group, supergroup) or a `channel_post` (channel) on `/webhook/shared`
-  only (INTERIM `CHAT_PROOF_CHAT_TYPES`; a company bot's path ignores it). A private chat gets a hint («добавьте бота в группу») and uses
-  nothing; a post of a bot, a chat of another kind and anything that is not of the form are ignored. Then in the tenant scope of the
+- **Use.** `/start <code>` or `/start@<TELEGRAM_BOT_USERNAME> <code>` (letter case ignored; `/start@<another bot>` is not ours, and
+  without a configured username only the plain form is read; the same for the account link) as a `message` (group, supergroup) or a
+  `channel_post` (channel) on `/webhook/shared` only (INTERIM `CHAT_PROOF_CHAT_TYPES`; a company bot's path ignores it). A private chat
+  gets a hint («добавьте бота в группу») and uses nothing; a post of a bot, a chat of another kind and anything that is not of the form
+  are ignored; a forwarded post (`forward_origin`, `forward_from`, `forward_from_chat`, `forward_sender_name`, `forward_date`, any value)
+  and an automatic forward of a linked channel into its discussion group (`is_automatic_forward`) are refused before the database and use
+  no attempt: the code must be posted in the chat it confirms. Then in the tenant scope of the
   company of the code: the company FOR KEY SHARE, the channel FOR NO KEY UPDATE (two posts of one code run one after the other), the hash
   compared in constant time, the expiry by the clock of the API (exactly at it: «Код подтверждения устарел», nothing written). A code that
   is not the pending one counts an attempt (audited `telegram.chatProof.refuse`, `attempts`, `voided`) and is not answered; at the limit
   the pending code is voided. The right code is used up and confirms **the chat of the update** (Telegram's id, never a client's):
-  `config.chat_id` and `chat_proof.confirmed = {chat_id, at}`; the X8 banner row of an old chat is deleted (T-363 rule). Answer: one
+  `config.chat_id` and `chat_proof.confirmed = {chat_id, at, title, type}` (`title`: Telegram's title of the chat without control,
+  format, bidi, zero-width and separator characters, white space made one space, at most 64 code points, else null); in another chat
+  `topic_id` is removed (a forum topic of the old chat; audited `topic_cleared`); the X8 banner row of an old chat is deleted (T-363
+  rule). Answer: one
   sendMessage into that chat, «Dozor: этот чат подключён к уведомлениям компании «<name>»» (the company name, at most 60 characters), so the
   chat sees whose alerts it will get. Audit `telegram.chatProof.confirm`, actor `system`, source `telegram`, `chat_changed`, `chat_type`;
   never the chat id, the code or the text. Nothing is logged.
@@ -142,8 +149,10 @@ anybody who once started the bot). So the shared bot writes only to a chat in wh
   `chat_proof` and a request cannot carry it (the contract's config is strict); a PATCH with a config carries the proof over
   (`carryChatProof`): the pending code always, the confirmed chat only while `chat_id` stays, so moving the chat needs a new code. A
   channel that gets a bot of its own keeps no proof.
-- **State.** `GET /api/v1/telegram/chat-proofs` (`view`, the whole company): `{items: [{channel_id, confirmed, confirmed_at,
-  code_expires_at}]}` for every telegram channel without a bot of its own (at most 500). `POST /channels/{id}/test` of such a channel
+- **State.** `GET /api/v1/telegram/chat-proofs` (`view`, the whole company): `{items: [{channel_id, confirmed, confirmed_at, chat_title,
+  chat_type, code_expires_at}]}` for every telegram channel without a bot of its own (at most 500). Whoever holds a code (a leaked one
+  too) can confirm their own chat and so move the channel there: `chat_title` and `chat_type` name the chat that got it, so an admin can
+  see it and issue a new code in the right chat. The title is the chat owner's text: shown as text only. `POST /channels/{id}/test` of such a channel
   sends nothing (the API holds no token of the shared bot) and answers `chatUnconfirmed` or `sharedBot`.
 - **Migrated group.** When Telegram moves a group to a supergroup (`migrate_to_chat_id`) the update is not followed: the worker's message
   to the old id is refused as `chat_migrated` (X8 banner) and the chat has to be confirmed again with a new code.

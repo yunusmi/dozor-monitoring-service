@@ -15399,14 +15399,16 @@
         "apps/android/app/src/main/java/dev/dozor/profile/**",
         "apps/android/app/src/test/java/dev/dozor/profile/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "off writes a push-only rule",
         "on restores the previous steps if known",
         "unit tests",
         "builds"
       ],
-      "evidence": [],
+      "evidence": [
+        "commit in feat/T-421-m5-push-only; NotificationRulesTest 41/41 demo+live, FakeProfileSourceTest 7/7, both APKs"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -15478,14 +15480,16 @@
         "apps/api/src/modules/auth/**",
         "packages/core/src/config/credentials.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "offline list bundled (license checked, size reasonable), no network call",
         "password_leaked on sign-up, reset and change",
         "web shows the existing text",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "d93a5f6d + real list (SecLists c205c36a, MIT, 46146 entries); auth/orgs/me unit 125/125; api lint+typecheck by the executor"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

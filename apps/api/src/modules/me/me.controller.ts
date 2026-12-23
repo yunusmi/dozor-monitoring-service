@@ -1,8 +1,8 @@
 // The own account (API.md: /me, /me/sessions, /me/mfa, /me/pairing-code). Routes of `minRole: 'user'`: the request runs in the scope
 // of the account (app.user_id), every change writes account_audit_log in the same transaction.
 import { createHash } from 'node:crypto';
-import type { ServerResponse } from 'node:http';
-import { Controller, Inject, Res } from '@nestjs/common';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { Controller, Inject, Req, Res } from '@nestjs/common';
 import { MAX_ME_DEVICES, meDevicesDelete, meDevicesList, meDevicesRegister, meGet, meMfaBackupCodes, meMfaDisable, meMfaEnable, meMfaSetup, meOrgsList, mePairingCode, mePasswordChange, meSessionsList, meSessionsRevoke, meSessionsRevokeOthers, meUpdate } from '@dozor/contracts/me';
 import type { Keyring } from '@dozor/crypto/keyring';
 import type { PasswordHasher } from '@dozor/crypto/password';
@@ -10,15 +10,16 @@ import { issueToken } from '@dozor/crypto/tokens';
 import { enrolTotp } from '@dozor/crypto/totp';
 import { type UserScope, uuidv7 } from '@dozor/database/client';
 import { type ApiModels, ApiError, auditSnapshot, Ctx, KEYRING, type RequestContext, Route } from '../../app/index.ts';
+import { type AddressedRequest, MAX_TRACKED_KEYS, RateLimiter, requestAddressKey } from '../../app/rate-limit.ts';
 import { AttemptStore } from '../auth/attempts.ts';
 import { afterSuccess } from '../auth/http.ts';
-import type { AuthMailGate } from '../auth/mail-gate.ts';
+import { type AuthMailGate, HOUR_MS } from '../auth/mail-gate.ts';
 import { checkTotpCode, lockCredentials, markBackupUsed, matchBackupRow, op, replaceBackupCodes, storeTotpStep, useTotpCode } from '../auth/mfa.ts';
 import { assertNewPassword, hashPassword, verifyPassword } from '../auth/passwords.ts';
 import { SESSION_EVENTS, type SessionEvents } from '../auth/realtime.ts';
 import { clearSessionCookie, invalidCode, lockedError } from '../auth/respond.ts';
 import { SessionService, voidPendingProofs } from '../auth/sessions.ts';
-import { AUTH_LIMITS, type AuthSettings, TOTP } from '../auth/settings.ts';
+import { AUTH_LIMITS, type AuthSettings, type PasswordChangeLimits, TOTP } from '../auth/settings.ts';
 import { AUTH_SETTINGS, MAIL_GATE, PASSWORD_HASHER } from '../auth/tokens.ts';
 import { deviceAnswer } from './devices.ts';
 import { loadCompanies } from './orgs.ts';
@@ -44,8 +45,58 @@ const DEVICES_KEPT = 20;
 
 const USER_FIELDS = ['id', 'email', 'name', 'locale', 'timezone', 'createdAt'] as const;
 
+/** While the client table is full, all NEW clients together get this many times the window of one client per hour (T-448). */
+export const PASSWORD_CHANGE_OVERFLOW_FACTOR = 50;
+
+/**
+ * Successful password changes of /me per hour (T-448, `settings.passwordChanges`): per account id, and per client address as the address
+ * limit of the foundation sees it (`requestAddressKey`, IPv6 by its /64). Every change sends a `password_changed` letter in the account
+ * lane of the mail gate, which has 4 sends and a queue of 32: without this, one signed-in account alternating two passwords fills that
+ * lane and the letters of other accounts are dropped as `busy`. The letter itself has no cap: every change that happens is told.
+ * Only successful changes count. `assertOpen` refuses before any work when a window is already spent (also a wrong password then gets
+ * 429, not invalid_credentials: only a holder of the session reaches the route); `count` looks and counts again in one synchronous step
+ * at the end of the change, so requests that passed `assertOpen` at the same time cannot together go past a window (the one refused
+ * there rolls its change back).
+ * The account table evicts its oldest window when full, like the account caps of the mail gate (a key needs a successful change of a
+ * real account); the client table never evicts a live window and sends new clients to a shared overflow window instead (`WhenFull`).
+ * In the memory of ONE process, like every limit of the API (app/rate-limit.ts).
+ */
+export class PasswordChangeWindows {
+  readonly #accounts: RateLimiter;
+  readonly #clients: RateLimiter;
+
+  constructor(limits: PasswordChangeLimits, maxKeys: number = MAX_TRACKED_KEYS) {
+    const positive = (value: number, what: string): number => {
+      if (!Number.isSafeInteger(value) || value < 1) throw new RangeError(`${what}: a positive integer`);
+      return value;
+    };
+    const perClient = positive(limits.perClientPerHour, 'password changes per client');
+    this.#accounts = new RateLimiter({ limit: positive(limits.perAccountPerHour, 'password changes per account'), windowMs: HOUR_MS }, maxKeys);
+    this.#clients = new RateLimiter({ limit: perClient, windowMs: HOUR_MS }, maxKeys, { overflowLimit: perClient * PASSWORD_CHANGE_OVERFLOW_FACTOR });
+  }
+
+  /** 429 `rate_limited` with Retry-After when the window of the account or of the client is spent; counts and stores nothing. */
+  assertOpen(accountId: string, request: AddressedRequest, now: number): void {
+    const wait = this.#accounts.peek(accountId, now) ?? this.#clients.peek(requestAddressKey(request), now);
+    if (wait !== null) throw tooManyChanges(wait);
+  }
+
+  /** One successful change: refused like `assertOpen` (nothing counted) when a window was spent meanwhile, else counted in both. */
+  count(accountId: string, request: AddressedRequest, now: number): void {
+    this.assertOpen(accountId, request, now);
+    const wait = this.#accounts.hit(accountId, now) ?? this.#clients.hit(requestAddressKey(request), now);
+    if (wait !== null) throw tooManyChanges(wait);
+  }
+}
+
+function tooManyChanges(retryAfter: number): ApiError {
+  return new ApiError('rate_limited', 'too many password changes, try again later', { headers: { 'retry-after': String(retryAfter) } });
+}
+
 @Controller()
 export class MeController {
+  readonly #passwordChanges: PasswordChangeWindows;
+
   constructor(
     @Inject(AUTH_SETTINGS) private readonly settings: AuthSettings,
     @Inject(MAIL_GATE) private readonly mail: AuthMailGate,
@@ -54,7 +105,9 @@ export class MeController {
     @Inject(SessionService) private readonly sessions: SessionService,
     @Inject(AttemptStore) private readonly attempts: AttemptStore,
     @Inject(SESSION_EVENTS) private readonly events: SessionEvents,
-  ) {}
+  ) {
+    this.#passwordChanges = new PasswordChangeWindows(settings.passwordChanges);
+  }
 
   @Route(meGet, { action: null })
   async get(@Ctx() ctx: RequestContext<typeof meGet>): Promise<unknown> {
@@ -131,10 +184,16 @@ export class MeController {
   // ---- password ----
 
   @Route(mePasswordChange, { action: null })
-  async changePassword(@Ctx() ctx: RequestContext<typeof mePasswordChange>, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
+  async changePassword(
+    @Ctx() ctx: RequestContext<typeof mePasswordChange>,
+    @Req() request: IncomingMessage,
+    @Res({ passthrough: true }) response: ServerResponse,
+  ): Promise<unknown> {
     const { scope, sessionId } = accountOf(ctx);
     const { models, transaction, userId } = scope;
     const now = ctx.now;
+    // T-448: a spent window of successful changes refuses before the try is counted and before any argon2 work.
+    this.#passwordChanges.assertOpen(userId, request, now.getTime());
     // Counted like a login, before the check and in its own transaction (this scope has not touched the credentials row yet).
     const reserved = await this.attempts.reserve(userId, 'password', now);
     if (!reserved.ok) throw lockedError(reserved.lockedMs);
@@ -150,11 +209,15 @@ export class MeController {
     await voidPendingProofs(scope, now);
     const ended = await this.sessions.revokeAll(scope, now, sessionId);
     await ctx.audit.record({ objectType: 'user', objectId: userId, after: { password_changed: true, sessions_ended: ended } });
+    // T-448: counted once the change is done, in one synchronous step with a last look; a refusal here rolls the whole change back
+    // (this transaction), before the session events and the letter, which wait for the commit or the answer.
+    this.#passwordChanges.count(userId, request, now.getTime());
     this.events.sessionEnded(ctx, userId);
     // T-447: through the account lane of the sign-in share of the mailer, like the notice after a reset (auth.controller.ts), never
     // straight through AUTH_MAIL: a send outside the shares could make the mailer refuse a code or a reset link as `busy`. No cap per
     // account (`admit`): only the owner of a session who knows the password triggers it, and a cap would let whoever holds both
-    // withhold the notice of the next change.
+    // withhold the notice of the next change. The changes themselves are limited (T-448, `PasswordChangeWindows`), so the lane is not
+    // flooded through this route; every change that happens still sends its letter.
     afterSuccess(response, () => this.mail.send('account', { kind: 'password_changed', to: user.email, locale: user.locale }));
     return undefined;
   }

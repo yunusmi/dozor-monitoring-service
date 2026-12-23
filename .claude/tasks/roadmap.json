@@ -11950,9 +11950,11 @@
         "packages/database/src/models/ops/access.ts",
         "apps/worker/src/jobs/janitor/**",
         "packages/database/migrations/0004-19*",
-        "packages/database/src/models/core/recorded.ts"
+        "packages/database/src/models/core/recorded.ts",
+        "apps/worker/src/incidents/realtime.test.ts",
+        "packages/database/src/models/ops/recorded.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "migration up/down/up with catalog recorded",
         "janitor deletes expired account tokens and archived-environment deploys at the boundary (tests)",
@@ -13484,21 +13486,42 @@
         "packages/contracts/src/telegram/**",
         "apps/worker/src/notifier/telegram/**",
         "packages/core/src/notify/audience.ts",
-        "apps/worker/src/notifier/core/index.ts"
+        "apps/worker/src/notifier/core/index.ts",
+        "apps/worker/src/notifier/core/audience.ts",
+        "apps/worker/src/notifier/core/audience.test.ts",
+        "apps/worker/src/notifier/oncall/router.test.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/integration/telegram-wiring.integration.ts",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "proof flow tested incl. a forged chat id",
         "shared-bot delivery switched on",
         "personal contacts delivered",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 386d771d; worker notifier 659/659, api telegram+openapi 61/61, contracts 457/457, tsc clean"
+      ],
+      "review": "reviewer a4f671441e74fab99: security APPROVED round 2 (166554fc)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T12:32:59.565Z"
+      "claimedAt": "2026-12-23T12:32:59.565Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate batched after the merge wave (RAM)",
+        "review": "reviewer a4f671441e74fab99: security APPROVED round 2 (166554fc)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T13:50:42.370Z"
+      }
     },
     {
       "id": "T-373",
@@ -13838,9 +13861,12 @@
       "owns": [
         "apps/api/src/modules/public/**",
         "apps/worker/src/notifier/status/**",
-        "packages/contracts/src/public/**"
+        "packages/contracts/src/public/**",
+        "apps/api/src/modules/telegram/telegram.controller.ts",
+        "apps/api/src/modules/telegram/README.md",
+        "packages/crypto/src/keyring/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "subscribe, confirm and unsubscribe by Telegram (shared bot, T-372) and webhook",
         "updates delivered",
@@ -13850,8 +13876,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T13:55:42.291Z"
     },
     {
       "id": "T-382",
@@ -15742,19 +15768,33 @@
         "apps/worker/src/checks/result.ts",
         "apps/worker/src/checks/result.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "web shows the text for both codes",
         "alert text renders it instead of the raw code",
         "RU/EN",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged f1bbf263; web checks 311, web full 2869, worker checks 84, lint/typecheck clean"
+      ],
+      "review": "reviewer APPROVED (minors in docs/MINORS.md; alert part T-431, incident page T-432)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-23T12:32:59.754Z"
+      "claimedAt": "2026-12-23T12:32:59.754Z",
+      "verification": {
+        "gate": null,
+        "waived": "next main gate covers this merge",
+        "review": "reviewer APPROVED (minors in docs/MINORS.md; alert part T-431, incident page T-432)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T13:06:45.987Z"
+      }
     },
     {
       "id": "T-427",
@@ -15858,7 +15898,7 @@
         "apps/api/src/modules/oncall/**",
         "apps/web/src/features/oncall/**"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "PATCH /schedules/{id} handoff_dow/handoff_time with a version check under the schedule lock",
         "the anchor moves by the Q-139 rule",
@@ -15869,11 +15909,12 @@
       "evidence": [],
       "review": null,
       "blockers": [
-        "owner question Q-139 (how the rotation anchor moves when the handover changes)"
+        "owner question Q-139 (how the rotation anchor moves when the handover changes)",
+        "Q-142: the Q-139 rule (past shifts not redrawn) needs a rotation-epoch table, an engine change and all schedule readers; without schema the past redraws (like Q-140)"
       ],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T13:51:12.873Z"
     },
     {
       "id": "T-430",
@@ -15888,9 +15929,11 @@
       ],
       "owns": [
         "apps/worker/src/notifier/core/index.ts",
-        "apps/worker/src/worker.ts"
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/worker.account-mail.test.ts",
+        "apps/worker/src/notifier/core/index.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "ownership_email and telegram_moved_email rows are sent by a worker with e-mail configured",
         "without e-mail they wait like invite rows",
@@ -15900,8 +15943,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T13:51:12.486Z"
     },
     {
       "id": "T-431",
@@ -15917,20 +15960,112 @@
         "apps/worker/src/notifier/core/render.ts",
         "apps/worker/src/notifier/core/render.test.ts",
         "apps/worker/src/notifier/core/load.ts",
-        "apps/worker/src/notifier/core/load.test.ts"
+        "apps/worker/src/notifier/core/load.test.ts",
+        "apps/worker/src/notifier/email/email.ts",
+        "apps/worker/src/notifier/email/email.test.ts",
+        "apps/worker/src/notifier/push/sender.ts",
+        "apps/worker/src/notifier/push/sender.test.ts",
+        "apps/worker/src/notifier/core/notifier.integration.ts"
       ],
-      "status": "TODO",
+      "status": "VERIFIED",
       "acceptance": [
         "{{check.error}} renders the human text for auth_failed/forbidden and the stored error otherwise, bounded and escaped per channel",
         "empty when the incident has no failing result",
+        "tests"
+      ],
+      "evidence": [
+        "merged 416f19c2 + telegram factsOf on main; worker notifier 659/659"
+      ],
+      "review": "reviewer: APPROVED; Telegram factsOf lines applied after T-372",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T13:06:52.760Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate batched after the merge wave (RAM)",
+        "review": "reviewer: APPROVED; Telegram factsOf lines applied after T-372",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T13:50:42.560Z"
+      }
+    },
+    {
+      "id": "T-432",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Incident page 'last error' shows the denial text for auth_failed/forbidden (found during T-426, Q-59): reuse the K1 denialText in apps/web/src/features/incidents/Context.tsx",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-426"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/Context.tsx",
+        "apps/web/src/features/incidents/Context.test.tsx",
+        "apps/web/src/features/incidents/source.ts",
+        "apps/web/src/features/incidents/contract.ts",
+        "apps/web/src/features/incidents/useContextData.ts",
+        "apps/web/src/features/incidents/useContextData.test.ts",
+        "apps/web/src/features/incidents/IncidentPage.tsx"
+      ],
+      "status": "VERIFIED",
+      "acceptance": [
+        "the last-error card shows the RU/EN words for both codes and the raw error otherwise",
+        "tests"
+      ],
+      "evidence": [
+        "merged 0c07fde6; incidents 200, web 2920, lint and typecheck clean"
+      ],
+      "review": "reviewer APPROVED (minors in docs/MINORS.md)",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T13:06:53.015Z",
+      "verification": {
+        "gate": null,
+        "waived": "next main gate covers this merge",
+        "review": "reviewer APPROVED (minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T13:34:22.384Z"
+      }
+    },
+    {
+      "id": "T-433",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web G3: confirm a shared-bot Telegram channel by a one-time code (found during T-372, Q-114): create the channel, POST /telegram/chat-proofs, show the t.me startgroup link and /start command with the expiry, poll GET /telegram/chat-proofs until confirmed; unconfirmed shared-bot channels are marked in the channel list",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-372"
+      ],
+      "owns": [
+        "apps/web/src/features/alerting/**"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "the flow from the G3 form",
+        "expiry and attempts shown",
+        "unconfirmed marker",
+        "RU/EN",
         "tests"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T13:51:12.670Z"
     }
   ]
 }

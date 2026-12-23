@@ -218,10 +218,19 @@ Full texts of Q-NN are in `.claude/tasks/roadmap.json` (`questions`; 102 of 122 
 
 ## T-420 (ownership transfer hardening)
 - Q-137: an owner who signs in only through OAuth (no password) and has no 2FA cannot confirm a transfer; today the only way is to turn on 2FA. Recommendation: keep it (2FA is a minute to set up and is the stronger factor).
+  **Answered 2026-12-23: recommendation accepted** (keep: an OAuth-only owner turns on 2FA to transfer).
 
 ## T-082 (AI)
 - Q-138: eu companies go to the global Anthropic endpoint, with no EU-only processing (inference geography). Must eu incident data be processed only in the EU? Recommendation: keep the global endpoint for now (the scrub step removes personal data and IPs); revisit before a paying EU customer.
+  **Answered 2026-12-23: recommendation accepted** (global endpoint for now; revisit before a paying EU customer).
 
 ## T-387 (on-call layer settings)
 - Q-139: the schedule handover (weekday and time, e.g. "пт 10:00") can be set only when the schedule is created; changing it today means deleting the schedule (losing overrides, swaps, history). To allow editing, a rule is needed for the rotation when the weekday changes. Recommendation: the change takes effect from the next handover after now; the current shift is extended or shortened to the new handover, then the rotation continues in the same member order (past shifts are not redrawn). Task T-429 waits for this answer.
+  **Answered 2026-12-23: recommendation accepted** (the change applies from the next handover after now; the current shift stretches or shrinks to it; same member order; past shifts not redrawn). T-429 unblocked.
+- Q-142 (found during T-429): "past shifts not redrawn" needs a rotation-epoch table, an engine change and every schedule reader (a migration). **Answered 2026-12-23: as in Q-140** — no migration; the anchor moves, the current shift and the future follow the new handover, each layer's member list is rotated cyclically so the order continues, and past shifts on the timeline redraw (the dialog warns).
 - Q-140: changing the shift length or reserve lag recomputes the rotation from the schedule's start date, so past shifts on the timeline redraw and the person on call now may change at once (the dialog warns). Recommendation: keep it for v1 (same as the member-order change from T-367).
+  **Answered 2026-12-23: recommendation accepted** (keep the recompute from the start date for v1).
+
+## T-329 (retention)
+- Q-141: how long finished outbox rows (sent alerts, mails, webhooks; the delivery log) are kept. The spec gives no number; the janitor prunes nothing until it is set (`outboxRetentionMs`). Recommendation: 30 days (the same as raw check results, Q-62), enough to investigate a missed alert.
+  **Answered 2026-12-23: keep forever** (lists are paginated). T-329 removes outbox pruning; dozor_system gets no right to delete finished outbox rows.

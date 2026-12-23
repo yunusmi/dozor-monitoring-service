@@ -55,11 +55,11 @@ export interface RunningNotifier {
 }
 
 /**
- * The notice channels the planner writes notices for: email and push. Telegram has a sender (notifier/telegram, wired for deliveries by
- * T-300) but is left out here while Q-114 is open: the planner of notices would write to channels and contacts of the shared bot, which
- * the fan-out of incidents does not page either (core/audience.ts SHARED_BOT_INTERIM_Q114).
+ * The notice channels the planner writes notices for: email, push and telegram. Telegram joined with the answer to Q-114 (T-372): a
+ * notice to a channel of the shared bot is sent only to a confirmed chat (the sender refuses any other as telegram.chat_unconfirmed), to
+ * a person only to the Telegram account they linked (T-302, T-371).
  */
-export const NOTICE_SENDERS: ReadonlySet<NoticeChannel> = new Set<NoticeChannel>(['email', 'push']);
+export const NOTICE_SENDERS: ReadonlySet<NoticeChannel> = new Set<NoticeChannel>(['email', 'push', 'telegram']);
 
 export interface RouterOptions {
   /** incident and round_invalid messages. */

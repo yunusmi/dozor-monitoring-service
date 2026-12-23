@@ -69,15 +69,25 @@ export interface LinkDeps {
   readonly scopes: Pick<PublicScopes, 'user'>;
   readonly keyring: Keyring;
   readonly now: Date;
+  /** TELEGRAM_BOT_USERNAME: `/start@<name>` is read only for this bot (startPayload). */
+  readonly botUsername: string | null;
 }
 
-/** `/start <payload>`, also `/start@bot <payload>`; null for any other text (also a bare /start). Bounded before the regex. */
-const START = /^\/start(?:@[A-Za-z0-9_]{1,64})? +([^ ]{1,100}) *$/;
+const START = /^\/start(?:@([A-Za-z0-9_]{1,64}))? +([^ ]{1,100}) *$/;
 const MAX_TEXT = 200;
 
-export function startPayload(text: string | undefined): string | null {
+/**
+ * `/start <payload>`, also `/start@<bot> <payload>` when <bot> is the shared bot (TELEGRAM_BOT_USERNAME, letter case ignored like
+ * Telegram does); null for any other text (also a bare /start, and a command addressed to another bot of the group, T-372 security
+ * review). Without a configured username only the form without `@` is read. Bounded before the regex.
+ */
+export function startPayload(text: string | undefined, botUsername: string | null): string | null {
   if (typeof text !== 'string' || text.length > MAX_TEXT) return null;
-  return START.exec(text)?.[1] ?? null;
+  const match = START.exec(text);
+  if (match === null) return null;
+  const to = match[1];
+  if (to !== undefined && (botUsername === null || to.toLowerCase() !== botUsername.toLowerCase())) return null;
+  return match[2] ?? null;
 }
 
 const MASK = '***';
@@ -171,7 +181,7 @@ async function releaseClaims(scope: UserScope<ApiModels>, ids: readonly string[]
 export async function linkTelegram(deps: LinkDeps, message: LinkMessage, sharedBot: string): Promise<LinkOutcome> {
   if (message.bot !== sharedBot) return { result: 'ignored' };
   const telegramId = personOf(message);
-  const payload = startPayload(message.text);
+  const payload = startPayload(message.text, deps.botUsername);
   if (telegramId === null || payload === null) return { result: 'ignored' };
   const check = verifyTelegramLinkCode(deps.keyring, payload, deps.now.getTime());
   if (check.status === 'invalid') return { result: 'invalid' };

@@ -5,6 +5,9 @@
 // Which bot sends (INTERIM Q-11, one shared Dozor bot or a bot per company is open; both stay possible):
 //   a channel whose config names `bot_token: {secret: <name>}`  -> that company bot (an encrypted secret of the company, per environment)
 //   any other channel, every personal contact                  -> the shared bot of the deployment (TELEGRAM_BOT_TOKEN), else failed
+// A channel of the shared bot is written only when its chat is confirmed (T-372, owner answer to Q-114: a one-time code of the channel
+// was posted in that chat, apps/api telegram chat-proof.ts); otherwise the delivery fails as `telegram.chat_unconfirmed` and Telegram is
+// not called. A personal contact is a Telegram account the person linked themselves (T-302; the last account owns it, T-371).
 //
 // Outcomes (core applyAttempt turns them into the next state of the row):
 //   200 ok                                      -> sent; a banner of the channel is cleared
@@ -19,10 +22,10 @@
 //
 // Notices (T-340: swap notices, digests, shift reminders, SLO burn alerts; source notice) go the same way to a person's private chat or
 // a chat of the company, with the plain built-in text of notifier/oncall texts.ts (escaped, the subject in bold) and no keyboard. A
-// company bot is read with the common value of its secret (a notice has no environment). Not written yet: telegram is not among the
-// notice channels of the composition (core/index.ts NOTICE_SENDERS) while Q-114 is open (the planner of notices does not tell a company
-// bot from the shared one). The sender is wired for deliveries since T-300 (worker.ts, NOTIFIER_TELEGRAM): the fan-out writes them for
-// channels with a bot of their own only, and the composition passes no shared token (core/audience.ts SHARED_BOT_INTERIM_Q114).
+// company bot is read with the common value of its secret (a notice has no environment), a chat of the shared bot only when confirmed.
+// Whether notices and the shared bot are used at all is the composition's (core/index.ts NOTICE_SENDERS, core/audience.ts
+// SHARED_BOT_INTERIM_Q114 and worker.ts, which passes the shared token only when that value allows it). The sender is wired for
+// deliveries since T-300 (worker.ts, NOTIFIER_TELEGRAM).
 import { decrypt, DecryptError } from '@dozor/crypto/envelope';
 import { signTelegramCallback } from '@dozor/crypto/hmac';
 import type { Keyring } from '@dozor/crypto/keyring';
@@ -107,8 +110,27 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 const USER_CHAT = /^[1-9][0-9]{0,19}$/;
 const MAX_TOPIC = 2_147_483_647;
 
-/** The config of a telegram channel (contracts TelegramConfig), or the reason it cannot be used. */
-export function channelAddress(config: unknown): { readonly address: ChatAddress; readonly botSecret: string | null } | 'malformed' {
+/** A chat id as the API confirms it (the numeric id of the Telegram update, apps/api telegram chat-proof.ts). */
+const CONFIRMED_CHAT = /^-?[1-9][0-9]{0,19}$/;
+
+/**
+ * Whether the chat of a channel on the shared bot is confirmed (T-372, owner answer to Q-114): the API writes
+ * `config.chat_proof.confirmed.chat_id` (the chat a one-time code of the channel was posted in, taken from Telegram's update) together
+ * with `config.chat_id`; a change of the chat drops it. The shared bot writes only when the two are equal. Anything else (no proof, a
+ * proof of another chat, a proof of another form) is not confirmed.
+ */
+export function sharedChatConfirmed(config: unknown, chatId: string): boolean {
+  const proof = isRecord(config) ? config['chat_proof'] : undefined;
+  const confirmed = isRecord(proof) ? proof['confirmed'] : undefined;
+  const id = isRecord(confirmed) ? confirmed['chat_id'] : undefined;
+  return typeof id === 'string' && CONFIRMED_CHAT.test(id) && id === chatId;
+}
+
+/**
+ * The config of a telegram channel (contracts TelegramConfig), or the reason it cannot be used. `chatConfirmed`: the channel names a bot
+ * of its own, or its chat is confirmed for the shared bot (sharedChatConfirmed); the shared bot never writes to an unconfirmed chat.
+ */
+export function channelAddress(config: unknown): { readonly address: ChatAddress; readonly botSecret: string | null; readonly chatConfirmed: boolean } | 'malformed' {
   if (!isRecord(config)) return 'malformed';
   const chatId = config['chat_id'];
   const topicId = config['topic_id'];
@@ -121,7 +143,8 @@ export function channelAddress(config: unknown): { readonly address: ChatAddress
     if (typeof name !== 'string' || name.length === 0 || name.length > 200) return 'malformed';
     botSecret = name;
   }
-  return { address: { chatId, topicId: typeof topicId === 'number' ? topicId : null }, botSecret };
+  const chatConfirmed = botSecret !== null || sharedChatConfirmed(config, chatId);
+  return { address: { chatId, topicId: typeof topicId === 'number' ? topicId : null }, botSecret, chatConfirmed };
 }
 
 export type BotTokenRead = { readonly status: 'ok'; readonly token: string } | { readonly status: 'unusable'; readonly reason: string };
@@ -182,6 +205,9 @@ async function factsOf(
         envName: incident.envName,
         serviceName: incident.serviceName,
         startedAtMs: incident.startedAtMs,
+        // T-431: {{check.error}}, read with the incident
+        checkError: incident.checkError,
+        checkKind: incident.checkKind,
         timeZone,
       },
       incidentId: incident.id,
@@ -267,6 +293,9 @@ export class TelegramSender implements MessageHandler {
       if (channel === null || !channel.enabled || channel.type !== 'telegram') return { status: 'cancel', reason: 'channel_gone' };
       const read = channelAddress(channel.config);
       if (read === 'malformed') return { status: 'fail', reason: 'telegram.config_malformed' };
+      // T-372 (Q-114): the shared bot writes only to a chat in which a code of the channel was posted; read again at every send, so a
+      // chat moved after the fan-out is never written to
+      if (!read.chatConfirmed) return { status: 'fail', reason: 'telegram.chat_unconfirmed' };
       address = read.address;
       channelId = channel.id;
       if (read.botSecret !== null) {

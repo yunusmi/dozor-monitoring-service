@@ -33,6 +33,7 @@ import {
 } from './channels-store.ts';
 import { type ChannelProbe, runChannelTests, TEST_ALL, TEST_ALL_CAPS, testAllAnswer } from './channels-test-all.ts';
 import { tenantOf } from './access.ts';
+import { carryChatProof, chatConfirmed } from '../telegram/chat-proof.ts';
 import type { AlertingStore, ChannelRecord, ReferencedSecret, Tenant } from './store.ts';
 import { type TelegramBots, telegramChatOf } from './telegram.ts';
 import { ALERTING_STORE, CHANNEL_TESTER, TELEGRAM_BOTS } from './tokens.ts';
@@ -90,7 +91,9 @@ export class ChannelsController {
     const before = await this.store.findChannel(t, ctx.params.id, 'no_key_update');
     if (before === null) throw notFound();
     if (before.type !== body.type) throw new ApiError('validation_failed', 'the type of a channel cannot change', { field: 'body.type' });
-    const config = body.config === undefined ? plain(before.config) : plain(body.config);
+    // A config that is sent replaces the stored one whole; the proof of the chat of a shared-bot channel (T-372, server-owned) is carried
+    // over, the confirmed chat only while the chat id stays (chat-proof.ts carryChatProof): moving the chat needs a new code.
+    const config = body.config === undefined ? plain(before.config) : before.type === 'telegram' ? carryChatProof(before.config, plain(body.config)) : plain(body.config);
     // A config that is sent is checked again, also when its references did not change: a secret may have been rotated since.
     const secrets = body.config === undefined ? new Map<string, ReferencedSecret>() : await assertSecretsUsable(this.store, t, config);
     const row = await this.store.updateChannel(t, before.id, { name: body.name ?? before.name, config, enabled: body.enabled ?? before.enabled });
@@ -191,7 +194,7 @@ export class ChannelsController {
    * The test of one channel, built in step 1 (inside the transaction: the values of its secrets, the member addresses of an email
    * channel are read here, the outbox row of a push test is written here) and run in step 2. `secrets` holds the secrets its config
    * names, already locked FOR SHARE. `userId`: the caller (a push test goes to their phones). null: a push channel that is gone.
-   * What a test may reach (T-333): a company bot only the chat of its channel (the shared bot never, Q-114), an email only the verified
+   * What a test may reach (T-333): a company bot only the chat of its channel (the shared bot never, T-372), an email only the verified
    * sign-in email of a member, a push only the caller's own devices.
    */
   async #probeOf(
@@ -221,8 +224,9 @@ export class ChannelsController {
       case 'telegram': {
         const token = await valueOf('bot_token');
         if (token === 'unusable') return fixed({ ok: false, error: TEST_ERRORS.secret });
-        // INTERIM Q-114 (T-311): the shared bot never posts a test into a chat nobody proved the company owns; nothing is sent.
-        if (token === null) return fixed({ ok: false, error: TEST_ERRORS.sharedBot });
+        // The shared bot (T-372, Q-114): the API holds no token of it, so it sends no test; the answer says whether the chat of the channel
+        // is confirmed (the worker writes alerts only to a confirmed chat, telegram/chat-proof.ts).
+        if (token === null) return fixed({ ok: false, error: chatConfirmed(config) ? TEST_ERRORS.sharedBot : TEST_ERRORS.chatUnconfirmed });
         const chat = telegramChatOf(config);
         if (chat === null) return fixed({ ok: false, error: TEST_ERRORS.chatMalformed });
         // A company bot: its webhook is registered again on every test (T-053), by the tester after the cooldown of the channel, then

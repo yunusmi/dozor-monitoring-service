@@ -159,7 +159,9 @@ export const ENDPOINT_TABLE: readonly string[] = [
   "public.domain GET /public/v1/domains/{host} auth=P resp=200:application/json role=- action=- flags=--- p4636fc08q-b- r7d22f88f",
   "imports.dryRun POST /api/v1/imports/{source} auth=S+B resp=200:application/json role=admin action=imports.manage flags=--- pbf02d930q-bc0d4448e r1bafaf54",
   "imports.apply POST /api/v1/imports/{source}/apply auth=S+B resp=200:application/json role=admin action=imports.manage flags=IRA pbf02d930q-bc0d4448e r6779b693",
-  "telegram.webhook POST /api/v1/telegram/webhook/{bot} auth=P resp=200:application/json role=- action=- flags=--- p2cf4572aq-b24ddb449 rafe7ae3a",
+  "telegram.webhook POST /api/v1/telegram/webhook/{bot} auth=P resp=200:application/json role=- action=- flags=--- p2cf4572aq-b02774601 rafe7ae3a",
   "telegram.problems GET /api/v1/telegram/problems auth=S+B resp=200:application/json role=viewer action=view flags=--- p-q-b- rf1d0d770",
+  "telegram.chatProof.issue POST /api/v1/telegram/chat-proofs auth=S+B resp=200:application/json role=admin action=integrations.manage flags=I-A p-q-b883fed73 r7c6dfbe3",
+  "telegram.chatProof.list GET /api/v1/telegram/chat-proofs auth=S+B resp=200:application/json role=viewer action=view flags=--- p-q-b- r9b92ddc0",
   "search.get GET /api/v1/search auth=S+B resp=200:application/json role=viewer action=services.view flags=--- p-q874c4711b- r627bad11",
 ];

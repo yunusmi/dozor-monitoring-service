@@ -1,5 +1,33 @@
 # Status
 
+## 2026-12-23 evening: where we are (read this first)
+- **Tracker:** 388 tasks done (332 CONFIGURED + 56 VERIFIED), 13 not applicable. Open: 3 in review, 1 in progress, 12 TODO, 5 BLOCKED,
+  2 harness tasks (T-002, T-006). The list is in `TASKS.md`.
+- **main:** the last full gate was GREEN on fbfcb301 (gate-main23). Merged after it: T-432 and T-431 (targeted tests green). Run
+  `node scripts/harness/gate.mjs run` once before a deploy. main is far ahead of origin; only the owner pushes main.
+- **Merged today:** T-367, T-371, T-382, T-383, T-387, T-397, T-398, T-403, T-404, T-405, T-410, T-416, T-418, T-419, T-421, T-422, T-423,
+  T-424, T-426, T-427, T-428, T-432, T-082 (AI summary and postmortem draft, Q-13), T-431 (check.error in e-mail and push).
+- **Waiting to merge (approved, small fixes in progress):**
+  - T-372 (shared Telegram bot with chat proof): security-review fixes in its worktree. After the merge, add two lines to
+    `apps/worker/src/notifier/telegram/sender.ts` factsOf (`checkError: incident.checkError, checkKind: incident.checkKind`), which
+    completes T-431 for Telegram.
+  - T-420 (ownership transfer step-up): merge only after T-430 (wiring of the account mail sender), else transfer letters wait.
+  - T-329 (retention grants, migration 0004-19): implementer still running its DB tests.
+- **Next tasks in order:** T-430 (wire account mails; after T-372) → T-420 merge → T-425 (Telegram-moved mail; after T-372) →
+  T-433 (web G3 chat proof) → T-381 (status-page subscriptions by Telegram/webhook) → T-196, T-275 (small migrations) → T-257 (catalog
+  dump, last migration-related task) → the batch full DB run (migrations 0004-14 … 0004-20) → T-121 security review of the whole
+  service → qa-live on the local stand → deploy (owner) → T-122.
+- **Blocked on the owner:** T-429 (Q-139 handover edit rule), T-263 (Q-106 vacations), T-197/T-198/T-207 (operator panel, Q-24),
+  T-178, T-399 and T-313 (iOS, no Mac). Open questions with recommendations: `docs/OWNER_QUESTIONS.md` (new today: Q-137 OAuth-only
+  owner transfer, Q-138 EU inference geography, Q-139 handover edit, Q-140 rotation recompute; still open: Q-69, Q-17, Q-72, Q-11 rest,
+  parts of Q-58 and Q-59).
+- **Before the first deploy (owner):** shared-bot Telegram channels saved before T-372 need their chat confirmed by a code (T-433 web);
+  set `TELEGRAM_BOT_TOKEN`, AI keys (`ANTHROPIC_*`, `YANDEX_GPT_*`, optional) and SMTP in the server env (examples in `.env.example` and
+  `apps/worker/.env.example`); apply migrations 0004-17 … 0004-20 before the API and the worker (each migration header gives the
+  order); 0004-20 validates the whole outbox under ACCESS EXCLUSIVE, run it in a quiet window.
+- **How to run locally:** `infra/dev/README.md` (dev stand: `cd infra/dev && docker compose -p dozor-dev -f dev.compose.yml up -d --wait`,
+  never `down -v`); production compose and backups: `infra/prod/README.md`. Android: build commands in `apps/android/README.md`.
+
 **2026-12-20.** The Mac handoff of 2026-12-10 is void: the owner sold the MacBook and the Mac session never started. All work,
 including heavy integration runs and the gate, continues on the Windows laptop. The roadmap is `.claude/tasks/roadmap.json`; read it
 in `TASKS.md`. Decisions are in `docs/DECISIONS.md`, deferred review minors in `docs/MINORS.md`, **owner questions with

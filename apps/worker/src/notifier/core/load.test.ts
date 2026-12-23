@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { toCoreSchedule } from '../../escalation/schedules.ts';
 import { type Answer, fakeQuery } from './fakes.test-support.ts';
 import { onShiftNow } from './fanout.ts';
-import { loadSchedules, membersAmong } from './load.ts';
+import { LAST_FAILURE_COLUMNS, LAST_FAILURE_JOINS, LAST_FAILURE_LOOKBACK_S, lastFailureOf, loadIncident, loadSchedules, membersAmong } from './load.ts';
 
 const ORG = '0190a1b2-c3d4-7e5f-8a9b-000000000001';
 const SCHEDULE = '0190a1b2-c3d4-7e5f-8a9b-0000000000d1';
@@ -164,5 +164,71 @@ describe('loadSchedules: the stricter readings of the escalation (T-335)', () =>
   it('problems are codes only: no id, no member', async () => {
     const { problems } = await load({ heads: [head({ same_person_both_layers: null })] });
     expect(JSON.stringify(problems)).not.toMatch(/0190a1b2/);
+  });
+});
+
+// T-431: the last failure of the incident's check ({{check.error}}) is read with the incident, in the same statement.
+describe('loadIncident: the last failure of the check (T-431)', () => {
+  const INCIDENT = '0190a1b2-c3d4-7e5f-8a9b-0000000000e1';
+  const incident = (over: Row = {}): Row => ({
+    id: INCIDENT,
+    number: 4,
+    title: 'API down',
+    status: 'triggered',
+    severity: 'critical',
+    env_id: 'env',
+    env_name: 'Production',
+    service_name: 'gateway',
+    started_at: new Date(AT),
+    escalation_policy_snapshot: {},
+    escalation_plan_base: 0,
+    escalation_level: 0,
+    ...over,
+  });
+  const read = async (row: Row | null) => {
+    const { query, statements } = fakeQuery(() => AT, (sql) => (sql.includes('FROM incidents i') ? (row === null ? [] : [row]) : undefined));
+    return { incident: await loadIncident(query, ORG, INCIDENT), statements };
+  };
+  /** The statement without line breaks and repeated spaces. */
+  const flat = (sql: string): string => sql.replace(/\s+/g, ' ');
+
+  it('one statement: the incident with the error and the kind of its check; no read per incident or per result', async () => {
+    const { incident: row, statements } = await read(incident({ check_error: 'auth_failed', check_kind: 'k8s' }));
+    expect(row).toMatchObject({ id: INCIDENT, title: 'API down', checkError: 'auth_failed', checkKind: 'k8s' });
+    expect(statements).toHaveLength(1);
+    expect(statements[0]?.values).toEqual([ORG, INCIDENT]);
+    expect(statements[0]?.sql).toContain(LAST_FAILURE_COLUMNS);
+    expect(statements[0]?.sql).toContain(LAST_FAILURE_JOINS);
+    expect(flat(statements[0]?.sql ?? '')).toMatch(/WHERE i\.org_id = \$1 AND i\.id = \$2$/);
+  });
+
+  it('the latest failure: outcome fail only, of the root check in the incident env, the newest in [greatest(started_at, end) - lookback, end]', () => {
+    const sql = flat(LAST_FAILURE_JOINS);
+    expect(sql).toContain('LEFT JOIN LATERAL ( SELECT r.error FROM check_results_of_org r');
+    expect(sql).toContain("r.org_id = i.org_id AND r.check_id = i.root_check_id AND r.env_id = i.env_id AND r.outcome = 'fail'");
+    // at most one lookback before the end (resolved_at or now), never before started_at - lookback; the bounds are plain values in the
+    // view (a subquery that is not folded back), so they reach the index condition
+    expect(sql).toContain(
+      `CROSS JOIN LATERAL ( SELECT greatest(i.started_at, coalesce(i.resolved_at, now())) - make_interval(secs => ${String(LAST_FAILURE_LOOKBACK_S)}) AS from_at, coalesce(i.resolved_at, now()) AS to_at OFFSET 0 ) lw`,
+    );
+    expect(sql).toContain('AND r.time >= lw.from_at AND r.time <= lw.to_at ORDER BY');
+    // one sort key: the ordered index scan stops at the first row (no sort over the window)
+    expect(sql).toContain('ORDER BY r.time DESC LIMIT 1 ) lf ON true');
+    // the kind of the check, of the same company; a deleted check leaves the error and no kind
+    expect(sql).toContain('LEFT JOIN checks ck ON ck.org_id = i.org_id AND ck.id = i.root_check_id');
+    expect(sql).not.toMatch(/no_data|\$\d/);
+    expect(LAST_FAILURE_LOOKBACK_S).toBe(86_400);
+  });
+
+  it('no failing result, no check or a value that is not text: null, never a guess', async () => {
+    expect((await read(incident())).incident).toMatchObject({ checkError: null, checkKind: null });
+    expect((await read(incident({ check_error: null, check_kind: null }))).incident).toMatchObject({ checkError: null, checkKind: null });
+    for (const value of [5, {}, ['auth_failed'], true, new Date(AT)]) {
+      expect(lastFailureOf({ check_error: value, check_kind: value })).toEqual({ checkError: null, checkKind: null });
+    }
+    // the stored text is passed on as it is: personErrorText and the renderer read it, not the loader
+    expect(lastFailureOf({ check_error: '', check_kind: 'http' })).toEqual({ checkError: '', checkKind: 'http' });
+    expect(lastFailureOf({ check_error: 'HTTP 503' })).toEqual({ checkError: 'HTTP 503', checkKind: null });
+    expect((await read(null)).incident).toBeNull();
   });
 });

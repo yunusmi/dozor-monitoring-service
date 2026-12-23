@@ -77,8 +77,11 @@ export interface CheckFormProps {
   readonly embedded?: boolean;
 }
 
-/** A test answer, the settings it was run with, and whether it ran through an agent (its `error` codes then have their own texts). */
-type Done = { readonly outcome: TestOutcome; readonly sig: string; readonly agent: boolean };
+/**
+ * A test answer, the settings it was run with, whether it ran through an agent (its `error` codes then have their own texts) and the
+ * kind it ran as (the text of a denial depends on it, T-426).
+ */
+type Done = { readonly outcome: TestOutcome; readonly sig: string; readonly agent: boolean; readonly kind: CheckKind };
 
 const CREATE: FormMode = { kind: 'create' };
 
@@ -367,12 +370,13 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
     const started = sig;
     // a heartbeat sends no location: it never runs on an agent
     const viaAgent = draft.kind !== 'heartbeat' && isAgentLocation(testFrom);
+    const testedKind = draft.kind;
     setTestState({ phase: 'running' });
     try {
       const outcome = await source.test(body, controller.signal);
       if (controller.signal.aborted) return;
-      setDone({ outcome, sig: started, agent: viaAgent });
-      setTestState({ phase: 'done', outcome, fresh: true, agent: viaAgent });
+      setDone({ outcome, sig: started, agent: viaAgent, kind: testedKind });
+      setTestState({ phase: 'done', outcome, fresh: true, agent: viaAgent, kind: testedKind });
     } catch (error) {
       if (isAbort(error) || controller.signal.aborted) return;
       setDone(null);
@@ -489,7 +493,7 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
   // K4 of a test run: the days left come only inside an assertion name of the API (cert.ts); the level by the thresholds being edited
   const testDays = draft.kind === 'ssl' && done !== null ? daysFromTest(done.outcome.assertions) : null;
   const certDays = testDays === null ? null : { days: testDays, level: levelOfDays(testDays, built.body === null ? null : thresholdsOf(built.body.config)) };
-  const panelState: TestState = testState.phase === 'done' && done !== null ? { phase: 'done', outcome: done.outcome, fresh, agent: done.agent } : testState.phase === 'done' ? { phase: 'idle' } : testState;
+  const panelState: TestState = testState.phase === 'done' && done !== null ? { phase: 'done', outcome: done.outcome, fresh, agent: done.agent, kind: done.kind } : testState.phase === 'done' ? { phase: 'idle' } : testState;
   let saveHint: string | null;
   if (editing) {
     if (gone) saveHint = null;

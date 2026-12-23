@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { FailureCode } from './failure.ts';
 import { CheckFailure, FAILURE_CODES, NOT_ABOUT_TARGET } from './failure.ts';
 import type { OutcomeRules } from './result.ts';
-import { NEVER_ALERTS, failedRun, graver, unknownLevel } from './result.ts';
-import { OUTCOMES, STRICT } from './testing/rules.ts';
+import { DENIED_CODES, DENIED_OUTCOME, NEVER_ALERTS, failedRun, graver, readOutcomes, unknownLevel } from './result.ts';
+import { ALL_OUTCOMES, OUTCOMES, QUIET_OUTCOMES as QUIET, STRICT } from './testing/rules.ts';
 
-/** What every code says. A new code has no entry here and does not compile. */
-const ABOUT: Readonly<Record<FailureCode, 'target' | 'caller' | keyof OutcomeRules>> = {
+type Rule = Exclude<keyof OutcomeRules, 'denied'>;
+
+/** What every code says. A new code has no entry here and does not compile. `denied`: always a failure (Q-59, T-422). */
+const ABOUT: Readonly<Record<FailureCode, 'target' | 'caller' | 'denied' | Rule>> = {
   aborted: 'caller',
   address_refused: 'addressRefused',
   address_unavailable: 'target',
@@ -41,8 +43,9 @@ describe('every failure code is classified', () => {
   it.each(FAILURE_CODES)('%s', (code) => {
     const about = ABOUT[code];
     for (const outcome of ['fail', 'no_data'] as const) {
-      const rules: OutcomeRules = about === 'target' || about === 'caller' ? OUTCOMES : { ...OUTCOMES, [about]: outcome };
-      const expected = about === 'target' ? 'fail' : about === 'caller' ? 'no_data' : outcome;
+      const fixed = about === 'target' || about === 'caller' || about === 'denied';
+      const rules: OutcomeRules = fixed ? { ...QUIET, ...(outcome === 'fail' ? STRICT : {}) } : { ...OUTCOMES, [about]: outcome };
+      const expected = about === 'target' || about === 'denied' ? 'fail' : about === 'caller' ? 'no_data' : outcome;
       const run = failedRun(new CheckFailure(code), performance.now(), rules);
       expect(run).toMatchObject({ outcome: expected, level: expected === 'fail' ? 'failed' : 'no_data', error: { code } });
     }
@@ -57,6 +60,36 @@ describe('every failure code is classified', () => {
   });
 });
 
+describe('a denial of the whole target always alerts (Q-59, owner 2026-12-23, T-422)', () => {
+  it('the denial codes are exactly 401 and 403', () => expect([...DENIED_CODES].sort()).toEqual(['auth_failed', 'forbidden']));
+  it.each(['auth_failed', 'forbidden'] as const)('%s fails under every rule set, also before the rules are read', (code) => {
+    for (const rules of [...ALL_OUTCOMES, QUIET, null]) {
+      const run = failedRun(new CheckFailure(code), performance.now(), rules);
+      expect(run).toMatchObject({ outcome: 'fail', level: 'failed', error: { code, params: {} } });
+    }
+  });
+  it('refused credentials in a part of the target fail as well; a 403 to a part follows partlyDenied', () => {
+    for (const rules of [...ALL_OUTCOMES, QUIET]) {
+      expect(unknownLevel('auth_failed', rules)).toBe('failed');
+      expect(unknownLevel('forbidden', rules)).toBe(rules.partlyDenied === 'fail' ? 'failed' : 'no_data');
+    }
+  });
+  it('the rules have no switch for it: absent or fail is read as fail, anything else is refused', () => {
+    const base = { partlyDenied: 'no_data', addressRefused: 'no_data', partlyUnreachable: 'no_data', overLimit: 'no_data', unsupported: 'no_data' };
+    expect(DENIED_OUTCOME).toBe('fail');
+    expect(readOutcomes(base).denied).toBe('fail');
+    expect(readOutcomes({ ...base, denied: 'fail' })).toEqual({ ...base, denied: 'fail' });
+    for (const denied of ['no_data', 'x', null, 0, false, ['fail'], { fail: true }, 'FAIL', ' fail']) {
+      expect(() => readOutcomes({ ...base, denied })).toThrow(CheckFailure);
+      try {
+        readOutcomes({ ...base, denied });
+      } catch (error) {
+        expect(error).toMatchObject({ code: 'options_invalid', params: { field: 'denied' } });
+      }
+    }
+  });
+});
+
 describe('a condition that could not be judged', () => {
   it.each([
     ['forbidden', 'partlyDenied'],
@@ -64,7 +97,6 @@ describe('a condition that could not be judged', () => {
     ['too_large', 'overLimit'],
     ['unsupported', 'unsupported'],
     ['address_refused', 'addressRefused'],
-    ['auth_failed', 'denied'],
     ['connection_refused', 'partlyUnreachable'],
     ['coordinator_unavailable', 'partlyUnreachable'],
     ['bad_response', 'partlyUnreachable'],
@@ -108,9 +140,15 @@ describe('two attempts failed', () => {
     }
   });
   it('among the others one that alerts wins, otherwise the first one', () => {
-    const rules: OutcomeRules = { ...OUTCOMES, denied: 'no_data', unsupported: 'fail' };
+    const rules: OutcomeRules = { ...OUTCOMES, unsupported: 'fail' };
     expect([pick('too_large', 'unsupported', rules), pick('unsupported', 'too_large', rules)]).toEqual(['unsupported', 'unsupported']);
-    expect([pick('too_large', 'forbidden', rules), pick('forbidden', 'too_large', rules)]).toEqual(['too_large', 'forbidden']);
+    expect([pick('too_large', 'config_invalid', rules), pick('config_invalid', 'too_large', rules)]).toEqual(['too_large', 'config_invalid']);
     expect([pick('timeout', 'tls_failed', rules), pick('tls_failed', 'timeout', rules)]).toEqual(['timeout', 'tls_failed']);
+  });
+  it('a denial always alerts, so it wins over a silent one in both orders, and an outage wins over it', () => {
+    for (const denied of ['auth_failed', 'forbidden'] as const) {
+      expect([pick('too_large', denied, QUIET), pick(denied, 'too_large', QUIET)]).toEqual([denied, denied]);
+      expect([pick('timeout', denied, QUIET), pick(denied, 'timeout', QUIET)]).toEqual(['timeout', 'timeout']);
+    }
   });
 });

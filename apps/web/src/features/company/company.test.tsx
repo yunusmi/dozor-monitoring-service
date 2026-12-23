@@ -6,7 +6,7 @@ import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { CompanyView } from './CompanyPage';
 import { ME, SAMPLE_INFO, SAMPLE_MEMBERS, createFakeCompanySource, type FakeCompany } from './fake';
 import { mount, type Who } from './harness.test-utils';
-import { canEditCompany, canExport, canLeave, canRequireMfa, canViewCompany, isValidZone, leaveVerdict, nameProblem } from './rules';
+import { canEditCompany, canExport, canLeave, canRequireMfa, canTransferOwnership, canViewCompany, isValidZone, leaveVerdict, memberLabel, nameProblem, transferCandidates } from './rules';
 import { createHttpCompanySource, parseUsage } from './source';
 
 afterEach(() => {
@@ -267,6 +267,143 @@ describe('rules', () => {
     expect(isValidZone('Nope/Nope')).toBe(false);
     expect(() => parseUsage({ members: -1 })).toThrow();
     expect(parseUsage({ members: 1, pending_invites: 0, services: 2, checks: 3, environments: 1, status_pages: 0 }).checks).toBe(3);
+  });
+});
+
+describe('transferring the ownership (T-383)', () => {
+  const ADMIN = SAMPLE_MEMBERS[1]!;
+  const ADMIN_LABEL = `${ADMIN.name ?? ''} (${ADMIN.email})`;
+
+  async function openDialog(): Promise<HTMLElement> {
+    const button = await screen.findByRole('button', { name: 'Передать' });
+    await waitFor(() => { expect(button.hasAttribute('disabled')).toBe(false); });
+    click(button);
+    return screen.findByRole('alertdialog');
+  }
+
+  it('the owner picks an admin in a confirmation that focuses Cancel; confirm waits for a choice; done: said, session reloaded', async () => {
+    const source = createFakeCompanySource();
+    const app = await page(source);
+    const loads = app.fake.loads;
+    const dialog = await openDialog();
+    await waitFor(() => { expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Отмена' })); });
+    expect(within(dialog).getByText(/Вы станете админом/)).toBeTruthy();
+    const confirm = within(dialog).getByRole('button', { name: 'Передать владение' });
+    expect(confirm.hasAttribute('disabled')).toBe(true);
+    const select = within(dialog).getByRole('combobox', { name: /Новый владелец/ });
+    // only the admin of every environment is offered: not "you", not the engineer
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Выберите админа', ADMIN_LABEL]);
+    click(confirm);
+    expect(source.transfers).toEqual([]);
+    fireEvent.change(select, { target: { value: ADMIN.user_id } });
+    click(confirm);
+    await waitFor(() => { expect(source.transfers.map((x) => x.userId)).toEqual([ADMIN.user_id]); });
+    expect(await screen.findByText(`Владение передано: ${ADMIN_LABEL}. Теперь вы админ.`)).toBeTruthy();
+    await waitFor(() => { expect(app.fake.loads).toBeGreaterThan(loads); });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(source.members().find((m) => m.user_id === ME)?.role).toBe('admin');
+  });
+
+  it('Cancel closes without asking the server', async () => {
+    const source = createFakeCompanySource();
+    await page(source);
+    const dialog = await openDialog();
+    click(within(dialog).getByRole('button', { name: 'Отмена' }));
+    await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
+    expect(source.transfers).toEqual([]);
+  });
+
+  it('no admin of every environment: the button is off with the reason (an engineer, a limited admin are not offered)', async () => {
+    const limitedAdmin = { ...ADMIN, env_scope: ['00000000-0000-4000-8000-000000000999'] };
+    await page(createFakeCompanySource({ members: [SAMPLE_MEMBERS[0]!, limitedAdmin, SAMPLE_MEMBERS[2]!] }));
+    expect(await screen.findByText(/Нет подходящих админов/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Передать' }).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('fails closed: members not loaded, or the list says "you" are no longer the owner', async () => {
+    await page(createFakeCompanySource({ fail: (c) => (c === 'members' ? new ApiError({ code: 'internal', status: 500, message: 'x' }) : null) }));
+    expect(await screen.findByText('Не удалось загрузить участников. Обновите страницу.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Передать' }).hasAttribute('disabled')).toBe(true);
+    cleanup();
+    await page(createFakeCompanySource({ members: [{ ...SAMPLE_MEMBERS[0]!, role: 'admin' }, { ...ADMIN, user_id: '00000000-0000-4000-8000-000000000077', role: 'owner' }, { ...ADMIN }] }));
+    expect(await screen.findByText(/Нет подходящих админов/)).toBeTruthy();
+  });
+
+  it('only the owner gets the row: an admin, an engineer and a viewer do not', async () => {
+    for (const role of ['admin', 'engineer', 'viewer']) {
+      await page(createFakeCompanySource(), { role });
+      await screen.findByText('Опасная зона');
+      expect(screen.queryByText('Передать владение'), role).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('the server refuses the member (no longer an admin): explained, the list read again', async () => {
+    const source = createFakeCompanySource({ fail: (c) => (c === 'transfer' ? new ApiError({ code: 'invalid_state', status: 409, message: 'x', field: 'body.user_id' }) : null) });
+    await page(source);
+    const dialog = await openDialog();
+    const before = source.calls.filter((c) => c === 'members').length;
+    fireEvent.change(within(dialog).getByRole('combobox', { name: /Новый владелец/ }), { target: { value: ADMIN.user_id } });
+    click(within(dialog).getByRole('button', { name: 'Передать владение' }));
+    expect(await screen.findByText(/больше не может стать владельцем/)).toBeTruthy();
+    await waitFor(() => { expect(source.calls.filter((c) => c === 'members').length).toBeGreaterThan(before); });
+  });
+
+  it('an unknown outcome says "may be done" and the retry keeps the key; another 409 is not taken for a refusal of the member', async () => {
+    let n = 0;
+    const source = createFakeCompanySource({
+      fail: (c) => {
+        if (c !== 'transfer') return null;
+        n += 1;
+        if (n === 1) return new ApiError({ code: 'invalid_response', status: 200, message: 'x', mayHaveBeenApplied: true });
+        return new ApiError({ code: 'conflict', status: 409, message: 'x' });
+      },
+    });
+    await page(source);
+    const dialog = await openDialog();
+    fireEvent.change(within(dialog).getByRole('combobox', { name: /Новый владелец/ }), { target: { value: ADMIN.user_id } });
+    click(within(dialog).getByRole('button', { name: 'Передать владение' }));
+    expect(await screen.findByText(/возможно, владение уже передано/)).toBeTruthy();
+    click(within(dialog).getByRole('button', { name: 'Передать владение' }));
+    expect(await screen.findByText(/Одновременно шло другое изменение/)).toBeTruthy();
+    expect(screen.queryByText(/больше не может стать владельцем/)).toBeNull();
+    expect(source.transfers.map((x) => x.key)).toEqual([source.transfers[0]!.key, source.transfers[0]!.key]);
+  });
+
+  it('warns about the company-required 2FA in the confirmation', async () => {
+    await page(createFakeCompanySource({ info: { ...SAMPLE_INFO, mfa_required: true } }));
+    await screen.findByDisplayValue('PadelApp');
+    const dialog = await openDialog();
+    expect(within(dialog).getByText(/В компании обязательна 2FA/)).toBeTruthy();
+  });
+
+  it('speaks English', async () => {
+    await page(createFakeCompanySource(), { role: 'owner', locale: 'en' });
+    expect(await screen.findByText('Transfer ownership')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Transfer' })).toBeTruthy();
+  });
+
+  it('rules: the owner of every environment only; candidates are the unlimited admins, never "you", only when the list says you own it', () => {
+    expect(canTransferOwnership({ role: 'owner', unrestrictedScope: true })).toBe(true);
+    for (const role of ['admin', 'engineer', 'viewer', 'root', '']) expect(canTransferOwnership({ role, unrestrictedScope: true }), role).toBe(false);
+    expect(canTransferOwnership({ role: 'owner', unrestrictedScope: false })).toBe(false);
+    expect(transferCandidates(ME, SAMPLE_MEMBERS).map((m) => m.user_id)).toEqual([ADMIN.user_id]);
+    expect(transferCandidates(ME, null)).toEqual([]);
+    expect(transferCandidates('someone-else', SAMPLE_MEMBERS)).toEqual([]);
+    expect(transferCandidates(ME, [SAMPLE_MEMBERS[0]!, { ...ADMIN, env_scope: [] }])).toEqual([]);
+    expect(transferCandidates(ME, [{ ...SAMPLE_MEMBERS[0]!, role: 'admin' }, ADMIN])).toEqual([]);
+    expect(memberLabel({ ...ADMIN, name: null })).toBe(ADMIN.email);
+    expect(memberLabel({ ...ADMIN, name: '  ' })).toBe(ADMIN.email);
+  });
+
+  it('the HTTP source posts {user_id} with the Idempotency-Key of the action and reads both members', async () => {
+    const sent: unknown[] = [];
+    const answer = { previous_owner: { ...SAMPLE_MEMBERS[0]!, role: 'admin' }, owner: { ...ADMIN, role: 'owner' } };
+    const api = { request: (options: { method?: string; path: string; body?: unknown; idempotencyKey?: string; parse: (raw: unknown) => unknown }) => { sent.push([options.method, options.path, options.body, options.idempotencyKey]); return Promise.resolve(options.parse(answer)); } };
+    const http = createHttpCompanySource(api as unknown as Parameters<typeof createHttpCompanySource>[0], SAMPLE_INFO.id);
+    const result = await http.transferOwnership(ADMIN.user_id, 'k-1');
+    expect(result.owner.user_id).toBe(ADMIN.user_id);
+    expect(sent).toEqual([['POST', `/orgs/${SAMPLE_INFO.id}/transfer-ownership`, { user_id: ADMIN.user_id }, 'k-1']]);
   });
 });
 

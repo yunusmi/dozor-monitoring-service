@@ -47,6 +47,7 @@ export const ENDPOINT_TABLE: readonly string[] = [
   "orgs.export GET /api/v1/orgs/{org}/export auth=S+B resp=200:application/zip:bin role=owner action=org.export flags=--- p056c48d9q-b- r5f1c9648",
   "orgs.usage GET /api/v1/orgs/{org}/usage auth=S+B resp=200:application/json role=viewer action=view flags=--- p056c48d9q-b- r1680a525",
   "orgs.leave POST /api/v1/orgs/{org}/leave auth=S+B resp=204:application/json role=viewer action=org.leave flags=IRA p056c48d9q-b- r-",
+  "orgs.transferOwnership POST /api/v1/orgs/{org}/transfer-ownership auth=S+B resp=200:application/json role=owner action=org.transfer_ownership flags=IRA p056c48d9q-b1208acdb r29360dc2",
   "environments.list GET /api/v1/environments auth=S+B resp=200:application/json role=viewer action=view flags=--- p-q-b- r78f5a283",
   "environments.create POST /api/v1/environments auth=S+B resp=201:application/json role=admin action=environments.create flags=IRA p-q-b7dcb7568 r835e2912",
   "environments.copy POST /api/v1/environments/{id}/copy auth=S+B resp=201:application/json,200:application/json role=admin action=environments.copy flags=IRA p604dbe33q76268564bd5094b42 r66bfc9far9add6d02",

@@ -8,7 +8,7 @@ import type { useApi } from '../../app/public';
  * schemas of packages/contracts. The fake source of fake.ts serves tests and the demo mode.
  *
  * What the contract has:
- *   GET   /services/{id}                 -> Service                       the name of the service
+ *   GET   /services/{id}                 -> Service                       the name, environments and `managed_by` of the service
  *   GET   /services/{id}/checks          -> Check[]                       a heartbeat is a check of kind `heartbeat`
  *                                                                          {config: {cron, tz, grace_min}}: never the token (T-209)
  *   PATCH /checks/{id} {kind:'heartbeat', config:{cron, tz, grace_min}}   -> Check   engineer; the config is replaced as a whole
@@ -43,6 +43,8 @@ export interface HeartbeatPage {
   readonly serviceName: string;
   /** The environments the service is in: a check without `env_ids` of its own lives in all of them. */
   readonly serviceEnvIds: readonly string[];
+  /** `managed_by` of the service (Q-124, T-418): a check has no mark of its own, it counts as managed when its service is. */
+  readonly managedBy: string | null;
   readonly checks: readonly HeartbeatCheck[];
 }
 export interface HeartbeatRun {
@@ -152,7 +154,7 @@ export function createHttpHeartbeatSource(api: ReturnType<typeof useApi>): Heart
         api.request({ path: `/services/${id(serviceId)}`, signal, parse: (raw) => SERVICE.parse(raw) }),
         api.request({ path: `/services/${id(serviceId)}/checks`, signal, parse: parseChecks }),
       ]);
-      return { serviceName: service.name, serviceEnvIds: service.envs.map((e) => e.env_id), checks };
+      return { serviceName: service.name, serviceEnvIds: service.envs.map((e) => e.env_id), managedBy: service.managed_by, checks };
     },
     runs: (checkId, signal) => api.request({ path: `/checks/${id(checkId)}/results`, query: { limit: RUNS_SHOWN }, signal, parse: parseRuns }),
     revealPath: (checkId) => api.request({ path: `/checks/${id(checkId)}/heartbeat-url`, parse: parseRevealPath }),

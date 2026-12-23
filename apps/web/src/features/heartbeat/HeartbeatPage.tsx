@@ -13,6 +13,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActionError, ApiError, QueryState, listQueryTexts, queryKey, useActor, useCompanyScope, useFormat } from '../../app/public';
+import { isTerraform, TerraformNote, useTerraformGuard } from '../services/Terraform';
 import { messages, type HeartbeatT } from './messages';
 import { CRON_MAX, GRACE_MAX, canEditHeartbeat, canRevealPingUrl, hasProblem, scheduleProblems } from './rules';
 import { maskedPingUrl, pingCommand, pingUrl, type HeartbeatCheck, type HeartbeatRun, type HeartbeatSource } from './source';
@@ -150,10 +151,13 @@ function Runs({ source, check }: { source: HeartbeatSource; check: HeartbeatChec
   );
 }
 
-function ScheduleForm({ source, check, editable }: { source: HeartbeatSource; check: HeartbeatCheck; editable: boolean }) {
+function ScheduleForm({ source, check, editable, managed }: { source: HeartbeatSource; check: HeartbeatCheck; editable: boolean; managed: boolean }) {
   const t = messages.useT();
   const client = useQueryClient();
   const scope = useCompanyScope();
+  // Q-124 (T-418, as T-402): the schedule of a check of a Terraform service is saved only after the person agrees that the next apply
+  // may overwrite it. A question, never a refusal; asked once per form.
+  const terraform = useTerraformGuard(managed);
   const [cron, setCron] = useState(check.cron);
   const [tz, setTz] = useState(check.tz);
   const [grace, setGrace] = useState(String(check.graceMin));
@@ -170,7 +174,9 @@ function ScheduleForm({ source, check, editable }: { source: HeartbeatSource; ch
     setTouched(true);
     setSaved(false);
     if (hasProblem(problems) || save.isPending) return;
-    save.mutateAsync().then(() => { setSaved(true); }, () => undefined);
+    terraform.guard(() => {
+      save.mutateAsync().then(() => { setSaved(true); }, () => undefined);
+    });
   };
   if (!editable) {
     return (
@@ -196,20 +202,32 @@ function ScheduleForm({ source, check, editable }: { source: HeartbeatSource; ch
         <span role="status" className="hb-note dz-text-muted">{saved ? t('saved') : ''}</span>
       </div>
       <ActionError error={save.error} texts={actionTexts(t)} />
+      {/* the confirm buttons are type=button: nothing in the dialog submits this form */}
+      {terraform.dialog}
     </form>
   );
 }
 
-function CheckCard({ source, check, name, serviceEnvIds }: { source: HeartbeatSource; check: HeartbeatCheck; name: string; serviceEnvIds: readonly string[] }) {
+interface CheckCardProps {
+  source: HeartbeatSource;
+  check: HeartbeatCheck;
+  name: string;
+  serviceEnvIds: readonly string[];
+  managedBy: string | null;
+}
+
+function CheckCard({ source, check, name, serviceEnvIds, managedBy }: CheckCardProps) {
   const t = messages.useT();
   const actor = useActor();
   const editable = canEditHeartbeat(actor, check, serviceEnvIds);
   const revealable = canRevealPingUrl(actor, check, serviceEnvIds);
+  const managed = isTerraform(managedBy);
   return (
     <article className="hb-card" aria-label={t('titleFor', { name })}>
       <section className="hb-section">
         <h2 className="hb-h2">{t('scheduleTitle')}</h2>
-        <ScheduleForm source={source} check={check} editable={editable} />
+        {managed && <TerraformNote subject="check" className="hb-note dz-text-muted" />}
+        <ScheduleForm source={source} check={check} editable={editable} managed={managed} />
       </section>
       <section className="hb-section">
         <h2 className="hb-h2">{t('urlTitle')}</h2>
@@ -235,7 +253,7 @@ export function HeartbeatView({ source, serviceId }: { source: HeartbeatSource; 
         {page !== undefined && page.checks.length === 0 ? (
           <EmptyState icon={<Heartbeat size={30} />} title={t('noChecksTitle')} description={t('noChecksText')} />
         ) : (
-          page?.checks.map((c) => <CheckCard key={c.id} source={source} check={c} name={page.serviceName} serviceEnvIds={page.serviceEnvIds} />)
+          page?.checks.map((c) => <CheckCard key={c.id} source={source} check={c} name={page.serviceName} serviceEnvIds={page.serviceEnvIds} managedBy={page.managedBy} />)
         )}
       </QueryState>
     </div>

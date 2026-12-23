@@ -222,6 +222,79 @@ describe('X5 heartbeat', () => {
     expect(screen.getByText(/Ждём сигнал по расписанию 0 2 \* \* \*/)).toBeTruthy();
   });
 
+  describe('a check of a Terraform service (Q-124, T-418)', () => {
+    const NOTE = 'Сервис управляется Terraform: изменения этой проверки могут перезаписаться при следующем применении конфигурации.';
+    const terraform = () => createFakeHeartbeatSource({ managedBy: 'terraform' });
+    const saveButton = () => screen.getByRole('button', { name: 'Сохранить' });
+
+    it('shows the note and asks before the save; cancel saves nothing', async () => {
+      const source = await page(terraform());
+      expect(screen.getByRole('note').textContent).toBe(NOTE);
+      fireEvent.change(screen.getByLabelText(/Расписание \(cron\)/), { target: { value: '30 3 * * *' } });
+      click(saveButton());
+      const dialog = await screen.findByRole('alertdialog', { name: 'Сервис управляется Terraform' });
+      expect(within(dialog).getByText(/Следующее применение конфигурации Terraform может перезаписать/)).toBeTruthy();
+      // the safe choice has the focus
+      expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Отмена' }));
+      click(within(dialog).getByRole('button', { name: 'Отмена' }));
+      await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
+      expect(source.calls).not.toContain('updateSchedule');
+      expect(source.check.cron).toBe('0 2 * * *');
+      expect(screen.queryByText('Сохранено')).toBeNull();
+    });
+
+    it('"Save anyway" saves; a repeat in the same form is not asked again (no hard refusal)', async () => {
+      const source = await page(terraform());
+      const cron = screen.getByLabelText(/Расписание \(cron\)/);
+      fireEvent.change(cron, { target: { value: '30 3 * * *' } });
+      click(saveButton());
+      click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Всё равно сохранить' }));
+      await waitFor(() => { expect(source.check.cron).toBe('30 3 * * *'); });
+      expect(await screen.findByText('Сохранено')).toBeTruthy();
+      fireEvent.change(cron, { target: { value: '45 4 * * *' } });
+      click(saveButton());
+      await waitFor(() => { expect(source.check.cron).toBe('45 4 * * *'); });
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(source.calls.filter((c) => c === 'updateSchedule')).toHaveLength(2);
+    });
+
+    it('an invalid schedule is refused before any question', async () => {
+      const source = await page(terraform());
+      fireEvent.change(screen.getByLabelText(/Расписание \(cron\)/), { target: { value: 'nope' } });
+      click(saveButton());
+      expect(await screen.findByText('Не получается разобрать расписание')).toBeTruthy();
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(source.calls).not.toContain('updateSchedule');
+    });
+
+    it('a service managed by hand, or by a value that is not exactly "terraform", has no note and no question', async () => {
+      for (const managedBy of [null, 'Terraform', 'pulumi']) {
+        const source = await page(createFakeHeartbeatSource({ managedBy }));
+        expect(screen.queryByRole('note')).toBeNull();
+        fireEvent.change(screen.getByLabelText(/Расписание \(cron\)/), { target: { value: '30 3 * * *' } });
+        click(saveButton());
+        await waitFor(() => { expect(source.check.cron).toBe('30 3 * * *'); });
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+        cleanup();
+      }
+    });
+
+    it('a viewer sees the note, but has nothing to save', async () => {
+      await page(terraform(), { role: 'viewer' });
+      expect(screen.getByRole('note').textContent).toBe(NOTE);
+      expect(screen.queryByRole('button', { name: 'Сохранить' })).toBeNull();
+    });
+
+    it('in English', async () => {
+      await mount(<HeartbeatView source={terraform()} serviceId={SERVICE_ID} />, { role: 'engineer', locale: 'en' });
+      expect((await screen.findByRole('note')).textContent).toBe('The service is managed by Terraform: the next apply of the configuration may overwrite changes to this check.');
+      click(screen.getByRole('button', { name: 'Save' }));
+      const dialog = await screen.findByRole('alertdialog', { name: 'The service is managed by Terraform' });
+      expect(within(dialog).getByRole('button', { name: 'Save anyway' })).toBeTruthy();
+      expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    });
+  });
+
   it('empty, error and English states', async () => {
     await mount(<HeartbeatView source={createFakeHeartbeatSource({ checks: 'none' })} serviceId={SERVICE_ID} />, ENG);
     expect(await screen.findByText('У сервиса нет heartbeat-проверки')).toBeTruthy();

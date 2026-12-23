@@ -83,6 +83,9 @@ class OfflineQueue(
 
     fun hasPending(incidentId: String): Boolean = _actions.value.any { it.incidentId == incidentId }
 
+    /** T-405: some queued action waits for the one with [key] ([QueuedAction.after]). */
+    fun hasDependents(key: String): Boolean = _actions.value.any { it.after == key }
+
     /**
      * Binds the queue to [newOwner] and loads its file. A file written for another owner (or unreadable) is deleted, not
      * loaded. Calling it again for the same owner changes nothing.
@@ -157,7 +160,17 @@ class OfflineQueue(
      * Sends what can be sent, in order per incident. One flush at a time. Returns early with [FlushResult.AuthEnded]
      * when the server no longer accepts the session.
      */
-    suspend fun flush(send: suspend (QueuedAction) -> Unit): FlushResult = flushLock.withLock {
+    suspend fun flush(send: suspend (QueuedAction) -> Unit): FlushResult = flushChecked {
+        send(it)
+        true
+    }
+
+    /**
+     * [flush] where [send] also answers whether the action took effect (T-405: an escalation that paged nobody answers false). An
+     * action without effect is removed like a sent one, but the actions that depend on it ([QueuedAction.after]) are dropped with it
+     * and reported ([RejectReason.NO_ESCALATION]).
+     */
+    suspend fun flushChecked(send: suspend (QueuedAction) -> Boolean): FlushResult = flushLock.withLock {
         val gen = lock.withLock { if (owner == null) return@withLock null else generation } ?: return@withLock FlushResult.Closed
         val held = HashSet<String>() // incidents with a transient failure in this pass: nothing behind their head may go
         var sent = 0
@@ -169,8 +182,9 @@ class OfflineQueue(
                 if (!finish(gen, next, RejectReason.EXPIRED, null)) return@withLock FlushResult.Closed
                 continue
             }
+            var effect = true
             val outcome = try {
-                send(next)
+                effect = send(next)
                 SendOutcome.Sent
             } catch (e: CancellationException) {
                 throw e
@@ -181,7 +195,7 @@ class OfflineQueue(
             }
             when (outcome) {
                 SendOutcome.Sent -> {
-                    if (!finish(gen, next, null, null)) return@withLock FlushResult.Closed
+                    if (!finish(gen, next, null, null, dropDependents = !effect)) return@withLock FlushResult.Closed
                     sent += 1
                 }
                 is SendOutcome.Rejected ->
@@ -205,17 +219,24 @@ class OfflineQueue(
 
     // ---- internals, all under [lock] and checked against the generation ----
 
-    /** Removes [action]; with a [reason] it is also reported. False when the queue was closed meanwhile (nothing is written). */
-    private suspend fun finish(gen: Long, action: QueuedAction, reason: RejectReason?, code: ApiErrorCode?): Boolean =
+    /**
+     * Removes [action]; with a [reason] it is also reported. A given-up action ([reason]) or one without effect ([dropDependents])
+     * takes the actions that depend on it along, each reported as [RejectReason.NO_ESCALATION]. False when the queue was closed
+     * meanwhile (nothing is written).
+     */
+    private suspend fun finish(gen: Long, action: QueuedAction, reason: RejectReason?, code: ApiErrorCode?, dropDependents: Boolean = false): Boolean =
         lock.withLock {
             val current = owner
             if (generation != gen || current == null) return@withLock false
-            val next = _actions.value.filterNot { it.key == action.key }
+            val dependents = if (reason != null || dropDependents) dependentsOf(action.key, _actions.value) else emptyList()
+            val gone = dependents.mapTo(HashSet()) { it.key } + action.key
+            val next = _actions.value.filterNot { it.key in gone }
             persistQuietly(current, next)
             _actions.value = next
-            if (reason != null) {
-                _rejections.update { it + QueueRejection(action.key, action.incidentId, action.kind, reason, code, action.text) }
-            }
+            val reported = ArrayList<QueueRejection>()
+            if (reason != null) reported += QueueRejection(action.key, action.incidentId, action.kind, reason, code, action.text)
+            dependents.forEach { reported += QueueRejection(it.key, it.incidentId, it.kind, RejectReason.NO_ESCALATION, null, it.text) }
+            if (reported.isNotEmpty()) _rejections.update { it + reported }
             true
         }
 
@@ -226,10 +247,15 @@ class OfflineQueue(
             if (generation != gen || current == null) return@withLock false
             val attempts = action.attempts + 1
             if (attempts >= maxAttempts) {
-                val next = _actions.value.filterNot { it.key == action.key }
+                val dependents = dependentsOf(action.key, _actions.value)
+                val gone = dependents.mapTo(HashSet()) { it.key } + action.key
+                val next = _actions.value.filterNot { it.key in gone }
                 persistQuietly(current, next)
                 _actions.value = next
-                _rejections.update { it + QueueRejection(action.key, action.incidentId, action.kind, RejectReason.TOO_MANY_ATTEMPTS, null, action.text) }
+                _rejections.update { list ->
+                    list + QueueRejection(action.key, action.incidentId, action.kind, RejectReason.TOO_MANY_ATTEMPTS, null, action.text) +
+                        dependents.map { QueueRejection(it.key, it.incidentId, it.kind, RejectReason.NO_ESCALATION, null, it.text) }
+                }
             } else {
                 val next = _actions.value.map { if (it.key == action.key) it.copy(attempts = attempts) else it }
                 persistQuietly(current, next)
@@ -237,6 +263,20 @@ class OfflineQueue(
             }
             true
         }
+
+    /** The actions in [list] that depend on [key], directly or through another dependent, in queue order. */
+    private fun dependentsOf(key: String, list: List<QueuedAction>): List<QueuedAction> {
+        val keys = hashSetOf(key)
+        val out = ArrayList<QueuedAction>()
+        for (a in list) {
+            val parent = a.after ?: continue
+            if (parent in keys && a.key !in keys) {
+                keys += a.key
+                out += a
+            }
+        }
+        return out
+    }
 
     private suspend fun persist(current: QueueOwner, list: List<QueuedAction>) {
         storage.write(CODEC.encodeToString(QueueSnapshot.serializer(), QueueSnapshot(owner = current, actions = list)))
@@ -294,6 +334,8 @@ class OfflineQueue(
         }
         val good = ArrayList<QueuedAction>()
         val skipped = ArrayList<QueueRejection>()
+        // Keys of actions dropped here: an action that depends on one of them (T-405) is dropped too, never sent without it.
+        val dropped = HashSet<String>()
         for ((index, element) in list.withIndex()) {
             val a = try {
                 CODEC.decodeFromJsonElement(QueuedAction.serializer(), element)
@@ -306,9 +348,13 @@ class OfflineQueue(
                     a.key.isEmpty() || a.incidentId.isEmpty() -> "invalid"
                     good.any { it.key == a.key } -> "duplicate"
                     good.size >= maxActions -> "overflow"
+                    a.after != null && a.after in dropped -> "orphan"
                     else -> null
                 }
-                if (problem == null) {
+                if (problem == "invalid" || problem == "overflow" || problem == "orphan") dropped += a.key
+                if (problem == "orphan") {
+                    skipped += QueueRejection("$problem-$index-${a.key}", a.incidentId, a.kind, RejectReason.NO_ESCALATION, null, a.text)
+                } else if (problem == null) {
                     good += a
                 } else {
                     // A unique key per report: the list of rejections is keyed by it.
@@ -320,7 +366,9 @@ class OfflineQueue(
                 val obj = element as? JsonObject
                 val kind = IncidentAction.entries.firstOrNull { it.name == (obj?.get("kind") as? JsonPrimitive)?.contentOrNull }
                 val text = (obj?.get("text") as? JsonPrimitive)?.contentOrNull
-                val key = (obj?.get("key") as? JsonPrimitive)?.contentOrNull ?: "unreadable-$index"
+                val stored = (obj?.get("key") as? JsonPrimitive)?.contentOrNull
+                if (stored != null) dropped += stored
+                val key = stored ?: "unreadable-$index"
                 skipped += QueueRejection(key, (obj?.get("incidentId") as? JsonPrimitive)?.contentOrNull.orEmpty(), kind, RejectReason.INVALID, ApiErrorCode.VALIDATION_FAILED, text)
             }
         }

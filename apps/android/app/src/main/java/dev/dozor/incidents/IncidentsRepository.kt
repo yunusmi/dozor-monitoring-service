@@ -187,11 +187,13 @@ class IncidentsRepository(
     /**
      * T-405 "Позвать на помощь" ([HelpRules]): the escalation with [expectLevel] (the level the screen shows), then [note], under the
      * same per-incident lock as [perform], so nothing of this incident runs between the two.
-     *  - Online: the escalation is sent and its answer read. A level that did not move paged nobody: no note ([HelpOutcome.NobodyPaged]).
-     *    Otherwise the note follows through [performNow] (sent, or queued with its own key when the connection drops in between).
+     *  - Online: the escalation is sent and its answer read ([HelpRules.effectOf]). Only when it paged the next level does the note
+     *    follow through [performNow] (sent, or queued with its own key when the connection drops in between).
      *  - The escalation fails for a transient reason, an earlier action of the incident still waits, or no company is known yet: both
-     *    are queued, the escalation first (FIFO), the escalation with the same key as the attempt.
+     *    are queued, the escalation first (FIFO) with the same key as the attempt, the note depending on it ([QueuedAction.after]):
+     *    [flushNow] reads the escalation's answer the same way and the queue drops the note when it paged nobody or was given up.
      *  - A refusal of the escalation is returned at once; no note is written.
+     *  - A call for help of this incident still queued ([HelpRules.pending]): nothing is done ([HelpOutcome.AlreadyWaiting]).
      */
     suspend fun callHelp(incidentId: String, expectLevel: Int, note: String, org: String? = null): HelpOutcome =
         scope.async {
@@ -209,6 +211,7 @@ class IncidentsRepository(
             expectLevel = expectLevel, createdAtMillis = clock(), org = owner,
         )
         val gen = queue.session() ?: return HelpOutcome.SessionEnded
+        if (HelpRules.pending(queue.actions.value, incidentId)) return HelpOutcome.AlreadyWaiting
         if (queue.hasPending(incidentId) || (owner == null && company != null)) return enqueueHelp(escalate, text, gen)
         val level = try {
             source.escalate(escalate)
@@ -226,17 +229,20 @@ class IncidentsRepository(
                     return if (queue.sessionStillActive()) HelpOutcome.Rejected(e.code) else HelpOutcome.SessionEnded
             }
         }
-        if (!HelpRules.paged(expectLevel, level)) return HelpOutcome.NobodyPaged
-        return HelpOutcome.Paged(noteFateOf(performNow(IncidentAction.NOTE, incidentId, null, text, null, owner)))
+        return when (val effect = HelpRules.effectOf(expectLevel, level)) {
+            EscalationEffect.Paged -> HelpOutcome.Paged(noteFateOf(performNow(IncidentAction.NOTE, incidentId, null, text, null, owner)))
+            EscalationEffect.NobodyPaged -> HelpOutcome.NobodyPaged
+            is EscalationEffect.AlreadyAt -> HelpOutcome.AlreadyAtLevel(effect.level)
+        }
     }
 
-    /** The escalation, then the note behind it. The note is not queued without its escalation. */
+    /** The escalation, then the note behind it, depending on it. The note is not queued without its escalation. */
     private suspend fun enqueueHelp(escalate: QueuedAction, text: String, gen: Long): HelpOutcome =
         when (enqueue(escalate, gen)) {
             ActionOutcome.Queued -> {
                 val note = QueuedAction(
                     key = newKey(), incidentId = escalate.incidentId, kind = IncidentAction.NOTE, minutes = null, text = text,
-                    expectLevel = null, createdAtMillis = clock(), org = escalate.org,
+                    expectLevel = null, createdAtMillis = clock(), org = escalate.org, after = escalate.key,
                 )
                 HelpOutcome.Queued(noteSaved = enqueue(note, gen) == ActionOutcome.Queued)
             }
@@ -258,12 +264,19 @@ class IncidentsRepository(
 
     /** Tries the queue now. A pass that sends nothing doubles the backoff; any progress resets it. */
     suspend fun flushNow(): FlushResult {
-        val result = queue.flush { action ->
+        val result = queue.flushChecked { action ->
             // An action of a file written before T-394 has no company and goes out with the current one. Right after a start the
             // company list may not be read yet: wait like for a connection (not counted, the age cap still applies) instead of
             // letting the client refuse it, which would drop the action.
             if (action.org == null && company != null && company.invoke() == null) throw ApiException(ApiErrorCode.NETWORK)
-            source.send(action)
+            val expect = action.expectLevel
+            if (action.kind == IncidentAction.ESCALATE && expect != null && queue.hasDependents(action.key)) {
+                // T-405: the escalation of a call for help; its note follows only when it paged the next level.
+                HelpRules.effectOf(expect, source.escalate(action)) == EscalationEffect.Paged
+            } else {
+                source.send(action)
+                true
+            }
         }
         if (result is FlushResult.Done && result.remaining > 0 && result.sent == 0) {
             backoffMillis = (backoffMillis * 2).coerceAtMost(retryMaxMillis)

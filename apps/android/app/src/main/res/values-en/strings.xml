@@ -208,6 +208,9 @@
     <string name="help_queued_note_not_saved">No connection. The call for help will be sent automatically, but the note could not be saved.</string>
     <string name="help_not_saved">The call for help was not saved: the queue is full or there is no space. Try again later.</string>
     <string name="help_rejected">Help was not called: %1$s</string>
+    <string name="action_help_waiting">A call for help is already waiting to be sent.</string>
+    <string name="help_already_at_level">The incident is already escalated further (level %1$d): this call paged nobody. No note was added.</string>
+    <string name="rejected_reason_no_escalation">The escalation it belonged to did not go through or paged nobody.</string>
 
     <!-- T-113: services, on call, profile, widgets -->
     <string name="services_empty">There are no services in this environment yet.</string>

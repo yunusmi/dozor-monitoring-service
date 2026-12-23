@@ -15,8 +15,11 @@ import kotlinx.serialization.json.intOrNull
  * is the second call. The API records the author of a note only as `actor_id` (an id; the text is stored as sent), so the requester's
  * name is written into the note text.
  *
- * Order: the escalation first, the note only after it. A refused escalation leaves no "help requested" note behind; an answer that
- * shows the level did not move (nothing left to page, a muted service) pages nobody and writes no note either.
+ * Order: the escalation first, the note only after it, and only when the escalation paged the next level ([effectOf]): a refused
+ * escalation, one that did not move the level (nothing left to page, a muted service) or one that finds the incident already further
+ * (the timer or a colleague escalated meanwhile) writes no note. This holds online and through the offline queue: a queued note
+ * depends on its escalation ([dev.dozor.incidents.queue.QueuedAction.after]) and is dropped and reported when the queue gives the
+ * escalation up or it paged nobody.
  */
 object HelpRules {
     /** `Name` of the contracts: a display name is at most 120 characters. */
@@ -46,6 +49,20 @@ object HelpRules {
      * cut to [MAX_NAME] characters without splitting a surrogate pair. Null when nothing is left: the note then names nobody.
      */
     fun requester(name: String?, email: String?): String? = clean(name) ?: clean(email)
+
+    /**
+     * The person as the app knows them: the profile the server last answered (`GET /me`, fresher: a renamed person) when it is the
+     * signed-in user's, else the user of the session. Then [requester].
+     */
+    fun requesterOf(sessionUserId: String, sessionName: String?, sessionEmail: String?, profileId: String?, profileName: String?, profileEmail: String?): String? =
+        if (profileId != null && profileId == sessionUserId) requester(profileName, profileEmail) else requester(sessionName, sessionEmail)
+
+    /**
+     * A call for help of [incidentId] still waits in the offline queue (its escalation, or its note behind a sent escalation): a
+     * second press would queue a second pair and page one more level, so it is not offered until the first one is through.
+     */
+    fun pending(queued: List<dev.dozor.incidents.queue.QueuedAction>, incidentId: String): Boolean =
+        queued.any { it.incidentId == incidentId && it.after != null }
 
     private fun clean(raw: String?): String? {
         if (raw == null) return null
@@ -80,12 +97,32 @@ object HelpRules {
     }
 
     /**
-     * Did the escalation page anyone? Only a level ABOVE the one the screen showed: the same level is the server's "no change"
-     * (nothing left to page, muted; 200 with the incident). A higher level may also be a step someone else or the timer took a moment
-     * earlier (`already_applied`): the next level was paged then, so the note is still true. An unreadable answer: [levelOf] null, the
-     * 2xx is taken as done.
+     * What the escalation did, from the level it answered. A manual escalation takes exactly the next step (core: the step index is
+     * `escalation_level + 1`), so:
+     *  - exactly one above the level the screen showed: this press paged the next level;
+     *  - the same level (or lower): the server's "no change" (nothing left to page, muted): nobody was paged;
+     *  - more than one above: the incident was already further (`already_applied`: the timer or a colleague escalated meanwhile) and
+     *    this press paged nobody.
+     * An unreadable answer ([levelOf] null): the 2xx is taken as paged. Limit: when someone else took exactly the next step a moment
+     * earlier the answer looks like this press's own step, and the note is written.
      */
-    fun paged(expectLevel: Int, answeredLevel: Int?): Boolean = answeredLevel == null || answeredLevel > expectLevel
+    fun effectOf(expectLevel: Int, answeredLevel: Int?): EscalationEffect {
+        if (answeredLevel == null) return EscalationEffect.Paged
+        val next = expectLevel.toLong() + 1 // never overflows at Int.MAX_VALUE
+        return when {
+            answeredLevel.toLong() == next -> EscalationEffect.Paged
+            answeredLevel.toLong() > next -> EscalationEffect.AlreadyAt(answeredLevel)
+            else -> EscalationEffect.NobodyPaged
+        }
+    }
+}
+
+sealed interface EscalationEffect {
+    data object Paged : EscalationEffect
+
+    data object NobodyPaged : EscalationEffect
+
+    data class AlreadyAt(val level: Int) : EscalationEffect
 }
 
 /** What one press of "Позвать на помощь" came to. */
@@ -95,6 +132,12 @@ sealed interface HelpOutcome {
 
     /** The server answered the escalation without moving the level: nobody was paged and no note was written. */
     data object NobodyPaged : HelpOutcome
+
+    /** The incident was already at [level] (escalated meanwhile): this press paged nobody and no note was written. */
+    data class AlreadyAtLevel(val level: Int) : HelpOutcome
+
+    /** A call for help of this incident still waits in the queue ([HelpRules.pending]): nothing new was queued or sent. */
+    data object AlreadyWaiting : HelpOutcome
 
     /** No connection (or an earlier action of the incident still waits): the escalation is queued, the note behind it when [noteSaved]. */
     data class Queued(val noteSaved: Boolean) : HelpOutcome

@@ -49,6 +49,7 @@ import dev.dozor.core.design.Dozor
 import dev.dozor.core.design.DozorSpacing
 import dev.dozor.core.design.DozorTopBar
 import dev.dozor.core.design.contentWidth
+import dev.dozor.incidents.HelpRules
 import dev.dozor.incidents.IncidentDetailScreen
 import dev.dozor.incidents.IncidentDetailViewModel
 import dev.dozor.incidents.IncidentPlaceholder
@@ -269,6 +270,8 @@ fun MainShell(
                                     vm, user.id, clock, onBack = { openId = null },
                                     role = company?.role ?: CompanyRole.UNKNOWN,
                                     scope = company?.envScope ?: EnvScope.Unknown,
+                                    // T-405: the "X" of "Запрошена помощь: X" (the profile's name when read, else the session's; else the email).
+                                    requester = HelpRules.requesterOf(user.id, user.name, user.email, viewerMe?.id, viewerMe?.name, viewerMe?.email),
                                 )
                             }
                         }

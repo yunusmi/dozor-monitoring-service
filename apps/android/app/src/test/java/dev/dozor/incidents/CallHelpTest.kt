@@ -111,12 +111,37 @@ class CallHelpTest {
     }
 
     @Test
-    fun onlyAHigherLevelOrAnUnreadableAnswerCountsAsPaged() {
-        assertTrue(HelpRules.paged(0, 1))
-        assertTrue(HelpRules.paged(1, 3))
-        assertFalse(HelpRules.paged(1, 1)) // the server's "no change": nothing left to page, muted
-        assertFalse(HelpRules.paged(2, 1))
-        assertTrue(HelpRules.paged(0, null))
+    fun onlyTheNextLevelOrAnUnreadableAnswerCountsAsPaged() {
+        assertEquals(EscalationEffect.Paged, HelpRules.effectOf(0, 1))
+        assertEquals(EscalationEffect.Paged, HelpRules.effectOf(4, 5))
+        assertEquals(EscalationEffect.Paged, HelpRules.effectOf(0, null))
+        assertEquals(EscalationEffect.NobodyPaged, HelpRules.effectOf(1, 1)) // the server's "no change": nothing left to page, muted
+        assertEquals(EscalationEffect.NobodyPaged, HelpRules.effectOf(2, 1))
+        assertEquals(EscalationEffect.AlreadyAt(3), HelpRules.effectOf(1, 3)) // escalated meanwhile: this press paged nobody
+        assertEquals(EscalationEffect.AlreadyAt(Int.MAX_VALUE), HelpRules.effectOf(0, Int.MAX_VALUE))
+        assertEquals(EscalationEffect.NobodyPaged, HelpRules.effectOf(Int.MAX_VALUE, Int.MAX_VALUE)) // no overflow at the top
+    }
+
+    @Test
+    fun theRequesterIsTheFreshProfileOfTheSignedInUserElseTheSession() {
+        assertEquals("Аня Новая", HelpRules.requesterOf("u-1", "Аня", "a@b.test", "u-1", "Аня Новая", "a@b.test"))
+        // the profile removed the name: its email, not the stale session name
+        assertEquals("new@b.test", HelpRules.requesterOf("u-1", "Аня", "a@b.test", "u-1", null, "new@b.test"))
+        // no profile yet, or one of another account: the session
+        assertEquals("Аня", HelpRules.requesterOf("u-1", "Аня", "a@b.test", null, null, null))
+        assertEquals("Аня", HelpRules.requesterOf("u-1", "Аня", "a@b.test", "u-2", "Борис", "b@b.test"))
+        assertEquals("a@b.test", HelpRules.requesterOf("u-1", " ", "a@b.test", null, null, null))
+    }
+
+    @Test
+    fun aCallIsPendingWhileItsDependentNoteIsQueued() {
+        val esc = action("e", "inc-1", IncidentAction.ESCALATE, expectLevel = 0)
+        val note = action("n", "inc-1", IncidentAction.NOTE, text = "Запрошена помощь").copy(after = "e")
+        assertTrue(HelpRules.pending(listOf(esc, note), "inc-1"))
+        assertTrue(HelpRules.pending(listOf(note), "inc-1")) // the escalation went, the note still waits
+        assertFalse(HelpRules.pending(listOf(note), "inc-2"))
+        // a plain escalation or note (not a call for help) does not block it
+        assertFalse(HelpRules.pending(listOf(esc, action("n2", "inc-1", IncidentAction.NOTE, text = "x")), "inc-1"))
     }
 
     // ---- over HTTP, through the repository ----
@@ -185,11 +210,12 @@ class CallHelpTest {
     }
 
     @Test
-    fun aLevelMovedMeanwhileStillWritesTheNote() = runBlocking {
+    fun anIncidentAlreadyFurtherIsSaidAndGetsNoNote() = runBlocking {
         open()
-        escalateAnswer = { incidentJson(level = 3) } // the timer or a colleague took the step a moment earlier
-        assertEquals(HelpOutcome.Paged(NoteFate.Sent), repo().callHelp("inc-1", 1, "Запрошена помощь"))
-        assertEquals(2, transport.requests.size)
+        escalateAnswer = { incidentJson(level = 3) } // the timer or a colleague escalated meanwhile (already_applied)
+        assertEquals(HelpOutcome.AlreadyAtLevel(3), repo().callHelp("inc-1", 1, "Запрошена помощь"))
+        assertEquals(1, transport.requests.size)
+        assertTrue(queue.actions.value.isEmpty())
     }
 
     @Test
@@ -241,16 +267,112 @@ class CallHelpTest {
         assertEquals("key-1", escalate.key) // the key of the failed attempt
         assertEquals(IncidentAction.NOTE, note.kind)
         assertEquals("Запрошена помощь", note.text)
+        assertEquals("key-1", note.after) // the note depends on its escalation
+        assertNull(escalate.after)
         assertEquals(companyA, escalate.org)
         assertEquals(companyA, note.org)
 
         online = true
+        escalateAnswer = { incidentJson(level = 5) }
         val before = transport.requests.size
         assertEquals(FlushResult.Done(sent = 2, remaining = 0), repo().flushNow())
         assertTrue(transport.requests[before].url.endsWith("/escalate"))
         assertEquals("key-1", transport.requests[before].headers["Idempotency-Key"])
         assertEquals(4, bodyOf(transport.requests[before])["expect_level"]?.jsonPrimitive?.content?.toInt())
         assertTrue(transport.requests[before + 1].url.endsWith("/notes"))
+    }
+
+    /** Queues a call for help of inc-1 at level 0 offline, then brings the connection back. */
+    private suspend fun queuedCall(): Int {
+        open()
+        online = false
+        assertEquals(HelpOutcome.Queued(noteSaved = true), repo().callHelp("inc-1", 0, "Запрошена помощь"))
+        online = true
+        return transport.requests.size
+    }
+
+    @Test
+    fun aQueuedEscalationThatPagedNobodyTakesItsNoteAlong() = runBlocking {
+        val before = queuedCall()
+        escalateAnswer = { incidentJson(level = 0) } // nothing left to page
+        assertEquals(FlushResult.Done(sent = 1, remaining = 0), repo().flushNow())
+        assertEquals(1, transport.requests.size - before) // the escalation only
+        assertTrue(queue.actions.value.isEmpty())
+        val reported = queue.rejections.value.single()
+        assertEquals(IncidentAction.NOTE, reported.kind)
+        assertEquals(dev.dozor.incidents.queue.RejectReason.NO_ESCALATION, reported.reason)
+        assertEquals("Запрошена помощь", reported.noteText)
+    }
+
+    @Test
+    fun aQueuedEscalationThatFindsTheIncidentFurtherTakesItsNoteAlong() = runBlocking {
+        val before = queuedCall()
+        escalateAnswer = { incidentJson(level = 2) }
+        repo().flushNow()
+        assertEquals(1, transport.requests.size - before)
+        assertTrue(queue.actions.value.isEmpty())
+        assertEquals(listOf(IncidentAction.NOTE), queue.rejections.value.map { it.kind })
+    }
+
+    @Test
+    fun aRefusedQueuedEscalationTakesItsNoteAlong() = runBlocking {
+        val before = queuedCall()
+        escalateAnswer = { reply(409, """{"error":{"code":"invalid_state","message":"resolved"}}""") }
+        repo().flushNow()
+        assertEquals(1, transport.requests.size - before)
+        assertTrue(queue.actions.value.isEmpty())
+        assertEquals(
+            listOf(IncidentAction.ESCALATE to dev.dozor.incidents.queue.RejectReason.SERVER_REFUSED, IncidentAction.NOTE to dev.dozor.incidents.queue.RejectReason.NO_ESCALATION),
+            queue.rejections.value.map { it.kind to it.reason },
+        )
+    }
+
+    @Test
+    fun anExpiredQueuedEscalationTakesItsNoteAlong() = runBlocking {
+        val before = queuedCall()
+        now += OfflineQueue.MAX_AGE_MILLIS + 1
+        repo().flushNow()
+        assertEquals(before, transport.requests.size) // nothing sent
+        assertTrue(queue.actions.value.isEmpty())
+        assertEquals(listOf(IncidentAction.ESCALATE, IncidentAction.NOTE), queue.rejections.value.map { it.kind })
+    }
+
+    @Test
+    fun anEscalationGivenUpAfterTooManyAttemptsTakesItsNoteAlong() = runBlocking {
+        val q = OfflineQueue(InMemoryQueueStorage(), { now }, maxAttempts = 1)
+        open(q)
+        online = false
+        assertEquals(HelpOutcome.Queued(noteSaved = true), repo(q).callHelp("inc-1", 0, "Запрошена помощь"))
+        online = true
+        escalateAnswer = { reply(503, """{"error":{"code":"unavailable","message":"later"}}""") }
+        repo(q).flushNow()
+        assertTrue(q.actions.value.isEmpty())
+        assertEquals(listOf(IncidentAction.ESCALATE, IncidentAction.NOTE), q.rejections.value.map { it.kind })
+    }
+
+    @Test
+    fun aNoteWhoseEscalationIsGoneFromAStoredFileIsNotLoaded() = runBlocking {
+        val esc = action("e", "", IncidentAction.ESCALATE, expectLevel = 0) // damaged: no incident id, dropped on load
+        val note = action("n", "inc-1", IncidentAction.NOTE, text = "Запрошена помощь").copy(after = "e")
+        val plain = action("p", "inc-1", IncidentAction.NOTE, text = "своя заметка")
+        val store = InMemoryQueueStorage()
+        OfflineQueue(store, { now }).also { it.open(QueueOwner("ru", "u-1")); it.add(esc); it.add(note); it.add(plain) }
+        val again = OfflineQueue(store, { now })
+        again.open(QueueOwner("ru", "u-1"))
+        assertEquals(listOf("p"), again.actions.value.map { it.key })
+        assertTrue(again.rejections.value.any { it.kind == IncidentAction.NOTE && it.reason == dev.dozor.incidents.queue.RejectReason.NO_ESCALATION })
+    }
+
+    @Test
+    fun aSecondPressWhileACallIsQueuedQueuesNothing() = runBlocking {
+        open()
+        online = false
+        val r = repo()
+        assertEquals(HelpOutcome.Queued(noteSaved = true), r.callHelp("inc-1", 0, "Запрошена помощь"))
+        assertEquals(HelpOutcome.AlreadyWaiting, r.callHelp("inc-1", 0, "Запрошена помощь"))
+        assertEquals(2, queue.actions.value.size)
+        // another incident is not blocked
+        assertEquals(HelpOutcome.Queued(noteSaved = true), r.callHelp("inc-2", 0, "Запрошена помощь"))
     }
 
     @Test

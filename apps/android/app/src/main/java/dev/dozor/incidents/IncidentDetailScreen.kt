@@ -81,11 +81,10 @@ fun IncidentDetailScreen(
     role: CompanyRole = CompanyRole.UNKNOWN,
     scope: EnvScope = EnvScope.Unknown,
     /**
-     * T-405: the signed-in person's display name and email, the "X" of the "Позвать на помощь" note ([HelpRules.requester]). Both
-     * unknown: the note names nobody (the server still records the author as `actor_id`).
+     * T-405: the signed-in person as the note of "Позвать на помощь" names them ([HelpRules.requesterOf]). Null: the note names
+     * nobody (the server still records the author as `actor_id`).
      */
-    myName: String? = null,
-    myEmail: String? = null,
+    requester: String? = null,
 ) {
     val state by vm.state.collectAsState()
     val queued by vm.queued.collectAsState()
@@ -143,8 +142,7 @@ fun IncidentDetailScreen(
     }
 
     val shown = detail
-    val requester = HelpRules.requester(myName, myEmail)
-    val helpNote = if (requester != null) stringResource(R.string.help_note, requester) else stringResource(R.string.help_note_anonymous)
+    val helpNote =if (requester != null) stringResource(R.string.help_note, requester) else stringResource(R.string.help_note_anonymous)
     if (sheetOpen && shown != null) {
         ActionsSheet(
             incident = shown.incident,
@@ -171,6 +169,7 @@ fun IncidentDetailScreen(
             ),
             help = HelpSheetModel(
                 permitted = HelpRules.permitted(role, scope, shown.incident),
+                waiting = HelpRules.pending(queued, shown.incident.id),
                 note = helpNote,
                 onConfirm = {
                     sheetOpen = false
@@ -402,8 +401,12 @@ private fun ActionsSheet(
                                 // T-405 (D4, after the note as in the mockup): open incidents only; without the right it is shown
                                 // disabled with the reason. Offline it is offered: the escalation and the note queue.
                                 if (HelpRules.offered(incident)) {
-                                    val hint = if (help.permitted) R.string.action_help_hint else R.string.action_help_denied
-                                    SheetItem(R.drawable.ph_user, R.string.action_help, hint, help.permitted && !busy) {
+                                    val hint = when {
+                                        !help.permitted -> R.string.action_help_denied
+                                        help.waiting -> R.string.action_help_waiting
+                                        else -> R.string.action_help_hint
+                                    }
+                                    SheetItem(R.drawable.ph_user, R.string.action_help, hint, help.permitted && !help.waiting && !busy) {
                                         pageName = SheetPage.HELP.name
                                     }
                                 }
@@ -456,7 +459,7 @@ private fun ActionsSheet(
                     DozorButton(
                         stringResource(R.string.help_confirm),
                         onClick = help.onConfirm,
-                        enabled = help.permitted && HelpRules.offered(incident) && !busy,
+                        enabled = help.permitted && !help.waiting && HelpRules.offered(incident) && !busy,
                         modifier = Modifier.padding(top = DozorSpacing.s4),
                     )
                     DozorTextButton(stringResource(R.string.cancel), onClick = { pageName = SheetPage.MENU.name })
@@ -482,6 +485,8 @@ private class StatusSheetModel(
 /** T-405: what the sheet needs for "Позвать на помощь": the right ([HelpRules.permitted]) and the note it writes. */
 private class HelpSheetModel(
     val permitted: Boolean,
+    /** A call for help of this incident still waits in the queue ([HelpRules.pending]): a second one is not offered. */
+    val waiting: Boolean,
     val note: String,
     val onConfirm: () -> Unit,
 )
@@ -507,6 +512,8 @@ private fun HelpNoticeBlock(outcome: HelpOutcome, onDismiss: () -> Unit) {
             )
         }
         HelpOutcome.NobodyPaged -> stringResource(R.string.help_nobody)
+        is HelpOutcome.AlreadyAtLevel -> stringResource(R.string.help_already_at_level, outcome.level)
+        HelpOutcome.AlreadyWaiting -> stringResource(R.string.action_help_waiting)
         is HelpOutcome.Queued -> stringResource(if (outcome.noteSaved) R.string.help_queued else R.string.help_queued_note_not_saved)
         is HelpOutcome.Rejected -> stringResource(R.string.help_rejected, stringResource(outcome.code.incidentMessageRes()))
         HelpOutcome.NotSaved -> stringResource(R.string.help_not_saved)

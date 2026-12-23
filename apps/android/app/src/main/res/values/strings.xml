@@ -220,6 +220,9 @@
     <string name="help_queued_note_not_saved">Нет связи. Вызов помощи отправится автоматически, но заметку сохранить не удалось.</string>
     <string name="help_not_saved">Вызов помощи не сохранён: очередь заполнена или нет места. Повторите позже.</string>
     <string name="help_rejected">Помощь не вызвана: %1$s</string>
+    <string name="action_help_waiting">Вызов помощи уже ждёт отправки.</string>
+    <string name="help_already_at_level">Инцидент уже эскалирован дальше (уровень %1$d): этот вызов никого не позвал. Заметка не добавлена.</string>
+    <string name="rejected_reason_no_escalation">Эскалация, к которой это относилось, не прошла или никого не вызвала.</string>
 
     <!-- T-113: services, on call, profile, widgets -->
     <string name="services_empty">В этом окружении пока нет сервисов.</string>

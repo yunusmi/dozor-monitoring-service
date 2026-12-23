@@ -15737,10 +15737,10 @@
       "owns": [
         "packages/database/migrations/0004-20*",
         "packages/database/src/models/ops/values.ts",
-        "apps/worker/src/notifier/ownership/**",
         "apps/worker/src/notifier/core/consumer.ts",
         "apps/worker/src/worker.ts",
-        "packages/database/src/models/ops/recorded.ts"
+        "packages/database/src/models/ops/recorded.ts",
+        "apps/worker/src/notifier/account/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

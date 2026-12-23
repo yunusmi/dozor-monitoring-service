@@ -24,6 +24,7 @@ const policy: NotifierPolicy = {
   shiftAndQuiet: { onlyOnShiftMutesCritical: false, onlyOnShiftMutesDirectlyNamed: false, quietHoursAction: 'postpone', postponedSteps: 'spread' },
   withoutRule: 'all_verified_contacts',
   recoveryPeople: 'current_step',
+  recoveryWithoutChoice: 'deliver',
 };
 
 /** A valid copy of the policy whose step 0 names the engineer, who is not an admin: a page that followed the plan would reach him. */
@@ -233,6 +234,60 @@ describe('snooze', () => {
     expect((await run('repeat', [ENGINEER], { snooze: { mutes: ['repeat'], severities: [] } })).users).toEqual([ENGINEER]);
     expect((await run('recovery', [ENGINEER], { snooze: { mutes: ['recovery'], severities: ['warning'] } })).users).toEqual([]);
     expect((await run('repeat', [ENGINEER], { severity: 'critical', snooze: { mutes: ['repeat'], severities: ['warning', 'critical'] } })).users).toEqual([]);
+  });
+});
+
+// ---- T-416: the personal M5 Recovery switch, read with the people (user_notification_settings) ----
+
+describe('recovery switch (T-416)', () => {
+  const HOOK = '0190a1b2-c3d4-7e5f-8a9b-0000000000e1';
+  const switched =
+    (value: unknown): Answer =>
+    (sql, values) => {
+      if (sql.includes('FROM users u')) return members.filter((m) => (Array.isArray(values[1]) ? values[1] : []).includes(m.id)).map((m) => ({ ...m, notify_recovery: m.id === ENGINEER ? value : null }));
+      if (sql.includes('FROM notification_channels')) return [{ id: HOOK, type: 'webhook', enabled: true, config: { url: 'https://hooks.example.test/x' } }];
+      if (sql.includes('FROM routes')) return [{ event: 'recovery', channel_id: HOOK }];
+      return answer(sql, values);
+    };
+  async function run(audience: 'recovery' | 'repeat', value: unknown, notifierPolicy: NotifierPolicy = policy) {
+    const { query, statements } = fakeQuery(() => NOW, switched(value));
+    const logger = memoryLogger();
+    const handler = new FanoutHandler({ app: fakeSavepointTenant(query), logger, policy: notifierPolicy, senders: new Set(['email', 'webhook']), statusAuto: null });
+    const taken = row('escalation');
+    if (taken.message.kind !== 'incident') throw new Error('expected an incident row');
+    await handler.handle({ ...taken, message: { kind: 'incident', payload: { ...taken.message.payload, severity: 'warning', reason: audience, audience } } });
+    const inserted = statements
+      .filter((s) => s.sql.startsWith('INSERT INTO outbox'))
+      .map((s) => JSON.parse(String(s.values[2])) as { target: { type: string; userId?: string; channelId?: string } });
+    const problems = logger.lines.find((line) => line.event === 'notifier.fanout_problems')?.fields['problems'];
+    const people = statements.find((s) => s.sql.includes('FROM users u'));
+    return { to: inserted.map((d) => d.target.userId ?? d.target.channelId), problems, people };
+  }
+
+  it('the switch is read in the statement of the people, from the row of the membership in this company (no row: never chose)', async () => {
+    const { people } = await run('recovery', null);
+    expect(people?.sql).toMatch(/LEFT JOIN user_notification_settings s ON s\.org_id = m\.org_id AND s\.user_id = m\.user_id/);
+    expect(people?.values[0]).toBe(ORG);
+  });
+
+  it('switched off: the recovery reaches the company webhook of the recovery routes, not the person; reported', async () => {
+    const off = await run('recovery', false);
+    expect(off.to).toEqual([HOOK]);
+    expect(off.problems).toEqual(expect.arrayContaining(['notifier.person_recovery_off']));
+    expect((await run('recovery', true)).to).toEqual([HOOK, ENGINEER]);
+  });
+
+  it('never chose: the policy decides (interim deliver); a value that is no boolean is never chose, not off', async () => {
+    expect((await run('recovery', null)).to).toEqual([HOOK, ENGINEER]);
+    expect((await run('recovery', 'false')).to).toEqual([HOOK, ENGINEER]);
+    expect((await run('recovery', null, { ...policy, recoveryWithoutChoice: 'skip' })).to).toEqual([HOOK]);
+    expect((await run('recovery', true, { ...policy, recoveryWithoutChoice: 'skip' })).to).toEqual([HOOK, ENGINEER]);
+  });
+
+  it('a repeat of the incident reaches the person who switched recovery off', async () => {
+    const repeat = await run('repeat', false);
+    expect(repeat.to).toContain(ENGINEER);
+    expect(repeat.problems ?? []).not.toContain('notifier.person_recovery_off');
   });
 });
 

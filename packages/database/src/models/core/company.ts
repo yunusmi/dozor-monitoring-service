@@ -141,6 +141,30 @@ export function defineMembership(sequelize: Sequelize) {
   return Membership;
 }
 
+export function defineUserNotificationSettings(sequelize: Sequelize) {
+  /**
+   * Personal notification settings of a member in one company that are not a rule per severity (T-416, migration 0004-17). No row: the
+   * member never chose (the API answers its default, the notifier applies recoveryWithoutChoice). Goes with the membership.
+   */
+  class UserNotificationSettings extends Model<InferAttributes<UserNotificationSettings>, InferCreationAttributes<UserNotificationSettings>> {
+    declare orgId: string;
+    declare userId: string;
+    /** M5 «Recovery»: a recovery message reaches the member through their personal contacts. */
+    declare notifyRecovery: boolean;
+    declare updatedAt: CreationOptional<Date>;
+  }
+  UserNotificationSettings.init(
+    {
+      orgId: uuidPk('org_id'),
+      userId: uuidPk('user_id'),
+      notifyRecovery: { type: DataTypes.BOOLEAN, field: 'notify_recovery', allowNull: false },
+      updatedAt: filled('updated_at'),
+    },
+    { sequelize, tableName: 'user_notification_settings' },
+  );
+  return UserNotificationSettings;
+}
+
 export function defineInvite(sequelize: Sequelize) {
   class Invite extends Model<InferAttributes<Invite>, InferCreationAttributes<Invite>> {
     declare orgId: string;

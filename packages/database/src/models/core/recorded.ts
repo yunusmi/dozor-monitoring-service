@@ -167,6 +167,10 @@ export const recorded: Recorded = {
       "using": "(user_id = ( SELECT (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid AS \"nullif\"))",
       "check": "(user_id = ( SELECT (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid AS \"nullif\"))"
     },
+    "user_notification_settings.tenant": {
+      "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
+      "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
+    },
     "user_identities.lookup_identity": {
       "using": "(((provider || ':'::text) || subject) = ( SELECT NULLIF(current_setting('app.lookup_identity'::text, true), ''::text) AS \"nullif\"))",
       "check": null
@@ -212,6 +216,7 @@ export const recorded: Recorded = {
     "secrets.secrets_touch": "CREATE TRIGGER secrets_touch BEFORE UPDATE ON public.secrets FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "service_envs.service_envs_address": "CREATE TRIGGER service_envs_address BEFORE INSERT OR UPDATE OF org_id, service_id, env_id, address_via ON public.service_envs FOR EACH ROW EXECUTE FUNCTION check_service_env_address()",
     "user_credentials.user_credentials_touch": "CREATE TRIGGER user_credentials_touch BEFORE UPDATE ON public.user_credentials FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
+    "user_notification_settings.user_notification_settings_touch": "CREATE TRIGGER user_notification_settings_touch BEFORE UPDATE ON public.user_notification_settings FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "users.users_touch": "CREATE TRIGGER users_touch BEFORE UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION touch_updated_at()"
   },
   "views": {}
@@ -229,5 +234,6 @@ export const migrations: Readonly<Record<string, string>> = {
   "0004-08-history-deleted-checks-idx.cjs": "a92c7d4572ea40e39c640b80ebbd4cd280f30be676f369c45d2e7e91ba9e24ba",
   "0004-11-invite-teams.cjs": "e45fbddc412bfdb8476bb2a085169603438ee68079a95b8b1e7a1e4dde390502",
   "0004-13-check-cloud-pause.cjs": "d48908079a965fd3789933272879ed379c2f81ad32072d552934d360563c5ab0",
-  "0004-14-environments-own-read.cjs": "2012eb0ce5573a0372ad48d48225096b949e7b104da56beb4336c710e5d80289"
+  "0004-14-environments-own-read.cjs": "2012eb0ce5573a0372ad48d48225096b949e7b104da56beb4336c710e5d80289",
+  "0004-17-user-notification-settings.cjs": "891d6a9c6a44bf7c5962f7e4721677b0fc27a0e5f96d8fab9f6965932ea12034"
 };

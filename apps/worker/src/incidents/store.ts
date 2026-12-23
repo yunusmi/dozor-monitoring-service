@@ -30,7 +30,7 @@ import {
 } from '@dozor/database/incidents';
 import { changeStatementWithEvent, incidentPayload, type RealtimeStamp, realtimeInsert } from './realtime.ts';
 import { agentOf } from './rounds.ts';
-import { eventsStatement, INCIDENT_COLUMNS, INCIDENT_NULLS, ms, toIncident, toRound } from './rows.ts';
+import { INCIDENT_COLUMNS, INCIDENT_NULLS, ms, type Statement, toIncident, toRound } from './rows.ts';
 
 export type Query = (sql: string, values?: readonly unknown[]) => Promise<Row[]>;
 
@@ -266,6 +266,39 @@ export interface NewIncident {
 }
 
 const date = (at: number): Date => new Date(at);
+
+/**
+ * T-196: the instant of an event draft as the engine decided it (core IncidentEventDraft.at, the `now` that also went into the incident
+ * row), so the timeline and the row stand on one clock. An instant that is not a valid time refuses the decision (RangeError, the
+ * transaction rolls back): it never falls back to the time of the database.
+ */
+export function eventAt(event: { readonly at: number }): Date {
+  const at = typeof event.at === 'number' && Number.isFinite(event.at) ? new Date(event.at) : null;
+  if (at === null || Number.isNaN(at.getTime())) throw new RangeError('an incident event without a valid instant');
+  return at;
+}
+
+/**
+ * The one INSERT of the events of one incident with their own instants (eventAt): the statement of @dozor/database/incidents
+ * eventsStatement plus the column `at` (migration 0004-21 grants it to dozor_app). The writers that decide at the database clock (the
+ * API, the janitor) keep eventsStatement and the column default. null: no events.
+ */
+export function engineEventsStatement(
+  orgId: string,
+  incidentId: string,
+  events: IncidentChange['events'],
+  newId: () => string,
+): Statement | null {
+  if (events.length === 0) return null;
+  // Every instant first: a refused one takes no id.
+  const instants = events.map(eventAt);
+  const values: unknown[] = [orgId, incidentId];
+  const tuples = events.map((event, i) => {
+    const [id, type, actor, data, when] = params(values, newId(), event.type, event.actorId, JSON.stringify(event.data), instants[i]);
+    return `($1, ${id}, $2, ${type}, ${actor}, ${data}::jsonb, ${when}::timestamptz)`;
+  });
+  return { sql: `INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data, at) VALUES ${tuples.join(', ')}`, values };
+}
 
 /**
  * The one query of the owners and admins of the company who may see the environment `env` (unlimited, or the environment in their
@@ -739,6 +772,8 @@ export class IncidentStore {
   ): Promise<Opened> {
     // Only a new alert row is inserted here; the engine takes the old path for any other.
     if (!alert.isNew) throw new RangeError('openIncident inserts a new alert row only');
+    // T-196: the events at the engine clock (eventAt), every instant checked before anything is written.
+    const instants = events.map(eventAt);
     if (!locked) await this.#query('SELECT 1 AS locked FROM orgs WHERE id = $1 FOR NO KEY UPDATE', [this.#orgId]);
     const values = incidentValues(this.#orgId, n);
     const parts = [
@@ -749,14 +784,14 @@ export class IncidentStore {
     const opened = realtime === null ? null : incidentPayload(this.#orgId, 'incident.opened', n.incident, realtime);
     if (opened !== null) parts.push(`rt AS (${realtimeInsert(params(values, opened)[0] ?? '', 'inc.number', 'inc')})`);
     if (events.length > 0) {
-      const tuples = events.map((event) => {
-        const [id, type, actor, data] = params(values, this.#newId(), event.type, event.actorId, JSON.stringify(event.data));
-        return `(${id}::uuid, ${type}::text, ${actor}::uuid, ${data}::jsonb)`;
+      const tuples = events.map((event, i) => {
+        const [id, type, actor, data, at] = params(values, this.#newId(), event.type, event.actorId, JSON.stringify(event.data), instants[i]);
+        return `(${id}::uuid, ${type}::text, ${actor}::uuid, ${data}::jsonb, ${at}::timestamptz)`;
       });
       // The columns of a VALUES list keep their default names (column1, ...): the sql guard reads `v (` as a call of a function v.
       parts.push(
-        `ev AS (INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data)
-                SELECT $1, v.column1, inc.id, v.column2, v.column3, v.column4 FROM inc, (VALUES ${tuples.join(', ')}) AS v)`,
+        `ev AS (INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data, at)
+                SELECT $1, v.column1, inc.id, v.column2, v.column3, v.column4, v.column5 FROM inc, (VALUES ${tuples.join(', ')}) AS v)`,
       );
     }
     const [incidentId, checkId, at, wake] = params(values, alert.incidentId, alert.checkId, date(alert.at), alert.wake);
@@ -836,10 +871,10 @@ export class IncidentStore {
     await this.appendEvents(change.incidentId, change.events);
   }
 
-  /** Inserts the events of an incident; returns their ids in the order of `events`. */
+  /** Inserts the events of an incident at their own instants (engineEventsStatement); returns their ids in the order of `events`. */
   async appendEvents(incidentId: string, events: IncidentChange['events']): Promise<string[]> {
     const ids: string[] = [];
-    const statement = eventsStatement(this.#orgId, incidentId, events, () => {
+    const statement = engineEventsStatement(this.#orgId, incidentId, events, () => {
       const id = this.#newId();
       ids.push(id);
       return id;

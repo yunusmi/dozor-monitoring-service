@@ -13493,7 +13493,7 @@
         "apps/worker/src/integration/telegram-wiring.integration.ts",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "proof flow tested incl. a forged chat id",
         "shared-bot delivery switched on",
@@ -15945,7 +15945,7 @@
         "apps/worker/src/notifier/push/sender.test.ts",
         "apps/worker/src/notifier/core/notifier.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "{{check.error}} renders the human text for auth_failed/forbidden and the stored error otherwise, bounded and escaped per channel",
         "empty when the incident has no failing result",
@@ -15977,7 +15977,7 @@
         "apps/web/src/features/incidents/useContextData.test.ts",
         "apps/web/src/features/incidents/IncidentPage.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the last-error card shows the RU/EN words for both codes and the raw error otherwise",
         "tests"

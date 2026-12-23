@@ -285,7 +285,6 @@
 | T-429 | On-call: edit the schedule handover (weekday and time) without re-creating the schedule (found during T-387 review; BUSINESS_LOGIC 5 lists 'время передачи' with the layer settings; blocked by owner q… | backend | T-387 | ⛔ BLOCKED |  | owner question Q-139 (how the rotation anchor moves when the handover changes) |
 | T-430 | Wire the account mail sender into the worker (found during T-427): NotifierDeps.accountMail and the consumer handler in notifier/core/index.ts, AccountMailSender built in worker.ts senders() when e-m… | backend | T-427, T-372 | ⬜ TODO |  |  |
 | T-431 | Alert templates fill {{check.error}} (found during T-426; the handoff template variables list check.error, the notifier never sets it): load the failing check's latest error and kind with the inciden… | backend | T-426 | 🔍 IN_REVIEW |  |  |
-| T-432 | Incident page 'last error' shows the denial text for auth_failed/forbidden (found during T-426, Q-59): reuse the K1 denialText in apps/web/src/features/incidents/Context.tsx | frontend | T-426 | 🔍 IN_REVIEW |  |  |
 | T-433 | Web G3: confirm a shared-bot Telegram channel by a one-time code (found during T-372, Q-114): create the channel, POST /telegram/chat-proofs, show the t.me startgroup link and /start command with the… | frontend | T-372 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
@@ -416,7 +415,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 68 — `tasks.mjs render --scope all`
+Closed: 69 — `tasks.mjs render --scope all`
 
 ## Open questions
 

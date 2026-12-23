@@ -15977,17 +15977,31 @@
         "apps/web/src/features/incidents/useContextData.test.ts",
         "apps/web/src/features/incidents/IncidentPage.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "the last-error card shows the RU/EN words for both codes and the raw error otherwise",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 0c07fde6; incidents 200, web 2920, lint and typecheck clean"
+      ],
+      "review": "reviewer APPROVED (minors in docs/MINORS.md)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-23T13:06:53.015Z"
+      "claimedAt": "2026-12-23T13:06:53.015Z",
+      "verification": {
+        "gate": null,
+        "waived": "next main gate covers this merge",
+        "review": "reviewer APPROVED (minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T13:34:22.384Z"
+      }
     },
     {
       "id": "T-433",

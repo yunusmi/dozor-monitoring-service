@@ -16451,7 +16451,7 @@
         "apps/web/src/features/oncall/messages.ts",
         "apps/web/src/features/oncall/*.test.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "tests",
@@ -16461,8 +16461,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T17:13:12.019Z"
     },
     {
       "id": "T-442",

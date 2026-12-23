@@ -282,7 +282,7 @@
 | T-438 | Cluster-wide mail budget in Redis for auth mail (found during T-434 review): the per-process budget becomes shared across API replicas; needs a Redis connection in apps/api (Q-146) | backend | T-434 | ⛔ BLOCKED |  | Q-146: Redis client in apps/api is a new dependency for the package |
 | T-439 | Cap status-page subscription mail (found during T-434 review): public/mail.ts has no per-process share and no global budget, so it can take all mailer slots and mail strangers at 20 per client per ho… | backend | T-435 | ♻️ CHANGES_REQUESTED |  |  |
 | T-440 | Review minors B1 (owner permission 2026-12-23): web notifications page and channel dialog polish from docs/MINORS.md (T-341, T-316, T-344, T-433) | frontend |  | 🟡 IN_PROGRESS |  |  |
-| T-441 | Review minors B2 (owner permission 2026-12-23): web on-call page polish from docs/MINORS.md (T-344, T-351, T-367, T-386, T-261) | frontend |  | ⬜ TODO |  |  |
+| T-441 | Review minors B2 (owner permission 2026-12-23): web on-call page polish from docs/MINORS.md (T-344, T-351, T-367, T-386, T-261) | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-442 | Review minors B3 (owner permission 2026-12-23): web services history and delete fixes from docs/MINORS.md (T-343, T-389, T-352) | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-443 | Review minors B4 (owner permission 2026-12-23): web onboarding, verify-email and imports texts from docs/MINORS.md (T-205, T-244, T-321, T-391) | frontend |  | ⬜ TODO |  |  |
 | T-445 | Review minors B6 (owner permission 2026-12-23): Android incident and service polish from docs/MINORS.md (T-395, T-404, T-398, T-405) | mobile |  | ⬜ TODO |  |  |

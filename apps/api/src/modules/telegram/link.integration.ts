@@ -44,7 +44,9 @@ const TEXT = {
   expired: 'Ссылка устарела. Получите новую в профиле Dozor',
   used: 'Ссылка уже использована. Получите новую в профиле Dozor',
   superseded: 'Эта ссылка заменена более новой. Откройте последнюю ссылку из профиля Dozor',
+  needsCompany: 'Этот Telegram уже привязан к другому аккаунту Dozor. Чтобы перенести его, сначала создайте компанию или вступите в неё',
 } as const;
+const TEXT_EN_NEEDS_COMPANY = 'This Telegram is already linked to another Dozor account. To move it, first create or join a company';
 
 const spy: Realtime = {
   publish: () => undefined,
@@ -207,12 +209,18 @@ const plant = (person: Person, value: string, verified = true) =>
     query(`INSERT INTO user_contacts (user_id, id, type, value, verified_at) VALUES ($1, $2, 'telegram', $3, $4)`, [person.userId, uuidv7(), value, verified ? new Date() : null]),
   );
 
-/** A fresh person with one issued link. */
-async function withLink(): Promise<{ person: Person; code: string }> {
+/**
+ * A fresh person with one issued link and, unless `company` is false, one company (T-425: a person without a company does not take a
+ * Telegram id another account holds).
+ */
+async function withLink(): Promise<{ person: Person; code: string; company: Company }>;
+async function withLink(company: false): Promise<{ person: Person; code: string; company: null }>;
+async function withLink(company = true): Promise<{ person: Person; code: string; company: Company | null }> {
   const person = await createPerson(db);
+  const own = company ? await createCompany(db, person) : null;
   const issued = await issue(person);
   expect(issued.status).toBe(200);
-  return { person, code: issued.code };
+  return { person, code: issued.code, company: own };
 }
 
 beforeAll(async () => {
@@ -637,13 +645,12 @@ class RolledBack extends Error {}
 describe('the account that loses its Telegram gets a letter (T-425)', () => {
   it('one telegram_moved_email row under the oldest company of the linking account, in the link transaction; ids and language only', async () => {
     const tg = tgId();
-    const { person: first, code: firstCode } = await withLink();
+    // the company of the account that loses the Telegram: the letter does not go there
+    const { person: first, code: firstCode, company: firstCompany } = await withLink();
     expect((await start(`/start ${firstCode}`, { from: tg })).body).toMatchObject({ text: LINKED(first) });
-    const { person: second, code } = await withLink();
+    const { person: second, code } = await withLink(false);
     const older = await createCompany(db, second);
     const newer = await createCompany(db, second);
-    // a company of the account that loses the Telegram: the letter does not go there
-    const firstCompany = await createCompany(db, first);
     expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, LINKED(second)));
     expect(await contacts(first)).toEqual([]);
     const rows = await letters(older);
@@ -658,17 +665,50 @@ describe('the account that loses its Telegram gets a letter (T-425)', () => {
     expect(await claimsOf(second)).toEqual([]);
   });
 
-  it('a linking account without a company writes no letter, and the link still succeeds', async () => {
+  it('an account without a company does not take a Telegram another account holds (fail closed); the link stays unused', async () => {
     const tg = tgId();
-    const { person: first, code: firstCode } = await withLink();
-    const firstCompany = await createCompany(db, first);
+    const { person: first, code: firstCode, company: firstCompany } = await withLink();
     expect((await start(`/start ${firstCode}`, { from: tg })).body).toMatchObject({ text: LINKED(first) });
-    const { person: second, code } = await withLink();
-    expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, LINKED(second)));
-    expect((await contacts(second)).map((row) => row.value)).toEqual([String(tg)]);
-    expect(await contacts(first)).toEqual([]);
-    expect((await audit(second, 'telegram.link'))[0]).toMatchObject({ diff: { after: { moved_from_accounts: 1 } } });
+    const [before] = await contacts(first);
+    const { person: second, code } = await withLink(false);
+    expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, TEXT.needsCompany));
+    expect(await start(`/start ${code}`, { from: tg, language: 'en' })).toEqual(reply(tg, TEXT_EN_NEEDS_COMPANY));
+    // no takeover: the previous owner keeps the very same contact, nothing is written for the caller, no claim stays, no letter
+    expect(await contacts(first)).toEqual([before]);
+    expect(await contacts(second)).toEqual([]);
+    expect(await audit(second, 'telegram.link')).toHaveLength(0);
+    expect(await claimsOf(second)).toEqual([]);
     expect(await letters(firstCompany)).toEqual([]);
+    expect(logs.join('\n')).not.toContain(String(tg));
+    // the link was not used up: with a company it moves the Telegram, and the letter is written under that company
+    const company = await createCompany(db, second);
+    expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, LINKED(second)));
+    expect(await contacts(first)).toEqual([]);
+    expect(await letters(company)).toEqual([letterTo(first)]);
+  });
+
+  it('a Telegram nobody else holds links to an account without a company as before', async () => {
+    const tg = tgId();
+    const { person, code } = await withLink(false);
+    expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, LINKED(person)));
+    expect((await contacts(person)).map((row) => row.value)).toEqual([String(tg)]);
+  });
+
+  it('two accounts link the same Telegram at once: both link one after the other, and each account that lost it gets one letter', async () => {
+    const tg = tgId();
+    const { person: holder, code: holderCode, company: holderCompany } = await withLink();
+    expect((await start(`/start ${holderCode}`, { from: tg })).body).toMatchObject({ text: LINKED(holder) });
+    const [a, b] = [await withLink(), await withLink()];
+    const answers = await Promise.all([start(`/start ${a.code}`, { from: tg }), start(`/start ${b.code}`, { from: tg })]);
+    expect(answers).toEqual([reply(tg, LINKED(a.person)), reply(tg, LINKED(b.person))]);
+    // the later one owns it; the earlier one took it from the holder and lost it to the later one
+    const [last, earlier] = (await contacts(a.person)).length === 1 ? [a, b] : [b, a];
+    expect((await contacts(last.person)).map((row) => row.value)).toEqual([String(tg)]);
+    expect(await contacts(earlier.person)).toEqual([]);
+    expect(await contacts(holder)).toEqual([]);
+    expect(await letters(earlier.company)).toEqual([letterTo(holder)]);
+    expect(await letters(last.company)).toEqual([letterTo(earlier.person)]);
+    expect(await letters(holderCompany)).toEqual([]);
   });
 
   it('every other account that held the id gets one letter, the caller none; no other id is mailed', async () => {
@@ -677,8 +717,7 @@ describe('the account that loses its Telegram gets a letter (T-425)', () => {
     await plant(a, String(tg));
     await plant(b, String(tg), false);
     await plant(bystander, String(tgId()));
-    const { person: caller, code } = await withLink();
-    const company = await createCompany(db, caller);
+    const { person: caller, code, company } = await withLink();
     await plant(caller, String(tg));
     expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, ALREADY(caller)));
     const rows = await letters(company);
@@ -690,15 +729,13 @@ describe('the account that loses its Telegram gets a letter (T-425)', () => {
 
   it('no letter when nobody else held the id, for a repeated /start, or for a refused one', async () => {
     const tg = tgId();
-    const { person, code } = await withLink();
-    const company = await createCompany(db, person);
+    const { person, code, company } = await withLink();
     expect((await start(`/start ${code}`, { from: tg })).body).toMatchObject({ text: LINKED(person) });
     expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, ALREADY(person)));
     const again = await issue(person);
     expect(await start(`/start ${again.code}`, { from: tg })).toEqual(reply(tg, ALREADY(person)));
     // the code of another person used up by this Telegram account, then opened by another one: refused, nothing moves or is mailed
-    const { person: other, code: otherCode } = await withLink();
-    const otherCompany = await createCompany(db, other);
+    const { person: other, code: otherCode, company: otherCompany } = await withLink();
     expect((await start(`/start ${otherCode}`, { from: tgId() })).body).toMatchObject({ text: LINKED(other) });
     expect(await start(`/start ${otherCode}`, { from: tg })).toEqual(reply(tg, TEXT.used));
     expect(await letters(company)).toEqual([]);

@@ -120,9 +120,16 @@ describe('the link settings', () => {
     expect(linkText({ result: 'linked', account }, 'en-US')).toBe('Telegram is now connected to the Dozor account i***@e***.com');
     expect(linkText({ result: 'already', account }, 'EN')).toBe('This Telegram is already connected to the Dozor account i***@e***.com');
     expect(linkText({ result: 'used' }, 'de')).toBe('Ссылка уже использована. Получите новую в профиле Dozor');
-    for (const result of ['invalid', 'expired', 'used', 'superseded'] as const) {
+    for (const result of ['invalid', 'expired', 'used', 'superseded', 'needs_company'] as const) {
       for (const language of ['ru', 'en', undefined]) expect(linkText({ result }, language)).not.toMatch(/@|\*/);
     }
+  });
+
+  it('a Telegram of another account is not moved to an account without a company (T-425): its own answer, Russian first', () => {
+    expect(linkText({ result: 'needs_company' }, undefined)).toBe(
+      'Этот Telegram уже привязан к другому аккаунту Dozor. Чтобы перенести его, сначала создайте компанию или вступите в неё',
+    );
+    expect(linkText({ result: 'needs_company' }, 'en')).toBe('This Telegram is already linked to another Dozor account. To move it, first create or join a company');
   });
 
   it('every answer stays within the 200 characters of the contract, for the longest address users.email allows', () => {
@@ -138,6 +145,7 @@ describe('the link settings', () => {
       { result: 'expired' },
       { result: 'used' },
       { result: 'superseded' },
+      { result: 'needs_company' },
     ] as const) {
       for (const language of ['ru', 'en', 'de']) expect(linkText(answer, language).length).toBeLessThanOrEqual(200);
     }

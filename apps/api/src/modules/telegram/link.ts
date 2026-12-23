@@ -29,7 +29,9 @@
 //     in this transaction, written while the claim is held and BEFORE their contacts are deleted (the policy claim_moved_mail of
 //     migration 0004-22 lets the account scope write the row only for an account that still holds a contact of a claimed id). The row
 //     goes under the oldest company of the CALLER (the outbox is per company; the letter needs none of it, the worker reads only the
-//     recipient's account); a caller without a company writes no letter. Payload {v: 1, userId, locale} only (CHECK of 0004-20): no
+//     recipient's account). A caller without a company cannot write the letter, so it does not take an id another account holds (fail
+//     closed, T-425 security review): the answer `needs_company`, nothing written, the link stays unused; an id nobody else holds links
+//     without a company as before. Payload {v: 1, userId, locale} only (CHECK of 0004-20): no
 //     Telegram id, no address, no other account; the letter neither names nor masks the account that took the Telegram (T-427).
 //     Nothing here logs.
 import { verifyTelegramLinkCode } from '@dozor/crypto/hmac';
@@ -53,11 +55,12 @@ export const LINK_OBJECT = 'telegram_link';
  * `linked`: this Telegram account is now the person's contact; `already`: it was already (a repeated /start of a used code, or a new
  * code of the same Telegram account); `ignored`: not a /start of a person in a private chat of the shared bot (no answer at all).
  * `linked` and `already` name the account (`account`, maskEmail); the refusals name nothing (a forwarded used link shows no account).
+ * `needs_company` (T-425): another account holds this Telegram and the person of the link has no company, so it is not moved.
  */
 /** What is answered in the chat: every outcome but `ignored`. */
 export type LinkAnswer =
   | { readonly result: 'linked' | 'already'; readonly account: string }
-  | { readonly result: 'invalid' | 'expired' | 'used' | 'superseded' };
+  | { readonly result: 'invalid' | 'expired' | 'used' | 'superseded' | 'needs_company' };
 export type LinkOutcome = LinkAnswer | { readonly result: 'ignored' };
 export type LinkResult = LinkOutcome['result'];
 
@@ -202,22 +205,26 @@ export function telegramMovedPayload(userId: string): TelegramMovedPayload {
 
 /**
  * Step 8: the letters to the accounts that hold the id now and lose it below. Under the claim of `value`, so the set cannot change before
- * takeTelegram deletes it. Nothing is written when nobody else holds the id or the caller has no company. One statement for all letters.
+ * takeTelegram deletes it. One statement for all letters; nothing is written when nobody else holds the id (`free`).
+ * `no_company`: another account holds the id and the caller has no company to write its letter under. Nothing is written and the id must
+ * not move (T-425 security review): an account made without a company would otherwise take the Telegram of an on-call person silently.
  */
-async function mailPreviousHolders(scope: UserScope<ApiModels>, value: string): Promise<void> {
+async function mailPreviousHolders(scope: UserScope<ApiModels>, value: string): Promise<'free' | 'mailed' | 'no_company'> {
   const holders = (
     await scope.query(`SELECT DISTINCT user_id FROM user_contacts WHERE type = 'telegram' AND value = $1 AND user_id <> $2 ORDER BY user_id`, [value, scope.userId])
   ).map((row) => row['user_id']);
-  if (holders.length === 0) return;
+  if (holders.length === 0) return 'free';
   if (!holders.every((id): id is string => typeof id === 'string')) throw new FoundationError('an account that holds a Telegram id has no id');
   const [company] = await scope.query('SELECT org_id FROM memberships WHERE user_id = $1 ORDER BY created_at, org_id LIMIT 1', [scope.userId]);
-  if (company === undefined) return;
+  if (company === undefined) return 'no_company';
   const orgId = company['org_id'];
   if (typeof orgId !== 'string') throw new FoundationError('a company of the caller has no id');
-  await scope.query(
-    `INSERT INTO outbox (org_id, kind, payload) SELECT $1, '${TELEGRAM_MOVED_KIND}', letter FROM unnest($2::jsonb[]) AS letter`,
-    [orgId, holders.map((id) => JSON.stringify(telegramMovedPayload(id)))],
-  );
+  await scope.query('INSERT INTO outbox (org_id, kind, payload) SELECT $1, $2, letter FROM unnest($3::jsonb[]) AS letter', [
+    orgId,
+    TELEGRAM_MOVED_KIND,
+    holders.map((id) => JSON.stringify(telegramMovedPayload(id))),
+  ]);
+  return 'mailed';
 }
 
 async function releaseClaims(scope: UserScope<ApiModels>, ids: readonly string[]): Promise<void> {
@@ -255,7 +262,11 @@ export async function linkTelegram(deps: LinkDeps, message: LinkMessage, sharedB
     if (newest?.['object_id'] !== check.linkId) return { result: 'superseded' };
     const claims = await claimAll(scope, value);
     // the letters first: the policy of the outbox row needs the contact of the account it is written for (step 8)
-    await mailPreviousHolders(scope, value);
+    if ((await mailPreviousHolders(scope, value)) === 'no_company') {
+      // refused like a forged code: nothing changes, the link stays unused (it works once the person has a company)
+      await releaseClaims(scope, claims);
+      return { result: 'needs_company' };
+    }
     const movedFrom = await takeTelegram(scope, value);
     const rows = await telegramRows(scope, true);
     // the claims were taken from these very rows: an unclaimed id here would break the lock order, so it fails closed
@@ -313,12 +324,14 @@ const PLAIN: Readonly<Record<Language, Readonly<Record<Plain, string>>>> = {
     expired: 'Ссылка устарела. Получите новую в профиле Dozor',
     used: 'Ссылка уже использована. Получите новую в профиле Dozor',
     superseded: 'Эта ссылка заменена более новой. Откройте последнюю ссылку из профиля Dozor',
+    needs_company: 'Этот Telegram уже привязан к другому аккаунту Dozor. Чтобы перенести его, сначала создайте компанию или вступите в неё',
   },
   en: {
     invalid: 'This link is not valid. Get a new one in your Dozor profile',
     expired: 'This link has expired. Get a new one in your Dozor profile',
     used: 'This link was already used. Get a new one in your Dozor profile',
     superseded: 'A newer link replaced this one. Open the latest link from your Dozor profile',
+    needs_company: 'This Telegram is already linked to another Dozor account. To move it, first create or join a company',
   },
 };
 

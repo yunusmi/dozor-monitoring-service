@@ -3187,7 +3187,7 @@
         "apps/api/src/app/errors.ts",
         "apps/worker/.env.example"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "only data of this incident",
         "untrusted content isolated",
@@ -3195,12 +3195,26 @@
         "Q-13 answered 2026-12-23: provider interface over HTTP, ru=YandexGPT, eu=Claude, off without keys",
         "the screens of T-083 (built against a fake) work against the real endpoints"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged a5b1ad48; contracts ai 34, worker ai 15, api incidents+ai 101, web postmortem 58, draft.integration 10/10, summaries.integration 7/7 x3, typecheck api/worker/web after merging main"
+      ],
+      "review": "reviewer + security review APPROVED round 2 (redirect leak fixed; minors in docs/MINORS.md)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T09:59:26.947Z"
+      "claimedAt": "2026-12-23T09:59:26.947Z",
+      "verification": {
+        "gate": null,
+        "waived": "full main gate runs after this wave of merges (gate-main21); manual-only checks skipped on this laptop",
+        "review": "reviewer + security review APPROVED round 2 (redirect leak fixed; minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T11:44:08.121Z"
+      }
     },
     {
       "id": "T-083",
@@ -8667,7 +8681,7 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "TODO",
+      "status": "NOT_APPLICABLE",
       "acceptance": [
         "Q-13 answered 2026-12-23 (same provider as T-082); Q-99 settled by T-268",
         "draft from the incident timeline only",

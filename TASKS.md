@@ -145,7 +145,6 @@
 | T-231 | Flaky under load: auth security.integration concurrent refresh answered 503 instead of 401 once (found during T-225); find whether it is pool exhaustion (acquire timeout mapped to 503) or a real race… | backend | T-162 | ⚙️ CONFIGURED | merge 0643c88; api unit green, tsc only the known services/copy.ts(131) from main, eslint 0, auth security.integration 17/17 on dozor_t9231/t9232, check-diff OK 1 file |  |
 | T-232 | Incidents contract: escalate body {expect_level?} and Incident.escalation_level (found during T-055): lets a client send the level it saw so one press pages at most one level (T-051 guarantee over HT… | backend | T-055, T-158 | ⚙️ CONFIGURED | merged 788ffd2; contracts 275, api unit 801, api tsc only the known copy.ts(131), eslint 0, incidents integration 29 passed, web tsc 0, web incidents+postmortem 119, check-diff OK 13 files |  |
 | T-233 | API incidents remaining (found during T-055): POST /incidents manual creation (number under the company lock, policy copy Q-56, step 0 message, same rules as the engine), resolving a root incident an… | backend | T-055 | ⚙️ CONFIGURED | merge c239ea4; api unit 747/747, tsc only the known services/copy.ts(131) from main, eslint 0, incidents integration 26/26 on its slots, check-diff OK 12 files |  |
-| T-235 | Incident postmortem draft by AI (found during T-055): POST /incidents/{id}/postmortem/draft (status-page part moved to T-268) | backend | T-055 | ⬜ TODO |  |  |
 | T-237 | Web incidents against the real API (found during T-055): escalated events carry data.index (not data.level); the postmortem link shows only when one exists (GET 404 otherwise); assignee filter semant… | frontend | T-055 | ⚙️ CONFIGURED | merge f62f77f; web incidents tests 66/66, web tsc 0, eslint 0, check-diff OK 8 files |  |
 | T-239 | Action tokens are tied to their incident (found during the T-055 review): the action_token principal carries the incident id and incident routes compare it with params.id, so a push or Telegram token… | backend | T-055 | ⚙️ CONFIGURED | reviewer APPROVED; security review APPROVED r1; api unit 79 files/1176 tests, incidents+push integration 3 files/55 tests green on dozor_t239a/b; tsc and eslint clean |  |
 | T-240 | Shared incident SQL statements (found during the T-055 review): move changeStatement, eventsStatement, toIncident, notificationsOf, lockIncident, checkState and the outbox insert into one package imp… | backend | T-055, T-222, T-219, T-233, T-245 | ⚙️ CONFIGURED | API integration incidents+agents on dozor_t240a/b 80/80, worker integration incidents/escalation/notifier/agents/integration on t240a 133/133 (orchestrator runs); contracts 369, database 592, api 143… |  |
@@ -375,7 +374,6 @@
 |---|---|---|---|---|---|---|
 | T-080 | API deploys and maintenance (split from T-080; SLO and analytics are T-149) | backend | T-015 | ⚙️ CONFIGURED | review ACCEPT; adaptation review ACCEPT (aa63bc6e598cb5526); merged 38ca5a3 with T-165 lock order; after main merge api 344/344, tc/lint clean, integration 108/108 on t080; check-diff OK 13 files; en… |  |
 | T-081 | Web SLO N1, analytics I2, deploys K5, metrics K3, maintenance X4 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a854324773696ea62, da60bd2); merged ecf1e22; deploys tests red on main after the merge with T-115 (stale fixtures or session change), fixed in T-138; minors in T-135 |  |
-| T-082 | AI summary and postmortem draft | backend | T-055 | 🔍 IN_REVIEW |  |  |
 | T-083 | Web postmortem N3 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a8ffac48ffba16992) at ebfb8c1; merged 29a12a6; postmortem 50/50, build OK, dist grep 0 hits; web lint/typecheck on main OK; full web suite on main has pre-existing failures tra… |  |
 | T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032, T-060, T-061, T-090 | ⚙️ CONFIGURED |  |  |
 | T-085 | Web import Q3 and integrations | frontend | T-027, T-084 | ⚙️ CONFIGURED |  |  |
@@ -419,7 +417,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 59 — `tasks.mjs render --scope all`
+Closed: 61 — `tasks.mjs render --scope all`
 
 ## Open questions
 

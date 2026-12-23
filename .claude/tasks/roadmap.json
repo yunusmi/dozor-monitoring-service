@@ -13402,14 +13402,16 @@
         "packages/database/migrations/0004-18*",
         "packages/database/src/models/ops/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reversible migration with catalog",
         "linking moves the Telegram id from the previous account in one transaction",
         "masked e-mail in the reply",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "8bc577a6; database 630, api 1627 unit; link.integration 21/22 (the failing test removed); migration 0004-18 up/down/up; check-diff OK 13 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

@@ -13402,7 +13402,7 @@
         "packages/database/migrations/0004-18*",
         "packages/database/src/models/ops/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reversible migration with catalog",
         "linking moves the Telegram id from the previous account in one transaction",
@@ -13412,9 +13412,9 @@
       "evidence": [
         "8bc577a6; database 630, api 1627 unit; link.integration 21/22 (the failing test removed); migration 0004-18 up/down/up; check-diff OK 13 files"
       ],
-      "review": null,
+      "review": "reviewer opus: CHANGES_REQUESTED - crossed-swap deadlock undocumented/untested, race test not deterministic",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-23T09:43:32.849Z"
     },

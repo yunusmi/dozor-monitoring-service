@@ -13861,7 +13861,10 @@
       "owns": [
         "apps/api/src/modules/public/**",
         "apps/worker/src/notifier/status/**",
-        "packages/contracts/src/public/**"
+        "packages/contracts/src/public/**",
+        "apps/api/src/modules/telegram/telegram.controller.ts",
+        "apps/api/src/modules/telegram/README.md",
+        "packages/crypto/src/keyring/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -15906,7 +15909,8 @@
       "evidence": [],
       "review": null,
       "blockers": [
-        "owner question Q-139 (how the rotation anchor moves when the handover changes)"
+        "owner question Q-139 (how the rotation anchor moves when the handover changes)",
+        "Q-142: the Q-139 rule (past shifts not redrawn) needs a rotation-epoch table, an engine change and all schedule readers; without schema the past redraws (like Q-140)"
       ],
       "retries": 0,
       "claimedBy": "backend",
@@ -15929,7 +15933,7 @@
         "apps/worker/src/worker.account-mail.test.ts",
         "apps/worker/src/notifier/core/index.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "ownership_email and telegram_moved_email rows are sent by a worker with e-mail configured",
         "without e-mail they wait like invite rows",
@@ -16048,7 +16052,7 @@
       "owns": [
         "apps/web/src/features/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the flow from the G3 form",
         "expiry and attempts shown",

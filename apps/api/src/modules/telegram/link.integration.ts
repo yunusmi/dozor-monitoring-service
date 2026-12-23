@@ -3,22 +3,23 @@
 // in account_audit_log, expiry (exactly at it, by the clock of the API), a forged MAC, replay (same and another Telegram account), an
 // older link after a newer one, two /start of one code at once, a group chat, a bot sender, a company bot's path, re-linking another
 // Telegram account, the 503 of a server without the shared bot, and T-371: a Telegram account linked to somebody else moves to the
-// account that linked it last (claim of migration 0004-18), the answer names the account by its masked e-mail.
+// account that linked it last (claim of migration 0004-18), the answer names the account by its masked e-mail; T-425: the account that
+// loses it gets a letter through the outbox (policy claim_moved_mail of migration 0004-22).
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { Global, type INestApplication, Module } from '@nestjs/common';
 import { signTelegramLinkCode, telegramWebhookSecret } from '@dozor/crypto/hmac';
 import { parseKeyring } from '@dozor/crypto/keyring';
-import { uuidv7 } from '@dozor/database/client';
+import { DbError, uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DATABASE_PACKAGE, url } from '../../../test/slots.ts';
-import { appDatabase, createPerson, itModule, KEY, type Person } from '../../../test/support.ts';
+import { appDatabase, type Company, createCompany, createPerson, itModule, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
-import { TELEGRAM_LINK_TTL_MS } from './link.ts';
+import { TELEGRAM_LINK_TTL_MS, TELEGRAM_MOVED_KIND } from './link.ts';
 import { telegramModule } from './module.ts';
 import { SECRET_HEADER } from './secret.ts';
 import type { TelegramWebhookSettings } from './settings.ts';
@@ -611,5 +612,139 @@ describe('the last account owns a Telegram id (T-371)', () => {
       await db.user(stale.userId, ({ query }) => query('DELETE FROM telegram_claims WHERE user_id = $1', [stale.userId]));
     }
     expect(logs.join('\n')).not.toContain(String(tg));
+  });
+});
+
+/** The telegram_moved_email rows of a company, oldest first. */
+const letters = (company: Company) =>
+  db.tenant(company.orgId, ({ query }) => query('SELECT kind, status, payload FROM outbox WHERE kind = $1 ORDER BY id', [TELEGRAM_MOVED_KIND]));
+
+const letterTo = (person: Person) => ({ kind: TELEGRAM_MOVED_KIND, status: 'pending', payload: { v: 1, userId: person.userId, locale: 'ru' } });
+
+/** The SQLSTATE a statement fails with, null when it runs. */
+async function stateOf(run: () => Promise<unknown>): Promise<string | null> {
+  try {
+    await run();
+    return null;
+  } catch (error) {
+    if (error instanceof DbError) return error.sqlState;
+    throw error;
+  }
+}
+
+class RolledBack extends Error {}
+
+describe('the account that loses its Telegram gets a letter (T-425)', () => {
+  it('one telegram_moved_email row under the oldest company of the linking account, in the link transaction; ids and language only', async () => {
+    const tg = tgId();
+    const { person: first, code: firstCode } = await withLink();
+    expect((await start(`/start ${firstCode}`, { from: tg })).body).toMatchObject({ text: LINKED(first) });
+    const { person: second, code } = await withLink();
+    const older = await createCompany(db, second);
+    const newer = await createCompany(db, second);
+    // a company of the account that loses the Telegram: the letter does not go there
+    const firstCompany = await createCompany(db, first);
+    expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, LINKED(second)));
+    expect(await contacts(first)).toEqual([]);
+    const rows = await letters(older);
+    expect(rows).toEqual([letterTo(first)]);
+    expect(await letters(newer)).toEqual([]);
+    expect(await letters(firstCompany)).toEqual([]);
+    // no Telegram id, no address, no account that took it: neither in the row nor in the logs
+    for (const hidden of [String(tg), second.userId, second.email, first.email]) {
+      expect(JSON.stringify(rows), hidden).not.toContain(hidden);
+    }
+    expect(logs.join('\n')).not.toContain(String(tg));
+    expect(await claimsOf(second)).toEqual([]);
+  });
+
+  it('a linking account without a company writes no letter, and the link still succeeds', async () => {
+    const tg = tgId();
+    const { person: first, code: firstCode } = await withLink();
+    const firstCompany = await createCompany(db, first);
+    expect((await start(`/start ${firstCode}`, { from: tg })).body).toMatchObject({ text: LINKED(first) });
+    const { person: second, code } = await withLink();
+    expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, LINKED(second)));
+    expect((await contacts(second)).map((row) => row.value)).toEqual([String(tg)]);
+    expect(await contacts(first)).toEqual([]);
+    expect((await audit(second, 'telegram.link'))[0]).toMatchObject({ diff: { after: { moved_from_accounts: 1 } } });
+    expect(await letters(firstCompany)).toEqual([]);
+  });
+
+  it('every other account that held the id gets one letter, the caller none; no other id is mailed', async () => {
+    const tg = tgId();
+    const [a, b, bystander] = [await createPerson(db), await createPerson(db), await createPerson(db)];
+    await plant(a, String(tg));
+    await plant(b, String(tg), false);
+    await plant(bystander, String(tgId()));
+    const { person: caller, code } = await withLink();
+    const company = await createCompany(db, caller);
+    await plant(caller, String(tg));
+    expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, ALREADY(caller)));
+    const rows = await letters(company);
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining([letterTo(a), letterTo(b)]));
+    expect(JSON.stringify(rows)).not.toContain(caller.userId);
+    expect(JSON.stringify(rows)).not.toContain(bystander.userId);
+  });
+
+  it('no letter when nobody else held the id, for a repeated /start, or for a refused one', async () => {
+    const tg = tgId();
+    const { person, code } = await withLink();
+    const company = await createCompany(db, person);
+    expect((await start(`/start ${code}`, { from: tg })).body).toMatchObject({ text: LINKED(person) });
+    expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, ALREADY(person)));
+    const again = await issue(person);
+    expect(await start(`/start ${again.code}`, { from: tg })).toEqual(reply(tg, ALREADY(person)));
+    // the code of another person used up by this Telegram account, then opened by another one: refused, nothing moves or is mailed
+    const { person: other, code: otherCode } = await withLink();
+    const otherCompany = await createCompany(db, other);
+    expect((await start(`/start ${otherCode}`, { from: tgId() })).body).toMatchObject({ text: LINKED(other) });
+    expect(await start(`/start ${otherCode}`, { from: tg })).toEqual(reply(tg, TEXT.used));
+    expect(await letters(company)).toEqual([]);
+    expect(await letters(otherCompany)).toEqual([]);
+  });
+
+  it('the policy (0004-22): only that kind, only a company of the caller, only an account that holds a claimed id, only under the claim', async () => {
+    const tg = tgId();
+    const [holder, bystander, caller] = [await createPerson(db), await createPerson(db), await createPerson(db)];
+    const holderCompany = await createCompany(db, holder);
+    const company = await createCompany(db, caller);
+    await plant(holder, String(tg));
+    await plant(bystander, String(tgId()));
+    await plant(caller, String(tg));
+    const found: Record<string, string | null> = {};
+    const run = db.user(caller.userId, async ({ query, savepoint }) => {
+      const write = (orgId: string, kind: string, userId: string) =>
+        stateOf(() =>
+          savepoint(() => query('INSERT INTO outbox (org_id, kind, payload) VALUES ($1, $2, $3::jsonb)', [orgId, kind, JSON.stringify({ v: 1, userId, locale: 'ru' })])),
+        );
+      found['noClaim'] = await write(company.orgId, TELEGRAM_MOVED_KIND, holder.userId);
+      await query('INSERT INTO telegram_claims (user_id, telegram_id) VALUES ($1, $2)', [caller.userId, String(tg)]);
+      // the control: the same row passes under the claim, so every refusal below is the policy's
+      found['right'] = await write(company.orgId, TELEGRAM_MOVED_KIND, holder.userId);
+      found['notHolder'] = await write(company.orgId, TELEGRAM_MOVED_KIND, bystander.userId);
+      found['self'] = await write(company.orgId, TELEGRAM_MOVED_KIND, caller.userId);
+      found['otherKind'] = await write(company.orgId, 'notify', holder.userId);
+      found['notMyCompany'] = await write(holderCompany.orgId, TELEGRAM_MOVED_KIND, holder.userId);
+      found['unknownCompany'] = await write(uuidv7(), TELEGRAM_MOVED_KIND, holder.userId);
+      await query('DELETE FROM telegram_claims WHERE user_id = $1', [caller.userId]);
+      found['released'] = await write(company.orgId, TELEGRAM_MOVED_KIND, holder.userId);
+      // nothing of this test stays: the transaction is rolled back
+      throw new RolledBack('rolled back on purpose');
+    });
+    await expect(run).rejects.toBeInstanceOf(RolledBack);
+    expect(found).toEqual({
+      noClaim: '42501',
+      right: null,
+      notHolder: '42501',
+      self: '42501',
+      otherKind: '42501',
+      notMyCompany: '42501',
+      unknownCompany: '42501',
+      released: '42501',
+    });
+    expect(await letters(company)).toEqual([]);
+    expect(await letters(holderCompany)).toEqual([]);
   });
 });

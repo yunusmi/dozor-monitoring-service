@@ -25,6 +25,13 @@
 //     accounts the id was taken from; never the Telegram id, the code or the other accounts). It commits with the request (PublicScopes);
 //     the answer is one sendMessage into that private chat, naming the account by its masked e-mail (maskEmail) so that a person who
 //     opened somebody else's link sees whose account it was.
+//  8. The accounts that lose the id get a letter (T-425, owner answer Q-136): one outbox row of kind telegram_moved_email per account,
+//     in this transaction, written while the claim is held and BEFORE their contacts are deleted (the policy claim_moved_mail of
+//     migration 0004-22 lets the account scope write the row only for an account that still holds a contact of a claimed id). The row
+//     goes under the oldest company of the CALLER (the outbox is per company; the letter needs none of it, the worker reads only the
+//     recipient's account); a caller without a company writes no letter. Payload {v: 1, userId, locale} only (CHECK of 0004-20): no
+//     Telegram id, no address, no other account; the letter neither names nor masks the account that took the Telegram (T-427).
+//     Nothing here logs.
 import { verifyTelegramLinkCode } from '@dozor/crypto/hmac';
 import type { Keyring } from '@dozor/crypto/keyring';
 import { type UserScope, uuidv7 } from '@dozor/database/client';
@@ -173,6 +180,46 @@ async function takeTelegram(scope: UserScope<ApiModels>, value: string): Promise
   return accounts;
 }
 
+/** The outbox kind of the letter to an account that lost its Telegram (OUTBOX kinds of migration 0004-20, sender of T-427). */
+export const TELEGRAM_MOVED_KIND = 'telegram_moved_email';
+
+/**
+ * INTERIM (T-425 decision): the language of the letter. The account scope of the caller cannot read the users row of another account,
+ * so the letter is written in Russian, the default of the product, whatever the language of the recipient's account.
+ */
+export const TELEGRAM_MOVED_LOCALE = 'ru';
+
+export interface TelegramMovedPayload {
+  readonly v: 1;
+  readonly userId: string;
+  readonly locale: typeof TELEGRAM_MOVED_LOCALE;
+}
+
+/** Exactly the keys the CHECK of 0004-20 and the worker accept: the recipient's id and the language, nothing else. */
+export function telegramMovedPayload(userId: string): TelegramMovedPayload {
+  return { v: 1, userId, locale: TELEGRAM_MOVED_LOCALE };
+}
+
+/**
+ * Step 8: the letters to the accounts that hold the id now and lose it below. Under the claim of `value`, so the set cannot change before
+ * takeTelegram deletes it. Nothing is written when nobody else holds the id or the caller has no company. One statement for all letters.
+ */
+async function mailPreviousHolders(scope: UserScope<ApiModels>, value: string): Promise<void> {
+  const holders = (
+    await scope.query(`SELECT DISTINCT user_id FROM user_contacts WHERE type = 'telegram' AND value = $1 AND user_id <> $2 ORDER BY user_id`, [value, scope.userId])
+  ).map((row) => row['user_id']);
+  if (holders.length === 0) return;
+  if (!holders.every((id): id is string => typeof id === 'string')) throw new FoundationError('an account that holds a Telegram id has no id');
+  const [company] = await scope.query('SELECT org_id FROM memberships WHERE user_id = $1 ORDER BY created_at, org_id LIMIT 1', [scope.userId]);
+  if (company === undefined) return;
+  const orgId = company['org_id'];
+  if (typeof orgId !== 'string') throw new FoundationError('a company of the caller has no id');
+  await scope.query(
+    `INSERT INTO outbox (org_id, kind, payload) SELECT $1, '${TELEGRAM_MOVED_KIND}', letter FROM unnest($2::jsonb[]) AS letter`,
+    [orgId, holders.map((id) => JSON.stringify(telegramMovedPayload(id)))],
+  );
+}
+
 async function releaseClaims(scope: UserScope<ApiModels>, ids: readonly string[]): Promise<void> {
   const released = await scope.query('DELETE FROM telegram_claims WHERE user_id = $1 AND telegram_id = ANY ($2::text[]) RETURNING telegram_id', [scope.userId, [...ids]]);
   if (released.length !== ids.length) throw new FoundationError('a Telegram claim of this transaction is gone');
@@ -207,6 +254,8 @@ export async function linkTelegram(deps: LinkDeps, message: LinkMessage, sharedB
     );
     if (newest?.['object_id'] !== check.linkId) return { result: 'superseded' };
     const claims = await claimAll(scope, value);
+    // the letters first: the policy of the outbox row needs the contact of the account it is written for (step 8)
+    await mailPreviousHolders(scope, value);
     const movedFrom = await takeTelegram(scope, value);
     const rows = await telegramRows(scope, true);
     // the claims were taken from these very rows: an unclaimed id here would break the lock order, so it fails closed

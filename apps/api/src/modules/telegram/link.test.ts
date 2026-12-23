@@ -4,7 +4,17 @@ import { randomBytes } from 'node:crypto';
 import { signTelegramLinkCode, TELEGRAM_LINK_MAX_TTL_MS } from '@dozor/crypto/hmac';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { describe, expect, it } from 'vitest';
-import { type LinkMessage, linkTelegram, linkText, maskEmail, startPayload, TELEGRAM_LINK_TTL_MS } from './link.ts';
+import {
+  type LinkMessage,
+  linkTelegram,
+  linkText,
+  maskEmail,
+  startPayload,
+  TELEGRAM_LINK_TTL_MS,
+  TELEGRAM_MOVED_KIND,
+  TELEGRAM_MOVED_LOCALE,
+  telegramMovedPayload,
+} from './link.ts';
 
 const KEYRING = parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`);
 const FORGER = parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`);
@@ -166,5 +176,16 @@ describe('maskEmail', () => {
 
   it('a value that is no address (the CHECK of users.email refuses it) shows only the mask', () => {
     for (const value of ['', 'plain', '@example.com', 'name@', '@']) expect(maskEmail(value), value).toBe('***');
+  });
+});
+
+describe('telegramMovedPayload (T-425)', () => {
+  it('is exactly the shape of the CHECK of 0004-20 and of the worker: v 1, the recipient, Russian; no Telegram id, no other account', () => {
+    expect(TELEGRAM_MOVED_KIND).toBe('telegram_moved_email');
+    expect(TELEGRAM_MOVED_LOCALE).toBe('ru');
+    const payload = telegramMovedPayload(USER);
+    expect(payload).toStrictEqual({ v: 1, userId: USER, locale: 'ru' });
+    expect(Object.keys(payload).sort()).toEqual(['locale', 'userId', 'v']);
+    expect(JSON.stringify(payload)).not.toContain(String(TG));
   });
 });

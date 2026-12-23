@@ -428,16 +428,35 @@ function checkContext(ctx: ResolveContext): void {
   if (ctx.onNobody === 'notify_admins' && !Array.isArray(ctx.admins)) throw new OnCallError('bad_option', 'admins');
 }
 
-/** The admins to page: distinct valid ids, at most MAX_ADMINS; the work is bounded whatever the length of the input. */
-function adminsOf(ctx: ResolveContext): { readonly ids: readonly string[]; readonly truncated: boolean } {
-  if (ctx.onNobody !== 'notify_admins') return { ids: [], truncated: false };
+/** The admins to page: distinct valid ids in their order, at most `max`; the work is bounded whatever the length of the input. */
+function firstAdmins(admins: readonly string[] | undefined, max: number): { readonly ids: readonly string[]; readonly truncated: boolean } {
   const ids = new Set<string>();
-  for (const id of list(ctx.admins)) {
+  for (const id of list(admins)) {
     if (!isId(id) || ids.has(id)) continue;
-    if (ids.size === MAX_ADMINS) return { ids: [...ids], truncated: true };
+    if (ids.size === max) return { ids: [...ids], truncated: true };
     ids.add(id);
   }
   return { ids: [...ids], truncated: false };
+}
+
+function adminsOf(ctx: ResolveContext): { readonly ids: readonly string[]; readonly truncated: boolean } {
+  return ctx.onNobody === 'notify_admins' ? firstAdmins(ctx.admins, MAX_ADMINS) : { ids: [], truncated: false };
+}
+
+/**
+ * The people paged in place of a step whose every direct target left the company (Q-40: the people of the step are not there, as a
+ * member who left a layer is "on vacation"), shaped as resolveTargets pages the admins when nobody is on call: each admin with the
+ * fallback marker (to admins, reason all_on_vacation), distinct valid ids in their order, at most `max` (1..MAX_ADMINS, MAX_ADMINS by
+ * default) with admins_truncated past it; an explicit nobody (no_targets) when there is no admin. The single source for the worker
+ * (escalation resolver, notifier fan-out) and the API (policy simulation), so the page and its preview agree.
+ */
+export function adminsInstead(admins: readonly string[], max: number = MAX_ADMINS): { recipients: Recipient[]; warnings: ResolveWarning[] } {
+  if (!Array.isArray(admins)) throw new OnCallError('bad_option', 'admins');
+  if (!isIntIn(max, 1, MAX_ADMINS)) throw new OnCallError('bad_option', 'max');
+  const { ids, truncated } = firstAdmins(admins, max);
+  const recipients: Recipient[] = ids.map((userId) => ({ type: 'user', userId, via: null, muted: false, fallback: { to: 'admins', reason: 'all_on_vacation' } }));
+  if (recipients.length === 0) recipients.push({ type: 'nobody', scheduleId: null, layer: null, reason: 'no_targets' });
+  return { recipients, warnings: truncated ? [{ code: 'admins_truncated' }] : [] };
 }
 
 export interface Resolution {

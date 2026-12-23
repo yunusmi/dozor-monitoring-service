@@ -215,6 +215,7 @@ const calls: Record<string, ((v: number) => unknown)[]> = {
     (v) => oncall.simulate(policy, v, options, ctx),
     (v) => oncall.simulate(policy, T, { repeatPauseMin: v }, ctx),
   ],
+  adminsInstead: [(v) => oncall.adminsInstead(['a', 'b'], v), (v) => oncall.adminsInstead(Array.from({ length: 5000 }, (_, i) => `a${i % 7}`), v)],
   validatePolicy: onPolicies((p) => oncall.validatePolicy(p, known)),
   validateSchedule: onSchedules((s) => oncall.validateSchedule(s, known)),
   isValidTimeZone: [],

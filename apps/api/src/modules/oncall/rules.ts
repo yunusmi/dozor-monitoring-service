@@ -473,13 +473,8 @@ export function warningAnswer(w: ResolveWarning): StepWarningAnswer {
 }
 
 /**
- * The people paged instead of a step whose every direct target left the company, as the worker pages them (apps/worker escalation
- * resolver.ts adminsInstead): the admins with the fallback marker, reason all_on_vacation; an explicit nobody when there is no admin.
+ * The people paged instead of a step whose every direct target left the company: core/oncall adminsInstead, the one the worker pages
+ * with (apps/worker escalation resolver.ts, notifier fanout.ts), so the simulation shows the page the worker sends.
  */
-export function adminsInstead(admins: readonly string[], max: number): { recipients: CoreRecipient[]; warnings: ResolveWarning[] } {
-  const ids = [...new Set(admins)];
-  const recipients: CoreRecipient[] = ids.slice(0, max).map((userId) => ({ type: 'user', userId, via: null, muted: false, fallback: { to: 'admins', reason: 'all_on_vacation' } }));
-  if (recipients.length === 0) recipients.push({ type: 'nobody', scheduleId: null, layer: null, reason: 'no_targets' });
-  return { recipients, warnings: ids.length > max ? [{ code: 'admins_truncated' }] : [] };
-}
+export { adminsInstead } from '@dozor/core/oncall';
 

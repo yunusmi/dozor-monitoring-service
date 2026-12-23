@@ -2,11 +2,11 @@
 // lists, a three-column foreign key, rows for the isolation tests) with files of its own only. A copy of the package in the temporary
 // directory gets a throwaway area and a migration 9000 (a number no area uses), and the unchanged tests of this package run there against
 // the slot databases.
-import { spawn, spawnSync } from 'node:child_process';
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { dumpCatalog } from '../catalog.ts';
 import { cliOk, DATABASES, diskProblem, MAIN, migrationFiles, PACKAGE, undoAll, withClient } from './support.ts';
 
@@ -161,6 +161,11 @@ const nestedTimeout = (fallback: number): number => {
 };
 /** Output a child may print before it is stopped. */
 const MAX_OUTPUT = 64 * 1024 * 1024;
+/** Limit of a child run that is no nested vitest of the integration tests, and of one call of sequelize-cli. */
+const CHILD_TIMEOUT_MS = nestedTimeout(600_000);
+const SEQUELIZE_TIMEOUT_MS = 300_000;
+/** What a test or hook needs beyond the limits of its children (starting them, reading the output, killing a tree). */
+const MARGIN_MS = 120_000;
 /**
  * The whole process tree of a child: a nested vitest runs sequelize-cli in grandchildren, which would outlive a kill of the child alone and
  * go on writing to the slots while the teardown repairs them.
@@ -178,8 +183,20 @@ function killTree(pid: number | undefined): void {
     // the group is gone already
   }
 }
+/**
+ * The children that run now, each with the promise of its end. A test that times out does not stop its child (run is asynchronous): afterEach
+ * and the start of afterAll kill what is left and wait for it, so no child writes to the slots during the next test or the repair. On POSIX
+ * a child is detached (its own process group, for killTree) and so does not get the Ctrl-C of the terminal: the same kill covers it when the
+ * run ends normally.
+ */
+const live = new Map<ChildProcess, Promise<unknown>>();
+async function killLive(): Promise<void> {
+  const running = [...live];
+  for (const [child] of running) killTree(child.pid);
+  await Promise.all(running.map(([, ended]) => ended));
+}
 /** Every child run has a time limit and starts only when there is room; at the limit its whole process tree is killed. */
-async function run(args: string[], env: Record<string, string> = {}, timeoutMs = nestedTimeout(600_000)): Promise<{ status: number | null; output: string }> {
+async function run(args: string[], env: Record<string, string> = {}, timeoutMs = CHILD_TIMEOUT_MS): Promise<{ status: number | null; output: string }> {
   const disk = diskProblem();
   if (disk !== null) return { status: null, output: `not started: ${disk}` };
   const clean = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:PG|DEBUG$|NODE_ENV$|VITEST|TEST$|DATABASE_|MODE$|PROD$|DEV$)/.test(key)));
@@ -190,6 +207,11 @@ async function run(args: string[], env: Record<string, string> = {}, timeoutMs =
     detached: process.platform !== 'win32',
     windowsHide: true,
   });
+  const ended = new Promise((resolve) => {
+    child.once('close', resolve);
+    child.once('error', resolve);
+  }).finally(() => live.delete(child));
+  live.set(child, ended);
   const out = { stdout: '', stderr: '' };
   let stopped = '';
   const stop = (reason: string): void => {
@@ -232,7 +254,7 @@ const sequelize = (name: string, command: string) =>
   run(
     ['--disable-warning=ExperimentalWarning', '--experimental-strip-types', '../../vitest.workspace.ts', 'sequelize', command],
     { DATABASE_MIGRATION_URL: `postgresql://dozor_owner:dev-only-owner@127.0.0.1:54329/${name}` },
-    300_000,
+    SEQUELIZE_TIMEOUT_MS,
   );
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /**
@@ -314,35 +336,44 @@ beforeAll(() => {
 
 /**
  * The teardown is relaxed on purpose, and still cannot end green on a broken slot:
- * - a nested run that timed out was killed with its whole process tree (killTree), so nothing writes to the slots any more; it may have
- *   left them in any state of its step tests, so first the list of sequelize-cli is set to what is applied (listAsMarked);
+ * - a child that is still running (its test timed out) is killed with its process tree and awaited first (killLive), so nothing writes to
+ *   the slots any more; a nested run killed in the middle may have left them in any state of its step tests, so then the list of
+ *   sequelize-cli is set to what is applied (listAsMarked);
  * - the migration 9000 is known only to the copy, so it is taken back there, with the sequelize-cli of the copy, at most twice and only
  *   while `db:migrate:status` still lists it as up. The result of those undo runs is not asserted: a test above may have stopped before 9000
  *   was applied, or after a half run, and the teardown must still clean up the copy and the slots;
- * - the junctions go first (rmdirSync, never recursive), then the copy, so nothing behind them is ever deleted;
+ * - the junctions go first (rmdirSync, never recursive), then the copy, so nothing behind them is ever deleted; also when the repair above
+ *   fails, whose error is then the one thrown;
  * - then the package resets each slot with its own migrations (undoAll, then db:migrate, both through cliOk). If 9000 were still applied,
  *   the package could not undo it (the file is not in its migrations), cliOk throws and the run is red: a slot is never left with an
  *   unknown migration silently. Any later run resets the slots again in its global setup.
- * Its limit holds about 100 calls of sequelize-cli per slot (undoAll takes one step at a time) on a loaded machine.
+ * Its limit: the five calls of sequelize-cli per slot for 9000 at their own limit, and about 100 calls per slot (undoAll takes one step at a
+ * time; synchronous, so they end before the hook does) on a loaded machine.
  */
 afterAll(async () => {
-  for (const name of DATABASES) await listAsMarked(name);
-  // The migration 9000 is known only to the copy, and it is the last one: take it back there, the package does the rest.
-  const extraApplied = new RegExp(`^up ${EXTRA_MIGRATION.replace('.', '[.]')}`, 'm');
-  for (const name of DATABASES) {
-    for (let step = 0; step < 2 && extraApplied.test((await sequelize(name, 'db:migrate:status')).output); step += 1) await sequelize(name, 'db:migrate:undo');
+  await killLive();
+  try {
+    for (const name of DATABASES) await listAsMarked(name);
+    // The migration 9000 is known only to the copy, and it is the last one: take it back there, the package does the rest.
+    const extraApplied = new RegExp(`^up ${EXTRA_MIGRATION.replace('.', '[.]')}`, 'm');
+    for (const name of DATABASES) {
+      for (let step = 0; step < 2 && extraApplied.test((await sequelize(name, 'db:migrate:status')).output); step += 1) await sequelize(name, 'db:migrate:undo');
+    }
+  } finally {
+    // The links first, so that nothing behind them can be deleted.
+    for (const link of links()) if (existsSync(link)) rmdirSync(link);
+    rmSync(copy, { recursive: true, force: true });
   }
-  // The links first, so that nothing behind them can be deleted.
-  for (const link of links()) if (existsSync(link)) rmdirSync(link);
-  rmSync(copy, { recursive: true, force: true });
   for (const name of DATABASES) {
     undoAll(name);
     cliOk(name, 'db:migrate');
   }
-}, 2_400_000);
+}, 5 * DATABASES.length * SEQUELIZE_TIMEOUT_MS + 2_400_000);
+// A test that timed out leaves its child running: it must not write to the slots during the next test.
+afterEach(killLive, 2 * MARGIN_MS);
 
 describe('an area of another task', () => {
-  it('is recorded with the tool of the package', { timeout: 900_000 }, async () => {
+  it('is recorded with the tool of the package', { timeout: SEQUELIZE_TIMEOUT_MS + CHILD_TIMEOUT_MS + MARGIN_MS }, async () => {
     const migrated = await sequelize(MAIN, 'db:migrate');
     expect(migrated.status, migrated.output).toBe(0);
     const recorded = await run(['--disable-warning=ExperimentalWarning', '--experimental-strip-types', 'config/record.mjs', MAIN, '^extra_']);
@@ -354,14 +385,14 @@ describe('an area of another task', () => {
     writeFileSync(path.join(database, 'src', 'models', 'extra', 'recorded.ts'), recordedFile(parsed.recorded, own));
   });
 
-  it('compiles and passes the unit tests of the package, unchanged', { timeout: 300_000 }, async () => {
+  it('compiles and passes the unit tests of the package, unchanged', { timeout: 2 * CHILD_TIMEOUT_MS + MARGIN_MS }, async () => {
     const types = await run(['node_modules/typescript/bin/tsc', '--noEmit']);
     expect(types.status, types.output).toBe(0);
     const unit = await run([VITEST, 'run', '--config', '../../vitest.workspace.ts']);
     expect(unit.status, unit.output.slice(-3_000)).toBe(0);
   });
 
-  it('passes the catalog, isolation, model and migration tests of the package, unchanged, up-down-up included', { timeout: 2 * INTEGRATION_TIMEOUT_MS + 120_000 }, async () => {
+  it('passes the catalog, isolation, model and migration tests of the package, unchanged, up-down-up included', { timeout: 2 * INTEGRATION_TIMEOUT_MS + MARGIN_MS }, async () => {
     const result = await integration(['catalog', 'rls', 'models']);
     expect(result.status, result.output.slice(-4_000)).toBe(0);
     expect(result.output).toMatch(/Test Files {2}3 passed/);
@@ -390,7 +421,7 @@ describe('an area of another task', () => {
     ['an undeclared grant on the chunks', /otherGrants: \[[^\n]*\n/, '', /grant not declared: _timescaledb_internal\._hyper_N_N_chunk/],
     ['an undeclared hypertable without RLS', /withoutRls: \{[^\n]*\n/, 'withoutRls: {},\n', /extra_results has no ENABLE ROW LEVEL SECURITY/],
     ['an undeclared view', /extra_results_of_org: \{[^\n]*\n/, '', /relation not declared: public\.extra_results_of_org/],
-  ])('%s of it is red', { timeout: 900_000 }, async (_name, from, to, problem) => {
+  ])('%s of it is red', { timeout: INTEGRATION_TIMEOUT_MS + MARGIN_MS }, async (_name, from, to, problem) => {
     const file = path.join(database, 'src', 'models', 'extra', 'area.ts');
     expect(AREA).toMatch(from);
     writeFileSync(file, AREA.replace(from, () => to));
@@ -403,7 +434,7 @@ describe('an area of another task', () => {
     }
   });
 
-  it('a table nobody makes rows for is red in the isolation tests', { timeout: 900_000 }, async () => {
+  it('a table nobody makes rows for is red in the isolation tests', { timeout: INTEGRATION_TIMEOUT_MS + MARGIN_MS }, async () => {
     const file = path.join(database, 'src', 'models', 'extra', 'area.ts');
     writeFileSync(file, AREA.replace(/await query\('INSERT INTO extra_orders[^\n]*\n/, () => '\n').replace('const { orgId, serviceId, envId, checkId } = ids;', () => 'const { orgId, checkId } = ids;'));
     try {

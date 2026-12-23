@@ -283,10 +283,9 @@
 | T-383 | BL 1: owner transfers company ownership (core org.transfer_ownership exists; no contract, route or screen) (handoff gap, coverage re-audit 2026-12-21) | backend | T-382 | 🟡 IN_PROGRESS |  |  |
 | T-385 | Snooze mutes only non-critical notices (owner answer Q-40); SNOOZE_INTERIM mutes critical repeats and escalation too (handoff gap, coverage re-audit 2026-12-21) | backend | T-369 | ⚙️ CONFIGURED | review r1 ACCEPT; 115b1460 worker unit 1371, escalation IT 19/19 on t385a, gate --base main GREEN |  |
 | T-387 | On-call: edit layer settings (rotation length, handover time, restrictions) - API endpoint and web R1 (handoff gap, coverage re-audit 2026-12-21) | backend | T-386, T-367 | ⬜ TODO |  |  |
-| T-398 | Android: status-page update from the incident, incident sparkline and M4 24 h chart (p95, uptime), shift export to calendar (handoff gap, coverage re-audit 2026-12-21) | mobile | T-397 | 🔍 IN_REVIEW | fb19e65d + 02350a94; demo 690 / live 610 unit tests green, both debug APKs built |  |
 | T-399 | iOS parity (needs a Mac): X-Dozor-Org and company picker, token refresh and server sign-out, QR sign-in, status-page update, charts, calendar, persistent offline cache, recipient guard (handoff gap, … | mobile |  | ⛔ BLOCKED |  | no Mac (owner sold it, 2026-12-14) |
 | T-401 | BL 2 / K2 traffic-found dependencies (owner answer Q-125, 2026-12-21): an unconfirmed dependency edge (source traffic) when a host:port from the agent discovery matches an address of another service … | backend |  | ⚙️ CONFIGURED | review r1 changes, r2 CONFIRMED; 425d3dee api unit 1475, agents IT 38/38 on t401a/b, gate --base main GREEN |  |
-| T-403 | Android QR sign-in with the Google code scanner (owner answer Q-126, 2026-12-21; new dependency play-services-code-scanner approved) | mobile | T-398 | ⬜ TODO |  |  |
+| T-403 | Android QR sign-in with the Google code scanner (owner answer Q-126, 2026-12-21; new dependency play-services-code-scanner approved) | mobile | T-398 | 🟡 IN_PROGRESS |  |  |
 | T-404 | Android tablet layout (owner answer Q-127, 2026-12-21; M11): two-pane layout on large screens, no new dependency; Wear OS later | mobile | T-403 | ⬜ TODO |  |  |
 | T-405 | Android D4 "Позвать на помощь" pages the next escalation level with a note "help requested by X" (owner answer Q-128, 2026-12-21; no new endpoint) | mobile | T-404 | ⬜ TODO |  |  |
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
@@ -423,7 +422,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 46 — `tasks.mjs render --scope all`
+Closed: 47 — `tasks.mjs render --scope all`
 
 ## Open questions
 

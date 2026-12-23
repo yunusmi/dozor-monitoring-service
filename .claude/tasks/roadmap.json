@@ -14518,20 +14518,33 @@
         "apps/android/app/src/demo/java/dev/dozor/services/**",
         "apps/android/app/src/main/java/dev/dozor/shell/MainShell.kt"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "per mockups against the real API",
         "no new dependency without the owner",
         "unit tests; builds"
       ],
       "evidence": [
-        "fb19e65d + 02350a94; demo 690 / live 610 unit tests green, both debug APKs built"
+        "fb19e65d + 02350a94; demo 690 / live 610 unit tests green, both debug APKs built",
+        "merged f91d2120; demo 690 / live 610 unit tests and both debug APKs by the executor; check-diff OK 27 files"
       ],
-      "review": null,
+      "review": "reviewer opus: APPROVED, minors only",
       "blockers": [],
       "retries": 0,
       "claimedBy": "mobile",
-      "claimedAt": "2026-12-23T09:33:21.127Z"
+      "claimedAt": "2026-12-23T09:33:21.127Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate never runs Android; Android tests run by the executor",
+        "review": "reviewer opus: APPROVED, minors only",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T10:10:31.876Z"
+      }
     },
     {
       "id": "T-399",
@@ -14681,9 +14694,14 @@
         "apps/android/app/src/main/java/dev/dozor/auth/**",
         "apps/android/app/src/test/java/dev/dozor/auth/**",
         "apps/android/app/build.gradle.kts",
-        "apps/android/gradle/libs.versions.toml"
+        "apps/android/gradle/libs.versions.toml",
+        "apps/android/app/src/main/res/values/**",
+        "apps/android/app/src/main/res/values-en/**",
+        "apps/android/app/src/main/res/drawable/**",
+        "apps/android/app/src/demo/java/dev/dozor/auth/**",
+        "apps/android/app/src/main/AndroidManifest.xml"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "M7 sign-in by QR from the web panel as the handoff shows",
         "no camera permission",
@@ -14696,8 +14714,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-23T10:11:17.288Z"
     },
     {
       "id": "T-404",

@@ -215,3 +215,9 @@ Full texts of Q-NN are in `.claude/tasks/roadmap.json` (`questions`; 102 of 122 
 
 ## T-371 (Telegram link moves)
 - Q-136: when a Telegram account is linked to a new Dozor account, the previous account loses it silently (no message, no audit on its side; the same as device_claims). A forwarded link could take Telegram alerts away from an on-call person; the only signal is the masked e-mail in the bot's reply. Recommendation: e-mail the previous account "Telegram отключён от вашего аккаунта" through the outbox (small follow-up).
+
+## T-420 (ownership transfer hardening)
+- Q-137: an owner who signs in only through OAuth (no password) and has no 2FA cannot confirm a transfer; today the only way is to turn on 2FA. Recommendation: keep it (2FA is a minute to set up and is the stronger factor).
+
+## T-082 (AI)
+- Q-138: eu companies go to the global Anthropic endpoint, with no EU-only processing (inference geography). Must eu incident data be processed only in the EU? Recommendation: keep the global endpoint for now (the scrub step removes personal data and IPs); revisit before a paying EU customer.

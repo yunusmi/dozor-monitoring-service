@@ -3186,7 +3186,7 @@
         "apps/web/src/features/postmortem/**",
         "apps/api/src/app/errors.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "only data of this incident",
         "untrusted content isolated",
@@ -13277,7 +13277,7 @@
         "apps/web/src/features/oncall/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reviewed endpoint-table rows",
         "audit entry on delete",
@@ -13285,7 +13285,9 @@
         "web delete action and conflict message",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "22663bd8 api+contracts (api 1635, oncall integration 43 incl. races, gate GREEN) + e19ced6e web (oncall 138, web 2795, typecheck, lint); check-diff OK 18 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -13407,7 +13409,7 @@
         "packages/database/migrations/0004-18*",
         "packages/database/src/models/ops/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reversible migration with catalog",
         "linking moves the Telegram id from the previous account in one transaction",
@@ -14784,7 +14786,7 @@
         "apps/android/app/src/main/java/dev/dozor/services/**",
         "apps/android/app/src/main/java/dev/dozor/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "list and detail side by side at width >= 600 dp as the M11 mockup shows",
         "phone layout unchanged",
@@ -15256,7 +15258,7 @@
         "apps/worker/src/notifier/fanout*.test.ts",
         "apps/worker/src/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "migration reversible with RLS and grants",
         "GET answers recovery and PUT stores it, audited",
@@ -15348,7 +15350,7 @@
       "owns": [
         "apps/web/src/features/checks/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "fake and messages follow the T-410 answers",
         "RU/EN texts",
@@ -15375,7 +15377,8 @@
       "owns": [
         "apps/api/src/modules/orgs/**",
         "packages/contracts/src/orgs/**",
-        "apps/web/src/features/company/**"
+        "apps/web/src/features/company/**",
+        "apps/api/src/app/idempotency*"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -15587,6 +15590,38 @@
         "alert text renders it instead of the raw code",
         "RU/EN",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-427",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Ownership transfer e-mails (found during T-420, Q-135): outbox kind ownership_email (migration 0004-20 with a payload CHECK) and the worker sender to both owners",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/database/migrations/0004-20*",
+        "packages/database/src/models/ops/values.ts",
+        "apps/worker/src/notifier/ownership/**",
+        "apps/worker/src/notifier/core/consumer.ts",
+        "apps/worker/src/worker.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "outbox_kind_check allows ownership_email",
+        "a CHECK pins the payload keys v, recipient in (previous_owner,new_owner), previousOwnerId, newOwnerId, locale in (ru,en)",
+        "OUTBOX_KINDS has it",
+        "up/down/up tested",
+        "the worker reads recipient address, both names and company name at send time and sends RU/EN letters",
+        "deploy order migration, worker, API documented",
+        "targeted DB tests green"
       ],
       "evidence": [],
       "review": null,

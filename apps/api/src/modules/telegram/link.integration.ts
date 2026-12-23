@@ -2,7 +2,8 @@
 // `/start <code>` on the shared bot's webhook links the sender's Telegram account to the person of the code. Happy path with the ledger
 // in account_audit_log, expiry (exactly at it, by the clock of the API), a forged MAC, replay (same and another Telegram account), an
 // older link after a newer one, two /start of one code at once, a group chat, a bot sender, a company bot's path, re-linking another
-// Telegram account, a Telegram account already linked to somebody else, and the 503 of a server without the shared bot.
+// Telegram account, the 503 of a server without the shared bot, and T-371: a Telegram account linked to somebody else moves to the
+// account that linked it last (claim of migration 0004-18), the answer names the account by its masked e-mail.
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Global, type INestApplication, Module } from '@nestjs/common';
@@ -28,9 +29,14 @@ const FORGER = parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`);
 let nextTg = 8_100_000 + Math.floor(Math.random() * 100_000) * 10;
 const tgId = (): number => (nextTg += 1);
 
+/** The account as the answers name it (T-371): createPerson makes `<8 hex>@example.invalid`, masked `<first>***@e***.invalid`. */
+const masked = (person: Person): string => {
+  expect(person.email).toMatch(/^[0-9a-f]{8}@example\.invalid$/);
+  return `${person.email.slice(0, 1)}***@e***.invalid`;
+};
+const LINKED = (person: Person): string => `Telegram подключён к аккаунту Dozor ${masked(person)}`;
+const ALREADY = (person: Person): string => `Этот Telegram уже подключён к аккаунту Dozor ${masked(person)}`;
 const TEXT = {
-  linked: 'Telegram подключён к вашему аккаунту Dozor',
-  already: 'Этот Telegram уже подключён к вашему аккаунту Dozor',
   invalid: 'Ссылка недействительна. Получите новую в профиле Dozor',
   expired: 'Ссылка устарела. Получите новую в профиле Dozor',
   used: 'Ссылка уже использована. Получите новую в профиле Dozor',
@@ -113,6 +119,18 @@ const contacts = (person: Person) =>
     })),
   );
 
+/** The contacts of the person that are not Telegram ones. */
+const otherContacts = (person: Person) =>
+  db.user(person.userId, async ({ query }) =>
+    (await query(`SELECT type, value FROM user_contacts WHERE user_id = $1 AND type <> 'telegram' ORDER BY created_at, id`, [person.userId])).map((row) => ({
+      type: String(row['type']),
+      value: String(row['value']),
+    })),
+  );
+
+/** The Telegram claims of the person (migration 0004-18): none outside a /start. */
+const claimsOf = (person: Person) => db.user(person.userId, ({ query }) => query('SELECT telegram_id FROM telegram_claims WHERE user_id = $1', [person.userId]));
+
 const audit = (person: Person, action: string) =>
   db.user(person.userId, ({ query }) =>
     query('SELECT object_type, object_id, source, diff FROM account_audit_log WHERE user_id = $1 AND action = $2 ORDER BY at, id', [person.userId, action]),
@@ -191,7 +209,7 @@ describe('/start <code> on the shared bot', () => {
   it('links the Telegram account of the private chat to the person of the code: one verified contact, the use audited (source telegram)', async () => {
     const { person, code } = await withLink();
     const tg = tgId();
-    expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, TEXT.linked));
+    expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, LINKED(person)));
     const rows = await contacts(person);
     expect(rows).toEqual([{ id: expect.any(String) as unknown, value: String(tg), verified: true }]);
     const [issued] = await audit(person, 'me.telegram.link');
@@ -204,17 +222,17 @@ describe('/start <code> on the shared bot', () => {
     expect(logs.join('\n')).not.toContain(code);
     // English Telegram, English answer (a new link of the same account: already linked)
     const again = await issue(person);
-    expect(await start(`/start ${again.code}`, { from: tg, language: 'en' })).toEqual(reply(tg, 'This Telegram is already connected to your Dozor account'));
+    expect(await start(`/start ${again.code}`, { from: tg, language: 'en' })).toEqual(reply(tg, `This Telegram is already connected to the Dozor account ${masked(person)}`));
   });
 
   it('replay: a used code links nothing again, neither the same Telegram account nor another one', async () => {
     const { person, code } = await withLink();
     const tg = tgId();
     const stranger = tgId();
-    expect((await start(`/start ${code}`, { from: tg })).body).toMatchObject({ text: TEXT.linked });
+    expect((await start(`/start ${code}`, { from: tg })).body).toMatchObject({ text: LINKED(person) });
     const before = await contacts(person);
     // the same Telegram account (a second press, a redelivered update): told it is linked, nothing written
-    expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, TEXT.already));
+    expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, ALREADY(person)));
     // a forwarded link opened by somebody else after the use: refused
     expect(await start(`/start ${code}`, { from: stranger })).toEqual(reply(stranger, TEXT.used));
     expect(await contacts(person)).toEqual(before);
@@ -233,7 +251,7 @@ describe('/start <code> on the shared bot', () => {
       expect(await contacts(person)).toEqual([]);
       expect(await audit(person, 'telegram.link')).toHaveLength(0);
       nowMs = issuedAt + TELEGRAM_LINK_TTL_MS - 1000;
-      expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, TEXT.linked));
+      expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, LINKED(person)));
     } finally {
       nowMs = issuedAt;
     }
@@ -250,7 +268,7 @@ describe('/start <code> on the shared bot', () => {
     expect(await contacts(person)).toEqual([]);
     expect(await audit(person, 'telegram.link')).toHaveLength(0);
     // the real code still works afterwards
-    expect((await start(`/start ${code}`, { from: tg })).body).toMatchObject({ text: TEXT.linked });
+    expect((await start(`/start ${code}`, { from: tg })).body).toMatchObject({ text: LINKED(person) });
   });
 
   it('only the newest link of a person works: an older one is refused as superseded, the newer one links', async () => {
@@ -259,7 +277,7 @@ describe('/start <code> on the shared bot', () => {
     const tg = tgId();
     expect(await start(`/start ${older}`, { from: tg })).toEqual(reply(tg, TEXT.superseded));
     expect(await contacts(person)).toEqual([]);
-    expect((await start(`/start ${newer}`, { from: tg })).body).toMatchObject({ text: TEXT.linked });
+    expect((await start(`/start ${newer}`, { from: tg })).body).toMatchObject({ text: LINKED(person) });
     // and after the use of the newer one the older one is still nothing
     expect((await start(`/start ${older}`, { from: tgId() })).body).toMatchObject({ text: TEXT.superseded });
     expect(await audit(person, 'telegram.link')).toHaveLength(1);
@@ -269,10 +287,10 @@ describe('/start <code> on the shared bot', () => {
     const { person, code } = await withLink();
     const [one, two] = [tgId(), tgId()];
     const answers = await Promise.all([start(`/start ${code}`, { from: one }), start(`/start ${code}`, { from: two })]);
-    expect(answers.map((answer) => answer.body['text']).sort()).toEqual([TEXT.linked, TEXT.used].sort());
+    expect(answers.map((answer) => answer.body['text']).sort()).toEqual([LINKED(person), TEXT.used].sort());
     const rows = await contacts(person);
     expect(rows).toHaveLength(1);
-    const winner = answers.find((answer) => answer.body['text'] === TEXT.linked)?.body['chat_id'];
+    const winner = answers.find((answer) => answer.body['text'] === LINKED(person))?.body['chat_id'];
     expect(rows[0]?.value).toBe(String(winner));
     expect(await audit(person, 'telegram.link')).toHaveLength(1);
   });
@@ -294,7 +312,7 @@ describe('/start <code> on the shared bot', () => {
     expect(await start('hello', { from: tg })).toEqual({ status: 200, body: {} });
     expect(await contacts(person)).toEqual([]);
     expect(await audit(person, 'telegram.link')).toHaveLength(0);
-    expect((await start(`/start ${code}`, { from: tg })).body).toMatchObject({ text: TEXT.linked });
+    expect((await start(`/start ${code}`, { from: tg })).body).toMatchObject({ text: LINKED(person) });
   });
 
   // T-302 review r1: an update Telegram would send again and again if it were refused (it holds up the presses of that bot behind it)
@@ -325,7 +343,7 @@ describe('/start <code> on the shared bot', () => {
     expect(await contacts(person)).toEqual([]);
     expect(await audit(person, 'telegram.link')).toHaveLength(0);
     // the code was not used up by any of them
-    expect((await start(`/start ${code}`, { from: tg })).body).toMatchObject({ text: TEXT.linked });
+    expect((await start(`/start ${code}`, { from: tg })).body).toMatchObject({ text: LINKED(person) });
   });
 
   it("a company bot's path takes no link (its bot never writes to persons): no answer, the code is not used up", async () => {
@@ -336,7 +354,7 @@ describe('/start <code> on the shared bot', () => {
     // and the shared bot's path still needs its own secret
     expect((await start(`/start ${code}`, { from: tg }, 'shared', `${SECRET}x`)).status).toBe(401);
     expect(await contacts(person)).toEqual([]);
-    expect((await start(`/start ${code}`, { from: tg })).body).toMatchObject({ text: TEXT.linked });
+    expect((await start(`/start ${code}`, { from: tg })).body).toMatchObject({ text: LINKED(person) });
   });
 
   it('linking another Telegram account replaces the old one (one telegram contact per person); extra rows of before go', async () => {
@@ -346,22 +364,10 @@ describe('/start <code> on the shared bot', () => {
     await plant(person, String(extra), false);
     const [kept] = await contacts(person);
     const { code } = await issue(person);
-    expect((await start(`/start ${code}`, { from: fresh })).body).toMatchObject({ text: TEXT.linked });
+    expect((await start(`/start ${code}`, { from: fresh })).body).toMatchObject({ text: LINKED(person) });
     // the oldest row now names the new account (deliveries queued for the person follow it), the other row is gone
     expect(await contacts(person)).toEqual([{ id: kept?.id, value: String(fresh), verified: true }]);
     expect((await audit(person, 'telegram.link'))[0]).toMatchObject({ diff: { after: { contact_id: kept?.id, outcome: 'replaced', removed_contacts: 1 } } });
-  });
-
-  it('a Telegram account already linked to another person: linked to this one too, the other person is not read or changed', async () => {
-    const tg = tgId();
-    const { person: first, code: firstCode } = await withLink();
-    expect((await start(`/start ${firstCode}`, { from: tg })).body).toMatchObject({ text: TEXT.linked });
-    const firstRows = await contacts(first);
-    const { person: second, code } = await withLink();
-    expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, TEXT.linked));
-    expect(await contacts(second)).toEqual([{ id: expect.any(String) as unknown, value: String(tg), verified: true }]);
-    expect(await contacts(first)).toEqual(firstRows);
-    expect(await audit(first, 'telegram.link')).toHaveLength(1);
   });
 
   it('a code of an account that does not exist (deleted after the issue) is invalid and writes nothing', async () => {
@@ -370,5 +376,129 @@ describe('/start <code> on the shared bot', () => {
     const tg = tgId();
     expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, TEXT.invalid));
     expect(await db.user(nobody, ({ query }) => query('SELECT 1 FROM user_contacts WHERE user_id = $1', [nobody]))).toEqual([]);
+  });
+});
+
+describe('the last account owns a Telegram id (T-371)', () => {
+  it('a Telegram account linked to another person moves to this one in the same transaction; the answer names this account', async () => {
+    const tg = tgId();
+    const { person: first, code: firstCode } = await withLink();
+    expect(await start(`/start ${firstCode}`, { from: tg })).toEqual(reply(tg, LINKED(first)));
+    // the other person keeps every other contact (an e-mail, another Telegram id is impossible: one per person; a value equal to the id
+    // in another channel is not a Telegram contact)
+    await db.user(first.userId, ({ query }) =>
+      query(`INSERT INTO user_contacts (user_id, id, type, value, verified_at) VALUES ($1, $2, 'email', $3, now())`, [first.userId, uuidv7(), String(tg)]),
+    );
+    const { person: second, code } = await withLink();
+    expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, LINKED(second)));
+    expect(await contacts(second)).toEqual([{ id: expect.any(String) as unknown, value: String(tg), verified: true }]);
+    expect(await contacts(first)).toEqual([]);
+    expect(await otherContacts(first)).toEqual([{ type: 'email', value: String(tg) }]);
+    // audited by the caller as a count only: never the id, never the other account
+    const [used] = await audit(second, 'telegram.link');
+    expect(used).toMatchObject({ source: 'telegram', diff: { after: { outcome: 'added', moved_from_accounts: 1 } } });
+    expect(JSON.stringify(used)).not.toContain(first.userId);
+    expect(JSON.stringify(used)).not.toContain(String(tg));
+    // the audit of the other person is not written (its scope is not the caller's)
+    expect(await audit(first, 'telegram.link')).toHaveLength(1);
+    expect(await claimsOf(first)).toEqual([]);
+    expect(await claimsOf(second)).toEqual([]);
+  });
+
+  it('and back: the first person links it again with a new link and owns it again', async () => {
+    const tg = tgId();
+    const { person: first, code: one } = await withLink();
+    expect((await start(`/start ${one}`, { from: tg })).body).toMatchObject({ text: LINKED(first) });
+    const { person: second, code: two } = await withLink();
+    expect((await start(`/start ${two}`, { from: tg })).body).toMatchObject({ text: LINKED(second) });
+    const again = await issue(first);
+    expect(await start(`/start ${again.code}`, { from: tg })).toEqual(reply(tg, LINKED(first)));
+    expect((await contacts(first)).map((row) => row.value)).toEqual([String(tg)]);
+    expect(await contacts(second)).toEqual([]);
+    // a replay of the second person's used code does not take it back: the second person no longer holds that Telegram account
+    expect(await start(`/start ${two}`, { from: tg })).toEqual(reply(tg, TEXT.used));
+    expect((await contacts(first)).map((row) => row.value)).toEqual([String(tg)]);
+  });
+
+  it('a Telegram id held by the caller and by others (rows of before T-371): the others lose it, the caller is told it is already linked', async () => {
+    const tg = tgId();
+    const [a, b] = [await createPerson(db), await createPerson(db)];
+    await plant(a, String(tg));
+    await plant(b, String(tg));
+    const { person: caller, code } = await withLink();
+    await plant(caller, String(tg));
+    expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, ALREADY(caller)));
+    expect(await contacts(a)).toEqual([]);
+    expect(await contacts(b)).toEqual([]);
+    expect((await contacts(caller)).map((row) => row.value)).toEqual([String(tg)]);
+    expect((await audit(caller, 'telegram.link'))[0]).toMatchObject({ diff: { after: { outcome: 'refreshed', moved_from_accounts: 2 } } });
+  });
+
+  it('only exactly that id moves: another Telegram id of another person is not touched', async () => {
+    const [tg, other] = [tgId(), tgId()];
+    const bystander = await createPerson(db);
+    await plant(bystander, String(other));
+    const { person, code } = await withLink();
+    expect((await start(`/start ${code}`, { from: tg })).body).toMatchObject({ text: LINKED(person) });
+    expect((await contacts(bystander)).map((row) => row.value)).toEqual([String(other)]);
+    // no moved_from_accounts when nobody else held it
+    const [used] = await audit(person, 'telegram.link');
+    expect(used?.['diff']).toEqual({ after: { contact_id: expect.any(String) as unknown, outcome: 'added' } });
+  });
+
+  it('a refused /start (used, superseded, expired, invalid) moves nothing', async () => {
+    const tg = tgId();
+    const { person: owner, code: ownerCode } = await withLink();
+    expect((await start(`/start ${ownerCode}`, { from: tg })).body).toMatchObject({ text: LINKED(owner) });
+    const { person: other, code: older } = await withLink();
+    const newer = (await issue(other)).code;
+    expect(await start(`/start ${older}`, { from: tg })).toEqual(reply(tg, TEXT.superseded));
+    const issuedAt = nowMs;
+    try {
+      nowMs = issuedAt + TELEGRAM_LINK_TTL_MS;
+      expect(await start(`/start ${newer}`, { from: tg })).toEqual(reply(tg, TEXT.expired));
+    } finally {
+      nowMs = issuedAt;
+    }
+    expect(await start(`/start ${newer.slice(0, 59)}x`, { from: tg })).toEqual(reply(tg, TEXT.invalid));
+    // the newer code used by another Telegram account, then replayed by this one: used, nothing moves
+    expect((await start(`/start ${newer}`, { from: tgId() })).body).toMatchObject({ text: LINKED(other) });
+    expect(await start(`/start ${newer}`, { from: tg })).toEqual(reply(tg, TEXT.used));
+    expect((await contacts(owner)).map((row) => row.value)).toEqual([String(tg)]);
+  });
+
+  it('two accounts link one Telegram account at once: both are answered, exactly one keeps it, no claim is left', async () => {
+    const tg = tgId();
+    const [one, two] = [await withLink(), await withLink()];
+    const answers = await Promise.all([start(`/start ${one.code}`, { from: tg }), start(`/start ${two.code}`, { from: tg })]);
+    expect(answers.map((answer) => answer.body['text']).sort()).toEqual([LINKED(one.person), LINKED(two.person)].sort());
+    const held = [...(await contacts(one.person)), ...(await contacts(two.person))];
+    expect(held.map((row) => row.value)).toEqual([String(tg)]);
+    expect(await claimsOf(one.person)).toEqual([]);
+    expect(await claimsOf(two.person)).toEqual([]);
+  });
+
+  it('a claim of the id that somebody else holds (it never outlives a transaction): fails closed, nothing is linked or moved', async () => {
+    const tg = tgId();
+    const { person: holder, code: holderCode } = await withLink();
+    expect((await start(`/start ${holderCode}`, { from: tg })).body).toMatchObject({ text: LINKED(holder) });
+    const stale = await createPerson(db);
+    await db.user(stale.userId, ({ query }) => query('INSERT INTO telegram_claims (user_id, telegram_id) VALUES ($1, $2)', [stale.userId, String(tg)]));
+    try {
+      const { person, code } = await withLink();
+      const answer = await start(`/start ${code}`, { from: tg });
+      expect(answer.status).toBe(500);
+      expect(JSON.stringify(answer.body)).not.toContain(String(tg));
+      expect(await contacts(person)).toEqual([]);
+      expect(await audit(person, 'telegram.link')).toHaveLength(0);
+      expect((await contacts(holder)).map((row) => row.value)).toEqual([String(tg)]);
+      // the code was not used up: once the claim is gone it links
+      await db.user(stale.userId, ({ query }) => query('DELETE FROM telegram_claims WHERE user_id = $1', [stale.userId]));
+      expect(await start(`/start ${code}`, { from: tg })).toEqual(reply(tg, LINKED(person)));
+      expect(await contacts(holder)).toEqual([]);
+    } finally {
+      await db.user(stale.userId, ({ query }) => query('DELETE FROM telegram_claims WHERE user_id = $1', [stale.userId]));
+    }
+    expect(logs.join('\n')).not.toContain(String(tg));
   });
 });

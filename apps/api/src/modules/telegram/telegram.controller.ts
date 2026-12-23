@@ -47,7 +47,7 @@ export class TelegramWebhookController {
         },
         SHARED_BOT,
       );
-      if (linked === 'ignored') return {};
+      if (linked.result === 'ignored') return {};
       return { method: 'sendMessage', chat_id: message.chat.id, text: linkText(linked, message.from?.language_code) };
     }
     const result = await pressAck(

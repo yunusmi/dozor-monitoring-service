@@ -1943,6 +1943,124 @@ describe('0004-14: the environments a person reaches, in the scope of the accoun
   });
 });
 
+describe('0004-18: the last account owns a Telegram id (T-371)', () => {
+  const FILE = '0004-18-telegram-claims.cjs';
+  const step = frame.migration(FILE, stepsOf(FILE));
+  const holder = '00000000-0000-4000-8000-0000000371a1';
+  const caller = '00000000-0000-4000-8000-0000000371a2';
+  const bystander = '00000000-0000-4000-8000-0000000371a3';
+  const TG = '7137100001';
+  const OTHER = '7137100002';
+  /** One transaction of dozor_app in the scope of the account `user`, rolled back on any error. */
+  const asUser = async <T>(user: string, work: (client: pg.Client) => Promise<T>): Promise<T> =>
+    withClient('dozor_app', async (client) => {
+      await client.query('BEGIN');
+      try {
+        await client.query(`SELECT set_config('app.user_id', $1, true)`, [user]);
+        const result = await work(client);
+        await client.query('COMMIT');
+        return result;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      }
+    });
+  const stateOf = async (work: () => Promise<unknown>): Promise<string | null> => {
+    try {
+      await work();
+      return null;
+    } catch (error) {
+      return error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : 'no SQLSTATE';
+    }
+  };
+  /** The contacts of `user` as that account sees them: `type value`. */
+  const contactsOf = (user: string): Promise<string[]> =>
+    asUser(user, async (app) =>
+      (await app.query<{ line: string }>(`SELECT type || ' ' || value AS line FROM public.user_contacts WHERE user_id = $1 ORDER BY 1`, [user])).rows.map((row) => row.line),
+    );
+  async function withPeople(work: () => Promise<void>): Promise<void> {
+    const people: [string, [string, string][]][] = [
+      // a Telegram contact of TG and, in another channel, the same text: only the Telegram one may move
+      [holder, [['telegram', TG], ['email', TG]]],
+      [caller, []],
+      [bystander, [['telegram', OTHER]]],
+    ];
+    for (const [user, contacts] of people) {
+      await asUser(user, async (app) => {
+        await app.query(`INSERT INTO public.users (id, email, locale, timezone) VALUES ($1, $2, 'ru', 'UTC')`, [user, `t371-${user.slice(-2)}@example.invalid`]);
+        for (const [type, value] of contacts) {
+          await app.query(`INSERT INTO public.user_contacts (user_id, id, type, value, verified_at) VALUES ($1, gen_random_uuid(), $2, $3, now())`, [user, type, value]);
+        }
+      });
+    }
+    try {
+      await work();
+    } finally {
+      await asOwnerWithoutForce(['users'], [`DELETE FROM public.users WHERE id IN ('${holder}', '${caller}', '${bystander}')`]);
+    }
+  }
+
+  it('the migration names telegram_claims, user_contacts (and its new index) and users only', () => {
+    const tables = [...new Set([...JSON.stringify(stepsOf(FILE)).matchAll(/public\.([a-z_]+)/g)].map((m) => m[1] ?? ''))].sort();
+    expect(tables).toEqual(['telegram_claims', 'user_contacts', 'user_contacts_telegram_value_idx', 'users']);
+  });
+
+  it('up: only while it holds a claim an account reads and deletes the Telegram contacts of exactly that id; down and up again', async () => {
+    await withPeople(async () => {
+      // without a claim: nothing of another account is seen or deleted
+      await asUser(caller, async (app) => {
+        expect((await app.query('SELECT 1 FROM public.user_contacts WHERE user_id <> $1', [caller])).rowCount).toBe(0);
+        expect((await app.query('DELETE FROM public.user_contacts WHERE value = $1', [TG])).rowCount).toBe(0);
+      });
+      // a claim of the caller: the Telegram row of TG of any account, nothing else; no UPDATE; the claim is gone again before the commit
+      await asUser(caller, async (app) => {
+        await app.query('INSERT INTO public.telegram_claims (user_id, telegram_id) VALUES ($1, $2)', [caller, TG]);
+        const seen = await app.query<{ user_id: string; type: string }>('SELECT user_id, type FROM public.user_contacts WHERE user_id <> $1', [caller]);
+        expect(seen.rows).toEqual([{ user_id: holder, type: 'telegram' }]);
+        expect((await app.query('UPDATE public.user_contacts SET verified_at = NULL WHERE user_id = $1', [holder])).rowCount).toBe(0);
+        expect((await app.query('DELETE FROM public.user_contacts WHERE user_id <> $1', [caller])).rowCount).toBe(1);
+        expect((await app.query('DELETE FROM public.telegram_claims WHERE user_id = $1', [caller])).rowCount).toBe(1);
+      });
+      expect(await contactsOf(holder)).toEqual([`email ${TG}`]);
+      expect(await contactsOf(bystander)).toEqual([`telegram ${OTHER}`]);
+      // a claim is a row of its account: not in the name of another one, not of a value that is no Telegram id; nobody sees another's
+      expect(await stateOf(() => asUser(caller, (app) => app.query('INSERT INTO public.telegram_claims (user_id, telegram_id) VALUES ($1, $2)', [holder, OTHER])))).toBe('42501');
+      for (const value of ['0', '-5', '07', 'abc', '1'.repeat(17), '']) {
+        expect(await stateOf(() => asUser(caller, (app) => app.query('INSERT INTO public.telegram_claims (user_id, telegram_id) VALUES ($1, $2)', [caller, value]))), value).toBe('23514');
+      }
+      expect(await stateOf(() => asUser(caller, (app) => app.query('INSERT INTO public.telegram_claims (user_id, telegram_id) VALUES ($1, $2)', [caller, '9'.repeat(16)])))).toBeNull();
+      expect(await asUser(holder, async (app) => (await app.query('SELECT 1 FROM public.telegram_claims')).rowCount)).toBe(0);
+      expect(await stateOf(() => asUser(caller, (app) => app.query('UPDATE public.telegram_claims SET telegram_id = $1', [OTHER])))).toBe('42501');
+      // the key is the id alone: a second account cannot hold a claim of the same id at the same time
+      expect(await stateOf(() => asUser(holder, (app) => app.query('INSERT INTO public.telegram_claims (user_id, telegram_id) VALUES ($1, $2)', [holder, '9'.repeat(16)])))).toBe('23505');
+      // dozor_system has no right on the claims
+      expect(await stateOf(() => withClient('dozor_system', (system) => system.query('SELECT 1 FROM public.telegram_claims')))).toBe('42501');
+      // a claim of the bystander's id: its holder takes exactly that row (the caller already holds another claim, each id stands alone)
+      await asUser(caller, async (app) => {
+        await app.query('INSERT INTO public.telegram_claims (user_id, telegram_id) VALUES ($1, $2)', [caller, OTHER]);
+        expect((await app.query('DELETE FROM public.user_contacts WHERE value = $1 AND user_id <> $2', [OTHER, caller])).rowCount).toBe(1);
+        await app.query('DELETE FROM public.telegram_claims WHERE user_id = $1', [caller]);
+      });
+      expect(await contactsOf(bystander)).toEqual([]);
+
+      const up1 = await catalog();
+      const qi = queryInterface();
+      await step.down(qi);
+      try {
+        expect(await catalog()).not.toEqual(up1);
+        // the schema of before: no claims, the contacts of another account are out of reach
+        expect(await stateOf(() => asUser(caller, (app) => app.query('SELECT 1 FROM public.telegram_claims')))).toBe('42P01');
+        expect(await contactsOf(holder)).toEqual([`email ${TG}`]);
+        expect(await asUser(caller, async (app) => (await app.query('SELECT 1 FROM public.user_contacts WHERE user_id <> $1', [caller])).rowCount)).toBe(0);
+      } finally {
+        await step.up(qi);
+      }
+      expect(await catalog()).toEqual(up1);
+    });
+    expect(await applied()).toContain(FILE);
+  });
+});
+
 describe('what a migration runs', () => {
   it.each(migrationFiles())('%s is what was recorded', (file) => {
     const recorded = AREAS.flatMap(({ area }) => area.migrations[file] ?? []);

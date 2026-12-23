@@ -83,15 +83,23 @@ needs the bot settings).
 - **Upsert.** One telegram contact per person (X1 shows one): the row with this Telegram id is refreshed, else the oldest telegram row
   takes the new id (deliveries queued for the person follow the person), else a row is inserted; further telegram rows are deleted.
   `verified_at` = the time of the request; `value` = the Telegram user id (the worker's `USER_CHAT` format).
-- **Already linked elsewhere.** The account scope cannot see other people's contacts, so a Telegram account linked to another Dozor
-  account is linked to this one too; the other account is not read or changed. In a company with both, a chat «Беру» of that Telegram
-  account is refused as ambiguous (`ack.ts`); personal buttons still work. Refusing or moving such a link needs a cross-account index
-  (migration; owner question of T-302).
+- **The last account owns a Telegram id** (T-371, owner answer to the T-302 question, 2026-12-20). A /start that links (not a refusal)
+  takes the Telegram id from every other Dozor account in the same transaction: a claim row `telegram_claims(user_id, telegram_id)`
+  (migration 0004-18, the pattern of `device_claims`) lets this transaction read and delete the `telegram` contacts of exactly that id
+  (policies `user_contacts.claim_read/claim_delete`); the claim is deleted before the commit. Its key is the id alone, so two accounts
+  linking one Telegram account wait for each other and the later one keeps it. The claim is taken before the own contact rows are locked
+  (no deadlock with the other /start). A claim that cannot be taken (one left behind) fails closed: 500, nothing changes, the code stays
+  usable. Contacts of other channels and other ids are never touched. Rows of before T-371 with one id on several accounts stay until
+  one of them links again; until then a chat «Беру» of that Telegram account is refused as ambiguous (`ack.ts`).
+  DEPLOY: migration 0004-18 before this API.
 - **Answer.** One `sendMessage` in the webhook answer, into that private chat only (the person just wrote to the bot, so the chat is
-  theirs); Russian, English for an English Telegram. The bot still sends nothing on its own (Q-114 interim).
+  theirs); Russian, English for an English Telegram. `linked` and `already` name the account by its masked e-mail (`maskEmail`: first
+  character of the local part and of the domain, the top-level domain: `i***@e***.com`, at most 36 characters), so a person who opened
+  somebody else's link sees it; refusals name no account. The bot still sends nothing on its own (Q-114 interim).
 - **Audit / logs.** Issue: `me.telegram.link` (source of the session), `after.expires_at`. Use: `telegram.link`, source `telegram`,
-  `after.contact_id`, `outcome` (`added`, `replaced`, `refreshed`), `removed_contacts`. Never the code, never the Telegram id; nothing is
-  logged. Refusals (forged, expired, used, superseded) write nothing.
+  `after.contact_id`, `outcome` (`added`, `replaced`, `refreshed`), `removed_contacts`, `moved_from_accounts` (a count; never which
+  accounts). Never the code, never the Telegram id; nothing is logged. Refusals (forged, expired, used, superseded) write nothing. The
+  accounts that lose the id get no entry (their audit is out of the caller's scope), like `device_claims`.
 
 ## `GET /api/v1/telegram/problems` (X8 banner)
 

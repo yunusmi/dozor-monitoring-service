@@ -198,6 +198,34 @@ describe('who was paged (T-380, migration 0004-16)', () => {
   });
 });
 
+describe('the last account owns a Telegram id (T-371, migration 0004-18)', () => {
+  it('a claim is a row of the caller: read, inserted and deleted, never changed; the system has no right', () => {
+    expect(access.tables['telegram_claims']).toEqual({
+      policies: { self: { command: 'ALL', settings: ['app.user_id'] } },
+      app: { select: 'all', insert: ['user_id', 'telegram_id'], delete: true },
+      system: {},
+    });
+  });
+
+  it('user_contacts gains a read and a delete by claim, by the account only; the grants stay those of 0002-04', () => {
+    const contacts = access.tables['user_contacts'];
+    expect(contacts?.policies).toEqual({
+      self: { command: 'ALL', settings: ['app.user_id'] },
+      member_read: { command: 'SELECT', settings: ['app.org_id'] },
+      claim_read: { command: 'SELECT', settings: ['app.user_id'] },
+      claim_delete: { command: 'DELETE', settings: ['app.user_id'] },
+    });
+    expect(contacts?.app).toEqual({ select: 'all', insert: ['user_id', 'id', 'type', 'value', 'verified_at'], update: ['value', 'verified_at'], delete: true });
+  });
+
+  it('the model keys a claim by the Telegram id alone', () => {
+    const models = defineOpsModels(new Sequelize('postgres://nobody@127.0.0.1:1/none', { logging: false, define: { timestamps: false, freezeTableName: true } }));
+    expect(models.TelegramClaim.getTableName()).toBe('telegram_claims');
+    expect([...models.TelegramClaim.primaryKeyAttributes]).toEqual(['telegramId']);
+    expect(Object.keys(models.TelegramClaim.getAttributes()).sort()).toEqual(['telegramId', 'userId']);
+  });
+});
+
 describe('the results (Q-49 a)', () => {
   it('the hypertable is declared without RLS and without any right, the views are the only way of the app', () => {
     expect(access.withoutRls['check_results']).toBeDefined();

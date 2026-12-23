@@ -15599,9 +15599,10 @@
       ],
       "owns": [
         "packages/contracts/src/checks/**",
-        "apps/web/src/features/checks/**"
+        "apps/web/src/features/checks/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "contract default 1, existing checks unchanged",
         "K1 and the check list warn when run_from locations < min_locations",

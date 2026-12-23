@@ -13484,9 +13484,16 @@
         "packages/contracts/src/telegram/**",
         "apps/worker/src/notifier/telegram/**",
         "packages/core/src/notify/audience.ts",
-        "apps/worker/src/notifier/core/index.ts"
+        "apps/worker/src/notifier/core/index.ts",
+        "apps/worker/src/notifier/core/audience.ts",
+        "apps/worker/src/notifier/core/audience.test.ts",
+        "apps/worker/src/notifier/oncall/router.test.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/integration/telegram-wiring.integration.ts",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "proof flow tested incl. a forged chat id",
         "shared-bot delivery switched on",
@@ -15931,9 +15938,14 @@
         "apps/worker/src/notifier/core/render.ts",
         "apps/worker/src/notifier/core/render.test.ts",
         "apps/worker/src/notifier/core/load.ts",
-        "apps/worker/src/notifier/core/load.test.ts"
+        "apps/worker/src/notifier/core/load.test.ts",
+        "apps/worker/src/notifier/email/email.ts",
+        "apps/worker/src/notifier/email/email.test.ts",
+        "apps/worker/src/notifier/push/sender.ts",
+        "apps/worker/src/notifier/push/sender.test.ts",
+        "apps/worker/src/notifier/core/notifier.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "{{check.error}} renders the human text for auth_failed/forbidden and the stored error otherwise, bounded and escaped per channel",
         "empty when the incident has no failing result",
@@ -15958,9 +15970,14 @@
       ],
       "owns": [
         "apps/web/src/features/incidents/Context.tsx",
-        "apps/web/src/features/incidents/context.test.tsx"
+        "apps/web/src/features/incidents/Context.test.tsx",
+        "apps/web/src/features/incidents/source.ts",
+        "apps/web/src/features/incidents/contract.ts",
+        "apps/web/src/features/incidents/useContextData.ts",
+        "apps/web/src/features/incidents/useContextData.test.ts",
+        "apps/web/src/features/incidents/IncidentPage.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the last-error card shows the RU/EN words for both codes and the raw error otherwise",
         "tests"
@@ -15971,6 +15988,34 @@
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-23T13:06:53.015Z"
+    },
+    {
+      "id": "T-433",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web G3: confirm a shared-bot Telegram channel by a one-time code (found during T-372, Q-114): create the channel, POST /telegram/chat-proofs, show the t.me startgroup link and /start command with the expiry, poll GET /telegram/chat-proofs until confirmed; unconfirmed shared-bot channels are marked in the channel list",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-372"
+      ],
+      "owns": [
+        "apps/web/src/features/alerting/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the flow from the G3 form",
+        "expiry and attempts shown",
+        "unconfirmed marker",
+        "RU/EN",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

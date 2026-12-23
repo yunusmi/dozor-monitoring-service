@@ -133,5 +133,8 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
 
+    // QR sign-in (T-403, Q-126). Only auth/QrScanner.kt touches it; the payload rules are in auth/Pairing.kt (JVM-tested).
+    implementation(libs.play.services.code.scanner)
+
     testImplementation(libs.junit)
 }

@@ -7,6 +7,7 @@ The action of every route is the one of its descriptor (T-144); no route names i
 | `POST /orgs` | none, `newOrg` | company, settings, environments (core `validateEnvironmentSet`, on-call on for production only), creator as owner; slug found by savepoint retries (`slug.ts`) |
 | `GET /orgs/{org}` | `view` | company-wide: a member limited to some environments is refused (Q-57 open) |
 | `PATCH /orgs/{org}` | `org.settings`, `ai_enabled` also `org.ai`, `mfa_required` also `org.mfa_policy` (owner) | before/after audited (the company row and `mfaRequired` of org_settings); `accountRows` (the owner's own credentials for the switch-on rule) |
+| `POST /orgs/{org}/transfer-ownership` | `org.transfer_ownership` (owner) | T-383, `transfer.controller.ts`: to an admin of every environment; the owner becomes an admin in the same transaction; both member rows audited (before/after) |
 | `POST /orgs/{org}/leave` | `org.leave` (reach `self`) | any member, limited too (Q-39 16); company row, then own row, owners locked before counting; the last owner gets 409 `conflict` |
 | `GET /orgs/{org}/members` | `view` | at most 1000, oldest first; Q-57 open, so a limited member is refused |
 | `PATCH /orgs/{org}/members/{user}` | `roles.manage` | core `validateMemberUpdate`; owner rows `FOR NO KEY UPDATE` when the target is an owner |
@@ -88,6 +89,21 @@ Company-required second factor (T-382, BUSINESS_LOGIC 1, `org_settings.mfa_requi
   `auth/company-mfa.ts`; see the README of auth for what is wired and what is not. Switching it on asks the ws module for a
   company-wide recheck after the COMMIT (`accessChanged(ctx, orgId, null)`); the switch-on rule takes the owner's own second factor from
   their session (`principal.secondFactor`, read by the authenticator; no second connection, no app.user_id in the tenant scope).
+
+Ownership transfer (T-383, BUSINESS_LOGIC 1; API.md names no route, the path is ours):
+
+- `POST /orgs/{org}/transfer-ownership {user_id}` answers `{previous_owner, owner}` (both `Member`). Core `validateOwnershipTransfer`
+  (not oneself, not limited) and the rule of this route: the target is an `admin` (`TRANSFER_TARGET_ROLE`; the acceptance of T-383).
+  Refusals: 409 `invalid_state` / 404 `not_found` on `body.user_id`; anyone but the owner 403.
+- Exactly one owner: owners are made only by `POST /orgs` and here, and here one is unmade in the same transaction. The two membership
+  rows are locked FOR NO KEY UPDATE in the order of their user ids before the decision reads them, so a concurrent role change, removal
+  or leaving of the target is either seen or waits. Two transfers by one owner at once: both hold the owner's row FOR SHARE from the
+  pipeline, Postgres ends one with a deadlock (409 `conflict`) or the later one finds an admin (403). No company row lock (no invites
+  are touched). `transfer.integration.ts` races transfers against each other, a demotion, a removal and a leaving.
+- A repeat with the same Idempotency-Key after a success is 403: the pipeline checks the rights (now an admin) before a stored answer.
+- Company-required 2FA (T-382): NOT checked for the target. The target's TOTP lives in `user_credentials` (account scope only, no
+  app.user_id in a tenant scope, no second connection), so the route cannot see it. A new owner without TOTP is refused the company
+  (403 `mfa_required`) until they switch it on, which the account routes allow; the web warns in the confirmation. Open point.
 
 Tests: `pnpm --filter @dozor/api exec vitest run src/modules/orgs` (unit) and, with two slots,
 `DOZOR_IT_DATABASES=dozor_tNNN,dozor_tNNNb pnpm exec vitest run --config test/vitest.integration.config.ts src/modules/orgs` in `apps/api`.

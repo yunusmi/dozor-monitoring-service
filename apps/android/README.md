@@ -597,6 +597,13 @@ its `finally` always resets the flag; actions dropped when the file is loaded (e
 reported once like the unreadable ones; the per-incident order test now gates the first send (`aGatedFirstSendLetsNothingOvertakeIt`);
 the unused `Job` import of the repository is gone.
 
+## QR sign-in (T-403, Q-126)
+`auth/Pairing.kt` checks the scanned `dozor://pair?code=…&server=…` (exact code shape, 1024 chars, 8 params; release takes only
+https://ru|eu.dozor.dev, debug only loopback/10.0.2.2; another server is refused with its host shown). `auth/QrScanner.kt` runs the
+Google code scanner (`play-services-code-scanner`, no camera permission, the manifest removes one). The confirmation screen shows
+the server before `POST /auth/pairing`; a scanned code lives 5 min locally (the payload has no `expires_at`). Tests:
+`test/.../auth/PairingTest`.
+
 ## Token encryption: fail closed (Tink 1.18)
 
 - `AndroidKeysetManager` stores the keyset in the clear only when no master key URI is set or the device is below API 23. The app sets the URI and its minSdk is 26, so this should not happen. This is from memory of the Tink source, not checked here: verify on the Mac.

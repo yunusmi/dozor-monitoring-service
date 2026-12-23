@@ -160,7 +160,9 @@ case "${1:-}" in
       # Read only. Key ids are not secret (every envelope and MAC names its key in clear); no value leaves the database. The
       # superuser sees every row, also the accounts that belong to no company, which no role of the application may list.
       # Envelope v1: byte 0 version, byte 1 length of the key id, then the key id. MACs: v1.<key id>.<mac>.
-      dc exec -T -u postgres postgres psql -X -q -d dozor -v ON_ERROR_STOP=1 -P pager=off <<'SQL'
+      # The session starts read only (default_transaction_read_only): a write in this text fails instead of running as the superuser.
+      dc exec -T -e PGOPTIONS='-c default_transaction_read_only=on' -u postgres postgres \
+        psql -X -q -d dozor -v ON_ERROR_STOP=1 -P pager=off <<'SQL'
 SELECT col AS "column", key_id AS "key", count(*) AS "rows" FROM (
   SELECT 'secret_values.value_enc' AS col, encode(substring(value_enc FROM 3 FOR get_byte(value_enc, 1)), 'escape') AS key_id
     FROM public.secret_values

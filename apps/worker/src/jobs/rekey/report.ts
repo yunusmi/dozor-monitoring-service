@@ -19,10 +19,10 @@ export type Verdict = 'done' | 'left' | 'failed';
 /**
  * done    every company and account was walked and nothing that needs an old key is left (exit 0);
  * left    walked, but rows still need an old key: run again (pending invite letters: wait), or see the unreadable rows (exit 3);
- * failed  stopped, or a company or an account failed (logged): run again (exit 1).
+ * failed  stopped, a company or an account failed (logged), or a company of --org does not exist: run again or fix the ids (exit 1).
  */
 export function verdictOf(report: RekeyReport): Verdict {
-  if (report.stopped || report.failedCompanies > 0 || report.failedAccounts > 0) return 'failed';
+  if (report.stopped || report.failedCompanies > 0 || report.failedAccounts > 0 || report.missingCompanies.length > 0) return 'failed';
   return report.columns.some((column) => leftOf(column) > 0) ? 'left' : 'done';
 }
 
@@ -61,6 +61,10 @@ export function formatReport(report: RekeyReport): string[] {
     parts.push(`left ${String(leftOf(column))}`);
     lines.push(`  ${column.column.padEnd(width)}  ${parts.join(', ')}${NOTES[column.kind]}`);
   }
+  if (report.missingCompanies.length > 0) {
+    lines.push('', 'companies of --org that do not exist (nothing of them was walked):');
+    for (const orgId of report.missingCompanies) lines.push(`  ${orgId}`);
+  }
   if (report.unreadableRows.length > 0) {
     lines.push('', 'unreadable (their key is not in ENCRYPTION_KEY, or the value is damaged; the first ones):');
     for (const ref of report.unreadableRows) {
@@ -72,7 +76,9 @@ export function formatReport(report: RekeyReport): string[] {
   lines.push('');
   if (verdict === 'done') lines.push(`result: DONE, nothing that needs a key other than ${report.activeKeyId} is left`);
   else if (verdict === 'left') lines.push(`result: LEFT, ${String(left)} rows still need another key than ${report.activeKeyId}: run again`);
-  else lines.push('result: FAILED, the run did not reach every company and account (see the log): run again');
+  else if (report.missingCompanies.length > 0 && !report.stopped && report.failedCompanies + report.failedAccounts === 0) {
+    lines.push('result: FAILED, a company of --org does not exist: check the ids');
+  } else lines.push('result: FAILED, the run did not reach every company and account (see the log): run again');
   lines.push(
     'note: accounts that are members of no company are not reached; `./dozor.sh rotate-key count` counts every row before a key is removed',
   );

@@ -129,6 +129,7 @@ describe('rekey cli: run', () => {
 
     const k1 = parseKeyring(`k1:active:${K1}`);
     const c = cli(['--dry-run', '--batch', '7', '--org', id(1)], ENV, (f) => {
+      f.orgs = [id(1)];
       f.secretValues.push({
         orgId: id(1),
         id: id(10),
@@ -144,6 +145,12 @@ describe('rekey cli: run', () => {
     expect(c.closed()).toBe(1);
     expect(c.out.join('\n')).not.toContain(K1);
     expect(c.out.join('\n')).not.toContain(APP_PASSWORD);
+  });
+
+  it('an --org that does not exist exits 1, not 0', async () => {
+    const c = cli(['--org', id(5)]);
+    expect(await c.run).toBe(1);
+    expect(c.out.at(-2)).toBe('result: FAILED, a company of --org does not exist: check the ids');
   });
 
   it('a failed company exits 1', async () => {

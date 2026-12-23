@@ -6,7 +6,8 @@
 //   DATABASE_URL         dozor_app: reads and writes in the scope of a company or an account
 //   DATABASE_SYSTEM_URL  dozor_system: the list of companies only
 //   ENCRYPTION_KEY       the keyring of step 2 of the rotation: the new key active, the old one decrypt
-// Exit: 0 done, 3 rows left (run again), 1 failed or stopped, 2 wrong use. Nothing of the environment is ever printed.
+// Exit: 0 done, 3 rows left (run again), 1 failed, stopped or an --org that does not exist, 2 wrong use. Nothing of the environment is
+// ever printed.
 import { type Keyring, KeyringError, parseKeyring } from '@dozor/crypto/keyring';
 import { type AppDatabase, DatabaseConfigError, type DatabaseOptions, isUuid, parseDatabaseUrl, type SystemDatabase } from '@dozor/database/client';
 import type { Logger } from '../../logger.ts';

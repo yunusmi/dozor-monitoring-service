@@ -5,6 +5,7 @@ import type { Row } from '@dozor/database/client';
 import {
   BACKUP_CODES_SQL,
   COMPANIES_SQL,
+  COMPANY_SQL,
   EMAIL_CODES_SQL,
   HEARTBEAT_TOKEN_WRITE_SQL,
   HEARTBEAT_TOKENS_SQL,
@@ -67,6 +68,8 @@ export interface Fake {
   gone: Set<string>;
   /** Scopes (`org:<id>`, `user:<id>`, `system`) whose statements fail. */
   failing: Set<string>;
+  /** Scopes whose transaction fails at the commit, after all its statements ran. */
+  failCommit: Set<string>;
   /** Runs before every compare-and-set: a concurrent writer. */
   beforeWrite: (table: 'secret_values' | 'checks' | 'user_credentials', rowId: string) => void;
   audits: Audit[];
@@ -91,15 +94,22 @@ export function fakeStore(): Fake {
     emailCodes: new Map(),
     gone: new Set(),
     failing: new Set(),
+    failCommit: new Set(),
     beforeWrite: () => undefined,
     audits: [],
     calls: [],
     store: {
       system: (fn) => fn(scope('system')),
-      tenant: (orgId, fn) => fn(scope(`org:${orgId}`)),
-      user: (userId, fn) => fn(scope(`user:${userId}`)),
+      tenant: (orgId, fn) => commit(`org:${orgId}`, fn),
+      user: (userId, fn) => commit(`user:${userId}`, fn),
     },
   };
+
+  async function commit<T>(where: string, fn: (query: Query) => Promise<T>): Promise<T> {
+    const result = await fn(scope(where));
+    if (f.failCommit.has(where)) throw new Error('commit failed');
+    return result;
+  }
 
   function scope(where: string): Query {
     transactions += 1;
@@ -116,6 +126,8 @@ export function fakeStore(): Fake {
     switch (sql) {
       case COMPANIES_SQL:
         return [...f.orgs].sort().filter((o) => after(v[0], o)).slice(0, limit(v, 1)).map((o) => ({ id: o }));
+      case COMPANY_SQL:
+        return f.orgs.includes(String(org)) ? [{ id: org }] : [];
       case LOCK_COMPANY_SQL:
         return f.gone.has(String(org)) ? [] : [{ id: org }];
       case SECRET_VALUES_SQL:

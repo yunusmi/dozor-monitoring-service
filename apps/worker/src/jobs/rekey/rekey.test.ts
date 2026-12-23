@@ -10,10 +10,15 @@ import {
   AUDIT_ACTION,
   AUDIT_SOURCE,
   COMPANIES_SQL,
+  COMPANY_SQL,
+  DryRunWriteError,
+  HEARTBEAT_AUDIT_OBJECT,
   HEARTBEAT_TOKEN_WRITE_SQL,
   LOCK_COMPANY_SQL,
   MAX_BATCH_SIZE,
   MAX_SAMPLES,
+  READ_STATEMENTS,
+  readOnlyStore,
   Rekey,
   type RekeyOptions,
   type RekeyReport,
@@ -229,6 +234,42 @@ describe('rekey: batches', () => {
     expect(make({ orgIds: ['not-a-company'] })).toThrow(RangeError);
   });
 
+  it('an --org company that does not exist is reported as missing, walks nothing, and never makes the run DONE', async () => {
+    const f = fakeStore();
+    f.orgs = [ORG_A];
+    secretValue(f, before, ORG_A, 1, 'a');
+    const { report } = await run(f, { orgIds: [ORG_A, ORG_B] });
+    expect(report).toMatchObject({ companies: 1, failedCompanies: 0, missingCompanies: [ORG_B] });
+    expect(f.calls.filter((c) => c.where === `org:${ORG_B}`).map((c) => c.sql)).toEqual([COMPANY_SQL]);
+    expect(column(report, 'secret_values.value_enc').rewritten).toBe(1);
+    expect(verdictOf(report)).toBe('failed');
+    const text = formatReport(report);
+    expect(text).toContain(`  ${ORG_B}`);
+    expect(text).toContain('result: FAILED, a company of --org does not exist: check the ids');
+    // the same alone, in a dry run: nothing at all is walked, still no DONE
+    const g = fakeStore();
+    const alone = (await run(g, { orgIds: [ORG_B], dryRun: true })).report;
+    expect(alone).toMatchObject({ companies: 0, missingCompanies: [ORG_B] });
+    expect(EXIT_CODES[verdictOf(alone)]).toBe(1);
+  });
+
+  it('counts a page only after its transaction committed: a commit that fails counts no rewrite and fails the company', async () => {
+    const f = fakeStore();
+    f.orgs = [ORG_A];
+    secretValue(f, before, ORG_A, 1, 'a');
+    totp(f, before, USER, [], 'JBSWY3DPEHPK3PXP');
+    f.members.push({ orgId: ORG_B, userId: USER });
+    f.orgs.push(ORG_B);
+    f.failCommit.add(`org:${ORG_A}`);
+    f.failCommit.add(`user:${USER}`);
+    const { report } = await run(f);
+    expect(f.calls.filter((c) => c.sql === SECRET_VALUE_WRITE_SQL || c.sql === TOTP_WRITE_SQL)).toHaveLength(2);
+    expect(column(report, 'secret_values.value_enc')).toMatchObject({ keys: {}, stale: 0, rewritten: 0 });
+    expect(column(report, 'user_credentials.totp_secret_enc')).toMatchObject({ keys: {}, stale: 0, rewritten: 0 });
+    expect(report).toMatchObject({ companies: 1, failedCompanies: 1, accounts: 0, failedAccounts: 1 });
+    expect(verdictOf(report)).toBe('failed');
+  });
+
   it('an instance runs once: a second run would add to the counts of the first', async () => {
     const f = fakeStore();
     const job = new Rekey({ store: f.store, keyring: switched, logger: recorder().logger, dryRun: true });
@@ -312,6 +353,26 @@ describe('rekey: dry run, unreadable rows, what is only counted', () => {
     const text = formatReport(report).join('\n');
     expect(text).toContain('DRY RUN');
     expect(text).toMatch(/secret_values\.value_enc +stale 3, would rewrite 2, unreadable 1, left 3/);
+  });
+
+  it('the store of a dry run passes the reads and refuses every other statement before it reaches the database', async () => {
+    const f = fakeStore();
+    f.orgs = [ORG_A];
+    const guarded = readOnlyStore(f.store);
+    await expect(guarded.system((q) => q(COMPANIES_SQL, [null, 10]))).resolves.toEqual([{ id: ORG_A }]);
+    for (const sql of [LOCK_COMPANY_SQL, SECRET_VALUE_WRITE_SQL, HEARTBEAT_TOKEN_WRITE_SQL, 'DELETE FROM secret_values']) {
+      await expect(guarded.tenant(ORG_A, (q) => q(sql, [ORG_A]))).rejects.toBeInstanceOf(DryRunWriteError);
+    }
+    await expect(guarded.user(USER, (q) => q(TOTP_WRITE_SQL, [USER]))).rejects.toBeInstanceOf(DryRunWriteError);
+    expect(f.calls.map((c) => c.sql)).toEqual([COMPANIES_SQL]);
+    // every statement a run sends that is not a write or the lock is in the list of reads
+    for (const sql of READ_STATEMENTS) expect(/^\s*(?:SELECT)\b/i.test(sql) && !/FOR (?:KEY )?(?:SHARE|UPDATE)/i.test(sql)).toBe(true);
+  });
+
+  it('audits a heartbeat token as its own object, never as `check` (read by the service timeline and the orphan janitor)', () => {
+    expect(HEARTBEAT_AUDIT_OBJECT).toBe('heartbeat_token');
+    expect(HEARTBEAT_TOKEN_WRITE_SQL).toContain(`'${HEARTBEAT_AUDIT_OBJECT}', c.id::text`);
+    for (const sql of [HEARTBEAT_TOKEN_WRITE_SQL, SECRET_VALUE_WRITE_SQL]) expect(sql).not.toMatch(/'(?:check|service)'/);
   });
 
   it('a dry run with nothing stale is done', async () => {

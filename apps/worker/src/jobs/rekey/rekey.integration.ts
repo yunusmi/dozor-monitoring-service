@@ -10,7 +10,19 @@ import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type App, appDatabase, type Company, createCompany, type System, systemDatabase } from '../../integration/support.ts';
 import { silentLogger } from '../../logger.ts';
-import { AUDIT_ACTION, AUDIT_SOURCE, Rekey, type RekeyReport, rekeyStore, SECRET_VALUE_WRITE_SQL } from './rekey.ts';
+import {
+  AUDIT_ACTION,
+  AUDIT_SOURCE,
+  HEARTBEAT_AUDIT_OBJECT,
+  HEARTBEAT_TOKEN_WRITE_SQL,
+  type Query,
+  Rekey,
+  type RekeyReport,
+  type RekeyStore,
+  rekeyStore,
+  SECRET_VALUE_WRITE_SQL,
+  TOTP_WRITE_SQL,
+} from './rekey.ts';
 import { verdictOf } from './report.ts';
 
 const K0 = randomBytes(32).toString('base64');
@@ -165,7 +177,7 @@ describe('rekey against the database', () => {
     const diff = { before: { key_id: 'k1' }, after: { key_id: 'k2' } };
     const envId = [...x.values.values()].find((v) => v.envId !== null)?.envId;
     expect(await audits(x)).toEqual([
-      { actor_type: 'system', actor_id: null, action: AUDIT_ACTION, object_type: 'check', object_id: x.checkId, env_id: null, diff, source: AUDIT_SOURCE },
+      { actor_type: 'system', actor_id: null, action: AUDIT_ACTION, object_type: HEARTBEAT_AUDIT_OBJECT, object_id: x.checkId, env_id: null, diff, source: AUDIT_SOURCE },
       { actor_type: 'system', actor_id: null, action: AUDIT_ACTION, object_type: 'secret', object_id: x.secretId, env_id: null, diff, source: AUDIT_SOURCE },
       { actor_type: 'system', actor_id: null, action: AUDIT_ACTION, object_type: 'secret', object_id: x.secretId, env_id: envId, diff, source: AUDIT_SOURCE },
     ]);
@@ -173,6 +185,18 @@ describe('rekey against the database', () => {
       query('SELECT action, object_type, object_id, diff, source FROM account_audit_log WHERE user_id = $1 AND action = $2', [x.userId, AUDIT_ACTION]),
     );
     expect(account).toEqual([{ action: AUDIT_ACTION, object_type: 'totp', object_id: null, diff, source: AUDIT_SOURCE }]);
+    // B1 of the review: nothing for the readers of check and service entries. The filters are those of the service timeline
+    // (api services/history.ts: object_type 'check' and the check id) and of the orphan time of the janitor
+    // (jobs/janitor/statements.ts ORPHANS_SQL: max(at) of 'check' by the check id and of 'service' by the service id).
+    const [seen] = await app.tenant(x.c.orgId, ({ query }) =>
+      query(
+        `SELECT (SELECT count(*)::int FROM audit_log WHERE org_id = $1 AND object_type = 'check' AND object_id = $2) AS timeline,
+                (SELECT max(at) FROM audit_log WHERE org_id = $1 AND object_type = 'check' AND object_id = $2) AS check_at,
+                (SELECT max(at) FROM audit_log WHERE org_id = $1 AND object_type = 'service' AND object_id = $3) AS service_at`,
+        [x.c.orgId, x.checkId, x.c.serviceId],
+      ),
+    );
+    expect(seen).toEqual({ timeline: 0, check_at: null, service_at: null });
 
     // the second run: nothing to rewrite; only the pending letter still needs k1 (no role may rewrite a payload)
     const again = await job({ orgIds: [x.c.orgId] });
@@ -206,6 +230,98 @@ describe('rekey against the database', () => {
     const won = await app.tenant(x.c.orgId, ({ query }) => query(SECRET_VALUE_WRITE_SQL, [x.c.orgId, valueId, next, old, AUDIT_ACTION, diff, AUDIT_SOURCE]));
     expect(won).toEqual([{ object_id: x.secretId }]);
     expect((await stored(x)).values.get(valueId)?.equals(next)).toBe(true);
+  });
+
+  it('the compare-and-set of a heartbeat token and of a TOTP secret: stale bytes write and audit nothing, the stored ones do', async () => {
+    const x = await fixture(before);
+    const was = await stored(x);
+    const diff = JSON.stringify({ before: { key_id: 'k1' }, after: { key_id: 'k2' } });
+    const hbContext = { purpose: 'heartbeat-token', orgId: x.c.orgId, checkId: x.checkId } as const;
+    const hbNext = encrypt(switched, hbContext, new Secret('next token'));
+    const hbStale = encrypt(before, hbContext, new Secret('other token'));
+    const write = (old: Buffer) =>
+      app.tenant(x.c.orgId, ({ query }) => query(HEARTBEAT_TOKEN_WRITE_SQL, [x.c.orgId, x.checkId, hbNext, old, AUDIT_ACTION, diff, AUDIT_SOURCE]));
+    expect(await write(hbStale)).toEqual([]);
+    expect((await stored(x)).heartbeat.equals(was.heartbeat)).toBe(true);
+    expect(await audits(x)).toEqual([]);
+    expect(await write(was.heartbeat)).toEqual([{ object_id: x.checkId }]);
+    expect((await stored(x)).heartbeat.equals(hbNext)).toBe(true);
+
+    const totpContext = { purpose: 'totp-secret', userId: x.userId } as const;
+    const totpNext = encrypt(switched, totpContext, new Secret('JBSWY3DPEHPK3PXP'));
+    const totpStale = encrypt(before, totpContext, new Secret('KRSXG5CTMVRXEZLU'));
+    const rewrap = (old: Buffer) => app.user(x.userId, ({ query }) => query(TOTP_WRITE_SQL, [x.userId, totpNext, old, AUDIT_ACTION, diff, AUDIT_SOURCE]));
+    const accountAudits = () =>
+      app.user(x.userId, ({ query }) => query('SELECT id FROM account_audit_log WHERE user_id = $1 AND action = $2', [x.userId, AUDIT_ACTION]));
+    expect(await rewrap(totpStale)).toEqual([]);
+    expect((await stored(x)).totp.equals(was.totp)).toBe(true);
+    expect(await accountAudits()).toEqual([]);
+    expect(await rewrap(was.totp)).toHaveLength(1);
+    expect((await stored(x)).totp.equals(totpNext)).toBe(true);
+    expect(await accountAudits()).toHaveLength(1);
+  });
+
+  it('a write that commits between the read and the compare-and-set of the job wins, in all three columns, and the next run takes it', async () => {
+    const x = await fixture(before);
+    const [valueId, value] = [...x.values][0] ?? [];
+    if (valueId === undefined || value === undefined) throw new Error('no value');
+    // What an instance that still writes under k1 stores meanwhile, each in a transaction (and connection) of its own.
+    const theirs = {
+      secret: encrypt(before, { purpose: 'secret-value', orgId: x.c.orgId, secretId: x.secretId, environmentId: value.envId }, new Secret('changed value')),
+      heartbeat: encrypt(before, { purpose: 'heartbeat-token', orgId: x.c.orgId, checkId: x.checkId }, new Secret('changed token')),
+      totp: encrypt(before, { purpose: 'totp-secret', userId: x.userId }, new Secret('KRSXG5CTMVRXEZLU')),
+    };
+    const raced = new Set<string>();
+    const race = async (sql: string, values: readonly unknown[]): Promise<void> => {
+      if (sql === SECRET_VALUE_WRITE_SQL && values[1] === valueId && !raced.has('secret')) {
+        raced.add('secret');
+        await app.tenant(x.c.orgId, ({ query }) => query('UPDATE secret_values SET value_enc = $3 WHERE org_id = $1 AND id = $2', [x.c.orgId, valueId, theirs.secret]));
+      } else if (sql === HEARTBEAT_TOKEN_WRITE_SQL && !raced.has('heartbeat')) {
+        raced.add('heartbeat');
+        await app.tenant(x.c.orgId, ({ query }) =>
+          query('UPDATE checks SET heartbeat_token_enc = $3 WHERE org_id = $1 AND id = $2', [x.c.orgId, x.checkId, theirs.heartbeat]),
+        );
+      } else if (sql === TOTP_WRITE_SQL && !raced.has('totp')) {
+        raced.add('totp');
+        await app.user(x.userId, ({ query }) => query('UPDATE user_credentials SET totp_secret_enc = $2 WHERE user_id = $1', [x.userId, theirs.totp]));
+      }
+    };
+    const base = rekeyStore(app, system);
+    const racing = (query: Query): Query => async (sql, values) => {
+      await race(sql, values ?? []);
+      return query(sql, values);
+    };
+    const store: RekeyStore = {
+      system: (fn) => base.system(fn),
+      tenant: (orgId, fn) => base.tenant(orgId, (query) => fn(racing(query))),
+      user: (userId, fn) => base.user(userId, (query) => fn(racing(query))),
+    };
+    const report = await new Rekey({ store, keyring: switched, logger: silentLogger, dryRun: false, orgIds: [x.c.orgId] }).run();
+    expect(raced).toEqual(new Set(['secret', 'heartbeat', 'totp']));
+    expect(columnOf(report, 'secret_values.value_enc')).toMatchObject({ stale: 2, rewritten: 1, conflicts: 1 });
+    expect(columnOf(report, 'checks.heartbeat_token_enc')).toMatchObject({ stale: 1, rewritten: 0, conflicts: 1 });
+    expect(columnOf(report, 'user_credentials.totp_secret_enc')).toMatchObject({ stale: 1, rewritten: 0, conflicts: 1 });
+    const now = await stored(x);
+    expect(now.values.get(valueId)?.equals(theirs.secret)).toBe(true);
+    expect(now.heartbeat.equals(theirs.heartbeat)).toBe(true);
+    expect(now.totp.equals(theirs.totp)).toBe(true);
+    // one audit row: the other secret value; none for the three that lost
+    expect((await audits(x)).map((row) => row['object_type'])).toEqual(['secret']);
+
+    const again = await job({ orgIds: [x.c.orgId] });
+    expect(columnOf(again, 'secret_values.value_enc')).toMatchObject({ stale: 1, rewritten: 1, conflicts: 0 });
+    const after = await stored(x);
+    expect(decrypt(only2, { purpose: 'secret-value', orgId: x.c.orgId, secretId: x.secretId, environmentId: value.envId }, after.values.get(valueId) ?? Buffer.alloc(0)).expose()).toBe('changed value');
+    expect(decrypt(only2, { purpose: 'heartbeat-token', orgId: x.c.orgId, checkId: x.checkId }, after.heartbeat).expose()).toBe('changed token');
+    expect(decrypt(only2, { purpose: 'totp-secret', userId: x.userId }, after.totp).expose()).toBe('KRSXG5CTMVRXEZLU');
+  });
+
+  it('an --org company that does not exist is reported missing and the run is not done', async () => {
+    const x = await fixture(switched);
+    const nowhere = uuidv7();
+    const report = await job({ orgIds: [x.c.orgId, nowhere] });
+    expect(report).toMatchObject({ companies: 1, missingCompanies: [nowhere], failedCompanies: 0 });
+    expect(verdictOf(report)).toBe('failed');
   });
 
   it('a value under a key the keyring lacks is unreadable and left as it is', async () => {

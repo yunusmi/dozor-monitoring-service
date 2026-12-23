@@ -167,11 +167,14 @@ describe('the sample INC-143 moves with the calendar (T-297, T-444: fixed dates 
 
   it('the loaded sample is relative to now, and the incidents fake lists it in the default window next to its postmortem', async () => {
     const now = Date.now();
-    expect(SAMPLE_CONTEXT).toEqual(sampleContext(Date.parse(SAMPLE_CONTEXT.startedAt) + SAMPLE_DAYS_AGO * DAY));
+    // an instant of the day SAMPLE_CONTEXT was built for (module load); its own clock, not the real one, so a run across 00:00 UTC
+    // compares two samples of the same day (T-455)
+    const loaded = Date.parse(SAMPLE_CONTEXT.startedAt) + SAMPLE_DAYS_AGO * DAY;
+    expect(SAMPLE_CONTEXT).toEqual(sampleContext(loaded));
     expect(Date.parse(SAMPLE_CONTEXT.startedAt)).toBeGreaterThan(now - (SAMPLE_DAYS_AGO + 1) * DAY);
     expect(Date.parse(SAMPLE_POSTMORTEM.updatedAt)).toBeGreaterThan(Date.parse(SAMPLE_CONTEXT.resolvedAt ?? ''));
     expect(Date.parse(SAMPLE_POSTMORTEM.updatedAt)).toBeLessThan(now);
-    const incidents = createFakeIncidentsSource();
+    const incidents = createFakeIncidentsSource(undefined, { now: () => loaded });
     const page = await incidents.list({ view: 'all', envId: null, assignee: null, from: new Date(listFrom(now)).toISOString(), cursor: null, signal: new AbortController().signal });
     expect(page.items.find((i) => i.id === SAMPLE_INCIDENT_ID)).toMatchObject({ number: 143, started_at: SAMPLE_CONTEXT.startedAt, resolved_at: SAMPLE_CONTEXT.resolvedAt, has_postmortem: true });
   });

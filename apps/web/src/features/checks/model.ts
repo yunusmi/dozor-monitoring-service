@@ -674,11 +674,20 @@ export function testBody(body: CreateBody, serviceId: string, envId: string, fro
   return testBodyIsValid(test) ? test : null;
 }
 
-/** Everything that decides what a test proved: any edit changes it, so any edit resets the test. */
+/**
+ * A list of ids that is a set (the locations, the environments) in one order: a box unticked and ticked again moves to the end, which is
+ * no edit (T-454, T-455). Nothing the client sends or the API and the worker do depends on the order of `run_from` or `env_ids`.
+ */
+const asSet = (ids: readonly string[]): string[] => [...ids].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
+
+/**
+ * Everything that decides what a test proved: any edit changes it, so any edit resets the test. The location and the environment of the
+ * run are their own entries, so a reorder that changes the default location of the test still resets it.
+ */
 export function signature(draft: Draft, envId: string, from: string, service: ServiceInfo | null): string {
   const enabled = (service?.envs ?? []).filter((e) => e.enabled).map((e) => e.envId);
   const base = service?.envs.find((e) => e.envId === envId)?.baseUrl ?? null;
-  return JSON.stringify([draft.kind, draft.values, draft.headers, draft.runFrom, draft.envIds, envId, from, base, enabled]);
+  return JSON.stringify([draft.kind, draft.values, draft.headers, asSet(draft.runFrom), asSet(draft.envIds), envId, from, base, enabled]);
 }
 
 export const newHeader = (id: string): HeaderRow => ({ id, name: '', mode: 'secret', value: '', secret: '', prefix: '' });
@@ -821,9 +830,7 @@ export function probeSignature(draft: Draft): string {
   const probe: Record<string, string> = { ...draft.values };
   delete probe['severity'];
   delete probe['interval'];
-  // the environments are a set: a box unticked and ticked again moves to the end, which is no edit (T-454)
-  const envIds = [...draft.envIds].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
-  return JSON.stringify([draft.kind, probe, draft.headers, draft.runFrom, envIds, draft.equalsTyped ?? null]);
+  return JSON.stringify([draft.kind, probe, draft.headers, asSet(draft.runFrom), asSet(draft.envIds), draft.equalsTyped ?? null]);
 }
 
 /** Everything the person can change in a draft (to tell "nothing changed" from an edit). */

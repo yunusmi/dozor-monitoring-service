@@ -13,10 +13,11 @@ import type { NoticeBannerProps } from './Banners';
  *                     text counts `used_by`. GAP: `used_by` holds check ids, not names, so the checks are counted, not named.
  *   channel refuses   GET /telegram/problems (registered by T-300; enabled channels only, T-363; read only by members with the whole
  *                     company in scope: channels are company-wide data like GET /channels, T-303 review): `{items}`, at most 100, oldest problem first, each `channel_id`, `name`, `problem`, `since`, `queued`
- *                     and `expires_in_min` (null when nothing is queued). Not in the contracts yet (TODO-contracts of
- *                     apps/api/src/modules/telegram/descriptors.ts), so it is read by hand (zod is not a dependency of the web app): an
- *                     item missing a field is skipped, never shown half-read; a problem kind this client does not know is still shown,
- *                     with a general text. The answer has no chat id or token, and none is ever shown.
+ *                     and `expires_in_min` (null when nothing is queued). The contract is `telegram.problems` of
+ *                     @dozor/contracts/telegram (`ChatProblemView`, moved there from the API by T-301); it is still read by hand here,
+ *                     more tolerant than that schema (only contract.ts of this feature imports the contracts): an item missing a field is
+ *                     skipped, never shown half-read; a problem kind this client does not know (not in `CHAT_PROBLEM_KINDS`) is still
+ *                     shown, with a general text. The answer has no chat id or token, and none is ever shown.
  *   no channel        GET /channels (contract `channelsList`, a plain array of at most 500; read by members with the whole company in
  *                     scope, like the Telegram problems): no channel, or none `enabled` -> one banner, BUSINESS_LOGIC 13 «нет каналов
  *                     → предупреждение "о сбое никто не узнает"» (T-375 D10: an incident of a fresh company paged nobody while the

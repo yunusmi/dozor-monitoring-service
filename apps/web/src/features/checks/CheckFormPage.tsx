@@ -415,12 +415,13 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
       await refreshLists();
       void navigate({ to: back });
     },
-    onError: async (error) => {
+    onError: (error) => {
       action.settle(error);
       if (outcomeUnknown(error)) {
-        // the check may be saved, so refresh what we know (the checks of the service and the service); the key stays for the retry
+        // the check may be saved, so refresh what we know (the checks of the service and the service); the key stays for the retry.
+        // Not awaited (T-455, as T-442): the save and the service picker of /checks/new stay usable while the lists are read again
         setSaveProblem('saveErrorUnknown');
-        await Promise.all([
+        void Promise.all([
           client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'dozor' && q.queryKey[1] === orgId && (q.queryKey[3] === 'checks' || q.queryKey[3] === HISTORY_RESOURCE) }),
           client.invalidateQueries({ queryKey: serviceKey(orgId, serviceId) }),
         ]);
@@ -439,11 +440,12 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
       await refreshLists();
       void navigate({ to: back });
     },
-    onError: async (error) => {
+    onError: (error) => {
       if (outcomeUnknown(error)) {
-        // PATCH is idempotent: sending the same body again is safe; the lists may already show the change
+        // PATCH is idempotent: sending the same body again is safe; the lists may already show the change (not awaited: the form stays
+        // usable during the re-read, T-455)
         setSaveProblem('saveErrorUnknownEdit');
-        await refreshLists();
+        void refreshLists();
       } else if (isApiError(error, 'not_found')) {
         setGone(true);
         setSaveProblem('saveErrorGone');

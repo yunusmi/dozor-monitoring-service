@@ -10091,7 +10091,9 @@
         "packages/core/src/oncall/**",
         "apps/api/src/modules/oncall/rules.ts",
         "packages/database/migrations/0004-23*",
-        "packages/database/src/models/ops/recorded.ts"
+        "packages/database/src/models/ops/recorded.ts",
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "apps/worker/src/incidents/policy-copy.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -13868,20 +13870,35 @@
         "apps/api/src/modules/telegram/README.md",
         "packages/crypto/src/keyring/**",
         "apps/worker/src/worker.ts",
-        "apps/api/src/modules/status/status.integration.ts"
+        "apps/api/src/modules/status/status.integration.ts",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "subscribe, confirm and unsubscribe by Telegram (shared bot, T-372) and webhook",
         "updates delivered",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "contracts 464/464, openapi 12/12; api public+status integration 38/38, worker status integration 5/5 on t381a; unit api 123, worker status 41, crypto keyring 64"
+      ],
+      "review": "reviewer a66840abf0f8381f8: security APPROVED round 2 (d17c9acc, d8510b45)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T13:55:42.291Z"
+      "claimedAt": "2026-12-23T13:55:42.291Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate batched after the merge wave (RAM)",
+        "review": "reviewer a66840abf0f8381f8: security APPROVED round 2 (d17c9acc, d8510b45)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T15:26:12.338Z"
+      }
     },
     {
       "id": "T-382",
@@ -15918,8 +15935,7 @@
       "owns": [
         "packages/contracts/src/oncall/**",
         "apps/api/src/modules/oncall/**",
-        "apps/web/src/features/oncall/**",
-        "packages/contracts/src/endpoint-table.ts"
+        "apps/web/src/features/oncall/**"
       ],
       "status": "VERIFIED",
       "acceptance": [

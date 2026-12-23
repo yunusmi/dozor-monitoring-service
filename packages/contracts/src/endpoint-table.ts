@@ -153,7 +153,7 @@ export const ENDPOINT_TABLE: readonly string[] = [
   "public.components GET /public/v1/{page}/components auth=P resp=200:application/json role=- action=- flags=--- p7d22f88fq-b- rbf9b4da7",
   "public.incidents GET /public/v1/{page}/incidents auth=P resp=200:application/json role=- action=- flags=--- p7d22f88fq-b- r13cbb0c2",
   "public.badge GET /public/v1/{page}/badge.svg auth=P resp=200:image/svg+xml role=- action=- flags=--- p7d22f88fq-b- re7b0d407",
-  "public.subscribe POST /public/v1/{page}/subscribe auth=P resp=202:application/json role=- action=- flags=IR- p7d22f88fq-baf9345d2 reff8f2f9",
+  "public.subscribe POST /public/v1/{page}/subscribe auth=P resp=202:application/json role=- action=- flags=I-- p7d22f88fq-b2bf8b520 r0ea46712",
   "public.feed GET /public/v1/{page}/feed.rss auth=P resp=200:application/rss+xml role=- action=- flags=--- p7d22f88fq-b- rfb3500be",
   "public.subscription.confirm POST /public/v1/{page}/subscriptions/confirm auth=P resp=200:application/json role=- action=- flags=--- p7d22f88fq-b54c07497 r5851060d",
   "public.subscription.unsubscribe POST /public/v1/{page}/subscriptions/unsubscribe auth=P resp=200:application/json role=- action=- flags=--- p7d22f88fq-b54c07497 r6842e5e2",

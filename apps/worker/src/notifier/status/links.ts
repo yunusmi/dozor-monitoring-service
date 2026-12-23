@@ -74,6 +74,35 @@ export function unsubscribeLink(keys: readonly Buffer[], orgId: string, pageId: 
   return { token, hash: createHash('sha256').update(HASH_DOMAIN).update(token, 'latin1').digest() };
 }
 
+const WEBHOOK_CONFIRM_DOMAIN = Buffer.from('dozor/status-link/v2/webhook-confirm\n');
+const CONFIRM = 1;
+
+/**
+ * T-381: the confirmation token of a webhook subscriber, the API's `webhookConfirmLink` byte for byte (public/links.test.ts pins both):
+ * a v2 confirm token whose secret is HMAC-SHA256 under the first key of the domain, the payload and the issue time (ms, 8 bytes big
+ * endian). The API stored its hash in `subscribers.confirm_hash` with the issue time; the sender makes it again from the ids and the
+ * time of the outbox row and sends it only while that hash is still the stored one (a newer request or a stop replaced it).
+ */
+export function webhookConfirmLink(keys: readonly Buffer[], orgId: string, pageId: string, subscriberId: string, issuedAtMs: number): { readonly token: string; readonly hash: Buffer } {
+  const [key] = keys;
+  if (key === undefined || !UUID.test(orgId) || !UUID.test(pageId) || !UUID.test(subscriberId)) throw new TypeError('a link needs a key and three ids');
+  if (!Number.isSafeInteger(issuedAtMs) || issuedAtMs <= 0) throw new TypeError('a confirmation link needs its issue time');
+  const payload = Buffer.alloc(49);
+  payload[0] = CONFIRM;
+  Buffer.from(orgId.replaceAll('-', ''), 'hex').copy(payload, 1);
+  Buffer.from(pageId.replaceAll('-', ''), 'hex').copy(payload, 17);
+  Buffer.from(subscriberId.replaceAll('-', ''), 'hex').copy(payload, 33);
+  const at = Buffer.alloc(8);
+  at.writeBigUInt64BE(BigInt(issuedAtMs));
+  const secret = createHmac('sha256', key).update(WEBHOOK_CONFIRM_DOMAIN).update(payload).update(at).digest();
+  const token = `v2.${payload.toString('base64url')}.${secret.toString('base64url')}`;
+  return { token, hash: createHash('sha256').update(HASH_DOMAIN).update(token, 'latin1').digest() };
+}
+
+export function confirmUrl(publicUrl: string, slug: string, token: string): string {
+  return `${pageUrl(publicUrl, slug)}/subscription?confirm=${token}`;
+}
+
 /** `<origin>/<slug>` and `<origin>/<slug>/subscription?unsubscribe=<token>`, the addresses of apps/status (T-091). */
 export function pageUrl(publicUrl: string, slug: string): string {
   return `${publicUrl}/${encodeURIComponent(slug)}`;

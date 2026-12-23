@@ -3,17 +3,25 @@
 // sweeps run at once; every mail carries an unsubscribe link the API accepts. The broker is replaced by a list (the claims are handed
 // to the consumers directly), the mailer by a recorder; the relay, the take and the rows are real.
 import { randomBytes, randomUUID } from 'node:crypto';
+import { createServer, type IncomingMessage, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { createNetworkPolicy } from '@dozor/checkers/cloud';
+import { webhookCanonicalString } from '@dozor/core/notify';
+import { verifyWebhook } from '@dozor/crypto/hmac';
+import { parseKeyring, statusWebhookSecret } from '@dozor/crypto/keyring';
+import { Secret } from '@dozor/crypto/redact';
 import type { MailMessage } from '@dozor/mailer/mailer';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { hashListed, readLinkV2 } from '../../../../api/src/modules/public/links.ts';
+import { hashListed, readLinkV2, webhookConfirmLink } from '../../../../api/src/modules/public/links.ts';
+import type { TelegramFetch } from '../telegram/api.ts';
 import { type App, appDatabase, type Company, createCompany, type System, systemDatabase } from '../../integration/support.ts';
 import { DeliveryConsumer, type MessageHandler, type TakenStatusRow } from '../core/consumer.ts';
 import { memoryLogger } from '../core/fakes.test-support.ts';
 import { OutboxRelay } from '../core/relay.ts';
 import { StatusFanout } from './fanout.ts';
 import { UNSUBSCRIBE_HASHES } from './links.ts';
-import { StatusMailSender } from './mail.ts';
+import { StatusMailSender, type StatusMailOptions } from './mail.ts';
 import { STATUS_MAIL_PARAMS } from './params.ts';
 import { readStatusMessage } from './payload.ts';
 import { announceDue } from './sweep.ts';
@@ -98,7 +106,7 @@ async function unsubscribeHashOf(c: Company, subscriberId: string): Promise<unkn
 }
 
 /** Two instances: one relay whose publishes are kept, two consumers that each process every claim twice, at the same time. */
-function instances() {
+function instances(extra: Partial<StatusMailOptions> = {}) {
   const sent: MailMessage[] = [];
   const logger = memoryLogger();
   const mailer = {
@@ -116,7 +124,7 @@ function instances() {
       handlers: {
         fanout: fail,
         channels: {},
-        status: { fanout: new StatusFanout({ app, logger }), mail: new StatusMailSender({ app, logger, mailer, links: LINKS, messageIdDomain: 'notify.example.test' }) },
+        status: { fanout: new StatusFanout({ app, logger }), mail: new StatusMailSender({ app, logger, mailer, links: LINKS, messageIdDomain: 'notify.example.test', ...extra }) },
       },
     });
   };
@@ -295,5 +303,153 @@ describe('status page mail', () => {
     expect((await sweep()).written).toBe(1);
     await run.drain(c);
     expect(to(run.sent, s)).toEqual(['all', 'unconfirmed', 'x']);
+  });
+});
+
+describe('status page Telegram and webhook subscribers (T-381)', () => {
+  const KEYRING = parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`);
+  const TOKEN = `123456:${'A'.repeat(35)}`;
+  let server: Server;
+  let base = '';
+  const received: { headers: IncomingMessage['headers']; body: string }[] = [];
+
+  beforeAll(async () => {
+    server = createServer((request, response) => {
+      let body = '';
+      request.on('data', (chunk: Buffer) => (body += chunk.toString('utf8')));
+      request.on('end', () => {
+        received.push({ headers: request.headers, body });
+        response.statusCode = 204;
+        response.end();
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    base = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  beforeEach(() => {
+    received.length = 0;
+  });
+
+  /** Loopback is allowed by the policy of this test only (production refuses it, subscribers.test.ts). */
+  const webhook = () => ({
+    http: {
+      dns: { query: () => Promise.reject(new Error('no names here')) },
+      policy: createNetworkPolicy({ addresses: { kind: 'allow_list', cidrs: ['127.0.0.1/32'] }, denyCidrs: [], ports: 'any' }),
+      families: [4] as const,
+      schemes: ['http:'] as const,
+      timeoutMs: 2000,
+    },
+    keyring: KEYRING,
+  });
+  function telegram() {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const fetch: TelegramFetch = (url, init) => {
+      calls.push({ url, body: JSON.parse(init.body) as Record<string, unknown> });
+      return Promise.resolve(new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), { status: 200 }));
+    };
+    return { calls, sender: { botToken: TOKEN, fetch } };
+  }
+  /** The signature of a POST verifies under `secret` only (the same check as the webhook channel's receivers). */
+  function signedWith(got: { headers: IncomingMessage['headers']; body: string } | undefined, secret: string): boolean {
+    const header = got?.headers['x-dozor-signature'];
+    const t = typeof header === 'string' ? Number(/(?:^|,)t=(\d+)/.exec(header)?.[1]) : Number.NaN;
+    const deliveryId = got?.headers['x-dozor-delivery'];
+    if (!Number.isSafeInteger(t) || typeof deliveryId !== 'string') return false;
+    const canonical = webhookCanonicalString({ timestampSec: t, deliveryId, body: got?.body ?? '' });
+    return canonical.ok && verifyWebhook({ header, canonical: canonical.canonical, secrets: [new Secret(secret)], nowSec: Math.floor(Date.now() / 1000), toleranceSec: 300 });
+  }
+
+  it('an update reaches the confirmed chat and URL once each, beside the mail; a pending /start row and a stopped chat get nothing', async () => {
+    const s = await setup();
+    const { c } = s;
+    const ids = { chat: uuidv7(), pending: uuidv7(), stopped: uuidv7(), hook: uuidv7() };
+    const updateId = uuidv7();
+    const hookIssued = Date.now() - HOUR;
+    await app.tenant(c.orgId, async ({ query }) => {
+      const add = (id: string, type: string, value: string, confirmed: Date | null) =>
+        query('INSERT INTO subscribers (org_id, id, page_id, type, value, component_ids, confirmed_at) VALUES ($1, $2, $3, $4, $5, $6::uuid[], $7)', [c.orgId, id, s.pageId, type, value, [], confirmed]);
+      await add(ids.chat, 'telegram', '987654321', new Date());
+      // As the API writes a Telegram subscription before /start (apps/api/src/modules/public/telegram.ts): unconfirmed, no chat yet.
+      await add(ids.pending, 'telegram', `pending:${ids.pending}`, null);
+      await add(ids.stopped, 'telegram', '123456789', new Date(Date.now() - HOUR));
+      await query('UPDATE subscribers SET unsubscribed_at = now() WHERE org_id = $1 AND id = $2', [c.orgId, ids.stopped]);
+      await add(ids.hook, 'webhook', `${base}/hook`, new Date());
+      // as the API leaves a confirmed URL: the issue time of its confirming request (the secret's input)
+      const hookRef = { orgId: c.orgId, pageId: s.pageId, subscriberId: ids.hook };
+      await query('UPDATE subscribers SET confirm_hash = $3, confirm_issued_at = $4 WHERE org_id = $1 AND id = $2', [c.orgId, ids.hook, webhookConfirmLink(KEYS, hookRef, hookIssued).hash, new Date(hookIssued)]);
+      await query("INSERT INTO status_updates (org_id, id, page_id, state, message) VALUES ($1, $2, $3, 'identified', 'Смотрим')", [c.orgId, updateId, s.pageId]);
+      await query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'status_email', $2::jsonb)", [c.orgId, JSON.stringify({ v: 1, source: 'status_update', pageId: s.pageId, updateId })]);
+    });
+    const tg = telegram();
+    const run = instances({ telegram: tg.sender, webhook: webhook() });
+    await run.drain(c);
+    expect(to(run.sent, s)).toEqual(['all', 'x', 'y']);
+    // Telegram: one plain-text message to the confirmed chat with its unsubscribe link, no parse mode
+    expect(tg.calls.map((call) => call.body['chat_id'])).toEqual(['987654321']);
+    expect(tg.calls[0]?.body['parse_mode']).toBeUndefined();
+    const link = /Отписаться: https:\/\/status\.example\.test\/[a-z0-9-]+\/subscription\?unsubscribe=(\S+)/.exec(String(tg.calls[0]?.body['text']));
+    const claims = readLinkV2(link?.[1], 'unsubscribe');
+    expect(claims?.subscriberId).toBe(ids.chat);
+    expect(claims !== null && hashListed(claims.hash, await unsubscribeHashOf(c, ids.chat))).toBe(true);
+    // Webhook: one POST, signed with the subscriber's own secret
+    expect(received).toHaveLength(1);
+    expect(received[0]?.headers['x-dozor-event']).toBe('status.update');
+    expect(signedWith(received[0], statusWebhookSecret(KEYRING, { orgId: c.orgId, pageId: s.pageId, subscriberId: ids.hook, confirmIssuedAtMs: hookIssued }).expose())).toBe(true);
+    expect(signedWith(received[0], statusWebhookSecret(KEYRING, { orgId: c.orgId, pageId: s.pageId, subscriberId: ids.chat, confirmIssuedAtMs: hookIssued }).expose())).toBe(false);
+    const body = JSON.parse(received[0]?.body ?? '{}') as Record<string, unknown>;
+    expect(body).toMatchObject({ event: 'status.update', page: { name: 'Acme' } });
+    expect(received[0]?.body).not.toContain('signing_secret');
+    // The parent and five children (three mails, one chat, one URL), all sent; no child for the pending or the stopped row
+    const rows = await app.tenant(c.orgId, async ({ query }) => query("SELECT status, payload FROM outbox WHERE kind = 'status_email' ORDER BY id"));
+    expect(rows.map((row) => row['status'])).toEqual(Array.from({ length: 6 }, () => 'sent'));
+    const children = rows.map((row) => readStatusMessage(row['payload'])).flatMap((m) => (m?.kind === 'status_delivery' ? [m.payload.subscriberId] : []));
+    expect(children).toHaveLength(5);
+    expect(children).toEqual(expect.arrayContaining([ids.chat, ids.hook]));
+    expect(children).not.toContain(ids.pending);
+    expect(children).not.toContain(ids.stopped);
+    // the log carries keys and codes only: no chat id, no URL, no text
+    expect(JSON.stringify(run.logger.lines)).not.toMatch(/987654321|127\.0\.0\.1|Смотрим/);
+  });
+
+  it('a webhook confirmation as the API writes it: the token the API stored, the secret; an older request is cancelled unsent', async () => {
+    const s = await setup();
+    const { c } = s;
+    const id = uuidv7();
+    const ref = { orgId: c.orgId, pageId: s.pageId, subscriberId: id };
+    const older = Date.now() - 60_000;
+    const issuedAt = Date.now() - 1_000;
+    const row = (at: number) => JSON.stringify({ v: 1, source: 'delivery', parent: `subscription:${id}:${String(at)}`, pageId: s.pageId, subscriberId: id, subject: { type: 'webhook_confirm', issuedAt: at } });
+    await app.tenant(c.orgId, async ({ query }) => {
+      // As apps/api/src/modules/public/public.controller.ts (#webhook) writes it: the hash of the newest token and its issue time, one row each request
+      await query("INSERT INTO subscribers (org_id, id, page_id, type, value, component_ids) VALUES ($1, $2, $3, 'webhook', $4, '{}'::uuid[])", [c.orgId, id, s.pageId, `${base}/confirm-me`]);
+      await query('UPDATE subscribers SET confirm_hash = $3, confirm_issued_at = $4 WHERE org_id = $1 AND id = $2', [c.orgId, id, webhookConfirmLink(KEYS, ref, issuedAt).hash, new Date(issuedAt)]);
+      await query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'status_email', $2::jsonb), ($1, 'status_email', $3::jsonb)", [c.orgId, row(older), row(issuedAt)]);
+    });
+    const run = instances({ webhook: webhook() });
+    await run.drain(c);
+    expect(run.sent).toEqual([]);
+    expect(received).toHaveLength(1);
+    expect(received[0]?.headers['x-dozor-event']).toBe('subscription.confirm');
+    const body = JSON.parse(received[0]?.body ?? '{}') as { confirm?: { token?: string; url?: string }; signing_secret?: string };
+    const secret = statusWebhookSecret(KEYRING, { ...ref, confirmIssuedAtMs: issuedAt }).expose();
+    expect(body.signing_secret).toBe(secret);
+    expect(signedWith(received[0], secret)).toBe(true);
+    // the token the API checks at /subscriptions/confirm: its hash is the stored one
+    const claims = readLinkV2(body.confirm?.token, 'confirm');
+    expect(claims?.subscriberId).toBe(id);
+    const [stored] = await app.tenant(c.orgId, async ({ query }) => query('SELECT confirm_hash FROM subscribers WHERE org_id = $1 AND id = $2', [c.orgId, id]));
+    expect(claims !== null && hashListed(claims.hash, [stored?.['confirm_hash']])).toBe(true);
+    expect(body.confirm?.url).toBe(`https://status.example.test/${s.slug}/subscription?confirm=${body.confirm?.token ?? ''}`);
+    // the older request is final without a POST; neither the secret nor the token is in the outbox or the log
+    const rows = await app.tenant(c.orgId, async ({ query }) => query("SELECT status, payload::text AS payload FROM outbox WHERE kind = 'status_email' ORDER BY id"));
+    expect(rows.map((r) => r['status'])).toEqual(['expired', 'sent']);
+    expect(JSON.stringify(rows)).not.toContain(secret);
+    expect(JSON.stringify(rows)).not.toContain(body.confirm?.token ?? 'no token');
+    expect(JSON.stringify(run.logger.lines)).not.toContain(secret);
   });
 });

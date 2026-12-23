@@ -13,7 +13,16 @@ import { FEED_PARAMS, PUBLIC_FEED, PublicFeed } from './feed.ts';
 import { SmtpSubscriptionMailer, type SubscriptionMailer } from './mail.ts';
 import { SnapshotCache } from './pages.ts';
 import { DOMAINS, EMAIL_LIMITER, HOST_LIMITER, type HostLimiters, PUBLIC_SETTINGS, publicController, SNAPSHOTS, SUBSCRIBER_CAP, SUBSCRIPTION_MAILER } from './public.controller.ts';
-import { type PublicSettings, publicSettingsFromEnv, SUBSCRIBE_LIMITS, type SubscribeLimits, SUBSCRIBERS_PER_PAGE, subscriberCap } from './settings.ts';
+import {
+  checkSubscriptionMailLimits,
+  type PublicSettings,
+  publicSettingsFromEnv,
+  SUBSCRIBE_LIMITS,
+  type SubscribeLimits,
+  SUBSCRIBERS_PER_PAGE,
+  subscriberCap,
+  SUBSCRIPTION_MAIL_LIMITS,
+} from './settings.ts';
 import { STATUS_TELEGRAM, StatusTelegram } from './telegram.ts';
 
 export interface PublicModuleOptions {
@@ -47,6 +56,8 @@ export function publicModule(options: PublicModuleOptions): Type<unknown> {
   const feed = options.feed ?? new PublicFeed(FEED_PARAMS);
   const snapshots = new SnapshotCache(feed.params);
   const cap = subscriberCap(options.subscribersPerPage ?? SUBSCRIBERS_PER_PAGE);
+  // T-439: checked when the module is made, with or without SMTP (the sum with sign-in was checked when the settings were read)
+  const mailLimits = checkSubscriptionMailLimits(options.settings.mailLimits ?? SUBSCRIPTION_MAIL_LIMITS);
 
   class PublicModule implements NestModule {
     constructor(
@@ -87,7 +98,7 @@ export function publicModule(options: PublicModuleOptions): Type<unknown> {
         : {
             provide: SUBSCRIPTION_MAILER,
             useFactory: (logger: Logger, transport: SmtpTransport | null): SubscriptionMailer =>
-              transport === null ? new UnconfiguredMailer(logger) : new SmtpSubscriptionMailer(transport, logger),
+              transport === null ? new UnconfiguredMailer(logger) : new SmtpSubscriptionMailer(transport, logger, { limits: mailLimits }),
             inject: [LOGGER, SMTP_MAILER],
           },
     ],
@@ -95,7 +106,16 @@ export function publicModule(options: PublicModuleOptions): Type<unknown> {
   return PublicModule;
 }
 
+/**
+ * The settings of the process: the auth settings of the same environment give SMTP and the mail slots of sign-in, so the share of
+ * subscription mail is checked against them at start (T-439 review B1).
+ */
+export function processPublicSettings(env: Readonly<Record<string, string | undefined>>): PublicSettings {
+  const auth = authSettingsFromEnv(env);
+  return publicSettingsFromEnv(env, auth.smtp, auth.mailLimits.slots);
+}
+
 export const apiModule: ApiModuleDefinition = {
   name: 'public',
-  module: publicModule({ settings: publicSettingsFromEnv(process.env, authSettingsFromEnv(process.env).smtp), mail: processMail }),
+  module: publicModule({ settings: processPublicSettings(process.env), mail: processMail }),
 };

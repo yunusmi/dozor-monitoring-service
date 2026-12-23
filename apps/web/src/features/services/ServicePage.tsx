@@ -22,7 +22,7 @@ import { messages } from './messages';
 import { leaveNotice, useNotice } from './notice';
 import { DOT_LABEL, typeLabelKey } from './present';
 import type { ServicesSource } from './source';
-import { isForbidden, useAllServices, useRefreshServices, useService } from './useServices';
+import { isForbidden, useAllServices, useRefreshServices, useService, useServiceLists } from './useServices';
 import { useServicesSource } from './useSource';
 import './services.css';
 
@@ -47,6 +47,7 @@ export function ServiceView({ source, deploys, serviceId, now, listPath = '/serv
   const { company, environment } = useSession();
   const navigate = useNavigate();
   const refresh = useRefreshServices();
+  const lists = useServiceLists();
   const envId = environment?.id ?? null;
   const query = useService(source, serviceId, envId);
   const all = useAllServices(source, query.isSuccess);
@@ -70,6 +71,9 @@ export function ServiceView({ source, deploys, serviceId, now, listPath = '/serv
   const addressEnv = envId !== null && envs.some((e) => e.id === envId) ? envId : (envs[0]?.id ?? null);
 
   const deleted = async (): Promise<void> => {
+    // the cached lists lose it before the list is shown, so no link to it is there while they are read again; reading first would
+    // turn this screen into "not found" under the person
+    lists.drop(service.id);
     // the screen of the service is over: the list says what happened (the router moves the focus to the main region)
     leaveNotice(company?.id ?? '', { kind: 'services' }, t('deleteServiceDone', { name: service.name }));
     await navigate({ to: listPath });
@@ -134,7 +138,7 @@ export function ServiceView({ source, deploys, serviceId, now, listPath = '/serv
           { id: 'deps', label: t('tabDeps'), panel: <DepsTab source={source} service={service} /> },
           { id: 'ssl', label: t('tabSsl'), panel: <SslTab source={source} serviceId={service.id} envId={envId} mayChange={mayChange} /> },
           { id: 'deploys', label: t('tabDeploys'), panel: <DeploysList source={deploys} serviceId={service.id} name={service.name} /> },
-          { id: 'history', label: t('tabHistory'), panel: <HistoryTab source={source} serviceId={service.id} envId={envId} now={clock} /> },
+          { id: 'history', label: t('tabHistory'), panel: <HistoryTab source={source} serviceId={service.id} name={service.name} envId={envId} now={clock} /> },
         ]}
       />
 

@@ -39,9 +39,13 @@ export function SslTab({ source, serviceId, envId, mayChange = false }: { source
     return <EmptyState className="svc-empty" icon={<ShieldCheck size={30} />} titleLevel={3} title={t('sslEmptyTitle')} description={t('sslEmptyText')} />;
   }
   return (
-    <ul className="svc-list" aria-label={t('sslListLabel')}>
-      {rows.map((row) => (row.ssl === null ? null : <CertRow key={row.id} source={source} row={row} ssl={row.ssl} serviceId={serviceId} envId={envId} mayChange={mayChange} />))}
-    </ul>
+    <>
+      {/* no environment in view: no result speaks for a certificate; said once here, not "no data" on every row */}
+      {envId === null && <p className="svc-quiet">{t('sslNoEnv')}</p>}
+      <ul className="svc-list" aria-label={t('sslListLabel')}>
+        {rows.map((row) => (row.ssl === null ? null : <CertRow key={row.id} source={source} row={row} ssl={row.ssl} serviceId={serviceId} envId={envId} mayChange={mayChange} />))}
+      </ul>
+    </>
   );
 }
 
@@ -88,7 +92,7 @@ function CertRow({ source, row, ssl, serviceId, envId, mayChange }: CertRowProps
             {ct('certErrorText')} <Button variant="ghost" onClick={() => { void query.refetch(); }}>{ct('certRetry')}</Button>
           </span>
         )}
-        {view !== null && texts !== null && (
+        {envId !== null && view !== null && texts !== null && (
           <span className={`svc-meta svc-cert-${texts.tone}`}>
             {texts.meta}
             {view.source !== 'none' && <span className="svc-cert-at"> · {ct('certAt', { date: format.dateTime(view.at) })}</span>}

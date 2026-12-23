@@ -1,5 +1,5 @@
 // T-389: S3 deletes a service and a check and changes the address of the service per environment.
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
@@ -45,12 +45,12 @@ const dialog = (name: string | RegExp) => screen.findByRole('alertdialog', { nam
 describe('role gating', () => {
   it('an owner may edit, delete and change the address; a viewer sees none of it', async () => {
     await openGateway();
-    expect(screen.getByRole('button', { name: 'Удалить' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Удалить сервис' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Изменить адрес' })).toBeTruthy();
     cleanup();
     await openGateway({ role: 'viewer' });
     await screen.findByRole('table', { name: 'Эндпоинты' });
-    expect(screen.queryByRole('button', { name: 'Удалить' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Удалить сервис' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Изменить адрес' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Действия с проверкой/ })).toBeNull();
   });
@@ -58,7 +58,7 @@ describe('role gating', () => {
   it('an engineer limited to production cannot change a service that also lives in staging (Q-51 item 6)', async () => {
     await openGateway({ role: 'engineer', unrestrictedScope: false, environments: [{ id: PROD.id, key: PROD.key, name: PROD.key }] });
     await screen.findByRole('table', { name: 'Эндпоинты' });
-    expect(screen.queryByRole('button', { name: 'Удалить' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Удалить сервис' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Изменить адрес' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Действия с проверкой/ })).toBeNull();
   });
@@ -67,7 +67,7 @@ describe('role gating', () => {
 describe('S3: delete the service', () => {
   it('says what goes with it, starts on Cancel, and Cancel deletes nothing', async () => {
     const { source } = await openGateway();
-    const opener = screen.getByRole('button', { name: 'Удалить' });
+    const opener = screen.getByRole('button', { name: 'Удалить сервис' });
     opener.focus();
     fireEvent.click(opener);
     const box = await dialog('Удалить сервис «gateway»?');
@@ -87,7 +87,7 @@ describe('S3: delete the service', () => {
 
   it('deletes, goes to the list, which says so, and the service is gone from it', async () => {
     const { source, app } = await openGateway();
-    fireEvent.click(screen.getByRole('button', { name: 'Удалить' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить сервис' }));
     fireEvent.click(within(await dialog(/gateway/)).getByRole('button', { name: 'Удалить сервис' }));
     await screen.findByRole('heading', { name: 'Сервисы', level: 1 });
     expect(app.app.router.state.location.pathname).toBe('/probe');
@@ -102,13 +102,13 @@ describe('S3: delete the service', () => {
   it('a Terraform service warns that the next apply may bring it back', async () => {
     const rows = ROWS.map((r) => (r.id === GATEWAY?.id ? { ...r, managed_by: 'terraform' } : r));
     await openGateway(OWNER, {}, rows);
-    fireEvent.click(screen.getByRole('button', { name: 'Удалить' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить сервис' }));
     expect((await dialog(/gateway/)).textContent).toContain('управляется Terraform');
   });
 
   it('an unknown outcome says it may be deleted and stays; the repeat finishes the job', async () => {
     const { source, app } = await openGateway(OWNER, failing('remove', serverError(503, 'unavailable'), new TypeError('Failed to fetch')));
-    fireEvent.click(screen.getByRole('button', { name: 'Удалить' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить сервис' }));
     const box = await dialog(/gateway/);
     const submit = within(box).getByRole('button', { name: 'Удалить сервис' });
     fireEvent.click(submit);
@@ -127,14 +127,14 @@ describe('S3: delete the service', () => {
 
   it('gone already (404) is done; no right (403) says so and deletes nothing', async () => {
     const gone = await openGateway(OWNER, failing('remove', serverError(404, 'not_found')));
-    fireEvent.click(screen.getByRole('button', { name: 'Удалить' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить сервис' }));
     fireEvent.click(within(await dialog(/gateway/)).getByRole('button', { name: 'Удалить сервис' }));
     await screen.findByRole('heading', { name: 'Сервисы', level: 1 });
     expect(gone.app.app.router.state.location.pathname).toBe('/probe');
     cleanup();
 
     const refused = await openGateway(OWNER, failing('remove', serverError(403, 'env_scope_denied')));
-    fireEvent.click(screen.getByRole('button', { name: 'Удалить' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить сервис' }));
     const box = await dialog(/gateway/);
     fireEvent.click(within(box).getByRole('button', { name: 'Удалить сервис' }));
     const alert = await within(box).findByRole('alert');
@@ -142,6 +142,57 @@ describe('S3: delete the service', () => {
     expect(alert.textContent).toContain('нет права');
     expect(refused.source.rows().some((r) => r.id === GATEWAY?.id)).toBe(true);
     expect(refused.app.app.router.state.location.pathname).toBe(`/probe/${GATEWAY?.id ?? ''}`);
+  });
+
+  it('a 404 the API did not name (a proxy, an unknown route) is a refusal, never "deleted"', async () => {
+    const { source, app } = await openGateway(OWNER, failing('remove', serverError(404, 'unknown_code')));
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить сервис' }));
+    const box = await dialog(/gateway/);
+    fireEvent.click(within(box).getByRole('button', { name: 'Удалить сервис' }));
+    expect((await within(box).findByRole('alert')).textContent).toContain('Не получилось удалить');
+    expect(app.app.router.state.location.pathname).toBe(`/probe/${GATEWAY?.id ?? ''}`);
+    expect(source.rows().some((r) => r.id === GATEWAY?.id)).toBe(true);
+  });
+
+  it('an unknown outcome that did delete: the lists are read again, the screen of the service stays under the dialog', async () => {
+    const { source, app } = await openGateway();
+    const remove = source.remove.bind(source);
+    vi.spyOn(source, 'remove').mockImplementationOnce(async (id) => { await remove(id); throw serverError(503, 'unavailable'); });
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить сервис' }));
+    const box = await dialog(/gateway/);
+    const before = source.calls.list.length;
+    fireEvent.click(within(box).getByRole('button', { name: 'Удалить сервис' }));
+    expect((await within(box).findByRole('alert')).textContent).toContain('мог уже удалиться');
+    await waitFor(() => { expect(source.calls.list.length).toBeGreaterThan(before); });
+    // not "not found": the service's own screen is not read again under the open dialog
+    expect(document.querySelector('h1')?.textContent).toContain('gateway');
+    expect(screen.getByRole('alertdialog')).toBe(box);
+    expect(app.app.router.state.location.pathname).toBe(`/probe/${GATEWAY?.id ?? ''}`);
+    // the repeat finds it gone (404 not_found): done
+    fireEvent.click(within(box).getByRole('button', { name: 'Удалить сервис' }));
+    await screen.findByRole('heading', { name: 'Сервисы', level: 1 });
+    expect(app.app.router.state.location.pathname).toBe('/probe');
+  });
+
+  it('a list seen before never offers the deleted service, not even while it is read again', async () => {
+    const source = createFakeServicesSource(ROWS);
+    const app = await renderServices(source, OWNER, '/probe');
+    expect(await screen.findByRole('link', { name: 'gateway' })).toBeTruthy();
+    await act(async () => { await app.app.router.navigate({ to: `/probe/${GATEWAY?.id ?? ''}` }); });
+    await screen.findByRole('heading', { name: /gateway/, level: 1 });
+    // from now on the lists are read slowly: what the list shows first is the cache
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const list = source.list.bind(source);
+    vi.spyOn(source, 'list').mockImplementation(async (envId, signal) => { await held; return list(envId, signal); });
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить сервис' }));
+    fireEvent.click(within(await dialog(/gateway/)).getByRole('button', { name: 'Удалить сервис' }));
+    const table = await screen.findByRole('table', { name: 'Сервисы: Приложения' });
+    expect(within(table).getByRole('link', { name: 'auth' })).toBeTruthy();
+    expect(within(table).queryByRole('link', { name: 'gateway' })).toBeNull();
+    release();
+    await waitFor(() => { expect(source.calls.list.length).toBeGreaterThan(1); });
+    expect(screen.queryByRole('link', { name: 'gateway' })).toBeNull();
   });
 });
 
@@ -191,6 +242,21 @@ describe('S3: delete a check from the ⋮ of its row', () => {
     fireEvent.click(within(box).getByRole('button', { name: 'Удалить проверку' }));
     await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
     await waitFor(() => { expect(screen.getByRole('table', { name: 'Эндпоинты' }).textContent).not.toContain('/push-api/health'); });
+  });
+
+  it('an unknown outcome that did delete: the endpoints are read again behind the dialog, which stays and says so', async () => {
+    const source = createFakeServicesSource(ROWS);
+    const removeCheck = source.removeCheck.bind(source);
+    vi.spyOn(source, 'removeCheck').mockImplementationOnce(async (id) => { await removeCheck(id); throw serverError(500, 'internal'); });
+    await renderServices(source, OWNER, `/probe/${GATEWAY?.id ?? ''}`);
+    const table = await screen.findByRole('table', { name: 'Эндпоинты' });
+    fireEvent.click(within(table).getByRole('button', { name: 'Действия с проверкой GET /push-api/health' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Удалить' }));
+    const box = await dialog('Удалить проверку GET /push-api/health?');
+    fireEvent.click(within(box).getByRole('button', { name: 'Удалить проверку' }));
+    expect((await within(box).findByRole('alert')).textContent).toContain('могла уже удалиться');
+    await waitFor(() => { expect(screen.getByRole('table', { name: 'Эндпоинты' }).textContent).not.toContain('/push-api/health'); });
+    expect(screen.getByRole('alertdialog')).toBe(box);
   });
 
   it('a refusal is said in the dialog and nothing changes', async () => {

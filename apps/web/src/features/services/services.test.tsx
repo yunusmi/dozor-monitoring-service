@@ -232,6 +232,7 @@ describe('S3 a service and its tabs', () => {
     expect(text).toContain('в порядке');
     expect(within(list).getByRole('progressbar', { name: '75 дней' }).getAttribute('aria-valuenow')).toBe('83');
     expect(list.querySelector('.dz-tag-accent')).toBeNull();
+    expect(screen.queryByText(/Выберите окружение: сертификат/)).toBeNull();
     // the results of the check in the environment of the session, judged only by where the check runs from now
     expect(source.calls.latest).toEqual([{ checkId: '00000000-0000-4000-8000-000000000203', envId: PROD.id, locations: ['fra'] }]);
   });
@@ -299,6 +300,18 @@ describe('S3 a service and its tabs', () => {
     expect(within(list).queryByRole('alert')).toBeNull();
   });
 
+  it('SSL: with no environment in view it says once to choose one, reads nothing and never shows a certificate as valid', async () => {
+    const source = await openOne({ ...OWNER, environments: [] });
+    fireEvent.click(screen.getByRole('tab', { name: 'SSL' }));
+    const list = await screen.findByRole('list', { name: 'Сертификаты сервиса' });
+    expect(screen.getAllByText('Выберите окружение: сертификат читается по результатам проверок в нём.')).toHaveLength(1);
+    expect(list.textContent).toContain('gateway.padelapp.club');
+    expect(list.textContent).not.toContain('нет данных о сертификате');
+    expect(list.textContent).not.toContain('в порядке');
+    expect(list.querySelector('.dz-tag')).toBeNull();
+    expect(source.calls.latest).toEqual([]);
+  });
+
   const TODAY: Member = { ...OWNER, now: new Date('2026-12-03T12:00:00Z') };
   const deployItems = (n: number): HistoryItem[] =>
     Array.from({ length: n }, (_, i) => ({ kind: 'deploy', id: `00000000-0000-4000-8000-${String(700 + i).padStart(12, '0')}`, at: new Date(Date.UTC(2026, 11, 1, 12 - (i % 12))).toISOString(), envId: PROD.id, version: `v${String(i + 1)}`, deployedBy: 'ci', source: 'ci' }));
@@ -321,8 +334,12 @@ describe('S3 a service and its tabs', () => {
       expect.stringMatching(/^27 нояб\.?INC-144 · рост 5xx после 1\.4\.048 мин$/),
       expect.stringMatching(/^27 нояб\.?Деплой 1\.4\.0 · github-actionsиз CI$/),
       expect.stringMatching(/^12 нояб\.?Плановые работы · API-шлюз20 мин$/),
-      expect.stringMatching(/^3 нояб\.?Проверка GET \/push-api\/health изменена: timeout_ms, expectучастник$/),
+      // a setting is named in the words of the form; a name this version does not know stays as the API sent it
+      expect.stringMatching(/^3 нояб\.?Проверка GET \/push-api\/health изменена: таймаут, expectучастник$/),
     ]);
+    // the heading of the mockup, an h2 like the one of the Deploys tab, with the uptime in its row
+    const heading = screen.getByRole('heading', { level: 2, name: 'История · gateway' });
+    expect(heading.parentElement?.textContent).toMatch(/99,93\s?% за 90 дней/);
     expect(within(events).getByRole('link', { name: 'INC-147 · /push-api/health → 503' }).getAttribute('href')).toBe('/incidents/INC-147');
     // one request was enough (5 items, no cursor)
     expect(source.calls.history).toEqual([{ serviceId: GATEWAY?.id, envId: PROD.id, cursor: null }]);
@@ -410,6 +427,7 @@ describe('S3 a service and its tabs', () => {
     await openOne(TODAY, { history: { [GATEWAY?.id ?? '']: { uptime: null, days: [], items: [] } } });
     fireEvent.click(screen.getByRole('tab', { name: 'История' }));
     expect(await screen.findByText('Истории пока нет')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'История · gateway' })).toBeTruthy();
     cleanup();
     await openOne(TODAY, { history: { [GATEWAY?.id ?? '']: { uptime: 100, days: historyDays('2026-12-03'), items: [] } } });
     fireEvent.click(screen.getByRole('tab', { name: 'История' }));
@@ -419,6 +437,58 @@ describe('S3 a service and its tabs', () => {
     await openOne(TODAY, { fail: (c) => (c === 'history' ? new Error('boom') : null) });
     fireEvent.click(screen.getByRole('tab', { name: 'История' }));
     expect(await screen.findByText('Не удалось загрузить раздел', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'История · gateway' })).toBeTruthy();
+  });
+
+  it('history: every setting of a check the API names is said in words, each once; an unknown name stays raw; English too', async () => {
+    const changed: HistoryItem = {
+      kind: 'check_change', id: '00000000-0000-4000-8000-000000000998', at: '2026-12-02T10:00:00Z', checkId: '00000000-0000-4000-8000-000000000203',
+      change: 'updated', checkKind: 'http', name: 'GET /health', actor: 'user',
+      // as the API sends them: sorted by name; `constructor` must not find a property of Object
+      fields: ['config', 'constructor', 'env_ids', 'flap_m', 'flap_n', 'interval_s', 'min_locations', 'run_from', 'severity', 'timeout_ms'],
+    };
+    const history = { [GATEWAY?.id ?? '']: { uptime: 99.5, days: historyDays('2026-12-03'), items: [changed] } };
+    await openOne(TODAY, { history });
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    const events = await screen.findByRole('list', { name: 'События сервиса' });
+    expect(events.textContent).toContain('Проверка GET /health изменена: параметры, constructor, окружения, порог флаппинга, интервал, точек для подтверждения, откуда проверять, важность при сбое, таймаут');
+    cleanup();
+    await openOne({ ...TODAY, locale: 'en' }, { history });
+    fireEvent.click(screen.getByRole('tab', { name: 'History' }));
+    expect((await screen.findByRole('list', { name: 'Events of the service' })).textContent)
+      .toContain('Check GET /health changed: settings, constructor, environments, flapping threshold, interval, locations to confirm, locations, severity on failure, timeout');
+    expect(screen.getByRole('heading', { level: 2, name: 'History · gateway' })).toBeTruthy();
+  });
+
+  it('history: a check deleted or a deploy marked here reads the history again when the tab is back (inside its 60 s)', async () => {
+    const source = await openOne(TODAY);
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    await screen.findByRole('list', { name: 'События сервиса' });
+    expect(source.calls.history).toHaveLength(1);
+    // back within the stale time with no change: nothing is read
+    fireEvent.click(screen.getByRole('tab', { name: 'Эндпоинты' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    await screen.findByRole('list', { name: 'События сервиса' });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(source.calls.history).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Эндпоинты' }));
+    const table = await screen.findByRole('table', { name: 'Эндпоинты' });
+    fireEvent.click(within(table).getByRole('button', { name: 'Действия с проверкой GET /push-api/health' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Удалить' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Удалить проверку' }));
+    await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    await waitFor(() => { expect(source.calls.history).toHaveLength(2); });
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Деплои' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Отметить деплой' }));
+    const mark = await screen.findByRole('dialog', { name: 'Отметить деплой' });
+    fireEvent.change(within(mark).getByLabelText(/^Версия/), { target: { value: '1.4.3' } });
+    fireEvent.click(within(mark).getByRole('button', { name: 'Отметить' }));
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    fireEvent.click(screen.getByRole('tab', { name: 'История' }));
+    await waitFor(() => { expect(source.calls.history).toHaveLength(3); });
   });
 
   it('deploys (K5) are a tab of the service, in the order of the mockup, read for the environment in view', async () => {

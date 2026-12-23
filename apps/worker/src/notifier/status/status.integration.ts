@@ -369,6 +369,7 @@ describe('status page Telegram and webhook subscribers (T-381)', () => {
     const { c } = s;
     const ids = { chat: uuidv7(), pending: uuidv7(), stopped: uuidv7(), hook: uuidv7() };
     const updateId = uuidv7();
+    const hookIssued = Date.now() - HOUR;
     await app.tenant(c.orgId, async ({ query }) => {
       const add = (id: string, type: string, value: string, confirmed: Date | null) =>
         query('INSERT INTO subscribers (org_id, id, page_id, type, value, component_ids, confirmed_at) VALUES ($1, $2, $3, $4, $5, $6::uuid[], $7)', [c.orgId, id, s.pageId, type, value, [], confirmed]);
@@ -378,6 +379,9 @@ describe('status page Telegram and webhook subscribers (T-381)', () => {
       await add(ids.stopped, 'telegram', '123456789', new Date(Date.now() - HOUR));
       await query('UPDATE subscribers SET unsubscribed_at = now() WHERE org_id = $1 AND id = $2', [c.orgId, ids.stopped]);
       await add(ids.hook, 'webhook', `${base}/hook`, new Date());
+      // as the API leaves a confirmed URL: the issue time of its confirming request (the secret's input)
+      const hookRef = { orgId: c.orgId, pageId: s.pageId, subscriberId: ids.hook };
+      await query('UPDATE subscribers SET confirm_hash = $3, confirm_issued_at = $4 WHERE org_id = $1 AND id = $2', [c.orgId, ids.hook, webhookConfirmLink(KEYS, hookRef, hookIssued).hash, new Date(hookIssued)]);
       await query("INSERT INTO status_updates (org_id, id, page_id, state, message) VALUES ($1, $2, $3, 'identified', 'Смотрим')", [c.orgId, updateId, s.pageId]);
       await query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'status_email', $2::jsonb)", [c.orgId, JSON.stringify({ v: 1, source: 'status_update', pageId: s.pageId, updateId })]);
     });
@@ -395,8 +399,8 @@ describe('status page Telegram and webhook subscribers (T-381)', () => {
     // Webhook: one POST, signed with the subscriber's own secret
     expect(received).toHaveLength(1);
     expect(received[0]?.headers['x-dozor-event']).toBe('status.update');
-    expect(signedWith(received[0], statusWebhookSecret(KEYRING, { orgId: c.orgId, pageId: s.pageId, subscriberId: ids.hook }).expose())).toBe(true);
-    expect(signedWith(received[0], statusWebhookSecret(KEYRING, { orgId: c.orgId, pageId: s.pageId, subscriberId: ids.chat }).expose())).toBe(false);
+    expect(signedWith(received[0], statusWebhookSecret(KEYRING, { orgId: c.orgId, pageId: s.pageId, subscriberId: ids.hook, confirmIssuedAtMs: hookIssued }).expose())).toBe(true);
+    expect(signedWith(received[0], statusWebhookSecret(KEYRING, { orgId: c.orgId, pageId: s.pageId, subscriberId: ids.chat, confirmIssuedAtMs: hookIssued }).expose())).toBe(false);
     const body = JSON.parse(received[0]?.body ?? '{}') as Record<string, unknown>;
     expect(body).toMatchObject({ event: 'status.update', page: { name: 'Acme' } });
     expect(received[0]?.body).not.toContain('signing_secret');
@@ -432,7 +436,7 @@ describe('status page Telegram and webhook subscribers (T-381)', () => {
     expect(received).toHaveLength(1);
     expect(received[0]?.headers['x-dozor-event']).toBe('subscription.confirm');
     const body = JSON.parse(received[0]?.body ?? '{}') as { confirm?: { token?: string; url?: string }; signing_secret?: string };
-    const secret = statusWebhookSecret(KEYRING, ref).expose();
+    const secret = statusWebhookSecret(KEYRING, { ...ref, confirmIssuedAtMs: issuedAt }).expose();
     expect(body.signing_secret).toBe(secret);
     expect(signedWith(received[0], secret)).toBe(true);
     // the token the API checks at /subscriptions/confirm: its hash is the stored one

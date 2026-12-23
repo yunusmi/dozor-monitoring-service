@@ -326,10 +326,13 @@ describe('public status API', () => {
     expect(limited.headers.get('retry-after')).not.toBeNull();
   });
 
-  it('subscribe refusals: an unknown component, telegram not yet, an expired confirm link', async () => {
+  it('subscribe refusals: an unknown component, telegram without the shared bot, an expired confirm link', async () => {
     const email = `x-${randomUUID().slice(0, 6)}@example.com`;
     expect((await call(`/public/v1/${slug}/subscribe`, { method: 'POST', user: null, body: { type: 'email', value: email, component_ids: [randomUUID()] } })).body.error).toMatchObject({ code: 'validation_failed', field: 'body.component_ids' });
-    expect((await call(`/public/v1/${slug}/subscribe`, { method: 'POST', user: null, body: { type: 'telegram', value: '@me', component_ids: [] } })).body.error?.code).toBe('unsupported');
+    // T-381: telegram is supported, but this module has no shared bot (TELEGRAM_BOT_USERNAME and its secret): 503, nothing written
+    const telegram = await call(`/public/v1/${slug}/subscribe`, { method: 'POST', user: null, body: { type: 'telegram', value: '@me', component_ids: [] } });
+    expect(telegram.status).toBe(503);
+    expect(telegram.body.error?.code).toBe('unavailable');
     expect((await call(`/public/v1/${slug}/subscribe`, { method: 'POST', user: null, body: { type: 'email', value: email, component_ids: [] } })).status).toBe(202);
     const token = new URL(mailer.sent.at(-1)?.confirmUrl ?? 'https://x').searchParams.get('confirm') ?? '';
     now = new Date(now.getTime() + 7 * 86_400_000);

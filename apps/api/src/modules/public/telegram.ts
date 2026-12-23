@@ -107,11 +107,12 @@ export interface StartDeps {
 /**
  * `ignored`: not our code (the other readers of /start go on); `refused`: our code where it confirms nothing (no answer); the rest is
  * answered in the chat: `subscribed` / `updated` with the page name, `invalid` (unknown, used, superseded or gone), `expired`, `full`
- * (the page holds SUBSCRIBERS_PER_PAGE), `limited` (too many codes from this chat), `unavailable` (subscriptions off on the page).
+ * (the page holds SUBSCRIBERS_PER_PAGE), `limited` (too many codes from this chat), `unavailable` (subscriptions off on the page),
+ * `changed` (every component chosen in the request was removed from the page meanwhile; the request is not widened to the whole page).
  */
 export type StartAnswer =
   | { readonly result: 'subscribed' | 'updated'; readonly page: string }
-  | { readonly result: 'invalid' | 'expired' | 'full' | 'limited' | 'unavailable' };
+  | { readonly result: 'invalid' | 'expired' | 'full' | 'limited' | 'unavailable' | 'changed' };
 export type StartOutcome = StartAnswer | { readonly result: 'ignored' } | { readonly result: 'refused' };
 
 /** Injection token of the StatusTelegram of the process (provided and exported by the global public module). */
@@ -163,7 +164,18 @@ export class StatusTelegram {
       if (deps.now.getTime() - issued.getTime() >= TELEGRAM_CONFIRM_TTL_SECONDS * 1000) return { result: 'expired' };
       const options: unknown = page['options'];
       if (typeof options === 'object' && options !== null && Reflect.get(options, 'subscriptions') === false) return { result: 'unavailable' };
-      const components = uuidList(pending['component_ids']);
+      // Review I-4: a component chosen in the request may have been removed within the code's lifetime. Only those still on the page
+      // are kept (locked KEY SHARE like the trigger subscribers_refs does, so none goes before the write); otherwise the insert would
+      // fail with foreign_key_violation, the webhook would answer 5xx and Telegram would send the update again and again.
+      const chosen = uuidList(pending['component_ids']);
+      let components: string[] = [];
+      if (chosen.length > 0) {
+        const still = await query('SELECT id FROM status_components WHERE org_id = $1 AND page_id = $2 AND id = ANY($3::uuid[]) FOR KEY SHARE', [orgId, pageId, chosen]);
+        const present = new Set(still.map((row) => str(row, 'id').toLowerCase()));
+        components = chosen.filter((id) => present.has(id));
+        // none left: never widened to the whole page (an empty choice)
+        if (components.length === 0) return { result: 'changed' };
+      }
       const [own] = await query(
         "SELECT id, confirmed_at, unsubscribed_at FROM subscribers WHERE org_id = $1 AND page_id = $2 AND type = 'telegram' AND value = $3 FOR NO KEY UPDATE",
         [orgId, pageId, chatId],
@@ -220,6 +232,7 @@ const TEXTS: Readonly<Record<Language, Readonly<Record<StartAnswer['result'], (p
     full: () => 'Эта страница статуса больше не принимает подписчиков.',
     limited: () => 'Слишком много попыток. Попробуйте позже.',
     unavailable: () => 'Эта страница статуса сейчас не принимает подписки.',
+    changed: () => 'Выбранных компонентов больше нет на странице статуса. Подпишитесь ещё раз.',
   },
   en: {
     subscribed: (page) => `Dozor: you are subscribed to updates of "${page}". Every message has a link to unsubscribe.`,
@@ -229,6 +242,7 @@ const TEXTS: Readonly<Record<Language, Readonly<Record<StartAnswer['result'], (p
     full: () => 'This status page takes no more subscribers.',
     limited: () => 'Too many attempts. Try again later.',
     unavailable: () => 'This status page takes no subscriptions now.',
+    changed: () => 'The components you chose are no longer on the status page. Subscribe again.',
   },
 };
 

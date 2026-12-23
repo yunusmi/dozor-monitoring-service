@@ -61,19 +61,27 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
   before the account link of T-372 and T-425: an update not on the shared bot or a code not of this format is left to the link flow
   (`ignored`); a group, a channel, a bot sender, a forwarded post or a chat that is not its sender is refused silently; per chat
   `SUBSCRIBE_LIMITS.telegramChat` (PLACEHOLDER 5/h). Then, in the company's scope and the same lock order as an address: the pending
-  row FOR UPDATE with its hash checked again, the expiry (refused at it), the page's subscriptions switch, the cap (`full`); the chat's
+  row FOR UPDATE with its hash checked again, the expiry (refused at it), the page's subscriptions switch, the chosen components that
+  are still on the page (locked KEY SHARE; removed ones dropped, and when none is left the chat is told `changed` and nothing is
+  written, never widened to the whole page: review I-4), the cap (`full`); the chat's
   own row is inserted or confirmed again with the pending row's components, and the pending row deleted (dozor_app may not change
   `value`). The answer in the chat names the page (control and bidi characters dropped, 40 code points) in RU or EN by the user's
   language, within the 200 characters of the webhook answer; it carries no unsubscribe link (every update does). Mail links never
   confirm a Telegram row (`confirmV2` skips them).
-- Webhook (T-381): `value` is an http(s) URL without credentials, its fragment dropped, at most `MAX_URL_LENGTH`; the worker decides
-  which schemes, addresses and ports it really calls (its SSRF policy: resolved addresses, no redirects followed). Per host
-  `SUBSCRIBE_LIMITS.webhookHost` (PLACEHOLDER 10/h, the host hashed). The row is kept like an address's; a pending or stopped one gets
+- Webhook (T-381): `value` is an http(s) URL without credentials, its fragment dropped, its host lower case without final dots (the
+  stored URL and the limit key alike), at most `MAX_URL_LENGTH`; the worker decides which schemes, addresses and ports it really calls
+  (its SSRF policy: resolved addresses, no redirects followed). Limits (review I-1, both PLACEHOLDER, keys hashed): per page and host
+  `SUBSCRIBE_LIMITS.webhookHost` (10/h), checked first, so one page's flood never locks a shared host (a hook service) out of the
+  other pages; then per host on all pages `webhookHostAll` (100/h), the ceiling of what all pages together may ask of one host.
+  Subdomains are separate hosts (no public suffix list). The row is kept like an address's; a pending or stopped one gets
   a new `confirm_hash` and `confirm_issued_at` and an outbox row `status_email` with subject `webhook_confirm` in the same
   transaction; a confirmed one gets `webhook_manage`. The confirmation token is an HMAC of the ids and the issue time under the first
   key of STATUS_LINK_KEYS (`webhookConfirmLink`), so neither it nor the signing secret is stored or put into the outbox; the worker
   makes both again. The receiver confirms by POSTing the token to `/subscriptions/confirm` (or opening its `url`). The signing secret
-  is per subscriber, derived from the keyring (`statusWebhookSecret`, label `dozor/v1/mac/status-webhook`).
+  is per subscriber and confirming request, derived from the keyring (`statusWebhookSecret`, label `dozor/v1/mac/status-webhook`) and
+  the `confirm_issued_at` the confirm leaves on the row (review I-2): a stop clears it and a new request sets another, so a URL
+  subscribed again gets a new secret and the old one stops verifying. A confirmed URL asking again gets its current secret again
+  (`subscription.active`); accepted (review I-3): it is sent only to the subscribed URL itself, which already holds it.
 - Telegram and webhook rows hold a place of `SUBSCRIBERS_PER_PAGE` like an address once confirmed; a full page answers 409 to them too.
 
 - Custom domain (domains.ts): `{host}` is a Host value as a browser sent it; it is lower-cased, its port and final dot dropped, then

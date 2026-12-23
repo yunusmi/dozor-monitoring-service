@@ -25,8 +25,16 @@ export const SNAPSHOTS = Symbol('dozor.public.snapshots');
 export const PUBLIC_SETTINGS = Symbol('dozor.public.settings');
 export const SUBSCRIPTION_MAILER = Symbol('dozor.public.mailer');
 export const EMAIL_LIMITER = Symbol('dozor.public.email-limiter');
-/** T-381: subscriptions per webhook host (SUBSCRIBE_LIMITS.webhookHost). */
+/** T-381: subscriptions per webhook host (`HostLimiters`). */
 export const HOST_LIMITER = Symbol('dozor.public.host-limiter');
+
+/** T-381 review I-1: the two limits of webhook subscriptions per host. */
+export interface HostLimiters {
+  /** Per page and host (SUBSCRIBE_LIMITS.webhookHost), checked first. */
+  readonly perPage: RateLimiter;
+  /** Per host on all pages (SUBSCRIBE_LIMITS.webhookHostAll), the higher ceiling. */
+  readonly all: RateLimiter;
+}
 export const DOMAINS = Symbol('dozor.public.domains');
 /** The most subscribers a page holds (settings.ts SUBSCRIBERS_PER_PAGE, checked by `subscriberCap`). */
 export const SUBSCRIBER_CAP = Symbol('dozor.public.subscriber-cap');
@@ -84,7 +92,11 @@ const placesHeld = (tenant: TenantScope<ApiModels>, pageId: string, cap: number)
 const pageFull = (): ApiError => new ApiError('limit_reached', 'this page takes no more subscribers');
 
 const emailKey = (email: string): string => createHash('sha256').update(`dozor/status/subscribe\n${email}`).digest('base64url');
-const hostKey = (host: string): string => createHash('sha256').update(`dozor/status/subscribe-host\n${host}`).digest('base64url');
+/** The limit keys of a webhook host (normal form of `webhookTarget`): per page and host, and per host on all pages. */
+export function hostKeys(pageId: string, host: string): { readonly perPage: string; readonly all: string } {
+  const key = (text: string): string => createHash('sha256').update(text).digest('base64url');
+  return { perPage: key(`dozor/status/subscribe-host/page\n${pageId}\n${host}`), all: key(`dozor/status/subscribe-host\n${host}`) };
+}
 const invalidLink = (): ApiError => new ApiError('token_invalid', 'the link is not valid');
 
 /** The outbox kind of status page messages (status/updates.ts STATUS_EMAIL_KIND; every channel since T-381, the name is historical). */
@@ -110,20 +122,25 @@ export function webhookSubscriptionPayload(pageId: string, subscriberId: string,
 /**
  * A webhook URL as it is stored and called: the URL of the contract (a plain http(s) URL without credentials) in its normal form,
  * without the fragment (a client never sends it). Whether its host may be called is the worker's (http.ts: resolved addresses, no
- * redirects, the allowed schemes); a URL the worker refuses fails its confirmation and is never confirmed.
+ * redirects, the allowed schemes); a URL the worker refuses fails its confirmation and is never confirmed. The host is in its normal
+ * form (review I-1): lower case (the URL parser's), final dots dropped, so `HOOKS.example.` and `hooks.example` are one URL and one
+ * limit key.
  */
 export function webhookTarget(value: string): { readonly url: string; readonly host: string } {
+  const refuse = (): ApiError => new ApiError('validation_failed', 'not a webhook URL', { field: 'body.value' });
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    throw new ApiError('validation_failed', 'not a webhook URL', { field: 'body.value' });
+    throw refuse();
   }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw refuse();
   url.hash = '';
-  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username !== '' || url.password !== '' || url.hostname === '' || url.href.length > MAX_URL_LENGTH) {
-    throw new ApiError('validation_failed', 'not a webhook URL', { field: 'body.value' });
-  }
-  return { url: url.href, host: url.hostname };
+  const host = url.hostname.toLowerCase().replace(/\.+$/, '');
+  if (host === '' || host.startsWith('.')) throw refuse();
+  if (host !== url.hostname) url.hostname = host;
+  if (url.username !== '' || url.password !== '' || url.hostname !== host || url.href.length > MAX_URL_LENGTH) throw refuse();
+  return { url: url.href, host };
 }
 
 /** The page of a slug, for a write: its company, id, name and options (subscriptions on or off). */
@@ -210,7 +227,7 @@ export function publicController(set: PublicSet): Type<unknown> {
       @Inject(CLOCK) private readonly clock: Clock,
       @Inject(DOMAINS) private readonly domains: DomainCache,
       @Inject(SUBSCRIBER_CAP) private readonly cap: number,
-      @Inject(HOST_LIMITER) private readonly hosts: RateLimiter,
+      @Inject(HOST_LIMITER) private readonly hosts: HostLimiters,
     ) {}
 
     @Route(set.status)
@@ -357,9 +374,13 @@ export function publicController(set: PublicSet): Type<unknown> {
       const { linkKeys, publicUrl } = this.settings;
       if (linkKeys === null || publicUrl === null) throw new ApiError('unavailable', 'webhook subscriptions are not available');
       const target = webhookTarget(value);
-      this.hosts.check(hostKey(target.host), this.clock().getTime());
       const page = await findPage(ctx, ctx.params.page);
       if (!page.subscriptions) throw new ApiError('unsupported', 'this page takes no subscriptions');
+      // Review I-1: per page and host first, so one page's flood spends at most its own share of the host's ceiling on all pages
+      const keys = hostKeys(page.id, target.host);
+      const nowMs = this.clock().getTime();
+      this.hosts.perPage.check(keys.perPage, nowMs);
+      this.hosts.all.check(keys.all, nowMs);
       const wanted = [...new Set(componentIds.map((id) => id.toLowerCase()))];
       const scopes = ctx.scopes;
       if (scopes === null) throw new FoundationError('a public route has request scopes');

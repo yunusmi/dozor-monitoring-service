@@ -16,8 +16,10 @@ send a row twice.
   `webhook` a JSON POST (`render.ts` `webhookBody`: events `status.update`, `status.maintenance`, `subscription.confirm`,
   `subscription.active`) through `webhook/http.ts` `postJson`, so the SSRF policy of the webhook channel applies (resolved addresses
   checked, redirects never followed, schemes, ports and timeout of `WEBHOOK_*`). It is signed like the webhook channel
-  (`X-Dozor-Signature: t=..,v1=..`, `webhookCanonicalString`) with the subscriber's own secret, derived from the keyring
-  (`@dozor/crypto/keyring` `statusWebhookSecrets`: the active key first, at most 4, so a rotation keeps receivers verifying). The secret
+  (`X-Dozor-Signature: t=..,v1=..`, `webhookCanonicalString`) with the subscriber's own secret, derived from the keyring and the
+  row's `confirm_issued_at` (the confirming request; a new subscription after a stop gets a new secret, review I-2; a webhook row
+  without it fails `status.webhook_unkeyed`) (`@dozor/crypto/keyring` `statusWebhookSecrets`: the active key first, at most 4, so a
+  key rotation keeps receivers verifying). The secret
   and the confirmation token are made at send time from the ids (and the issue time): never stored, never in the outbox, never logged.
   The secret is sent only in the bodies of `subscription.confirm` and `subscription.active`, to the subscribed URL.
 - Webhook confirmation: sent only while the subscriber is unconfirmed and its stored `confirm_hash` and `confirm_issued_at` are those

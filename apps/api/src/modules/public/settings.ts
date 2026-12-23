@@ -29,8 +29,14 @@ export interface SubscribeLimits {
   readonly email: RateLimit;
   /** T-381: codes used in one Telegram chat (any page), counted by a hash of the chat id; absent: SUBSCRIBE_LIMITS. */
   readonly telegramChat?: RateLimit;
-  /** T-381: subscriptions asked for one webhook host (any page), counted by a hash of the host name; absent: SUBSCRIBE_LIMITS. */
+  /**
+   * T-381: subscriptions asked for one webhook host on ONE page, counted by a hash of the page id and the normal host name
+   * (`webhookTarget`: lower case, no final dot); absent: SUBSCRIBE_LIMITS. Per page, so a flood on one page never locks out a shared
+   * host (a hook service) on the others.
+   */
   readonly webhookHost?: RateLimit;
+  /** T-381 review I-1: the ceiling of subscriptions asked for one webhook host on all pages together (higher); absent: SUBSCRIBE_LIMITS. */
+  readonly webhookHostAll?: RateLimit;
 }
 
 /** PLACEHOLDER (open, not in the spec): small, a person subscribes once. Per chat and per host: T-381 (orchestrator decision 4). */
@@ -39,6 +45,7 @@ export const SUBSCRIBE_LIMITS: Required<SubscribeLimits> = Object.freeze({
   email: Object.freeze({ limit: 3, windowMs: 3_600_000 }),
   telegramChat: Object.freeze({ limit: 5, windowMs: 3_600_000 }),
   webhookHost: Object.freeze({ limit: 10, windowMs: 3_600_000 }),
+  webhookHostAll: Object.freeze({ limit: 100, windowMs: 3_600_000 }),
 });
 
 /** PLACEHOLDER (open): a confirmation link is valid this long. */

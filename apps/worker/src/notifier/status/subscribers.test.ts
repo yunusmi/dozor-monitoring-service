@@ -291,13 +291,14 @@ describe('a webhook subscriber', () => {
     keyring: KEYRING,
     now: () => NOW,
   });
-  const subscriber = () => ({ ...confirmed, type: 'webhook', value: `${base}/hook?x=1` });
+  // confirmed: the API keeps the hash and the issue time of the confirming request on the row (a stop clears both)
+  const subscriber = () => ({ ...confirmed, type: 'webhook', value: `${base}/hook?x=1`, confirm_hash: webhookConfirmLink(KEYS, ORG, PAGE, SUB, ISSUED).hash, confirm_issued_at: new Date(ISSUED) });
   const verify = (got: { headers: IncomingMessage['headers']; body: string } | undefined, secret: string): boolean => {
     const header = got?.headers['x-dozor-signature'];
     const canonical = webhookCanonicalString({ timestampSec: Math.floor(NOW / 1000), deliveryId: 'dozor-42', body: got?.body ?? '' });
     return canonical.ok && verifyWebhook({ header, canonical: canonical.canonical, secrets: [new Secret(secret)], nowSec: Math.floor(NOW / 1000), toleranceSec: 300 });
   };
-  const secret = () => statusWebhookSecret(KEYRING, { orgId: ORG, pageId: PAGE, subscriberId: SUB }).expose();
+  const secret = (confirmIssuedAtMs = ISSUED) => statusWebhookSecret(KEYRING, { orgId: ORG, pageId: PAGE, subscriberId: SUB, confirmIssuedAtMs }).expose();
 
   it('an update is POSTed to its URL, signed like the webhook channel with the subscriber secret, with the unsubscribe token; no secret in it', async () => {
     const run = senderFor({ subscriber: subscriber(), page, update }, { webhook: webhook() });
@@ -308,7 +309,7 @@ describe('a webhook subscriber', () => {
     expect(got?.headers['x-dozor-event']).toBe('status.update');
     expect(got?.headers['content-type']).toBe('application/json');
     expect(verify(got, secret())).toBe(true);
-    expect(verify(got, statusWebhookSecret(KEYRING, { orgId: ORG, pageId: PAGE, subscriberId: UPDATE }).expose())).toBe(false);
+    expect(verify(got, statusWebhookSecret(KEYRING, { orgId: ORG, pageId: PAGE, subscriberId: UPDATE, confirmIssuedAtMs: ISSUED }).expose())).toBe(false);
     const body = JSON.parse(got?.body ?? '{}') as Record<string, unknown>;
     const { token } = unsubscribeLink(KEYS, ORG, PAGE, SUB);
     expect(body).toMatchObject({ v: 1, delivery_id: 'dozor-42', event: 'status.update', page: { name: 'Acme', url: 'https://status.example.test/acme' }, unsubscribe: { token } });
@@ -356,6 +357,22 @@ describe('a webhook subscriber', () => {
     }
     // a confirmation of a subscriber of another type is never sent
     expect(await senderFor({ subscriber: { ...subscriber(), type: 'email' }, page }, { webhook: webhook() }).sender.handle(taken(payload), signal)).toEqual({ kind: 'cancelled', reason: 'recipient_gone' });
+  });
+
+  it('review I-2: the secret is of the confirming request: a URL subscribed again (stop, new request, confirm) gets a new one', async () => {
+    const again = ISSUED + 3_600_000;
+    const resubscribed = { ...subscriber(), confirm_hash: webhookConfirmLink(KEYS, ORG, PAGE, SUB, again).hash, confirm_issued_at: new Date(again) };
+    expect(secret(again)).not.toBe(secret());
+    expect(await senderFor({ subscriber: resubscribed, page, update }, { webhook: webhook() }).sender.handle(taken(delivery()), signal)).toEqual({ kind: 'sent' });
+    expect(verify(received[0], secret(again))).toBe(true);
+    // the secret of the first subscription no longer verifies
+    expect(verify(received[0], secret())).toBe(false);
+    // a confirmed URL without the issue time (not written by the API) is never signed with a guessable secret
+    received.length = 0;
+    const unkeyed = { ...subscriber(), confirm_hash: null, confirm_issued_at: null };
+    expect(await senderFor({ subscriber: unkeyed, page, update }, { webhook: webhook() }).sender.handle(taken(delivery()), signal)).toEqual({ kind: 'failed', reason: 'status.webhook_unkeyed' });
+    expect(await senderFor({ subscriber: unkeyed, page }, { webhook: webhook() }).sender.handle(taken(delivery({ type: 'webhook_manage' }, `subscription:${SUB}:${String(NOW)}`)), signal)).toEqual({ kind: 'failed', reason: 'status.webhook_unkeyed' });
+    expect(received).toHaveLength(0);
   });
 
   it('outcomes as the webhook channel: 5xx retries, 4xx fails, a forbidden address fails without a request', async () => {

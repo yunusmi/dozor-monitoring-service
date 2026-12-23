@@ -19,7 +19,7 @@
 // a chat or a URL, nor whether one is subscribed.
 import { webhookCanonicalString } from '@dozor/core/notify';
 import { signWebhook } from '@dozor/crypto/hmac';
-import { type Keyring, statusWebhookSecret, statusWebhookSecrets } from '@dozor/crypto/keyring';
+import { type Keyring, type StatusWebhookRef, statusWebhookSecret, statusWebhookSecrets } from '@dozor/crypto/keyring';
 import type { Mailer } from '@dozor/mailer/mailer';
 import type { Logger } from '../../logger.ts';
 import type { DeliveryOutcome, StatusHandler, TakenStatusRow } from '../core/consumer.ts';
@@ -79,7 +79,7 @@ const PRIVATE_CHAT = /^[1-9][0-9]{0,19}$/;
 type Send =
   | { readonly channel: 'email'; readonly to: string; readonly texts: StatusTexts }
   | { readonly channel: 'telegram'; readonly chatId: string; readonly text: string }
-  | { readonly channel: 'webhook'; readonly url: string; readonly body: string; readonly event: string; readonly ref: { orgId: string; pageId: string; subscriberId: string } };
+  | { readonly channel: 'webhook'; readonly url: string; readonly body: string; readonly event: string; readonly ref: StatusWebhookRef };
 
 type Prepared =
   | ({ readonly status: 'send' } & Send)
@@ -262,8 +262,12 @@ export class StatusMailSender implements StatusHandler {
     // The subscriber's lasting link (T-270): the same for every message under the first key; it does not expire.
     const unsubscribeToken = await keptUnsubscribeToken(query, keys, orgId, delivery);
     const facts: PageFacts = { name, url: pageUrl(publicUrl, slug), unsubscribeUrl: unsubscribeUrl(publicUrl, slug, unsubscribeToken), timeZone: await orgTimeZone(query, orgId) };
-    const ref = { orgId, pageId: delivery.pageId, subscriberId: delivery.subscriberId };
+    // Review I-2: the secret is of the request that confirms the URL (its issue time stays on the row after the confirm; a stop clears it
+    // and a new request sets another), so a URL subscribed again gets a new secret. A confirm row was checked against it above.
+    const confirmIssuedAtMs = time(subscriber['confirm_issued_at']);
+    const ref: StatusWebhookRef | null = confirmIssuedAtMs === null ? null : { orgId, pageId: delivery.pageId, subscriberId: delivery.subscriberId, confirmIssuedAtMs };
     if (subject.type === 'webhook_confirm' || subject.type === 'webhook_manage') {
+      if (ref === null) return { status: 'fail', reason: 'status.webhook_unkeyed' };
       const webhook = this.#o.webhook ?? null;
       if (webhook === null) return { status: 'no_sender', type };
       const signingSecret = statusWebhookSecret(webhook.keyring, ref).expose();
@@ -278,6 +282,7 @@ export class StatusMailSender implements StatusHandler {
     const found = await readSubject(query, row, delivery);
     if (found === null) return { status: 'cancel', reason: 'subject_gone' };
     if (type === 'webhook') {
+      if (ref === null) return { status: 'fail', reason: 'status.webhook_unkeyed' };
       const what: WebhookEvent = found.kind === 'update' ? { event: 'status.update', update: found.facts } : { event: 'status.maintenance', maintenance: found.facts };
       const body = webhookBody(deliveryIdOf(row), row.nowMs, { name, url: facts.url }, { token: unsubscribeToken, url: facts.unsubscribeUrl }, what);
       return { status: 'send', channel: 'webhook', url: value, body, event: what.event, ref };

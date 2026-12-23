@@ -7,7 +7,7 @@ import { readStatusMessage } from '../../../../worker/src/notifier/status/payloa
 import { ApiError } from '../../app/index.ts';
 import { RateLimiter } from '../../app/rate-limit.ts';
 import { decodeChatProof, issueChatProof } from '../telegram/chat-proof.ts';
-import { webhookSubscriptionPayload, webhookTarget } from './public.controller.ts';
+import { hostKeys, webhookSubscriptionPayload, webhookTarget } from './public.controller.ts';
 import {
   decodeTelegramCode,
   issueTelegramCode,
@@ -118,6 +118,7 @@ describe('the answer in the chat', () => {
     { result: 'full' },
     { result: 'limited' },
     { result: 'unavailable' },
+    { result: 'changed' },
   ];
 
   it('every answer fits the 200 characters of the webhook answer, in Russian and English', () => {
@@ -138,7 +139,17 @@ describe('the answer in the chat', () => {
 describe('the webhook URL and its outbox row', () => {
   it('the normal form without the fragment; credentials, other schemes and garbage are refused as validation_failed', () => {
     expect(webhookTarget('https://Hooks.Example.com:443/a/../b?x=1#frag')).toEqual({ url: 'https://hooks.example.com/b?x=1', host: 'hooks.example.com' });
-    for (const bad of ['ftp://a.example/', 'https://u:p@a.example/', 'not a url', 'https://']) {
+    // review I-1: final dots dropped, so a spelling with them is the same URL and the same limit key
+    expect(webhookTarget('https://HOOKS.example.com./x')).toEqual({ url: 'https://hooks.example.com/x', host: 'hooks.example.com' });
+    expect(webhookTarget('http://hooks.example.com..:8080/x')).toEqual({ url: 'http://hooks.example.com:8080/x', host: 'hooks.example.com' });
+    expect(webhookTarget('https://10.0.0.1./x').host).toBe('10.0.0.1');
+    expect(webhookTarget('https://[::1]/x').host).toBe('[::1]');
+    const keys = hostKeys(PAGE, 'hooks.example.com');
+    expect(keys.perPage).not.toBe(keys.all);
+    expect(hostKeys(SUB, 'hooks.example.com').all).toBe(keys.all);
+    expect(hostKeys(SUB, 'hooks.example.com').perPage).not.toBe(keys.perPage);
+    expect(hostKeys(PAGE, 'other.example.com').all).not.toBe(keys.all);
+    for (const bad of ['ftp://a.example/', 'https://u:p@a.example/', 'not a url', 'https://', 'https://./x', 'https://../x']) {
       let error: unknown = null;
       try {
         webhookTarget(bad);

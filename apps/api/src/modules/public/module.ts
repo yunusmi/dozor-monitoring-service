@@ -12,7 +12,7 @@ import { edgeMiddleware } from './edge.ts';
 import { FEED_PARAMS, PUBLIC_FEED, PublicFeed } from './feed.ts';
 import { SmtpSubscriptionMailer, type SubscriptionMailer } from './mail.ts';
 import { SnapshotCache } from './pages.ts';
-import { DOMAINS, EMAIL_LIMITER, HOST_LIMITER, PUBLIC_SETTINGS, publicController, SNAPSHOTS, SUBSCRIBER_CAP, SUBSCRIPTION_MAILER } from './public.controller.ts';
+import { DOMAINS, EMAIL_LIMITER, HOST_LIMITER, type HostLimiters, PUBLIC_SETTINGS, publicController, SNAPSHOTS, SUBSCRIBER_CAP, SUBSCRIPTION_MAILER } from './public.controller.ts';
 import { type PublicSettings, publicSettingsFromEnv, SUBSCRIBE_LIMITS, type SubscribeLimits, SUBSCRIBERS_PER_PAGE, subscriberCap } from './settings.ts';
 import { STATUS_TELEGRAM, StatusTelegram } from './telegram.ts';
 
@@ -73,7 +73,13 @@ export function publicModule(options: PublicModuleOptions): Type<unknown> {
       { provide: PUBLIC_SETTINGS, useValue: options.settings },
       { provide: ADDRESS_LIMITER, useValue: new RateLimiter(limits.address) },
       { provide: EMAIL_LIMITER, useValue: new RateLimiter(limits.email) },
-      { provide: HOST_LIMITER, useValue: new RateLimiter(limits.webhookHost ?? SUBSCRIBE_LIMITS.webhookHost) },
+      {
+        provide: HOST_LIMITER,
+        useValue: {
+          perPage: new RateLimiter(limits.webhookHost ?? SUBSCRIBE_LIMITS.webhookHost),
+          all: new RateLimiter(limits.webhookHostAll ?? SUBSCRIBE_LIMITS.webhookHostAll),
+        } satisfies HostLimiters,
+      },
       { provide: STATUS_TELEGRAM, useValue: new StatusTelegram(cap, new RateLimiter(limits.telegramChat ?? SUBSCRIBE_LIMITS.telegramChat)) },
       { provide: SUBSCRIBER_CAP, useValue: cap },
       options.mailer !== undefined

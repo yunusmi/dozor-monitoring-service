@@ -75,7 +75,7 @@ async function start(settings: { telegramBot: string | null }, telegram: boolean
           settings: { linkKeys: LINK_KEYS, publicUrl: PUBLIC_URL, smtp: null, ...settings },
           mailer: noMail,
           subscribersPerPage: CAP,
-          limits: { address: { limit: 10_000, windowMs: 60_000 }, email: { limit: 100, windowMs: 60_000 }, telegramChat: { limit: 4, windowMs: 3_600_000 }, webhookHost: { limit: 4, windowMs: 3_600_000 } },
+          limits: { address: { limit: 10_000, windowMs: 60_000 }, email: { limit: 100, windowMs: 60_000 }, telegramChat: { limit: 4, windowMs: 3_600_000 }, webhookHost: { limit: 4, windowMs: 3_600_000 }, webhookHostAll: { limit: 6, windowMs: 3_600_000 } },
         }),
       },
     ],
@@ -255,6 +255,28 @@ describe('Telegram', () => {
     expect((await rowsOf(page.id, 'telegram'))[0]?.['confirmed_at']).toBeNull();
   });
 
+  it('review I-4: a component removed while the code was open is dropped from the choice; none left: refused in the chat, no 5xx', async () => {
+    const page = await addPage(3);
+    const [c0 = '', c1 = '', c2 = ''] = page.components;
+    const removeComponent = (id: string) => q('DELETE FROM status_components WHERE org_id = $1 AND id = $2', [company.orgId, id]);
+    const some = await telegramCode(page.slug, [c0, c1]);
+    const only = await telegramCode(page.slug, [c2]);
+    await removeComponent(c0);
+    await removeComponent(c2);
+    const chat = newChat();
+    const kept = await start_(`/start ${some}`, privateChat(chat));
+    expect(kept.status, kept.text).toBe(200);
+    expect(kept.body['text']).toMatch(/вы подписаны/);
+    const confirmed = (await rowsOf(page.id, 'telegram')).filter((r) => r['value'] === String(chat));
+    expect(confirmed.map((r) => r['component_ids'])).toEqual([[c1]]);
+    // every chosen component is gone: never widened to the whole page; answered (200), nothing confirmed for that chat
+    const other = newChat();
+    const gone = await start_(`/start ${only}`, privateChat(other));
+    expect(gone.status, gone.text).toBe(200);
+    expect(gone.body['text']).toBe('Выбранных компонентов больше нет на странице статуса. Подпишитесь ещё раз.');
+    expect((await rowsOf(page.id, 'telegram')).filter((r) => r['value'] === String(other))).toHaveLength(0);
+  });
+
   it('two codes of one chat at once: one row, no error', async () => {
     const page = await addPage();
     const chat = newChat();
@@ -346,15 +368,38 @@ describe('webhook', () => {
     expect(subjects).toEqual(['webhook_confirm', 'webhook_confirm', 'webhook_manage']);
   });
 
-  it('per host: the fifth request for one host is 429 before anything is written; another host is not counted', async () => {
+  it('per page and host (4 here): the fifth request is 429 before anything is written; case and final dots count as one host', async () => {
     const page = await addPage();
     const host = `limit-${randomUUID().slice(0, 8)}.example.com`;
-    for (let i = 0; i < 4; i += 1) expect((await post(`${page.slug}/subscribe`, { type: 'webhook', value: `https://${host}/h${String(i)}`, component_ids: [] })).status).toBe(202);
-    const refused = await post(`${page.slug}/subscribe`, { type: 'webhook', value: `https://${host.toUpperCase()}/other`, component_ids: [] });
+    const spellings = [host, `${host.toUpperCase()}.`, `${host}..`, host];
+    for (const [i, spelt] of spellings.entries()) expect((await post(`${page.slug}/subscribe`, { type: 'webhook', value: `https://${spelt}/h${String(i)}`, component_ids: [] })).status).toBe(202);
+    // stored in the normal form: lower case, no final dot
+    expect((await rowsOf(page.id, 'webhook')).map((r) => r['value'])).toEqual(spellings.map((_, i) => `https://${host}/h${String(i)}`));
+    const refused = await post(`${page.slug}/subscribe`, { type: 'webhook', value: `https://${host.toUpperCase()}./other`, component_ids: [] });
     expect(refused.status).toBe(429);
     expect(refused.body.error?.code).toBe('rate_limited');
     expect(await rowsOf(page.id, 'webhook')).toHaveLength(4);
+    // another host on the same page is not counted
     expect((await post(`${page.slug}/subscribe`, { type: 'webhook', value: hook(), component_ids: [] })).status).toBe(202);
+  });
+
+  it('review I-1: one page flooding a shared host does not lock it out on another page; the ceiling on all pages (6 here) does', async () => {
+    const [a, b, c] = [await addPage(), await addPage(), await addPage()];
+    const host = `shared-${randomUUID().slice(0, 8)}.example.com`;
+    const ask = (page: { slug: string }, i: number) => post(`${page.slug}/subscribe`, { type: 'webhook', value: `https://${host}/p${String(i)}`, component_ids: [] });
+    for (let i = 0; i < 4; i += 1) expect((await ask(a, i)).status).toBe(202);
+    // page A is at its own limit; its refusals do not spend the ceiling
+    for (let i = 4; i < 8; i += 1) expect((await ask(a, i)).status).toBe(429);
+    // page B still gets the host (the ceiling is at 4 of 6)
+    expect((await ask(b, 0)).status).toBe(202);
+    expect((await ask(b, 1)).status).toBe(202);
+    // the ceiling: the seventh accepted request for the host on any page is refused, on page B and on a page that never asked
+    expect((await ask(b, 2)).status).toBe(429);
+    expect((await ask(c, 0)).status).toBe(429);
+    expect(await rowsOf(b.id, 'webhook')).toHaveLength(2);
+    expect(await rowsOf(c.id, 'webhook')).toHaveLength(0);
+    // another host is not touched by the ceiling of this one
+    expect((await post(`${c.slug}/subscribe`, { type: 'webhook', value: hook(), component_ids: [] })).status).toBe(202);
   });
 
   it('credentials or another scheme in the URL: 400 at the contract, nothing written', async () => {

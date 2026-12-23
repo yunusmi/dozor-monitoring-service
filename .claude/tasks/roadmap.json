@@ -16532,7 +16532,7 @@
         "apps/web/src/features/checks/new.test.tsx",
         "apps/web/src/features/postmortem/postmortem.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "demo incidents dated relative to now",

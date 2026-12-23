@@ -286,7 +286,7 @@
 | T-441 | Review minors B2 (owner permission 2026-12-23): web on-call page polish from docs/MINORS.md (T-344, T-351, T-367, T-386, T-261) | frontend |  | ⬜ TODO |  |  |
 | T-442 | Review minors B3 (owner permission 2026-12-23): web services history and delete fixes from docs/MINORS.md (T-343, T-389, T-352) | frontend |  | ⬜ TODO |  |  |
 | T-443 | Review minors B4 (owner permission 2026-12-23): web onboarding, verify-email and imports texts from docs/MINORS.md (T-205, T-244, T-321, T-391) | frontend |  | ⬜ TODO |  |  |
-| T-444 | Review minors B5 (owner permission 2026-12-23): web demo incident dates (urgent, INC-143 leaves the 30-day list on 2026-12-24), audit labels, search and small fixes from docs/MINORS.md | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-444 | Review minors B5 (owner permission 2026-12-23): web demo incident dates (urgent, INC-143 leaves the 30-day list on 2026-12-24), audit labels, search and small fixes from docs/MINORS.md | frontend |  | 🔍 IN_REVIEW |  |  |
 | T-445 | Review minors B6 (owner permission 2026-12-23): Android incident and service polish from docs/MINORS.md (T-395, T-404, T-398, T-405) | mobile |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation

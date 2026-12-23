@@ -24,8 +24,10 @@ import {
   TimelineSegment,
   TimelineView,
   VacationItem,
+  endpoints,
   meSwapRequests,
   schedulesLayersUpdate,
+  schedulesOverridesDelete,
   schedulesOverridesList,
   schedulesTimeline,
   schedulesVacations,
@@ -163,6 +165,28 @@ describe('T-261: the timeline warnings, overrides, vacations, rotation order', (
     expect(schedulesLayersUpdate.params.safeParse({ id: ID, kind: 'secondary' }).success).toBe(true);
     expect(schedulesLayersUpdate.params.safeParse({ id: ID, kind: 'tertiary' }).success).toBe(false);
     expect([schedulesLayersUpdate.method, schedulesLayersUpdate.action, schedulesLayersUpdate.minRole, schedulesLayersUpdate.audited]).toEqual(['PATCH', 'schedules.manage', 'engineer', true]);
+  });
+});
+
+describe('T-367: the version of a rotation order, deleting an override', () => {
+  const OTHER = '0190a5b0-0000-7000-8000-000000000002';
+
+  it('expected_members is optional (clients before T-367), bounded like members, uuids only', () => {
+    expect(LayerMembersRequest.safeParse({ members: [ID] }).success).toBe(true);
+    expect(LayerMembersRequest.safeParse({ members: [ID], expected_members: [OTHER, ID, ID] }).success).toBe(true);
+    expect(LayerMembersRequest.safeParse({ members: [ID], expected_members: Array.from({ length: MAX_LAYER_MEMBERS }, () => ID) }).success).toBe(true);
+    for (const bad of [[], Array.from({ length: MAX_LAYER_MEMBERS + 1 }, () => ID), ['x'], null, ID, [ID, null]]) {
+      expect(LayerMembersRequest.safeParse({ members: [ID], expected_members: bad }).success, JSON.stringify(bad).slice(0, 40)).toBe(false);
+    }
+    expect(schedulesLayersUpdate.body).toBe(LayerMembersRequest);
+  });
+
+  it('DELETE /schedules/{id}/overrides/{override_id}: an engineer or above, schedules.manage, audited, 204 without a body', () => {
+    expect(schedulesOverridesDelete).toMatchObject({ method: 'DELETE', path: '/api/v1/schedules/{id}/overrides/{override_id}', action: 'schedules.manage', minRole: 'engineer', status: 204, audited: true });
+    expect(schedulesOverridesDelete.params.safeParse({ id: ID, override_id: OTHER }).success).toBe(true);
+    expect(schedulesOverridesDelete.params.safeParse({ id: ID, override_id: 'x' }).success).toBe(false);
+    expect(schedulesOverridesDelete.params.safeParse({ id: ID }).success).toBe(false);
+    expect(endpoints).toContain(schedulesOverridesDelete);
   });
 });
 

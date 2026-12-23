@@ -5,8 +5,15 @@
 // Either way the holder runs it (`runLocal`): only when the company of the connection is the company asked for, only for a check in
 // the agent's config.sync (session.ts runNow), and at most once per RUN_NOW_COOLDOWN_MS per agent and check. All requests of one agent
 // meet at its holder, so the cooldown holds across API processes (a reconnect to another process starts a fresh one there).
-import type { CommandFanout } from './command-relay.ts';
+//
+// `check.test` (T-410, check-test.ts), for POST /checks/test through an agent: the same way to the holder, with the company check of
+// the holder; no cooldown (the endpoint bounds tests per caller, company and process, the connection per agent: MAX_TESTS_WAITING).
+import type { AgentTestOutcome, AgentTestRequest } from './check-test.ts';
+import type { CommandFanout, TestAskOutcome } from './command-relay.ts';
 import type { AgentRegistry, RunNowOutcome } from './registry.ts';
+
+/** What a test through an agent came to (AgentCommands.test): an outcome of a connection here, or of asking the others. */
+export type TestCommandOutcome = TestAskOutcome;
 
 export const AGENT_COMMANDS = Symbol('dozor.agents.commands');
 
@@ -51,6 +58,7 @@ export class AgentCommands {
       // `unreachable` never comes from a local run; the type says so here.
       return outcome === 'unreachable' ? 'not_connected' : outcome;
     });
+    this.#relay?.serveTest((request, signal) => this.testLocal(request.orgId, request.agentId, request.test, signal));
   }
 
   /** The relay starts with the application (in the background, it never blocks the start). */
@@ -107,6 +115,30 @@ export class AgentCommands {
     }
     if (outcome !== 'sent') this.#release(key, now);
     return outcome;
+  }
+
+  /**
+   * A test of a draft on agent `agentId` of company `orgId` (T-410, check-test.ts): on its connection in this process, else through
+   * the relay. `unreachable`: not connected here and no broker to ask; `no_reply`: nobody answered within the wait (the agent is
+   * connected nowhere, or its holder or the agent did not answer in time). Never rejects.
+   */
+  async test(orgId: string, agentId: string, request: AgentTestRequest, signal?: AbortSignal): Promise<TestCommandOutcome> {
+    const org = orgId.toLowerCase();
+    const agent = agentId.toLowerCase();
+    const local = await this.testLocal(org, agent, request, signal);
+    if (local.outcome === 'answer') return local;
+    if (local.outcome !== 'not_connected') return { outcome: local.outcome };
+    if (this.#relay === null) return { outcome: 'unreachable' };
+    if (signal?.aborted === true) return { outcome: 'timeout' };
+    return this.#relay.askTest({ orgId: org, agentId: agent, test: request });
+  }
+
+  /** The holder side of a test: only a live connection of this process, of the same company (the second wall, as runLocal). */
+  async testLocal(orgId: string, agentId: string, request: AgentTestRequest, signal?: AbortSignal): Promise<AgentTestOutcome> {
+    if (signal?.aborted === true) return { outcome: 'not_connected' };
+    const connection = this.registry.get(agentId.toLowerCase());
+    if (connection === undefined || connection.agent.orgId !== orgId.toLowerCase()) return { outcome: 'not_connected' };
+    return connection.test(request, signal);
   }
 
   #reserve(key: string, now: number): void {

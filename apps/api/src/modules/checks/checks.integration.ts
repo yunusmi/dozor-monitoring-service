@@ -413,7 +413,7 @@ describe('POST /checks/test', () => {
     expect(dialled).toEqual([]);
   });
 
-  it('an HTTP test needs the service; a limited member tests only in its environments; agents are not supported yet', async () => {
+  it('an HTTP test needs the service; a limited member tests only in its environments; an unknown agent is refused on run_from', async () => {
     const svc = await newService('tested', [{ env_id: a.envId, base_url: 'https://inside.example.com', enabled: true }]);
     const body = { kind: 'http', config: { method: 'GET', path: '/', expect: { status: 200 } }, env_id: a.envId, run_from: 'fra' };
     expect((await call('/checks/test', { method: 'POST', body })).body.error).toMatchObject({ code: 'validation_failed', field: 'body.service_id' });
@@ -423,7 +423,7 @@ describe('POST /checks/test', () => {
     expect((await call('/checks/test', { method: 'POST', user: devOnly, body: { kind: 'tcp', config: { host: 'x.example.com', port: 1 }, env_id: a.envId, run_from: 'fra' } })).body.error?.code).toBe('env_scope_denied');
     expect((await call('/checks/test', { method: 'POST', user: viewer, body: { kind: 'tcp', config: { host: 'x.example.com', port: 1 }, env_id: a.envId, run_from: 'fra' } })).body.error?.code).toBe('forbidden');
     const agent = `agent:${randomUUID()}`;
-    expect((await call('/checks/test', { method: 'POST', body: { kind: 'tcp', config: { host: 'x.example.com', port: 1 }, env_id: a.envId, run_from: agent } })).body.error?.code).toBe('invalid_state');
+    expect((await call('/checks/test', { method: 'POST', body: { kind: 'tcp', config: { host: 'x.example.com', port: 1 }, env_id: a.envId, run_from: agent } })).body.error).toMatchObject({ code: 'validation_failed', field: 'body.run_from' });
   });
 
   it('Q-58: a dev-only member tests with a secret only when it has a dev value; a run with secrets is audited by name, never by value', async () => {
@@ -552,7 +552,10 @@ describe('POST /checks/test', () => {
       expect(heartbeat.status, JSON.stringify(heartbeat.body)).toBe(200);
       expect(heartbeat.body).toMatchObject({ ok: true, assertions: [{ name: 'schedule', ok: true }] });
       const agent = await call('/checks/test', { method: 'POST', body: { kind: 'tcp', config: { host: 'x.example.com', port: 1 }, env_id: a.envId, run_from: `agent:${randomUUID()}` } });
-      expect(agent.body.error?.code).toBe('invalid_state');
+      // An unknown agent is refused on run_from (T-410) without waiting for the caps.
+      expect(agent.status, JSON.stringify(agent.body)).toBe(400);
+      expect(agent.body.error?.code).toBe('validation_failed');
+      expect(JSON.stringify(agent.body)).toContain('run_from');
     } finally {
       lease.release();
     }

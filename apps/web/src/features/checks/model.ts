@@ -519,6 +519,65 @@ export function fieldFromApi(draft: Draft, name: string | undefined): string | n
   return fieldOfPath(draft, path[0] === 'body' ? path.slice(1) : path) ?? null;
 }
 
+/** A test location that is an agent (`agent:<id>`), not a cloud region. */
+export const isAgentLocation = (from: string): boolean => from.startsWith('agent:');
+
+/**
+ * T-419: the `error` codes of a test answered for an agent run (apps/api checks/probe.ts agentTestAnswer, and `secret_missing` of the
+ * agent itself) and their texts. The cloud uses some of the same codes (`timeout`, `unsupported`) for other reasons, so these texts
+ * apply only to a run through an agent.
+ */
+const AGENT_TEST_ERRORS: ReadonlyMap<string, MessageKey> = new Map<string, MessageKey>([
+  ['agent_offline', 'testAgentOffline'],
+  ['timeout', 'testAgentTimeout'],
+  ['busy', 'testAgentBusy'],
+  ['unsupported', 'testAgentUnsupported'],
+  ['agent_error', 'testAgentError'],
+  // the agent's own failure as it may name it (apps/agent results/test-answer.ts TestFailure)
+  ['internal_error', 'testAgentError'],
+  ['secret_missing', 'testAgentSecretMissing'],
+]);
+
+/** The text of the `error` of a test that ran through an agent, or null (an unknown code, or none): the caller shows the code as data. */
+export function agentTestError(error: string | null): MessageKey | null {
+  return error === null ? null : (AGENT_TEST_ERRORS.get(error) ?? null);
+}
+
+/** What the form says about a refused test (`POST /checks/test` answered 4xx): in the panel, and at a field when the screen has it. */
+export interface TestRefusal {
+  readonly message: Problem;
+  readonly field: { readonly id: string; readonly problem: Problem } | null;
+}
+
+/**
+ * T-419: a definite refusal of a test (not 403, 404 or 429, which the caller says itself) as the form shows it. The API (checks.controller
+ * runTestOf / agentTestOf) refuses with 400 `validation_failed` on:
+ * - `body.run_from` of an agent run: the agent is not of this company;
+ * - `body.env_id` of an agent run: the agent is not registered in the environment of the test (or an HTTP service has no address there);
+ * - `body.config.….secret`, cloud and agent runs alike (checks/secrets.ts, agentTestOf): no such secret, a secret of the wrong type for
+ *   the field, no value for the environment, a stored value that cannot be read, or one that cannot go into an HTTP header;
+ * and with 409 `invalid_state` on `body.run_from` of a cloud run (an address only an agent may use) or `body.kind` (not from the cloud).
+ * Anything else names its field (when the screen has it) with the generic text.
+ */
+export function testRefusal(draft: Draft, error: { readonly code: string; readonly field: string | undefined }, run: { readonly from: string; readonly envName: string; readonly noAddress: boolean }): TestRefusal {
+  const agent = isAgentLocation(run.from);
+  const at = (name: string, problem: Problem): TestRefusal => {
+    const id = fieldFromApi(draft, name);
+    return { message: problem, field: id === null ? null : { id, problem } };
+  };
+  if (error.code === 'invalid_state') {
+    if (error.field === 'body.kind') return { message: { key: 'testErrorKind' }, field: null };
+    if (error.field === 'body.run_from' && !agent) return { message: { key: 'testErrorCloudAddress' }, field: null };
+  }
+  if (error.code === 'validation_failed' && error.field !== undefined) {
+    if (agent && error.field === 'body.run_from') return at('body.run_from', { key: 'testAgentForeign' });
+    if (agent && error.field === 'body.env_id' && !run.noAddress) return at('body.run_from', { key: 'testAgentEnv', params: { env: run.envName } });
+    if (/^body\.config\.[^.]+(\.\d+)?\.secret$/.test(error.field)) return at(error.field, { key: 'testSecretRefused', params: { env: run.envName } });
+  }
+  const id = fieldFromApi(draft, error.field);
+  return { message: { key: 'testErrorRejected' }, field: id === null ? null : { id, problem: { key: 'serverRefusedField' } } };
+}
+
 export interface Built {
   /** The body to POST, or null while anything is wrong. */
   readonly body: CreateBody | null;

@@ -6,11 +6,15 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -21,12 +25,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -35,7 +42,9 @@ import dev.dozor.R
 import dev.dozor.alerts.IncidentLinks
 import dev.dozor.core.api.ApiUser
 import dev.dozor.core.company.Company
+import dev.dozor.core.company.CompanyRole
 import dev.dozor.core.company.CompanyState
+import dev.dozor.core.company.EnvScope
 import dev.dozor.core.design.Dozor
 import dev.dozor.core.design.DozorSpacing
 import dev.dozor.core.design.DozorTopBar
@@ -72,6 +81,8 @@ enum class MainTab(@StringRes val label: Int, @DrawableRes val icon: Int) {
  * The signed-in shell of the Android spec: a 64dp top bar, bottom navigation (Material 3 NavigationBar: its active
  * indicator is the 64x32 pill) and system Back. Each tab keeps its own view model, keyed by the user id, so another account
  * never sees the previous one's data (the view models also drop it themselves when the session generation moves).
+ * T-404 (M12): on a tablet ([ShellLayout]) Incidents and Services show the list and the open item side by side; the bottom bar
+ * stays (the mockup shows no navigation rail), and system Back closes the open item first, as on a phone.
  */
 @Composable
 fun MainShell(
@@ -110,6 +121,13 @@ fun MainShell(
     }
     val inDetail = tab == MainTab.Incidents && openId != null
     val inServiceDetail = tab == MainTab.Services && serviceId != null
+    // T-404 (M12): phones keep one column; a tablet shows the list and the open incident or service side by side.
+    val configuration = LocalConfiguration.current
+    val layout = remember(configuration.screenWidthDp, configuration.screenHeightDp) {
+        ShellLayout.of(configuration.screenWidthDp, configuration.screenHeightDp)
+    }
+    val split = layout.splits(tab)
+    val chrome = layout.chrome(tab, detailOpen = inDetail || inServiceDetail)
     BackHandler(enabled = tab != MainTab.Incidents) { tabName = MainTab.Incidents.name }
     BackHandler(enabled = inServiceDetail) { serviceId = null } // registered later, so it wins over the tab handler
 
@@ -161,18 +179,23 @@ fun MainShell(
         containerColor = c.bg,
         topBar = {
             val title = when {
-                inDetail -> stringResource(R.string.incident_number, openNumber)
-                inServiceDetail -> servicesItems.firstOrNull { it.id == serviceId }?.name ?: stringResource(tab.label)
+                chrome.detailTitle && inDetail -> stringResource(R.string.incident_number, openNumber)
+                chrome.detailTitle && inServiceDetail -> servicesItems.firstOrNull { it.id == serviceId }?.name ?: stringResource(tab.label)
                 else -> stringResource(tab.label)
             }
             DozorTopBar(
                 title,
                 Modifier.background(c.bg).statusBarsPadding(),
-                onBack = if (inDetail) ({ openId = null }) else if (inServiceDetail) ({ serviceId = null }) else null,
+                onBack = when {
+                    !chrome.topBarBack -> null
+                    inDetail -> ({ openId = null })
+                    inServiceDetail -> ({ serviceId = null })
+                    else -> null
+                },
             )
         },
         bottomBar = {
-            if (!inDetail && !inServiceDetail) NavigationBar(containerColor = c.surface, contentColor = c.text) {
+            if (chrome.bottomBar) NavigationBar(containerColor = c.surface, contentColor = c.text) {
                 MainTab.entries.forEach { item ->
                     NavigationBarItem(
                         selected = item == tab,
@@ -192,94 +215,163 @@ fun MainShell(
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.contentWidth().fillMaxWidth().padding(horizontal = DozorSpacing.s6)) {
-                when (tab) {
-                    MainTab.Profile -> {
-                        // The account is not company data: the profile follows the session only.
-                        val vm = viewModel<ProfileViewModel>(
-                            key = "profile-${user.id}",
-                            factory = factory { ProfileViewModel(deps.profile, deps.sessionGeneration, deps.viewer, user) },
-                        )
-                        // The personal rules ARE company data (user_rules has org_id): keyed by the company and reset by the scope.
-                        val rulesVm = if (company == null) null else viewModel<NotificationRulesViewModel>(
-                            key = "rules-$scopeKey",
-                            factory = factory {
-                                NotificationRulesViewModel(
-                                    deps.profile,
-                                    company.id,
-                                    deps.scopeGeneration,
-                                    timezone = { deps.viewer.me.value?.timezone ?: user.timezone },
-                                    onScopeMissing = onScopeMissing,
+            when (tab) {
+                MainTab.Profile -> SingleColumn {
+                    // The account is not company data: the profile follows the session only.
+                    val vm = viewModel<ProfileViewModel>(
+                        key = "profile-${user.id}",
+                        factory = factory { ProfileViewModel(deps.profile, deps.sessionGeneration, deps.viewer, user) },
+                    )
+                    // The personal rules ARE company data (user_rules has org_id): keyed by the company and reset by the scope.
+                    val rulesVm = if (company == null) null else viewModel<NotificationRulesViewModel>(
+                        key = "rules-$scopeKey",
+                        factory = factory {
+                            NotificationRulesViewModel(
+                                deps.profile,
+                                company.id,
+                                deps.scopeGeneration,
+                                timezone = { deps.viewer.me.value?.timezone ?: user.timezone },
+                                onScopeMissing = onScopeMissing,
+                            )
+                        },
+                    )
+                    ProfileScreen(
+                        vm, company, companies, onPickCompany, onOpenMfaSetup, onSignOut,
+                        rulesVm = rulesVm,
+                        serverHost = serverHost,
+                        onOpenTestAlert = onOpenTestAlert,
+                    )
+                }
+                MainTab.Incidents -> {
+                    if (listVm == null) {
+                        SingleColumn { NoCompanyNotice() }
+                    } else {
+                        // Keyed by the incident: in two panes another incident replaces the shown one in place, and its screen state
+                        // (the open sheet, the first load) must start afresh as it does when a phone opens D4 from the list.
+                        val detail: @Composable (String) -> Unit = { id ->
+                            key(id) {
+                                val vm = viewModel<IncidentDetailViewModel>(
+                                    key = "incident-$scopeKey-$id",
+                                    factory = factory {
+                                        // The row of the list stands in when the incident cannot be loaded without a connection (T-397).
+                                        val listed = listVm.state.value
+                                        val row = listed.items.firstOrNull { it.id == id }
+                                        val at = listed.dataAtMillis
+                                        IncidentDetailViewModel(
+                                            incidents, id, onActed = { listVm.refreshWidgets(); listVm.refresh(silent = true) }, scopeGeneration = deps.scopeGeneration,
+                                            initialPlaceholder = if (row != null && at != null) IncidentPlaceholder(row, at) else null,
+                                            clock = clock,
+                                        )
+                                    },
                                 )
+                                // T-398: role and scope are passed fresh (a re-read of /me/orgs applies at once); unknown hides the status-page row.
+                                IncidentDetailScreen(
+                                    vm, user.id, clock, onBack = { openId = null },
+                                    role = company?.role ?: CompanyRole.UNKNOWN,
+                                    scope = company?.envScope ?: EnvScope.Unknown,
+                                )
+                            }
+                        }
+                        val list: @Composable () -> Unit = {
+                            IncidentsListScreen(
+                                listVm, user.id, clock, queued.size,
+                                onOpen = {
+                                    openNumber = it.number
+                                    openId = it.id
+                                },
+                                selectedId = if (split) openId else null,
+                            )
+                        }
+                        val id = openId
+                        when {
+                            split -> ListDetailPanes(layout, list, id, detail, R.string.tablet_pick_incident)
+                            id != null -> SingleColumn { detail(id) }
+                            else -> SingleColumn { list() }
+                        }
+                    }
+                }
+                MainTab.Services -> {
+                    if (servicesVm == null || company == null) {
+                        SingleColumn { NoCompanyNotice() }
+                    } else {
+                        // M4 (T-396): its own view model, keyed by the company, the service and the environment of the list, so its
+                        // calls name the company it was opened in. Role and scope are passed fresh: a re-read of /me/orgs applies at once.
+                        val detail: @Composable (String) -> Unit = { id ->
+                            key(id) {
+                                val item = servicesItems.firstOrNull { it.id == id }
+                                val envId = servicesState?.envId
+                                val detailVm = if (item == null) null else viewModel<ServiceDetailViewModel>(
+                                    key = "service-$scopeKey-$id-$envId",
+                                    factory = factory {
+                                        ServiceDetailViewModel(deps.services, company.id, id, envId, deps.scopeGeneration, clock, onScopeMissing)
+                                    },
+                                )
+                                ServiceDetailScreen(item, servicesItems, servicesEnvironments, detailVm, company.role, company.envScope, clock)
+                            }
+                        }
+                        val list: @Composable () -> Unit = {
+                            ServicesScreen(servicesVm, onOpen = { serviceId = it.id }, clock = clock, selectedId = if (split) serviceId else null)
+                        }
+                        val id = serviceId
+                        when {
+                            split -> ListDetailPanes(layout, list, id, detail, R.string.tablet_pick_service)
+                            id != null -> SingleColumn { detail(id) }
+                            else -> SingleColumn { list() }
+                        }
+                    }
+                }
+                MainTab.OnCall -> SingleColumn {
+                    if (company == null) {
+                        NoCompanyNotice()
+                    } else {
+                        val vm = viewModel<OnCallViewModel>(
+                            key = "oncall-$scopeKey",
+                            factory = factory {
+                                OnCallViewModel(deps.onCall, deps.scopeGeneration, user.id, deps.widgets, clock, onScopeMissing, offline)
                             },
                         )
-                        ProfileScreen(
-                            vm, company, companies, onPickCompany, onOpenMfaSetup, onSignOut,
-                            rulesVm = rulesVm,
-                            serverHost = serverHost,
-                            onOpenTestAlert = onOpenTestAlert,
-                        )
+                        OnCallScreen(vm, user.id, viewerZone, clock)
                     }
-                    MainTab.Incidents -> {
-                        val id = openId
-                        if (listVm == null) {
-                            NoCompanyNotice()
-                        } else if (id != null) {
-                            val vm = viewModel<IncidentDetailViewModel>(
-                                key = "incident-$scopeKey-$id",
-                                factory = factory {
-                                    // The row of the list stands in when the incident cannot be loaded without a connection (T-397).
-                                    val listed = listVm.state.value
-                                    val row = listed.items.firstOrNull { it.id == id }
-                                    val at = listed.dataAtMillis
-                                    IncidentDetailViewModel(
-                                        incidents, id, onActed = { listVm.refreshWidgets() }, scopeGeneration = deps.scopeGeneration,
-                                        initialPlaceholder = if (row != null && at != null) IncidentPlaceholder(row, at) else null,
-                                        clock = clock,
-                                    )
-                                },
-                            )
-                            IncidentDetailScreen(vm, user.id, clock, onBack = { openId = null })
-                        } else {
-                            IncidentsListScreen(listVm, user.id, clock, queued.size, onOpen = {
-                                openNumber = it.number
-                                openId = it.id
-                            })
-                        }
-                    }
-                    MainTab.Services -> {
-                        val id = serviceId
-                        if (servicesVm == null || company == null) {
-                            NoCompanyNotice()
-                        } else if (id != null) {
-                            // M4 (T-396): its own view model, keyed by the company, the service and the environment of the list, so its
-                            // calls name the company it was opened in. Role and scope are passed fresh: a re-read of /me/orgs applies at once.
-                            val item = servicesItems.firstOrNull { it.id == id }
-                            val envId = servicesState?.envId
-                            val detailVm = if (item == null) null else viewModel<ServiceDetailViewModel>(
-                                key = "service-$scopeKey-$id-$envId",
-                                factory = factory {
-                                    ServiceDetailViewModel(deps.services, company.id, id, envId, deps.scopeGeneration, clock, onScopeMissing)
-                                },
-                            )
-                            ServiceDetailScreen(item, servicesItems, servicesEnvironments, detailVm, company.role, company.envScope, clock)
-                        } else {
-                            ServicesScreen(servicesVm, onOpen = { serviceId = it.id }, clock = clock)
-                        }
-                    }
-                    MainTab.OnCall -> {
-                        if (company == null) {
-                            NoCompanyNotice()
-                        } else {
-                            val vm = viewModel<OnCallViewModel>(
-                                key = "oncall-$scopeKey",
-                                factory = factory {
-                                    OnCallViewModel(deps.onCall, deps.scopeGeneration, user.id, deps.widgets, clock, onScopeMissing, offline)
-                                },
-                            )
-                            OnCallScreen(vm, user.id, viewerZone, clock)
-                        }
-                    }
+                }
+            }
+        }
+    }
+}
+
+/** The phone layout of every tab (and of the tabs without a detail on a tablet): one column, at most the content width, centred. */
+@Composable
+private fun SingleColumn(content: @Composable () -> Unit) {
+    Column(Modifier.contentWidth().fillMaxWidth().padding(horizontal = DozorSpacing.s6)) { content() }
+}
+
+/**
+ * M12: the list on the left at the width [layout] gives, a hairline, then the open detail (or a hint to pick one), its content
+ * capped at a readable width and centred in the rest of the window.
+ */
+@Composable
+private fun ListDetailPanes(
+    layout: ShellLayout,
+    list: @Composable () -> Unit,
+    /** The open incident or service; null shows [placeholder]. */
+    detailId: String?,
+    detail: @Composable (String) -> Unit,
+    @StringRes placeholder: Int,
+) {
+    val c = Dozor.colors
+    Row(Modifier.fillMaxSize()) {
+        Column(Modifier.width(layout.listPaneWidthDp.dp).fillMaxHeight().padding(horizontal = DozorSpacing.s6)) { list() }
+        Box(Modifier.width(1.dp).fillMaxHeight().background(c.outline))
+        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = ShellLayout.DETAIL_MAX_WIDTH_DP.dp).fillMaxWidth().padding(horizontal = DozorSpacing.s6)) {
+                if (detailId != null) {
+                    detail(detailId)
+                } else {
+                    Text(
+                        stringResource(placeholder),
+                        style = Dozor.type.body,
+                        color = c.textSecondary,
+                        modifier = Modifier.padding(top = DozorSpacing.s6, start = DozorSpacing.s3),
+                    )
                 }
             }
         }

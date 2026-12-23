@@ -1,17 +1,24 @@
 // AgentCommands (T-253): the holder side (company check, cooldown per agent and check) and the way to the other processes.
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import type { AskOutcome, CommandFanout, CommandHandler, RunNowRequest } from './command-relay.ts';
+import type { AgentTestOutcome, AgentTestRequest } from './check-test.ts';
+import type { AskOutcome, CommandFanout, CommandHandler, RunNowRequest, TestAskOutcome, TestHandler, TestRelayRequest } from './command-relay.ts';
 import { AgentCommands, MAX_COOLDOWN_ENTRIES, RUN_NOW_COOLDOWN_MS } from './commands.ts';
 import { AgentRegistry, type LiveConnection, type RunNowOutcome } from './registry.ts';
 
 const ORG = randomUUID();
 const AGENT = randomUUID();
 const CHECK = randomUUID();
+const ENV = randomUUID();
+
+const ANSWER = { ok: true, status: null, latency_ms: 3, phases: { dns: null, tcp: 3, tls: null, ttfb: null }, body_preview: null, assertions: [], error: null };
+const TEST: AgentTestRequest = { kind: 'tcp', config: { host: '10.0.0.5', port: 5432 }, envId: ENV, baseUrl: null, timeoutMs: 1000 };
 
 class FakeLive implements LiveConnection {
   readonly asked: string[] = [];
+  readonly tested: AgentTestRequest[] = [];
   answer: RunNowOutcome = 'sent';
+  testAnswer: AgentTestOutcome = { outcome: 'answer', answer: ANSWER };
   failure: Error | null = null;
   gate: Promise<void> | null = null;
   constructor(readonly agent: { readonly agentId: string; readonly orgId: string }) {}
@@ -23,17 +30,31 @@ class FakeLive implements LiveConnection {
     if (this.failure !== null) throw this.failure;
     return this.answer;
   }
+  test(request: AgentTestRequest): Promise<AgentTestOutcome> {
+    this.tested.push(request);
+    return Promise.resolve(this.testAnswer);
+  }
 }
 
 /** A fan-out that answers what the test says and records what was asked. */
 class StubFanout implements CommandFanout {
   readonly asked: RunNowRequest[] = [];
+  readonly askedTests: TestRelayRequest[] = [];
   handler: CommandHandler | null = null;
+  testHandler: TestHandler | null = null;
+  testAnswer: TestAskOutcome = { outcome: 'no_reply' };
   started = 0;
   stopped = 0;
   constructor(private readonly answer: AskOutcome) {}
   serve(handler: CommandHandler): void {
     this.handler = handler;
+  }
+  serveTest(handler: TestHandler): void {
+    this.testHandler = handler;
+  }
+  askTest(request: TestRelayRequest): Promise<TestAskOutcome> {
+    this.askedTests.push(request);
+    return Promise.resolve(this.testAnswer);
   }
   start(): void {
     this.started += 1;
@@ -207,6 +228,52 @@ describe('the other API processes', () => {
     commands.onModuleInit();
     await commands.onApplicationShutdown();
     expect([fanout.started, fanout.stopped]).toEqual([1, 1]);
+  });
+});
+
+describe('tests of drafts through an agent (T-410)', () => {
+  it('held here: the connection of the same company runs it; another company is never asked', async () => {
+    const fanout = new StubFanout('sent');
+    const { commands, live } = holder(undefined, fanout);
+    expect(await commands.test(ORG.toUpperCase(), AGENT.toUpperCase(), TEST)).toEqual({ outcome: 'answer', answer: ANSWER });
+    expect(live.tested).toEqual([TEST]);
+    expect(fanout.askedTests).toEqual([]);
+    // another company's request for this agent: not held here for it, so asked of the others (whose holders check the company too)
+    expect(await commands.test(randomUUID(), AGENT, TEST)).toEqual({ outcome: 'no_reply' });
+    expect(live.tested).toHaveLength(1);
+  });
+
+  it('the outcomes of the connection are passed on; not connected without a relay is unreachable', async () => {
+    for (const outcome of ['busy', 'timeout', 'invalid'] as const) {
+      const { commands, live } = holder();
+      live.testAnswer = { outcome };
+      expect(await commands.test(ORG, AGENT, TEST)).toEqual({ outcome });
+    }
+    expect(await new AgentCommands(new AgentRegistry()).test(ORG, AGENT, TEST)).toEqual({ outcome: 'unreachable' });
+  });
+
+  it('not held here: asked through the relay with lower-case ids; an aborted request is not asked', async () => {
+    const fanout = new StubFanout('sent');
+    fanout.testAnswer = { outcome: 'answer', answer: ANSWER };
+    const commands = new AgentCommands(new AgentRegistry(), { relay: fanout });
+    expect(await commands.test(ORG.toUpperCase(), AGENT.toUpperCase(), TEST)).toEqual({ outcome: 'answer', answer: ANSWER });
+    expect(fanout.askedTests).toEqual([{ orgId: ORG, agentId: AGENT, test: TEST }]);
+    expect(await commands.test(ORG, AGENT, TEST, AbortSignal.abort())).toEqual({ outcome: 'timeout' });
+    expect(fanout.askedTests).toHaveLength(1);
+  });
+
+  it('requests of other processes run only on a local connection of the company they name', async () => {
+    const fanout = new StubFanout('not_connected');
+    const { live } = holder(undefined, fanout);
+    const serve = fanout.testHandler;
+    expect(serve).not.toBeNull();
+    if (serve === null) return;
+    expect(await serve({ orgId: randomUUID(), agentId: AGENT, test: TEST }, new AbortController().signal)).toEqual({ outcome: 'not_connected' });
+    expect(await serve({ orgId: ORG, agentId: randomUUID(), test: TEST }, new AbortController().signal)).toEqual({ outcome: 'not_connected' });
+    expect(await serve({ orgId: ORG, agentId: AGENT, test: TEST }, AbortSignal.abort())).toEqual({ outcome: 'not_connected' });
+    expect(live.tested).toEqual([]);
+    expect(await serve({ orgId: ORG, agentId: AGENT, test: TEST }, new AbortController().signal)).toEqual({ outcome: 'answer', answer: ANSWER });
+    expect(live.tested).toEqual([TEST]);
   });
 });
 

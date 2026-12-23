@@ -12,7 +12,8 @@
 //    (`telegramRegisterError`: the token refused, Telegram unreachable); then the bot sends the fixed TELEGRAM_TEST_TEXT to the saved
 //    chat (telegram.ts sendTelegramTest). The shared Dozor bot sends nothing (T-372: TEST_ERRORS.sharedBot or chatUnconfirmed).
 //  - email (T-333): only to the addresses of the channel that are the verified sign-in email of a current member (memberSignInAddresses,
-//    read in step 1), with the fixed EMAIL_TEST_TEXT through the SMTP mailer of the process, once per channel per TEST_COOLDOWN.cooldownMs.
+//    read in step 1), with the fixed EMAIL_TEST_TEXT through the SMTP mailer of the process, once per channel per TEST_COOLDOWN.cooldownMs,
+//    holding at most CHANNEL_TEST_MAIL_SLOTS sends of that mailer for all tests of the process together (T-446, CHANNEL_TEST_MAIL).
 //  - push (T-333): an outbox row of source `channel_test` written in step 1 (queuePushTest); the worker sends it to the caller's own
 //    phones (apps/worker/src/notifier/channel-test). `ok: true` means the test was queued.
 import { randomUUID } from 'node:crypto';

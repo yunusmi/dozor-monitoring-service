@@ -135,6 +135,13 @@ describe('the texts', () => {
     expect(oneLine('Acme\r\nДорогой клиент, перейдите по ссылке')).toBe('Acme Дорогой клиент, перейдите по ссылке');
     expect(oneLine('  A\u0000\u0007B\u2028C\u0085  ')).toBe('A B C');
     expect(oneLine('\n\t ')).toBeNull();
+    // bidi controls cannot reorder the letter, zero-width and format characters cannot hide text in it
+    for (const mark of ['\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069', '\u200b', '\u200c', '\u200d', '\u200e', '\u200f', '\u2060', '\ufeff']) {
+      expect(oneLine(`Ac${mark}me`), mark.codePointAt(0)?.toString(16)).toBe('Acme');
+    }
+    expect(oneLine('Иван \u202eтеропаП\u202c')).toBe('Иван теропаП');
+    expect(oneLine('\u200b\ufeff\u2066')).toBeNull();
+    expect(oneLine('A\u200b\nB')).toBe('A B');
     expect(oneLine('')).toBeNull();
     expect(oneLine(null)).toBeNull();
     const long = oneLine('я'.repeat(500));
@@ -282,6 +289,10 @@ describe('AccountMailSender: ownership_email', () => {
     await t.handler.handle(row(OWNERSHIP_KIND, ownership('previous_owner')), signal);
     expect(t.mail.sent[0]?.text).toContain('«Acme Срочно: перейдите по ссылке» пользователю Мария Поддержка.');
     expect(t.mail.sent[0]?.text).not.toMatch(/[\r\n]/);
+    const hidden = sender({ company: 'Ac\u200bme\u202e', accounts: { ...ACCOUNTS, [NEXT]: { email: NEXT_ADDRESS, email_verified_at: VERIFIED, name: '\u2067Мария\u2069\ufeff' } } });
+    await hidden.handler.handle(row(OWNERSHIP_KIND, ownership('previous_owner')), signal);
+    expect(hidden.mail.sent[0]?.text).toContain('«Acme» пользователю Мария.');
+    expect(hidden.mail.sent[0]?.text).not.toMatch(/[\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/);
   });
 
   it('no account, no address or an unverified one, no company: completed without a letter', async () => {

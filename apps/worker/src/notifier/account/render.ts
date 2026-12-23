@@ -7,12 +7,17 @@ import type { AccountLocale } from './payload.ts';
 export const NAME_MAX = 120;
 
 /**
- * A name as one line: control characters and line or paragraph separators become one space, the ends are trimmed and the length is cut at
+ * A name as one line: bidi controls (U+202A-U+202E, U+2066-U+2069) and zero-width or format characters (U+200B-U+200F, U+2060, U+FEFF)
+ * are removed, control characters and line or paragraph separators become one space, the ends are trimmed and the length is cut at
  * NAME_MAX characters (code points). Null when nothing is left.
  */
 export function oneLine(value: string | null): string | null {
   if (value === null) return null;
-  const flat = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim();
+  // bidi controls and zero-width or format characters are removed: a name must not reorder or hide text of the security letter
+  const flat = value
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, '')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ')
+    .trim();
   if (flat === '') return null;
   return [...flat].slice(0, NAME_MAX).join('').trim();
 }

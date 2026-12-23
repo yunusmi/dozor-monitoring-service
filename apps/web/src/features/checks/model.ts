@@ -544,6 +544,38 @@ export function agentTestError(error: string | null): MessageKey | null {
   return error === null ? null : (AGENT_TEST_ERRORS.get(error) ?? null);
 }
 
+/**
+ * T-426 (Q-59, T-422): the target refused the check's credentials. `auth_failed` is a 401 (or refused credentials), `forbidden` a 403
+ * to everything the check asked. Kubernetes and the node exporter answer with an HTTP status to a token, so their texts name the status
+ * and the token; Postgres, Redis, RabbitMQ and Kafka log in with a user and a password (RabbitMQ's 401/403 too), so theirs name the
+ * credentials. The same texts as the worker's `{{check.error}}` (apps/worker/src/checks/result.ts personErrorText).
+ */
+const DENIAL_TEXTS: Readonly<Record<'auth_failed' | 'forbidden', { readonly token: MessageKey; readonly login: MessageKey }>> = {
+  auth_failed: { token: 'failureAuthToken', login: 'failureAuthLogin' },
+  forbidden: { token: 'failureForbiddenToken', login: 'failureForbiddenLogin' },
+};
+
+const LOGIN_KINDS: ReadonlySet<CheckKind> = new Set<CheckKind>(['postgres', 'redis', 'rabbitmq', 'kafka']);
+
+/** A failure text is never longer than the stored one (apps/worker MAX_ERROR); a longer one is not read as a code. */
+const MAX_FAILURE_TEXT = 1000;
+
+/**
+ * The text of a denial in the `error` of a test answer or a result, or null: the code alone (`forbidden`, the cloud's test answer) or
+ * the code and its params (`auth_failed (host=db.example.com)`, the text the worker and the agent store). The params are data: they
+ * stay as they are (`detail`). Anything else, a longer text or a code inside a text, is not a denial: the caller shows it as data.
+ */
+export function denialText(error: string | null, kind: CheckKind): { readonly key: MessageKey; readonly detail: string | null } | null {
+  if (error === null || error.length > MAX_FAILURE_TEXT) return null;
+  for (const code of ['auth_failed', 'forbidden'] as const) {
+    const texts = DENIAL_TEXTS[code];
+    const key = LOGIN_KINDS.has(kind) ? texts.login : texts.token;
+    if (error === code) return { key, detail: null };
+    if (error.startsWith(`${code} (`) && error.endsWith(')') && error.length > code.length + 3) return { key, detail: error.slice(code.length + 2, -1) };
+  }
+  return null;
+}
+
 /** What the form says about a refused test (`POST /checks/test` answered 4xx): in the panel, and at a field when the screen has it. */
 export interface TestRefusal {
   readonly message: Problem;

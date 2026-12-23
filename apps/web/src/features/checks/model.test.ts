@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CHECK_KINDS, DEFAULT_MIN_LOCATIONS, type CheckKind } from './contract';
 import { FAKE_SERVICE } from './fake';
-import { agentTestError, build, fieldFromApi, initialValues, newDraft, signature, SPECS, testBody, testRefusal, type Draft } from './model';
+import { agentTestError, build, denialText, fieldFromApi, initialValues, newDraft, signature, SPECS, testBody, testRefusal, type Draft } from './model';
 
 const ctx = { nowMs: Date.UTC(2026, 11, 4, 12), timezone: 'Europe/Moscow' };
 const draftOf = (kind: CheckKind, values: Record<string, string> = {}, extra: Partial<Draft> = {}): Draft => {
@@ -199,6 +199,32 @@ describe('signature', () => {
     const off = { ...FAKE_SERVICE, envs: FAKE_SERVICE.envs.map((e, i) => (i === 1 ? { ...e, enabled: false } : e)) };
     expect(signature(d, e1, 'fra', off)).not.toBe(s);
     expect(initialValues('http', ctx)['path']).toBe('/');
+  });
+});
+
+describe('T-426: the text of a denial (auth_failed = 401, forbidden = 403)', () => {
+  it('a check with a token names the status and the token; one with a login names the credentials', () => {
+    for (const kind of ['k8s', 'node'] as const) {
+      expect(denialText('auth_failed', kind)).toEqual({ key: 'failureAuthToken', detail: null });
+      expect(denialText('forbidden', kind)).toEqual({ key: 'failureForbiddenToken', detail: null });
+    }
+    for (const kind of ['postgres', 'redis', 'rabbitmq', 'kafka'] as const) {
+      expect(denialText('auth_failed', kind)).toEqual({ key: 'failureAuthLogin', detail: null });
+      expect(denialText('forbidden', kind)).toEqual({ key: 'failureForbiddenLogin', detail: null });
+    }
+  });
+
+  it('the params of the stored text stay as data', () => {
+    expect(denialText('auth_failed (host=db.example.com)', 'kafka')).toEqual({ key: 'failureAuthLogin', detail: 'host=db.example.com' });
+    expect(denialText('forbidden (a=1, b=x (y))', 'k8s')).toEqual({ key: 'failureForbiddenToken', detail: 'a=1, b=x (y)' });
+  });
+
+  it('anything else is not a denial', () => {
+    for (const error of [null, '', 'auth_failed ()', 'auth_failed (', 'auth_failed (x', 'auth_failedx', 'forbidden_x', ' forbidden', 'forbidden ', 'FORBIDDEN', 'scheme_forbidden', 'checks: forbidden', 'HTTP 403', 'timeout']) {
+      expect(denialText(error, 'k8s'), String(error)).toBeNull();
+    }
+    expect(denialText(`auth_failed (${'x'.repeat(1000)})`, 'k8s')).toBeNull();
+    expect(denialText(`auth_failed (${'x'.repeat(986)})`, 'k8s')).toEqual({ key: 'failureAuthToken', detail: 'x'.repeat(986) });
   });
 });
 

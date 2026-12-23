@@ -681,4 +681,61 @@ describe('the test request as the API serves it (T-167)', () => {
   });
 });
 
+describe('T-426: a denial of the target in words (Q-59: an expired token must not go unnoticed)', () => {
+  const pick = async (name: string, group = 'Тип проверки') => {
+    fireEvent.click(within(await screen.findByRole('group', { name: group })).getByRole('radio', { name }));
+  };
+  const failedWith = (error: string) => () => ({ ok: false, status: null, latencyMs: 15, phases: { dns: null, tcp: null, tls: null, ttfb: null }, bodyPreview: null, assertions: [], error });
+  const nodeExporter = async (): Promise<void> => {
+    await pick('Сервер');
+    type(await field('Адрес node-exporter'), 'http://10.0.0.5:9100');
+  };
+  const postgres = async (): Promise<void> => {
+    await pick('Postgres');
+    type(await field('Хост'), 'rc1a-pg.mdb.yandexcloud.net');
+    type(await field('База'), 'padel');
+    type(await field('Пользователь'), 'monitor_ro');
+    type(await field(/^Пароль/), 'pg-monitor-password');
+  };
+
+  it.each([
+    ['auth_failed', 'Пробный запрос не удался: доступ запрещён (401): проверьте или обновите токен'],
+    ['forbidden', 'Пробный запрос не удался: доступ запрещён (403): у токена нет прав'],
+  ])('a check with a token (node exporter) that ends "%s" names the status and the token, never the code', async (code, text) => {
+    const { fake } = await mount({ outcome: failedWith(code) });
+    await nodeExporter();
+    await runTest();
+    expect(fake.calls.tests[0]).toMatchObject({ kind: 'node' });
+    expect(screen.getByText('Проверка не прошла')).toBeTruthy();
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByText(`Пробный запрос не удался: ${code}`)).toBeNull();
+    expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('a check with a login (Postgres) names the credentials; the params of the stored text stay as data', async () => {
+    const { fake } = await mount({ outcome: failedWith('auth_failed (host=db.example.com)') });
+    await postgres();
+    await runTest();
+    expect(fake.calls.tests[0]).toMatchObject({ kind: 'postgres' });
+    expect(screen.getByText('Пробный запрос не удался: доступ запрещён: проверьте или обновите учётные данные (host=db.example.com)')).toBeTruthy();
+    expect(screen.queryByText(/токен/)).toBeNull();
+  });
+
+  it('English', async () => {
+    await mount({ outcome: failedWith('auth_failed') }, { ...OWNER, locale: 'en' });
+    await pick('Server', 'Check type');
+    type(await field('node-exporter address'), 'http://10.0.0.5:9100');
+    await runTest();
+    expect(screen.getByText('The test request failed: access denied (401): check or renew the token')).toBeTruthy();
+  });
+
+  it('a code inside another text, or another code, stays data', async () => {
+    await mount({ outcome: failedWith('forbidden_by_proxy') });
+    await nodeExporter();
+    await runTest();
+    expect(screen.getByText('Пробный запрос не удался: forbidden_by_proxy')).toBeTruthy();
+    expect(screen.queryByText(/доступ запрещён/)).toBeNull();
+  });
+});
+
 export type { FakeCheckForm };

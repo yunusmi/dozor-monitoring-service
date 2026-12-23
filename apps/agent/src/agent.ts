@@ -16,6 +16,7 @@ import { MemoryLimiter, memoryBudget, MAX_PARALLEL_RUNS } from './runtime/limite
 import { Scheduler, type FinishedRun } from './runtime/scheduler.ts';
 import { SecretStore, secretRefs, type SecretKey } from './runtime/secrets.ts';
 import { DEFAULT_STATE_LIMITS, StateStore, type StateLimits } from './runtime/state.ts';
+import { TestRunner } from './runtime/tests.ts';
 import type { Settings } from './settings.ts';
 import { AGENT_VERSION } from './version.ts';
 
@@ -80,6 +81,7 @@ export class Agent {
   readonly buffer: ResultBuffer;
   readonly scheduler: Scheduler;
   readonly connection: Connection;
+  readonly tests: TestRunner;
   private readonly gate: AddressGate;
   private readonly discoveryAbort = new AbortController();
   private discoveryStarted = false;
@@ -93,8 +95,10 @@ export class Agent {
     this.states = new StateStore(deps.stateLimits ?? DEFAULT_STATE_LIMITS);
     this.buffer = new ResultBuffer(deps.bufferLimits ?? DEFAULT_BUFFER_LIMITS);
     this.gate = new AddressGate(agentPolicy(settings.allowCidrs, settings.denyCidrs), deps.resolve);
+    // one limiter for scheduled runs and tests: a test never takes memory the scheduled checks do not have
+    const limiter = new MemoryLimiter(memoryBudget(settings.memoryMb), MAX_PARALLEL_RUNS);
     this.scheduler = new Scheduler({
-      limiter: new MemoryLimiter(memoryBudget(settings.memoryMb), MAX_PARALLEL_RUNS),
+      limiter,
       run: deps.run ?? runCheck,
       gate: this.gate,
       secrets: this.secrets,
@@ -114,6 +118,14 @@ export class Agent {
       ...(deps.timings !== undefined ? { timings: deps.timings } : {}),
       ...(deps.random !== undefined ? { random: deps.random } : {}),
       decode: { acceptSecretDelivery: deps.acceptSecretDelivery ?? false },
+    });
+    this.tests = new TestRunner({
+      limiter,
+      run: deps.run ?? runCheck,
+      gate: this.gate,
+      secrets: this.secrets,
+      send: (message) => this.connection.send(message),
+      log: deps.log,
     });
   }
 
@@ -135,6 +147,7 @@ export class Agent {
   private async stopOnce(): Promise<StopReport> {
     this.deps.log.info('agent.stopping', {});
     this.discoveryAbort.abort();
+    this.tests.stop();
     const stillRunning = await this.scheduler.stop(this.deps.stopAbortGraceMs ?? STOP_ABORT_GRACE_MS);
     if (this.connection.state === 'open') {
       this.connection.flush();
@@ -162,6 +175,10 @@ export class Agent {
         return;
       case 'check.run_now':
         if (!this.scheduler.runNow(message.checkId)) this.deps.log.info('check.run_now_refused', { check_id: message.checkId });
+        return;
+      case 'check.test':
+        // answered on its own (TestRunner never rejects)
+        void this.tests.handle(message.requestId, message.check);
         return;
       case 'update.available':
         // never installed by the agent itself: the customer updates the image or the binary

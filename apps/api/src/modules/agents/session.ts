@@ -29,8 +29,10 @@
 // closes the connection with 1011 and no pong. Results waiting for their confirm are bounded per connection (MAX_UNCONFIRMED,
 // MAX_UNCONFIRMED_BYTES, one message of at most 64 KiB may pass it): beyond that the queue waits for confirms. Their bytes count in
 // the registry like waiting frames, and toward the fair share of the session (updateGlobal, T-318).
+import { randomUUID } from 'node:crypto';
 import { CheckRunNow } from '@dozor/contracts/agent-protocol';
 import type { Logger } from '../../app/index.ts';
+import { type AgentTestOutcome, type AgentTestRequest, answerOf, checkTestText, MAX_TESTS_WAITING, testWaitMs } from './check-test.ts';
 import type { AgentParams } from './params.ts';
 import { decodeAgentMessage } from './protocol.ts';
 import { discoveriesOf } from './discoveries.ts';
@@ -143,6 +145,8 @@ export class AgentSession implements LiveConnection {
   private unconfirmedBytes = 0;
   /** Outcomes of results, for logs and tests. */
   readonly counts = new Map<WriteOutcome | 'queued' | 'refused', number>();
+  /** `check.test` requests sent on this connection and waiting for their `test.result`, by the request id made here (T-410). */
+  private readonly tests = new Map<string, (outcome: AgentTestOutcome) => void>();
 
   constructor(
     private readonly socket: AgentSocket,
@@ -193,6 +197,7 @@ export class AgentSession implements LiveConnection {
     if (this.closed) return;
     this.closed = true;
     this.clearPauseTimers();
+    this.endTests();
     if (this.socket.readyState === OPEN) {
       // m2: ws waits for the agent's close frame (30 s) and reads nothing of a paused socket: read again, so the code still reaches the
       // agent and the agent's answer is read; frames after it are dropped by frame() (closed).
@@ -258,6 +263,53 @@ export class AgentSession implements LiveConnection {
     }, 0, false);
     if (box.failure !== null) throw box.failure.error;
     return box.outcome;
+  }
+
+  /**
+   * `check.test` of a draft (T-410, check-test.ts), sent at once (it needs nothing of config.sync, so it does not wait in the queue
+   * of the connection). The request id is made here for this request: only the `test.result` of that id ON THIS CONNECTION answers
+   * it, so an answer of another agent (of any company) or a late one never matches. At most MAX_TESTS_WAITING wait at once; each
+   * waits testWaitMs at most, less when `signal` aborts.
+   */
+  test(request: AgentTestRequest, signal?: AbortSignal): Promise<AgentTestOutcome> {
+    if (this.closed || signal?.aborted === true || this.socket.readyState !== OPEN) return Promise.resolve({ outcome: 'not_connected' });
+    if (this.tests.size >= MAX_TESTS_WAITING) return Promise.resolve({ outcome: 'busy' });
+    const requestId = randomUUID();
+    const text = checkTestText(requestId, request);
+    if (text === null) return Promise.resolve({ outcome: 'invalid' });
+    return new Promise<AgentTestOutcome>((resolve) => {
+      const armed: { timer: NodeJS.Timeout | null; onAbort: (() => void) | null } = { timer: null, onAbort: null };
+      const finish = (outcome: AgentTestOutcome): void => {
+        if (this.tests.get(requestId) !== finish) return;
+        this.tests.delete(requestId);
+        if (armed.timer !== null) clearTimeout(armed.timer);
+        if (armed.onAbort !== null) signal?.removeEventListener('abort', armed.onAbort);
+        resolve(outcome);
+      };
+      const onAbort = (): void => finish({ outcome: 'timeout' });
+      this.tests.set(requestId, finish);
+      armed.onAbort = onAbort;
+      armed.timer = setTimeout(onAbort, testWaitMs(request.timeoutMs));
+      armed.timer.unref();
+      signal?.addEventListener('abort', onAbort, { once: true });
+      try {
+        this.socket.send(text);
+      } catch (error) {
+        // The socket is going away: the connection's close settles the others.
+        this.deps.logger.warn('agents.test_send_failed', { agentId: this.agent.agentId, reason: error instanceof Error ? error.name : typeof error });
+        finish({ outcome: 'not_connected' });
+      }
+    });
+  }
+
+  /** `check.test` requests waiting for their answer (tests). */
+  get testsWaiting(): number {
+    return this.tests.size;
+  }
+
+  /** Every waiting test ends `not_connected`: their answers can no longer come on this connection. */
+  private endTests(): void {
+    for (const finish of [...this.tests.values()]) finish({ outcome: 'not_connected' });
   }
 
   /** Resolves when everything received so far has been handled (tests). */
@@ -449,6 +501,15 @@ export class AgentSession implements LiveConnection {
       case 'heartbeat':
         this.enqueue(() => this.seen(at), size);
         return;
+      case 'test.result': {
+        // Only the request this connection sent and still waits for (T-410): any other id (late, never asked, made on another
+        // connection) is dropped and counted. Settled at once, never queued behind results: a person waits for it.
+        const finish = this.tests.get(message.request_id.toLowerCase());
+        if (finish === undefined) this.noteDropped('test_unmatched', at);
+        else finish({ outcome: 'answer', answer: answerOf(message) });
+        this.enqueue(() => this.seen(at), size);
+        return;
+      }
       case 'discover.result': {
         // Stored before the pong like a result (T-252): a failed write ends the connection with 1011 and the agent sends it again.
         const droppedItems = decoded.droppedItems;
@@ -592,6 +653,7 @@ export class AgentSession implements LiveConnection {
 
   private ended(): void {
     this.closed = true;
+    this.endTests();
     if (this.silence !== null) clearTimeout(this.silence);
     if (this.resync !== null) clearInterval(this.resync);
     this.clearPauseTimers();

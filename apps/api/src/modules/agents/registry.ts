@@ -41,6 +41,7 @@
 // And the budget of each agent over time (budget.ts), here and not in the session, so that a reconnect does not reset it.
 import { getHeapStatistics } from 'node:v8';
 import { AgentBudget } from './budget.ts';
+import type { AgentTestOutcome, AgentTestRequest } from './check-test.ts';
 import type { AgentPrincipal } from './store.ts';
 
 export const AGENT_REGISTRY = Symbol('dozor.agents.registry');
@@ -68,6 +69,11 @@ export interface LiveConnection {
   pressureChanged(): void;
   /** `signal`: aborts at the deadline of a request of another process (T-360); once aborted, nothing more is sent for it. */
   runNow(checkId: string, signal?: AbortSignal): Promise<RunNowOutcome>;
+  /**
+   * `check.test` of a draft (T-410, check-test.ts): sent on this connection, answered by the `test.result` of its own request id.
+   * Waits at most testWaitMs of the request, less when `signal` aborts (then `timeout`). Never rejects.
+   */
+  test(request: AgentTestRequest, signal?: AbortSignal): Promise<AgentTestOutcome>;
 }
 
 /** Close codes of the gateway towards an agent. */

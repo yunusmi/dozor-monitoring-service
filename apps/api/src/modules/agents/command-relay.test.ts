@@ -4,7 +4,7 @@
 // broker are several API processes.
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLogger } from '../../app/logger.ts';
 import {
   type CommandChannel,
@@ -15,14 +15,22 @@ import {
   CommandRelay,
   encodeReply,
   encodeRequest,
+  encodeTestReply,
+  encodeTestRequest,
   MAX_COMMAND_BYTES,
+  MAX_TEST_COMMAND_BYTES,
+  MAX_TEST_WAIT_MS,
   MAX_WAITING,
   PREFETCH,
   REPLY_PREFETCH,
+  parseAnyReply,
   parseReply,
   parseRequest,
+  parseTestRequest,
   RUN_NOW_KEY,
+  TEST_KEY,
 } from './command-relay.ts';
+import { AGENT_TEST_WAIT_GRACE_MS, type AgentTestOutcome, type AgentTestRequest } from './check-test.ts';
 import { AgentCommands } from './commands.ts';
 import { AgentRegistry, type LiveConnection, type RunNowOutcome } from './registry.ts';
 
@@ -244,6 +252,11 @@ const ORG = randomUUID();
 const AGENT = randomUUID();
 const CHECK = randomUUID();
 const request = { orgId: ORG, agentId: AGENT, checkId: CHECK };
+const ENV = randomUUID();
+const TEST_ANSWER = { ok: false, status: 503, latency_ms: 12, phases: { dns: 1, tcp: 2, tls: 3, ttfb: 4 }, body_preview: 'down', assertions: [{ name: 'status', ok: false }], error: 'status 503' };
+/** A test of 50 ms: the asking process waits 50 + AGENT_TEST_WAIT_GRACE_MS. */
+const TEST: AgentTestRequest = { kind: 'postgres', config: { host: 'db.internal', port: 5432, db: 'app', user: 'u', password: { secret: 'pg' }, ssl: true, reject_unauthorized: true }, envId: ENV, baseUrl: null, timeoutMs: 50 };
+const testRequest = { orgId: ORG, agentId: AGENT, test: TEST };
 const silent: CommandHandler = () => Promise.resolve('not_connected');
 const never = <T>(): Promise<T> => new Promise<T>(() => undefined);
 /** A request as another process would publish it, due `inMs` from now. */
@@ -644,6 +657,8 @@ describe('nothing from the broker is trusted', () => {
 /** A live connection whose runNow answers what the test says and counts the calls. */
 class FakeLive implements LiveConnection {
   calls = 0;
+  readonly tests: AgentTestRequest[] = [];
+  testAnswer: (signal: AbortSignal | undefined) => Promise<AgentTestOutcome> = () => Promise.resolve({ outcome: 'answer', answer: TEST_ANSWER });
   constructor(
     readonly agent: { readonly agentId: string; readonly orgId: string },
     private readonly answer: RunNowOutcome = 'sent',
@@ -653,6 +668,10 @@ class FakeLive implements LiveConnection {
   runNow(): Promise<RunNowOutcome> {
     this.calls += 1;
     return Promise.resolve(this.answer);
+  }
+  test(request: AgentTestRequest, signal?: AbortSignal): Promise<AgentTestOutcome> {
+    this.tests.push(request);
+    return this.testAnswer(signal);
   }
 }
 
@@ -667,6 +686,9 @@ class StallingLive implements LiveConnection {
     if (signal !== undefined) this.signals.push(signal);
     await new Promise<void>((resolve) => (this.#gate = resolve));
     return signal?.aborted === true ? 'not_connected' : 'sent';
+  }
+  test(): Promise<AgentTestOutcome> {
+    return Promise.resolve({ outcome: 'not_connected' });
   }
   release(): void {
     this.#gate();
@@ -759,5 +781,219 @@ describe('AgentCommands over the relay: the agent is held by another API process
     live.runNow = () => Promise.reject(new Error('database down'));
     b.registry.add(AGENT, live);
     expect(await a.commands.runNow(ORG, AGENT, CHECK)).toBe('unreachable');
+  });
+});
+
+describe('tests of drafts over the relay (T-410)', () => {
+  async function process_(broker: FakeBroker): Promise<{ registry: AgentRegistry; commands: AgentCommands; relay: CommandRelay }> {
+    const registry = new AgentRegistry();
+    const relay = new CommandRelay({ url: 'amqp://broker', connect: broker.connect, replyTimeoutMs: 300 }, logger);
+    relays.push(relay);
+    const commands = new AgentCommands(registry, { relay });
+    commands.onModuleInit();
+    await until(() => relay.connected);
+    return { registry, commands, relay };
+  }
+
+  it('process A asks, process B holds the connection: the answer of the agent comes back; the draft names secrets only', async () => {
+    const broker = new FakeBroker();
+    const a = await process_(broker);
+    const b = await process_(broker);
+    await process_(broker);
+    const live = new FakeLive({ agentId: AGENT, orgId: ORG });
+    b.registry.add(AGENT, live);
+    expect(await a.commands.test(ORG.toUpperCase(), AGENT.toUpperCase(), TEST)).toEqual({ outcome: 'answer', answer: TEST_ANSWER });
+    expect(live.tests).toEqual([TEST]);
+    const sent = broker.routed.filter((d) => d.routingKey === TEST_KEY);
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(sent[0]?.content.toString('utf8') ?? 'null')).toMatchObject({ v: 1, kind: 'check_test', test: { config: { password: { secret: 'pg' } } } });
+    // only the holder answered
+    expect(broker.routed.filter((d) => d.exchange === '')).toHaveLength(1);
+    expect(a.relay.testsWaiting).toBe(0);
+  });
+
+  it('every outcome of the holder reaches the asking process; a failing holder is failed', async () => {
+    for (const outcome of ['busy', 'timeout', 'invalid'] as const) {
+      const broker = new FakeBroker();
+      const a = await process_(broker);
+      const b = await process_(broker);
+      const live = new FakeLive({ agentId: AGENT, orgId: ORG });
+      live.testAnswer = () => Promise.resolve({ outcome });
+      b.registry.add(AGENT, live);
+      expect(await a.commands.test(ORG, AGENT, TEST)).toEqual({ outcome });
+    }
+    const broker = new FakeBroker();
+    const a = await process_(broker);
+    const b = await process_(broker);
+    const live = new FakeLive({ agentId: AGENT, orgId: ORG });
+    live.testAnswer = () => Promise.reject(new Error('bug'));
+    b.registry.add(AGENT, live);
+    expect(await a.commands.test(ORG, AGENT, TEST)).toEqual({ outcome: 'failed' });
+  });
+
+  it('another company never reaches the agent; nobody holds it: no_reply after the wait; no broker: unreachable', async () => {
+    const broker = new FakeBroker();
+    const a = await process_(broker);
+    const b = await process_(broker);
+    const live = new FakeLive({ agentId: AGENT, orgId: ORG });
+    b.registry.add(AGENT, live);
+    const started = Date.now();
+    expect(await a.commands.test(randomUUID(), AGENT, TEST)).toEqual({ outcome: 'no_reply' });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(TEST.timeoutMs + AGENT_TEST_WAIT_GRACE_MS - 20);
+    expect(live.tests).toEqual([]);
+    broker.down();
+    expect(await a.commands.test(ORG, AGENT, TEST)).toEqual({ outcome: 'unreachable' });
+  });
+
+  it('an answer after the wait is dropped as a late reply; the holder gave the connection an aborting signal', async () => {
+    const broker = new FakeBroker();
+    const a = await process_(broker);
+    const b = await process_(broker);
+    const live = new FakeLive({ agentId: AGENT, orgId: ORG });
+    const signals: (AbortSignal | undefined)[] = [];
+    live.testAnswer = (signal) => {
+      signals.push(signal);
+      return new Promise((resolve) => setTimeout(() => resolve({ outcome: 'answer', answer: TEST_ANSWER }), TEST.timeoutMs + AGENT_TEST_WAIT_GRACE_MS + 200));
+    };
+    b.registry.add(AGENT, live);
+    expect(await a.commands.test(ORG, AGENT, TEST)).toEqual({ outcome: 'no_reply' });
+    // the holder gave up at the deadline of the request: nothing is answered at all
+    await until(() => b.relay.dropped('handler_timeout') === 1, 3_000);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(broker.routed.filter((d) => d.exchange === '')).toEqual([]);
+  });
+
+  it('a reply that comes after the wait is counted as late and changes nothing', async () => {
+    const broker = new FakeBroker();
+    const a = await process_(broker);
+    const pending = a.commands.test(ORG, AGENT, TEST);
+    await until(() => broker.routed.some((d) => d.routingKey === TEST_KEY));
+    const asked = broker.routed.find((d) => d.routingKey === TEST_KEY);
+    const replyTo = typeof asked?.replyTo === 'string' ? asked.replyTo : '';
+    expect(await pending).toEqual({ outcome: 'no_reply' });
+    const requestId = parseTestRequest({ fields: { exchange: COMMANDS_EXCHANGE, routingKey: TEST_KEY }, content: asked?.content ?? Buffer.alloc(0), properties: { replyTo } }).requestId;
+    broker.route({ exchange: '', routingKey: replyTo, content: encodeTestReply(requestId, { outcome: 'answer', answer: TEST_ANSWER }), replyTo: undefined });
+    await until(() => a.relay.dropped('late_reply') === 1);
+  });
+
+  it('a request past its deadline is dropped unread; a deadline far ahead is cut to MAX_TEST_WAIT_MS', async () => {
+    const broker = new FakeBroker();
+    const b = await process_(broker);
+    const live = new FakeLive({ agentId: AGENT, orgId: ORG });
+    const signals: AbortSignal[] = [];
+    live.testAnswer = (signal) => {
+      if (signal !== undefined) signals.push(signal);
+      return never();
+    };
+    b.registry.add(AGENT, live);
+    const queue = broker.requestQueue(0);
+    const put = (expiresAt: number): void => broker.put(queue, { exchange: COMMANDS_EXCHANGE, routingKey: TEST_KEY, content: encodeTestRequest(randomUUID(), testRequest, expiresAt), replyTo: 'amq.gen-x1' });
+    put(Date.now() - 1);
+    await until(() => b.relay.dropped('expired') === 1);
+    expect(live.tests).toEqual([]);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      put(Date.now() + 3_600_000);
+      // setImmediate is not faked: fake time stands still while the request reaches the handler
+      for (let turns = 0; signals.length === 0 && turns < 1000; turns += 1) await new Promise((resolve) => setImmediate(resolve));
+      expect(signals).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(MAX_TEST_WAIT_MS - 1);
+      expect(signals[0]?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signals[0]?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+    await until(() => b.relay.dropped('handler_timeout') === 1);
+  });
+
+  it('a draft too large for the broker is invalid and nothing is published', async () => {
+    const broker = new FakeBroker();
+    const a = await process_(broker);
+    const big = { ...TEST, config: { pad: 'x'.repeat(MAX_TEST_COMMAND_BYTES) } };
+    expect(await a.relay.askTest({ orgId: ORG, agentId: AGENT, test: big })).toEqual({ outcome: 'invalid' });
+    for (const timeoutMs of [0, 10_001, 1.5, Number.NaN]) expect(await a.relay.askTest({ orgId: ORG, agentId: AGENT, test: { ...TEST, timeoutMs } })).toEqual({ outcome: 'invalid' });
+    expect(broker.routed).toEqual([]);
+  });
+
+  describe('nothing from the broker is trusted', () => {
+    const requestId = randomUUID();
+    const expiresAt = 4_000_000_000_000;
+    const fields = { exchange: COMMANDS_EXCHANGE, routingKey: TEST_KEY };
+    const body = (change: Record<string, unknown>, test: Record<string, unknown> = {}): Buffer => {
+      const base: unknown = JSON.parse(encodeTestRequest(requestId, testRequest, expiresAt).toString('utf8'));
+      const object = typeof base === 'object' && base !== null ? base : {};
+      const inner: unknown = Reflect.get(object, 'test');
+      const original = typeof inner === 'object' && inner !== null ? inner : {};
+      return Buffer.from(JSON.stringify({ ...object, test: { ...original, ...test }, ...change }));
+    };
+    const parse = (content: Buffer, replyTo: unknown = 'amq.gen-x1', route = fields): unknown => {
+      try {
+        return parseTestRequest({ fields: route, content, properties: { replyTo } });
+      } catch (error) {
+        return error instanceof Error ? Reflect.get(error, 'code') : error;
+      }
+    };
+
+    it('parses a valid test request, ids lower-cased', () => {
+      const upper = encodeTestRequest(requestId.toUpperCase(), { orgId: ORG.toUpperCase(), agentId: AGENT.toUpperCase(), test: { ...TEST, envId: ENV.toUpperCase() } }, expiresAt);
+      expect(parse(upper)).toEqual({ request: testRequest, requestId, replyTo: 'amq.gen-x1', expiresAt });
+    });
+
+    it.each([
+      ['another routing key', parse(body({}), 'amq.gen-x1', { exchange: COMMANDS_EXCHANGE, routingKey: RUN_NOW_KEY }), 'wrong_route'],
+      ['the default exchange', parse(body({}), 'amq.gen-x1', { exchange: '', routingKey: TEST_KEY }), 'wrong_route'],
+      ['a named reply queue', parse(body({}), 'dozor.agent.results'), 'bad_reply_to'],
+      ['too large', parse(Buffer.from(JSON.stringify({ pad: 'x'.repeat(MAX_TEST_COMMAND_BYTES) }))), 'too_large'],
+      ['an unknown field', parse(body({ extra: 1 })), 'unknown_field'],
+      ['an unknown field of the test', parse(body({}, { secret_value: 'x' })), 'unknown_field'],
+      ['a time-out of 0', parse(body({}, { timeout_ms: 0 })), 'invalid'],
+      ['a time-out above the longest test', parse(body({}, { timeout_ms: 10_001 })), 'invalid'],
+      ['a fraction of a millisecond', parse(body({}, { timeout_ms: 1.5 })), 'invalid'],
+      ['a config that is not an object', parse(body({}, { config: [1] })), 'invalid'],
+      ['a malformed environment', parse(body({}, { env_id: 'x' })), 'invalid'],
+      ['another version', parse(body({ v: 2 })), 'invalid'],
+    ])('a test request with %s is refused', (_what, got, code) => {
+      expect(got).toBe(code);
+    });
+
+    it('the longest test the time-out allows (exactly 10 s) is read', () => {
+      expect(parse(body({}, { timeout_ms: 10_000 }))).toMatchObject({ request: { test: { timeoutMs: 10_000 } } });
+    });
+
+    const reply = (content: Buffer): unknown => {
+      try {
+        return parseAnyReply({ fields: { exchange: '', routingKey: 'amq.gen-x1' }, content, properties: {} });
+      } catch (error) {
+        return error instanceof Error ? Reflect.get(error, 'code') : error;
+      }
+    };
+    const replyBody = (change: Record<string, unknown>): Buffer =>
+      Buffer.from(JSON.stringify({ v: 1, kind: 'check_test_reply', request_id: requestId, outcome: 'answer', answer: TEST_ANSWER, ...change }));
+
+    it('reads replies of both kinds; an answer is checked against the contract of the answer', () => {
+      expect(reply(encodeTestReply(requestId, { outcome: 'answer', answer: TEST_ANSWER }))).toEqual({ kind: 'test', requestId, outcome: { outcome: 'answer', answer: TEST_ANSWER } });
+      expect(reply(encodeTestReply(requestId, { outcome: 'busy' }))).toEqual({ kind: 'test', requestId, outcome: { outcome: 'busy' } });
+      expect(reply(encodeReply(requestId, 'sent'))).toEqual({ kind: 'run_now', requestId, outcome: 'sent' });
+      expect(reply(replyBody({ answer: null }))).toBe('invalid');
+      expect(reply(replyBody({ outcome: 'busy' }))).toBe('invalid');
+      expect(reply(replyBody({ answer: { ...TEST_ANSWER, extra: 1 } }))).toBe('unknown_field');
+      expect(reply(replyBody({ answer: { ...TEST_ANSWER, status: 1000 } }))).toBe('invalid');
+      expect(reply(replyBody({ answer: { ...TEST_ANSWER, body_preview: 'x'.repeat(4097) } }))).toBe('invalid');
+      expect(reply(replyBody({ outcome: 'hacked' }))).toBe('invalid');
+      // a run_now reply keeps its own bound
+      expect(reply(Buffer.from(JSON.stringify({ v: 1, kind: 'run_now_reply', request_id: requestId, outcome: 'sent', pad: 'x'.repeat(MAX_COMMAND_BYTES) })))).toBe('too_large');
+      expect(parseReply({ fields: { exchange: '', routingKey: 'amq.gen-x1' }, content: encodeReply(requestId, 'sent'), properties: {} })).toEqual({ requestId, outcome: 'sent' });
+    });
+
+    it('the largest answer of the contract fits a reply', () => {
+      const largest = {
+        ...TEST_ANSWER,
+        body_preview: '\u0001'.repeat(4096),
+        error: '\u0001'.repeat(1000),
+        assertions: Array.from({ length: 50 }, () => ({ name: '\u0001'.repeat(200), ok: false })),
+      };
+      expect(encodeTestReply(requestId, { outcome: 'answer', answer: largest }).length).toBeLessThanOrEqual(MAX_TEST_COMMAND_BYTES);
+    });
   });
 });

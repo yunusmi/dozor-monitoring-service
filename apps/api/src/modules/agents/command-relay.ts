@@ -28,11 +28,19 @@
 //
 // Delivery is at most once: a request or reply lost with a connection ends as `not_connected` (no reply) or `unreachable` (the asking
 // process lost its broker connection). Without AMQP_URL there is no relay and run_now reaches only connections of this process.
+//
+// Tests of drafts (T-410, check-test.ts) take the same way under TEST_KEY: the request carries the draft (kind, config, environment,
+// address, time-out) and is bounded by MAX_TEST_COMMAND_BYTES; the config names secrets only, never a value (the API reads none for
+// it). The asking process waits testWaitMs of the test (no reply: `no_reply`); the holder runs it until the deadline of the request,
+// at most MAX_TEST_WAIT_MS whatever the request says, and answers with the agent's answer, which a strict schema checks again here.
+// The company check is the holder's, as for run_now; the answer is matched to the request by the request id of the asking process,
+// and the agent's own answer was matched by the holder to a request id it made for that connection (session.ts).
 import { randomUUID } from 'node:crypto';
 import { connect as amqpConnect, type Options } from 'amqplib';
 import { z } from 'zod';
 import { FoundationError, type Logger } from '../../app/index.ts';
 import { RELAY_BACKOFF, type RelayBackoff, relayDelay, withHeartbeat } from '../ws/relay.ts';
+import { AgentTestAnswer, type AgentTestOutcome, type AgentTestRequest, testWaitMs, validTestTimeout } from './check-test.ts';
 
 /** Topic exchange of the commands between API processes (durable); every process binds its own queue with RUN_NOW_KEY. */
 export const COMMANDS_EXCHANGE = 'dozor.agent.commands';
@@ -69,14 +77,42 @@ export interface RunNowRequest {
  */
 export type CommandHandler = (request: RunNowRequest, signal: AbortSignal) => Promise<Exclude<RemoteOutcome, 'failed'> | 'not_connected'>;
 
+/** Routing key of a test of a draft (T-410). */
+export const TEST_KEY = 'check_test';
+/** A test request carries a config (64 KiB of JSON at most); a reply carries the agent's answer (a preview of 4096 characters). */
+export const MAX_TEST_COMMAND_BYTES = 128 * 1024;
+/** The longest a holder runs a test request, whatever its deadline says (the longest test and its grace, with room). */
+export const MAX_TEST_WAIT_MS = 15_000;
+
+export interface TestRelayRequest {
+  readonly orgId: string;
+  readonly agentId: string;
+  readonly test: AgentTestRequest;
+}
+
+/**
+ * What asking for a test gave: the answer of the agent, an outcome of the holder (`failed`: it failed before the agent was asked),
+ * nobody answered within the wait (`no_reply`), no broker to ask (`unreachable`), or a draft too large to send (`invalid`).
+ */
+export type TestAskOutcome =
+  | { readonly outcome: 'answer'; readonly answer: AgentTestAnswer }
+  | { readonly outcome: 'busy' | 'timeout' | 'invalid' | 'failed' | 'no_reply' | 'unreachable' };
+
+/** The holder side of a test: `not_connected` means "not here", and nothing is answered. */
+export type TestHandler = (request: TestRelayRequest, signal: AbortSignal) => Promise<AgentTestOutcome>;
+
 /** How AgentCommands reaches the other API processes (CommandRelay; tests may link processes in memory). */
 export interface CommandFanout {
   /** The holder side: requests of other processes go to `handler`. */
   serve(handler: CommandHandler): void;
+  /** The holder side of tests (T-410). */
+  serveTest(handler: TestHandler): void;
   start(): void;
   stop(): Promise<void>;
   /** Never rejects. */
   ask(request: RunNowRequest): Promise<AskOutcome>;
+  /** Never rejects. */
+  askTest(request: TestRelayRequest): Promise<TestAskOutcome>;
 }
 
 const Id = z.uuid();
@@ -143,18 +179,102 @@ class DropError extends Error {
   }
 }
 
-/** Parses a body with a strict schema; the error code tells why it was refused (never its content). */
-function parseWire<T>(schema: z.ZodType<T>, body: Buffer): T {
-  if (body.length > MAX_COMMAND_BYTES) throw new DropError('too_large');
-  let json: unknown;
+// A test (T-410). The draft is checked again by the holder's session against the protocol (CheckTest) before anything is sent, so the
+// config is only an object here; its size is bounded by the message.
+const TestWire = z.strictObject({
+  kind: z.string().min(1).max(32),
+  config: z.record(z.string(), z.unknown()),
+  env_id: Id,
+  base_url: z.string().max(2048).nullable(),
+  timeout_ms: z.int().refine(validTestTimeout),
+});
+const TestRequestWire = z.strictObject({ v: z.literal(1), kind: z.literal('check_test'), request_id: Id, org_id: Id, agent_id: Id, expires_at: z.int().min(0), test: TestWire });
+const TEST_REPLY_OUTCOMES = ['answer', 'busy', 'timeout', 'invalid', 'failed'] as const;
+const TestReplyWire = z
+  .strictObject({ v: z.literal(1), kind: z.literal('check_test_reply'), request_id: Id, outcome: z.enum(TEST_REPLY_OUTCOMES), answer: AgentTestAnswer.nullable() })
+  .refine((reply) => (reply.outcome === 'answer') === (reply.answer !== null));
+
+function parseJson(body: Buffer, maxBytes: number): unknown {
+  if (body.length > maxBytes) throw new DropError('too_large');
   try {
-    json = JSON.parse(body.toString('utf8'));
+    return JSON.parse(body.toString('utf8'));
   } catch {
     throw new DropError('not_json');
   }
+}
+
+function checkWire<T>(schema: z.ZodType<T>, json: unknown): T {
   const parsed = schema.safeParse(json);
   if (!parsed.success) throw new DropError(parsed.error.issues.some((issue) => issue.code === 'unrecognized_keys') ? 'unknown_field' : 'invalid');
   return parsed.data;
+}
+
+/** Parses a body with a strict schema; the error code tells why it was refused (never its content). */
+function parseWire<T>(schema: z.ZodType<T>, body: Buffer, maxBytes = MAX_COMMAND_BYTES): T {
+  return checkWire(schema, parseJson(body, maxBytes));
+}
+
+/** A test request as the holder reads it: ids lower-cased, its reply queue checked. */
+export function parseTestRequest(message: CommandMessage): { readonly request: TestRelayRequest; readonly requestId: string; readonly replyTo: string; readonly expiresAt: number } {
+  if (message.fields.exchange !== COMMANDS_EXCHANGE || message.fields.routingKey !== TEST_KEY) throw new DropError('wrong_route');
+  const wire = parseWire(TestRequestWire, message.content, MAX_TEST_COMMAND_BYTES);
+  const replyTo = message.properties.replyTo;
+  if (typeof replyTo !== 'string' || !SERVER_NAMED_QUEUE.test(replyTo)) throw new DropError('bad_reply_to');
+  const { test } = wire;
+  return {
+    request: {
+      orgId: wire.org_id.toLowerCase(),
+      agentId: wire.agent_id.toLowerCase(),
+      test: { kind: test.kind, config: test.config, envId: test.env_id.toLowerCase(), baseUrl: test.base_url, timeoutMs: test.timeout_ms },
+    },
+    requestId: wire.request_id.toLowerCase(),
+    replyTo,
+    expiresAt: wire.expires_at,
+  };
+}
+
+export function encodeTestRequest(requestId: string, request: TestRelayRequest, expiresAt: number): Buffer {
+  const { test } = request;
+  return Buffer.from(
+    JSON.stringify({
+      v: 1,
+      kind: 'check_test',
+      request_id: requestId,
+      org_id: request.orgId,
+      agent_id: request.agentId,
+      expires_at: expiresAt,
+      test: { kind: test.kind, config: test.config, env_id: test.envId, base_url: test.baseUrl, timeout_ms: test.timeoutMs },
+    }),
+  );
+}
+
+type TestReplyOutcome = Exclude<TestAskOutcome, { readonly outcome: 'no_reply' | 'unreachable' }>;
+
+export function encodeTestReply(requestId: string, outcome: TestReplyOutcome): Buffer {
+  const answer = outcome.outcome === 'answer' ? outcome.answer : null;
+  return Buffer.from(JSON.stringify({ v: 1, kind: 'check_test_reply', request_id: requestId, outcome: outcome.outcome, answer }));
+}
+
+/** A reply to a request of this process, of either kind (a test reply may be larger than a run_now reply). */
+export function parseAnyReply(
+  message: CommandMessage,
+): { readonly kind: 'run_now'; readonly requestId: string; readonly outcome: RemoteOutcome } | { readonly kind: 'test'; readonly requestId: string; readonly outcome: TestReplyOutcome } {
+  if (message.fields.exchange !== '') throw new DropError('wrong_route');
+  const json = parseJson(message.content, MAX_TEST_COMMAND_BYTES);
+  const kind: unknown = typeof json === 'object' && json !== null && !Array.isArray(json) ? Reflect.get(json, 'kind') : undefined;
+  if (kind !== 'check_test_reply') {
+    // a run_now reply keeps its own bound
+    if (message.content.length > MAX_COMMAND_BYTES) throw new DropError('too_large');
+    const reply = checkWire(ReplyWire, json);
+    return { kind: 'run_now', requestId: reply.request_id.toLowerCase(), outcome: reply.outcome };
+  }
+  const wire = checkWire(TestReplyWire, json);
+  const requestId = wire.request_id.toLowerCase();
+  if (wire.outcome === 'answer') {
+    if (wire.answer === null) throw new DropError('invalid');
+    return { kind: 'test', requestId, outcome: { outcome: 'answer', answer: wire.answer } };
+  }
+  return { kind: 'test', requestId, outcome: { outcome: wire.outcome } };
 }
 
 /** A request of another process (or this one) as the holder reads it: ids lower-cased, its reply queue checked. */
@@ -216,6 +336,7 @@ export class CommandRelay implements CommandFanout {
   readonly #logger: Logger;
   readonly #replyTimeoutMs: number;
   #handler: CommandHandler | null = null;
+  #testHandler: TestHandler | null = null;
   #outlet: Outlet | null = null;
   #connection: CommandConnection | null = null;
   #connecting: Promise<void> | null = null;
@@ -224,6 +345,8 @@ export class CommandRelay implements CommandFanout {
   #started = false;
   #closed = false;
   readonly #waiting = new Map<string, Waiting>();
+  /** Test requests of this process waiting for a reply (T-410), bounded by MAX_WAITING too. */
+  readonly #testWaiting = new Map<string, (outcome: TestAskOutcome) => void>();
   readonly #drops = new Map<CommandDropReason, { count: number; since: number }>();
   readonly #totals = new Map<CommandDropReason, number>();
   #flushTimer: NodeJS.Timeout | null = null;
@@ -242,6 +365,11 @@ export class CommandRelay implements CommandFanout {
     return this.#waiting.size;
   }
 
+  /** Test requests of this process waiting for a reply (tests and diagnostics). */
+  get testsWaiting(): number {
+    return this.#testWaiting.size;
+  }
+
   get connected(): boolean {
     return this.#outlet !== null;
   }
@@ -250,6 +378,54 @@ export class CommandRelay implements CommandFanout {
   serve(handler: CommandHandler): void {
     if (this.#handler !== null) throw new FoundationError('the command relay already has a handler');
     this.#handler = handler;
+  }
+
+  /** The holder side of tests; set once, before `start`. */
+  serveTest(handler: TestHandler): void {
+    if (this.#testHandler !== null) throw new FoundationError('the command relay already has a test handler');
+    this.#testHandler = handler;
+  }
+
+  /**
+   * Asks the other API processes to run a test on the agent's connection. Resolves with the first reply, `no_reply` when none came
+   * within testWaitMs of the test, `unreachable` without a broker connection (or when it is lost while waiting), `busy` when this
+   * process already waits for MAX_WAITING test replies, `invalid` for a request above MAX_TEST_COMMAND_BYTES (nothing is sent).
+   * Never rejects.
+   */
+  askTest(request: TestRelayRequest): Promise<TestAskOutcome> {
+    const outlet = this.#outlet;
+    if (this.#closed || outlet === null) return Promise.resolve({ outcome: 'unreachable' });
+    if (!validTestTimeout(request.test.timeoutMs)) return Promise.resolve({ outcome: 'invalid' });
+    if (this.#testWaiting.size >= MAX_WAITING) return Promise.resolve({ outcome: 'busy' });
+    const requestId = randomUUID();
+    const wait = testWaitMs(request.test.timeoutMs);
+    const body = encodeTestRequest(requestId, { ...request, orgId: request.orgId.toLowerCase(), agentId: request.agentId.toLowerCase() }, this.#now() + wait);
+    if (body.length > MAX_TEST_COMMAND_BYTES) return Promise.resolve({ outcome: 'invalid' });
+    return new Promise<TestAskOutcome>((resolve) => {
+      const armed: { timer: NodeJS.Timeout | null } = { timer: null };
+      const settle = (outcome: TestAskOutcome): void => {
+        if (this.#testWaiting.get(requestId) !== settle) return;
+        this.#testWaiting.delete(requestId);
+        if (armed.timer !== null) clearTimeout(armed.timer);
+        resolve(outcome);
+      };
+      this.#testWaiting.set(requestId, settle);
+      armed.timer = setTimeout(() => settle({ outcome: 'no_reply' }), wait);
+      try {
+        outlet.channel.publish(COMMANDS_EXCHANGE, TEST_KEY, body, {
+          contentType: 'application/json',
+          persistent: false,
+          expiration: String(wait),
+          replyTo: outlet.replies,
+          messageId: requestId,
+        });
+      } catch (error) {
+        this.#logger.warn('agents.command_publish_failed', { reason: reason(error) });
+        settle({ outcome: 'unreachable' });
+        if (this.#outlet === outlet) this.#outlet = null;
+        void outlet.connection.close().catch(() => undefined);
+      }
+    });
   }
 
   /** Starts connecting in the background (never blocks the start of the API) and keeps reconnecting with backoff until `stop`. */
@@ -328,6 +504,7 @@ export class CommandRelay implements CommandFanout {
 
   #failWaiting(): void {
     for (const entry of [...this.#waiting.values()]) entry.settle('unreachable');
+    for (const settle of [...this.#testWaiting.values()]) settle({ outcome: 'unreachable' });
   }
 
   #tryConnect(): void {
@@ -401,6 +578,7 @@ export class CommandRelay implements CommandFanout {
       // Server-named, exclusive, auto-delete: the queues live as long as this connection; a restarted process starts empty.
       const requests = await channel.assertQueue('', { exclusive: true, autoDelete: true, durable: false });
       await channel.bindQueue(requests.queue, COMMANDS_EXCHANGE, RUN_NOW_KEY);
+      await channel.bindQueue(requests.queue, COMMANDS_EXCHANGE, TEST_KEY);
       // Not bound: only replies sent to it by name. A queue and a consumer of their own, so replies never wait behind requests.
       const replies = await channel.assertQueue('', { exclusive: true, autoDelete: true, durable: false });
       // basic.qos without `global` applies to each consumer started after it on this channel.
@@ -424,6 +602,10 @@ export class CommandRelay implements CommandFanout {
 
   /** A message of the request queue. */
   #request(channel: CommandChannel, message: CommandMessage): void {
+    if (message.fields.routingKey === TEST_KEY) {
+      this.#testRequest(channel, message);
+      return;
+    }
     let parsed: ReturnType<typeof parseRequest>;
     try {
       parsed = parseRequest(message);
@@ -445,18 +627,78 @@ export class CommandRelay implements CommandFanout {
     void this.#handle(channel, parsed, left).finally(() => this.#ack(channel, message));
   }
 
+  /** A test request of the request queue (T-410): like a run_now request, with the test handler and the bound of tests. */
+  #testRequest(channel: CommandChannel, message: CommandMessage): void {
+    let parsed: ReturnType<typeof parseTestRequest>;
+    try {
+      parsed = parseTestRequest(message);
+    } catch (error) {
+      this.#drop(error instanceof DropError ? error.code : 'invalid');
+      this.#ack(channel, message);
+      return;
+    }
+    // A NaN clock fails closed (dropped); a deadline further ahead than any test may wait is cut to MAX_TEST_WAIT_MS.
+    const left = Math.min(parsed.expiresAt - this.#now(), MAX_TEST_WAIT_MS);
+    if (!(left > 0)) {
+      this.#drop('expired');
+      this.#ack(channel, message);
+      return;
+    }
+    void this.#handleTest(channel, parsed, left).finally(() => this.#ack(channel, message));
+  }
+
+  async #handleTest(channel: CommandChannel, parsed: ReturnType<typeof parseTestRequest>, left: number): Promise<void> {
+    const handler = this.#testHandler;
+    if (handler === null) return;
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), left);
+    timer.unref();
+    const expired = new Promise<'expired'>((resolve) => deadline.signal.addEventListener('abort', () => resolve('expired'), { once: true }));
+    const given = { up: false };
+    const failed = (): TestReplyOutcome => {
+      if (!given.up) this.#drop('handler_failed');
+      return { outcome: 'failed' };
+    };
+    let run: Promise<AgentTestOutcome | TestReplyOutcome>;
+    try {
+      run = handler(parsed.request, deadline.signal).catch(failed);
+    } catch {
+      run = Promise.resolve(failed());
+    }
+    const outcome = await Promise.race([run, expired]);
+    clearTimeout(timer);
+    if (outcome === 'expired') {
+      given.up = true;
+      this.#drop('handler_timeout');
+      return;
+    }
+    if (outcome.outcome === 'not_connected') return;
+    const reply: TestReplyOutcome = outcome.outcome === 'answer' ? outcome : { outcome: outcome.outcome };
+    try {
+      channel.publish('', parsed.replyTo, encodeTestReply(parsed.requestId, reply), { contentType: 'application/json', persistent: false, expiration: String(MAX_TEST_WAIT_MS) });
+    } catch {
+      this.#drop('publish_failed');
+    }
+  }
+
   /** A message of the reply queue; acked at once. */
   #reply(channel: CommandChannel, message: CommandMessage): void {
     this.#ack(channel, message);
-    let reply: ReturnType<typeof parseReply>;
+    let reply: ReturnType<typeof parseAnyReply>;
     try {
-      reply = parseReply(message);
+      reply = parseAnyReply(message);
     } catch (error) {
       this.#drop(error instanceof DropError ? error.code : 'invalid');
       return;
     }
-    const entry = this.#waiting.get(reply.requestId);
     // A second holder, or a reply after the timeout: the first answer stands.
+    if (reply.kind === 'test') {
+      const settle = this.#testWaiting.get(reply.requestId);
+      if (settle === undefined) this.#drop('late_reply');
+      else settle(reply.outcome);
+      return;
+    }
+    const entry = this.#waiting.get(reply.requestId);
     if (entry === undefined) this.#drop('late_reply');
     else entry.settle(reply.outcome);
   }

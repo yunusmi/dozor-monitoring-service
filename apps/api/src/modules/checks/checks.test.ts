@@ -13,7 +13,15 @@ import type { CloudKind } from '../../../../worker/src/checks/task.ts';
 import { normalisedBrokers } from './checks.controller.ts';
 import { notRunningReason, runEnvIdsOf } from './not-running.ts';
 import { loadServicesForReasons } from './store.ts';
+import { MAX_AGENT_TEST_TIMEOUT_MS } from '@dozor/contracts/agent-protocol';
+import { AGENT_TEST_WAIT_GRACE_MS } from '../agents/check-test.ts';
 import {
+  agentOfflineAnswer,
+  agentTestAnswer,
+  agentTestProbe,
+  TEST_CAPS_GRACE_MS,
+  TEST_MAX_TIMEOUT_MS,
+  TEST_PROBE_CAPS,
   CLEARTEXT_CREDENTIALS,
   cleartextAnswer,
   cleartextCredentials,
@@ -742,5 +750,70 @@ describe('answers', () => {
     expect(checkLabel(check({}))).toBe('GET /health');
     expect(checkLabel(check({ kind: 'postgres', config: { host: 'db', port: 5432, db: 'app' } }))).toBe('postgres db:5432/app');
     expect(checkLabel(check({ kind: 'http', config: { method: 'GET', path: `/${'x'.repeat(500)}` } }))).toHaveLength(200);
+  });
+});
+
+describe('POST /checks/test through an agent (T-410)', () => {
+  const ORG = '0190a5b0-0000-7000-8000-0000000000b1';
+  const AGENT = '0190a5b0-0000-7000-8000-0000000000a1';
+  const ENV = '0190a5b0-0000-7000-8000-0000000000e1';
+  const request = { kind: 'tcp', config: { host: '10.0.0.5', port: 5432 }, envId: ENV, baseUrl: null, timeoutMs: 1000 };
+  const answer = { ok: true, status: null, latency_ms: 3, phases: { dns: null, tcp: 3, tls: null, ttfb: null }, body_preview: null, assertions: [{ name: 'banner', ok: true }], error: null };
+
+  it('the answer of the agent is the answer; every other outcome is a clear code, never ok', () => {
+    expect(agentTestAnswer({ outcome: 'answer', answer })).toEqual(answer);
+    const codes = (['unreachable', 'no_reply', 'timeout', 'busy', 'invalid', 'failed'] as const).map((outcome) => {
+      const mapped = agentTestAnswer({ outcome });
+      expect(mapped.ok).toBe(false);
+      expect(mapped.latency_ms).toBeNull();
+      return [outcome, mapped.error];
+    });
+    expect(codes).toEqual([
+      ['unreachable', 'agent_offline'],
+      ['no_reply', 'timeout'],
+      ['timeout', 'timeout'],
+      ['busy', 'busy'],
+      ['invalid', 'unsupported'],
+      ['failed', 'agent_error'],
+    ]);
+    expect(agentOfflineAnswer()).toMatchObject({ ok: false, error: 'agent_offline' });
+  });
+
+  it('runs with no transaction held under the test caps; the wait of the agents module ends before the caps would', async () => {
+    const asked: unknown[] = [];
+    const signals: AbortSignal[] = [];
+    const commands = {
+      test: (orgId: string, agentId: string, req: unknown, signal?: AbortSignal) => {
+        asked.push([orgId, agentId, req]);
+        if (signal !== undefined) signals.push(signal);
+        return Promise.resolve({ outcome: 'answer' as const, answer });
+      },
+    };
+    const run = agentTestProbe(commands, { orgId: ORG, agentId: AGENT, request });
+    expect(run.settleIn).toBe('none');
+    expect(run.caps).toMatchObject({ name: TEST_PROBE_CAPS.name, perCompany: TEST_PROBE_CAPS.perCompany, perCaller: TEST_PROBE_CAPS.perCaller, timeoutMs: 1000 + TEST_CAPS_GRACE_MS });
+    const signal = new AbortController().signal;
+    expect(await (await run.probeThen(signal))(null)).toEqual(answer);
+    expect(asked).toEqual([[ORG, AGENT, request]]);
+    expect(signals).toEqual([signal]);
+    expect(await run.timedOut(null)).toMatchObject({ ok: false, error: 'timeout' });
+    expect(AGENT_TEST_WAIT_GRACE_MS).toBeLessThan(TEST_CAPS_GRACE_MS);
+  });
+
+  it('refuses a time-out out of range before anything is asked', () => {
+    const commands = { test: () => Promise.reject(new Error('never asked')) };
+    for (const timeoutMs of [0, TEST_MAX_TIMEOUT_MS + 1, 1.5, Number.NaN]) {
+      expect(() => agentTestProbe(commands, { orgId: ORG, agentId: AGENT, request: { ...request, timeoutMs } })).toThrow(RangeError);
+    }
+    expect(() => agentTestProbe(commands, { orgId: ORG, agentId: AGENT, request: { ...request, timeoutMs: TEST_MAX_TIMEOUT_MS } })).not.toThrow();
+  });
+
+  it('the longest test the API allows is the longest the agent protocol carries', () => {
+    expect(TEST_MAX_TIMEOUT_MS).toBe(MAX_AGENT_TEST_TIMEOUT_MS);
+  });
+
+  it('brokers of a draft through an agent may be IP addresses; from the cloud they may not', () => {
+    expect(normalisedBrokers(['10.0.0.5:9092', 'KAFKA.internal:9092'], 'agent')).toEqual(['10.0.0.5:9092', 'kafka.internal:9092']);
+    expect(() => normalisedBrokers(['10.0.0.5:9092'])).toThrow(expect.objectContaining({ code: 'validation_failed' }));
   });
 });

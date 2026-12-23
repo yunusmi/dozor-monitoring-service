@@ -16524,7 +16524,13 @@
         "apps/web/src/features/postmortem/fake.ts",
         "apps/web/src/features/states/ListEmpty.tsx",
         "apps/web/src/features/states/*.test.tsx",
-        "apps/web/src/app/features/registry.real.test.ts"
+        "apps/web/src/app/features/registry.real.test.ts",
+        "apps/web/src/features/search/useSearchRows.ts",
+        "apps/web/src/features/agents/agents.test.tsx",
+        "apps/web/src/features/states/routes.test.ts",
+        "apps/web/src/features/states/messages.ts",
+        "apps/web/src/features/checks/new.test.tsx",
+        "apps/web/src/features/postmortem/postmortem.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

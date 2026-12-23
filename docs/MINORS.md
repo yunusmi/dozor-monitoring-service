@@ -12,7 +12,7 @@ Each item: task it came from, where, what. Strike through when done.
 - m7 `packages/contracts/src/alerting/index.ts:79-80`: AlertHistoryDays up to 3650 is not tied to retention; settle with Q-122.
 
 ## T-336 (web route clash)
-- `apps/web/src/features/search/actions.ts:36`: the "silence" action goes to `/maintenance/new`, which X4 does not register (only `/maintenance`); the search test checks only the pathname. Other action targets there are assumed paths too (Q-46); fix with the menu task.
+- ~~`apps/web/src/features/search/actions.ts:36`: the "silence" action goes to `/maintenance/new`, which X4 does not register (only `/maintenance`); the search test checks only the pathname. Other action targets there are assumed paths too (Q-46); fix with the menu task.~~ superseded (triage 2026-12-23)
 
 ## T-271 (status page subscriber mail)
 - M-1 `apps/worker/src/notifier/core/index.ts:58`: children are written even when no instance can send status mail (each deferred every 60 s until expiry); document next to notifier.status_email_off or skip the write.
@@ -86,14 +86,14 @@ Each item: task it came from, where, what. Strike through when done.
 - `apps/worker/src/amqp/broker.ts` publisher close handler: same ordering issue as the isolated one (on connection loss `lost` is still false when the publisher channel closes, so `model.close()` is called during `toClosed`; on a blocked connection channels close twice). A one-microtask deferral would fix it.
 
 ## T-343 (web history, overview, X8) round 1
-- `services/logic.ts:213` HISTORY_BATCH.want = 20 is documented as items per "show more", but `source.ts:262` asks for limit 50; align or fix the doc.
+- ~~`services/logic.ts:213` HISTORY_BATCH.want = 20 is documented as items per "show more", but `source.ts:262` asks for limit 50; align or fix the doc.~~ superseded (triage 2026-12-23)
 - `HistoryTab.tsx:44` shows raw API setting names (`timeout_ms, expect`) for changed fields, untranslated.
-- `HistoryTab.tsx:56` "сегодня" uses the browser time zone while dates use the profile zone from useFormat; wrong near midnight if they differ.
+- ~~`HistoryTab.tsx:56` "сегодня" uses the browser time zone while dates use the profile zone from useFormat; wrong near midnight if they differ.~~ superseded (triage 2026-12-23)
 - Heading levels differ between the Deploys tab (h2) and the History tab (h3, no "История · gateway" heading from the mockup).
 - `Banners.tsx:46,49` NoticeBannerProps changed non-additively (secret dependents -> checks, agent checks nullable); re-exported via app/public.
 - `overview/source.ts` is on the contracts-boundary TO_MIGRATE list but gains new `@dozor/contracts/services` imports; belong in overview/contract.ts.
 - `overview/present.ts` KIND_LABEL and 11 kind* keys duplicate `services/present.tsx` kindLabelKey.
-- `DozorNotices.tsx:26` scope.orgId falls back to '' so a query can run with an empty org id.
+- ~~`DozorNotices.tsx:26` scope.orgId falls back to '' so a query can run with an empty org id.~~ superseded (triage 2026-12-23)
 - API gaps for X8/A1 (not faked): no checks count per agent, secret used_by is ids not names, telegram/problems not registered, no Dozor version endpoint, no free-text A1 "where".
 
 ## T-177 round 2 (archived environments)
@@ -110,7 +110,7 @@ Each item: task it came from, where, what. Strike through when done.
 
 ## T-343 round 2
 - History is not refreshed by local edits: `useServices.ts:92` useRefreshServices, `DeploysPage.tsx:131` stale() and `checks/CheckFormPage.tsx:346` do not touch the new `service-history` resource, so a deploy or check change appears only after the 60 s staleTime. Add HISTORY_RESOURCE to those refreshes.
-- `services.test.tsx:320` copies the matchesKey predicate instead of calling matchesKey/InvalidationBatcher.
+- ~~`services.test.tsx:320` copies the matchesKey predicate instead of calling matchesKey/InvalidationBatcher.~~ superseded (triage 2026-12-23)
 - `HistoryTab.tsx:116` no test for the profile time zone part of "сегодня".
 - X8: agents that never connected get no banner; the uptime KPI turns accent below the SLO target; 90 days shown as 45 bars per the mockup (implementer's calls).
 
@@ -129,7 +129,7 @@ Each item: task it came from, where, what. Strike through when done.
 - Incidents resolved by an archive still use ctx.now for resolved_at.
 
 ## T-351 (web R1) round 1
-- `Rotation.tsx:70-74` parent drafts[kind] is not cleared when the saved order replaces the draft (no visible effect).
+- ~~`Rotation.tsx:70-74` parent drafts[kind] is not cleared when the saved order replaces the draft (no visible effect).~~ superseded (triage 2026-12-23)
 - `fake.ts:13-18` the fake serves vacations from both window() and vacations(); core gets each twice in demo mode.
 - The vacations list under "Отпуска из календаря пропускают смену" is the implementer's reading; the mockup shows only that line.
 - GET /schedules/{id}/overrides still not read; the override list is rebuilt from timeline segments.
@@ -321,7 +321,7 @@ Each item: task it came from, where, what. Strike through when done.
 - T-411 review: the agents gateway has no wire test of its own for the proxied address or the unset case (the shared helper is covered by address.test and the ws gateway cases); the `answer` doc comment "4401 = let through by the address limit" holds only because no credential is sent; the cause of the original 60 s timeout was never reproduced (hazards removed).
 - T-391 review: a 403 on the check after the service was saved says «нет права добавлять сервисы» and hides the saved service; the quick-add key and service maps are keyed by kind/host/port only, not agent or company (a retry after a company switch without remount would 404, no leak); no test that discovery polling pauses on a hidden tab or that unmount clears its timer; the double-press test cannot fail (the second click hits a detached node); host:port names collide across kinds (second «добавить» gets 409); a 404 (agent removed) offers a useless «Повторить».
 - T-380 review: packages/contracts/src/analytics/index.ts comments still say oncall_load/pages are null (outside owns); pages become the largest row type against MAX_RECORDS 20,000 and MAX_ROWS 100,000, so a busy company on a long range hits limit_reached sooner; the company KEY SHARE in pages.ts repeats the one writeChildren took; `at` is the decision instant, not the send time (relay backlog shifts the night count); planned-but-cancelled or failed deliveries count as pages.
-- T-167 review: an agent-only address refused for a cloud test shows "test through an agent is not available" although a cloud location was chosen (CheckFormPage.tsx:346; show testErrorAgent only for agent: locations); G4 isUnserved treats any 404, also a proxy HTML 404, as not served (tighten to code not_found, drop after Q-122); mirrored descriptors in environments/wire.test.ts and graph.test.tsx can drift silently until they move to contracts; agent-only checks cannot be created in the web until T-410 (save needs a passed test); the fake heartbeat receiver is used by tests only, not the demo; orphansTruncated is not a plural form ("первые 1").
+- ~~T-167 review: an agent-only address refused for a cloud test shows "test through an agent is not available" although a cloud location was chosen (CheckFormPage.tsx:346; show testErrorAgent only for agent: locations); G4 isUnserved treats any 404, also a proxy HTML 404, as not served (tighten to code not_found, drop after Q-122); mirrored descriptors in environments/wire.test.ts and graph.test.tsx can drift silently until they move to contracts; agent-only checks cannot be created in the web until T-410 (save needs a passed test); the fake heartbeat receiver is used by tests only, not the demo; orphansTruncated is not a plural form ("первые 1").~~ superseded (triage 2026-12-23)
 - T-393 review: readChecks loads up to 5001 full Check models (config JSON) per debounced keystroke (raw/selected fields or a smaller scan for short q would help); the web does not cap q at 100, so a 101-character query shows the failure state; checks/view.ts short() can split a surrogate pair and fail the contract (500) for long non-BMP labels; incidents sharing the exact started_at of the first row outside the window are found by number only; truncated reveals a company-wide >5000 fact to a limited member; check hits do not pass their envId; open points: environment switch on a hit, schedule deep links, pg_trgm.
 - T-413 review: the 1000 open-incidents cap (MAX_OPEN_READ, reused from /overview) can show a falsely healthy state for a service in a company with more open incidents (a root_service_id = ANY filter would fix it); check stats use the service's own environments while the service summary counts check results in any shown environment; the mockup's "degraded" bar (up but slower than the check's latency limit, per the mockup data) is not served; apps/web/src/features/services/source.ts:29-30 still says recent is "at most 48 results"; checks.controller.ts import order (cosmetic).
 - T-412 review: the Helm --set discovery output is checked as text only (no helm binary here, CI T-122); Helm values have no helmEscape, safe only while entries are validated CIDRs and constants; an agent cannot change its consent after registration (edit the command by hand); API.md does not mention the optional discovery field; the mockup's docker example (DOZOR_URL, inline token, :latest) is not followed; discovery-networks.test.ts:21-23 has a misplaced JSDoc.

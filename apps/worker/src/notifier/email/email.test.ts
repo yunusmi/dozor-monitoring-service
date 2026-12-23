@@ -28,7 +28,16 @@ describe('mailOutcome', () => {
 const USER = '01890000-0000-7000-8000-0000000000b1';
 const CONTACT = '01890000-0000-7000-8000-0000000000c1';
 
-function setup(options: { addresses: readonly string[]; status?: string; title?: string; fail?: MailerError; locale?: unknown }) {
+function setup(options: {
+  addresses: readonly string[];
+  status?: string;
+  title?: string;
+  fail?: MailerError;
+  locale?: unknown;
+  template?: string;
+  /** T-431: the last failure read with the incident (check_error, check_kind). */
+  failure?: Readonly<Record<string, unknown>>;
+}) {
   const { query, statements } = fakeQuery(
     () => NOW,
     (sql) => {
@@ -37,6 +46,7 @@ function setup(options: { addresses: readonly string[]; status?: string; title?:
       if (sql.includes('FROM users u')) return [{ locale: options.locale }];
       if (sql.includes('SELECT timezone FROM orgs')) return [{ timezone: 'Europe/Moscow' }];
       if (sql.includes('FROM environments e')) return [{ service_name: 'gateway', env_name: 'Prod' }];
+      if (sql.includes('FROM message_templates')) return options.template === undefined ? [] : [{ body: options.template }];
       if (sql.includes('FROM incidents i'))
         return [
           {
@@ -52,6 +62,7 @@ function setup(options: { addresses: readonly string[]; status?: string; title?:
             escalation_policy_snapshot: {},
             escalation_plan_base: 0,
             escalation_level: 0,
+            ...options.failure,
           },
         ];
       return undefined;
@@ -185,6 +196,30 @@ describe('EmailSender', () => {
     expect(order.filter((sql) => sql.includes('FROM users u'))).toHaveLength(1);
     expect(order.findIndex((sql) => sql.includes('FROM users u'))).toBeGreaterThan(order.findIndex((sql) => sql.includes('FROM incidents i')));
     expect(sent.sent[0]?.subject).toBe('Critical incident #12: API down');
+  });
+
+  // T-431: the last failure comes with the incident (one statement) and fills {{check.error}} of the tenant's template
+  it('{{check.error}}: the denial in the language of the person, the stored error otherwise, empty without a failure; read with the incident', async () => {
+    const template = '<p>{{check.title}}: {{check.error}}</p>';
+    const english = setup({ addresses: [], locale: 'en', template, failure: { check_error: 'auth_failed', check_kind: 'k8s' } });
+    expect(await english.sender.handle(personRow(), signal)).toEqual({ kind: 'sent' });
+    expect(english.sent[0]?.html).toBe('<p>API down: access denied (401): check or renew the token</p>');
+    const incidentReads = english.statements.filter((s) => s.sql.includes('FROM incidents i'));
+    expect(incidentReads).toHaveLength(1);
+    expect(incidentReads[0]?.sql).toContain('FROM check_results_of_org r');
+    expect(english.statements.filter((s) => s.sql.includes('check_results'))).toHaveLength(1);
+    // a company channel has no language: Russian words
+    const channel = setup({ addresses: ['a@example.test'], template, failure: { check_error: 'forbidden', check_kind: 'postgres' } });
+    await channel.sender.handle(row('a@example.test'), signal);
+    expect(channel.sent[0]?.html).toBe('<p>API down: доступ запрещён: у учётной записи нет прав</p>');
+    const stored = setup({ addresses: ['a@example.test'], template, failure: { check_error: 'HTTP 503 <b>', check_kind: 'http' } });
+    await stored.sender.handle(row('a@example.test'), signal);
+    expect(stored.sent[0]?.html).toBe('<p>API down: HTTP 503 &lt;b&gt;</p>');
+    const none = setup({ addresses: ['a@example.test'], template, failure: { check_error: null, check_kind: 'http' } });
+    await none.sender.handle(row('a@example.test'), signal);
+    expect(none.sent[0]?.html).toBe('<p>API down: </p>');
+    // the error is a text of the message only: never in the log
+    expect(JSON.stringify([english.logger.lines, stored.logger.lines])).not.toMatch(/HTTP 503|auth_failed|access denied/);
   });
 
   it('an address removed from the channel meanwhile gets nothing', async () => {

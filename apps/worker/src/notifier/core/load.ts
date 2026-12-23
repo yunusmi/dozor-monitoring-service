@@ -11,7 +11,59 @@ const ms = (value: unknown): number | null => (value instanceof Date && Number.i
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-export interface IncidentRow {
+/**
+ * T-431: the length of the window (seconds) in which the last failure of an incident is looked for. The failure of the round that
+ * opened the incident lies just before started_at (the round is decided after its results); one interval of a check is at most
+ * 86 400 s (checks_interval_check), so a day holds it. The window also bounds the rows a read sorts: the results view of the company is
+ * a security_barrier view, through which PostgreSQL never scans the hypertable in time order, so every failure in the window is read
+ * and sorted (T-431 review, EXPLAIN). A product parameter (accepted for T-431).
+ */
+export const LAST_FAILURE_LOOKBACK_S = 86_400;
+
+/**
+ * T-431: the columns and joins of the last failure of an incident's check, for {{check.error}}, read with the incident in one statement
+ * (the incident is `i`). The last failure is the newest result with outcome `fail` of i.root_check_id in i.env_id, from any location,
+ * with end = coalesce(i.resolved_at, now()) and greatest(i.started_at, end) - LAST_FAILURE_LOOKBACK_S <= time <= end (end is never before
+ * the start, so this is end - LAST_FAILURE_LOOKBACK_S; greatest keeps the bound for a row that says otherwise), so a read never covers
+ * more than one window of rows however long the incident is open:
+ *  - a recovery message names the last failure before the resolution, a page of an open incident the newest one so far;
+ *  - an incident open (or resolved) longer than the window whose check has not failed within the last window before its end has an
+ *    empty {{check.error}}, even when older failures of it are stored.
+ * `no_data` never alerts and is never the error of an incident. Two failures at one instant: either (one sort key). None (an incident
+ * without a check, results past the retention or outside the window): check_error is null. The kind of the check gives the words of a
+ * denial (checks/result.ts personErrorText); a deleted check has none. Read through the results view of the company
+ * (check_results_of_org) by its index (org_id, check_id, env_id, time DESC); every join names the company of the incident.
+ */
+export const LAST_FAILURE_COLUMNS = 'lf.error AS check_error, ck.kind AS check_kind';
+// The bounds are computed in a subquery of their own (OFFSET 0 keeps it from being folded back): inside the security_barrier view a
+// condition with coalesce or greatest is held above the view and filters every row of the incident's whole time, while a bound that
+// is a plain value goes into the index condition and the chunk exclusion (EXPLAIN on the dev stand, T-431 review).
+export const LAST_FAILURE_JOINS = `CROSS JOIN LATERAL (
+         SELECT greatest(i.started_at, coalesce(i.resolved_at, now())) - make_interval(secs => ${String(LAST_FAILURE_LOOKBACK_S)}) AS from_at,
+                coalesce(i.resolved_at, now()) AS to_at
+         OFFSET 0
+       ) lw
+       LEFT JOIN LATERAL (
+         SELECT r.error FROM check_results_of_org r
+          WHERE r.org_id = i.org_id AND r.check_id = i.root_check_id AND r.env_id = i.env_id AND r.outcome = 'fail'
+            AND r.time >= lw.from_at AND r.time <= lw.to_at
+          ORDER BY r.time DESC LIMIT 1
+       ) lf ON true
+       LEFT JOIN checks ck ON ck.org_id = i.org_id AND ck.id = i.root_check_id`;
+
+/** The last failure as the texts need it: the stored error and the kind of the check, null when missing or not text. */
+export interface LastFailure {
+  readonly checkError: string | null;
+  readonly checkKind: string | null;
+}
+
+export function lastFailureOf(row: Readonly<Record<string, unknown>>): LastFailure {
+  const error = row['check_error'];
+  const kind = row['check_kind'];
+  return { checkError: typeof error === 'string' ? error : null, checkKind: typeof kind === 'string' ? kind : null };
+}
+
+export interface IncidentRow extends LastFailure {
   readonly id: string;
   readonly number: number;
   readonly title: string;
@@ -29,16 +81,18 @@ export interface IncidentRow {
 export async function loadIncident(query: Query, orgId: string, incidentId: string): Promise<IncidentRow | null> {
   const rows = await query(
     `SELECT i.id, i.number, i.title, i.status, i.severity, i.env_id, i.started_at, i.escalation_policy_snapshot,
-            i.escalation_plan_base, i.escalation_level, e.name AS env_name, s.name AS service_name
+            i.escalation_plan_base, i.escalation_level, e.name AS env_name, s.name AS service_name, ${LAST_FAILURE_COLUMNS}
        FROM incidents i
        JOIN environments e ON e.org_id = i.org_id AND e.id = i.env_id
        LEFT JOIN services s ON s.org_id = i.org_id AND s.id = i.root_service_id
+       ${LAST_FAILURE_JOINS}
       WHERE i.org_id = $1 AND i.id = $2`,
     [orgId, incidentId],
   );
   const row = rows[0];
   if (row === undefined) return null;
   return {
+    ...lastFailureOf(row),
     id: str(row['id']),
     number: Number(row['number']),
     title: str(row['title']),

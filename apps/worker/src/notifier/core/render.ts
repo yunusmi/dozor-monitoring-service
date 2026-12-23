@@ -16,6 +16,7 @@ import {
   type TextLocale,
   textLocaleOf,
 } from '@dozor/core/notify';
+import { personErrorText } from '../../checks/result.ts';
 import { EMAIL_BODY_LIMIT, MAX_VALUE_LENGTH } from './params.ts';
 import type { MessageEvent, SwapEvent } from './payload.ts';
 
@@ -38,6 +39,13 @@ export interface MessageFacts {
   readonly timeZone: string;
   /** The recipient's users.locale; absent (a channel recipient has none) or not 'en' gives Russian. */
   readonly locale?: string | null | undefined;
+  /**
+   * T-431: check_results.error of the incident's last failure as stored (load.ts LAST_FAILURE_JOINS); absent or null (no failing result,
+   * no incident): {{check.error}} is empty.
+   */
+  readonly checkError?: string | null | undefined;
+  /** checks.kind of the incident's check, for the words of a denial; absent or null: the words of the token kinds. */
+  readonly checkKind?: string | null | undefined;
 }
 
 /** The title of a message whose own title is empty once made safe (blank, only control characters). Russian; see fallbackTitleOf. */
@@ -48,12 +56,17 @@ export function subjectOf(facts: MessageFacts): string {
   return builtInSubject(facts);
 }
 
-/** The context of a template: only the variables of the product list, from the facts. */
+/**
+ * The context of a template: only the variables of the product list, from the facts. {{check.error}} is the stored error as a person
+ * reads it in the recipient's language (personErrorText: a denial becomes its words, anything else stays as stored); the renderer bounds
+ * and escapes it per channel like every other value.
+ */
 export function templateContext(facts: MessageFacts): TemplateContext {
   const context: Record<string, string | number | null> = {
     'env.name': facts.envName,
     'service.name': facts.serviceName,
     'check.title': facts.title,
+    'check.error': personErrorText(facts.checkError ?? null, facts.checkKind ?? null, facts.locale),
     'incident.id': facts.incidentNumber,
     'incident.started_at': facts.startedAtMs,
   };

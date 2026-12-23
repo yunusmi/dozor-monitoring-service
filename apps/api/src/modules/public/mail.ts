@@ -11,7 +11,7 @@ import { MailerError } from '@dozor/mailer/mailer';
 import type { Logger } from '../../app/index.ts';
 import { RateLimiter } from '../../app/rate-limit.ts';
 import type { SmtpTransport } from '../mail/mailer.ts';
-import { checkSubscriptionMailLimits, type SubscriptionMailLimits, subscriptionMailLimitsFromEnv } from './settings.ts';
+import { checkSubscriptionMailLimits, type SubscriptionMailLimits } from './settings.ts';
 
 export interface SubscriptionMail {
   readonly kind?: 'confirm';
@@ -98,8 +98,8 @@ export const DROP_LOG_MS = 60_000;
 export type DropReason = 'budget' | 'busy' | 'stale';
 
 export interface SubscriptionMailerOptions {
-  /** Default: subscriptionMailLimitsFromEnv(process.env), read when the sender is made (a wrong value refuses to start). */
-  readonly limits?: SubscriptionMailLimits;
+  /** `mailLimits` of the public settings (module.ts), checked against the slots of sign-in when they were read. */
+  readonly limits: SubscriptionMailLimits;
   /** Milliseconds of the budget window, the queue wait and the log pause; default Date.now. */
   readonly now?: () => number;
 }
@@ -113,8 +113,9 @@ interface Waiting {
  * Sends through the one mailer of the process (modules/mail, T-251; closed there at shutdown); a send runs in the background.
  * T-439: subscription mail goes to addresses anybody can type, so it is capped in this process beside the per-requester limits of the
  * controller:
- *  - slots: at most `limits.slots` letters are being sent at once (2 of the 8 sends of the mailer by default), so the mail of sign-in
- *    always finds free slots in the mailer. A letter without a slot waits in a short queue (MAIL_QUEUE, at most QUEUE_WAIT_MS): a burst
+ *  - slots: at most `limits.slots` letters are being sent at once (2 of the 8 sends of the mailer by default); the settings refuse to
+ *    start when these and the slots of sign-in (T-434 lanes) together exceed the mailer, so sign-in mail always has its own lanes free
+ *    of subscription mail (channel tests of alerting are not counted yet, T-446). A letter without a slot waits in a short queue (MAIL_QUEUE, at most QUEUE_WAIT_MS): a burst
  *    of real subscribers (a page announced during an incident) is a few letters at once, and SMTP takes seconds per letter, so dropping
  *    at once would lose real letters, while a bounded queue with a bounded wait cannot hold memory or send a letter minutes late;
  *  - budget: at most `limits.perHour` letters per hour (a fixed window), counted when a letter gets a slot or a queue place.
@@ -131,8 +132,8 @@ export class SmtpSubscriptionMailer implements SubscriptionMailer {
   readonly #drops = new Map<DropReason, { count: number; loggedAt: number | null }>();
   #running = 0;
 
-  constructor(transport: SmtpTransport, logger: Logger, options: SubscriptionMailerOptions = {}) {
-    const limits = checkSubscriptionMailLimits(options.limits ?? subscriptionMailLimitsFromEnv(process.env));
+  constructor(transport: SmtpTransport, logger: Logger, options: SubscriptionMailerOptions) {
+    const limits = checkSubscriptionMailLimits(options.limits);
     this.#transport = transport;
     this.#logger = logger;
     this.#slots = limits.slots;

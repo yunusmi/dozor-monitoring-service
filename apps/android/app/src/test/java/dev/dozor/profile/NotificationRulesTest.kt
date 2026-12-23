@@ -138,36 +138,101 @@ class NotificationRulesTest {
         assertEquals("08:00", s.quietTo)
     }
 
+    private val push = listOf(RuleStep("push", 0))
+
     @Test
-    fun aSeverityIsOnWhenItHasARule() {
-        val off = NotificationSwitchMapping.apply(mockup, NotificationSwitch.WARNING, false, "UTC")
-        assertEquals(listOf("critical"), off.rules.map { it.severity })
-        assertFalse(NotificationSwitchMapping.states(off).warning)
-        // On again: push at once, the shift flag of the others.
-        val on = NotificationSwitchMapping.apply(off, NotificationSwitch.WARNING, true, "UTC")
-        assertEquals(UserRule("warning", listOf(RuleStep("push", 0)), null, true), on.rules.last())
+    fun offKeepsAPushOnlyRuleAndNeverDeletesIt() {
+        // Q-133: no rule means every verified contact at once (T-221 interim), so "off" must not delete the rule.
+        val off = NotificationSwitchMapping.apply(mockup, NotificationSwitch.CRITICAL, false, "UTC")
+        assertEquals(listOf("critical", "warning"), off.rules.map { it.severity })
+        // Exactly one step, push at once; the shift flag and quiet hours of the rule stay (they only make it quieter).
+        assertEquals(UserRule("critical", push, null, true), off.rules.first())
+        assertEquals(mockup.rules.last(), off.rules.last())
+        assertFalse(NotificationSwitchMapping.states(off, setOf("critical")).critical)
+        val quiet = QuietHours("22:00", "07:00", "Europe/Moscow")
+        val warning = NotificationRules(listOf(UserRule("warning", listOf(RuleStep("email", 60), RuleStep("telegram", 300)), quiet, false)), null)
+        assertEquals(UserRule("warning", push, quiet, false), NotificationSwitchMapping.apply(warning, NotificationSwitch.WARNING, false, "UTC").rules.single())
+    }
+
+    @Test
+    fun offWithoutARuleAddsThePushOnlyRuleWithTheFlagsOfTheOthers() {
+        val quiet = QuietHours("00:00", "08:00", "Europe/Moscow")
+        val onlyWarning = NotificationRules(listOf(UserRule("warning", listOf(RuleStep("email", 0)), quiet, true)), false)
+        val criticalOff = NotificationSwitchMapping.apply(onlyWarning, NotificationSwitch.CRITICAL, false, "UTC")
+        // Never quiet hours for Critical.
+        assertEquals(UserRule("critical", push, null, true), criticalOff.rules.last())
+        val onlyCritical = NotificationRules(listOf(UserRule("critical", listOf(RuleStep("email", 0)), null, false)), null)
+        assertEquals(UserRule("warning", push, null, false), NotificationSwitchMapping.apply(onlyCritical, NotificationSwitch.WARNING, false, "UTC").rules.last())
+        // A new Warning rule takes the quiet hours of another non-critical rule (a severity this release does not know).
+        val other = NotificationRules(listOf(UserRule("critical", listOf(RuleStep("email", 0)), null, true), UserRule("info", listOf(RuleStep("email", 0)), quiet, true)), null)
+        assertEquals(UserRule("warning", push, quiet, true), NotificationSwitchMapping.apply(other, NotificationSwitch.WARNING, false, "UTC").rules.last())
+        // Nobody had a rule: push only, no shift flag, no quiet hours.
+        val empty = NotificationRules(emptyList(), null)
+        assertEquals(listOf(UserRule("warning", push, null, false)), NotificationSwitchMapping.apply(empty, NotificationSwitch.WARNING, false, "UTC").rules)
+    }
+
+    @Test
+    fun offOnAPushOnlyRuleChangesNothing() {
+        assertSame(mockup, NotificationSwitchMapping.apply(mockup, NotificationSwitch.WARNING, false, "UTC"))
+    }
+
+    @Test
+    fun noRuleShowsOnBecauseItIsTheLoudestState() {
+        val empty = NotificationRules(emptyList(), null)
+        val s = NotificationSwitchMapping.states(empty, setOf("critical", "warning"))
+        assertTrue(s.critical)
+        assertTrue(s.warning)
+        // On without a rule: already on, nothing changes (no rule is added, none is removed).
+        assertSame(empty, NotificationSwitchMapping.apply(empty, NotificationSwitch.CRITICAL, true, "UTC", BeforeOff(null)))
+    }
+
+    @Test
+    fun onlyAPushOnlyRuleThatOffCreatedShowsOff() {
+        // The mockup's own Warning rule is push-only: read from the server it is a rule like any other and shows on.
+        assertTrue(NotificationSwitchMapping.states(mockup).warning)
+        assertFalse(NotificationSwitchMapping.states(mockup, setOf("warning")).warning)
+        // A mark on a rule that is not push-only (changed elsewhere) does not turn it off.
+        assertTrue(NotificationSwitchMapping.states(mockup, setOf("critical")).critical)
+        // Every rule of the severity must be push-only.
+        val mixed = NotificationRules(listOf(UserRule("warning", push, null, false), UserRule("warning", listOf(RuleStep("email", 0)), null, false)), null)
+        assertTrue(NotificationSwitchMapping.states(mixed, setOf("warning")).warning)
+        // A push step with a delay is not the off rule.
+        val later = NotificationRules(listOf(UserRule("warning", listOf(RuleStep("push", 1)), null, false)), null)
+        assertTrue(NotificationSwitchMapping.states(later, setOf("warning")).warning)
+        assertEquals(mapOf("warning" to BeforeOff(null)), NotificationSwitchMapping.stillOff(mapOf("warning" to BeforeOff(null), "critical" to BeforeOff(null)), mockup))
     }
 
     @Test
     fun offThenOnGivesTheOldStepsBack() {
         val critical = mockup.rules.first()
         val off = NotificationSwitchMapping.apply(mockup, NotificationSwitch.CRITICAL, false, "UTC")
-        val on = NotificationSwitchMapping.apply(off, NotificationSwitch.CRITICAL, true, "UTC", restoring = critical)
-        assertEquals(critical.steps, on.rules.single { it.severity == "critical" }.steps)
+        val on = NotificationSwitchMapping.apply(off, NotificationSwitch.CRITICAL, true, "UTC", BeforeOff(critical))
+        assertEquals(mockup, on)
+        // The flags follow their own switches meanwhile: only the steps come back.
+        val shiftOff = NotificationSwitchMapping.apply(off, NotificationSwitch.ONLY_ON_SHIFT, false, "UTC")
+        val back = NotificationSwitchMapping.apply(shiftOff, NotificationSwitch.CRITICAL, true, "UTC", BeforeOff(critical))
+        assertEquals(UserRule("critical", critical.steps, null, false), back.rules.first())
         // A rule of another severity is never used for restoring.
-        val wrong = NotificationSwitchMapping.apply(off, NotificationSwitch.CRITICAL, true, "UTC", restoring = mockup.rules.last().copy(steps = listOf(RuleStep("email", 5))))
-        assertEquals(listOf(RuleStep("push", 0)), wrong.rules.single { it.severity == "critical" }.steps)
+        val wrong = NotificationSwitchMapping.apply(off, NotificationSwitch.CRITICAL, true, "UTC", BeforeOff(mockup.rules.last().copy(steps = listOf(RuleStep("email", 5)))))
+        assertSame(off, wrong)
     }
 
     @Test
-    fun aNewNonCriticalRuleTakesTheQuietHoursOfTheOthersButCriticalNever() {
-        val quiet = QuietHours("00:00", "08:00", "Europe/Moscow")
-        val doc = NotificationRules(listOf(UserRule("warning", listOf(RuleStep("push", 0)), quiet, false)), null)
-        val withCritical = NotificationSwitchMapping.apply(doc, NotificationSwitch.CRITICAL, true, "UTC")
-        assertNull(withCritical.rules.single { it.severity == "critical" }.quietHours)
-        val onlyCritical = NotificationSwitchMapping.apply(withCritical, NotificationSwitch.WARNING, false, "UTC")
-        val back = NotificationSwitchMapping.apply(onlyCritical, NotificationSwitch.WARNING, true, "UTC", restoring = doc.rules.single())
-        assertEquals(quiet, back.rules.single { it.severity == "warning" }.quietHours)
+    fun offThenOnWithoutARuleBeforeRemovesItAgain() {
+        val onlyCritical = NotificationRules(listOf(mockup.rules.first()), null)
+        val off = NotificationSwitchMapping.apply(onlyCritical, NotificationSwitch.WARNING, false, "UTC")
+        assertEquals(2, off.rules.size)
+        assertEquals(onlyCritical, NotificationSwitchMapping.apply(off, NotificationSwitch.WARNING, true, "UTC", BeforeOff(null)))
+    }
+
+    @Test
+    fun onWithoutKnownStepsUsesTheDefaultWhichThePushOnlyRuleAlreadyIs() {
+        // A push-only rule read as it is (another session, iOS, the web): the default for "on" is push at once, nothing to send.
+        assertSame(mockup, NotificationSwitchMapping.apply(mockup, NotificationSwitch.WARNING, true, "UTC"))
+        // Never more than the rule was: a "before" that is push-only itself changes nothing either.
+        assertSame(mockup, NotificationSwitchMapping.apply(mockup, NotificationSwitch.WARNING, true, "UTC", BeforeOff(mockup.rules.last())))
+        // A rule that is not push-only is on already: "on" never touches it.
+        assertSame(mockup, NotificationSwitchMapping.apply(mockup, NotificationSwitch.CRITICAL, true, "UTC", BeforeOff(null)))
     }
 
     @Test
@@ -218,9 +283,12 @@ class NotificationRulesTest {
     }
 
     @Test
-    fun noRoomForAnotherRuleAtTheContractLimit() {
+    fun noRoomForThePushOnlyRuleAtTheContractLimit() {
         val full = NotificationRules(List(10) { mockup.rules[1] }, null)
-        assertSame(full, NotificationSwitchMapping.apply(full, NotificationSwitch.CRITICAL, true, "UTC"))
+        assertSame(full, NotificationSwitchMapping.apply(full, NotificationSwitch.CRITICAL, false, "UTC"))
+        // One below the limit there is room.
+        val nine = NotificationRules(List(9) { mockup.rules[1] }, null)
+        assertEquals(10, NotificationSwitchMapping.apply(nine, NotificationSwitch.CRITICAL, false, "UTC").rules.size)
     }
 
     // ---- the editor (what the view model does with the switches) ----
@@ -234,18 +302,73 @@ class NotificationRulesTest {
 
     @Test
     fun aSwitchMovesAtOnceAndSendsTheBodyWithoutRecovery() {
-        val (state, put) = toggle(loaded(), NotificationSwitch.WARNING, false)
-        assertEquals(NotificationSwitch.WARNING, state.saving)
-        assertFalse(state.switches!!.warning)
-        assertEquals(listOf("critical"), put!!.body.rules.map { it.severity })
+        val (state, put) = toggle(loaded(), NotificationSwitch.CRITICAL, false)
+        assertEquals(NotificationSwitch.CRITICAL, state.saving)
+        assertFalse(state.switches!!.critical)
+        assertEquals(listOf(UserRule("critical", listOf(RuleStep("push", 0)), null, true), mockup.rules.last()), put!!.body.rules)
         // The recovery key goes out only with its own switch (absent = the stored choice is kept).
         assertNull(put.body.recovery)
-        assertEquals(mockup.rules.last(), state.removed["warning"])
+        assertEquals(BeforeOff(mockup.rules.first()), state.switchedOff["critical"])
+        // The body on the wire: one push step, nothing deleted.
+        assertEquals(
+            """{"rules":[{"severity":"critical","steps":[{"channel":"push","delay_s":0}],"quiet_hours":null,"only_on_shift":true},""" +
+                """{"severity":"warning","steps":[{"channel":"push","delay_s":0}],"quiet_hours":null,"only_on_shift":true}]}""",
+            NotificationRulesWire.encode(put.body).toString(),
+        )
+    }
+
+    @Test
+    fun offOnTheEditorWithoutARuleWritesOneAndOnRemovesItAgain() {
+        val start = loaded(NotificationRules(listOf(mockup.rules.first()), false))
+        assertTrue(start.switches!!.warning)
+        val (off, put) = toggle(start, NotificationSwitch.WARNING, false)
+        assertEquals(UserRule("warning", listOf(RuleStep("push", 0)), null, true), put!!.body.rules.last())
+        assertEquals(BeforeOff(null), off.switchedOff["warning"])
+        val stored = RulesEditor.saved(off, put.body.copy(recovery = false))
+        assertFalse(stored.switches!!.warning)
+        val (on, back) = toggle(stored, NotificationSwitch.WARNING, true)
+        assertEquals(listOf(mockup.rules.first()), back!!.body.rules)
+        assertTrue(on.switches!!.warning)
+        assertTrue(on.switchedOff.isEmpty())
+    }
+
+    @Test
+    fun aPushOnlyRuleReadAsItIsMovesTheSwitchWithoutSending() {
+        // The mockup's Warning is push-only already: "off" has nothing to write, the switch just shows off.
+        val (off, put) = toggle(loaded(), NotificationSwitch.WARNING, false)
+        assertNull(put)
+        assertNull(off.saving)
+        assertFalse(off.switches!!.warning)
+        assertEquals(mockup, off.doc)
+        // "On" knows no other steps than the rule itself: the default for "on" is push at once, nothing to send either.
+        val (on, none) = toggle(off, NotificationSwitch.WARNING, true)
+        assertNull(none)
+        assertTrue(on.switches!!.warning)
+        // A refused save of another switch keeps the mark (it was confirmed with the document).
+        val (saving, _) = toggle(off, NotificationSwitch.CRITICAL, false)
+        val refused = RulesEditor.saveRefused(saving, ApiErrorCode.VALIDATION_FAILED)
+        assertFalse(refused.switches!!.warning)
+        assertTrue(refused.switches!!.critical)
+    }
+
+    @Test
+    fun aMarkGoesWhenTheRuleWasChangedElsewhere() {
+        val (off, put) = toggle(loaded(), NotificationSwitch.CRITICAL, false)
+        val saved = RulesEditor.saved(off, put!!.body.copy(recovery = false))
+        assertFalse(saved.switches!!.critical)
+        // The web editor gave Critical a telegram step meanwhile: the next read shows on, and "on" sends nothing.
+        val elsewhere = mockup.copy(rules = listOf(UserRule("critical", listOf(RuleStep("telegram", 0)), null, true), mockup.rules.last()))
+        val reread = RulesEditor.loaded(RulesEditor.loading(saved), elsewhere, companyA, 7)
+        assertTrue(reread.switches!!.critical)
+        assertTrue(reread.switchedOff.isEmpty())
+        // Pushed back to push-only elsewhere: read as it is, so it shows on (no marker in the contract).
+        val again = RulesEditor.loaded(reread, mockup.copy(rules = listOf(UserRule("critical", listOf(RuleStep("push", 0)), null, true), mockup.rules.last())), companyA, 7)
+        assertTrue(again.switches!!.critical)
     }
 
     @Test
     fun thePutGoesToTheCompanyAndGenerationTheDocumentWasReadIn() {
-        val (_, put) = toggle(loaded(), NotificationSwitch.WARNING, false)
+        val (_, put) = toggle(loaded(), NotificationSwitch.CRITICAL, false)
         assertEquals(companyA, put!!.companyId)
         assertEquals(7L, put.generation)
     }
@@ -268,8 +391,9 @@ class NotificationRulesTest {
 
     @Test
     fun oneSaveAtATime() {
-        val (saving, _) = toggle(loaded(), NotificationSwitch.WARNING, false)
-        val (same, put) = toggle(saving, NotificationSwitch.CRITICAL, false)
+        val (saving, first) = toggle(loaded(), NotificationSwitch.CRITICAL, false)
+        assertTrue(first != null)
+        val (same, put) = toggle(saving, NotificationSwitch.ONLY_ON_SHIFT, false)
         assertSame(saving, same)
         assertNull(put)
         assertNull(toggle(RulesState(), NotificationSwitch.CRITICAL, false).second)
@@ -278,10 +402,11 @@ class NotificationRulesTest {
 
     @Test
     fun aRefusalPutsTheSwitchBackAndSaysWhy() {
-        val (saving, _) = toggle(loaded(), NotificationSwitch.WARNING, false)
+        val (saving, _) = toggle(loaded(), NotificationSwitch.CRITICAL, false)
         val failed = RulesEditor.saveRefused(saving, ApiErrorCode.VALIDATION_FAILED)
         assertEquals(mockup, failed.doc)
-        assertTrue(failed.switches!!.warning)
+        assertTrue(failed.switches!!.critical)
+        assertTrue(failed.switchedOff.isEmpty())
         assertNull(failed.saving)
         assertEquals(ApiErrorCode.VALIDATION_FAILED, failed.error)
         assertTrue(failed.errorOfSave)
@@ -313,7 +438,7 @@ class NotificationRulesTest {
 
     @Test
     fun anUnknownOutcomeTrustsNeitherDocumentAndReadsAgain() {
-        val (saving, _) = toggle(loaded(), NotificationSwitch.WARNING, false)
+        val (saving, sent) = toggle(loaded(), NotificationSwitch.CRITICAL, false)
         val unknown = RulesEditor.saveUnknown(saving)
         // Neither the old value (it may be stored) nor the new one (it may not): the switches hide until the GET answers.
         assertNull(unknown.doc)
@@ -324,24 +449,54 @@ class NotificationRulesTest {
         assertEquals(RulesNotice.MAYBE_SAVED, unknown.notice)
         assertNull(toggle(unknown, NotificationSwitch.WARNING, true).second)
         // The re-read is what the next switch is built on; the notice stays to explain the refresh.
-        val stored = NotificationRules(listOf(mockup.rules.first()), recovery = false)
+        val stored = sent!!.body.copy(recovery = false)
         val reread = RulesEditor.loaded(unknown, stored, companyA, 7)
         assertEquals(stored, reread.doc)
         assertEquals(RulesNotice.MAYBE_SAVED, reread.notice)
-        assertFalse(reread.switches!!.warning)
+        // The "off" was stored: it shows off, and "on" still knows the old steps.
+        assertFalse(reread.switches!!.critical)
+        assertEquals(mockup.rules.first().steps, toggle(reread, NotificationSwitch.CRITICAL, true).second!!.body.rules.first().steps)
+        // It was not stored: the rule as it was, on.
+        val notStored = RulesEditor.loaded(unknown, mockup, companyA, 7)
+        assertTrue(notStored.switches!!.critical)
+        assertTrue(notStored.switchedOff.isEmpty())
         // A failed re-read leaves no document at all (a retry is offered), and its error is a load error.
         val failed = RulesEditor.loadFailed(unknown, ApiErrorCode.NETWORK)
         assertNull(failed.doc)
         assertFalse(failed.errorOfSave)
         assertNull(toggle(failed, NotificationSwitch.WARNING, true).second)
         // The next switch clears the notice.
-        val (next, _) = toggle(reread, NotificationSwitch.WARNING, true)
+        val (next, _) = toggle(reread, NotificationSwitch.CRITICAL, true)
         assertNull(next.notice)
     }
 
     @Test
+    fun anOnWithAnUnknownOutcomeStaysOffWhenItWasNotStored() {
+        val (off, put) = toggle(loaded(), NotificationSwitch.CRITICAL, false)
+        val saved = RulesEditor.saved(off, put!!.body.copy(recovery = false))
+        val (on, _) = toggle(saved, NotificationSwitch.CRITICAL, true)
+        val unknown = RulesEditor.saveUnknown(on)
+        // Not stored: still the push-only rule "off" wrote, still off, and "on" still knows the old steps.
+        val notStored = RulesEditor.loaded(unknown, saved.doc!!, companyA, 7)
+        assertFalse(notStored.switches!!.critical)
+        assertEquals(BeforeOff(mockup.rules.first()), notStored.switchedOff["critical"])
+        // Stored: the old steps are back, on.
+        val stored = RulesEditor.loaded(unknown, mockup, companyA, 7)
+        assertTrue(stored.switches!!.critical)
+        assertTrue(stored.switchedOff.isEmpty())
+    }
+
+    @Test
+    fun aNewScopeForgetsTheMarks() {
+        // The view model resets to RulesState() on a scope change; a fresh state has no marks, so nothing of the old company shows off.
+        val (off, _) = toggle(loaded(), NotificationSwitch.WARNING, false)
+        assertFalse(off.switches!!.warning)
+        assertTrue(RulesEditor.loaded(RulesState(), mockup, companyA, 8).switches!!.warning)
+    }
+
+    @Test
     fun theServersAnswerIsWhatStays() {
-        val (saving, _) = toggle(loaded(), NotificationSwitch.WARNING, false)
+        val (saving, _) = toggle(loaded(), NotificationSwitch.CRITICAL, false)
         val stored = NotificationRules(listOf(mockup.rules.first()), recovery = true)
         val saved = RulesEditor.saved(saving, stored)
         assertEquals(stored, saved.doc)
@@ -357,8 +512,12 @@ class NotificationRulesTest {
         assertEquals(RulesHint.QUIET_NEEDS_A_RULE, quiet.hint)
         val (shift, _) = toggle(loaded(NotificationRules(emptyList(), null)), NotificationSwitch.ONLY_ON_SHIFT, true)
         assertEquals(RulesHint.SHIFT_NEEDS_A_RULE, shift.hint)
-        val (limit, _) = toggle(loaded(NotificationRules(List(10) { mockup.rules[1] }, null)), NotificationSwitch.CRITICAL, true)
+        val (limit, nothing) = toggle(loaded(NotificationRules(List(10) { mockup.rules[1] }, null)), NotificationSwitch.CRITICAL, false)
+        assertNull(nothing)
         assertEquals(RulesHint.RULE_LIMIT, limit.hint)
+        // No room means no "off": the switch stays on (it still gets every contact) and nothing is marked.
+        assertTrue(limit.switches!!.critical)
+        assertTrue(limit.switchedOff.isEmpty())
         // The same value again is not a problem: no hint, nothing sent.
         val (same, none) = toggle(loaded(), NotificationSwitch.CRITICAL, true)
         assertNull(same.hint)

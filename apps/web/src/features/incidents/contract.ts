@@ -3,7 +3,7 @@
 // `ws` (events of the live channel) is NOT used by this feature: the app foundation already maps incident.* events to the `incidents`
 // query resource (app/api/invalidation.ts), and every key of this feature is built by queryKey(), so a pushed event refreshes it.
 import { RawResultPoint } from '@dozor/contracts/checks';
-import { toClient, MAX_PAGE_LIMIT, Page as PageOf } from '@dozor/contracts/common';
+import { CHECK_KINDS, toClient, MAX_PAGE_LIMIT, Page as PageOf } from '@dozor/contracts/common';
 import { orgsMembersList } from '@dozor/contracts/orgs';
 import { ServiceGraph } from '@dozor/contracts/services';
 import type { DepEdge } from '@dozor/core/config';
@@ -90,6 +90,18 @@ export function parseServiceGraph(raw: unknown): ServiceGraphData {
 export function parseResultPoints(raw: unknown): ResultPoint[] {
   if (!isRecord(raw) || !Array.isArray(raw['points'])) throw new TypeError('results: no points');
   return (raw['points'] as unknown[]).flatMap((point) => (isRecord(point) && 'outcome' in point ? [CLIENT_POINT.parse(point)] : []));
+}
+
+export type CheckKindValue = (typeof CHECK_KINDS)[number];
+
+/**
+ * T-432: the kind of the incident's check from `GET /checks/{id}` (only the kind is read: the last-error card words a denial by it). An
+ * answer that is not an object throws (the card keeps the raw error); a kind this client does not know is null (the raw error too).
+ */
+export function parseCheckKind(raw: unknown): CheckKindValue | null {
+  if (!isRecord(raw)) throw new TypeError('check: not an object');
+  const kind = raw['kind'];
+  return CHECK_KINDS.find((known) => known === kind) ?? null;
 }
 
 /** The members of the company (a list; a page-shaped answer is read too). */

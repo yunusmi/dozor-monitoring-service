@@ -188,6 +188,28 @@ timeout. Drops are counted and logged as `agents.command_relay_dropped {code, co
 deploy order with the worker. Tests: `command-relay.test.ts`, `commands.test.ts` (in memory) and
 `checks/run-now.integration.ts` (two applications over the broker of the slot).
 
+## check.test of a draft (T-410)
+
+`POST /checks/test` with `run_from: agent:<id>` (checks.controller.ts) runs an unsaved draft once on that agent. The controller
+checks the agent is of this company (else 400 `body.run_from`) and registered in the env of the test (else 400 `body.env_id`), the
+draft, its addresses and every referenced secret by name, with a value for that env (else 400 on its field), then: an agent not
+`online` in the table answers `agent_offline` at once, nothing sent. The draft goes to the agent as
+`{type:'check.test', request_id, check}` (`check-test.ts`: the check id is the request id, one target, the secrets **by name only**);
+the agent answers `{type:'test.result', request_id, ok, status, latency_ms, phases, body_preview, assertions, error}` (strict).
+The agent uses only secret values it already holds from config.sync, else it answers `secret_missing` without running.
+
+`session.ts` keeps the waiting tests by request id (at most `MAX_TESTS_WAITING` 4 per connection, else `busy`); a test.result whose id
+is not waiting on THIS connection (late, unknown, or sent by another agent) is dropped and counted (`test_unmatched`), so an agent of
+another company can never answer. The wait is `timeout_ms + AGENT_TEST_WAIT_GRACE_MS` (1.5 s, INTERIM), then `timeout`; the end of
+the connection ends its tests as `not_connected`. `commands.ts` `test()` asks the local connection first, else the relay: the
+request `{v:1, kind:'check_test', request_id, org_id, agent_id, expires_at, test}` (routing key `check_test`, at most 128 KiB) and the
+reply `{v:1, kind:'check_test_reply', request_id, outcome, answer}` follow the run_now rules above (the holder checks the company,
+drops past the deadline, waits at most `MAX_TEST_WAIT_MS` 15 s whatever a forged deadline says). The test carries no secret value,
+so nothing secret crosses RabbitMQ; the answer's body preview does (non-persistent). Outcomes map to the answer of the endpoint in
+`checks/probe.ts` `agentTestAnswer`: unreachable -> `agent_offline`, no reply/timeout -> `timeout`, busy -> `busy`, invalid ->
+`unsupported`, failed -> `agent_error`. Tests: `session.test.ts`, `commands.test.ts`, `command-relay.test.ts`,
+`check-test.integration.ts` (two applications over the broker of the slot).
+
 ## Discovery (discover.result, T-252)
 
 **Reading** (protocol.ts): the envelope is strict (`type` and `items` only, at most 1000 items; a broken envelope is 1008 like any

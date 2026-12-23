@@ -12,8 +12,9 @@ Every endpoint is a descriptor of `@dozor/contracts` (oncall, policies); since T
 | `GET /schedules`, `POST /schedules` (layers with `restriction_list`) | schedules.view / .manage | yes |
 | `GET /schedules/{id}/timeline` (+ `warnings`) | schedules.view | yes |
 | `GET /schedules/{id}/overrides`, `POST .../overrides` | view / manage | yes |
+| `DELETE /schedules/{id}/overrides/{override_id}` (T-367) | schedules.manage | yes |
 | `GET /schedules/{id}/vacations` | schedules.view | yes |
-| `PATCH /schedules/{id}/layers/{kind}` | schedules.manage | yes |
+| `PATCH /schedules/{id}/layers/{kind}` (+ `expected_members`, T-367) | schedules.manage | yes |
 | `POST /schedules/{id}/swap-requests`, `POST /swap-requests/{id}/accept` | schedules.manage | yes |
 | `POST /swap-requests/{id}/decline`, `POST /swap-requests/{id}/cancel` (T-261, swaps.controller.ts) | schedules.manage | yes |
 | `GET /me/swap-requests` (T-261, swaps.controller.ts) | schedules.view | yes |
@@ -45,6 +46,14 @@ a client that parses `Schedule`, `Timeline` or `SimulateResponse` reads the new 
   store an override older than one committed meanwhile. After the insert (manual override and swap accept) the stored row is checked:
   if it does not give the person the whole range, the request is refused with 409 `conflict` and rolls back; the client retries.
   (`clock_timestamp()` in the database is T-275.)
+- Deleting an override (T-367): an engineer or above, audited (`before` is the override), `schedule.changed` after the COMMIT. Under
+  the schedule lock: 404 for none (also a second delete of the same one), 409 `invalid_state` for one that has ended (kept as history),
+  for a deletion that would put one person on both layers at once in what remains of its range (Q-40), and for a remaining range touched
+  by more than 2000 overrides. A running override goes whole (the table has no UPDATE grant). A swap override can be deleted; the swap
+  request stays accepted.
+- Version of a rotation order (T-367): `expected_members` of `PATCH .../layers/{kind}` is the order the client read. Compared under the
+  schedule lock with the stored order (same people, same order); a difference is 409 `conflict` (field `body.expected_members`) and
+  nothing is written. Absent: no check (clients before T-367). No version column exists, so the order itself is the version.
 - Instants: every time of a request (override and swap ranges, timeline/overrides/vacations ranges, `start_at` of simulate) must lie in
   1970..9999 UTC, the instants core computes; outside it is `validation_failed` at its field.
 - Truncation: at most 2000 overrides per schedule are read for a question (the newest). When there are more, the timeline and every

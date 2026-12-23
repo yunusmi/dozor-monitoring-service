@@ -28,8 +28,8 @@ export interface RotationProps {
   /** The label of the add picker (already translated). */
   readonly addLabel: string;
   readonly onDraft: (members: readonly string[] | null) => void;
-  /** Resolves true when the order was saved. */
-  readonly onSave: (members: readonly string[]) => Promise<boolean>;
+  /** Resolves true when the order was saved. `expected`: the saved order this draft was built on (the version of the PATCH). */
+  readonly onSave: (members: readonly string[], expected: readonly string[]) => Promise<boolean>;
 }
 
 const sameOrder = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -51,9 +51,10 @@ export function chipKeys(order: readonly string[]): string[] {
 /**
  * The order and the people of a rotation. Drag and drop with the mouse; the same with two buttons per person (keyboard, touch, screen
  * reader); a remove button per person and a picker to add one at the end (T-386). A change is a draft until "Save rotation": nothing is
- * sent by a stray drop. The whole list goes in one PATCH /schedules/{id}/layers/{kind}.
- * The API has no version of the order (the last save wins): when the saved order changes under an unsaved draft (somebody else saved,
- * seen on a refresh), the draft is dropped and the screen says so, rather than quietly sending an order built on the old one.
+ * sent by a stray drop. The whole list goes in one PATCH /schedules/{id}/layers/{kind}, with `members` (the order this draft started
+ * from) as its version: a save built on an order somebody else replaced meanwhile is refused by the server (409 `conflict`, T-367).
+ * When the saved order changes under an unsaved draft (somebody else saved, seen on a refresh or after that refusal), the draft is
+ * dropped and the screen says so.
  */
 export function Rotation({ heading, members, nameOf, hint, canEdit, problem, busy, people, addLabel, onDraft, onSave }: RotationProps) {
   const t = messages.useT();
@@ -117,7 +118,7 @@ export function Rotation({ heading, members, nameOf, hint, canEdit, problem, bus
   const full = draft.length >= MAX_LAYER_MEMBERS;
   const reset = (): void => { setDraft(members); setReplaced(false); onDraft(null); setAnnounce(''); heading_.current?.focus(); };
   const save = async (): Promise<void> => {
-    if (await onSave(draft)) heading_.current?.focus();
+    if (await onSave(draft, base)) heading_.current?.focus();
   };
 
   const dragStart = (index: number) => (e: DragEvent): void => {

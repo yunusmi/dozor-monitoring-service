@@ -1,5 +1,5 @@
 import { toClient } from '@dozor/contracts/common';
-import { Org, orgsMembersList } from '@dozor/contracts/orgs';
+import { Org, orgsMembersList, TransferOwnershipResponse } from '@dozor/contracts/orgs';
 import type { useApi } from '../../app/public';
 
 /**
@@ -15,6 +15,9 @@ import type { useApi } from '../../app/public';
  *   GET   /orgs/{org}/members       -> Member[]                   any member (used to count owners before leaving)
  *   POST  /orgs/{org}/leave         -> 204                        any member (Q-39 16); the last owner is refused by the server
  *   GET   /orgs/{org}/export        -> zip                        owner (a plain download link: the ApiClient reads JSON only)
+ *   POST  /orgs/{org}/transfer-ownership {user_id} -> {previous_owner, owner}   owner (T-383): to an admin of every environment;
+ *                                   the owner becomes an admin. 409 invalid_state / 404 not_found on body.user_id when the member
+ *                                   cannot take it (any more)
  *
  * ASSUMED (not in the contract, one place to change when the backend decides):
  *   1. Usage cards of the mockup: `GET /orgs/{org}/usage` -> {members, pending_invites, services, checks, environments, status_pages}
@@ -58,10 +61,14 @@ export interface CompanySource {
   listMembers(signal: AbortSignal): Promise<readonly CompanyMember[]>;
   /** `key` is the Idempotency-Key of the user ACTION (the same for every retry of it). */
   leave(key: string): Promise<void>;
+  /** T-383: hands the company to `userId`; `key` as for `leave`. */
+  transferOwnership(userId: string, key: string): Promise<TransferResult>;
 }
 
 const ORG = toClient(Org);
 const MEMBERS = toClient(orgsMembersList.response);
+const TRANSFER = toClient(TransferOwnershipResponse);
+export type TransferResult = ReturnType<typeof TRANSFER.parse>;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -113,5 +120,7 @@ export function createHttpCompanySource(api: ReturnType<typeof useApi>, orgId: s
     usage: (signal) => api.request({ path: `${org}/usage`, signal, parse: parseUsage }),
     listMembers: (signal) => api.request({ path: `${org}/members`, signal, parse: parseMembers }),
     leave: (key) => api.request({ method: 'POST', idempotencyKey: key, path: `${org}/leave`, parse: () => undefined }),
+    transferOwnership: (userId, key) =>
+      api.request({ method: 'POST', idempotencyKey: key, path: `${org}/transfer-ownership`, body: { user_id: userId }, parse: (raw) => TRANSFER.parse(raw) }),
   };
 }

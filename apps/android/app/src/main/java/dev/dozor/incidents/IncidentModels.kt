@@ -30,6 +30,8 @@ data class ApiIncident(
     /** Opened by hand, not by a failing check. */
     val manual: Boolean = false,
     @SerialName("has_postmortem") val hasPostmortem: Boolean = false,
+    /** T-398: the check that opened the incident (its sparkline); null for a manual incident or an older server. */
+    @SerialName("root_check_id") val rootCheckId: String? = null,
 )
 
 @Serializable
@@ -68,13 +70,14 @@ data class ApiIncidentDetail(
     @SerialName("escalation_level") val escalationLevel: Int = 0,
     val manual: Boolean = false,
     @SerialName("has_postmortem") val hasPostmortem: Boolean = false,
+    @SerialName("root_check_id") val rootCheckId: String? = null,
     val events: List<ApiIncidentEvent> = emptyList(),
     @SerialName("events_next_cursor") val eventsNextCursor: String? = null,
     val alerts: List<ApiIncidentAlert> = emptyList(),
 ) {
     fun toIncident() = ApiIncident(
         id, number, envId, severity, status, title, startedAt, ackedAt, ackedBy, resolvedAt, escalated, lastNotifiedAt, escalateAt,
-        escalationLevel, manual, hasPostmortem,
+        escalationLevel, manual, hasPostmortem, rootCheckId,
     )
 }
 

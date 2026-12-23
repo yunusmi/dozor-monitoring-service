@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- QR sign-in (T-403, Q-126): the Google code scanner runs the camera inside Google Play services, so the app holds no
+         camera permission; this removes one that any library could merge in. -->
+    <uses-permission android:name="android.permission.CAMERA" tools:node="remove" />
     <!-- Critical alerts (T-112): notifications (Android 13+ runtime permission) and the D1 full-screen alert. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
@@ -16,6 +20,11 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
         android:theme="@style/Theme.Dozor">
+
+        <!-- T-403: Google Play services fetches the code scanner module at install time, not at the first tap. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="barcode_ui" />
 
         <activity
             android:name=".MainActivity"

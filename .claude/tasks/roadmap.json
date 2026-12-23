@@ -16686,7 +16686,7 @@
         "apps/android/app/src/test/java/dev/dozor/**",
         "apps/android/app/src/main/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "Android unit tests and lint green"

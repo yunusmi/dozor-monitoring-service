@@ -283,7 +283,7 @@
 | T-440 | Review minors B1 (owner permission 2026-12-23): web notifications page and channel dialog polish from docs/MINORS.md (T-341, T-316, T-344, T-433) | frontend |  | 🔍 IN_REVIEW |  |  |
 | T-443 | Review minors B4 (owner permission 2026-12-23): web onboarding, verify-email and imports texts from docs/MINORS.md (T-205, T-244, T-321, T-391) | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-445 | Review minors B6 (owner permission 2026-12-23): Android incident and service polish from docs/MINORS.md (T-395, T-404, T-398, T-405) | mobile |  | ⬜ TODO |  |  |
-| T-446 | Channel test e-mails get their own share of the API mailer (found during the T-439 review): alerting/channel-test.ts sends up to 4 test letters at once (TEST_CAPS perProcess 4) on the same 8-send mai… | backend | T-439 | 🔍 IN_REVIEW |  |  |
+| T-447 | The /me password_changed letter goes through the account mail share (found during the T-446 review): me.controller.ts:154 sends it straight through AUTH_MAIL, bypassing AuthMailGate, so a signed-in u… | backend |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -412,7 +412,7 @@
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 85 — `tasks.mjs render --scope all`
+Closed: 86 — `tasks.mjs render --scope all`
 
 ## Open questions
 

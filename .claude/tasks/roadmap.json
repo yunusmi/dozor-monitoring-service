@@ -16688,19 +16688,59 @@
         "apps/api/src/modules/public/README.md",
         "apps/api/src/modules/auth/settings.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "channel test e-mail holds at most its own share of mailer sends",
         "the startup check counts it so the shares of auth, status-page and channel-test mail fit the mailer",
         "account mail keeps its slots",
         "tests"
       ],
+      "evidence": [
+        "merged 13ebf44d; api alerting+mail+public+auth 348 on the merged tree; integration alerting+channels 62, subscriptions+mail-abuse 20 on t446a/b; typecheck/lint clean"
+      ],
+      "review": "security reviewer APPROVED (env docs fixed at merge; /me password_changed follow-up T-447)",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T17:16:04.378Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate runs after the batch of night merges",
+        "review": "security reviewer APPROVED (env docs fixed at merge; /me password_changed follow-up T-447)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T17:39:50.290Z"
+      }
+    },
+    {
+      "id": "T-447",
+      "phase": 1,
+      "priority": "P2",
+      "title": "The /me password_changed letter goes through the account mail share (found during the T-446 review): me.controller.ts:154 sends it straight through AUTH_MAIL, bypassing AuthMailGate, so a signed-in user can keep sends running outside every share; auth README Mail abuse section is stale (subscription mail uncapped, PROCESS_MAILER_SLOTS a copy)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/me/me.controller.ts",
+        "apps/api/src/modules/me/*.test.ts",
+        "apps/api/src/modules/auth/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "password_changed is sent through MAIL_GATE.send('account', ...) like auth.controller.ts:377",
+        "auth README Mail abuse section describes the four shares as on main",
+        "tests"
+      ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": "backend",
-      "claimedAt": "2026-12-23T17:16:04.378Z"
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

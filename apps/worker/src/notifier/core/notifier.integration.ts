@@ -38,10 +38,10 @@ import { PersonNoticePlanner } from '../oncall/planner.ts';
 import type { NotifierPolicy } from './audience.ts';
 import { DeliveryConsumer, type MessageHandler, type TakenRow } from './consumer.ts';
 import { memoryLogger } from './fakes.test-support.ts';
-import { PushSender } from '../push/sender.ts';
+import { loadPushIncident, PushSender } from '../push/sender.ts';
 import { FanoutHandler } from './fanout.ts';
 import { MessageRouter } from './index.ts';
-import { loadUserLocale } from './load.ts';
+import { LAST_FAILURE_LOOKBACK_S, loadIncident, loadUserLocale } from './load.ts';
 import { type Delivery, oncallSwapPayload } from './payload.ts';
 import { OutboxRelay } from './relay.ts';
 import type { Query, SystemRunner } from './rows.ts';
@@ -850,5 +850,172 @@ describe('the language of a recipient (T-326)', () => {
     const russian = alertOf(await apsFor('ru'));
     expect(russian.title).toMatch(/^Критический инцидент #\d+: gateway down$/);
     expect(russian.body).toContain('Сервис: gateway');
+  });
+});
+
+// ---- the last failure of an incident, {{check.error}} (T-431) ----
+
+describe('the last failure of an incident (T-431)', () => {
+  const MINUTE = 60_000;
+  const LOOKBACK_MS = LAST_FAILURE_LOOKBACK_S * 1000;
+
+  async function databaseNow(): Promise<number> {
+    const rows = await system.system(({ query }) => query('SELECT now() AS now'));
+    const now = rows[0]?.['now'];
+    if (!(now instanceof Date)) throw new Error('the database gave no time');
+    return now.getTime();
+  }
+
+  async function openIncident(c: Company, checkId: string, startedAt: number): Promise<string> {
+    const incidentId = uuidv7();
+    await app.tenant(c.orgId, async ({ query }) =>
+      query(
+        `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, severity, status, title, started_at,
+           escalate_at, escalation_level, escalation_policy_snapshot, opened_round_at)
+         VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), 'check', $3, $4, $5, 'critical', 'triggered',
+           'gateway down', $6, $6::timestamptz + interval '5 minutes', 0, '{}'::jsonb, $6)`,
+        [c.orgId, incidentId, c.envId, checkId, c.serviceId, new Date(startedAt)],
+      ),
+    );
+    return incidentId;
+  }
+
+  /** A result row of `c` (through the results view of the company, as the writer stores it). */
+  async function result(c: Company, r: { checkId: string; envId?: string; at: number; outcome: 'ok' | 'fail' | 'no_data'; error: string | null; location?: string }): Promise<void> {
+    await app.tenant(c.orgId, async ({ query }) =>
+      query('INSERT INTO check_results_of_org (time, org_id, check_id, env_id, location, outcome, error) VALUES ($1, $2, $3, $4, $5, $6, $7)', [
+        new Date(r.at),
+        c.orgId,
+        r.checkId,
+        r.envId ?? c.envId,
+        r.location ?? 'fra',
+        r.outcome,
+        r.error,
+      ]),
+    );
+  }
+
+  const failureIn = async (scope: Company, orgId: string, incidentId: string) =>
+    app.tenant(scope.orgId, async ({ query }) => {
+      const incident = await loadIncident(query, orgId, incidentId);
+      const push = await loadPushIncident(query, orgId, incidentId);
+      // the email/Telegram and the push read are one definition
+      expect(push === null ? null : { checkError: push.checkError, checkKind: push.checkKind }).toEqual(
+        incident === null ? null : { checkError: incident.checkError, checkKind: incident.checkKind },
+      );
+      return incident === null ? null : { checkError: incident.checkError, checkKind: incident.checkKind };
+    });
+
+  it('the newest fail of the root check in the incident env, up to now; no_data, ok, another env, check or company and the future are not it', async () => {
+    const now = await databaseNow();
+    const check = uuidv7();
+    const other = uuidv7();
+    const a = await createCompany(app, 2, ['fra', 'hel'], [check, other]);
+    // B has a check with the very same id and writes a result for the env id of A: only the company tells them apart
+    const b = await createCompany(app, 1, ['fra', 'hel'], [check]);
+    const incidentId = await openIncident(a, check, now - 10 * MINUTE);
+    expect(await failureIn(a, a.orgId, incidentId)).toEqual({ checkError: null, checkKind: 'http' });
+
+    await result(a, { checkId: check, at: now - 11 * MINUTE, outcome: 'fail', error: 'HTTP 503' });
+    await result(a, { checkId: check, at: now - 5 * MINUTE, outcome: 'fail', error: 'auth_failed', location: 'hel' });
+    await result(a, { checkId: check, at: now - 4 * MINUTE, outcome: 'no_data', error: 'secret_missing' });
+    await result(a, { checkId: check, at: now - 3 * MINUTE, outcome: 'ok', error: null });
+    await result(a, { checkId: check, envId: a.disabledEnvId, at: now - MINUTE, outcome: 'fail', error: 'other env' });
+    await result(a, { checkId: other, at: now - MINUTE, outcome: 'fail', error: 'other check' });
+    await result(a, { checkId: check, at: now + 60 * MINUTE, outcome: 'fail', error: 'future' });
+    await result(b, { checkId: check, envId: a.envId, at: now - 30_000, outcome: 'fail', error: 'other company' });
+    expect(await failureIn(a, a.orgId, incidentId)).toEqual({ checkError: 'auth_failed', checkKind: 'http' });
+
+    // the scope of B never reads the incident of A, whatever company the statement names (RLS and the results view)
+    expect(await failureIn(b, a.orgId, incidentId)).toBeNull();
+
+    // two failures at one instant: the first location by name
+    await result(a, { checkId: check, at: now - 2 * MINUTE, outcome: 'fail', error: 'timeout 5000 ms', location: 'msk' });
+    await result(a, { checkId: check, at: now - 2 * MINUTE, outcome: 'fail', error: 'HTTP 502', location: 'hel' });
+    expect(await failureIn(a, a.orgId, incidentId)).toEqual({ checkError: 'HTTP 502', checkKind: 'http' });
+
+    // a check that is gone leaves its error; the words of a denial then are those of the token kinds (render.ts)
+    await app.tenant(a.orgId, async ({ query }) => query('DELETE FROM checks WHERE org_id = $1 AND id = $2', [a.orgId, other]));
+    const otherIncident = await openIncident(a, other, now - 10 * MINUTE);
+    expect(await failureIn(a, a.orgId, otherIncident)).toEqual({ checkError: 'other check', checkKind: null });
+  });
+
+  it('a resolved incident: the last failure before the resolution', async () => {
+    const now = await databaseNow();
+    const c = await createCompany(app, 1);
+    const check = c.checkIds[0]!;
+    const incidentId = await openIncident(c, check, now - 10 * MINUTE);
+    await result(c, { checkId: check, at: now - 9 * MINUTE, outcome: 'fail', error: 'forbidden' });
+    await result(c, { checkId: check, at: now - 6 * MINUTE, outcome: 'fail', error: 'HTTP 500' });
+    await result(c, { checkId: check, at: now - 2 * MINUTE, outcome: 'fail', error: 'after the resolution' });
+    await app.tenant(c.orgId, async ({ query }) =>
+      query("UPDATE incidents SET status = 'resolved', resolved_at = $3 WHERE org_id = $1 AND id = $2", [c.orgId, incidentId, new Date(now - 6 * MINUTE)]),
+    );
+    // exactly at the resolution is still before it
+    expect(await failureIn(c, c.orgId, incidentId)).toEqual({ checkError: 'HTTP 500', checkKind: 'http' });
+    await app.tenant(c.orgId, async ({ query }) =>
+      query('UPDATE incidents SET resolved_at = $3 WHERE org_id = $1 AND id = $2', [c.orgId, incidentId, new Date(now - 6 * MINUTE - 1)]),
+    );
+    expect(await failureIn(c, c.orgId, incidentId)).toEqual({ checkError: 'forbidden', checkKind: 'http' });
+  });
+
+  it('the lookback: a failure exactly LAST_FAILURE_LOOKBACK_S before the start is read, one a millisecond older is not', async () => {
+    const now = await databaseNow();
+    const c = await createCompany(app, 1);
+    const check = c.checkIds[0]!;
+    const started = now - 10 * MINUTE;
+    const incidentId = await openIncident(c, check, started);
+    await result(c, { checkId: check, at: started - LOOKBACK_MS - 1, outcome: 'fail', error: 'too old' });
+    expect(await failureIn(c, c.orgId, incidentId)).toEqual({ checkError: null, checkKind: 'http' });
+    await result(c, { checkId: check, at: started - LOOKBACK_MS, outcome: 'fail', error: 'at the bound' });
+    expect(await failureIn(c, c.orgId, incidentId)).toEqual({ checkError: 'at the bound', checkKind: 'http' });
+  });
+
+  it('a push of the incident carries the denial in the language of the member, read under the grants and RLS of dozor_app', async () => {
+    const now = await databaseNow();
+    const c = await createCompany(app, 1);
+    const check = c.checkIds[0]!;
+    const incidentId = await openIncident(c, check, now - 10 * MINUTE);
+    await result(c, { checkId: check, at: now - MINUTE, outcome: 'fail', error: 'auth_failed' });
+    await app.tenant(c.orgId, async ({ query }) =>
+      query("INSERT INTO message_templates (org_id, event, channel, body) VALUES ($1, 'critical', 'push', 'Ошибка: {{check.error}}')", [c.orgId]),
+    );
+    const userId = uuidv7();
+    const contactId = uuidv7();
+    await app.tenant(c.orgId, { userId }, async ({ query }) => {
+      await query("INSERT INTO users (id, email, locale, timezone) VALUES ($1, $2, 'en', 'UTC')", [userId, `${userId}@example.invalid`]);
+      await query("INSERT INTO memberships (org_id, user_id, role, scope_kind, env_scope) VALUES ($1, $2, 'engineer', 'all', '{}')", [c.orgId, userId]);
+      await query("INSERT INTO user_contacts (user_id, id, type, value, verified_at) VALUES ($1, $2, 'push', 'devices', now())", [userId, contactId]);
+      await query("INSERT INTO devices (user_id, id, platform, push_token, critical_allowed) VALUES ($1, $2, 'ios', $3, true)", [userId, uuidv7(), 'ef'.repeat(32)]);
+    });
+    const sent: unknown[] = [];
+    const logger = memoryLogger();
+    const sender = new PushSender({
+      app,
+      logger,
+      apns: {
+        send: (_token, message) => {
+          sent.push(message.payload['aps']);
+          return Promise.resolve({ kind: 'sent' });
+        },
+      },
+      fcm: null,
+    });
+    const payload = {
+      v: 1,
+      source: 'delivery',
+      parent: '1',
+      key: `push:${userId}`,
+      channel: 'push',
+      event: 'critical',
+      subject: { type: 'incident', incidentId, envId: c.envId, severity: 'critical', reason: 'opened', audience: 'step0' },
+      target: { type: 'contact', userId, contactId },
+      cancelOnAck: false,
+    } as unknown as Delivery;
+    const taken: TakenRow = { orgId: c.orgId, id: '1', kind: 'notify', message: { kind: 'delivery', payload }, attempts: 0, maxAttempts: 5, createdAtMs: Date.now(), dueAtMs: null, nowMs: Date.now() };
+    expect(await sender.handle(taken, new AbortController().signal)).toEqual({ kind: 'sent' });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ alert: { body: 'Ошибка: access denied (401): check or renew the token' } });
+    expect(JSON.stringify(logger.lines)).not.toMatch(/auth_failed|access denied/);
   });
 });

@@ -11,7 +11,46 @@ const ms = (value: unknown): number | null => (value instanceof Date && Number.i
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-export interface IncidentRow {
+/**
+ * T-431: how far before the start of an incident (seconds) its last failure is looked for. The failure of the round that opened the
+ * incident lies just before started_at (the round is decided after its results); one interval of a check is at most 86 400 s
+ * (checks_interval_check), so a day holds it, and it bounds the chunks of the results hypertable a read may touch. A product parameter
+ * (accepted for T-431).
+ */
+export const LAST_FAILURE_LOOKBACK_S = 86_400;
+
+/**
+ * T-431: the columns and joins of the last failure of an incident's check, for {{check.error}}, read with the incident in one statement
+ * (the incident is `i`). The last failure is the newest result with outcome `fail` of i.root_check_id in i.env_id, from any location,
+ * with i.started_at - LAST_FAILURE_LOOKBACK_S <= time <= coalesce(i.resolved_at, now()): a recovery message names the last failure
+ * before the resolution, a page of an open incident the newest one so far. `no_data` never alerts and is never the error of an
+ * incident. Two results at one instant: the first location by name. None (an incident without a check, results past the retention):
+ * check_error is null. The kind of the check gives the words of a denial (checks/result.ts personErrorText); a deleted check has none.
+ * Read through the results view of the company (check_results_of_org) by its index (org_id, check_id, env_id, time DESC); every join
+ * names the company of the incident.
+ */
+export const LAST_FAILURE_COLUMNS = 'lf.error AS check_error, ck.kind AS check_kind';
+export const LAST_FAILURE_JOINS = `LEFT JOIN LATERAL (
+         SELECT r.error FROM check_results_of_org r
+          WHERE r.org_id = i.org_id AND r.check_id = i.root_check_id AND r.env_id = i.env_id AND r.outcome = 'fail'
+            AND r.time >= i.started_at - make_interval(secs => ${String(LAST_FAILURE_LOOKBACK_S)}) AND r.time <= coalesce(i.resolved_at, now())
+          ORDER BY r.time DESC, r.location LIMIT 1
+       ) lf ON true
+       LEFT JOIN checks ck ON ck.org_id = i.org_id AND ck.id = i.root_check_id`;
+
+/** The last failure as the texts need it: the stored error and the kind of the check, null when missing or not text. */
+export interface LastFailure {
+  readonly checkError: string | null;
+  readonly checkKind: string | null;
+}
+
+export function lastFailureOf(row: Readonly<Record<string, unknown>>): LastFailure {
+  const error = row['check_error'];
+  const kind = row['check_kind'];
+  return { checkError: typeof error === 'string' ? error : null, checkKind: typeof kind === 'string' ? kind : null };
+}
+
+export interface IncidentRow extends LastFailure {
   readonly id: string;
   readonly number: number;
   readonly title: string;
@@ -29,16 +68,18 @@ export interface IncidentRow {
 export async function loadIncident(query: Query, orgId: string, incidentId: string): Promise<IncidentRow | null> {
   const rows = await query(
     `SELECT i.id, i.number, i.title, i.status, i.severity, i.env_id, i.started_at, i.escalation_policy_snapshot,
-            i.escalation_plan_base, i.escalation_level, e.name AS env_name, s.name AS service_name
+            i.escalation_plan_base, i.escalation_level, e.name AS env_name, s.name AS service_name, ${LAST_FAILURE_COLUMNS}
        FROM incidents i
        JOIN environments e ON e.org_id = i.org_id AND e.id = i.env_id
        LEFT JOIN services s ON s.org_id = i.org_id AND s.id = i.root_service_id
+       ${LAST_FAILURE_JOINS}
       WHERE i.org_id = $1 AND i.id = $2`,
     [orgId, incidentId],
   );
   const row = rows[0];
   if (row === undefined) return null;
   return {
+    ...lastFailureOf(row),
     id: str(row['id']),
     number: Number(row['number']),
     title: str(row['title']),

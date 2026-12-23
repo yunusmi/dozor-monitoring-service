@@ -28,7 +28,7 @@ import { uuidv7 } from '@dozor/database/client';
 import type { Logger } from '../../logger.ts';
 import { prepareChannelTestPush } from '../channel-test/push.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer.ts';
-import { loadContact, loadRoundPlace, loadTemplate } from '../core/load.ts';
+import { LAST_FAILURE_COLUMNS, LAST_FAILURE_JOINS, type LastFailure, lastFailureOf, loadContact, loadRoundPlace, loadTemplate } from '../core/load.ts';
 import { MAX_VALUE_LENGTH, SCOPE_TIMEOUT_MS } from '../core/params.ts';
 import { type Delivery, type Notice, readMessage, type Target } from '../core/payload.ts';
 import { builtInText, type MessageFacts, normaliseTemplate, subjectOf, templateContext } from '../core/render.ts';
@@ -252,6 +252,9 @@ export class PushSender implements MessageHandler {
         startedAtMs: incident.startedAtMs,
         timeZone,
         locale,
+        // T-431: {{check.error}}, read with the incident
+        checkError: incident.checkError,
+        checkKind: incident.checkKind,
       };
     } else {
       const place = await loadRoundPlace(query, orgId, subject.checkId, subject.envId);
@@ -355,8 +358,11 @@ export async function loadDevices(query: Query, userId: string): Promise<DeviceR
   });
 }
 
-/** The incident as a push needs it: core/load.ts loadIncident plus the escalation time (iOS Live Activity) and level. */
-export interface PushIncidentRow extends PushIncident {
+/**
+ * The incident as a push needs it: core/load.ts loadIncident (its last failure for {{check.error}} among it, T-431) plus the escalation
+ * time (iOS Live Activity) and level.
+ */
+export interface PushIncidentRow extends PushIncident, LastFailure {
   readonly status: string;
   readonly envName: string;
   readonly serviceName: string | null;
@@ -393,16 +399,18 @@ export async function loadPageOrigin(query: Query, orgId: string, delivery: Deli
 export async function loadPushIncident(query: Query, orgId: string, incidentId: string): Promise<PushIncidentRow | null> {
   const rows = await query(
     `SELECT i.id, i.number, i.title, i.status, i.severity, i.env_id, i.started_at, i.escalate_at, i.escalation_level,
-            e.name AS env_name, s.name AS service_name
+            e.name AS env_name, s.name AS service_name, ${LAST_FAILURE_COLUMNS}
        FROM incidents i
        JOIN environments e ON e.org_id = i.org_id AND e.id = i.env_id
        LEFT JOIN services s ON s.org_id = i.org_id AND s.id = i.root_service_id
+       ${LAST_FAILURE_JOINS}
       WHERE i.org_id = $1 AND i.id = $2`,
     [orgId, incidentId],
   );
   const row = rows[0];
   if (row === undefined) return null;
   return {
+    ...lastFailureOf(row),
     id: str(row['id']),
     number: Number(row['number']),
     title: str(row['title']),

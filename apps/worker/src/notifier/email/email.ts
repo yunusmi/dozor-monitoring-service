@@ -163,6 +163,9 @@ async function prepare(query: Query, orgId: string, delivery: Delivery): Promise
       envName: incident.envName,
       serviceName: incident.serviceName,
       startedAtMs: incident.startedAtMs,
+      // T-431: {{check.error}}, read with the incident
+      checkError: incident.checkError,
+      checkKind: incident.checkKind,
     };
   } else {
     const place = await loadRoundPlace(query, orgId, subject.checkId, subject.envId);

@@ -14996,7 +14996,7 @@
         "apps/api/src/modules/checks/checks.test.ts",
         "apps/api/src/modules/checks/checks.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "a test of an agent location runs on the agent and returns its result or a clear timeout or agent_offline",
         "a late result is dropped",
@@ -15006,13 +15006,26 @@
         "tests"
       ],
       "evidence": [
-        "441b6758 + checks.integration fix; agent 138, contracts 406, api 1661 unit; check-test.integration 7/7, run-now 7/7, checks.integration POST /checks/test 9/9 on t410 slots"
+        "441b6758 + checks.integration fix; agent 138, contracts 406, api 1661 unit; check-test.integration 7/7, run-now 7/7, checks.integration POST /checks/test 9/9 on t410 slots",
+        "merged 2d47a2bc; agent 138, contracts 406, api 1661, check-test.integration 7/7, run-now 7/7, checks.integration 9/9; gate-main20 GREEN on 648ef0db"
       ],
-      "review": null,
+      "review": "reviewer APPROVED (minors in docs/MINORS.md)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-22T01:17:56.804Z"
+      "claimedAt": "2026-12-22T01:17:56.804Z",
+      "verification": {
+        "gate": null,
+        "waived": "manual-only checks (yaml, helm, Android, prod compose) skipped by the gate on this laptop; not touched by this task",
+        "review": "reviewer APPROVED (minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T11:32:33.121Z"
+      }
     },
     {
       "id": "T-411",
@@ -15324,20 +15337,33 @@
       "owns": [
         "apps/web/src/features/heartbeat/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "note and confirmation as in T-402 when the check's service is managed_by terraform",
         "no hard refusal",
         "tests"
       ],
       "evidence": [
-        "e197fef9; heartbeat 32/32, web lint+typecheck OK, gate GREEN in worktree"
+        "e197fef9; heartbeat 32/32, web lint+typecheck OK, gate GREEN in worktree",
+        "merged 9efcd0bf; gate-main20 GREEN on 648ef0db"
       ],
-      "review": null,
+      "review": "reviewer APPROVED (minors in docs/MINORS.md)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-22T01:17:57.732Z"
+      "claimedAt": "2026-12-22T01:17:57.732Z",
+      "verification": {
+        "gate": null,
+        "waived": "manual-only checks (yaml, helm, Android, prod compose) skipped by the gate on this laptop; not touched by this task",
+        "review": "reviewer APPROVED (minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T11:32:32.912Z"
+      }
     },
     {
       "id": "T-419",

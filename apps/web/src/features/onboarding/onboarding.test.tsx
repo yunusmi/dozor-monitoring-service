@@ -429,12 +429,12 @@ async function agentCreated(source: FakeOnboarding, maxWaitMs?: number): Promise
 describe('anti-duplicate paths', () => {
   it('the service is saved but its check fails: the row is frozen and the retry attaches the check to the SAME service', async () => {
     let failOnce = true;
-    const source = await services({ fail: (call) => { if (call.startsWith('createCheck') && failOnce) { failOnce = false; return apiError(403, 'forbidden'); } return null; } });
+    const source = await services({ fail: (call) => { if (call.startsWith('createCheck') && failOnce) { failOnce = false; return apiError(409, 'conflict'); } return null; } });
     fillRow(1, 'auth', 'https://auth.padelapp.club/api');
     click(button('Проверить все'));
     await screen.findByText('отвечает · 40 мс');
     click(addBtn());
-    expect(await screen.findByText('сервис добавлен; нет права добавить проверку')).toBeTruthy();
+    expect(await screen.findByText('сервис добавлен, проверка нет')).toBeTruthy();
     expect(screen.getByLabelText<HTMLInputElement>('Адрес, строка 1').disabled).toBe(true);
     expect(screen.getByLabelText<HTMLInputElement>('Название сервиса, строка 1').disabled).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Убрать строку 1' }).disabled).toBe(true);
@@ -605,12 +605,12 @@ describe('follow-ups', () => {
   });
 
   it('skipping with a service that has no check warns first, the second press skips', async () => {
-    const source = await services({ fail: (call) => (call.startsWith('createCheck') ? apiError(403, 'forbidden') : null) });
+    const source = await services({ fail: (call) => (call.startsWith('createCheck') ? apiError(409, 'conflict') : null) });
     fillRow(1, 'auth', 'https://auth.padelapp.club/api');
     click(button('Проверить все'));
     await screen.findByText('отвечает · 40 мс');
     click(addBtn());
-    await screen.findByText('сервис добавлен; нет права добавить проверку');
+    await screen.findByText('сервис добавлен, проверка нет');
     click(button('Пропустить'));
     expect(await screen.findByText(/нет проверки или неизвестно/)).toBeTruthy();
     expect(screen.queryByRole('heading', { level: 1, name: 'Подключите агента' })).toBeNull();
@@ -619,18 +619,17 @@ describe('follow-ups', () => {
     expect(source.calls.filter((c) => c.startsWith('createService'))).toHaveLength(1);
   });
 
-  it('the retry button is outside the status region', async () => {
+  it('a row whose check failed has no live region of its own: the banner speaks for it; the retry is offered', async () => {
     await services({ fail: (call) => (call.startsWith('createCheck') ? apiError(500, 'internal') : null) });
     fillRow(1, 'auth', 'https://auth.padelapp.club/api');
     click(button('Проверить все'));
     await screen.findByText('отвечает · 40 мс');
     click(addBtn());
     const note = await screen.findByText(/сервис добавлен, проверка нет/);
-    const region = note.closest('[role="status"]');
-    expect(region).not.toBeNull();
-    expect(within(region as HTMLElement).queryByRole('button')).toBeNull();
+    expect(note.closest('[role="status"]')).toBeNull();
+    expect(within(screen.getByRole('alert')).getByText(/Часть сервисов не сохранилась/)).toBeTruthy();
     expect(button('Повторить для всех ожидающих')).toBeTruthy();
-    expect(screen.getByText(/Часть сервисов не сохранилась/)).toBeTruthy();
+    expect(screen.getAllByRole('status').filter((s) => (s.textContent ?? '').includes('сервис добавлен'))).toEqual([]);
   });
 
   // ---- T-443 (T-391 review): a 403 on the check after the service was saved ----
@@ -647,8 +646,41 @@ describe('follow-ups', () => {
     // the saved service is still shown in its row, frozen, with what is missing
     expect(screen.getByLabelText<HTMLInputElement>('Название сервиса, строка 1').value).toBe('auth');
     expect(screen.getByLabelText<HTMLInputElement>('Адрес, строка 1').value).toBe('https://auth.padelapp.club/api');
-    expect(screen.getByText('сервис добавлен; нет права добавить проверку')).toBeTruthy();
+    const row = screen.getByText('сервис добавлен; нет права добавить проверку');
+    expect(row.closest('[role="status"]')).toBeNull();
+    // it would be refused again: no retry, nothing offered to add; the way on is "Дальше", and "Пропустить" does not warn again
+    expect(screen.queryByRole('button', { name: 'Повторить для всех ожидающих' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Добавить \d+ сервис/ })).toBeNull();
+    expect(screen.getAllByRole('status').map((s) => s.textContent)).toContain('Добавлено сервисов: 1.');
+    click(button('Пропустить'));
+    expect(screen.queryByText(/нет проверки или неизвестно/)).toBeNull();
+    await screen.findByRole('heading', { level: 1, name: 'Подключите агента' });
     expect(source.calls.filter((c) => c.startsWith('createService'))).toEqual(['createService auth']);
+    expect(source.calls.filter((c) => c.startsWith('createCheck'))).toHaveLength(1);
+  });
+
+  it('after a 403 on the check "Дальше" goes on without asking for the check again', async () => {
+    const source = await services({ fail: (call) => (call.startsWith('createCheck') ? apiError(403, 'forbidden') : null) });
+    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    click(button('Проверить все'));
+    await screen.findByText('отвечает · 40 мс');
+    click(addBtn());
+    await screen.findByText('Сервис добавлен, но у вас нет права добавить ему проверку.');
+    await nextAfterSave();
+    expect(source.calls.filter((c) => c.startsWith('createCheck'))).toHaveLength(1);
+  });
+
+  it('the summary counts every saved service, the http answers only those with a check', async () => {
+    await services({ fail: (call) => (call.startsWith('createCheck') && call.endsWith(' /b') ? apiError(403, 'forbidden') : null) });
+    fillRow(1, 'a', 'https://a.padelapp.club/a');
+    click(button('+ строка'));
+    fillRow(2, 'b', 'https://b.padelapp.club/b');
+    click(button('Проверить все'));
+    await waitFor(() => { expect(screen.getAllByText('отвечает · 40 мс')).toHaveLength(2); });
+    click(button('Добавить 2 сервиса'));
+    await screen.findByText('добавлен · 200 · 90 мс');
+    await waitFor(() => { expect(screen.getAllByRole('status').map((s) => s.textContent)).toContain('Добавлено сервисов: 2. Отвечают 2xx по HTTP: 1 из 1.'); });
+    expect(button('Дальше')).toBeTruthy();
   });
 
   it('a 403 on the checks of two saved services is said once, in the plural; a 403 on the service itself stays "no right to add services"', async () => {

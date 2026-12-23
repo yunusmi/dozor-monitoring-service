@@ -82,6 +82,9 @@ export function ServicesStep({
   const [rowErrors, setRowErrors] = useState<ReadonlyMap<number, string>>(new Map());
   // rows whose createService ended unknown: the service may exist, so the row stays as it was until a retry with the same key settles it
   const [unsure, setUnsure] = useState<ReadonlySet<number>>(new Set());
+  // rows whose service is saved but whose check was refused (403): asking again would be refused again, so they are not saved again,
+  // offer no retry and do not hold the way on; the banner and the row say what is missing
+  const [refused, setRefused] = useState<ReadonlySet<number>>(new Set());
   const [saving, setSaving] = useState(false);
   // the summary shown when the running save began (null: no save runs)
   const [heldSummary, setHeldSummary] = useState<string | null>(null);
@@ -177,9 +180,11 @@ export function ServicesStep({
     });
   };
 
-  const ready = savableRows(rows, results).filter((r) => saved.get(r.id)?.checked !== true);
+  const ready = savableRows(rows, results).filter((r) => saved.get(r.id)?.checked !== true && !refused.has(r.id));
   const pending = rows.filter((r) => saved.get(r.id)?.checked !== true);
   const doneCount = rows.filter((r) => saved.get(r.id)?.checked === true).length;
+  // every saved service, with its check or without one
+  const savedCount = rows.filter((r) => saved.get(r.id) !== undefined).length;
   const okCount = savableRows(rows, results).length;
   const checking = rows.some((r) => currentVerdict(r, results.get(r.id)).verdict === 'checking');
   const asked = rows.some((r) => currentVerdict(r, results.get(r.id)).verdict !== 'idle');
@@ -189,7 +194,11 @@ export function ServicesStep({
   const httpPending = savedAnswers.some((a) => a === undefined || a.state === 'checking');
   const httpOk = savedAnswers.filter((a) => a?.state === 'done' && a.ok).length;
   let summary = asked ? `${t('checkSummary', { ok: okCount, total: pending.length + doneCount })} ${t('onlyOkSaved')}` : t('otherSources');
-  if (doneCount > 0) summary = httpPending ? t('savedSummaryChecking', { count: doneCount }) : t('savedSummary', { count: doneCount, ok: httpOk });
+  if (savedCount > 0) {
+    if (doneCount === 0) summary = t('savedSummaryNoChecks', { count: savedCount });
+    else if (httpPending) summary = t('savedSummaryChecking', { count: savedCount });
+    else summary = t('savedSummary', { count: savedCount, ok: httpOk, checked: doneCount });
+  }
 
   const saveAll = async (): Promise<void> => {
     if (productionId === null || saving) return;
@@ -201,7 +210,7 @@ export function ServicesStep({
     let failed = false;
     let serviceForbidden = false;
     // rows whose service was saved but whose check the server refused for lack of rights: the service stays, the text says so
-    let checkForbidden = 0;
+    const refusedNow: number[] = [];
     for (const row of ready) {
       const address = parseAddress(row.url);
       if (!address.ok) continue;
@@ -235,23 +244,21 @@ export function ServicesStep({
         if (creating) {
           // unknown: keep the row locked; a definite answer settles it
           setUnsure((cur) => (outcome === 'maybe' ? new Set(cur).add(row.id) : withoutId(cur, row.id)));
-        }
-        if (creating) {
           errors.set(row.id, outcome === 'conflict' ? t('saveConflict') : t('saveFailedRow'));
           if (outcome === 'forbidden') serviceForbidden = true;
         } else if (outcome === 'forbidden') {
-          errors.set(row.id, t('checkForbiddenRow'));
-          checkForbidden += 1;
+          refusedNow.push(row.id);
         }
         // a definite refusal ends that attempt: the next one is a new action
         if (keyMayRenew(e)) for (const k of [...keys.current.keys()]) if (k.includes(`|${row.id}|`)) keys.current.delete(k);
       }
     }
     setRowErrors(errors);
+    if (refusedNow.length > 0) setRefused((cur) => new Set([...cur, ...refusedNow]));
     setSaving(false);
     setHeldSummary(null);
     if (serviceForbidden) setError(t('saveForbidden'));
-    else if (checkForbidden > 0) setError(t(checkForbidden === 1 ? 'checkForbiddenOne' : 'checkForbiddenMany'));
+    else if (refusedNow.length > 0) setError(t(refusedNow.length === 1 ? 'checkForbiddenOne' : 'checkForbiddenMany'));
     else if (failed) setError(t('saveFailed'));
     // the step stays: the rows now show the http status and time of each saved service, and "Next" goes on
     await oneByOne(checkedNow, probeHttp);
@@ -261,7 +268,8 @@ export function ServicesStep({
   const retryButton = <Button variant="ghost" type="button" onClick={() => { void saveAll(); }}>{t('retryRow')}</Button>;
 
   // Skip must not silently leave a service without its check (or one whose creation is unknown): the first press warns, the second leaves
-  const unfinished = rows.some((r) => (saved.get(r.id) !== undefined && saved.get(r.id)?.checked !== true) || unsure.has(r.id));
+  // (a refused check is not asked about again: the banner already said the service stays without it)
+  const unfinished = rows.some((r) => (saved.get(r.id) !== undefined && saved.get(r.id)?.checked !== true && !refused.has(r.id)) || unsure.has(r.id));
   const skip = (): void => {
     if (unfinished && !skipAsked) {
       setSkipAsked(true);
@@ -284,12 +292,16 @@ export function ServicesStep({
       );
     }
     if (entry !== undefined) {
-      // the service exists but its check does not: the row is frozen and only the check is retried
+      // The service exists but its check does not: the row is frozen and only the check is retried (not after a 403). No live region of
+      // its own: the banner speaks for these rows.
+      if (refused.has(row.id)) {
+        return <span className="ob-res ob-res-bad"><Warning size={16} aria-hidden="true" />{t('checkForbiddenRow')}</span>;
+      }
       return saving ? (
-        <span className="ob-res" role="status"><CircleNotch size={16} aria-hidden="true" className="ob-spin" />{t('saving')}</span>
+        <span className="ob-res"><CircleNotch size={16} aria-hidden="true" className="ob-spin" />{t('saving')}</span>
       ) : (
         <span className="ob-res ob-res-bad">
-          <span role="status"><Warning size={16} aria-hidden="true" />{rowErrors.get(row.id) ?? t('checkNotSaved')}</span>
+          <span><Warning size={16} aria-hidden="true" />{t('checkNotSaved')}</span>
           {retryButton}
         </span>
       );
@@ -387,14 +399,15 @@ export function ServicesStep({
           type="button"
           variant="primary"
           loading={saving}
-          disabled={ready.length === 0 && doneCount === 0}
-          {...(ready.length === 0 && doneCount === 0 ? { 'aria-describedby': 'ob-need-one' } : {})}
+          disabled={ready.length === 0 && savedCount === 0}
+          {...(ready.length === 0 && savedCount === 0 ? { 'aria-describedby': 'ob-need-one' } : {})}
           onClick={() => { if (ready.length === 0) onDone(); else void saveAll(); }}
         >
-          {ready.length === 0 && doneCount > 0 ? t('next') : t('addServices', { count: ready.length + doneCount })}
+          {/* a saved service whose check was refused is not offered for adding again: once nothing waits, the way on is "Дальше" */}
+          {ready.length === 0 && savedCount > 0 ? t('next') : t('addServices', { count: ready.length + doneCount })}
         </Button>
       </div>
-      {ready.length === 0 && doneCount === 0 && <p id="ob-need-one" className="ob-note dz-text-muted">{t('needOne')}</p>}
+      {ready.length === 0 && savedCount === 0 && <p id="ob-need-one" className="ob-note dz-text-muted">{t('needOne')}</p>}
     </section>
   );
 }

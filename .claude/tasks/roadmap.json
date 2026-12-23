@@ -13814,18 +13814,32 @@
         "apps/api/src/app/auth.test.ts",
         "apps/api/src/app/request-state.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "only the owner switches it, audited",
         "a member without 2FA is sent to set it up and cannot use the company until then",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 08b3fe4f; gate-main19 RED only on ws/cluster.test.ts broker-outage timeout under parallel load (passes alone in 10 s); api package rerun 105 files / 1621 tests green"
+      ],
+      "review": "reviewer opus + security review: APPROVED after B1 fix, minors only",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-21T21:19:52.584Z"
+      "claimedAt": "2026-12-21T21:19:52.584Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate always skips yaml/helm/Android/prod compose; the only RED was a load flake, api rerun green",
+        "review": "reviewer opus + security review: APPROVED after B1 fix, minors only",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T09:33:20.584Z"
+      }
     },
     {
       "id": "T-383",
@@ -13842,7 +13856,7 @@
         "packages/contracts/src/orgs/**",
         "apps/web/src/features/company/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "owner transfers to an admin member with confirmation",
         "exactly one owner at any time (race tested)",
@@ -13854,8 +13868,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T09:33:21.335Z"
     },
     {
       "id": "T-384",
@@ -14446,18 +14460,32 @@
         "apps/android/app/src/main/java/dev/dozor/AppContainer.kt",
         "apps/android/app/src/main/res/drawable/ph_wifi_slash.xml"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "cached lists after restart offline",
         "banner with time",
         "unit tests; builds"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 27842e99; Android demo+live unit tests and assemble by the executor; main gate gate-main19 green except an unrelated api load flake (api rerun green)"
+      ],
+      "review": "reviewer opus: APPROVED after hardening fix 19dc9717, minors only",
       "blockers": [],
       "retries": 0,
       "claimedBy": "mobile",
-      "claimedAt": "2026-12-22T00:25:23.887Z"
+      "claimedAt": "2026-12-22T00:25:23.887Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate never runs Android; Android build/tests run separately",
+        "review": "reviewer opus: APPROVED after hardening fix 19dc9717, minors only",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T09:33:20.827Z"
+      }
     },
     {
       "id": "T-398",
@@ -14477,7 +14505,7 @@
         "apps/android/app/src/test/java/dev/dozor/services/**",
         "apps/android/app/src/test/java/dev/dozor/oncall/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "per mockups against the real API",
         "no new dependency without the owner",
@@ -14487,8 +14515,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-23T09:33:21.127Z"
     },
     {
       "id": "T-399",

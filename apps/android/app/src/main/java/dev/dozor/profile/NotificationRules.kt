@@ -151,18 +151,29 @@ data class SwitchStates(
 )
 
 /**
+ * What a severity switch knew when it was switched off on this screen: [rule] is the rule of that severity as it was read before
+ * (null: there was none, the server's default applied). Switching on again gives exactly that back.
+ */
+data class BeforeOff(val rule: UserRule?)
+
+/**
  * THE mapping between the M5 switches and the personal rules, in one place so it can change without touching the screen
- * (owner decision for T-395: parity with iOS `NotificationToggles`).
+ * (T-395: parity with iOS `NotificationToggles`; T-421: Q-133 answered 2026-12-23, "off" keeps a push-only rule).
  *
- *  - Critical / Warning: a rule of that severity exists. Off removes the rule; on adds `push` at once (or the steps the rule had
- *    before it was switched off in this screen), with the "only on my shift" and quiet hours of the others.
+ *  - Critical / Warning, off: the rule of that severity keeps exactly one step, `push` at once ([OFF_STEPS]); its quiet hours and
+ *    "only on my shift" stay (they only ever make it quieter). With no rule, one is added with the shift flag and quiet hours of the
+ *    others (never quiet hours for Critical).
+ *  - Critical / Warning, on: the steps the rule had before this screen switched it off, or no rule again when there was none. When
+ *    the screen does not know (the push-only rule was read as it is), the default for "on" is `push` at once, which the rule already
+ *    does, so nothing is sent.
+ *  - What a severity switch shows: off only for a push-only rule that "off" created on this screen ([states] `switchedOff`). The
+ *    contract has no marker (`UserRule` is strict) and iOS and the web keep none, so a push-only rule read from the server, or the
+ *    mockup's own Warning rule, cannot be told apart from one "off" wrote: those show on, which is what "on" without known steps
+ *    would write. No rule at all shows on: under the worker's interim policy of T-221 (`withoutRule: all_verified_contacts`) such a
+ *    person gets every verified contact at once, so "off" never leaves the louder state on screen as "off".
  *  - "Только в мою смену": `only_on_shift` on every rule.
  *  - "Тихие часы 00–08, кроме Critical": `quiet_hours` 00:00-08:00 in the profile time zone on every rule but Critical.
  *  - Recovery: the top-level `recovery` field.
- *
- * KNOWN RISK (owner question, recorded by the orchestrator): under the worker's interim policy of T-221 (`withoutRule:
- * all_verified_contacts`) a person with NO rule for a severity gets every verified contact at once. So "off" here currently means
- * "all contacts", not "silence"; the contract cannot express "do not notify me" (a rule needs at least one step).
  */
 object NotificationSwitchMapping {
     const val CRITICAL = "critical"
@@ -170,14 +181,28 @@ object NotificationSwitchMapping {
     const val QUIET_FROM = "00:00"
     const val QUIET_TO = "08:00"
 
-    fun states(doc: NotificationRules): SwitchStates {
+    /** The steps of a switched-off severity (Q-133): push at once, nothing else. */
+    val OFF_STEPS: List<RuleStep> = listOf(RuleStep("push", 0))
+
+    /** The severity has a rule, and every rule of it is push-only. */
+    fun isPushOnly(doc: NotificationRules, severity: String): Boolean {
+        val mine = doc.rules.filter { it.severity == severity }
+        return mine.isNotEmpty() && mine.all { it.steps == OFF_STEPS }
+    }
+
+    /** The marks of [switchedOff] that still describe [doc]: a rule changed elsewhere (or removed) since is no longer "off". */
+    fun stillOff(switchedOff: Map<String, BeforeOff>, doc: NotificationRules): Map<String, BeforeOff> =
+        switchedOff.filterKeys { isPushOnly(doc, it) }
+
+    /** [switchedOff]: the severities "off" made push-only on this screen; only those show off. */
+    fun states(doc: NotificationRules, switchedOff: Set<String> = emptySet()): SwitchStates {
         val rules = doc.rules
         val nonCritical = rules.filter { it.severity != CRITICAL }
         val windows = nonCritical.mapNotNull { it.quietHours }.map { it.from to it.to }.distinct()
         val window = windows.singleOrNull() ?: (QUIET_FROM to QUIET_TO)
         return SwitchStates(
-            critical = rules.any { it.severity == CRITICAL },
-            warning = rules.any { it.severity == WARNING },
+            critical = !(CRITICAL in switchedOff && isPushOnly(doc, CRITICAL)),
+            warning = !(WARNING in switchedOff && isPushOnly(doc, WARNING)),
             onlyOnShift = rules.isNotEmpty() && rules.all { it.onlyOnShift },
             quietHours = nonCritical.isNotEmpty() && nonCritical.all { it.quietHours != null },
             recovery = doc.recovery,
@@ -189,35 +214,44 @@ object NotificationSwitchMapping {
     }
 
     /**
-     * The document after [switch] was set to [on]. [timezone] is the profile zone (quiet hours); [restoring] the rule of that
-     * severity as it was before this screen switched it off, so off-on gives the old steps back. Returns [doc] itself when nothing
-     * changes (nothing is sent then). The recovery switch is never set on a server that did not report it.
+     * The document after [switch] was set to [on]. [timezone] is the profile zone (quiet hours); [before] what this screen knew when
+     * it switched that severity off (only used when switching on). Returns [doc] itself when nothing changes (nothing is sent then).
+     * The recovery switch is never set on a server that did not report it.
      */
-    fun apply(doc: NotificationRules, switch: NotificationSwitch, on: Boolean, timezone: String, restoring: UserRule? = null): NotificationRules =
+    fun apply(doc: NotificationRules, switch: NotificationSwitch, on: Boolean, timezone: String, before: BeforeOff? = null): NotificationRules =
         when (switch) {
-            NotificationSwitch.CRITICAL -> setSeverity(doc, CRITICAL, on, timezone, restoring)
-            NotificationSwitch.WARNING -> setSeverity(doc, WARNING, on, timezone, restoring)
+            NotificationSwitch.CRITICAL -> if (on) severityOn(doc, CRITICAL, before) else severityOff(doc, CRITICAL)
+            NotificationSwitch.WARNING -> if (on) severityOn(doc, WARNING, before) else severityOff(doc, WARNING)
             NotificationSwitch.ONLY_ON_SHIFT ->
                 if (doc.rules.all { it.onlyOnShift == on }) doc else doc.copy(rules = doc.rules.map { it.copy(onlyOnShift = on) })
             NotificationSwitch.QUIET_HOURS -> setQuietHours(doc, on, timezone)
             NotificationSwitch.RECOVERY -> if (doc.recovery == null || doc.recovery == on) doc else doc.copy(recovery = on)
         }
 
-    private fun setSeverity(doc: NotificationRules, severity: String, on: Boolean, timezone: String, restoring: UserRule?): NotificationRules {
-        val has = doc.rules.any { it.severity == severity }
-        if (!on) return if (has) doc.copy(rules = doc.rules.filter { it.severity != severity }) else doc
-        if (has || doc.rules.size >= NotificationRulesWire.MAX_RULES) return doc
-        val others = doc.rules
-        val steps = restoring?.takeIf { it.severity == severity }?.steps?.takeIf { it.isNotEmpty() } ?: listOf(RuleStep("push", 0))
-        val onlyOnShift = if (others.isEmpty()) restoring?.onlyOnShift ?: false else others.all { it.onlyOnShift }
-        // Quiet hours never for Critical; otherwise those of the other non-critical rules, so the quiet switch keeps its meaning.
-        val otherQuiet = others.firstOrNull { it.severity != CRITICAL }
-        val quiet = when {
-            severity == CRITICAL -> null
-            otherQuiet != null -> otherQuiet.quietHours
-            else -> restoring?.quietHours
+    /** Push only, never a deleted rule (Q-133): the rules of [severity] keep their quiet hours and shift flag, only the steps change. */
+    private fun severityOff(doc: NotificationRules, severity: String): NotificationRules {
+        if (doc.rules.any { it.severity == severity }) {
+            if (isPushOnly(doc, severity)) return doc
+            return doc.copy(rules = doc.rules.map { if (it.severity == severity) it.copy(steps = OFF_STEPS) else it })
         }
-        return doc.copy(rules = others + UserRule(severity, steps, quiet, onlyOnShift))
+        if (doc.rules.size >= NotificationRulesWire.MAX_RULES) return doc
+        val others = doc.rules
+        // The shift flag and quiet hours of the others, so those two switches keep their meaning; quiet hours never for Critical.
+        val onlyOnShift = others.isNotEmpty() && others.all { it.onlyOnShift }
+        val quiet = if (severity == CRITICAL) null else others.firstOrNull { it.severity != CRITICAL }?.quietHours
+        return doc.copy(rules = others + UserRule(severity, OFF_STEPS, quiet, onlyOnShift))
+    }
+
+    /**
+     * Back to what [before] knew: the old steps (the current quiet hours and shift flag stay, they follow their own switches), or no
+     * rule when there was none. Unknown ([before] null, or of another severity): the default for "on" is push at once, which a
+     * push-only rule already does, so [doc] is returned. A severity without a rule is on already.
+     */
+    private fun severityOn(doc: NotificationRules, severity: String, before: BeforeOff?): NotificationRules {
+        if (before == null || !isPushOnly(doc, severity)) return doc
+        val old = before.rule ?: return doc.copy(rules = doc.rules.filter { it.severity != severity })
+        if (old.severity != severity || old.steps.isEmpty() || old.steps == OFF_STEPS) return doc
+        return doc.copy(rules = doc.rules.map { if (it.severity == severity) it.copy(steps = old.steps) else it })
     }
 
     private fun setQuietHours(doc: NotificationRules, on: Boolean, timezone: String): NotificationRules {

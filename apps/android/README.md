@@ -281,7 +281,13 @@ Code: `services/ServiceChecks.kt` (wire, rules), `ServiceDetailViewModel.kt` (st
 `ServiceDetailScreen.kt`. The screen has its own view model, keyed in the shell by user, company, service and the environment of
 the list, and reset on the scope generation. Every call names the company the screen was opened in (`ApiClient.forCompany`).
 Layout as the mockup: the header with "Падает 1 из 4", the checks, then the two buttons at the bottom. The addresses and
-dependencies of T-113 stay below the checks. The 24 h chart (p95, uptime) is T-398.
+dependencies of T-113 stay below the checks.
+T-398 adds the 24 h chart: `GET /checks/{id}/results?env=&from=&to=&step=1h` of the charted check (the first row, or the row
+tapped), 24 hourly bars (p95 of the hour, else its average; a failing hour in the accent), "p95" from `stats.p95_ms` and the
+uptime of the window rounded down. D4 gets the root-check sparkline (`step=1m`, 30 min, ending at the resolution once resolved)
+and "Обновить статус-страницу" (`POST /incidents/{id}/status-page {state, message}`; engineer+ with every environment only;
+never queued offline, and a retry without a clear answer resends the same key). On call: "В календарь" (`ACTION_INSERT` on
+`CalendarContract.Events`, else an `.ics` share).
 
 - **Checks:** `GET /services/{id}/checks?env=<environment of the list>`.
   - A row shows its target: "GET /api" for HTTP, as in the mockup; the other kinds follow the web list (`host:port`, a schedule, ...).
@@ -590,6 +596,13 @@ widgets when the generation moved. `ViewerProfile` and `WidgetStore` are `Sessio
 its `finally` always resets the flag; actions dropped when the file is loaded (empty key or id, duplicate key, over the cap) are
 reported once like the unreadable ones; the per-incident order test now gates the first send (`aGatedFirstSendLetsNothingOvertakeIt`);
 the unused `Job` import of the repository is gone.
+
+## QR sign-in (T-403, Q-126)
+`auth/Pairing.kt` checks the scanned `dozor://pair?code=…&server=…` (exact code shape, 1024 chars, 8 params; release takes only
+https://ru|eu.dozor.dev, debug only loopback/10.0.2.2; another server is refused with its host shown). `auth/QrScanner.kt` runs the
+Google code scanner (`play-services-code-scanner`, no camera permission, the manifest removes one). The confirmation screen shows
+the server before `POST /auth/pairing`; a scanned code lives 5 min locally (the payload has no `expires_at`). Tests:
+`test/.../auth/PairingTest`.
 
 ## Token encryption: fail closed (Tink 1.18)
 

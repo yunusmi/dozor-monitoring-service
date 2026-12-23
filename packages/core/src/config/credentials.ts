@@ -1,5 +1,6 @@
 // Email and password rules for registration (README "Формы и валидация", BUSINESS_LOGIC 1).
-// The leaked-password check is a separate step (open question Q-12) and is not part of this module.
+// The leaked-password check (Q-12, answered 2026-12-23: an offline list, no external service) is the server's and not part of this
+// module: apps/api/src/modules/auth/leaked, error code password_leaked.
 
 import { hasInvisibleCharacters, stripInvisible } from './text.ts';
 

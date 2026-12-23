@@ -8,6 +8,8 @@
     <string name="tab_services">Services</string>
     <string name="tab_oncall">On-call</string>
     <string name="tab_profile">Profile</string>
+    <string name="tablet_pick_incident">Pick an incident in the list</string>
+    <string name="tablet_pick_service">Pick a service in the list</string>
 
     <string name="profile_signed_in_as">Signed in as</string>
     <string name="profile_mfa_setup">Two-factor authentication</string>
@@ -35,6 +37,23 @@
     <string name="region_label">Data region</string>
     <string name="region_ru">Russia</string>
     <string name="region_eu">Europe</string>
+
+    <!-- Sign in by the QR code of the web panel (T-403) -->
+    <string name="pair_or">or</string>
+    <string name="pair_scan_button">Scan the QR code from the web panel</string>
+    <string name="pair_kicker">QR sign-in</string>
+    <string name="pair_title">Sign in to this server?</string>
+    <string name="pair_lead">The QR code was issued by the server below. Go on only if it is your Dozor server and the code is shown in your web panel.</string>
+    <string name="pair_server_label">Server</string>
+    <string name="pair_server_local">Local development server</string>
+    <string name="pair_valid_until">The code works until %1$s, once.</string>
+    <string name="pair_confirm_button">Sign in</string>
+    <string name="pair_issue_not_dozor">This is not a Dozor sign-in QR code. In the web panel open \"Profile → Connect a phone\".</string>
+    <string name="pair_issue_foreign">The QR code was issued by another server: %1$s. The app works with its own server only, sign-in cancelled.</string>
+    <string name="pair_issue_foreign_unknown">The QR code was issued by another server. The app works with its own server only, sign-in cancelled.</string>
+    <string name="pair_issue_expired">The QR code has expired. Show a new one in the web panel and scan it.</string>
+    <string name="pair_issue_rejected">The server did not take the QR code: it was used already or has expired. Show a new one in the web panel.</string>
+    <string name="pair_issue_unavailable">The QR scanner is not available: it needs Google Play services.</string>
 
     <string name="verify_kicker">Confirmation</string>
     <string name="verify_title">Check your email</string>
@@ -429,4 +448,47 @@
     <string name="offline_banner_cached">Data as of %1$s · refreshing</string>
     <string name="offline_queue_hint">An acknowledgement is saved and goes out when the connection is back.</string>
     <string name="offline_detail_partial">The incident history loads when the connection is back.</string>
+
+    <!-- T-398: M4 chart -->
+    <string name="service_chart_title">Response time %1$s, 24 h</string>
+    <string name="service_chart_p95">p95 %1$d ms</string>
+    <string name="service_chart_p95_none">p95 no data</string>
+    <string name="service_chart_uptime">uptime %1$s</string>
+    <string name="service_chart_uptime_none">uptime no data</string>
+    <string name="service_chart_no_data">No results of this check in the last 24 hours</string>
+    <string name="service_chart_failed">Could not load the chart</string>
+    <string name="service_chart_hint">Tap a check to show its chart</string>
+    <string name="service_chart_description">24-hour chart: %1$d hours, %2$d with failures</string>
+
+    <!-- T-398: D4 status-page update and sparkline -->
+    <string name="status_page_item">Update the status page</string>
+    <string name="status_page_hint">Visitors of the public status page will see the message</string>
+    <string name="status_page_offline">Needs a connection: status page updates are not queued</string>
+    <string name="status_page_title">Update the status page</string>
+    <string name="status_page_lead">Visitors of the public status page will see the message.</string>
+    <string name="status_page_state">State</string>
+    <string name="status_state_investigating">Investigating</string>
+    <string name="status_state_identified">Cause found</string>
+    <string name="status_state_monitoring">Monitoring</string>
+    <string name="status_state_resolved">Resolved</string>
+    <string name="status_page_message">Message for users</string>
+    <string name="status_page_submit">Publish</string>
+    <string name="status_page_empty">Enter the message</string>
+    <string name="status_page_too_long">The message is too long: up to 4000 characters</string>
+    <string name="status_page_forbidden">The text has characters that are not allowed</string>
+    <string name="status_page_published">Status page updated</string>
+    <string name="status_page_refused">Not published: %1$s</string>
+    <string name="status_page_unknown">The server did not answer. The update may already be on the page; sending the same text again will not publish it twice.</string>
+    <string name="status_page_retry_hint">The text is kept and can be sent again.</string>
+    <string name="spark_open">Check response, last 30 min</string>
+    <string name="spark_resolved">Check response, 30 min before resolution</string>
+    <string name="spark_description">Check response by minute: %1$d minutes, %2$d with failures</string>
+
+    <!-- T-398: shift to calendar -->
+    <string name="calendar_add">Add to calendar</string>
+    <string name="calendar_title_primary">On call: %1$s</string>
+    <string name="calendar_title_secondary">Backup on call: %1$s</string>
+    <string name="calendar_description">Dozor shift, schedule \"%1$s\", time zone %2$s. The server decides who is on call: the event is not updated if the shift is swapped.</string>
+    <string name="calendar_no_app">No calendar app can take the event</string>
+    <string name="calendar_share_title">Add the shift to a calendar</string>
 </resources>

@@ -36,7 +36,7 @@ describe('X5 speaks the contract', () => {
       return { body: { ...heartbeat, config: { cron: '0 3 * * *', tz: 'UTC', grace_min: 5 } } };
     });
     const page = await source.load(SERVICE_ID, signal());
-    expect(page).toMatchObject({ serviceName: 'billing-nightly', serviceEnvIds: [PROD], checks: [{ id: CHECK_ID, cron: '0 2 * * *', graceMin: 15 }] });
+    expect(page).toMatchObject({ serviceName: 'billing-nightly', serviceEnvIds: [PROD], managedBy: null, checks:[{ id: CHECK_ID, cron: '0 2 * * *', graceMin: 15 }] });
     expect(await source.runs(CHECK_ID, signal())).toEqual([{ time: AT, ok: true, durationMs: 4200, error: null }]);
     expect(await source.revealPath(CHECK_ID)).toBe(`/api/v1/heartbeat/${TOKEN}`);
     expect(await source.updateSchedule(CHECK_ID, { cron: '0 3 * * *', tz: 'UTC', graceMin: 5 })).toMatchObject({ cron: '0 3 * * *', tz: 'UTC', graceMin: 5 });
@@ -47,6 +47,14 @@ describe('X5 speaks the contract', () => {
       ['checks.heartbeatUrl', {}, undefined],
       ['checks.update', {}, { kind: 'heartbeat', config: { cron: '0 3 * * *', tz: 'UTC', grace_min: 5 } }],
     ]);
+  });
+
+  it('the page carries managed_by of the service: a Terraform service marks its checks (T-418)', async () => {
+    const { source } = open((call) => {
+      if (call.endpoint === 'services.get') return { body: { id: SERVICE_ID, name: 'billing-nightly', type: 'cron', owner_team: null, managed_by: 'terraform', envs: [], deps: [], created_at: AT } };
+      return { body: [heartbeat] };
+    });
+    expect((await source.load(SERVICE_ID, signal())).managedBy).toBe('terraform');
   });
 
   it('a check that is not a heartbeat, or that the caller may not change, has no ping path: 404', async () => {

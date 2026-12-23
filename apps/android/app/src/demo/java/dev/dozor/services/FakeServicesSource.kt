@@ -128,6 +128,20 @@ class FakeServicesSource(private val latencyMillis: Long = 0) : ServicesSource {
         return RunReport(sent = check.agentLocations.size, asked = check.agentLocations.size)
     }
 
+    /**
+     * T-398, M4 chart: generated hours of the check. The failing gateway endpoint fails for the last two hours in production (the
+     * mockup's red last bar); heartbeats have no latency. An unknown check is 404, like the API.
+     */
+    override suspend fun results(companyId: String, checkId: String, envId: String?, window: ChartWindow): List<ResultBucket> {
+        gate()
+        val prod = envId == null || envId == "env-prod"
+        val check = defs.asSequence().flatMap { checksOf(it.id, envId) }.firstOrNull { it.id == checkId }
+            ?: throw ApiException(ApiErrorCode.NOT_FOUND, 404)
+        val failingSince = if (prod && check.state == CheckState.DOWN) window.endMillis - 2 * 3_600_000L else null
+        val base = if (check.kind == "heartbeat") null else (check.p95Ms ?: 60) * 6 / 10
+        return DemoResults.buckets(checkId, window, base, failingSince)
+    }
+
     private suspend fun gate() {
         if (latencyMillis > 0) delay(latencyMillis)
         if (offline) throw ApiException(ApiErrorCode.NETWORK)

@@ -5,6 +5,7 @@ import {
   LIMITS,
   NONE,
   Name,
+  NoContent,
   Page,
   Timestamp,
   USER,
@@ -156,8 +157,16 @@ export const VacationItem = z.object({ user_id: Uuid, starts_at: Timestamp, ends
 /** Every member of both layers at most once. */
 export const MAX_LISTED_VACATIONS = 2 * LIMITS.layerMembers;
 
-/** The new rotation order of one layer; members may repeat (one person, two shifts of a rotation). */
-export const LayerMembersRequest = z.strictObject({ members: z.array(Uuid).min(1).max(MAX_LAYER_MEMBERS) });
+/**
+ * The new rotation order of one layer; members may repeat (one person, two shifts of a rotation).
+ * `expected_members` (T-367): the version of the order the client edited, i.e. the layer's `members` exactly as it read them. When it
+ * no longer equals the stored order (somebody saved meanwhile) the change is refused with 409 `conflict` and nothing is written. Absent:
+ * no check, the last save wins (clients before T-367).
+ */
+export const LayerMembersRequest = z.strictObject({
+  members: z.array(Uuid).min(1).max(MAX_LAYER_MEMBERS),
+  expected_members: z.array(Uuid).min(1).max(MAX_LAYER_MEMBERS).optional(),
+});
 
 /**
  * `declined`: the person asked said no; `cancelled`: the person who asked withdrew it; `expired`: the shift started while it was pending
@@ -213,6 +222,14 @@ export const schedulesOverridesList = defineEndpoint({ ...NONE, id: 'schedules.o
 /** Replace the on-call person for a range */
 export const schedulesOverridesCreate = defineEndpoint({ ...NONE, id: 'schedules.overrides.create', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/schedules/{id}/overrides', auth: USER, params: IdParams, body: OverrideRequest, response: Override, summary: 'Replace the on-call person for a range' });
 
+/**
+ * Delete an override of the schedule (T-367, owner answer to T-351): an engineer or above, audited. An override that has ended already
+ * is kept (409 `invalid_state`, the history of who was on call stays); one that is running is removed whole. A deletion that would put
+ * one person on both layers at once (Q-40) is refused (409 `invalid_state`). A swap override can be deleted too; the swap request stays
+ * accepted.
+ */
+export const schedulesOverridesDelete = defineEndpoint({ ...NONE, id: 'schedules.overrides.delete', action: 'schedules.manage', minRole: 'engineer', method: 'DELETE', path: '/api/v1/schedules/{id}/overrides/{override_id}', auth: USER, params: z.strictObject({ id: Uuid, override_id: Uuid }), response: NoContent, status: 204, summary: 'Delete an override' });
+
 /** Vacations of the members of a schedule in a range (see VacationItem) */
 export const schedulesVacations = defineEndpoint({ ...NONE, id: 'schedules.vacations', action: 'schedules.view', method: 'GET', path: '/api/v1/schedules/{id}/vacations', auth: USER, params: IdParams, query: TimelineQuery, response: list(VacationItem, MAX_LISTED_VACATIONS), summary: 'Vacations of the members of a schedule in a range' });
 
@@ -257,4 +274,5 @@ export const endpoints = [
   swapRequestsDecline,
   swapRequestsCancel,
   meSwapRequests,
+  schedulesOverridesDelete,
 ] as const;

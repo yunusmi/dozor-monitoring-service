@@ -22,7 +22,7 @@ const FILTERS = [
 ] as const;
 const ALL_RULES: readonly K8sRules[] = vary<K8sRules>(
   strict,
-  ALL_OUTCOMES.filter((o) => o.denied === 'fail' && o.addressRefused === 'fail' && o.unsupported === 'fail').map((outcomes) => ({ outcomes })),
+  ALL_OUTCOMES.filter((o) => o.addressRefused === 'fail' && o.unsupported === 'fail').map((outcomes) => ({ outcomes })),
   [{}, { withoutDeployments: 'pods' }, { withoutDeployments: 'no_data' }],
   [{}, { scaledToZero: 'ok' }, { scaledToZero: 'no_data' }],
   [{}, { nothingSelected: 'no_data' }],

@@ -116,6 +116,15 @@ class FakeAuthSource(
 
     private fun locked() = ApiException(ApiErrorCode.ACCOUNT_LOCKED, 423, retryAfterSeconds = MFA_LOCK_SECONDS)
 
+    private val usedPairingCodes = HashSet<String>()
+
+    /** Any well-formed pairing code signs in as [DEMO_EMAIL], once (the server's codes are single use); a reuse is `token_invalid`. */
+    override suspend fun pair(code: String): AuthSession {
+        enter("pair")
+        if (!PAIRING_CODE.matches(code) || !usedPairingCodes.add(code)) fail(ApiErrorCode.TOKEN_INVALID, 401)
+        return issue(accounts.getValue(DEMO_EMAIL).user)
+    }
+
     override suspend fun refresh(refreshToken: String): MobileTokens {
         enter("refresh")
         if (!liveRefreshTokens.remove(refreshToken)) fail(ApiErrorCode.TOKEN_INVALID, 401)
@@ -162,6 +171,7 @@ class FakeAuthSource(
         const val TOTP_CODE = "654321"
         const val BACKUP_CODE = "demo-backup-0001"
         const val TOTP_SECRET = "JBSWY3DPEHPK3PXP"
+        private val PAIRING_CODE = Regex("^dz_pair_[0-9A-Za-z]{49}$")
 
         /** Server AUTH_LIMITS.maxFailures and lockMs (apps/api auth settings). */
         const val MFA_MAX_FAILURES = 5

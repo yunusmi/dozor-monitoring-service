@@ -43,6 +43,10 @@
 .oncall-restriction svg { flex: none; color: var(--color-neutral-400); }
 .oncall-vacations { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0 0 0 26px; list-style: none; font-size: 13px; color: var(--color-neutral-300); }
 .oncall-vacations-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-left: 26px; }
+/* T-367: the list of overrides of the shown days, under both cards */
+.oncall-card-wide { grid-column: 1 / -1; }
+.oncall-overrides { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--color-neutral-300); }
+.oncall-override { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 32px; }
 .oncall-rotation { display: flex; flex-direction: column; gap: 8px; }
 .oncall-rotation-title { font-size: 12px; color: var(--color-neutral-300); }
 .oncall-rotation-actions { display: flex; justify-content: flex-end; gap: 8px; }

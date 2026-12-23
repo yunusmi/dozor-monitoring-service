@@ -1,11 +1,11 @@
 // Passwords: argon2id through the hasher of @dozor/crypto (T-009), one per process with a small queue, and the rules of a NEW password
-// beyond the contract's length (BUSINESS_LOGIC 1): not the email address, and not a well-known password.
-//
-// Not done here (no data and no approved dependency): the check against a breach corpus (HIBP-style). The short list below catches
-// the most common long passwords only; the `password_leaked` code is reserved for the real check.
+// beyond the contract's length (BUSINESS_LOGIC 1): not the email address, not a well-known password (password_weak), and not on the
+// offline list of leaked passwords (password_leaked, Q-12 answered 2026-12-23, leaked/README.md). Sign-up, password reset, password
+// change (me) and invite acceptance all go through assertNewPassword. Nothing here logs a password.
 import { createPasswordHasher, type PasswordHasher, PasswordError } from '@dozor/crypto/password';
 import { Secret } from '@dozor/crypto/redact';
 import { ApiError } from '../../app/index.ts';
+import { isLeakedPassword } from './leaked/leaked.ts';
 import type { AuthSettings } from './settings.ts';
 
 const COMMON = new Set([
@@ -31,19 +31,29 @@ const COMMON = new Set([
   'aaaaaaaaaaaa',
 ]);
 
-/** Why a new password is refused, or null. Length and characters are the contract's. */
-export function newPasswordProblem(password: string, email: string): 'password_weak' | null {
+export type NewPasswordProblem = 'password_weak' | 'password_leaked';
+
+/**
+ * Why a new password is refused, or null. Length and characters are the contract's. The weak rules come first, so a password that is
+ * both answers password_weak as before. `isLeaked` is the bundled list (tests pass their own).
+ */
+export function newPasswordProblem(password: string, email: string, isLeaked: (password: string) => boolean = isLeakedPassword): NewPasswordProblem | null {
   const plain = password.normalize('NFKC').toLowerCase();
   if (plain === email.trim().toLowerCase() || plain === email.trim().toLowerCase().split('@')[0]) return 'password_weak';
   if (COMMON.has(plain)) return 'password_weak';
   if (new Set(plain).size <= 2) return 'password_weak';
+  if (isLeaked(password)) return 'password_leaked';
   return null;
 }
 
-export function assertNewPassword(password: string, email: string): void {
-  if (newPasswordProblem(password, email) !== null) {
-    throw new ApiError('password_weak', 'the password is too easy to guess', { field: 'body.password' });
-  }
+const REFUSALS: Readonly<Record<NewPasswordProblem, string>> = {
+  password_weak: 'the password is too easy to guess',
+  password_leaked: 'this password appears in known leaks, choose another one',
+};
+
+export function assertNewPassword(password: string, email: string, isLeaked?: (password: string) => boolean): void {
+  const problem = newPasswordProblem(password, email, isLeaked);
+  if (problem !== null) throw new ApiError(problem, REFUSALS[problem], { field: 'body.password' });
 }
 
 export function createHasher(settings: AuthSettings): PasswordHasher {

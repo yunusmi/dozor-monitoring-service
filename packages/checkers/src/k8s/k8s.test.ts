@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { clientSockets, http, loopback } from '../node/shared/testing/server.ts';
 import { testCertificate } from '../node/shared/testing/x509.ts';
 import type { OutcomeRules } from '../node/shared/result.ts';
-import { collidingNumbers } from '../node/shared/testing/rules.ts';
+import { QUIET_OUTCOMES, STRICT, collidingNumbers } from '../node/shared/testing/rules.ts';
 import { LIMITS, beginsLikeList, parseJson } from './json.ts';
 import type { K8sOptions, K8sRules } from './k8s.ts';
 import { MAX_PAGES, MAX_PAGE_BYTES, MAX_RUN_BYTES, PAGE_SIZE, k8sConfigProblem, k8sTokenProblem, runK8s } from './k8s.ts';
@@ -405,7 +405,7 @@ describe('missing and partial data', () => {
   });
 
   it('neither list can be read, for different reasons: the one that judges the target is the answer', async () => {
-    const quiet = withOutcomes({ denied: 'no_data' });
+    const quiet = { rules: { ...rules, outcomes: QUIET_OUTCOMES } };
     const expired: Answer = ({ query }) => (query.get('continue') === null ? list('DeploymentList', [], 'c') : http(410, ''));
     expect((await run((r, s) => (r.path === PODS ? http(403, '') : expired(r, s)), quiet)).result).toMatchObject({ outcome: 'fail', error: { code: 'list_expired' } });
     const expiredPods: Answer = ({ query }) => (query.get('continue') === null ? list('PodList', [], 'c') : http(410, ''));
@@ -443,10 +443,26 @@ describe('missing and partial data', () => {
   it.each([
     [401, 'auth_failed'],
     [403, 'forbidden'],
-  ])('%i to everything is what the caller says it is (Q-59)', async (status, code) => {
-    for (const denied of ['fail', 'no_data'] as const) {
-      expect((await run(() => http(status, ''), withOutcomes({ denied }))).result).toMatchObject({ outcome: denied, error: { code } });
+  ])('%i to everything is a failure whatever the rules are (Q-59, owner 2026-12-23, T-422)', async (status, code) => {
+    for (const outcomes of [rules.outcomes, QUIET_OUTCOMES, STRICT]) {
+      const { result } = await run(() => http(status, ''), { rules: { ...rules, outcomes } });
+      expect(result).toMatchObject({ outcome: 'fail', level: 'failed', error: { code, params: {} }, conditions: [] });
     }
+  });
+  it('401 to one list and 403 to the other: a failure whatever the rules are', async () => {
+    for (const [podsStatus, deploymentsStatus] of [[401, 403], [403, 401]] as const) {
+      const { result } = await run(({ path }) => http(path === PODS ? podsStatus : deploymentsStatus, ''), { rules: { ...rules, outcomes: QUIET_OUTCOMES } });
+      expect(result).toMatchObject({ outcome: 'fail', level: 'failed' });
+      expect(['auth_failed', 'forbidden']).toContain(result.error?.code);
+    }
+  });
+  it('a 403 to one list only stays partly denied (Q-59 unchanged)', async () => {
+    const { result } = await run(({ path }) => (path === PODS ? list('PodList', twoReady) : http(403, '')), { rules: { ...rules, outcomes: QUIET_OUTCOMES } });
+    expect(result).toMatchObject({ outcome: 'no_data', error: null });
+  });
+  it('a caller that asks for a denial to be no data is refused', async () => {
+    const outcomes = { ...QUIET_OUTCOMES, denied: 'no_data' } as unknown as OutcomeRules;
+    expect((await run(() => http(401, ''), { rules: { ...rules, outcomes } })).result).toMatchObject({ outcome: 'no_data', error: { code: 'options_invalid', params: { field: 'denied' } } });
   });
   it.each([400, 404, 410, 429, 500, 503])('%i is a failure of the target', async (status) => {
     expect((await run(() => http(status, ''))).result).toMatchObject({ outcome: 'fail', error: { code: 'http_status', params: { status } } });

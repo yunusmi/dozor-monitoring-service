@@ -1,6 +1,8 @@
 // Pure rules of the alerting module: routes, templates (normaliseTemplate), personal rules with the limits of Q-52, channel answers and
 // audit snapshots, the webhook test headers, and the Telegram webhook constants.
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { PERSONAL_RULE_LIMITS } from '@dozor/contracts/me';
 import { telegramWebhookSecret, verifyTelegramWebhookSecret, verifyWebhook } from '@dozor/crypto/hmac';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { Secret } from '@dozor/crypto/redact';
@@ -8,7 +10,19 @@ import { describe, expect, it } from 'vitest';
 import { ApiError, type Member } from '../../app/index.ts';
 import { splitUrl, telegramRegisterError, testHeaders, TEST_ERRORS, webhookResult } from './channel-test.ts';
 import { channelAnswer, channelAudit, maskedUrl, revealsUrls, secretRefsOf, testPlace } from './channels.ts';
-import { normaliseTemplate, PERSONAL_LIMITS, requestedRoutes, routesAnswer, routesDiff, templateToStore, userRulesAnswer, userRulesToStore } from './documents.ts';
+import {
+  normaliseTemplate,
+  PERSONAL_LIMITS,
+  RECOVERY_WITHOUT_CHOICE_INTERIM,
+  recoveryInForce,
+  requestedRoutes,
+  routesAnswer,
+  routesDiff,
+  templateToStore,
+  userRulesAnswer,
+  userRulesToStore,
+} from './documents.ts';
+import { StoredDataError } from './store.ts';
 import { HttpTelegramBots, httpsOrigin, pendingTelegramBots, TELEGRAM_ALLOWED_UPDATES, telegramBotsFromEnv, telegramWebhookPath } from './telegram.ts';
 
 const C1 = '0190a5b0-0000-7000-8000-000000000001';
@@ -78,6 +92,45 @@ describe('personal rules (Q-52)', () => {
       { severity: 'critical', steps: [{ channel: 'email', delay_s: 0 }], quietHours: { from: '22:00', to: '07:00' }, onlyOnShift: false },
     ]);
     expect(answer.rules.map((r) => (r as { severity: string }).severity)).toEqual(['critical', 'warning']);
+  });
+
+  it('the limits are those of the contracts (PERSONAL_RULE_LIMITS, which the clients check)', () => {
+    expect(PERSONAL_LIMITS).toEqual(PERSONAL_RULE_LIMITS);
+  });
+
+  it('T-416: a stored rule of another shape fails closed (StoredDataError), never left out of the answer', () => {
+    const good = { severity: 'critical', steps: [{ channel: 'email', delay_s: 0 }], quietHours: null, onlyOnShift: false };
+    expect(userRulesAnswer([good]).rules).toHaveLength(1);
+    for (const bad of [
+      { ...good, steps: { channel: 'email', delay_s: 0 } },
+      { ...good, steps: null },
+      { ...good, steps: 'email' },
+      { ...good, steps: [{ channel: 'email', delay_s: 0 }, 'push'] },
+      { ...good, steps: [null] },
+      { ...good, steps: [[]] },
+      { ...good, quietHours: '22:00-07:00' },
+      { ...good, quietHours: ['22:00', '07:00'] },
+    ]) {
+      expect(() => userRulesAnswer([good, bad]), JSON.stringify(bad)).toThrow(StoredDataError);
+    }
+  });
+});
+
+describe('the recovery switch (T-416)', () => {
+  it('in force: the stored choice, else the interim default (true) for a member who never chose', () => {
+    expect(RECOVERY_WITHOUT_CHOICE_INTERIM).toBe(true);
+    expect(recoveryInForce(false)).toBe(false);
+    expect(recoveryInForce(true)).toBe(true);
+    expect(recoveryInForce(null)).toBe(true);
+    expect(recoveryInForce(null, false)).toBe(false);
+    expect(recoveryInForce(true, false)).toBe(true);
+  });
+
+  it('the default is the answer of the worker for a member who never chose (KEEP IN STEP: deliver is true, skip is false)', () => {
+    const params = readFileSync(new URL('../../../../worker/src/notifier/core/params.ts', import.meta.url), 'utf8');
+    const worker = /export const RECOVERY_WITHOUT_CHOICE_INTERIM: RecoveryWithoutChoice = '(deliver|skip)';/.exec(params)?.[1];
+    expect(worker).toBeDefined();
+    expect(RECOVERY_WITHOUT_CHOICE_INTERIM).toBe(worker === 'deliver');
   });
 });
 

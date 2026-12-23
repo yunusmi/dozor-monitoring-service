@@ -4,13 +4,14 @@
 import 'reflect-metadata';
 import { describe, expect, it } from 'vitest';
 import { authMfa, authVerifyEmail } from '@dozor/contracts/auth';
-import { type AuthRequest, FoundationError } from '../../app/index.ts';
+import { ApiError, type AuthRequest, FoundationError } from '../../app/index.ts';
 import { toOutcome } from '../../app/pipeline.ts';
 import { BearerAuthenticator, bearerValue } from './authenticators.ts';
 import { assertCookieRequestAllowed, assertNotCrossSite, clientOf, deviceOf, originMatchesHost, originOf, serializeCookie, sessionCookieName } from './http.ts';
 import { readTicket } from './mfa.ts';
 import { decodeState, encodeState, readAuthorizeRequest, safeNextPath, sameText, UsedStates } from './oauth.ts';
-import { newPasswordProblem } from './passwords.ts';
+import { bundledLeakedList } from './leaked/leaked.ts';
+import { assertNewPassword, newPasswordProblem } from './passwords.ts';
 import type { SessionService } from './sessions.ts';
 import { AUTH_LIMITS, authSettingsFromEnv, AuthSettingsError } from './settings.ts';
 import { emailKey, LoginThrottle, MailCooldown } from './throttle.ts';
@@ -200,6 +201,43 @@ describe('a new password', () => {
     expect(newPasswordProblem('someone.longname', 'Someone.LongName@example.com')).toBe('password_weak');
     expect(newPasswordProblem('Password1234', 'a@example.com')).toBe('password_weak');
     expect(newPasswordProblem('abababababab', 'a@example.com')).toBe('password_weak');
+  });
+
+  it('is refused as leaked when the offline list has it, whatever its case (Q-12)', () => {
+    const [listed] = bundledLeakedList();
+    expect(listed).toBeDefined();
+    if (listed === undefined) return;
+    expect(newPasswordProblem(listed, 'a@example.com')).toBe('password_leaked');
+    expect(newPasswordProblem(listed.toUpperCase(), 'a@example.com')).toBe('password_leaked');
+    // The list sees the password as typed; the weak rules come first and keep their code.
+    const seen: string[] = [];
+    const leakedAll = (password: string): boolean => {
+      seen.push(password);
+      return true;
+    };
+    expect(newPasswordProblem('Password1234', 'a@example.com', leakedAll)).toBe('password_weak');
+    expect(newPasswordProblem('a@example.com', 'a@example.com', leakedAll)).toBe('password_weak');
+    expect(seen).toEqual([]);
+    expect(newPasswordProblem('Correct Horse Battery', 'a@example.com', leakedAll)).toBe('password_leaked');
+    expect(seen).toEqual(['Correct Horse Battery']);
+    expect(newPasswordProblem('Correct Horse Battery', 'a@example.com', () => false)).toBeNull();
+  });
+
+  it('assertNewPassword answers the code on body.password and never echoes the password', () => {
+    const refused = (password: string, isLeaked: (p: string) => boolean): unknown => {
+      try {
+        assertNewPassword(password, 'a@example.com', isLeaked);
+      } catch (error) {
+        return error;
+      }
+      return null;
+    };
+    const leaked = refused('Correct Horse Battery', () => true);
+    expect(leaked).toBeInstanceOf(ApiError);
+    expect(leaked).toMatchObject({ code: 'password_leaked', status: 400, field: 'body.password' });
+    expect(JSON.stringify(leaked) + String(leaked)).not.toContain('Correct Horse Battery');
+    expect(refused('Correct Horse Battery', () => false)).toBeNull();
+    expect(refused('Password1234', () => true)).toMatchObject({ code: 'password_weak', field: 'body.password' });
   });
 });
 

@@ -7,6 +7,7 @@ import { Tag } from '@dozor/ui/tag';
 import { PencilSimple } from '@phosphor-icons/react/dist/ssr/PencilSimple';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Pulse } from '@phosphor-icons/react/dist/ssr/Pulse';
+import { WarningCircle } from '@phosphor-icons/react/dist/ssr/WarningCircle';
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
@@ -21,6 +22,7 @@ import { KIND_LABEL } from './kinds';
 import { applyFilter, countByFilter, shownFilters, sortRows, toRows, type EveryText, type FilterId, type FromText, type Row, type RowState } from './listModel';
 import { messages } from './messages';
 import type { MessageKey } from './model';
+import { quorumWarning } from './quorum';
 import './checks.css';
 
 type T = ReturnType<typeof messages.useT>;
@@ -191,6 +193,8 @@ function CheckLine({ row, mayEdit, readingSsl }: { row: Row; mayEdit: boolean; r
   // K4 on the row: issuer and expiry date of a reading, or how the newest result stands; "reading" while it loads, never "valid"
   const texts = row.cert === null || (row.cert.source === 'none' && readingSsl) ? null : certTexts(t, f, row.cert);
   const cert = row.cert === null ? null : texts === null ? { meta: t('certReading'), tone: 'quiet' as const } : { meta: rowCertText(texts), tone: texts.tone };
+  // T-423 (Q-20): a check whose quorum can never be met says so on its row
+  const quorum = row.quorum === null ? null : quorumWarning(row.quorum);
   return (
     <tr className={ROW_CLASS[row.state]}>
       <Td>
@@ -200,6 +204,12 @@ function CheckLine({ row, mayEdit, readingSsl }: { row: Row; mayEdit: boolean; r
             <Link to="/services/$serviceId" params={{ serviceId: row.serviceId }} className="chk-all-service">{row.serviceName}</Link>
             <span className="chk-all-target">{[row.target, ssl].filter((x) => x !== null && x !== '').join(' · ')}</span>
             {cert !== null && cert.meta !== '' && <span className={`chk-all-cert chk-cert-${cert.tone}`}>{cert.meta}</span>}
+            {quorum !== null && (
+              <span className="chk-all-quorum">
+                <WarningCircle size={12} aria-hidden="true" />
+                <span>{t(quorum.key, quorum.params)}</span>
+              </span>
+            )}
           </span>
         </span>
       </Td>

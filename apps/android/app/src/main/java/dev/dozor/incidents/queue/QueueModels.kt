@@ -35,6 +35,13 @@ data class QueuedAction(
      * its incident belongs there. Null in files written before T-394: such an action goes out with the company that is current then.
      */
     val org: String? = null,
+    /**
+     * T-405: the key of the action this one depends on (the note of "Позвать на помощь" depends on its escalation). It goes out only
+     * after that one was sent and took effect: when the queue gives the other one up (refused, expired, too many attempts, damaged)
+     * or it took no effect ([OfflineQueue.flushChecked]), this one is dropped with it and reported ([RejectReason.NO_ESCALATION]).
+     * The other one no longer queued means it went out. Null: depends on nothing (every action before T-405).
+     */
+    val after: String? = null,
 ) {
     override fun toString(): String = "QueuedAction($kind, attempts=$attempts)"
 }
@@ -43,7 +50,8 @@ data class QueuedAction(
 @Serializable
 data class QueueSnapshot(val v: Int = 1, val owner: QueueOwner, val actions: List<QueuedAction>)
 
-enum class RejectReason { SERVER_REFUSED, TOO_MANY_ATTEMPTS, EXPIRED, INVALID }
+/** [NO_ESCALATION] (T-405): the action depended on an escalation ([QueuedAction.after]) that was given up on or paged nobody. */
+enum class RejectReason { SERVER_REFUSED, TOO_MANY_ATTEMPTS, EXPIRED, INVALID, NO_ESCALATION }
 
 /** An action the queue gave up on. Shown to the user once, with the note text so a long note is not lost silently. */
 data class QueueRejection(

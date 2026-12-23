@@ -10,6 +10,7 @@ import {
   type Issue,
 } from '@dozor/core/checks';
 import {
+  DEFAULT_MIN_LOCATIONS,
   DNS_TYPES,
   HTTP_CHECK_METHODS,
   MAX_INTERVAL_S,
@@ -612,7 +613,8 @@ export function build(draft: Draft, service: ServiceInfo | null, ctx: BuildConte
     } else body['timeout_ms'] = Number(timeout);
     if (draft.runFrom.length === 0) errors['runFrom'] = problem('runFromRequired');
     body['run_from'] = [...draft.runFrom];
-    body['min_locations'] = Math.min(2, Math.max(1, draft.runFrom.length));
+    // Q-20 (T-423): the contract default, whatever the number of locations (the form has no field for it)
+    body['min_locations'] = DEFAULT_MIN_LOCATIONS;
   }
 
   const all = (service?.envs ?? []).filter((e) => e.enabled).map((e) => e.envId);

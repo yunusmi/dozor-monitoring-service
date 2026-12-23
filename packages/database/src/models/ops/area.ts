@@ -232,6 +232,8 @@ async function accountRows(query: Query, userId: string): Promise<void> {
   await query(`INSERT INTO devices (user_id, id, platform, push_token, critical_allowed) VALUES ($1, $2, 'ios', $3, true)`, [userId, uuidv7(), pushToken]);
   // A claim of the own token (T-314). The API never leaves one behind; the isolation tests need a row.
   await query('INSERT INTO device_claims (user_id, token_hash) VALUES ($1, $2)', [userId, createHash('sha256').update(pushToken, 'utf8').digest()]);
+  // A claim of a Telegram id nobody has linked (T-371). The API never leaves one behind either; the isolation tests need a row.
+  await query('INSERT INTO telegram_claims (user_id, telegram_id) VALUES ($1, $2)', [userId, String(9_000_000_000_000 + randomBytes(4).readUInt32BE(0))]);
 }
 
 export const area: Area = {

@@ -139,6 +139,7 @@ export function sampleIncidents(now: number): IncidentDetailRecord[] {
       ...base, id: uuid(1), number: 147, severity: 'critical', status: 'triggered', title: 'gateway: /push-api/health отвечает 503', root_service_id: SERVICE.gateway,
       started_at: at(14 * MINUTE), acked_at: null, acked_by: null, resolved_at: null, escalated: false, escalate_at: new Date(now + 4 * MINUTE + 32_000).toISOString(),
       ai_summary: {
+        state: 'ready',
         happening: 'Эндпоинт /push-api/health отвечает 503 во всех трёх регионах. Основной API работает.',
         cause: 'Сбой начался через 2 часа после деплоя 1.4.2. В ответе: fcm: quota exceeded.',
         actions: ['Поднять квоту FCM', 'Откатить деплой 1.4.2', 'Сообщить пользователям на статус-странице'],

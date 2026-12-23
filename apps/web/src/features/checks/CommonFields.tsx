@@ -6,7 +6,7 @@ import { WarningCircle } from '@phosphor-icons/react/dist/ssr/WarningCircle';
 import { CLOUD_REGIONS, type AgentInfo } from './contract';
 import { useProblemText } from './Fields';
 import { messages } from './messages';
-import { SEVERITIES, type Errors, type Values } from './model';
+import { SEVERITIES, type Errors, type Problem, type Values } from './model';
 
 export interface AgentsState {
   readonly status: 'loading' | 'ready' | 'error';
@@ -25,6 +25,8 @@ interface Props {
   readonly errors: Errors;
   readonly heartbeat: boolean;
   readonly runFrom: readonly string[];
+  /** T-423: the quorum of the check can never be met (quorum.ts); null when it can or there is none. */
+  readonly quorum: Problem | null;
   readonly envIds: readonly string[];
   readonly envs: readonly EnvOption[];
   readonly agents: AgentsState;
@@ -36,7 +38,7 @@ interface Props {
 const toggle = (list: readonly string[], item: string, on: boolean): string[] => (on ? [...list.filter((x) => x !== item), item] : list.filter((x) => x !== item));
 
 /** "Откуда и как часто": interval, timeout, severity, locations and environments. A heartbeat runs by its own schedule: it has only severity and environments. */
-export function CommonFields({ values, errors, heartbeat, runFrom, envIds, envs, agents, onValue, onRunFrom, onEnvIds }: Props) {
+export function CommonFields({ values, errors, heartbeat, runFrom, quorum, envIds, envs, agents, onValue, onRunFrom, onEnvIds }: Props) {
   const t = messages.useT();
   const text = useProblemText();
   const runError = text(errors['runFrom']);
@@ -96,6 +98,10 @@ export function CommonFields({ values, errors, heartbeat, runFrom, envIds, envs,
           {agents.status === 'loading' && <p className="chk-quiet" role="status">{t('runFromLoading')}</p>}
           {agents.status === 'error' && <p className="chk-quiet" role="status">{t('runFromAgentsError')}</p>}
           {runError !== undefined && <p id="chk-run-error" className="dz-field-error chk-set-error"><WarningCircle size={14} aria-hidden="true" /><span>{runError}</span></p>}
+          {/* the region stays mounted, so a warning that appears on a tick of a box is announced */}
+          <p className="chk-warn chk-quorum" role="status">
+            {quorum !== null && <><WarningCircle size={14} aria-hidden="true" /><span>{t(quorum.key, quorum.params)}</span></>}
+          </p>
         </fieldset>
       )}
 

@@ -30,8 +30,9 @@ import {
  *    cloud location of the check by default. The test of a heartbeat sends no location and the server only judges the schedule.
  *    Every request and answer here is checked against the contract by wire.test.ts (T-167).
  *  - The test is a read-like POST with a FRESH Idempotency-Key per attempt; the create takes the key of the user ACTION.
- *  - `min_locations` is sent as min(2, number of chosen locations): the contract default is 2, and 2 of 1 location could never be met.
- *    The screens of the mockups have no field for it (Q-36 covers the bounds of timeout and expectations, not this).
+ *  - `min_locations` of a new check is the contract default DEFAULT_MIN_LOCATIONS (1, owner answer Q-20, T-423). The screens of the
+ *    mockups have no field for it (Q-36 covers the bounds of timeout and expectations, not this). A check whose quorum can never be met
+ *    is shown with a warning in K1 and in the list (quorum.ts).
  *  - DEVIATION from the brief ("403 shows the forbidden screen"): a 403 on SAVE or on the test is shown inline and the form stays, because the
  *    screen holds a draft the person would lose. A 403 on the SERVICE read (nothing loaded yet) is the forbidden screen.
  *  - An unknown outcome of save (5xx, 408, `idempotency_in_progress`, `mayHaveBeenApplied`, network, timeout, unreadable 2xx) says "may already

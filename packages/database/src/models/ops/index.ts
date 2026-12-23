@@ -32,7 +32,7 @@ import {
 } from './oncall.ts';
 import { defineDeploy, defineSlo, defineStatusComponent, defineStatusPage, defineStatusUpdate, defineSubscriber, defineUnsubscribeLink } from './pages.ts';
 import { defineCheckDue, defineCheckResult, defineCheckRound, defineHeartbeatRun, defineRoundCursor } from './results.ts';
-import { defineTelegramChatProblem } from './telegram.ts';
+import { defineTelegramChatProblem, defineTelegramClaim } from './telegram.ts';
 
 /**
  * The models of the ops area (T-023), a new set of classes per Sequelize instance. Use them next to the core ones:
@@ -87,6 +87,8 @@ export function defineOpsModels(sequelize: Sequelize) {
     TelegramChatProblem: defineTelegramChatProblem(sequelize),
     // T-380
     IncidentPage: defineIncidentPage(sequelize),
+    // T-371
+    TelegramClaim: defineTelegramClaim(sequelize),
   };
 }
 export type OpsModels = ReturnType<typeof defineOpsModels>;

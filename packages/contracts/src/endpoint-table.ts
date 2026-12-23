@@ -62,7 +62,7 @@ export const ENDPOINT_TABLE: readonly string[] = [
   "services.history GET /api/v1/services/{id}/history auth=S+B resp=200:application/json role=viewer action=services.view flags=--- p604dbe33q76d68031b- reea32564",
   "overview.get GET /api/v1/overview auth=S+B resp=200:application/json role=viewer action=services.view flags=--- p-q3e3f23c9b- r6b3fce16",
   "checks.list GET /api/v1/services/{id}/checks auth=S+B+T(checks:write) resp=200:application/json role=viewer action=checks.view flags=--- p604dbe33q3e3f23c9b- rfb9fea5e",
-  "checks.create POST /api/v1/services/{id}/checks auth=S+B+T(checks:write) resp=201:application/json role=engineer action=checks.manage flags=IRA p604dbe33q-bc356c2b7 r620ca724",
+  "checks.create POST /api/v1/services/{id}/checks auth=S+B+T(checks:write) resp=201:application/json role=engineer action=checks.manage flags=IRA p604dbe33q-bd9178d8e r620ca724",
   "checks.update PATCH /api/v1/checks/{id} auth=S+B+T(checks:write) resp=200:application/json role=engineer action=checks.manage flags=--A p604dbe33q-b67b0ee1f r620ca724",
   "checks.delete DELETE /api/v1/checks/{id} auth=S+B+T(checks:write) resp=204:application/json role=engineer action=checks.manage flags=--A p604dbe33q-b- r-",
   "checks.test POST /api/v1/checks/test auth=S+B resp=200:application/json role=engineer action=checks.test flags=--- p-q-b03564d6d r4ff3f735",

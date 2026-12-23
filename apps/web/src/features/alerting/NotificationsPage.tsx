@@ -75,7 +75,8 @@ export function channelDetail(t: T, c: ChannelView): string {
 const RouterButtonLink = createLink(ButtonLink);
 
 /**
- * The fixed sentences of a failed channel test (API alerting/channel-test.ts TEST_ERRORS). The answer carries no code, so the exact
+ * The fixed sentences of a failed channel test (API alerting/channel-test.ts TEST_ERRORS, channels-test-all.ts TEST_ALL_FAILED); they
+ * live in the API, not in @dozor/contracts, so no test can compare this table with them. The answer carries no code, so the exact
  * sentence is the stable key; each has its own text in both locales. A sentence this table does not know (a newer server) gets one
  * generic text: the server's English is never shown inside the Russian screen.
  */
@@ -99,13 +100,16 @@ const TEST_ERROR_CODES: ReadonlyMap<string, TestErrorCode> = new Map<string, Tes
   ['the test went only to the addresses that are the verified sign-in email of a member; the other addresses got none', 'emailSomeSkipped'],
   ['a test of this channel was sent a moment ago: wait a minute before the next one', 'cooldown'],
   ['the mail server did not accept the test', 'mailFailed'],
+  ['other test letters are being sent right now: try again later', 'mailBusy'],
+  // the test of every channel: a test that threw on the server (channels-test-all.ts TEST_ALL_FAILED)
+  ['the test could not be run', 'notRun'],
   ['a push test goes to your own phones: sign in to the Dozor app on a phone first', 'pushNoDevice'],
 ]);
 
 type TestErrorCode =
   | 'refused' | 'unreachable' | 'status' | 'unsupported' | 'sharedBot' | 'chatUnconfirmed' | 'timedOut' | 'secret' | 'botRefused'
   | 'botUnreachable' | 'chatMalformed' | 'chatRefused' | 'telegramBusy' | 'telegramUnreachable' | 'mailOff' | 'emailNoMember'
-  | 'emailSomeSkipped' | 'cooldown' | 'mailFailed' | 'pushNoDevice';
+  | 'emailSomeSkipped' | 'cooldown' | 'mailFailed' | 'mailBusy' | 'notRun' | 'pushNoDevice';
 
 /** Why a channel test failed, in our words; '' when the server named no reason. */
 export function testErrorText(t: T, error: string | null): string {

@@ -305,11 +305,13 @@ describe('G3 channel test', () => {
   });
 
   it.each([
-    ['Telegram refused the message: check the chat id and that the bot is in the chat', 'Telegram отклонил сообщение: проверьте ID чата и что бот есть в чате.'],
+    ['Telegram refused the message: check the chat id and that the bot is in the chat', 'Telegram отклонил сообщение: проверьте ID чата и добавлен ли бот в чат.'],
     ['  a test of this channel was sent a moment ago: wait a minute before the next one ', 'Тест этого канала только что отправлен: подождите минуту.'],
+    ['the test took too long', 'Тест занял слишком много времени.'],
+    ['other test letters are being sent right now: try again later', 'Сейчас отправляются другие тестовые письма: попробуйте позже.'],
     // a sentence this version does not know (a newer server), markup included: never shown, a generic text instead
-    ['<b>the webhook exploded</b>', 'Причину сервер назвал, но эта версия приложения её не знает.'],
-    ['The webhook did not answer', 'Причину сервер назвал, но эта версия приложения её не знает.'],
+    ['<b>the webhook exploded</b>', 'Сервер сообщил причину, которую эта версия приложения не знает. Обновите страницу.'],
+    ['The webhook did not answer', 'Сервер сообщил причину, которую эта версия приложения не знает. Обновите страницу.'],
   ])('the server sentence %j is never shown in the Russian screen', async (error, text) => {
     const { source } = await open();
     vi.spyOn(source, 'testChannel').mockResolvedValueOnce({ ok: false, error });
@@ -396,14 +398,20 @@ describe('G3 test of every channel (header button)', () => {
         { channelId: gone, ok: true, error: null },
         // a sentence this version does not know: a generic text, never the English or its markup
         { channelId: '00000000-0000-4000-8000-000000000998', ok: false, error: '<b>something new</b>' },
+        // a test that threw on the server (TEST_ALL_FAILED of the API)
+        { channelId: '00000000-0000-4000-8000-000000000997', ok: false, error: 'the test could not be run' },
       ],
       notTested: 3,
     });
     fireEvent.click(await screen.findByRole('button', { name: ALL }));
-    await screen.findByText('Тестовый алерт: отправлен в 1 из 3.');
+    await screen.findByText('Тестовый алерт: отправлен в 1 из 4.');
     expect(screen.getByText('«Telegram alerts»: не доставлен')).toBeTruthy();
     const reasons = [...document.querySelectorAll('.al-test-all .al-reason')].map((e) => e.textContent);
-    expect(reasons).toEqual(['Telegram просит подождать перед следующим сообщением: попробуйте позже.', 'Причину сервер назвал, но эта версия приложения её не знает.']);
+    expect(reasons).toEqual([
+      'Telegram просит подождать перед следующим сообщением: попробуйте позже.',
+      'Сервер сообщил причину, которую эта версия приложения не знает. Обновите страницу.',
+      'Тест не удалось запустить.',
+    ]);
     expect(document.body.textContent).not.toContain('something new');
     expect(document.querySelector('.al-test-all b')).toBeNull();
     expect(screen.getByText(`«${gone}»: отправлен`)).toBeTruthy();

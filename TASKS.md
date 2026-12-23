@@ -284,8 +284,7 @@
 | T-387 | On-call: edit layer settings (rotation length, handover time, restrictions) - API endpoint and web R1 (handoff gap, coverage re-audit 2026-12-21) | backend | T-386, T-367 | ⬜ TODO |  |  |
 | T-399 | iOS parity (needs a Mac): X-Dozor-Org and company picker, token refresh and server sign-out, QR sign-in, status-page update, charts, calendar, persistent offline cache, recipient guard (handoff gap, … | mobile |  | ⛔ BLOCKED |  | no Mac (owner sold it, 2026-12-14) |
 | T-401 | BL 2 / K2 traffic-found dependencies (owner answer Q-125, 2026-12-21): an unconfirmed dependency edge (source traffic) when a host:port from the agent discovery matches an address of another service … | backend |  | ⚙️ CONFIGURED | review r1 changes, r2 CONFIRMED; 425d3dee api unit 1475, agents IT 38/38 on t401a/b, gate --base main GREEN |  |
-| T-403 | Android QR sign-in with the Google code scanner (owner answer Q-126, 2026-12-21; new dependency play-services-code-scanner approved) | mobile | T-398 | 🔍 IN_REVIEW | 3e85e057; Android demo+live unit tests and both APKs; PairingTest 22/22; 4/4 mutations caught; check-diff OK 15 files |  |
-| T-404 | Android tablet layout (owner answer Q-127, 2026-12-21; M11): two-pane layout on large screens, no new dependency; Wear OS later | mobile | T-403 | ⬜ TODO |  |  |
+| T-404 | Android tablet layout (owner answer Q-127, 2026-12-21; M11): two-pane layout on large screens, no new dependency; Wear OS later | mobile | T-403 | 🟡 IN_PROGRESS |  |  |
 | T-405 | Android D4 "Позвать на помощь" pages the next escalation level with a note "help requested by X" (owner answer Q-128, 2026-12-21; no new endpoint) | mobile | T-404 | ⬜ TODO |  |  |
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 | T-410 | POST /checks/test through an agent: agent protocol check.test / test.result with a request id, agent runs a draft once, API relays and waits (split from T-384; the run_now relay cannot carry a draft) | backend | T-384 | 🔍 IN_REVIEW | 441b6758 + checks.integration fix; agent 138, contracts 406, api 1661 unit; check-test.integration 7/7, run-now 7/7, checks.integration POST /checks/test 9/9 on t410 slots |  |
@@ -427,7 +426,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 48 — `tasks.mjs render --scope all`
+Closed: 49 — `tasks.mjs render --scope all`
 
 ## Open questions
 

@@ -14715,7 +14715,7 @@
         "apps/android/app/src/demo/java/dev/dozor/auth/**",
         "apps/android/app/src/main/AndroidManifest.xml"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "M7 sign-in by QR from the web panel as the handoff shows",
         "no camera permission",
@@ -14725,13 +14725,26 @@
         "from T-230: the Android pairing QR life follows expires_at (a hint only: if not ahead of the device clock use 5 min locally, cap at the server 10 min)"
       ],
       "evidence": [
-        "3e85e057; Android demo+live unit tests and both APKs; PairingTest 22/22; 4/4 mutations caught; check-diff OK 15 files"
+        "3e85e057; Android demo+live unit tests and both APKs; PairingTest 22/22; 4/4 mutations caught; check-diff OK 15 files",
+        "merged 7c8aba5f; demo+live unit tests, both APKs, PairingTest 22/22, 4/4 mutations by the executor; check-diff OK"
       ],
-      "review": null,
+      "review": "reviewer opus (security): APPROVED, minors only",
       "blockers": [],
       "retries": 0,
       "claimedBy": "mobile",
-      "claimedAt": "2026-12-23T10:11:17.288Z"
+      "claimedAt": "2026-12-23T10:11:17.288Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate never runs Android; Android tests run by the executor",
+        "review": "reviewer opus (security): APPROVED, minors only",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T10:41:52.291Z"
+      }
     },
     {
       "id": "T-404",
@@ -14749,7 +14762,7 @@
         "apps/android/app/src/main/java/dev/dozor/incidents/**",
         "apps/android/app/src/test/java/dev/dozor/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "list and detail side by side at width >= 600 dp as the M11 mockup shows",
         "phone layout unchanged",
@@ -14760,8 +14773,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-23T10:41:52.741Z"
     },
     {
       "id": "T-405",

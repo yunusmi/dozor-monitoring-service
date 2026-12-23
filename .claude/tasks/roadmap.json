@@ -7410,8 +7410,6 @@
       ],
       "owns": [
         "packages/database/migrations/0004-21*",
-        "packages/database/src/models/ops/recorded.ts",
-        "packages/database/src/models/ops/access.ts",
         "apps/worker/src/incidents/store.ts",
         "apps/worker/src/incidents/store.test.ts",
         "apps/worker/src/incidents/deploy-link.integration.ts",
@@ -15760,7 +15758,9 @@
         "apps/api/src/modules/telegram/link.ts",
         "apps/api/src/modules/telegram/link.test.ts",
         "apps/api/src/modules/telegram/link.integration.ts",
-        "packages/database/migrations/0004-22*"
+        "packages/database/migrations/0004-22*",
+        "packages/database/src/models/ops/recorded.ts",
+        "packages/database/src/models/ops/access.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

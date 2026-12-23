@@ -11,6 +11,7 @@ const FORGER = parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`);
 const USER = '01890000-0000-7000-8000-000000000003';
 const NOW = new Date(Date.UTC(2026, 11, 15, 10, 0, 0));
 const TG = 7001;
+const BOT = 'dozor_bot';
 
 /** Scopes that record whether the account scope was opened, and never open one. */
 function noScopes(): { scopes: { user: () => Promise<never> }; opened: string[] } {
@@ -22,13 +23,30 @@ const code = (keyring = KEYRING, nowMs = NOW.getTime()) => signTelegramLinkCode(
 const message = (over: Partial<LinkMessage> = {}): LinkMessage => ({ bot: 'shared', text: `/start ${code()}`, fromId: TG, fromBot: false, chatId: TG, chatType: 'private', ...over });
 
 describe('startPayload', () => {
-  it('reads the payload of /start and /start@bot, nothing else', () => {
-    expect(startPayload('/start abc_-1')).toBe('abc_-1');
-    expect(startPayload('/start@dozor_bot abc')).toBe('abc');
-    expect(startPayload('/start   abc  ')).toBe('abc');
+  it('reads the payload of /start and /start@<the shared bot>, nothing else', () => {
+    expect(startPayload('/start abc_-1', BOT)).toBe('abc_-1');
+    expect(startPayload('/start@dozor_bot abc', BOT)).toBe('abc');
+    expect(startPayload('/start   abc  ', BOT)).toBe('abc');
     for (const text of [undefined, '', '/start', '/start ', '/startabc', '/start a b', ' /start abc', '/stop abc', '/START abc', `/start ${'a'.repeat(101)}`, `/start ${'a'.repeat(200)}`, '/start\nabc']) {
-      expect(startPayload(text), String(text).slice(0, 30)).toBeNull();
+      expect(startPayload(text, BOT), String(text).slice(0, 30)).toBeNull();
     }
+  });
+
+  it('reads /start@<bot> only for the configured bot, letter case ignored; a command for another bot of the chat is not ours', () => {
+    expect(startPayload('/start@DOZOR_BOT abc', BOT)).toBe('abc');
+    expect(startPayload('/start@Dozor_Bot abc', 'dozor_bot')).toBe('abc');
+    for (const text of ['/start@other_bot abc', '/start@dozor_bot2 abc', '/start@dozor_bo abc', '/start@ abc', '/start@dozor_bot@x abc']) {
+      expect(startPayload(text, BOT), text).toBeNull();
+    }
+    // no TELEGRAM_BOT_USERNAME: only the plain form
+    expect(startPayload('/start abc', null)).toBe('abc');
+    expect(startPayload('/start@dozor_bot abc', null)).toBeNull();
+  });
+
+  it('a link code in `/start@<another bot>` opens no scope', async () => {
+    const { scopes, opened } = noScopes();
+    expect(await linkTelegram({ scopes, keyring: KEYRING, now: NOW, botUsername: BOT }, message({ text: `/start@other_bot ${code()}` }), 'shared')).toEqual({ result: 'ignored' });
+    expect(opened).toEqual([]);
   });
 });
 
@@ -51,7 +69,7 @@ describe('linkTelegram before the database', () => {
       { fromId: Number.NaN, chatId: Number.NaN },
     ] satisfies Partial<LinkMessage>[]) {
       const { scopes, opened } = noScopes();
-      expect(await linkTelegram({ scopes, keyring: KEYRING, now: NOW }, message(over), 'shared'), JSON.stringify(over)).toEqual({ result: 'ignored' });
+      expect(await linkTelegram({ scopes, keyring: KEYRING, now: NOW, botUsername: BOT }, message(over), 'shared'), JSON.stringify(over)).toEqual({ result: 'ignored' });
       expect(opened).toEqual([]);
     }
   });
@@ -66,7 +84,7 @@ describe('linkTelegram before the database', () => {
     ];
     for (const [text, now, expected] of cases) {
       const { scopes, opened } = noScopes();
-      expect(await linkTelegram({ scopes, keyring: KEYRING, now }, message({ text }), 'shared'), text.slice(0, 20)).toEqual({ result: expected });
+      expect(await linkTelegram({ scopes, keyring: KEYRING, now, botUsername: BOT }, message({ text }), 'shared'), text.slice(0, 20)).toEqual({ result: expected });
       expect(opened).toEqual([]);
     }
   });
@@ -74,7 +92,7 @@ describe('linkTelegram before the database', () => {
   it('a valid code opens the account scope of the person it names (and nothing before it)', async () => {
     const seen: string[] = [];
     const scopes = { user: (userId: string) => (seen.push(userId), Promise.reject(new Error('stop here'))) };
-    await expect(linkTelegram({ scopes, keyring: KEYRING, now: NOW }, message(), 'shared')).rejects.toThrow('stop here');
+    await expect(linkTelegram({ scopes, keyring: KEYRING, now: NOW, botUsername: BOT }, message(), 'shared')).rejects.toThrow('stop here');
     expect(seen).toEqual([USER]);
   });
 });

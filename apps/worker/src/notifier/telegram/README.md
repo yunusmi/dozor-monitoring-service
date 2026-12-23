@@ -13,8 +13,8 @@ Open product question. Both stay possible:
 
 - a channel whose config names `bot_token: {secret: "<name>"}` (contracts `TelegramConfig`) sends with that **company bot**;
   the token is an encrypted secret of the company (`secrets`/`secret_values`, per environment, mockup name `telegram-bot-token`);
-- every other channel and every personal contact sends with the **shared Dozor bot** (`TELEGRAM_BOT_TOKEN`). Unused while Q-114 is open
-  (below): the composition gives the sender no shared token.
+- every other channel and every personal contact sends with the **shared Dozor bot** (`TELEGRAM_BOT_TOKEN`), a channel only to a
+  confirmed chat (below).
 
 The API side has the same split in its webhook path (`/api/v1/telegram/webhook/shared` or `/<channel id>`).
 
@@ -59,13 +59,19 @@ Logs carry org, outbox, channel ids and codes only: never the token (it is in th
   channel, RLS tenant policy, `dozor_app` selects, inserts, updates the problem and its times, deletes). The API reads it in
   `GET /api/v1/telegram/problems`.
 
-## INTERIM Q-114: the shared bot writes to nobody
+## Q-114: the shared bot writes only to confirmed chats (T-372)
 
-Nothing proves yet that the chat of a channel on the shared bot belongs to the company, and a person's telegram contact cannot be linked
-yet (T-302). While Q-114 is open (`SHARED_BOT_INTERIM_Q114 = 'none'`, `core/audience.ts`):
+The owner's answer to Q-114 (2026-12-20): a chat of a channel on the shared bot is used only after a one-time code of the channel was
+posted inside it (API `modules/telegram/chat-proof.ts`). The API writes the chat of that Telegram update into the config as `chat_id`
+and `chat_proof.confirmed.chat_id`. The sender (`channelAddress`, `sharedChatConfirmed`) writes with the shared bot only while the two are
+equal; anything else (no proof, a proof of another chat, a proof of another form, an `@username`) fails as `telegram.chat_unconfirmed`
+before Telegram is called, also for a notice. It is read at every send, so a chat moved after the fan-out is never written to. A company
+bot needs no proof. A personal contact is a Telegram account the person linked (T-302; the last account owns it, T-371).
 
-- only a channel whose config names its own bot (`bot_token: {secret}`) gets a delivery; a channel of the shared bot is reported as
-  `notifier.telegram_shared_bot_channel`, a personal telegram step or contact as `notifier.telegram_shared_bot_contact` (codes only);
-- the composition passes `sharedBotToken: null`, so a channel whose config lost its own bot after the fan-out fails with
-  `telegram.no_shared_bot` instead of being written by the shared bot;
-- telegram is not among the notice channels (`core/index.ts` `NOTICE_SENDERS`).
+A migrated group is not followed: Telegram's `migrate_to_chat_id` answer is a `chat_migrated` refusal (X8 banner, retried until the
+expiry) and the admin confirms the new supergroup with a new code.
+
+Whether the shared bot is used at all is the composition's (`SHARED_BOT_INTERIM_Q114` in `core/audience.ts`, read by worker.ts for the
+token of this sender, and `NOTICE_SENDERS` in `core/index.ts`). With `none`, a channel of the shared bot is reported as
+`notifier.telegram_shared_bot_channel`, a personal step or contact as `notifier.telegram_shared_bot_contact`, and the sender gets no
+shared token (`telegram.no_shared_bot`).

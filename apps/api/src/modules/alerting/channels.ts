@@ -9,6 +9,7 @@
 import { can } from '@dozor/core/config';
 import { webhookSecretProblem } from '@dozor/crypto/hmac';
 import { ApiError, type Member } from '../../app/index.ts';
+import { withoutChatProof } from '../telegram/chat-proof.ts';
 import { BOT_TOKEN } from './telegram.ts';
 import type { AlertingStore, ChannelRecord, ReferencedSecret, Tenant } from './store.ts';
 
@@ -53,7 +54,8 @@ export function maskedUrl(value: string): string {
  * as stored to every caller who may view channels (README "Channels", personal data of the config: open).
  */
 export function channelAnswer(row: ChannelRecord, reveal: boolean): Record<string, unknown> {
-  const config = isRecord(row.config) ? row.config : {};
+  // the proof of the chat of a channel on the shared Telegram bot (T-372) is the server's: a hash, never answered
+  const config = isRecord(row.config) ? withoutChatProof(row.config) : {};
   const url = config['url'];
   const shown = reveal || typeof url !== 'string' ? config : { ...config, url: maskedUrl(url) };
   return { id: row.id, name: row.name, type: row.type, enabled: row.enabled, config: shown, created_at: row.createdAt.toISOString() };

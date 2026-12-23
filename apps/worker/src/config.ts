@@ -92,9 +92,10 @@
 //                            ENCRYPTION_KEY is required: the token of a company bot is an encrypted secret, and the «Беру» buttons are
 //                            signed under the keyring, label dozor/v1/mac/telegram-callback, T-301). TELEGRAM_CALLBACK_KEYS (T-053) is
 //                            no longer read here; only the API keeps it for a while, verify only (API telegram README)
-//   TELEGRAM_BOT_TOKEN       PROVISIONAL Q-24, INTERIM Q-11  optional, the shared Dozor bot (`<id>:<secret>`), checked when set. UNUSED while
-//                            Q-114 is open (notifier/core/audience.ts SHARED_BOT_INTERIM_Q114): only channels with a bot of their own are
-//                            paged; the worker logs notifier.telegram_shared_bot_off at every start
+//   TELEGRAM_BOT_TOKEN       PROVISIONAL Q-24, INTERIM Q-11  optional, the shared Dozor bot (`<id>:<secret>`), checked when set. Writes to
+//                            chats confirmed with a code of their channel and to linked personal contacts (Q-114 answered, T-372,
+//                            notifier/core/audience.ts SHARED_BOT_INTERIM_Q114); unset, the worker logs notifier.telegram_shared_bot_missing
+//                            at every start and those deliveries fail (telegram.no_shared_bot)
 //   PUBLIC_URL               (above) an https origin gives the messages the «Открыть» button; http or unset: no button
 //
 // The AI summary of open incidents (T-082, ai/README.md; read by aiSettingsFromEnv of @dozor/contracts/incidents/ai, the same names and
@@ -244,7 +245,7 @@ export interface NotifierConfig {
 
 export interface TelegramConfig {
   /**
-   * TELEGRAM_BOT_TOKEN (shared bot, unused while Q-114 is open) and PUBLIC_URL. A Secret: the token never
+   * TELEGRAM_BOT_TOKEN (shared bot: confirmed chats and linked persons, T-372) and PUBLIC_URL. A Secret: the token never
    * reach a log, an error or the JSON of the configuration; worker.ts exposes it once, for the sender.
    */
   readonly settings: Secret<TelegramSettings>;

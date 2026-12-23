@@ -77,12 +77,14 @@ export const ADMINS_PAGE_INTERIM_Q103: AdminsPagePolicy = { adminsPageRules: 'pe
 export type SharedBotUse = 'none' | 'all';
 
 /**
- * INTERIM Q-114 (open, T-053 review I4): nothing proves yet that the chat of a channel on the shared bot belongs to the company, so a
- * company could make the Dozor bot post into the chat of another one; and a person's telegram contact cannot be linked yet (T-302). Until
- * the owner answers, the shared bot sends nothing. The answer changes two places: this value (worker.ts reads it too, for the token of the
- * sender) and `NOTICE_SENDERS` in core/index.ts, which leaves telegram out of the notices while Q-114 is open.
+ * Q-114 (T-053 review I4), answered by the owner on 2026-12-20 (T-372): a chat of a channel on the shared bot is used only after a
+ * one-time code of the channel was posted inside it (apps/api telegram chat-proof.ts); then the shared bot delivers channels and personal
+ * contacts (linked by the person, T-302; the last account owns a Telegram id, T-371). So the shared bot is used for `all`: a channel whose
+ * chat is not confirmed is left out by the fan-out (`notifier.telegram_chat_unconfirmed`) and refused again by the sender at every send
+ * (`telegram.chat_unconfirmed`). worker.ts reads this value for the token of the sender; `NOTICE_SENDERS` in core/index.ts lists telegram.
+ * `none` stays possible (an operator without a shared bot gets the same result from an unset TELEGRAM_BOT_TOKEN).
  */
-export const SHARED_BOT_INTERIM_Q114: SharedBotUse = 'none';
+export const SHARED_BOT_INTERIM_Q114: SharedBotUse = 'all';
 
 /** The token of the shared bot the Telegram sender gets: none unless `use` allows the shared bot (a second line behind the fan-out). */
 export function sharedBotTokenFor(use: SharedBotUse, token: string | null): string | null {
@@ -154,7 +156,7 @@ export interface IncidentPlanInput {
    * and every other person are paged as before.
    */
   readonly snoozed?: ReadonlySet<string>;
-  /** What the shared Dozor bot may be used for; absent: SHARED_BOT_INTERIM_Q114 (open). */
+  /** What the shared Dozor bot may be used for; absent: SHARED_BOT_INTERIM_Q114 (answered, T-372). */
   readonly sharedBot?: SharedBotUse;
 }
 
@@ -251,6 +253,11 @@ function addChannel(c: Common, out: Collector, channel: ChannelRow): void {
     }
     if (read.botSecret === null && c.sharedBot !== 'all') {
       out.problems.add('notifier.telegram_shared_bot_channel');
+      return;
+    }
+    // T-372 (Q-114): the shared bot writes only to a chat confirmed with a code of the channel (code only, never the chat id)
+    if (!read.chatConfirmed) {
+      out.problems.add('notifier.telegram_chat_unconfirmed');
       return;
     }
     const key = dedupKey(c, `channel:${channel.id}`, 0);
@@ -469,7 +476,7 @@ export interface AdminPlanInput {
   readonly event: 'round_invalid' | 'escalation_invalid';
   readonly admins: readonly Person[];
   readonly senders: ReadonlySet<DeliveryChannel>;
-  /** What the shared Dozor bot may be used for; absent: SHARED_BOT_INTERIM_Q114 (open). */
+  /** What the shared Dozor bot may be used for; absent: SHARED_BOT_INTERIM_Q114 (answered, T-372). */
   readonly sharedBot?: SharedBotUse;
 }
 

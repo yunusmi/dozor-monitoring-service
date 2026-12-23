@@ -82,6 +82,14 @@ describe('http', () => {
     const ok = { ...row, mode: 'secret' as const, secret: 'gateway-health-token', prefix: 'Bearer ' };
     expect(build(draftOf('http', {}, { headers: [ok] }), FAKE_SERVICE, ctx).body?.config['headers']).toEqual([{ k: 'Authorization', secret: 'gateway-health-token', prefix: 'Bearer ' }]);
   });
+  it('T-435: the credential header names of the server rule only take a secret too (any case, - or _)', () => {
+    for (const name of ['PRIVATE-TOKEN', 'x-vault-token', 'api_key', 'ApiKey', 'X-Access-Token', 'X-Goog-Api-Key']) {
+      const row = { id: 'h1', name, mode: 'literal' as const, value: 'abc', secret: '', prefix: '' };
+      expect(errorsOf(draftOf('http', {}, { headers: [row] }))).toContain('header:h1');
+    }
+    const plain = { id: 'h1', name: 'X-Request-Id', mode: 'literal' as const, value: 'abc', secret: '', prefix: '' };
+    expect(errorsOf(draftOf('http', {}, { headers: [plain] }))).not.toContain('header:h1');
+  });
 });
 
 describe('common settings', () => {

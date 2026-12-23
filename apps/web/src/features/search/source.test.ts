@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // T-393: X6 reads the real GET /search. The answer is data (environment, service of a check, incident number); the row is labelled
 // here, and every hit opens a route that is registered and open to a viewer.
+import { SEARCH_QUERY_MAX, SearchQuery } from '@dozor/contracts/search';
 import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -14,7 +15,7 @@ import { createFakeSearchSource } from './fake';
 import { messages } from './messages';
 import { renderProbe } from './probe.test-utils';
 import { SearchBox } from './SearchBox';
-import { INCIDENT_STATUSES, STATUS_MESSAGE, hitPath, parseSearchResponse, shownHint, type SearchHit } from './source';
+import { INCIDENT_STATUSES, STATUS_MESSAGE, createHttpSearchSource, hitPath, parseSearchResponse, queryText, shownHint, type SearchHit } from './source';
 
 afterEach(() => {
   cleanup();
@@ -60,6 +61,35 @@ describe('reading the answer of GET /search', () => {
     // only a check carries its service, only an incident its number
     expect(service).toMatchObject({ title: 'gateway', serviceId: null, hint: 'production' });
     expect(parseSearchResponse({ items: [row({ type: 'incident', id: 'i2', title: 't', number: 1.5 })] })[0]?.title).toBe('t');
+  });
+});
+
+describe('the text sent as q (the contract takes at most SEARCH_QUERY_MAX)', () => {
+  const sent = async (query: string): Promise<unknown> => {
+    let q: unknown;
+    const api = { request: (r: { query: Record<string, unknown> }) => { q = r.query['q']; return Promise.resolve([]); } };
+    await createHttpSearchSource(api as never).search({ query, envId: null, signal: new AbortController().signal });
+    return q;
+  };
+  it('a text up to the limit goes as typed; a longer one is cut to the limit, so it is searched instead of refused', async () => {
+    expect(SEARCH_QUERY_MAX).toBe(100);
+    expect(await sent('gateway')).toBe('gateway');
+    expect(await sent('a'.repeat(100))).toBe('a'.repeat(100));
+    expect(await sent('a'.repeat(101))).toBe('a'.repeat(100));
+    expect(await sent('b'.repeat(5000))).toBe('b'.repeat(100));
+    const q = await sent('a'.repeat(101));
+    expect(SearchQuery.safeParse({ q }).success).toBe(true);
+  });
+  it('never cuts through a surrogate pair (a lone half is refused by the server)', () => {
+    const emoji = '\u{1F525}';
+    // the pair would sit at units 100-101: dropped whole
+    expect(queryText(`${'a'.repeat(99)}${emoji}x`)).toBe('a'.repeat(99));
+    // the pair ends exactly at unit 100: kept
+    expect(queryText(`${'a'.repeat(98)}${emoji}x`)).toBe(`${'a'.repeat(98)}${emoji}`);
+    expect(queryText(emoji.repeat(60))).toBe(emoji.repeat(50));
+    for (const text of [`${'a'.repeat(99)}${emoji}x`, emoji.repeat(60), `${'я'.repeat(150)}`]) {
+      expect(SearchQuery.safeParse({ q: queryText(text) }).success, text).toBe(true);
+    }
   });
 });
 

@@ -13,7 +13,7 @@ import { ErrorScreen, hasRole, isApiError, ListEmpty, OfflineBanner, useApi, use
 import { DozorNotices } from '../states/DozorNotices';
 import { createHttpNoticeSource, INTERIM_NOTICE_PARAMS, type NoticeSource } from '../states/notices';
 import { messages } from './messages';
-import { countDays, dotOf, floorPct, incidentPath, kindLabel, pairDays, primaryIncident, sortServices, STATE_LABEL, whereParts, type WherePart } from './present';
+import { countDays, dotOf, floorPct, kindLabel, pairDays, primaryIncident, sortServices, STATE_LABEL, whereParts, type WherePart } from './present';
 import { createHttpOverviewSource, type OverviewIncident, type OverviewService, type OverviewSource } from './source';
 import { useOverview } from './useOverview';
 import './overview.css';
@@ -67,7 +67,7 @@ function IncidentBanner({ incidents, total, now, narrow }: { incidents: readonly
       tone="problem"
       icon={<StatusDot status="problem" pulse label={t('stateCritical')} />}
       title={narrow ? <><span className="overview-kicker">{t('bannerKicker', { duration: length })}</span><span className="overview-banner-title">{main.title}</span></> : main.title}
-      action={<Link to={incidentPath(main)} className="dz-btn dz-btn-secondary overview-open">{narrow ? t('openIncidentNumber', { number: main.number }) : t('openIncident')}</Link>}
+      action={<Link to="/incidents/$incidentId" params={{ incidentId: main.id }} className="dz-btn dz-btn-secondary overview-open">{narrow ? t('openIncidentNumber', { number: main.number }) : t('openIncident')}</Link>}
     >
       {parts.join(' · ')}
       {more > 0 && <> · <Link to="/incidents" className="overview-more">{t('bannerMore', { count: more })}</Link></>}

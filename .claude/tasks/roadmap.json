@@ -10087,11 +10087,11 @@
         "T-060"
       ],
       "owns": [
-        "packages/database/migrations/**",
         "apps/worker/src/incidents/store.ts",
         "apps/worker/src/escalation/resolver.ts",
         "packages/core/src/oncall/**",
-        "apps/api/src/modules/oncall/rules.ts"
+        "apps/api/src/modules/oncall/rules.ts",
+        "packages/database/migrations/0004-23*"
       ],
       "status": "TODO",
       "acceptance": [

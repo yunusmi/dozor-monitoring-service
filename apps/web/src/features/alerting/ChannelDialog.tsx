@@ -16,6 +16,7 @@ import {
   ADDRESSES_MAX,
   CHANNEL_TYPES,
   CHAT_ID_MAX,
+  configChanged,
   createBody,
   draftOf,
   draftProblems,
@@ -334,7 +335,8 @@ export function ChannelDialog({ source, mode, onClose, onSaved }: ChannelDialogP
               label={t('fUrl')}
               hint={editing === undefined ? t('hUrlNew') : editing.config.type === 'webhook' && editing.config.host !== '' ? t('hUrlEdit', { host: editing.config.host }) : t('hUrlEditNoHost')}
               error={shown('url')}
-              required={editing === undefined}
+              // an edit that changes the webhook config sends the URL again (the stored one is never read back): then it is required too
+              required={editing === undefined || configChanged(draft, editing)}
             >
               {(f) => <Input {...f} className="al-mono" type="url" value={draft.url} maxLength={URL_MAX} autoComplete="off" spellCheck={false} invalid={shown('url') !== undefined} onChange={(e) => { change({ url: e.target.value }, 'url'); }} />}
             </Field>

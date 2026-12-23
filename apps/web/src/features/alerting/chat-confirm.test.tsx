@@ -25,6 +25,8 @@ const SHARED = '00000000-0000-4000-8000-000000000002'; // "Telegram critical" of
 const signal = () => new AbortController().signal;
 const type = (el: HTMLElement, value: string): void => { fireEvent.change(el, { target: { value } }); };
 const poll = () => vi.advanceTimersByTimeAsync(CHAT_PROOF_POLL_MS + 100);
+/** The Telegram link opens a new tab, and its name says so (T-440). */
+const OPEN_LINK = 'Добавить бота в группу (откроется в новой вкладке)';
 
 async function open(member: Member = ADMIN, prepare: (s: FakeAlertingSource) => Promise<void> | void = () => undefined, wrap: (s: FakeAlertingSource) => AlertingSource = (s) => s, options: TestAppOptions = {}) {
   const source = createFakeAlertingSource();
@@ -49,7 +51,7 @@ async function confirmed(source: FakeAlertingSource, id: string, chatId: string,
 async function openConfirm(name = 'Telegram critical') {
   fireEvent.click(within(await rowOf(name)).getByRole('button', { name: `Подтвердить чат канала ${name}` }));
   const d = await screen.findByRole('dialog', { name: `Канал «${name}»` });
-  await within(d).findByRole('link', { name: 'Добавить бота в группу' });
+  await within(d).findByRole('link', { name: OPEN_LINK });
   return d;
 }
 
@@ -68,7 +70,7 @@ describe('G3 the flow from the form', () => {
 
     const d = await screen.findByRole('dialog', { name: 'Канал «Ночной чат»' });
     expect(within(d).getByText('Канал «Ночной чат» добавлен. Подтвердите чат: до этого общий бот в него не пишет.')).toBeTruthy();
-    const link = await within(d).findByRole('link', { name: 'Добавить бота в группу' });
+    const link = await within(d).findByRole('link', { name: OPEN_LINK });
     expect(create).toHaveBeenCalledTimes(1);
     expect(issue).toHaveBeenCalledTimes(1);
     const id = (await source.listChannels(signal())).find((c) => c.name === 'Ночной чат')?.id;
@@ -80,7 +82,9 @@ describe('G3 the flow from the form', () => {
     expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');
     expect(within(d).getByRole('region', { name: 'Команда подтверждения чата' }).textContent).toBe(`/start@${FAKE_BOT} ${code}`);
-    expect(within(d).getByText(/^Код действует до \d{2}:\d{2}, один раз\. После 5 неверных кодов для этого канала он перестанет действовать\.$/)).toBeTruthy();
+    expect(within(d).getByText(/^Код действует до \d{2}:\d{2}, один раз\. После 5 неверных кодов для этого канала код перестанет действовать\.$/)).toBeTruthy();
+    // the new-tab hint is for screen readers only: the visible label stays as it was
+    expect(link.querySelector('.al-sr')?.textContent).toBe('(откроется в новой вкладке)');
     expect(within(d).getByText('Ждём, когда код появится в чате…')).toBeTruthy();
     // the list says it is new and the panel says the chat is not confirmed yet
     expect(await within(d).findByText(/^Чат не подтверждён: общий бот Дозора не пишет в него/)).toBeTruthy();
@@ -91,7 +95,7 @@ describe('G3 the flow from the form', () => {
     // the title is data: never markup
     expect(d.querySelector('.al-proof b')).toBeNull();
     // the code is gone from the screen once used
-    expect(within(d).queryByRole('link', { name: 'Добавить бота в группу' })).toBeNull();
+    expect(within(d).queryByRole('link', { name: OPEN_LINK })).toBeNull();
     expect(document.body.innerHTML).not.toContain(code);
     // the form was read again: the chat id is the confirmed chat's, not the typed one
     await within(d).findByText('Настройки канала перечитаны: ID чата теперь -100777.');
@@ -105,9 +109,16 @@ describe('G3 the flow from the form', () => {
     const d = await openConfirm();
     expect(within(d).getByRole<HTMLInputElement>('textbox', { name: 'ID чата' }).value).toBe('-100200300');
     expect(within(d).getByRole<HTMLInputElement>('textbox', { name: 'ID топика' }).value).toBe('7');
+    // the live region of the re-read is there, empty, before anything happens (a region mounted with its text may not be announced)
+    const regionsBefore = within(d).getAllByRole('status');
+    const reloadRegion = regionsBefore.find((r) => r.tagName === 'P' && r.textContent === '');
+    // visually hidden while empty, so it takes no room in the form
+    expect(reloadRegion?.className).toBe('al-sr');
     expect(source.postCode(SHARED, { chatId: '-100888', title: 'Night', type: 'group' })).toBe('confirmed');
     await poll();
-    await within(d).findByText('Настройки канала перечитаны: ID чата теперь -100888.');
+    const said = await within(d).findByText('Настройки канала перечитаны: ID чата теперь -100888.');
+    expect(said).toBe(reloadRegion);
+    expect(said.className).toBe('al-quiet');
     // the chat moved: the server dropped the topic of the old chat, and the form shows that too
     expect(within(d).getByRole<HTMLInputElement>('textbox', { name: 'ID топика' }).value).toBe('');
     type(within(d).getByRole('textbox', { name: 'ID топика' }), '5');
@@ -152,10 +163,10 @@ describe('G3 the flow from the form', () => {
     const d = await screen.findByRole('dialog', { name: 'Канал «Telegram critical»' });
     await within(d).findByText('Подтверждён чат «Old room» (супергруппа). Если это не ваш чат, получите новый код и отправьте его в свой.');
     fireEvent.click(within(d).getByRole('button', { name: 'Подтвердить другой чат' }));
-    await within(d).findByRole('link', { name: 'Добавить бота в группу' });
+    await within(d).findByRole('link', { name: OPEN_LINK });
     await poll();
     await poll();
-    expect(within(d).getByRole('link', { name: 'Добавить бота в группу' })).toBeTruthy();
+    expect(within(d).getByRole('link', { name: OPEN_LINK })).toBeTruthy();
     expect(within(d).queryByText(/Теперь общий бот пишет в него/)).toBeNull();
     expect(source.postCode(SHARED, { chatId: '-100600', title: 'New room', type: 'group' })).toBe('confirmed');
     await poll();
@@ -190,10 +201,10 @@ describe('G3 a code that stops working', () => {
     expect(source.pendingCode(SHARED)).toBeNull();
     await poll();
     await within(d).findByText(/^Код больше не действует: истёк срок, выдан более новый код или было слишком много неверных кодов/);
-    expect(within(d).queryByRole('link', { name: 'Добавить бота в группу' })).toBeNull();
+    expect(within(d).queryByRole('link', { name: OPEN_LINK })).toBeNull();
     expect(document.body.innerHTML).not.toContain(String(first));
     fireEvent.click(within(d).getByRole('button', { name: 'Получить новый код' }));
-    const link = await within(d).findByRole('link', { name: 'Добавить бота в группу' });
+    const link = await within(d).findByRole('link', { name: OPEN_LINK });
     expect(link.getAttribute('href')).toContain(String(source.pendingCode(SHARED)));
   });
 
@@ -215,7 +226,7 @@ describe('G3 a code that stops working', () => {
     const d = await openConfirm();
     const code = source.pendingCode(SHARED);
     await vi.advanceTimersByTimeAsync(CHAT_PROOF_FALLBACK_MS - 5_000);
-    expect(within(d).getByRole('link', { name: 'Добавить бота в группу' })).toBeTruthy();
+    expect(within(d).getByRole('link', { name: OPEN_LINK })).toBeTruthy();
     await vi.advanceTimersByTimeAsync(10_000);
     await within(d).findByText('Срок кода истёк, код стёрт. Получите новый.');
     expect(document.body.innerHTML).not.toContain(String(code));
@@ -231,7 +242,7 @@ describe('G3 a code that stops working', () => {
     const d = await openConfirm();
     const code = source.pendingCode(SHARED);
     fireEvent.click(within(d).getByRole('button', { name: 'Скрыть код' }));
-    expect(within(d).queryByRole('link', { name: 'Добавить бота в группу' })).toBeNull();
+    expect(within(d).queryByRole('link', { name: OPEN_LINK })).toBeNull();
     expect(document.body.innerHTML).not.toContain(String(code));
     expect(within(d).getByRole('button', { name: 'Получить код подтверждения' })).toBeTruthy();
     const count = reads.mock.calls.length;
@@ -256,12 +267,12 @@ describe('G3 a code that stops working', () => {
     fireEvent.click(within(await rowOf('Telegram critical')).getByRole('button', { name: 'Изменить канал Telegram critical' }));
     const d = await screen.findByRole('dialog', { name: 'Канал «Telegram critical»' });
     fireEvent.click(within(d).getByRole('button', { name: 'Получить код подтверждения' }));
-    await within(d).findByRole('link', { name: 'Добавить бота в группу' });
+    await within(d).findByRole('link', { name: OPEN_LINK });
     expect(release).not.toBeNull();
     (release as (() => void) | null)?.();
     await vi.advanceTimersByTimeAsync(50);
     await poll();
-    expect(within(d).getByRole('link', { name: 'Добавить бота в группу' })).toBeTruthy();
+    expect(within(d).getByRole('link', { name: OPEN_LINK })).toBeTruthy();
     expect(within(d).queryByText(/Код больше не действует/)).toBeNull();
     expect(source.pendingCode(SHARED)).not.toBeNull();
   });
@@ -269,9 +280,9 @@ describe('G3 a code that stops working', () => {
   it('StrictMode (double effects): one code is shown, the newest one', async () => {
     const source = await open(ADMIN, () => undefined, (s) => s, { strictMode: true });
     const d = await openConfirm();
-    const link = within(d).getByRole('link', { name: 'Добавить бота в группу' });
+    const link = within(d).getByRole('link', { name: OPEN_LINK });
     await waitFor(() => { expect(link.getAttribute('href')).toBe(`https://t.me/${FAKE_BOT}?startgroup=${String(source.pendingCode(SHARED))}`); });
-    expect(within(d).getAllByRole('link', { name: 'Добавить бота в группу' })).toHaveLength(1);
+    expect(within(d).getAllByRole('link', { name: OPEN_LINK })).toHaveLength(1);
   });
 });
 
@@ -291,7 +302,7 @@ describe('G3 the code cannot be issued', () => {
     fireEvent.click(within(row).getByRole('button', { name: 'Подтвердить чат канала Telegram critical' }));
     const d = await screen.findByRole('dialog', { name: 'Канал «Telegram critical»' });
     expect((await within(d).findByRole('alert')).textContent).toBe(text);
-    expect(within(d).queryByRole('link', { name: 'Добавить бота в группу' })).toBeNull();
+    expect(within(d).queryByRole('link', { name: OPEN_LINK })).toBeNull();
     if (rereads) await waitFor(() => { expect(list).toHaveBeenCalled(); });
     else expect(list).not.toHaveBeenCalled();
   });
@@ -370,8 +381,8 @@ describe('G3 the list marks unconfirmed channels; Critical to such a channel is 
     expect(screen.getByText('The shared Dozor bot does not write to “Telegram critical” until a one-time code is posted there. Open the channel and confirm its chat.')).toBeTruthy();
     fireEvent.click(within(row).getByRole('button', { name: 'Confirm the chat of the channel Telegram critical' }));
     const d = await screen.findByRole('dialog', { name: 'Channel “Telegram critical”' });
-    await within(d).findByRole('link', { name: 'Add the bot to a group' });
-    expect(within(d).getByText(/^The code works until \d{2}:\d{2}, once\. After 5 wrong codes for this channel it stops working\.$/)).toBeTruthy();
+    await within(d).findByRole('link', { name: 'Add the bot to a group (opens in a new tab)' });
+    expect(within(d).getByText(/^The code works until \d{2}:\d{2}, once\. After 5 wrong codes for this channel the code stops working\.$/)).toBeTruthy();
     expect(source.postCode(SHARED, { chatId: '-100700', title: 'Ops', type: 'channel' })).toBe('confirmed');
     await poll();
     await within(d).findByText('Chat confirmed: “Ops” (Telegram channel). The shared bot now writes to it.');

@@ -179,7 +179,8 @@ export function ChannelDialog({ source, mode, onClose, onSaved }: ChannelDialogP
       action.settle(error);
       const next = failureOf(error, editing !== undefined);
       setFailure(next);
-      if (error instanceof ApiError && error.code === 'validation_failed') setServerField(fieldOfServerPath(error.field));
+      // only a validation answer names a field; any other failure leaves no mark of an earlier one
+      setServerField(error instanceof ApiError && error.code === 'validation_failed' ? fieldOfServerPath(error.field) : null);
       if (next.kind === 'unknown' || next.kind === 'gone') await client.invalidateQueries({ queryKey: queryKey(scope, 'channels') });
     },
   });
@@ -239,6 +240,8 @@ export function ChannelDialog({ source, mode, onClose, onSaved }: ChannelDialogP
   const submit = (): void => {
     setTried(true);
     if (blocked || unchanged || waitingForRead || save.isPending) return;
+    // the server's mark belongs to the answer it came with: a new request starts without it
+    setServerField(null);
     save.mutate(draft);
   };
 
@@ -249,6 +252,8 @@ export function ChannelDialog({ source, mode, onClose, onSaved }: ChannelDialogP
   const shared = editing !== undefined && usesSharedBot(editing);
   const storedChat = editing?.config.type === 'telegram' ? editing.config.chatId : null;
   const chatMoves = shared && draft.type === 'telegram' && storedChat !== null && draft.chatId.trim() !== storedChat;
+  const reloadNote =
+    reload === 'loading' ? t('proofReloading') : reload === 'idle' && reloaded && editing?.config.type === 'telegram' ? t('proofReloaded', { chat: editing.config.chatId }) : '';
   const secretOptions = secrets.data ?? [];
   const typeLabel = (type: ChannelType): string => t(`type_${type}`);
 
@@ -305,13 +310,13 @@ export function ChannelDialog({ source, mode, onClose, onSaved }: ChannelDialogP
             {shared && editing !== undefined && (
               <>
                 <ChatProofPanel source={source} channel={editing} issueNow={mode.kind === 'edit' && mode.confirmChat === true} onConfirmed={confirmed} onStale={staleChannel} />
-                {reload === 'loading' && <p className="al-quiet" role="status">{t('proofReloading')}</p>}
+                {/* one live region, mounted empty with the panel and filled later, so the reading and its result are announced */}
+                <p className={reloadNote === '' ? 'al-sr' : 'al-quiet'} role="status">{reloadNote}</p>
                 {reload === 'failed' && (
                   <Banner tone="problem" icon={<Warning size={20} />} title={t('proofReloadFailed')} announce="assertive" action={<Button variant="secondary" onClick={() => { void readAgain(); }}>{t('retry')}</Button>}>
                     {t('proofReloadFailedText')}
                   </Banner>
                 )}
-                {reloaded && editing.config.type === 'telegram' && <p className="al-quiet" role="status">{t('proofReloaded', { chat: editing.config.chatId })}</p>}
               </>
             )}
           </>

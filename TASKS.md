@@ -280,8 +280,6 @@
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 | T-425 | E-mail the previous account when its Telegram moves to another Dozor account (owner answer Q-136, 2026-12-23; found during T-371) | backend | T-371, T-427 | 🔍 IN_REVIEW |  |  |
 | T-434 | Mail abuse limits on public auth routes (found during T-121): a per-client window shared by signup, verify-email resend and password forgot, a global budget for mail to new addresses, and the same ti… | backend |  | 🔍 IN_REVIEW |  |  |
-| T-435 | Public surface hardening (found during T-121): public API CORS for GET/HEAD only, HSTS on Caddy and the static/status servers, strict STATUS_LINK_KEYS parsing, more credential header names forced to … | backend |  | 🔍 IN_REVIEW |  |  |
-| T-436 | Encryption key rotation (found during T-121): the runbook gives the safe 4-step order from keyring.ts and a re-encryption job re-wraps every envelope under the active key with a per-key report | backend |  | 🔍 IN_REVIEW |  |  |
 | T-437 | Manual incidents read the escalation policy in one statement (found during the T-275 review): apps/api incidents/policy.ts readPolicy still reads head and steps in two statements, so a concurrent PAT… | backend |  | 🔍 IN_REVIEW |  |  |
 | T-438 | Cluster-wide mail budget in Redis for auth mail (found during T-434 review): the per-process budget becomes shared across API replicas; needs a Redis connection in apps/api (Q-146) | backend | T-434 | ⛔ BLOCKED |  | Q-146: Redis client in apps/api is a new dependency for the package |
 | T-439 | Cap status-page subscription mail (found during T-434 review): public/mail.ts has no per-process share and no global budget, so it can take all mailer slots and mail strangers at 20 per client per ho… | backend | T-435 | ⬜ TODO |  |  |
@@ -414,7 +412,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | 🟡 IN_PROGRESS |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 76 — `tasks.mjs render --scope all`
+Closed: 78 — `tasks.mjs render --scope all`
 
 ## Open questions
 

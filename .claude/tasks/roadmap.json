@@ -7409,7 +7409,10 @@
         "T-050"
       ],
       "owns": [
-        "packages/database/migrations/**"
+        "packages/database/migrations/0004-21*",
+        "packages/database/src/models/ops/recorded.ts",
+        "packages/database/src/models/ops/access.ts",
+        "apps/worker/src/incidents/store.ts"
       ],
       "status": "TODO",
       "acceptance": [

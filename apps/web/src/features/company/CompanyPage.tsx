@@ -3,6 +3,7 @@ import { Button, ButtonLink } from '@dozor/ui/button';
 import { Dialog } from '@dozor/ui/dialog';
 import { Field } from '@dozor/ui/field';
 import { Input } from '@dozor/ui/input';
+import { Select } from '@dozor/ui/select';
 import { Toggle } from '@dozor/ui/toggle';
 import { WarningCircle } from '@phosphor-icons/react/dist/ssr/WarningCircle';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
@@ -10,8 +11,11 @@ import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { isAbort, isApiError, queryKey, useActionKey, useSession, useSessionActions, useSessionState, type QueryScope } from '../../app/public';
 import { messages, type CompanyT } from './messages';
-import { canEditCompany, canExport, canLeave, canRequireMfa, canViewCompany, isValidZone, leaveVerdict, mustCountOwners, nameProblem, NAME_MAX, type Actor } from './rules';
-import { exportHref, type CompanyInfo, type CompanySource, type CompanyUsage } from './source';
+import {
+  canEditCompany, canExport, canLeave, canRequireMfa, canTransferOwnership, canViewCompany, isValidZone, leaveVerdict, memberLabel, mustCountOwners, nameProblem,
+  NAME_MAX, transferCandidates, type Actor,
+} from './rules';
+import { exportHref, type CompanyInfo, type CompanyMember, type CompanySource, type CompanyUsage } from './source';
 import { useCompanySource } from './useCompanySource';
 import './company.css';
 
@@ -298,12 +302,141 @@ function LeaveRow({ source, actor }: { source: CompanySource; actor: Actor }) {
   );
 }
 
+// ---- transferring the ownership (T-383) -------------------------------------------------------------------------------------
+
+function transferErrorText(t: CompanyT, error: unknown): string {
+  if (isApiError(error)) {
+    // Only the codes of this route decide: another 409 (idempotency) or another 404 is not "this member cannot take it".
+    if (error.code === 'invalid_state' && error.field === 'body.user_id') return t('transferTargetInvalid');
+    if (error.code === 'not_found' && error.field === 'body.user_id') return t('transferTargetGone');
+    if (error.status === 403 || error.code === 'forbidden') return t('transferForbidden');
+    if (error.code === 'conflict') return t('transferConflict');
+  }
+  return leaveOutcomeUnknown(error) ? t('transferMaybeDone') : t('transferFailed');
+}
+
+function TransferDialog({ source, candidates, companyName, mfaRequired, onClose, onDone }: {
+  source: CompanySource;
+  candidates: readonly CompanyMember[];
+  companyName: string;
+  mfaRequired: boolean;
+  onClose: () => void;
+  onDone: (name: string) => void;
+}) {
+  const t = messages.useT();
+  const client = useQueryClient();
+  const scope = useScope();
+  const sessionActions = useSessionActions();
+  const action = useActionKey();
+  const cancel = useRef<HTMLButtonElement>(null);
+  const [chosen, setChosen] = useState('');
+  // The roles changed (or may have): the member list and the session (this person's role) are read again.
+  const refresh = async (): Promise<void> => {
+    await client.invalidateQueries({ queryKey: queryKey(scope, 'company-members') });
+    try {
+      await sessionActions.signedIn();
+    } catch {
+      // The next session probe brings the new role; the server decides on every request anyway.
+    }
+  };
+  const mutation = useMutation({
+    mutationFn: async (userId: string) => {
+      try {
+        const result = await source.transferOwnership(userId, action.key());
+        action.settle();
+        return result;
+      } catch (error) {
+        action.settle(error);
+        throw error;
+      }
+    },
+    onSuccess: async (result) => {
+      onDone(memberLabel(result.owner));
+      await refresh();
+    },
+    // A refusal about the member, or an unknown outcome: the list shows what holds now.
+    onError: async (error) => {
+      if (isApiError(error) && (error.code === 'invalid_state' || error.code === 'not_found' || error.status === 403)) await refresh();
+      else if (leaveOutcomeUnknown(error)) await refresh();
+    },
+  });
+  const busy = mutation.isPending;
+  // A chosen member who dropped out of the list (refreshed after a refusal) is no choice any more.
+  const choice = candidates.some((m) => m.user_id === chosen) ? chosen : '';
+  return (
+    <Dialog
+      open
+      role="alertdialog"
+      onClose={busy ? () => undefined : onClose}
+      title={t('transferDialogTitle', { name: companyName })}
+      initialFocus={cancel}
+      actions={
+        <>
+          <Button ref={cancel} variant="ghost" onClick={onClose} disabled={busy}>{t('cancel')}</Button>
+          <Button variant="primary" loading={busy} disabled={choice === ''} onClick={() => { if (choice !== '') mutation.mutate(choice); }}>{t('transferConfirm')}</Button>
+        </>
+      }
+    >
+      <p>{t('transferDialogText')}</p>
+      {mfaRequired && <p className="company-row-sub dz-text-muted">{t('transferMfaNote')}</p>}
+      <Field label={t('transferTarget')} required>
+        {(c) => (
+          <Select {...c} value={choice} disabled={busy} onChange={(e) => { setChosen(e.target.value); }}>
+            <option value="">{t('transferPick')}</option>
+            {candidates.map((m) => <option key={m.user_id} value={m.user_id}>{memberLabel(m)}</option>)}
+          </Select>
+        )}
+      </Field>
+      {mutation.isError && <Banner tone="problem" announce="assertive" icon={<WarningCircle size={18} />} title={transferErrorText(t, mutation.error)} />}
+    </Dialog>
+  );
+}
+
+function TransferRow({ source, onDone }: { source: CompanySource; onDone: (name: string) => void }) {
+  const t = messages.useT();
+  const { company, snapshot } = useSession();
+  const scope = useScope();
+  const members = useQuery({ queryKey: queryKey(scope, 'company-members'), queryFn: ({ signal }) => source.listMembers(signal), retry: retryOnce });
+  const info = useQuery({ queryKey: queryKey(scope, 'company'), queryFn: ({ signal }) => source.get(signal), retry: retryOnce });
+  const [open, setOpen] = useState(false);
+  const candidates = transferCandidates(snapshot.user.id, members.data ?? null);
+  let why = '';
+  if (members.isPending) why = t('transferChecking');
+  else if (members.isError) why = t('transferCheckFailed');
+  else if (candidates.length === 0) why = t('transferNoAdmins');
+  const name = company?.name ?? '';
+  return (
+    <div className="company-row company-row-danger">
+      <span className="company-row-text">
+        <span className="company-row-title">{t('transferTitle')}</span>
+        <span id="company-transfer-text" className="company-row-sub dz-text-muted">{t('transferText')}</span>
+        {why !== '' && <span id="company-transfer-why" role="status" className="company-row-sub">{why}</span>}
+      </span>
+      <Button variant="secondary" disabled={why !== ''} aria-describedby={why === '' ? 'company-transfer-text' : 'company-transfer-why'} onClick={() => { setOpen(true); }}>{t('transferButton')}</Button>
+      {open && (
+        <TransferDialog
+          source={source}
+          candidates={candidates}
+          companyName={name}
+          mfaRequired={info.data?.mfa_required === true}
+          onClose={() => { setOpen(false); }}
+          onDone={(owner) => { setOpen(false); onDone(owner); }}
+        />
+      )}
+    </div>
+  );
+}
+
 function DangerZone({ source, actor }: { source: CompanySource; actor: Actor }) {
   const t = messages.useT();
   const { company } = useSession();
+  // Kept here, not in the row: after the transfer this person is an admin and the row is gone.
+  const [transferredTo, setTransferredTo] = useState<string | null>(null);
   return (
     <section className="company-section" aria-labelledby="company-danger-title">
       <h2 id="company-danger-title" className="company-kicker">{t('dangerKicker')}</h2>
+      <p role="status" className="company-saved dz-text-muted">{transferredTo === null ? '' : t('transferDone', { name: transferredTo })}</p>
+      {canTransferOwnership(actor) && <TransferRow source={source} onDone={setTransferredTo} />}
       {canExport(actor) && company !== null && (
         <div className="company-row">
           <span className="company-row-text">

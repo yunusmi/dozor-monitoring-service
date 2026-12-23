@@ -66,7 +66,7 @@ export function memberError(code: InviteAcceptError): Error {
       return new ApiError('invalid_state', 'the invite is no longer valid, ask for a new one');
     case 'transfer_to_self':
     case 'transfer_target_limited':
-      return new ApiError('invalid_state', 'ownership cannot be transferred to this member');
+      return new ApiError('invalid_state', 'ownership cannot be transferred to this member', { field: 'body.user_id' });
     case 'target_role_invalid':
     case 'owner_count_invalid':
       return new FoundationError(`stored membership is not valid (${code})`);

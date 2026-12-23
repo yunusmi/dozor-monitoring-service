@@ -15755,6 +15755,35 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-23T12:06:26.667Z"
+    },
+    {
+      "id": "T-428",
+      "phase": 1,
+      "priority": "P2",
+      "title": "min_locations 1 outside the check form (found during T-423, Q-20): imports IMPORT_MIN_LOCATIONS and onboarding still create checks needing 2 of fra+hel, which never confirm with one probe location in v1; stale 'default 2' comments in worker alert-rules, onboarding contract, terraform provider and the incidents README",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-423"
+      ],
+      "owns": [
+        "apps/api/src/modules/imports/**",
+        "apps/web/src/features/onboarding/**",
+        "terraform/internal/provider/check_resource.go",
+        "apps/worker/src/incidents/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "imports and onboarding create checks with min_locations 1",
+        "the stale comments say default 1 and why the worker column default stays 2",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

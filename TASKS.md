@@ -286,6 +286,7 @@
 | T-425 | E-mail the previous account when its Telegram moves to another Dozor account (owner answer Q-136, 2026-12-23; found during T-371) | backend | T-371, T-427 | ⬜ TODO |  |  |
 | T-426 | Check failure texts for auth_failed and forbidden: RU/EN user text 'доступ запрещён (401/403): проверьте или обновите токен' in the web check views and the alert template {{check.error}} (found durin… | frontend | T-419 | ⬜ TODO |  |  |
 | T-427 | Account notice e-mails (found during T-420 and T-371; Q-135, Q-136): outbox kinds ownership_email and telegram_moved_email (migration 0004-20 with payload CHECKs) and the worker senders | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-428 | min_locations 1 outside the check form (found during T-423, Q-20): imports IMPORT_MIN_LOCATIONS and onboarding still create checks needing 2 of fra+hel, which never confirm with one probe location in… | backend | T-423 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

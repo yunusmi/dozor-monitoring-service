@@ -283,6 +283,8 @@
 | T-435 | Public surface hardening (found during T-121): public API CORS for GET/HEAD only, HSTS on Caddy and the static/status servers, strict STATUS_LINK_KEYS parsing, more credential header names forced to … | backend |  | 🔍 IN_REVIEW |  |  |
 | T-436 | Encryption key rotation (found during T-121): the runbook gives the safe 4-step order from keyring.ts and a re-encryption job re-wraps every envelope under the active key with a per-key report | backend |  | 🔍 IN_REVIEW |  |  |
 | T-437 | Manual incidents read the escalation policy in one statement (found during the T-275 review): apps/api incidents/policy.ts readPolicy still reads head and steps in two statements, so a concurrent PAT… | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-438 | Cluster-wide mail budget in Redis for auth mail (found during T-434 review): the per-process budget becomes shared across API replicas; needs a Redis connection in apps/api (Q-146) | backend | T-434 | ⛔ BLOCKED |  | Q-146: Redis client in apps/api is a new dependency for the package |
+| T-439 | Cap status-page subscription mail (found during T-434 review): public/mail.ts has no per-process share and no global budget, so it can take all mailer slots and mail strangers at 20 per client per ho… | backend | T-435 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

@@ -14077,7 +14077,7 @@
       "id": "T-387",
       "phase": 1,
       "priority": "P2",
-      "title": "On-call: edit layer settings (rotation length, handover time, restrictions) - API endpoint and web R1 (handoff gap, coverage re-audit 2026-12-21)",
+      "title": "On-call: edit layer settings (rotation length, reserve lag, Critical-only restrictions) - API PUT /schedules/{id}/layers/{kind}/settings and web R1 (handoff gap, coverage re-audit 2026-12-21; the handover weekday/time edit moved to T-429, Q-139)",
       "agent": "backend",
       "model": "opus",
       "deps": [

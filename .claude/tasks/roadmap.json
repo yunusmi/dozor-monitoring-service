@@ -15920,7 +15920,8 @@
       "owns": [
         "packages/contracts/src/oncall/**",
         "apps/api/src/modules/oncall/**",
-        "apps/web/src/features/oncall/**"
+        "apps/web/src/features/oncall/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

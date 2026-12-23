@@ -26,7 +26,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ApiError, isAbort, queryKey, useLeaveGuard, useSession } from '../../app/public';
 import { ChannelDialog, type ChannelDialogMode } from './ChannelDialog';
 import { chatText, useChatProofs } from './ChatProofPanel';
-import { statesById, unconfirmedChannels, usesSharedBot } from './chatProof';
+import { channelDetail, knownType, statesById, unconfirmedChannels, usesSharedBot } from './chatProof';
 import { clockTimeIsValid, timeZoneIsValid, type DigestRecord } from './contract';
 import { messages } from './messages';
 import { LeaveDialog, LoadFailure, Loading, PageHead, SaveBar, SaveFailure } from './parts';
@@ -55,21 +55,6 @@ const TYPE_ICONS = {
   push: DeviceMobile,
   unknown: Question,
 } as const;
-
-/** The quiet second line of a channel: its type and where it sends; never a secret value, never a full webhook URL. */
-export function channelDetail(t: T, c: ChannelView): string {
-  const parts: string[] = [t(`type_${knownType(c.type)}`)];
-  const cfg = c.config;
-  if (cfg.type === 'telegram') {
-    if (cfg.chatId !== '') parts.push(cfg.chatId);
-    if (cfg.topicId !== null) parts.push(t('topic', { id: cfg.topicId }));
-    parts.push(cfg.botToken === null ? t('sharedBot') : t('ownBot'));
-  } else {
-    if (c.detail !== '') parts.push(c.detail);
-    if (cfg.type === 'webhook' && cfg.hmacSecret !== null) parts.push(t('hmacSigned'));
-  }
-  return parts.join(' · ');
-}
 
 /** A router link with the look of the kit's Button (the kit's ButtonLink, navigating through the router). */
 const RouterButtonLink = createLink(ButtonLink);
@@ -258,10 +243,6 @@ function ChannelsCard({ source, canEdit, channels, stats, testAll, chats, chatsF
       {testAll !== null && <TestAllReport t={t} state={testAll} channels={channels} />}
     </Card>
   );
-}
-
-function knownType(type: string): 'telegram' | 'email' | 'webhook' | 'push' | 'unknown' {
-  return type === 'telegram' || type === 'email' || type === 'webhook' || type === 'push' ? type : 'unknown';
 }
 
 // ---- delete (only when the source can: DELETE /channels/{id} of T-345, see source.ts 6a) ----

@@ -1038,6 +1038,33 @@ describe('unknown outcome of invitation and email code (round 3)', () => {
     await waitFor(() => { expect(path(app)).toBe('/services'); });
   });
 
+  it('email code: a lost answer, then a retry that says the password did not match, shows the mismatch, not "unknown" (T-205)', async () => {
+    rememberPendingEmail('you@company.ru');
+    rememberPendingSignupPassword('you@company.ru', SECRET_PASSWORD);
+    const source = createFakeAuthSource({ signupPasswordMatches: false });
+    const original = source.verifyEmail.bind(source);
+    let first = true;
+    source.verifyEmail = (payload, key, signal) => {
+      if (first) { first = false; return Promise.reject(boom()); }
+      return original(payload, key, signal);
+    };
+    const app = await renderProbe(<VerifyEmailView source={source} />, { path: '/probe', fake: { signedOut: true } });
+    await pasteCode('482913');
+    expect((await screen.findByRole('alert')).textContent).toBe(U);
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Подтвердить' }).getAttribute('aria-busy')).toBeNull(); });
+    expect(app.fake.loads).toBeGreaterThanOrEqual(2);
+    // the retry is answered: the password was not kept; the session read after it now succeeds
+    app.fake.state = { ...app.fake.state, signedOut: false };
+    const loadsBefore = app.fake.loads;
+    fireEvent.click(screen.getByRole('button', { name: 'Подтвердить' }));
+    expect(await screen.findByText(/не совпал с сохранённым/)).toBeTruthy();
+    // after the signed-in session has been read (the moment the stale recheck used to fire), the mismatch still stands
+    await waitFor(() => { expect(app.fake.loads).toBeGreaterThan(loadsBefore); });
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Продолжить' })).toBeTruthy(); });
+    expect(screen.queryByText(/Если на почту пришло письмо со ссылкой/)).toBeNull();
+    expect(screen.getByText(/не совпал с сохранённым/)).toBeTruthy();
+  });
+
   it('email code: a lost answer without a password sent is the plain "set a new password" notice', async () => {
     rememberPendingEmail('you@company.ru');
     const app = await renderProbe(<VerifyEmailView source={createFakeAuthSource({ failWith: boom })} />, { path: '/probe', fake: { signedOut: true } });

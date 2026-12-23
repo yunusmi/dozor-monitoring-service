@@ -83,7 +83,7 @@ function useDiscoveries(source: OnboardingSource, agentId: string | null, pollMs
   return { look, again: () => { setRound((n) => n + 1); } };
 }
 
-type Failure = 'conflict' | 'forbidden' | 'failed' | 'maybe' | 'checkFailed' | 'checkMaybe';
+type Failure = 'conflict' | 'forbidden' | 'failed' | 'maybe' | 'checkFailed' | 'checkMaybe' | 'checkForbidden';
 type RowState = { readonly phase: 'adding' } | { readonly phase: 'added' } | { readonly phase: 'failed'; readonly why: Failure };
 
 const KIND_LABEL: Readonly<Record<ServiceKind, Parameters<OnboardingT>[0]>> = {
@@ -107,6 +107,8 @@ const FAILURE_TEXT: Readonly<Record<Failure, Parameters<OnboardingT>[0]>> = {
   maybe: 'discoveredAddMaybe',
   checkFailed: 'discoveredCheckNotSaved',
   checkMaybe: 'discoveredCheckMaybe',
+  // the same words as O3: the service exists, only its check was refused
+  checkForbidden: 'checkForbiddenRow',
 };
 
 /**
@@ -150,7 +152,8 @@ function useQuickAdd(source: OnboardingSource) {
       const outcome = outcomeOf(e);
       // a definite answer ends that attempt: the next press is a new action; an unknown one keeps the key so the retry is the same request
       if (keyMayRenew(e)) for (const scope of [...keys.current.keys()]) if (scope === `service|${k}` || scope.startsWith(`check|${k}|`)) keys.current.delete(scope);
-      const why: Failure = outcome === 'forbidden' ? 'forbidden' : creating ? outcome : outcome === 'maybe' ? 'checkMaybe' : 'checkFailed';
+      // a refusal of the check comes after the service was saved: it is said as such, never as "no right to add services"
+      const why: Failure = creating ? outcome : outcome === 'forbidden' ? 'checkForbidden' : outcome === 'maybe' ? 'checkMaybe' : 'checkFailed';
       setRow(k, { phase: 'failed', why });
     } finally {
       busy.current.delete(k);
@@ -255,7 +258,8 @@ function FoundAction({ t, label, row, onAdd }: { t: OnboardingT; label: string; 
   }
   if (row.phase === 'adding') return <span className="ob-found-end ob-note dz-text-muted" role="status">{t('discoveredAdding')}</span>;
   if (row.phase === 'added') return <span className="ob-found-end ob-note dz-text-muted" role="status">{t('discoveredAdded')}</span>;
-  const final = row.why === 'conflict' || row.why === 'forbidden';
+  // a refusal (of the service or of its check) would be refused again: no retry
+  const final = row.why === 'conflict' || row.why === 'forbidden' || row.why === 'checkForbidden';
   return (
     <span className="ob-found-end ob-found-failed">
       <span className="ob-note ob-bad" role="status">{t(FAILURE_TEXT[row.why])}</span>

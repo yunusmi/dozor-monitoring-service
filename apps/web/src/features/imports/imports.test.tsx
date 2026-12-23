@@ -349,7 +349,7 @@ describe('error states', () => {
     expect(await screen.findByText('Не удалось выполнить запрос. Повторите попытку.')).toBeTruthy();
   });
 
-  const IN_PROGRESS_RU = 'Предыдущая попытка этого переноса ещё выполняется или уже завершилась. Подождите минуту и повторите: повтор не создаст дубли.';
+  const IN_PROGRESS_RU = 'Предыдущая попытка этого переноса ещё выполняется или уже завершилась. Подождите минуту, проверьте сервисы и повторите: повтор не создаст дубли.';
   const CONFLICT_RU = 'Предыдущая попытка этого переноса ушла с другими данными и могла уже выполниться. Подождите минуту, проверьте сервисы и повторите: то, что уже есть, будет пропущено.';
   const KEY_CASES: ReadonlyArray<readonly [string, ApiError, string]> = [
     ['idempotency_in_progress', err('idempotency_in_progress', 409), IN_PROGRESS_RU],
@@ -380,7 +380,7 @@ describe('error states', () => {
   });
 
   it.each([
-    ['idempotency_in_progress', 'The previous attempt of this import is still running or has already finished. Wait a minute and try again: a repeat creates no duplicates.'],
+    ['idempotency_in_progress', 'The previous attempt of this import is still running or has already finished. Wait a minute, check the services and try again: a repeat creates no duplicates.'],
     ['idempotency_conflict', 'The previous attempt of this import was sent with other data and may already have run. Wait a minute, check the services and try again: what already exists is skipped.'],
   ] as const)('the English text of an apply answered %s', async (code, text) => {
     await mount({ fail: (a) => (a === 'apply' ? err(code, 409) : null) }, { ...OWNER, locale: 'en' });

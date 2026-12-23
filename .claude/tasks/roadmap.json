@@ -16228,7 +16228,8 @@
       "owns": [
         "infra/prod/README.md",
         "infra/prod/dozor.sh",
-        "apps/worker/src/jobs/rekey/**"
+        "apps/worker/src/jobs/rekey/**",
+        "apps/worker/package.json"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

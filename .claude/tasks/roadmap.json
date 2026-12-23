@@ -7417,7 +7417,7 @@
         "apps/worker/src/incidents/deploy-link.integration.ts",
         "packages/database/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reversible migration grants dozor_app INSERT on incident_events.at",
         "catalog recorded",

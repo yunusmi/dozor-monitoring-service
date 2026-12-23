@@ -10,6 +10,7 @@ Every endpoint is a descriptor of `@dozor/contracts` (oncall, policies); since T
 | Endpoint | Action | Tested in the database |
 |---|---|---|
 | `GET /schedules`, `POST /schedules` (layers with `restriction_list`) | schedules.view / .manage | yes |
+| `PATCH /schedules/{id}` (handover day and time + `expected`, T-429) | schedules.manage | yes |
 | `GET /schedules/{id}/timeline` (+ `warnings`) | schedules.view | yes |
 | `GET /schedules/{id}/overrides`, `POST .../overrides` | view / manage | yes |
 | `DELETE /schedules/{id}/overrides/{override_id}` (T-367) | schedules.manage | yes |
@@ -57,7 +58,7 @@ a client that parses `Schedule`, `Timeline` or `SimulateResponse` reads the new 
   nothing is written. Absent: no check (clients before T-367). No version column exists, so the order itself is the version.
 - Settings of a layer (T-387): `PUT .../layers/{kind}/settings` replaces `rotation_days`, `offset_days` and `restrictions` of one layer
   (all three; null or an empty list is no restriction, stored as null). The members are `PATCH .../layers/{kind}`; the handoff day and
-  time are columns of the schedule, shared by both layers, and have no endpoint yet. `expected` (required) is the version: the three
+  time are columns of the schedule, shared by both layers (`PATCH /schedules/{id}`, below). `expected` (required) is the version: the three
   as the client read them, `restrictions` = the `restriction_list` of the answer (a stored element core skips was never shown and is
   not part of it). Under the schedule lock, in this order: the version (409 `conflict`, field `body.expected`), core's checks of the
   layer's settings (`validation_failed` at `body.rotation_days`, `body.offset_days`, `body.restrictions[j]`; the members are not
@@ -67,6 +68,22 @@ a client that parses `Schedule`, `Timeline` or `SimulateResponse` reads the new 
   the restrictions alone. Audited under the kind of the layer (`{primary: {...}}`, the diff keeps the changed keys only),
   `schedule.changed` after the COMMIT. A change of the length or the lag recomputes the rotation from the anchor date: the person
   on call now may change at once (as a new order does).
+- Handover of a schedule (T-429, owner answers Q-139 and Q-142): `PATCH /schedules/{id}` sets `handoff_dow` and `handoff_time` with
+  `expected` (required, the day and time as read; no version column exists). No migration: the anchor moves and the member lists turn
+  (handoff.ts, pure, every position asked of core `layerTimeline`). The change takes effect from the next handover after now: the shift
+  of the primary layer that holds now ends at its first new handover; when the shift length is not a whole number of weeks several
+  anchors on the new weekday give different phases, and the one whose first new handover is nearest the handover that was due anyway is
+  taken (the earlier of two equally near; for a weekly rotation there is one: the first new weekday and time after now). Of the anchors
+  a whole number of rotations of the primary apart, the one nearest the stored anchor. Each layer keeps its lag; its list is turned (the
+  same cyclic order, another first person) so that the person the stored rotation puts on call now stays on until that layer's first new
+  handover and the next one of the stored order follows. Past shifts are computed from the moved anchor and redraw (as for a new shift
+  length, Q-140); `members` changes, so the `expected_members` a client holds is stale after it (accepted, Q-142). Under the schedule lock,
+  in this order: the version (409 `conflict`, field `body.expected`), the plan (409 `invalid_state` when core cannot compute the stored or
+  the new schedule), more than 2000 overrides in the next 120 days (409 `invalid_state`), Q-40 over the next 120 days with the overrides
+  (409 `invalid_state`); the field of the last two is `body.handoff_dow` when the day changed, else `body.handoff_time`. One UPDATE of the
+  schedule (day, time, anchor: the CHECK of the anchor's weekday holds) and one of each turned layer; audited (`handoff_dow`,
+  `handoff_time`, `anchor_date` and `{primary|secondary: {members}}`, the diff keeps the changed keys), `schedule.changed` after the
+  COMMIT. The same day and time as stored writes nothing and sends no event (still audited, an empty diff: the endpoint is audited).
 - Instants: every time of a request (override and swap ranges, timeline/overrides/vacations ranges, `start_at` of simulate) must lie in
   1970..9999 UTC, the instants core computes; outside it is `validation_failed` at its field.
 - Truncation: at most 2000 overrides per schedule are read for a question (the newest). When there are more, the timeline and every

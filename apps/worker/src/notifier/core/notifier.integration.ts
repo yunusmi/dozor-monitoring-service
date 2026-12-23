@@ -929,10 +929,12 @@ describe('the last failure of an incident (T-431)', () => {
     // the scope of B never reads the incident of A, whatever company the statement names (RLS and the results view)
     expect(await failureIn(b, a.orgId, incidentId)).toBeNull();
 
-    // two failures at one instant: the first location by name
+    // two failures at one instant: either of them (no second sort key)
     await result(a, { checkId: check, at: now - 2 * MINUTE, outcome: 'fail', error: 'timeout 5000 ms', location: 'msk' });
     await result(a, { checkId: check, at: now - 2 * MINUTE, outcome: 'fail', error: 'HTTP 502', location: 'hel' });
-    expect(await failureIn(a, a.orgId, incidentId)).toEqual({ checkError: 'HTTP 502', checkKind: 'http' });
+    const tie = await failureIn(a, a.orgId, incidentId);
+    expect(tie?.checkKind).toBe('http');
+    expect(['timeout 5000 ms', 'HTTP 502']).toContain(tie?.checkError);
 
     // a check that is gone leaves its error; the words of a denial then are those of the token kinds (render.ts)
     await app.tenant(a.orgId, async ({ query }) => query('DELETE FROM checks WHERE org_id = $1 AND id = $2', [a.orgId, other]));

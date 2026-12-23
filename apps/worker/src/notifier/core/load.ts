@@ -24,7 +24,7 @@ export const LAST_FAILURE_LOOKBACK_S = 86_400;
  * (the incident is `i`). The last failure is the newest result with outcome `fail` of i.root_check_id in i.env_id, from any location,
  * with i.started_at - LAST_FAILURE_LOOKBACK_S <= time <= coalesce(i.resolved_at, now()): a recovery message names the last failure
  * before the resolution, a page of an open incident the newest one so far. `no_data` never alerts and is never the error of an
- * incident. Two results at one instant: the first location by name. None (an incident without a check, results past the retention):
+ * incident. Two failures at one instant: either (no second sort key, so the ordered scan of the index stops at the first row). None (an incident without a check, results past the retention):
  * check_error is null. The kind of the check gives the words of a denial (checks/result.ts personErrorText); a deleted check has none.
  * Read through the results view of the company (check_results_of_org) by its index (org_id, check_id, env_id, time DESC); every join
  * names the company of the incident.
@@ -34,7 +34,7 @@ export const LAST_FAILURE_JOINS = `LEFT JOIN LATERAL (
          SELECT r.error FROM check_results_of_org r
           WHERE r.org_id = i.org_id AND r.check_id = i.root_check_id AND r.env_id = i.env_id AND r.outcome = 'fail'
             AND r.time >= i.started_at - make_interval(secs => ${String(LAST_FAILURE_LOOKBACK_S)}) AND r.time <= coalesce(i.resolved_at, now())
-          ORDER BY r.time DESC, r.location LIMIT 1
+          ORDER BY r.time DESC LIMIT 1
        ) lf ON true
        LEFT JOIN checks ck ON ck.org_id = i.org_id AND ck.id = i.root_check_id`;
 

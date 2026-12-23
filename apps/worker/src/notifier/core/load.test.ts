@@ -207,7 +207,8 @@ describe('loadIncident: the last failure of the check (T-431)', () => {
     expect(sql).toContain('LEFT JOIN LATERAL ( SELECT r.error FROM check_results_of_org r');
     expect(sql).toContain("r.org_id = i.org_id AND r.check_id = i.root_check_id AND r.env_id = i.env_id AND r.outcome = 'fail'");
     expect(sql).toContain(`r.time >= i.started_at - make_interval(secs => ${String(LAST_FAILURE_LOOKBACK_S)}) AND r.time <= coalesce(i.resolved_at, now())`);
-    expect(sql).toContain('ORDER BY r.time DESC, r.location LIMIT 1 ) lf ON true');
+    // one sort key: the ordered index scan stops at the first row (no sort over the window)
+    expect(sql).toContain('ORDER BY r.time DESC LIMIT 1 ) lf ON true');
     // the kind of the check, of the same company; a deleted check leaves the error and no kind
     expect(sql).toContain('LEFT JOIN checks ck ON ck.org_id = i.org_id AND ck.id = i.root_check_id');
     expect(sql).not.toMatch(/no_data|\$\d/);

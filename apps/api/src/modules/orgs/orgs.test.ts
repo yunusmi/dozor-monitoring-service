@@ -25,6 +25,7 @@ import { readInviteMessage } from '../../../../worker/src/notifier/invite/payloa
 import { apiModule, orgsProviders, SHIPPED_MFA_SWITCH, SHIPPED_PREVIEW_EMAIL } from './module.ts';
 import { MFA_SWITCH, MFA_SWITCH_RULES, type MfaSwitchRule, mfaSwitchRefusal } from './mfa-policy.ts';
 import { maskEmail, type PreviewEmail } from './preview.ts';
+import { FORMER_OWNER_ROLE, TRANSFER_TARGET_ROLE, transferRefusals } from './transfer.controller.ts';
 import { FALLBACK_SLUG, randomSlug, randomSuffix, RANDOM_ATTEMPTS, SLUG_ATTEMPTS, withFreeSlug } from './slug.ts';
 
 describe('routes', () => {
@@ -36,6 +37,7 @@ describe('routes', () => {
       'orgs.get': { action: 'view', newOrg: false },
       'orgs.update': { action: 'org.settings', newOrg: false },
       'orgs.leave': { action: 'org.leave', newOrg: false },
+      'orgs.transferOwnership': { action: 'org.transfer_ownership', newOrg: false },
       'orgs.members.list': { action: 'view', newOrg: false },
       'orgs.members.update': { action: 'roles.manage', newOrg: false },
       'orgs.members.remove': { action: 'members.manage', newOrg: false },
@@ -74,6 +76,8 @@ describe('errors of core', () => {
     ['invite_accepted', 'token_invalid', 401, undefined],
     ['invite_expired', 'token_expired', 401, undefined],
     ['inviter_lost_rights', 'invalid_state', 409, undefined],
+    ['transfer_to_self', 'invalid_state', 409, 'body.user_id'],
+    ['transfer_target_limited', 'invalid_state', 409, 'body.user_id'],
   ] as const)('%s answers %s', (code, apiCode, status, field) => {
     const error = memberError(code);
     expect(error).toBeInstanceOf(ApiError);
@@ -90,6 +94,36 @@ describe('errors of core', () => {
     expect(environmentSetError([{ code: 'production_required' }])).toMatchObject({ code: 'validation_failed', field: 'body.environments' });
     expect(environmentSetError([{ code: 'env_key', index: 2, error: 'env_key_too_short' }])).toMatchObject({ field: 'body.environments.2.key' });
     expect(environmentSetError([{ code: 'env_name', index: 0, error: 'env_name_taken' }])).toMatchObject({ field: 'body.environments.0.name' });
+  });
+});
+
+describe('ownership transfer: who may receive it (T-383)', () => {
+  const owner = { role: 'owner', envScope: null };
+  const admin = { role: 'admin', envScope: null };
+
+  it('the owner to an unlimited admin: nothing refused', () => {
+    expect(transferRefusals(owner, admin, false)).toEqual([]);
+  });
+
+  it('only an admin receives it: an engineer, a viewer or another owner is refused with the admin rule', () => {
+    for (const role of ['engineer', 'viewer', 'owner']) expect(transferRefusals(owner, { role, envScope: null }, false), role).toEqual(['transfer_target_not_admin']);
+  });
+
+  it('the rules of core come first: limited, self; not the owner: not_allowed alone', () => {
+    expect(transferRefusals(owner, { role: 'admin', envScope: ['env'] }, false)).toEqual(['transfer_target_limited']);
+    expect(transferRefusals(owner, { role: 'engineer', envScope: ['env'] }, false)).toEqual(['transfer_target_limited', 'transfer_target_not_admin']);
+    expect(transferRefusals(owner, owner, true)).toEqual(['transfer_to_self', 'transfer_target_not_admin']);
+    for (const role of ['admin', 'engineer', 'viewer', 'ghost', '']) expect(transferRefusals({ role, envScope: null }, admin, false), role).toEqual(['not_allowed']);
+    expect(transferRefusals({ role: 'owner', envScope: ['env'] }, admin, false)).toEqual(['not_allowed']);
+  });
+
+  it('a stored role that is no role is a fault of the server, never a bad body.role', () => {
+    expect(transferRefusals(owner, { role: 'ghost', envScope: null }, false)).toEqual(['target_role_invalid']);
+    expect(memberError('target_role_invalid')).toBeInstanceOf(FoundationError);
+  });
+
+  it('the target is an admin, and the former owner stays as an admin', () => {
+    expect([TRANSFER_TARGET_ROLE, FORMER_OWNER_ROLE]).toEqual(['admin', 'admin']);
   });
 });
 

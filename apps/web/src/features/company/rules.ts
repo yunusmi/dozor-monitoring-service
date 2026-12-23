@@ -21,6 +21,23 @@ export const canRequireMfa = (actor: Actor): boolean => can(subject(actor), 'org
 export const canExport = (actor: Actor): boolean => can(subject(actor), 'org.export');
 /** Leaving is for every member of a known role (Q-39 16), the limited ones too. Unknown role: nothing. */
 export const canLeave = (actor: Actor): boolean => ['owner', 'admin', 'engineer', 'viewer'].includes(actor.role);
+/** Handing the company over (T-383): owner only (org.transfer_ownership). */
+export const canTransferOwnership = (actor: Actor): boolean => can(subject(actor), 'org.transfer_ownership');
+
+/**
+ * Who may receive the ownership (T-383, the rule of the server): an admin of every environment who is not the owner. Empty unless the
+ * member list itself says `userId` is the owner now (the session role may be old): fail closed. In the order of the list.
+ */
+export function transferCandidates(userId: string, members: readonly CompanyMember[] | null): readonly CompanyMember[] {
+  if (members === null) return [];
+  const me = members.find((m) => m.user_id === userId);
+  if (me?.role !== 'owner') return [];
+  return members.filter((m) => m.user_id !== userId && m.role === 'admin' && m.env_scope === null);
+}
+
+/** How a member is named in the choice: the name, else the address (both from the list). */
+export const memberLabel = (m: CompanyMember): string => (m.name !== null && m.name.trim() !== '' ? `${m.name} (${m.email})` : m.email);
+
 /** Only an owner can be the last owner, and only an owner (never limited) may read the member list to find out. */
 export const mustCountOwners = (actor: Actor): boolean => actor.role === 'owner' && actor.unrestrictedScope;
 

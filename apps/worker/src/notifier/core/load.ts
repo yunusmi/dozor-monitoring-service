@@ -103,13 +103,24 @@ function quietHours(value: unknown): UserRule['quietHours'] {
   return { from: str(value['from']), to: str(value['to']) };
 }
 
-/** Members with their rules of this company and their contacts. A member that is gone is simply missing from the map. */
+/**
+ * The M5 Recovery switch as stored (T-416): a boolean, or null without a row (never chose). Any other value is read as "never chose",
+ * so the policy decides; the column is boolean, so this is no reading of the data, only no guess at it.
+ */
+const recoverySwitch = (value: unknown): boolean | null => (typeof value === 'boolean' ? value : null);
+
+/**
+ * Members with their rules of this company, their M5 Recovery switch (user_notification_settings, T-416) and their contacts. A member
+ * that is gone is simply missing from the map.
+ */
 export async function loadPeople(query: Query, orgId: string, userIds: readonly string[]): Promise<Map<string, Person>> {
   const ids = [...new Set(userIds)];
   const people = new Map<string, Person>();
   if (ids.length === 0) return people;
   const users = await query(
-    `SELECT u.id, u.timezone FROM users u JOIN memberships m ON m.user_id = u.id AND m.org_id = $1 WHERE u.id = ANY ($2::uuid[])`,
+    `SELECT u.id, u.timezone, s.notify_recovery FROM users u JOIN memberships m ON m.user_id = u.id AND m.org_id = $1
+       LEFT JOIN user_notification_settings s ON s.org_id = m.org_id AND s.user_id = m.user_id
+      WHERE u.id = ANY ($2::uuid[])`,
     [orgId, ids],
   );
   const rules = await query(
@@ -136,6 +147,7 @@ export async function loadPeople(query: Query, orgId: string, userIds: readonly 
         value: str(row['value']),
         verifiedAtMs: ms(row['verified_at']),
       })),
+      recovery: recoverySwitch(user['notify_recovery']),
     });
   }
   return people;

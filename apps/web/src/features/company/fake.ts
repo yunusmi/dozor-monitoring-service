@@ -8,7 +8,11 @@ export interface FakeCompany extends CompanySource {
   readonly patches: CompanyPatch[];
   /** The Idempotency-Key of every attempt to leave, failed ones too. */
   readonly leaves: string[];
+  /** Every attempt to transfer the ownership (T-383), failed ones too. */
+  readonly transfers: { readonly userId: string; readonly key: string }[];
   readonly info: () => CompanyInfo;
+  /** The members as the fake holds them now (a transfer swaps two roles). */
+  readonly members: () => readonly CompanyMember[];
 }
 
 export interface FakeCompanyOptions {
@@ -44,10 +48,11 @@ export const SAMPLE_USAGE: CompanyUsage = { members: 6, pendingInvites: 1, servi
 /** Stand-in for the missing server (tests, the demo mode): one in-memory company. */
 export function createFakeCompanySource(options: FakeCompanyOptions = {}): FakeCompany {
   let info = options.info ?? SAMPLE_INFO;
-  const members = options.members ?? SAMPLE_MEMBERS;
+  let members = options.members ?? SAMPLE_MEMBERS;
   const calls: string[] = [];
   const patches: CompanyPatch[] = [];
   const leaves: string[] = [];
+  const transfers: { userId: string; key: string }[] = [];
   const enter = (call: string): Promise<void> => {
     calls.push(call);
     const failure = options.fail?.(call) ?? null;
@@ -57,7 +62,9 @@ export function createFakeCompanySource(options: FakeCompanyOptions = {}): FakeC
     calls,
     patches,
     leaves,
+    transfers,
     info: () => info,
+    members: () => members,
     async get() { await enter('get'); return info; },
     async update(patch: CompanyPatch) {
       patches.push(patch);
@@ -72,5 +79,20 @@ export function createFakeCompanySource(options: FakeCompanyOptions = {}): FakeC
     },
     async listMembers() { await enter('members'); return members; },
     async leave(key) { leaves.push(key); await enter('leave'); },
+    async transferOwnership(userId, key) {
+      transfers.push({ userId, key });
+      await enter('transfer');
+      // The rule of the server: the caller ("you") is the owner, the target an admin of every environment.
+      const me = members.find((m) => m.user_id === ME);
+      const target = members.find((m) => m.user_id === userId);
+      if (me?.role !== 'owner') throw new ApiError({ code: 'forbidden', status: 403, message: 'not the owner' });
+      if (target === undefined) throw new ApiError({ code: 'not_found', status: 404, message: 'no such member', field: 'body.user_id' });
+      if (target.user_id === ME || target.role !== 'admin' || target.env_scope !== null) throw new ApiError({ code: 'invalid_state', status: 409, message: 'not an admin', field: 'body.user_id' });
+      members = members.map((m) => (m.user_id === ME ? { ...m, role: 'admin' } : m.user_id === userId ? { ...m, role: 'owner' } : m));
+      const previous = members.find((m) => m.user_id === ME);
+      const owner = members.find((m) => m.user_id === userId);
+      if (previous === undefined || owner === undefined) throw new Error('fake: members lost');
+      return { previous_owner: previous, owner };
+    },
   };
 }

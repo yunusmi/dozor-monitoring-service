@@ -10,6 +10,7 @@ import type { ChatProblemStore } from '../telegram/state.ts';
 import {
   type ChannelRow,
   emailAddresses,
+  hearsRecovery,
   type IncidentPlanInput,
   type NotifierPolicy,
   type Person,
@@ -22,6 +23,7 @@ import {
 import type { TakenRow } from './consumer.ts';
 import { fakeQuery, fakeTenant, memoryLogger } from './fakes.test-support.ts';
 import { eventOf, stepIndexOf } from './fanout.ts';
+import { INTERIM_NOTIFIER_POLICY, RECOVERY_WITHOUT_CHOICE_INTERIM } from './params.ts';
 import { type Delivery, DeliverySchema, kindOf, readMessage, roundInvalidPayload } from './payload.ts';
 
 const ORG = '01890000-0000-7000-8000-000000000001';
@@ -39,6 +41,7 @@ const policy: NotifierPolicy = {
   shiftAndQuiet: { onlyOnShiftMutesCritical: false, onlyOnShiftMutesDirectlyNamed: false, quietHoursAction: 'postpone', postponedSteps: 'spread' },
   withoutRule: 'all_verified_contacts',
   recoveryPeople: 'current_step',
+  recoveryWithoutChoice: 'deliver',
 };
 
 const channels: ChannelRow[] = [
@@ -52,6 +55,7 @@ const person = (over: Partial<Person> = {}): Person => ({
   timeZone: 'Europe/Berlin',
   rules: [],
   contacts: [{ id: CONTACT, type: 'email', value: 'me@example.test', verifiedAtMs: AT - 1000 }],
+  recovery: null,
   ...over,
 });
 
@@ -547,5 +551,92 @@ describe('a planned telegram delivery through the TelegramSender (fake database,
     expect(await t.sender.handle(taken(planned(sharedBot, 'all')), signal)).toEqual({ kind: 'sent' });
     expect(t.calls[0]?.url).toBe(`https://api.telegram.org/bot${SHARED}/sendMessage`);
     expect(t.calls[0]?.body).toMatchObject({ chat_id: CHAT });
+  });
+});
+
+// ---- T-416: the personal M5 Recovery switch ----
+
+describe('the recovery switch of a paged person (T-416)', () => {
+  const OTHER = '01890000-0000-7000-8000-0000000000b2';
+  const OTHER_CONTACT = '01890000-0000-7000-8000-0000000000c2';
+  const recovery = (over: Partial<IncidentPlanInput> = {}): IncidentPlanInput =>
+    input({
+      subject: { type: 'incident', incidentId: INCIDENT, envId: ENV, severity: 'critical', reason: 'resolved', audience: 'recovery' },
+      event: 'recovery',
+      routes: [
+        { event: 'recovery', channelId: MAIL },
+        { event: 'recovery', channelId: HOOK },
+      ],
+      ...over,
+    });
+  const who = (plan: { deliveries: readonly { payload: Delivery }[] }): string[] =>
+    plan.deliveries.map((d) => (d.payload.target.type === 'contact' ? `contact:${d.payload.target.userId}` : `channel:${d.payload.target.channelId}`));
+  const COMPANY = [`channel:${MAIL}`, `channel:${MAIL}`, `channel:${HOOK}`];
+  const people = (...list: Person[]): ReadonlyMap<string, Person> => new Map(list.map((p) => [p.userId, p]));
+
+  it('hearsRecovery: the own choice of the person rules; without one (null, absent) the policy decides', () => {
+    for (const withoutChoice of ['deliver', 'skip'] as const) {
+      expect(hearsRecovery({ recovery: true }, withoutChoice)).toBe(true);
+      expect(hearsRecovery({ recovery: false }, withoutChoice)).toBe(false);
+      expect(hearsRecovery({ recovery: null }, withoutChoice)).toBe(withoutChoice === 'deliver');
+      expect(hearsRecovery({}, withoutChoice)).toBe(withoutChoice === 'deliver');
+    }
+  });
+
+  it('INTERIM: a member who never chose hears of a recovery (the behaviour before the switch), in the policy the worker passes too', () => {
+    expect(RECOVERY_WITHOUT_CHOICE_INTERIM).toBe('deliver');
+    expect(INTERIM_NOTIFIER_POLICY.recoveryWithoutChoice).toBe('deliver');
+  });
+
+  it('switched off: no delivery to the contacts of the person, reported; the company channels of the recovery routes are paged as before', () => {
+    const off = planIncident(recovery({ people: people(person({ recovery: false })) }));
+    expect(who(off)).toEqual(COMPANY);
+    expect(off.problems).toContain('notifier.person_recovery_off');
+    // control: switched on, the same message also reaches the person
+    const on = planIncident(recovery({ people: people(person({ recovery: true })) }));
+    expect(who(on)).toEqual([...COMPANY, `contact:${USER}`]);
+    expect(on.problems).not.toContain('notifier.person_recovery_off');
+  });
+
+  it('only the person who switched it off is left out; the other paged people hear of the recovery', () => {
+    const other = person({ userId: OTHER, contacts: [{ id: OTHER_CONTACT, type: 'email', value: 'other@example.test', verifiedAtMs: AT - 1000 }] });
+    const plan = planIncident(
+      recovery({ recipients: [user, { ...user, userId: OTHER }], people: people(person({ recovery: false }), other), stepTargets: [{ type: 'user', userId: USER }, { type: 'user', userId: OTHER }] }),
+    );
+    expect(who(plan)).toEqual([...COMPANY, `contact:${OTHER}`]);
+  });
+
+  it('never chose: `deliver` pages the person, `skip` leaves them out (reported); a person who chose is not touched by the policy', () => {
+    for (const choice of [null, undefined] as const) {
+      const never = choice === null ? person({ recovery: null }) : { userId: USER, timeZone: 'Europe/Berlin', rules: [], contacts: person().contacts };
+      expect(who(planIncident(recovery({ people: people(never) })))).toEqual([...COMPANY, `contact:${USER}`]);
+      const skipped = planIncident(recovery({ people: people(never), policy: { ...policy, recoveryWithoutChoice: 'skip' } }));
+      expect(who(skipped)).toEqual(COMPANY);
+      expect(skipped.problems).toContain('notifier.person_recovery_off');
+    }
+    const chose = planIncident(recovery({ people: people(person({ recovery: true })), policy: { ...policy, recoveryWithoutChoice: 'skip' } }));
+    expect(who(chose)).toEqual([...COMPANY, `contact:${USER}`]);
+  });
+
+  it('a policy without the answer uses the interim one (deliver)', () => {
+    const older: NotifierPolicy = { routing: policy.routing, shiftAndQuiet: policy.shiftAndQuiet, withoutRule: policy.withoutRule, recoveryPeople: policy.recoveryPeople };
+    expect(older).not.toHaveProperty('recoveryWithoutChoice');
+    expect(who(planIncident(recovery({ people: people(person({ recovery: null })), policy: older })))).toEqual([...COMPANY, `contact:${USER}`]);
+    expect(who(planIncident(recovery({ people: people(person({ recovery: false })), policy: older })))).toEqual(COMPANY);
+  });
+
+  it('only a recovery reads the switch: every other message of the incident reaches a person who switched it off', () => {
+    for (const event of ['critical', 'warning', 'escalation'] as const) {
+      const routes = [{ event, channelId: MAIL }];
+      const plan = planIncident(input({ event, routes, people: people(person({ recovery: false })) }));
+      expect(who(plan)).toContain(`contact:${USER}`);
+      expect(plan.problems).not.toContain('notifier.person_recovery_off');
+    }
+  });
+
+  it('no recovery route and the only person switched off: nothing is delivered, and it is reported', () => {
+    const plan = planIncident(recovery({ routes: [], people: people(person({ recovery: false })) }));
+    expect(plan.deliveries).toEqual([]);
+    expect(plan.problems).toContain('notifier.person_recovery_off');
   });
 });

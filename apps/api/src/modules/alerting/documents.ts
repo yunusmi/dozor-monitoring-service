@@ -1,10 +1,11 @@
 // Pure rules of the documents this module saves: the routes matrix, message templates and personal notification rules. The worker reads
 // exactly what is written here (apps/worker/src/notifier/core/load.ts): routes as rows, a template body (normalised again before it is
 // rendered), steps as `[{channel, delay_s}]`, quiet hours as `{from, to}`.
+import { PERSONAL_RULE_LIMITS } from '@dozor/contracts/me';
 import { MAX_ROUTES } from '@dozor/contracts/routes';
 import { validateTemplate, validateUserRule, type RuleLimits, type TemplateChannel } from '@dozor/core/notify';
 import { ApiError } from '../../app/index.ts';
-import type { RouteRecord, UserRuleRecord, UserRuleWrite } from './store.ts';
+import { type RouteRecord, StoredDataError, type UserRuleRecord, type UserRuleWrite } from './store.ts';
 
 // ---- routes ----
 
@@ -60,10 +61,22 @@ export function templateToStore(channel: string, body: string): string {
 // ---- personal notification rules (Q-52) ----
 
 /**
- * Q-52 (owner 2026-12-01): at most 10 steps, a step delay of at most 60 min. The SAME values as PERSONAL_LIMITS of
- * apps/worker/src/notifier/core/params.ts (T-052), which skips a step over them at delivery; the API refuses them on save.
+ * Q-52 (owner 2026-12-01): at most 10 steps, a step delay of at most 60 min. The values of contracts PERSONAL_RULE_LIMITS, which the
+ * clients check before sending and apps/worker/src/notifier/core/params.ts PERSONAL_LIMITS (T-052) skips a step over at delivery; the
+ * API refuses them on save.
  */
-export const PERSONAL_LIMITS: RuleLimits = Object.freeze({ maxSteps: 10, maxDelayS: 60 * 60 });
+export const PERSONAL_LIMITS: RuleLimits = PERSONAL_RULE_LIMITS;
+
+/**
+ * The M5 Recovery switch (`recovery`, T-416) answered to a member who never chose (no row of user_notification_settings). OPEN product
+ * question (T-392 report): INTERIM `true`, today's behaviour, the same answer as `recoveryWithoutChoice: 'deliver'` of the worker
+ * (apps/worker/src/notifier/core/params.ts INTERIM_NOTIFIER_POLICY). KEEP IN STEP: the owner's answer changes both (a test of this module
+ * reads the worker's value).
+ */
+export const RECOVERY_WITHOUT_CHOICE_INTERIM: boolean = true;
+
+/** The switch in force: the stored choice, or the interim default for a member who never chose. */
+export const recoveryInForce = (stored: boolean | null, withoutChoice: boolean = RECOVERY_WITHOUT_CHOICE_INTERIM): boolean => stored ?? withoutChoice;
 
 type RuleBody = {
   readonly severity: 'warning' | 'critical';
@@ -119,17 +132,26 @@ export function userRulesToStore(rules: readonly RuleBody[]): UserRuleWrite[] {
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** The answer of stored rules; a row the contract cannot carry is left out (the worker reads what is usable of it). */
+/**
+ * The answer of stored rules. A row of another shape (steps that are not a list of objects, quiet hours that are neither null nor an
+ * object) fails closed with StoredDataError (T-416): leaving it out would show the member no rule, and the client's next PUT, which
+ * replaces the whole set, would delete it. The values themselves are checked by the response schema of the contract.
+ */
 export function userRulesAnswer(rows: readonly UserRuleRecord[]): { rules: unknown[] } {
   const SEVERITY_ORDER = ['critical', 'warning'];
   const rules = [...rows]
     .sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity))
-    .flatMap((row) => {
-      if (!Array.isArray(row.steps)) return [];
-      const steps = (row.steps as unknown[]).flatMap((s) => (isRecord(s) ? [{ channel: s['channel'], delay_s: s['delay_s'] }] : []));
+    .map((row) => {
+      const stored: unknown = row.steps;
+      if (!Array.isArray(stored)) throw new StoredDataError('the steps of a stored rule are not a list');
+      const steps = stored.map((s: unknown) => {
+        if (!isRecord(s)) throw new StoredDataError('a step of a stored rule is not an object');
+        return { channel: s['channel'], delay_s: s['delay_s'] };
+      });
       const q = row.quietHours;
-      const quiet = isRecord(q) ? { from: q['from'], to: q['to'], ...(typeof q['timezone'] === 'string' ? { timezone: q['timezone'] } : {}) } : null;
-      return [{ severity: row.severity, steps, quiet_hours: quiet, only_on_shift: row.onlyOnShift }];
+      if (q !== null && !isRecord(q)) throw new StoredDataError('the quiet hours of a stored rule are not an object');
+      const quiet = q === null ? null : { from: q['from'], to: q['to'], ...(typeof q['timezone'] === 'string' ? { timezone: q['timezone'] } : {}) };
+      return { severity: row.severity, steps, quiet_hours: quiet, only_on_shift: row.onlyOnShift };
     });
   return { rules };
 }

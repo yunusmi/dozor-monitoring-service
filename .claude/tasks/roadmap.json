@@ -16159,7 +16159,7 @@
         "apps/api/src/modules/auth/**",
         "apps/api/src/app/rate-limit.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "per-client window (IPv6 grouped by /64) shared by signup, resend and forgot",
         "process and Redis budget for mail to new addresses",
@@ -16200,7 +16200,8 @@
         "packages/crypto/src/keyring/keyring.ts",
         "packages/crypto/src/keyring/index.ts",
         "apps/api/src/modules/public/README.md",
-        "apps/web/src/features/checks/model.ts"
+        "apps/web/src/features/checks/model.ts",
+        "apps/web/src/features/checks/contract.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -16228,9 +16229,10 @@
       "owns": [
         "infra/prod/README.md",
         "infra/prod/dozor.sh",
-        "apps/worker/src/jobs/rekey/**"
+        "apps/worker/src/jobs/rekey/**",
+        "apps/worker/package.json"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "README section 9 rewritten (add as decrypt, switch, re-encrypt, remove)",
         "dozor.sh rotate-key runs the job",

@@ -1,4 +1,5 @@
-import { assertCheckBody, assertProbeBody } from './contract';
+import { CreateCheckRequest } from '@dozor/contracts/checks';
+import { assertCheckBody, assertProbeBody, type HttpCheckBody } from './contract';
 import { describe, expect, it } from 'vitest';
 import { companyNameProblem, currentVerdict, customEnv, nameFromUrl, parseAddress, PRESET_ENVS, rowProblem, savableRows, slugPreview, splitPasted, zoneProblem, type RowResult, type ServiceRow } from './rules';
 
@@ -98,8 +99,14 @@ describe('bodies are checked against the contract before sending', () => {
     const probe = { kind: 'tcp', config: { host: 'a.example.com', port: 443 }, env_id: '00000000-0000-4000-8000-0000000000b1', run_from: 'fra' } as const;
     expect(() => { assertProbeBody(probe); }).not.toThrow();
     expect(() => { assertProbeBody({ ...probe, env_id: 'x' }); }).toThrow();
-    const check = { kind: 'http', config: { method: 'GET', path: '/api', expect: { status: '2xx' } }, run_from: ['fra', 'hel'] } as const;
+    const check = { kind: 'http', config: { method: 'GET', path: '/api', expect: { status: '2xx' } }, run_from: ['fra', 'hel'], min_locations: 1 } as const;
     expect(() => { assertCheckBody(check); }).not.toThrow();
     expect(() => { assertCheckBody({ ...check, config: { ...check.config, path: 'api' } }); }).toThrow();
+  });
+
+  it('the O3 check keeps its min_locations 1 through the contract (Q-20, T-428)', () => {
+    const check: HttpCheckBody = { kind: 'http', config: { method: 'GET', path: '/api', expect: { status: '2xx' } }, run_from: ['fra', 'hel'], min_locations: 1 };
+    const parsed = CreateCheckRequest.safeParse(check);
+    expect(parsed.success && parsed.data.kind !== 'heartbeat' ? parsed.data.min_locations : 'refused').toBe(1);
   });
 });

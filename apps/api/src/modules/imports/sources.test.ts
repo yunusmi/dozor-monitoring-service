@@ -1,8 +1,9 @@
 // The parsers of every source: what is found, what is planned, what is skipped and why; malformed, huge and edge exports.
+import { CreateCheckRequest } from '@dozor/contracts/checks';
 import { describe, expect, it } from 'vitest';
 import { FormatError } from './json.ts';
 import { MAX_EXPRESSION_CHARS, MAX_OBJECTS, MAX_PEOPLE, MAX_PLANNED, MAX_PLANNED_CHECKS, MAX_PROMQL_CHARS } from './limits.ts';
-import { cleanName, intervalOf, timeoutOf } from './model.ts';
+import { cleanName, type Discovery, intervalOf, timeoutOf } from './model.ts';
 import { localParts } from './pagerduty.ts';
 import { probesOf } from './promql.ts';
 import { statusOf } from './kuma.ts';
@@ -51,7 +52,7 @@ describe('Uptime Kuma', () => {
     expect(d.services).toHaveLength(1);
     const [service] = d.services;
     expect(service).toMatchObject({ name: 'API', type: 'http', baseUrl: 'https://api.example.com' });
-    expect(service?.checks[0]?.body).toEqual({ kind: 'http', config: { method: 'GET', path: '/health?x=1', expect: { status: '2xx' } }, interval_s: 60, timeout_ms: 48_000, run_from: ['fra', 'hel'], min_locations: 2 });
+    expect(service?.checks[0]?.body).toEqual({ kind: 'http', config: { method: 'GET', path: '/health?x=1', expect: { status: '2xx' } }, interval_s: 60, timeout_ms: 48_000, run_from: ['fra', 'hel'], min_locations: 1 });
     expect(d.skipped.map((s) => [s.kind, s.name])).toEqual([['notification', 'tg']]);
     expect(d.skipped[0]?.reason).toContain('credentials');
     // nothing of the notification config reaches the discovery
@@ -191,6 +192,44 @@ describe('PromQL probes', () => {
     }
     expect(refused).toBeInstanceOf(FormatError);
     expect(refused instanceof FormatError ? refused.problem : null).toBe('too_large');
+  });
+});
+
+describe('quorum of imported checks (Q-20, T-428)', () => {
+  // v1 has one probe location: a check that needs 2 failing cloud locations never confirms a failure.
+  const bodies = (d: Discovery) => d.services.flatMap((s) => s.checks.map((c) => c.body));
+  const all = [
+    ...bodies(
+      file('uptime-kuma', {
+        monitorList: [
+          { name: 'web', type: 'http', url: 'https://w.example.com/h', active: true },
+          { name: 'db', type: 'port', hostname: 'db.example.com', port: 5432, active: true },
+          { name: 'dns', type: 'dns', hostname: 'example.com', dns_resolve_type: 'A', active: true },
+        ],
+      }),
+    ),
+    ...bodies(
+      discoverDocuments('prometheus', [
+        { groups: [{ name: 'g', rules: [{ alert: 'Down', expr: 'probe_success{instance="https://a.example.com/x"} == 0' }, { alert: 'Cert', expr: 'probe_ssl_earliest_cert_expiry{instance="s.example.com:8443"} - time() < 86400' }] }] },
+        { status: 'success', data: { activeTargets: [{ discoveredLabels: { __param_target: 'mq.example.com:5672', __param_module: 'tcp_connect' }, scrapeUrl: 'http://bb:9115/probe' }] } },
+      ]),
+    ),
+    ...bodies(discoverDocuments('grafana', [[{ uid: 'd', title: 'Down', data: [{ refId: 'A', datasourceUid: 'p', model: { expr: 'probe_success{instance="https://g.example.com/"} == 0' } }] }]])),
+  ];
+
+  it('every source plans its checks from fra and hel, confirmed by one location', () => {
+    expect(new Set(all.map((b) => b['kind']))).toEqual(new Set(['http', 'tcp', 'dns', 'ssl']));
+    for (const body of all) {
+      expect(body['run_from'], JSON.stringify(body)).toEqual(['fra', 'hel']);
+      expect(body['min_locations'], JSON.stringify(body)).toBe(1);
+    }
+  });
+
+  it('the checks contract keeps the 1 the import sends', () => {
+    for (const body of all) {
+      const parsed = CreateCheckRequest.safeParse(body);
+      expect(parsed.success && parsed.data.kind !== 'heartbeat' ? parsed.data.min_locations : 'refused', JSON.stringify(body)).toBe(1);
+    }
   });
 });
 

@@ -121,9 +121,11 @@ Ownership transfer (T-383, BUSINESS_LOGIC 1; API.md names no route, the path is 
   - Letters: `OWNERSHIP_MAIL` (module option `ownershipMail`, default `OutboxOwnershipMail`) writes two outbox rows of kind
     `ownership_email` in the transaction of the transfer, payload `{v: 1, recipient: previous_owner|new_owner, previousOwnerId,
     newOwnerId, locale}` (locale of the recipient's account; no address, no name). A failed insert fails the transfer (rolls back).
-    NOT YET DEPLOYABLE: the kind needs a migration of packages/database (outbox_kind_check, a payload CHECK, OUTBOX_KINDS) and a
-    sender in apps/worker/src/notifier; deploy order: migration, worker, API. Until the migration the shipped default makes every
-    transfer fail (500) on the CHECK.
+    The kind comes with T-427 (migration 0004-20: outbox_kind_check, a payload CHECK, OUTBOX_KINDS; the sender in
+    apps/worker/src/notifier). Deploy order: migration 0004-20 → the worker → the API. Without the migration the shipped default makes
+    every transfer fail (500) on the CHECK, so T-420 merges only after T-427.
+  - Idempotency: the factor (`current_password`, `code`, `backup_code`) is not part of the stored request hash (UNHASHED_BODY_FIELDS
+    of app/idempotency.ts; which factor was sent still counts).
 
 Tests: `pnpm --filter @dozor/api exec vitest run src/modules/orgs` (unit) and, with two slots,
 `DOZOR_IT_DATABASES=dozor_tNNN,dozor_tNNNb pnpm exec vitest run --config test/vitest.integration.config.ts src/modules/orgs` in `apps/api`.

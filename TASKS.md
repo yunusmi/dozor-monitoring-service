@@ -379,7 +379,7 @@
 |---|---|---|---|---|---|---|
 | T-080 | API deploys and maintenance (split from T-080; SLO and analytics are T-149) | backend | T-015 | ⚙️ CONFIGURED | review ACCEPT; adaptation review ACCEPT (aa63bc6e598cb5526); merged 38ca5a3 with T-165 lock order; after main merge api 344/344, tc/lint clean, integration 108/108 on t080; check-diff OK 13 files; en… |  |
 | T-081 | Web SLO N1, analytics I2, deploys K5, metrics K3, maintenance X4 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a854324773696ea62, da60bd2); merged ecf1e22; deploys tests red on main after the merge with T-115 (stale fixtures or session change), fixed in T-138; minors in T-135 |  |
-| T-082 | AI summary and postmortem draft | backend | T-055 | ⬜ TODO |  |  |
+| T-082 | AI summary and postmortem draft | backend | T-055 | 🟡 IN_PROGRESS |  |  |
 | T-083 | Web postmortem N3 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a8ffac48ffba16992) at ebfb8c1; merged 29a12a6; postmortem 50/50, build OK, dist grep 0 hits; web lint/typecheck on main OK; full web suite on main has pre-existing failures tra… |  |
 | T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032, T-060, T-061, T-090 | ⚙️ CONFIGURED |  |  |
 | T-085 | Web import Q3 and integrations | frontend | T-027, T-084 | ⚙️ CONFIGURED |  |  |
@@ -436,7 +436,6 @@ Closed: 46 — `tasks.mjs render --scope all`
 - **Q-09** Uptime strip: 90 days (A1 header, README) but 45 bars drawn; EN1 says "45 days". One bar = 2 days? Also: where bars are anchored, worst day or average, how today (not finished) looks With fixed 2-day bars the strip has 45 or 46 bars depending on the day
 - **Q-11** Telegram: one shared Dozor bot or a bot token per company (S6 shows secret telegram-bot-token, G3 shows @padel_alerts_bot)?
 - **Q-12** Leaked-password check: external HIBP k-anonymity API or an offline list? Matters for the RU region
-- **Q-13** AI summary: which model, and where does it run for the RU region? (owner open question from CONTEXT.md)
 - **Q-14** X2 "Sign-in only via" (SSO enforcement) is drawn, but SSO is planned for later. Hide in v1?
 - **Q-16** Severity raise Warning -> Critical on an open incident (I1 INC-144): not described in BUSINESS_LOGIC. Same incident, immediate notification?
 - **Q-17** Domain dozor.dev and store names are not verified (CONTEXT.md). Email provider, APNs and FCM accounts: which?

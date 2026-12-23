@@ -18,7 +18,7 @@ Interim choices are already built and recorded in docs/DECISIONS.md; each item s
 Full texts of Q-NN are in `.claude/tasks/roadmap.json` (`questions`; 102 of 122 open). The owner answers later; this list is the order.
 
 **Blocking a task (the task cannot start without the answer):**
-- Q-13 (T-082 AI summary, T-235 AI postmortem draft): which AI model, and where it runs for the RU region.
+- ~~Q-13~~ answered 2026-12-23: ru → YandexGPT, eu → Claude, off without keys (T-082, T-235).
 - Q-24 + Q-98 (T-197, T-198, T-207 operator panel): where operator credentials live; how the operator reads across companies under FORCE RLS (recommended: a new login role with audited read-only views).
 - Q-46 (T-167 web screens against the real API): how the company is chosen on paths without {org}, cookie vs token clients, API token scopes, missing endpoints.
 - Q-06 (T-353): checks on a domain whose confirmation was revoked: (a) pause them, recommended; (b) keep running; (c) keep the confirmation.

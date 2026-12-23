@@ -101,7 +101,8 @@
     {
       "id": "Q-13",
       "text": "AI summary: which model, and where does it run for the RU region? (owner open question from CONTEXT.md)",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-23: recommendation accepted: a provider interface over plain HTTP (no new dependency); region ru uses YandexGPT (Yandex Cloud Foundation Models, data stays in RU), region eu uses Claude (Anthropic API); without provider keys in the environment the AI is off (code tested on a fake provider, AI controls hidden); the company switch orgs.ai_enabled turns it off per company."
     },
     {
       "id": "Q-14",
@@ -3166,22 +3167,26 @@
       ],
       "owns": [
         "apps/api/src/modules/ai/**",
-        "apps/worker/src/ai/**"
+        "apps/worker/src/ai/**",
+        "apps/api/src/modules/incidents/**",
+        "apps/web/src/features/incidents/**",
+        "packages/contracts/src/incidents/**",
+        "packages/contracts/src/ai/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "only data of this incident",
         "untrusted content isolated",
         "company switch",
-        "blocked by Q-13",
+        "Q-13 answered 2026-12-23: provider interface over HTTP, ru=YandexGPT, eu=Claude, off without keys",
         "the screens of T-083 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T09:59:26.947Z"
     },
     {
       "id": "T-083",
@@ -8648,7 +8653,9 @@
       ],
       "status": "TODO",
       "acceptance": [
-        "blocked by Q-99 (which page) and the AI provider decision for the draft"
+        "Q-13 answered 2026-12-23 (same provider as T-082); Q-99 settled by T-268",
+        "draft from the incident timeline only",
+        "tests"
       ],
       "evidence": [],
       "review": null,

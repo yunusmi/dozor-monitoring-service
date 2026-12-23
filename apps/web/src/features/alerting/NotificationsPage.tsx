@@ -63,10 +63,10 @@ const RouterButtonLink = createLink(ButtonLink);
  * The fixed sentences of a failed channel test (API alerting/channel-test.ts TEST_ERRORS, channels-test-all.ts TEST_ALL_FAILED); they
  * live in the API, not in @dozor/contracts, so no test can compare this table with them. The answer carries no code, so the exact
  * sentence is the stable key; each has its own text in both locales. A sentence this table does not know (a newer server) gets one
- * generic text: the server's English is never shown inside the Russian screen.
+ * generic text: the server's English is never shown inside the Russian screen. The refusal of a webhook address is not here: it names
+ * the ports the server allows, see refusalText.
  */
 const TEST_ERROR_CODES: ReadonlyMap<string, TestErrorCode> = new Map<string, TestErrorCode>([
-  ['the address of the webhook is not allowed for a test (https on port 443 to a public address only)', 'refused'],
   ['the webhook did not answer', 'unreachable'],
   ['the webhook answered with a status other than 2xx', 'status'],
   ['a test of this channel type is not available yet', 'unsupported'],
@@ -92,14 +92,47 @@ const TEST_ERROR_CODES: ReadonlyMap<string, TestErrorCode> = new Map<string, Tes
 ]);
 
 type TestErrorCode =
-  | 'refused' | 'unreachable' | 'status' | 'unsupported' | 'sharedBot' | 'chatUnconfirmed' | 'timedOut' | 'secret' | 'botRefused'
+  | 'unreachable' | 'status' | 'unsupported' | 'sharedBot' | 'chatUnconfirmed' | 'timedOut' | 'secret' | 'botRefused'
   | 'botUnreachable' | 'chatMalformed' | 'chatRefused' | 'telegramBusy' | 'telegramUnreachable' | 'mailOff' | 'emailNoMember'
   | 'emailSomeSkipped' | 'cooldown' | 'mailFailed' | 'mailBusy' | 'notRun' | 'pushNoDevice';
+
+/**
+ * The refusal of a webhook address (API alerting/webhook-ports.ts webhookRefusal, T-450) is one frame around the ports the server
+ * allows: nothing (any port, the default), "on port 443" (the sentence before T-450), "on ports 443, 8000-8100", or "on the allowed
+ * ports" when the list is too long to name.
+ */
+const REFUSAL_HEAD = 'the address of the webhook is not allowed for a test (https ';
+const REFUSAL_TAIL = 'to a public address only)';
+/** The named ports: single ports and ranges, ", " between them; at most this long (the API names up to 120 characters). */
+const NAMED_PORTS = /^on ports? (\d{1,5}(?:-\d{1,5})?(?:, \d{1,5}(?:-\d{1,5})?)*) $/;
+const MAX_NAMED_PORTS = 200;
+
+/** Every number of a port list is a port (1..65535) and every range goes up: otherwise the list is not shown. */
+function portsAreSane(list: string): boolean {
+  return list.split(', ').every((item) => {
+    const [from, to] = item.split('-').map(Number);
+    const last = to ?? from;
+    return from !== undefined && last !== undefined && from >= 1 && last <= 65_535 && from <= last;
+  });
+}
+
+/** The refusal of a webhook address in our words; null when `error` is not that refusal. */
+function refusalText(t: T, error: string): string | null {
+  if (error.length < REFUSAL_HEAD.length + REFUSAL_TAIL.length || !error.startsWith(REFUSAL_HEAD) || !error.endsWith(REFUSAL_TAIL)) return null;
+  const where = error.slice(REFUSAL_HEAD.length, error.length - REFUSAL_TAIL.length);
+  if (where === '') return t('testErr_refused');
+  const ports = where.length <= MAX_NAMED_PORTS ? NAMED_PORTS.exec(where)?.[1] : undefined;
+  // "on the allowed ports", or ports this version cannot read: still the refusal, without naming them
+  return ports !== undefined && portsAreSane(ports) ? t('testErr_refusedPorts', { ports }) : t('testErr_refusedAllowedPorts');
+}
 
 /** Why a channel test failed, in our words; '' when the server named no reason. */
 export function testErrorText(t: T, error: string | null): string {
   if (error === null || error.trim() === '') return '';
-  const code = TEST_ERROR_CODES.get(error.trim());
+  const text = error.trim();
+  const refusal = refusalText(t, text);
+  if (refusal !== null) return refusal;
+  const code = TEST_ERROR_CODES.get(text);
   return code === undefined ? t('testErrOther') : t(`testErr_${code}`);
 }
 

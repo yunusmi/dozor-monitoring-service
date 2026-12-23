@@ -14086,9 +14086,10 @@
       "owns": [
         "packages/contracts/src/oncall/**",
         "apps/api/src/modules/oncall/**",
-        "apps/web/src/features/oncall/**"
+        "apps/web/src/features/oncall/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "edit endpoint with version check",
         "web editor",
@@ -15613,21 +15614,34 @@
       ],
       "owns": [
         "packages/contracts/src/checks/**",
-        "apps/web/src/features/checks/**",
-        "packages/contracts/src/endpoint-table.ts"
+        "apps/web/src/features/checks/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "contract default 1, existing checks unchanged",
         "K1 and the check list warn when run_from locations < min_locations",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 14b294c3; contracts 412, web checks 303, web 2855; gate-main22 GREEN on 14b294c3"
+      ],
+      "review": "reviewer APPROVED (minors in docs/MINORS.md, follow-up T-428)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T11:34:41.750Z"
+      "claimedAt": "2026-12-23T11:34:41.750Z",
+      "verification": {
+        "gate": null,
+        "waived": "manual-only checks (yaml, helm, Android, prod compose) skipped by the gate on this laptop",
+        "review": "reviewer APPROVED (minors in docs/MINORS.md, follow-up T-428)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T12:32:50.096Z"
+      }
     },
     {
       "id": "T-424",
@@ -15781,6 +15795,38 @@
       "evidence": [],
       "review": null,
       "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-429",
+      "phase": 1,
+      "priority": "P2",
+      "title": "On-call: edit the schedule handover (weekday and time) without re-creating the schedule (found during T-387 review; BUSINESS_LOGIC 5 lists 'время передачи' with the layer settings; blocked by owner question Q-139 on how the rotation anchor moves)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-387"
+      ],
+      "owns": [
+        "packages/contracts/src/oncall/**",
+        "apps/api/src/modules/oncall/**",
+        "apps/web/src/features/oncall/**"
+      ],
+      "status": "BLOCKED",
+      "acceptance": [
+        "PATCH /schedules/{id} handoff_dow/handoff_time with a version check under the schedule lock",
+        "the anchor moves by the Q-139 rule",
+        "Q-40 re-checked",
+        "R1 control",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [
+        "owner question Q-139 (how the rotation anchor moves when the handover changes)"
+      ],
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null

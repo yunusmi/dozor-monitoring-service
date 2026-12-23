@@ -279,10 +279,15 @@
 | T-401 | BL 2 / K2 traffic-found dependencies (owner answer Q-125, 2026-12-21): an unconfirmed dependency edge (source traffic) when a host:port from the agent discovery matches an address of another service … | backend |  | ⚙️ CONFIGURED | review r1 changes, r2 CONFIRMED; 425d3dee api unit 1475, agents IT 38/38 on t401a/b, gate --base main GREEN |  |
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 | T-425 | E-mail the previous account when its Telegram moves to another Dozor account (owner answer Q-136, 2026-12-23; found during T-371) | backend | T-371, T-427 | 🔍 IN_REVIEW |  |  |
-| T-434 | Mail abuse limits on public auth routes (found during T-121): a per-client window shared by signup, verify-email resend and password forgot, a global budget for mail to new addresses, and the same ti… | backend |  | 🔍 IN_REVIEW |  |  |
-| T-437 | Manual incidents read the escalation policy in one statement (found during the T-275 review): apps/api incidents/policy.ts readPolicy still reads head and steps in two statements, so a concurrent PAT… | backend |  | 🔍 IN_REVIEW |  |  |
 | T-438 | Cluster-wide mail budget in Redis for auth mail (found during T-434 review): the per-process budget becomes shared across API replicas; needs a Redis connection in apps/api (Q-146) | backend | T-434 | ⛔ BLOCKED |  | Q-146: Redis client in apps/api is a new dependency for the package |
-| T-439 | Cap status-page subscription mail (found during T-434 review): public/mail.ts has no per-process share and no global budget, so it can take all mailer slots and mail strangers at 20 per client per ho… | backend | T-435 | 🟡 IN_PROGRESS |  |  |
+| T-439 | Cap status-page subscription mail (found during T-434 review): public/mail.ts has no per-process share and no global budget, so it can take all mailer slots and mail strangers at 20 per client per ho… | backend | T-435 | 🔍 IN_REVIEW |  |  |
+| T-440 | Review minors B1 (owner permission 2026-12-23): web notifications page and channel dialog polish from docs/MINORS.md (T-341, T-316, T-344, T-433) | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-441 | Review minors B2 (owner permission 2026-12-23): web on-call page polish from docs/MINORS.md (T-344, T-351, T-367, T-386, T-261) | frontend |  | ⬜ TODO |  |  |
+| T-442 | Review minors B3 (owner permission 2026-12-23): web services history and delete fixes from docs/MINORS.md (T-343, T-389, T-352) | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-443 | Review minors B4 (owner permission 2026-12-23): web onboarding, verify-email and imports texts from docs/MINORS.md (T-205, T-244, T-321, T-391) | frontend |  | ⬜ TODO |  |  |
+| T-444 | Review minors B5 (owner permission 2026-12-23): web demo incident dates (urgent, INC-143 leaves the 30-day list on 2026-12-24), audit labels, search and small fixes from docs/MINORS.md | frontend |  | 🔍 IN_REVIEW |  |  |
+| T-445 | Review minors B6 (owner permission 2026-12-23): Android incident and service polish from docs/MINORS.md (T-395, T-404, T-398, T-405) | mobile |  | ⬜ TODO |  |  |
+| T-446 | Channel test e-mails get their own share of the API mailer (found during the T-439 review): alerting/channel-test.ts sends up to 4 test letters at once (TEST_CAPS perProcess 4) on the same 8-send mai… | backend | T-439 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -409,10 +414,9 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
-| T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | 🟡 IN_PROGRESS |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 78 — `tasks.mjs render --scope all`
+Closed: 81 — `tasks.mjs render --scope all`
 
 ## Open questions
 

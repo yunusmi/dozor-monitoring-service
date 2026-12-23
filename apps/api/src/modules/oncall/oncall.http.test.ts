@@ -33,10 +33,15 @@ const rec: ScheduleRecord = {
   layers: [{ id: id(200), kind: 'primary', rotationDays: 7, members: [A, B, C], offsetDays: 0, restrictions: null }],
 };
 
+const ENGINEER = id(4);
+const VIEWER = id(5);
+
 const members: Record<string, TestMember> = {
   [A]: { role: 'owner', envScope: null },
   [B]: { role: 'admin', envScope: null },
   [C]: { role: 'admin', envScope: null },
+  [ENGINEER]: { role: 'engineer', envScope: null },
+  [VIEWER]: { role: 'viewer', envScope: null },
 };
 
 /**
@@ -49,14 +54,33 @@ interface Scene {
   insertedAt: number;
   swap: SwapRecord | null;
   handledMeanwhile: boolean;
+  /** The schedule findSchedule answers (null: the default `rec`). */
+  schedule: ScheduleRecord | null;
+  /** deleteOverride finds the row gone (a writer the lock did not stop). */
+  goneAtDelete: boolean;
   readonly closed: string[];
   readonly inserted: NewOverride[];
   readonly outbox: unknown[];
   readonly swaps: NewSwap[];
   readonly reordered: (readonly string[])[];
+  readonly deleted: string[];
 }
 
-const scene: Scene = { stored: [], notEnded: null, insertedAt: NOW, swap: null, handledMeanwhile: false, closed: [], inserted: [], outbox: [], swaps: [], reordered: [] };
+const scene: Scene = {
+  stored: [],
+  notEnded: null,
+  insertedAt: NOW,
+  swap: null,
+  handledMeanwhile: false,
+  schedule: null,
+  goneAtDelete: false,
+  closed: [],
+  inserted: [],
+  outbox: [],
+  swaps: [],
+  reordered: [],
+  deleted: [],
+};
 
 const unused = (): never => {
   throw new FoundationError('oncall http test: not used by these routes');
@@ -66,7 +90,7 @@ const store: OnCallStore = {
   lockCompany: unused,
   countSchedules: unused,
   listSchedules: unused,
-  findSchedule: (_t, sid) => Promise.resolve(sid === SCHEDULE ? rec : null),
+  findSchedule: (_t, sid) => Promise.resolve(sid === SCHEDULE ? (scene.schedule ?? rec) : null),
   insertSchedule: unused,
   updateLayerMembers: (_t, _layerId, list) => {
     scene.reordered.push([...list]);
@@ -77,6 +101,12 @@ const store: OnCallStore = {
   insertOverride: (_t, o) => {
     scene.inserted.push(o);
     return Promise.resolve({ ...o, createdAt: new Date(scene.insertedAt) });
+  },
+  findOverride: (_t, sid, oid) => Promise.resolve(scene.stored.find((o) => o.scheduleId === sid && o.id === oid) ?? null),
+  deleteOverride: (_t, sid, oid) => {
+    if (scene.goneAtDelete || !scene.stored.some((o) => o.scheduleId === sid && o.id === oid)) return Promise.resolve(false);
+    scene.deleted.push(oid);
+    return Promise.resolve(true);
   },
   membersAmong: (_t, ids) => Promise.resolve(new Set(ids.filter((u) => members[u] !== undefined))),
   unlimitedAdmins: unused,
@@ -144,6 +174,9 @@ describe('on-call routes with an in-memory store', () => {
     scene.insertedAt = NOW;
     scene.swap = null;
     scene.handledMeanwhile = false;
+    scene.schedule = null;
+    scene.goneAtDelete = false;
+    scene.deleted.length = 0;
     scene.closed.length = 0;
     scene.inserted.length = 0;
     scene.outbox.length = 0;
@@ -304,6 +337,144 @@ describe('on-call routes with an in-memory store', () => {
     expect(changed.status).toBe(200);
     expect(scene.reordered).toEqual([[C, B, A]]);
     expect(audits).toHaveLength(1);
+  });
+
+  describe('the version of a rotation order (T-367)', () => {
+    const reorder = (body: Record<string, unknown>) => call(base, `/api/v1/schedules/${SCHEDULE}/layers/primary`, { method: 'PATCH', user: ENGINEER, body });
+
+    it('the order the client read is stored: the change is made and audited', async () => {
+      const answer = await reorder({ members: [C, B, A], expected_members: [A, B, C] });
+      expect(answer.status).toBe(200);
+      expect(scene.reordered).toEqual([[C, B, A]]);
+      expect(audits).toHaveLength(1);
+    });
+
+    it('a stale version is refused with 409 conflict at body.expected_members; nothing written, nothing audited', async () => {
+      // another order, the same people in another order, a prefix, one more, a repeat in place of another
+      for (const expected of [[B, A, C], [A, B], [A, B, C, A], [A, B, B], [C]]) {
+        const answer = await reorder({ members: [C, B, A], expected_members: expected });
+        expect(answer.status, JSON.stringify(expected)).toBe(409);
+        expect(answer.body, JSON.stringify(expected)).toMatchObject({ error: { code: 'conflict', field: 'body.expected_members' } });
+      }
+      expect(scene.reordered).toEqual([]);
+      expect(audits).toEqual([]);
+    });
+
+    it('the version is checked before anything else of the request is judged', async () => {
+      // a stranger in the new order would be validation_failed; the stale version answers first
+      const answer = await reorder({ members: [id(99)], expected_members: [B, A, C] });
+      expect(errorCode(answer)).toBe('conflict');
+    });
+
+    it('without a version (clients before T-367) the last save wins', async () => {
+      expect((await reorder({ members: [B, C, A] })).status).toBe(200);
+      expect(scene.reordered).toEqual([[B, C, A]]);
+    });
+
+    it('a malformed version is refused by the contract', async () => {
+      for (const bad of [[], ['x'], null, A]) {
+        const answer = await reorder({ members: [C, B, A], expected_members: bad });
+        expect(answer.status, JSON.stringify(bad)).toBe(400);
+      }
+      expect(scene.reordered).toEqual([]);
+    });
+  });
+
+  describe('deleting an override (T-367)', () => {
+    const remove = (overrideId: string, user = ENGINEER, schedule = SCHEDULE) =>
+      call(base, `/api/v1/schedules/${schedule}/overrides/${overrideId}`, { method: 'DELETE', user });
+
+    it('an engineer deletes a future override: 204 without a body, deleted, audited with the override as before', async () => {
+      scene.stored = [override(B, NOW - 1_000, 300)];
+      const answer = await remove(id(300));
+      expect(answer.status).toBe(204);
+      expect(scene.deleted).toEqual([id(300)]);
+      expect(audits).toHaveLength(1);
+      expect(audits[0]).toMatchObject({
+        action: 'schedules.overrides.delete',
+        objectType: 'schedule_override',
+        objectId: id(300),
+        actorId: ENGINEER,
+        diff: { before: { id: id(300), user_id: B, starts_at: iso(MONDAY) } },
+      });
+    });
+
+    it('an admin and the owner may delete; a viewer may not (403, nothing deleted, nothing audited)', async () => {
+      scene.stored = [override(B, NOW - 1_000, 300)];
+      const refused = await remove(id(300), VIEWER);
+      expect(refused.status).toBe(403);
+      expect(scene.deleted).toEqual([]);
+      expect(audits).toEqual([]);
+      expect((await remove(id(300), B)).status).toBe(204);
+      expect((await remove(id(300), A)).status).toBe(204);
+    });
+
+    it('a swap override can be deleted too', async () => {
+      scene.stored = [{ ...override(B, NOW - 1_000, 300), kind: 'swap', swapId: SWAP }];
+      expect((await remove(id(300))).status).toBe(204);
+      expect(audits).toHaveLength(1);
+      expect(audits[0]).toMatchObject({ diff: { before: { kind: 'swap', swap_request_id: SWAP } } });
+    });
+
+    it('an override that ended exactly now is kept (409 invalid_state); one that ends a millisecond later is running and goes', async () => {
+      scene.stored = [override(B, NOW - 5 * DAY, 300, NOW - DAY, NOW), override(B, NOW - 5 * DAY, 301, NOW - DAY, NOW + 1)];
+      const ended = await remove(id(300));
+      expect(ended.status).toBe(409);
+      expect(ended.body).toMatchObject({ error: { code: 'invalid_state', field: 'params.override_id' } });
+      expect(scene.deleted).toEqual([]);
+      expect(audits).toEqual([]);
+      expect((await remove(id(301))).status).toBe(204);
+      expect(scene.deleted).toEqual([id(301)]);
+    });
+
+    it('no such override, one of another schedule, no such schedule: 404, nothing deleted', async () => {
+      scene.stored = [{ ...override(B, NOW - 1_000, 300), scheduleId: id(101) }];
+      for (const answer of [await remove(id(300)), await remove(id(301)), await remove(id(300), ENGINEER, id(101))]) {
+        expect(answer.status).toBe(404);
+        expect(errorCode(answer)).toBe('not_found');
+      }
+      expect(scene.deleted).toEqual([]);
+      expect(audits).toEqual([]);
+    });
+
+    it('a row gone between the read and the delete is 404, never audited', async () => {
+      scene.stored = [override(B, NOW - 1_000, 300)];
+      scene.goneAtDelete = true;
+      const answer = await remove(id(300));
+      expect(answer.status).toBe(404);
+      expect(audits).toEqual([]);
+    });
+
+    it('Q-40: a deletion that would put one person on both layers at once is refused (409); with another reserve it goes', async () => {
+      // A is primary and reserve all the time; B's override on Monday is what keeps them apart there
+      const layers = (reserve: string): ScheduleRecord['layers'] => [
+        { id: id(200), kind: 'primary', rotationDays: 7, members: [A], offsetDays: 0, restrictions: null },
+        { id: id(201), kind: 'secondary', rotationDays: 7, members: [reserve], offsetDays: 0, restrictions: null },
+      ];
+      scene.schedule = { ...rec, layers: layers(A) };
+      scene.stored = [override(B, NOW - 1_000, 300)];
+      const refused = await remove(id(300));
+      expect(refused.status).toBe(409);
+      expect(refused.body).toMatchObject({ error: { code: 'invalid_state', field: 'params.override_id' } });
+      expect(scene.deleted).toEqual([]);
+      expect(audits).toEqual([]);
+      scene.schedule = { ...rec, layers: layers(C) };
+      expect((await remove(id(300))).status).toBe(204);
+    });
+
+    it('a remaining range touched by more overrides than are read is refused (409) instead of judged on the newest 2000', async () => {
+      scene.stored = [...manyOverrides(2000), override(B, NOW - 1_000, 300)];
+      const refused = await remove(id(300));
+      expect(refused.status).toBe(409);
+      expect(refused.body).toMatchObject({ error: { code: 'invalid_state', field: 'params.override_id' } });
+      expect(scene.deleted).toEqual([]);
+      scene.stored = [...manyOverrides(1999), override(B, NOW - 1_000, 300)];
+      expect((await remove(id(300))).status).toBe(204);
+    });
+
+    it('a malformed id is refused by the contract', async () => {
+      expect((await remove('not-a-uuid')).status).toBe(400);
+    });
   });
 
   describe('decline and cancel (T-261)', () => {

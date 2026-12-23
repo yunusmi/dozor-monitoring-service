@@ -274,7 +274,7 @@
 | T-367 | On-call overrides and rotations (owner accepted the T-351 recommendations, 2026-12-20): DELETE /schedules/{id}/overrides/{id} (admin/engineer, audited) with a delete action in the web; PATCH layers c… | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-369 | Swap requests and shift reminders are delivered after quiet hours instead of dropped (owner accepted the T-340 recommendation, 2026-12-20) | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT (no blockers); ead9151f worker unit 1369, IT t369a 15/15, gate GREEN; minors in docs/MINORS.md |  |
 | T-370 | Telegram bot_token secret references count as uses of the secret (owner accepted the T-177 recommendation, 2026-12-20): delete/rename/retype guarded like webhook signing secrets | backend |  | ⚙️ CONFIGURED | 1e0451bf; unit 120/120 (reviewer, merged with main), IT secrets+alerting 81/81 (executor), gate GREEN in WT |  |
-| T-371 | Telegram link: the last account owns a Telegram id and the /start reply names the account masked (owner accepted the T-302 recommendation, 2026-12-20) | backend |  | ⬜ TODO |  |  |
+| T-371 | Telegram link: the last account owns a Telegram id and the /start reply names the account masked (owner accepted the T-302 recommendation, 2026-12-20) | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-372 | Shared Telegram bot with chat ownership proof (owner accepted the Q-114 proposal, 2026-12-20): a shared-bot channel is saved only after the bot is in the chat and a one-time code is confirmed inside … | backend | T-371 | ⬜ TODO |  |  |
 | T-373 | Android FCM pushes (owner approved the Q-115 dependency, 2026-12-20): firebase-messaging via firebase-bom, the Google services Gradle plugin, the messaging service behind the existing alerts interface | mobile |  | ⚙️ CONFIGURED | 70c44569; demo unit 364 / 0 fail, live tests+assemble OK (executor, this laptop); check-diff OK; gate GREEN |  |
 | T-375 | Web defects found by the E2E run (found during T-120): D5 empty-state CTAs /schedules/new and /agents/new lead to 404; D7 the SLO dialog sends limit/cursor to GET /services/{id}/checks (400); D4 Forb… | frontend |  | ⚙️ CONFIGURED | bc99cd60; web unit 2306, reviewer targeted 490/490 on the merged branch; check-diff OK; gate GREEN |  |
@@ -283,7 +283,7 @@
 | T-383 | BL 1: owner transfers company ownership (core org.transfer_ownership exists; no contract, route or screen) (handoff gap, coverage re-audit 2026-12-21) | backend | T-382 | 🟡 IN_PROGRESS |  |  |
 | T-385 | Snooze mutes only non-critical notices (owner answer Q-40); SNOOZE_INTERIM mutes critical repeats and escalation too (handoff gap, coverage re-audit 2026-12-21) | backend | T-369 | ⚙️ CONFIGURED | review r1 ACCEPT; 115b1460 worker unit 1371, escalation IT 19/19 on t385a, gate --base main GREEN |  |
 | T-387 | On-call: edit layer settings (rotation length, handover time, restrictions) - API endpoint and web R1 (handoff gap, coverage re-audit 2026-12-21) | backend | T-386, T-367 | ⬜ TODO |  |  |
-| T-398 | Android: status-page update from the incident, incident sparkline and M4 24 h chart (p95, uptime), shift export to calendar (handoff gap, coverage re-audit 2026-12-21) | mobile | T-397 | 🟡 IN_PROGRESS |  |  |
+| T-398 | Android: status-page update from the incident, incident sparkline and M4 24 h chart (p95, uptime), shift export to calendar (handoff gap, coverage re-audit 2026-12-21) | mobile | T-397 | 🔍 IN_REVIEW | fb19e65d + 02350a94; demo 690 / live 610 unit tests green, both debug APKs built |  |
 | T-399 | iOS parity (needs a Mac): X-Dozor-Org and company picker, token refresh and server sign-out, QR sign-in, status-page update, charts, calendar, persistent offline cache, recipient guard (handoff gap, … | mobile |  | ⛔ BLOCKED |  | no Mac (owner sold it, 2026-12-14) |
 | T-401 | BL 2 / K2 traffic-found dependencies (owner answer Q-125, 2026-12-21): an unconfirmed dependency edge (source traffic) when a host:port from the agent discovery matches an address of another service … | backend |  | ⚙️ CONFIGURED | review r1 changes, r2 CONFIRMED; 425d3dee api unit 1475, agents IT 38/38 on t401a/b, gate --base main GREEN |  |
 | T-403 | Android QR sign-in with the Google code scanner (owner answer Q-126, 2026-12-21; new dependency play-services-code-scanner approved) | mobile | T-398 | ⬜ TODO |  |  |
@@ -292,7 +292,7 @@
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 | T-410 | POST /checks/test through an agent: agent protocol check.test / test.result with a request id, agent runs a draft once, API relays and waits (split from T-384; the run_now relay cannot carry a draft) | backend | T-384 | 🟡 IN_PROGRESS |  |  |
 | T-416 | Store and honour the personal M5 Recovery switch (found during T-392): table user_notification_settings (migration 0004-17), GET/PUT /me/notification-rules read and write recovery with audit, the wor… | backend | T-392 | 🟡 IN_PROGRESS |  |  |
-| T-418 | Heartbeat page schedule save asks about Terraform like K1 (found during T-402, Q-124): HeartbeatPage saves PATCH /checks/:id with no managed-by-Terraform note or confirmation | frontend | T-402 | 🟡 IN_PROGRESS |  |  |
+| T-418 | Heartbeat page schedule save asks about Terraform like K1 (found during T-402, Q-124): HeartbeatPage saves PATCH /checks/:id with no managed-by-Terraform note or confirmation | frontend | T-402 | 🔍 IN_REVIEW | e197fef9; heartbeat 32/32, web lint+typecheck OK, gate GREEN in worktree |  |
 
 ## Phase 2 — Foundation
 
@@ -379,7 +379,7 @@
 |---|---|---|---|---|---|---|
 | T-080 | API deploys and maintenance (split from T-080; SLO and analytics are T-149) | backend | T-015 | ⚙️ CONFIGURED | review ACCEPT; adaptation review ACCEPT (aa63bc6e598cb5526); merged 38ca5a3 with T-165 lock order; after main merge api 344/344, tc/lint clean, integration 108/108 on t080; check-diff OK 13 files; en… |  |
 | T-081 | Web SLO N1, analytics I2, deploys K5, metrics K3, maintenance X4 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a854324773696ea62, da60bd2); merged ecf1e22; deploys tests red on main after the merge with T-115 (stale fixtures or session change), fixed in T-138; minors in T-135 |  |
-| T-082 | AI summary and postmortem draft | backend | T-055 | ⬜ TODO |  |  |
+| T-082 | AI summary and postmortem draft | backend | T-055 | 🟡 IN_PROGRESS |  |  |
 | T-083 | Web postmortem N3 | frontend | T-027, T-024 | ⚙️ CONFIGURED | review round 2 ACCEPT (a8ffac48ffba16992) at ebfb8c1; merged 29a12a6; postmortem 50/50, build OK, dist grep 0 hits; web lint/typecheck on main OK; full web suite on main has pre-existing failures tra… |  |
 | T-084 | Imports: Grafana, Uptime Kuma, Prometheus, PagerDuty | backend | T-032, T-060, T-061, T-090 | ⚙️ CONFIGURED |  |  |
 | T-085 | Web import Q3 and integrations | frontend | T-027, T-084 | ⚙️ CONFIGURED |  |  |
@@ -436,7 +436,6 @@ Closed: 46 — `tasks.mjs render --scope all`
 - **Q-09** Uptime strip: 90 days (A1 header, README) but 45 bars drawn; EN1 says "45 days". One bar = 2 days? Also: where bars are anchored, worst day or average, how today (not finished) looks With fixed 2-day bars the strip has 45 or 46 bars depending on the day
 - **Q-11** Telegram: one shared Dozor bot or a bot token per company (S6 shows secret telegram-bot-token, G3 shows @padel_alerts_bot)?
 - **Q-12** Leaked-password check: external HIBP k-anonymity API or an offline list? Matters for the RU region
-- **Q-13** AI summary: which model, and where does it run for the RU region? (owner open question from CONTEXT.md)
 - **Q-14** X2 "Sign-in only via" (SSO enforcement) is drawn, but SSO is planned for later. Hide in v1?
 - **Q-16** Severity raise Warning -> Critical on an open incident (I1 INC-144): not described in BUSINESS_LOGIC. Same incident, immediate notification?
 - **Q-17** Domain dozor.dev and store names are not verified (CONTEXT.md). Email provider, APNs and FCM accounts: which?

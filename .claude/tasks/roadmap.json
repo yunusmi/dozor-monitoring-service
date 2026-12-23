@@ -101,7 +101,8 @@
     {
       "id": "Q-13",
       "text": "AI summary: which model, and where does it run for the RU region? (owner open question from CONTEXT.md)",
-      "status": "open"
+      "status": "answered",
+      "answer": "Owner, 2026-12-23: recommendation accepted: a provider interface over plain HTTP (no new dependency); region ru uses YandexGPT (Yandex Cloud Foundation Models, data stays in RU), region eu uses Claude (Anthropic API); without provider keys in the environment the AI is off (code tested on a fake provider, AI controls hidden); the company switch orgs.ai_enabled turns it off per company."
     },
     {
       "id": "Q-14",
@@ -3166,22 +3167,26 @@
       ],
       "owns": [
         "apps/api/src/modules/ai/**",
-        "apps/worker/src/ai/**"
+        "apps/worker/src/ai/**",
+        "apps/api/src/modules/incidents/**",
+        "apps/web/src/features/incidents/**",
+        "packages/contracts/src/incidents/**",
+        "packages/contracts/src/ai/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "only data of this incident",
         "untrusted content isolated",
         "company switch",
-        "blocked by Q-13",
+        "Q-13 answered 2026-12-23: provider interface over HTTP, ru=YandexGPT, eu=Claude, off without keys",
         "the screens of T-083 (built against a fake) work against the real endpoints"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T09:59:26.947Z"
     },
     {
       "id": "T-083",
@@ -8648,7 +8653,9 @@
       ],
       "status": "TODO",
       "acceptance": [
-        "blocked by Q-99 (which page) and the AI provider decision for the draft"
+        "Q-13 answered 2026-12-23 (same provider as T-082); Q-99 settled by T-268",
+        "draft from the incident timeline only",
+        "tests"
       ],
       "evidence": [],
       "review": null,
@@ -13379,13 +13386,13 @@
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "packages/database/migrations/0004-1*",
-        "packages/database/src/models/**",
         "packages/database/src/client/integration/migrations.integration.ts",
         "apps/api/src/modules/telegram/**",
-        "apps/api/src/modules/me/**"
+        "apps/api/src/modules/me/**",
+        "packages/database/migrations/0004-18*",
+        "packages/database/src/models/ops/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reversible migration with catalog",
         "linking moves the Telegram id from the previous account in one transaction",
@@ -13396,8 +13403,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T09:43:32.849Z"
     },
     {
       "id": "T-372",
@@ -14503,15 +14510,23 @@
         "apps/android/app/src/main/java/dev/dozor/oncall/**",
         "apps/android/app/src/test/java/dev/dozor/incidents/**",
         "apps/android/app/src/test/java/dev/dozor/services/**",
-        "apps/android/app/src/test/java/dev/dozor/oncall/**"
+        "apps/android/app/src/test/java/dev/dozor/oncall/**",
+        "apps/android/app/src/main/res/values/**",
+        "apps/android/app/src/main/res/values-en/**",
+        "apps/android/app/src/main/res/drawable/**",
+        "apps/android/app/src/demo/java/dev/dozor/incidents/**",
+        "apps/android/app/src/demo/java/dev/dozor/services/**",
+        "apps/android/app/src/main/java/dev/dozor/shell/MainShell.kt"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "per mockups against the real API",
         "no new dependency without the owner",
         "unit tests; builds"
       ],
-      "evidence": [],
+      "evidence": [
+        "fb19e65d + 02350a94; demo 690 / live 610 unit tests green, both debug APKs built"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -15233,13 +15248,15 @@
       "owns": [
         "apps/web/src/features/heartbeat/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "note and confirmation as in T-402 when the check's service is managed_by terraform",
         "no hard refusal",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "e197fef9; heartbeat 32/32, web lint+typecheck OK, gate GREEN in worktree"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

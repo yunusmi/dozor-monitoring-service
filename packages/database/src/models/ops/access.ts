@@ -139,12 +139,18 @@ export const access: AreaAccess = {
     user_rules: tenant(
       siud(['org_id', 'user_id', 'severity', 'steps', 'quiet_hours', 'only_on_shift'], ['steps', 'quiet_hours', 'only_on_shift']),
     ),
-    outbox: tenant(si(['org_id', 'kind', 'payload', 'max_attempts', 'due_at']), {
-      select: 'all',
-      update: ['status', 'attempts', 'next_retry_at', 'last_attempt_at', 'retry_delay_ms'],
-      // T-310: the relay deletes a realtime row once it is published; trigger outbox_delete_realtime_only refuses any other kind.
-      delete: true,
-    }),
+    outbox: tenant(
+      si(['org_id', 'kind', 'payload', 'max_attempts', 'due_at']),
+      {
+        select: 'all',
+        update: ['status', 'attempts', 'next_retry_at', 'last_attempt_at', 'retry_delay_ms'],
+        // T-310: the relay deletes a realtime row once it is published; trigger outbox_delete_realtime_only refuses any other kind.
+        delete: true,
+      },
+      // T-425 (migration 0004-22): the account scope of a Telegram /start writes telegram_moved_email rows under a company of the caller,
+      // for an account that holds a contact of a Telegram id the caller holds the claim of.
+      { claim_moved_mail: { command: 'INSERT', settings: [ORG, USER] } },
+    ),
     // ---- status pages, SLO, deploys ----
     status_pages: tenant(
       siud(

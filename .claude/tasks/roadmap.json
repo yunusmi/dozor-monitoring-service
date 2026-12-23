@@ -16981,6 +16981,33 @@
         ],
         "at": "2026-12-23T20:35:14.230Z"
       }
+    },
+    {
+      "id": "T-452",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web on-call: the layer settings button's accessible name must contain its visible text (found during qa-live e2e 2026-12-24: axe serious label-content-name-mismatch on screen 28, all 6 viewports; from T-387)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/oncall/messages.ts",
+        "apps/web/src/features/oncall/handoff.test.tsx",
+        "apps/web/src/features/oncall/settings.test.tsx"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "button name contains «Настройки смены» / Shift settings and the layer",
+        "dialog title unchanged",
+        "oncall tests green",
+        "e2e R1 on-call green in all projects"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-23T20:46:39.515Z"
     }
   ]
 }

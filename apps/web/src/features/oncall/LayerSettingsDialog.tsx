@@ -40,8 +40,8 @@ export interface LayerSettingsDialogProps {
  * schedule makes it), and the "only Critical" windows (up to MAX_RESTRICTIONS). The R1 mockup only states them ("смена 7 дней ·
  * передача в пт 10:00", "Ночью 00:00–08:00 только Critical"): the form is this client's own. One PUT with the settings this form started
  * from as the version; when the stored settings change under it (a refresh, or the server's 409 conflict), the form shows the stored
- * ones and says so. The handoff day and time belong to the whole schedule: their section (HandoffSection, T-429) has its own Save and
- * keeps the dialog open; a save of either waits for the other. A layer with a restriction this
+ * ones and says so. The handoff day and time belong to the whole schedule: their section (HandoffSection, T-429) is a form of its own
+ * below this one, with its own Save, and keeps the dialog open; a save of either waits for the other. A layer with a restriction this
  * client cannot read (`restrictionsUnread`) is shown locked with the reason: its version cannot be sent, every save would be a 409.
  */
 export function LayerSettingsDialog({ source, row, layer, layerName, context, onClose, onStale, onDone, onHandoffSaved }: LayerSettingsDialogProps) {
@@ -178,7 +178,6 @@ export function LayerSettingsDialog({ source, row, layer, layerName, context, on
             </Field>
           )}
         </div>
-        <HandoffSection source={source} row={row} disabled={busy} onBusy={setHandoffBusy} onStale={onStale} onSaved={onHandoffSaved} />
         <fieldset className="oncall-fieldset">
           <legend>{t('settingsWindows')}</legend>
           <p className="oncall-quiet">{t('settingsWindowsHint')}</p>
@@ -206,6 +205,8 @@ export function LayerSettingsDialog({ source, row, layer, layerName, context, on
         {!check.changed && !locked && <p className="oncall-quiet">{t('settingsUnchanged')}</p>}
         <p role="status" className="dz-sr-only">{announce}</p>
       </form>
+      {/* the handover of the whole schedule: its own form, so that Enter in it never submits the settings of the layer */}
+      <HandoffSection source={source} row={row} disabled={busy} onBusy={setHandoffBusy} onStale={onStale} onSaved={onHandoffSaved} />
     </Dialog>
   );
 }

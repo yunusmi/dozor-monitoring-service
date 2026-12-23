@@ -28,8 +28,8 @@ export interface HandoffSectionProps {
 
 /**
  * The handover day and time of the whole schedule (T-429), a part of the settings dialog of a layer: the R1 mockup states it next to the
- * shift length ("смена 7 дней · передача в пт 10:00"). It has its own Save, a PATCH of the schedule with the handover this section
- * started from as the version; the settings of the layer are saved by the dialog's own button. The warning says what the owner decided
+ * shift length ("смена 7 дней · передача в пт 10:00"). It is a form of its own with its own Save, a PATCH of the schedule with the
+ * handover this section started from as the version; the settings of the layer are saved by the dialog's own button and form. The warning says what the owner decided
  * (Q-139, Q-142): from the next handover, the person on call now stays on, the order goes on, past shifts redraw.
  */
 export function HandoffSection({ source, row, disabled, onBusy, onStale, onSaved }: HandoffSectionProps) {
@@ -107,29 +107,33 @@ export function HandoffSection({ source, row, disabled, onBusy, onStale, onSaved
   };
 
   const off = busy || disabled;
+  // A form of its own, outside the form of the layer: Enter in the time field saves the handover, never the settings of the layer.
+  // (No accessible name: the fieldset's legend names the group, and the dialog keeps one landmark form.)
   return (
-    <fieldset className="oncall-fieldset">
-      <legend>{t('handoffLegend')}</legend>
-      <p className="oncall-quiet">{t('handoffHint')}</p>
-      <p className="oncall-quiet">{t('handoffWarning')}</p>
-      {failure !== null && <Banner tone="problem" announce="assertive" title={t(failure.key)} />}
-      {replaced && failure?.key !== 'handoffConflict' && <p role="alert" className="oncall-problem">{t('handoffReplaced')}</p>}
-      <div className="oncall-form-row">
-        <Field label={t('fieldHandoffDay')} required error={errorOf('dow')}>
-          {(c) => (
-            <Select {...c} value={String(draft.dow)} disabled={off} onChange={(e) => { change({ ...draft, dow: Number(e.target.value) }, 'dow'); }}>
-              {DAYS.map((d) => <option key={d} value={String(d)}>{weekdayName(locale, d, 'long')}</option>)}
-            </Select>
-          )}
-        </Field>
-        <Field label={t('fieldHandoffTime')} required error={errorOf('time')}>
-          {(c) => <Input {...c} type="time" value={draft.time} disabled={off} onChange={(e) => { change({ ...draft, time: e.target.value }, 'time'); }} />}
-        </Field>
-      </div>
-      <span className="oncall-window-add">
-        <Button variant="ghost" loading={busy} disabled={disabled || !check.changed} onClick={() => { void save(); }}>{t('handoffSave')}</Button>
-      </span>
-      {saved !== null && <p className="oncall-quiet">{t('handoffSaved')}</p>}
-    </fieldset>
+    <form className="oncall-form" onSubmit={(e) => { e.preventDefault(); void save(); }} noValidate>
+      <fieldset className="oncall-fieldset">
+        <legend>{t('handoffLegend')}</legend>
+        <p className="oncall-quiet">{t('handoffHint')}</p>
+        <p className="oncall-quiet">{t('handoffWarning')}</p>
+        {failure !== null && <Banner tone="problem" announce="assertive" title={t(failure.key)} />}
+        {replaced && failure?.key !== 'handoffConflict' && <p role="alert" className="oncall-problem">{t('handoffReplaced')}</p>}
+        <div className="oncall-form-row">
+          <Field label={t('fieldHandoffDay')} required error={errorOf('dow')}>
+            {(c) => (
+              <Select {...c} value={String(draft.dow)} disabled={off} onChange={(e) => { change({ ...draft, dow: Number(e.target.value) }, 'dow'); }}>
+                {DAYS.map((d) => <option key={d} value={String(d)}>{weekdayName(locale, d, 'long')}</option>)}
+              </Select>
+            )}
+          </Field>
+          <Field label={t('fieldHandoffTime')} required error={errorOf('time')}>
+            {(c) => <Input {...c} type="time" value={draft.time} disabled={off} onChange={(e) => { change({ ...draft, time: e.target.value }, 'time'); }} />}
+          </Field>
+        </div>
+        <span className="oncall-window-add">
+          <Button variant="ghost" type="submit" loading={busy} disabled={disabled || !check.changed}>{t('handoffSave')}</Button>
+        </span>
+        {saved !== null && <p className="oncall-quiet">{t('handoffSaved')}</p>}
+      </fieldset>
+    </form>
   );
 }

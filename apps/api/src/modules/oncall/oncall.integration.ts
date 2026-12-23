@@ -475,9 +475,9 @@ describe('T-387: the settings of a layer', () => {
 describe('T-429: the handover of a schedule', () => {
   let schedule = '';
   const path = (): string => `/api/v1/schedules/${schedule}`;
-  const stored = async (): Promise<unknown> => {
+  const stored = async (id = schedule): Promise<unknown> => {
     const [row] = await db.tenant(a.orgId, (s) =>
-      s.query('SELECT handoff_dow, handoff_time::text AS handoff_time, extract(isodow FROM anchor_date)::int AS anchor_dow FROM schedules WHERE org_id = $1 AND id = $2', [a.orgId, schedule]),
+      s.query('SELECT handoff_dow, handoff_time::text AS handoff_time, extract(isodow FROM anchor_date)::int AS anchor_dow FROM schedules WHERE org_id = $1 AND id = $2', [a.orgId, id]),
     );
     return row;
   };
@@ -485,9 +485,9 @@ describe('T-429: the handover of a schedule', () => {
     const [row] = await db.tenant(a.orgId, (s) => s.query("SELECT members FROM schedule_layers WHERE org_id = $1 AND schedule_id = $2 AND kind = 'primary'", [a.orgId, schedule]));
     return (row as { members: string[] }).members;
   };
-  const handoffAudits = (): Promise<{ actorId: string | null; diff: unknown }[]> =>
+  const handoffAudits = (id = schedule): Promise<{ actorId: string | null; diff: unknown }[]> =>
     db.tenant(a.orgId, ({ models, transaction }) =>
-      models.AuditLog.findAll({ where: { objectId: schedule, action: 'schedules.update' }, transaction }).then((rows) => rows.map((r) => ({ actorId: r.actorId, diff: r.diff }))),
+      models.AuditLog.findAll({ where: { objectId: id, action: 'schedules.update' }, transaction }).then((rows) => rows.map((r) => ({ actorId: r.actorId, diff: r.diff }))),
     );
   /** Who the timeline puts on call over the next two weeks: the first stretch (now) and where it ends. */
   const ahead = async (): Promise<Seg[]> => {
@@ -573,6 +573,41 @@ describe('T-429: the handover of a schedule', () => {
       expect(errorOf(order)).toMatchObject({ code: 'conflict', field: 'body.expected_members' });
       expect(isTurnOf(after, list)).toBe(true);
     }
+  });
+
+  it('Q-40 on the moved schedule: a stored schedule without overlap whose move puts one person on both layers is 409 invalid_state; nothing written', async () => {
+    // the review scenario shifted onto the real clock by whole minutes (UTC): anchor Fri 4 Jan 2030 10:00, now Wed 16 Jan 12:00, new Tue 10:00;
+    // primary A, B, C weekly, reserve C, A, B three days behind; the move keeps B primary until Tue and hands the reserve to B on Fri
+    const shift = Math.floor((Date.now() - Date.UTC(2030, 0, 16, 12)) / 60_000) * 60_000;
+    const anchor = new Date(Date.UTC(2030, 0, 4, 10) + shift);
+    const moved = new Date(Date.UTC(2030, 0, 8, 10) + shift);
+    const clock = (d: Date): string => d.toISOString().slice(11, 16);
+    const read = { handoff_dow: anchor.getUTCDay() || 7, handoff_time: clock(anchor) };
+    const [pa, pb, pc] = [e1.userId, e2.userId, owner.userId];
+    const made = await call('/api/v1/schedules', e1, {
+      method: 'POST',
+      body: scheduleBody([pa, pb, pc], {
+        name: 'T-429 Q-40',
+        anchor_date: anchor.toISOString().slice(0, 10),
+        ...read,
+        layers: [
+          { kind: 'primary', rotation_days: 7, members: [pa, pb, pc], offset_days: 0, restrictions: null },
+          { kind: 'secondary', rotation_days: 7, members: [pc, pa, pb], offset_days: 3, restrictions: null },
+        ],
+      }),
+    });
+    // the stored schedule passes Q-40 on creation (the same 120 days)
+    expect(made.status).toBe(201);
+    const id = (made.body as { id: string }).id;
+    const layers = (): Promise<unknown> =>
+      db.tenant(a.orgId, (s) => s.query('SELECT s.anchor_date::text AS anchor_date, l.kind, l.members FROM schedules s JOIN schedule_layers l ON l.org_id = s.org_id AND l.schedule_id = s.id WHERE s.org_id = $1 AND s.id = $2 ORDER BY l.kind', [a.orgId, id]));
+    const [row, rows] = [await stored(id), await layers()];
+    const refused = await call(`/api/v1/schedules/${id}`, e2, { method: 'PATCH', body: { handoff_dow: moved.getUTCDay() || 7, handoff_time: clock(moved), expected: read } });
+    expect(refused.status).toBe(409);
+    expect(errorOf(refused)).toMatchObject({ code: 'invalid_state', field: 'body.handoff_dow' });
+    expect(String(errorOf(refused)['message'])).toContain('Q-40');
+    expect([await stored(id), await layers(), await handoffAudits(id)]).toEqual([row, rows, []]);
+    expect(row).toEqual({ ...read, handoff_time: `${read.handoff_time}:00`, anchor_dow: read.handoff_dow });
   });
 });
 

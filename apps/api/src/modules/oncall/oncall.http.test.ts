@@ -641,6 +641,26 @@ describe('on-call routes with an in-memory store', () => {
       expect((await patch(handoff(5, '10:00'))).status).toBe(200);
     });
 
+    it('Q-40 is judged on the moved schedule: a stored schedule without overlap whose move puts B on both layers is refused', async () => {
+      // the review scenario (anchor Fri 10:00, now Wed 12:00, new Tue 10:00) moved 12.5 days back onto NOW, all in UTC:
+      // primary A, B, C weekly Sat 22:00 from Sat 22 Dec; reserve C, A, B three days behind; B primary, A reserve now
+      scene.schedule = {
+        ...rec,
+        handoffDow: 6,
+        handoffTime: '22:00:00',
+        anchorDate: '2029-12-22',
+        layers: [
+          { id: id(200), kind: 'primary', rotationDays: 7, members: [A, B, C], offsetDays: 0, restrictions: null },
+          { id: id(201), kind: 'secondary', rotationDays: 7, members: [C, A, B], offsetDays: 3, restrictions: null },
+        ],
+      };
+      // Wed 22:00: the primary turns to [C, A, B] to keep B until Wed 9 Jan, the reserve hands over to B on Sat 5 Jan 22:00
+      const refused = await patch(handoff(3, '22:00', { handoff_dow: 6, handoff_time: '22:00' }));
+      expect(refused.body).toMatchObject({ error: { code: 'invalid_state', field: 'body.handoff_dow' } });
+      expect(messageOf(refused)).toContain('Q-40');
+      nothingWritten();
+    });
+
     it('more overrides in the next 120 days than are read is refused (409) before Q-40 is judged; exactly at the limit it is judged', async () => {
       scene.stored = manyOverrides(2001);
       const refused = await patch(handoff(5, '10:00'));

@@ -1,6 +1,6 @@
 // T-429: the plan of a new handover (owner answers Q-139, Q-142), checked against core: the person on call now stays on, the shift that
 // holds now ends at the first new handover, the order goes on, the anchor falls on the new weekday.
-import { DAY, HOUR, layerTimeline, type Schedule as CoreSchedule } from '@dozor/core/oncall';
+import { DAY, effectiveTimeline, HOUR, layerTimeline, sameInBothLayers, type Schedule as CoreSchedule } from '@dozor/core/oncall';
 import { describe, expect, it } from 'vitest';
 import { planHandoff, type Handoff, type HandoffPlan } from './handoff.ts';
 import type { LayerRecord, ScheduleRecord } from './store.ts';
@@ -20,7 +20,7 @@ function schedule(layers: readonly LayerRecord[], patch: Partial<ScheduleRecord>
 }
 
 /** The stored schedule, or the one the plan makes, as core computes it (no overrides, no vacations). */
-function coreOf(rec: ScheduleRecord, plan?: { readonly next: Handoff; readonly plan: HandoffPlan }): CoreSchedule {
+function coreOf(rec: ScheduleRecord, plan?: { readonly next: Handoff; readonly plan: HandoffPlan }, samePersonBothLayers: 'allow' | 'forbid' = 'allow'): CoreSchedule {
   const turned = new Map(plan?.plan.layers.map((l) => [l.id, l.members]));
   return {
     id: rec.id,
@@ -28,7 +28,7 @@ function coreOf(rec: ScheduleRecord, plan?: { readonly next: Handoff; readonly p
     handoffDow: plan?.next.dow ?? rec.handoffDow,
     handoffTime: plan?.next.time ?? rec.handoffTime,
     anchorDate: plan?.plan.anchorDate ?? rec.anchorDate,
-    rules: { samePersonBothLayers: 'allow' },
+    rules: { samePersonBothLayers },
     layers: rec.layers.map((l) => ({ kind: l.kind, rotationDays: l.rotationDays, offsetDays: l.offsetDays, members: [...(turned.get(l.id) ?? l.members)] })),
     overrides: [],
     vacations: [],
@@ -122,6 +122,24 @@ describe('the lists turn when the anchor alone cannot keep the order', () => {
     expect(stretches(s, 'primary', now, 8)).toEqual([[B, '2030-01-21T09:00:00.000Z'], [A, '2030-01-27T10:00:00.000Z']]);
     // the reserve's handover is a day after the primary's: Monday 10:00
     expect(stretches(s, 'secondary', now, 8)).toEqual([[D, '2030-01-21T09:00:00.000Z'], [C, '2030-01-21T10:00:00.000Z'], [D, '2030-01-28T10:00:00.000Z']]);
+  });
+
+  it('a reserve lag of 3 days: the plan keeps each person now, yet B ends up on both layers, so Q-40 must be checked on the moved schedule', () => {
+    // primary A, B, C weekly Fri 10:00 from Fri 4 Jan; reserve C, A, B three days behind (Mon 10:00): nobody is on both layers
+    const rec = schedule([layer('primary', [A, B, C]), layer('secondary', [C, A, B], 7, 3)], { handoffDow: 5, handoffTime: '10:00:00', anchorDate: '2030-01-04' });
+    const now = at('2030-01-16T12:00:00Z'); // B primary since Fri 11 Jan, A reserve since Mon 14 Jan
+    const p = planned(rec, { dow: 2, time: '10:00' }, now);
+    expect(p.plan).toMatchObject({
+      anchorDate: '2030-01-01',
+      nextHandover: at('2030-01-22T10:00:00Z'),
+      layers: [{ kind: 'primary', turn: 2, members: [C, A, B] }, { kind: 'secondary', turn: 0, members: [C, A, B] }],
+    });
+    const window = [now, now + 120 * DAY] as const;
+    expect(sameInBothLayers(coreOf(rec, undefined, 'forbid'), ...window)).toEqual([]);
+    const after = coreOf(rec, p, 'forbid');
+    // the reserve now hands over on Fridays: B from Fri 18 Jan, while B stays primary until Tue 22 Jan
+    expect(sameInBothLayers(after, ...window)[0]).toEqual({ userId: B, start: at('2030-01-18T10:00:00Z'), end: at('2030-01-22T10:00:00Z') });
+    expect(effectiveTimeline(after, 'secondary', at('2030-01-18T10:00:00Z'), at('2030-01-22T10:00:00Z')).map((x) => x.userId)).toEqual([null]);
   });
 });
 

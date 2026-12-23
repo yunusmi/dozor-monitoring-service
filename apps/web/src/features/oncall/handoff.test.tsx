@@ -95,7 +95,7 @@ describe('the section (fake source)', () => {
     await openSettings();
     expect([day().value, time().value]).toEqual(['5', '10:00']);
     expect(within(dialog()).getByRole('group', { name: 'Передача смены' })).toBeTruthy();
-    expect(within(dialog()).getByText(/Новые день и время действуют с ближайшей передачи: текущая смена продлится или сократится до неё.*Прошлые смены на графике будут перерисованы\./)).toBeTruthy();
+    expect(within(dialog()).getByText(/Новые день и время действуют с ближайшей передачи: текущая смена продлится или сократится до неё.*Прошлые смены на графике будут перерисованы\. При сдвиге резерва .*если кто-то попадёт в оба слоя сразу, изменение не сохранится\./)).toBeTruthy();
     expect(saveHandoff().hasAttribute('disabled')).toBe(true);
     fireEvent.change(day(), { target: { value: '1' } });
     expect(saveHandoff().hasAttribute('disabled')).toBe(false);
@@ -119,6 +119,24 @@ describe('the section (fake source)', () => {
     expect([day().value, time().value]).toEqual(['1', '09:30']);
     expect(saveHandoff().hasAttribute('disabled')).toBe(true);
     expect(within(dialog()).queryByText(/Передачу смены изменили, пока вы её редактировали/)).toBeNull();
+  });
+
+  it('Enter in the handover (a submit of its form) saves the handover only, never the settings of the layer', async () => {
+    const source = await openFake([PRIMARY_ONLY]);
+    await openSettings();
+    fireEvent.change(within(dialog()).getByRole('textbox', { name: 'Смена, дней' }), { target: { value: '3' } });
+    fireEvent.change(time(), { target: { value: '09:30' } });
+    // the section is a form of its own, not a part of the layer's form (named by the dialog title)
+    const own = time().closest('form');
+    if (own === null) throw new Error('the handover has no form');
+    expect(own).not.toBe(within(dialog()).getByRole('form', { name: 'Настройки слоя «Основной»' }));
+    expect(own.contains(within(dialog()).getByRole('textbox', { name: 'Смена, дней' }))).toBe(false);
+    fireEvent.submit(own);
+    expect(await within(dialog()).findByText('Передача смены сохранена.')).toBeTruthy();
+    expect(source.calls.filter((c) => c === 'handoff')).toHaveLength(1);
+    expect(source.calls).not.toContain('settings');
+    expect(source.state().schedules[0]).toMatchObject({ handoffDow: 5, handoffTime: '09:30' });
+    expect(within(dialog()).getByRole<HTMLInputElement>('textbox', { name: 'Смена, дней' }).value).toBe('3');
   });
 
   it('a time the section refuses is marked after a try and nothing is sent', async () => {
@@ -166,7 +184,7 @@ describe('the section (fake source)', () => {
     const d = await screen.findByRole('dialog', { name: 'Settings of the "Primary" layer' });
     expect(within(d).getByRole('group', { name: 'Handoff' })).toBeTruthy();
     expect(within(d).getByRole<HTMLSelectElement>('combobox', { name: 'Handoff day' }).value).toBe('5');
-    expect(within(d).getByText(/The new day and time apply from the next handoff.*Past shifts on the timeline are redrawn\./)).toBeTruthy();
+    expect(within(d).getByText(/The new day and time apply from the next handoff.*Past shifts on the timeline are redrawn\. With a reserve lag, .*if one person would be on both layers at once, the change is refused\./)).toBeTruthy();
     expect(within(d).getByRole('button', { name: 'Save handoff' })).toBeTruthy();
   });
 });

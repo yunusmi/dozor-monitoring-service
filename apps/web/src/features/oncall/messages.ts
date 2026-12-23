@@ -198,7 +198,7 @@ export const messages = defineMessages('oncall', {
     // T-429: the handover of the schedule (PATCH /schedules/{id}), in the settings dialog of a layer
     handoffLegend: 'Передача смены',
     handoffHint: 'День и время передачи общие для всего расписания: они меняются сразу для всех слоёв.',
-    handoffWarning: 'Новые день и время действуют с ближайшей передачи: текущая смена продлится или сократится до неё, сегодняшний дежурный останется на смене, дальше очередь пойдёт в том же порядке. Прошлые смены на графике будут перерисованы.',
+    handoffWarning: 'Новые день и время действуют с ближайшей передачи: текущая смена продлится или сократится до неё, сегодняшний дежурный останется на смене, дальше очередь пойдёт в том же порядке. Прошлые смены на графике будут перерисованы. При сдвиге резерва его смены могут сместиться относительно основного слоя; если кто-то попадёт в оба слоя сразу, изменение не сохранится.',
     handoffSave: 'Сохранить передачу',
     handoffSaved: 'Передача смены сохранена.',
     handoffConflict: 'Передачу смены изменили на сервере. Показаны сохранённые день и время: проверьте их и сохраните ещё раз.',
@@ -420,7 +420,7 @@ export const messages = defineMessages('oncall', {
     settingsIntro: 'The shift length and the "only Critical" windows of this layer. A new length or lag recomputes the rotation from the start date: the person on call today may change.',
     handoffLegend: 'Handoff',
     handoffHint: 'The handoff day and time are shared by the whole schedule: they change for every layer at once.',
-    handoffWarning: 'The new day and time apply from the next handoff: the current shift stretches or shrinks to it, the person on call today stays on, and then the rotation goes on in the same order. Past shifts on the timeline are redrawn.',
+    handoffWarning: 'The new day and time apply from the next handoff: the current shift stretches or shrinks to it, the person on call today stays on, and then the rotation goes on in the same order. Past shifts on the timeline are redrawn. With a reserve lag, the reserve shifts may move against the primary layer; if one person would be on both layers at once, the change is refused.',
     handoffSave: 'Save handoff',
     handoffSaved: 'Handoff saved.',
     handoffConflict: 'The handoff changed on the server. The saved day and time are shown: check them and save again.',

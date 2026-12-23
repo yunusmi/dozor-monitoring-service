@@ -15739,9 +15739,10 @@
       ],
       "owns": [
         "apps/web/src/features/checks/**",
-        "apps/worker/src/checks/result.ts"
+        "apps/worker/src/checks/result.ts",
+        "apps/worker/src/checks/result.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "web shows the text for both codes",
         "alert text renders it instead of the raw code",
@@ -15880,6 +15881,35 @@
         "ownership_email and telegram_moved_email rows are sent by a worker with e-mail configured",
         "without e-mail they wait like invite rows",
         "a wiring test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-431",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Alert templates fill {{check.error}} (found during T-426; the handoff template variables list check.error, the notifier never sets it): load the failing check's latest error and kind with the incident facts and render personErrorText in the reader's locale",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-426"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/render.ts",
+        "apps/worker/src/notifier/core/render.test.ts",
+        "apps/worker/src/notifier/core/load.ts",
+        "apps/worker/src/notifier/core/load.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "{{check.error}} renders the human text for auth_failed/forbidden and the stored error otherwise, bounded and escaped per channel",
+        "empty when the incident has no failing result",
+        "tests"
       ],
       "evidence": [],
       "review": null,

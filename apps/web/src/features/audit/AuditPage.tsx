@@ -71,6 +71,17 @@ const OBJECT_KEY = {
   org: 'objOrg',
   channel: 'objChannel',
   agent: 'objAgent',
+  // the re-encryption of a heartbeat token (worker jobs/rekey, T-436): never `check`
+  heartbeat_token: 'objHeartbeattoken',
+  // the memory of a dependency the agent suggested (api agents/traffic-deps.ts, object_id `<from>/<to>`)
+  service_dep: 'objServicedep',
+} as const;
+/** Actions of the system jobs and the agent that are not `<object>.<verb>`: named as a whole. */
+const ACTION_KEY = {
+  'janitor.incident_close': 'actJanitorIncidentClose',
+  'janitor.archived_env_purge': 'actJanitorArchivedEnvPurge',
+  'system.rekey': 'actSystemRekey',
+  'agents.trafficDep': 'actAgentsTrafficDep',
 } as const;
 
 const known = <K extends Record<string, string>>(map: K, code: string): code is Extract<keyof K, string> => Object.hasOwn(map, code);
@@ -80,8 +91,9 @@ export function objectLabel(t: AuditT, code: string): string {
   return known(OBJECT_KEY, code) ? t(OBJECT_KEY[code]) : code;
 }
 
-/** `action` is a server code like `service.update`: named when both its parts are known, otherwise the raw code. */
+/** `action` is a server code like `service.update`: named when it is a known whole code or both its parts are known, otherwise the raw code. */
 export function actionLabel(t: AuditT, code: string): string {
+  if (known(ACTION_KEY, code)) return t(ACTION_KEY[code]);
   const dot = code.lastIndexOf('.');
   if (dot > 0) {
     const object = code.slice(0, dot);

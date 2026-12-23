@@ -1,3 +1,4 @@
+import { SEARCH_QUERY_MAX } from './contract';
 import type { useApi } from '../../app/public';
 import type { messages } from './messages';
 
@@ -122,10 +123,21 @@ export function shownHint(hit: SearchHit, statusLabel: (status: IncidentStatus) 
   return parts.length === 0 ? null : parts.join(HINT_SEPARATOR).slice(0, TEXT_MAX);
 }
 
+/**
+ * The text as the server takes it: at most SEARCH_QUERY_MAX UTF-16 units (a longer one would be refused with 400 and show the failure
+ * state), cut before a surrogate pair rather than through it (a lone half is refused too).
+ */
+export function queryText(query: string): string {
+  if (query.length <= SEARCH_QUERY_MAX) return query;
+  const cut = query.slice(0, SEARCH_QUERY_MAX);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+}
+
 export function createHttpSearchSource(api: ReturnType<typeof useApi>, path: string = DEFAULT_SEARCH_PATH): SearchSource {
   return {
     search: ({ query, envId, signal }) =>
-      api.request({ path, query: { q: query, env: envId ?? undefined, limit: SEARCH_LIMIT }, signal, parse: parseSearchResponse }),
+      api.request({ path, query: { q: queryText(query), env: envId ?? undefined, limit: SEARCH_LIMIT }, signal, parse: parseSearchResponse }),
   };
 }
 

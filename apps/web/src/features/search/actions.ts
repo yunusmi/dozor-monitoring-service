@@ -6,7 +6,8 @@ type MessageKey = Parameters<ReturnType<typeof messages.useT>>[0];
 
 export interface ActionTarget {
   readonly to: string;
-  readonly search?: Readonly<Record<string, string>>;
+  /** Query parameters; a number goes into the address as a plain number (a string '1' would be quoted: hours=%221%22). */
+  readonly search?: Readonly<Record<string, string | number>>;
 }
 
 export interface SearchAction {
@@ -38,7 +39,7 @@ interface ActionDef {
 // it opens the maintenance page (X4) with `service` and `hours`, and the page opens its form with the service ticked and the window from
 // now for one hour; the member still saves it. The role matches the page's planning right (rbac `maintenance.manage`: engineer and up,
 // whole company); for anyone else the page ignores the parameters.
-const SILENCE_HOURS = '1';
+const SILENCE_HOURS = 1;
 const DEFS: readonly ActionDef[] = [
   { id: 'add-check', label: 'actionAddCheck', keywords: 'keywordsAddService', minRole: 'engineer', forService: (s) => ({ target: { to: `/services/${encodeURIComponent(s.id)}/checks/new` }, params: { name: s.title } }) },
   { id: 'silence', label: 'actionSilence', keywords: 'keywordsSilence', minRole: 'engineer', unrestrictedScope: true, forService: (s) => ({ target: { to: '/maintenance', search: { service: s.id, hours: SILENCE_HOURS } }, params: { name: s.title } }) },

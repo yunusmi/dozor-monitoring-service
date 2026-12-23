@@ -65,7 +65,7 @@ describe('every X7/X8 button leads to a registered route its reader may open', (
     }
     expect(problems).toEqual([]);
     // the kinds without a screen of their own: the caller gives the step (or there is none)
-    expect(Object.entries(EMPTY_KINDS).filter(([, d]) => d.to === undefined).map(([k]) => k).sort()).toEqual(['incidents', 'schedules', 'search']);
+    expect(Object.entries(EMPTY_KINDS).filter(([, d]) => d.to === undefined).map(([k]) => k).sort()).toEqual(['incidents', 'schedules']);
   });
 
   it('X8: each banner button names a registered route (`updated` is not wired: no version endpoint, no changelog route yet)', async () => {

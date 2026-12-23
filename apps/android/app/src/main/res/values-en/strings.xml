@@ -480,7 +480,12 @@
     <string name="service_chart_no_data">No results of this check in the last 24 hours</string>
     <string name="service_chart_failed">Could not load the chart</string>
     <string name="service_chart_hint">Tap a check to show its chart</string>
-    <string name="service_chart_description">24-hour chart: %1$d hours, %2$d with failures</string>
+    <!-- %1$s: service_chart_hours ("24 hours") -->
+    <string name="service_chart_description">24-hour chart: %1$s; failing: %2$d</string>
+    <plurals name="service_chart_hours">
+        <item quantity="one">%d hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
 
     <!-- T-398: D4 status-page update and sparkline -->
     <string name="status_page_item">Update the status page</string>
@@ -505,7 +510,12 @@
     <string name="status_page_retry_hint">The text is kept and can be sent again.</string>
     <string name="spark_open">Check response, last 30 min</string>
     <string name="spark_resolved">Check response, 30 min before resolution</string>
-    <string name="spark_description">Check response by minute: %1$d minutes, %2$d with failures</string>
+    <!-- %1$s: spark_minutes ("30 minutes") -->
+    <string name="spark_description">Check response by minute: %1$s; failing: %2$d</string>
+    <plurals name="spark_minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
 
     <!-- T-398: shift to calendar -->
     <string name="calendar_add">Add to calendar</string>

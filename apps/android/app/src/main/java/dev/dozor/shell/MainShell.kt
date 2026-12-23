@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,7 +37,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.dozor.R
 import dev.dozor.alerts.IncidentLinks
@@ -179,21 +183,26 @@ fun MainShell(
     Scaffold(
         containerColor = c.bg,
         topBar = {
-            val title = when {
-                chrome.detailTitle && inDetail -> stringResource(R.string.incident_number, openNumber)
-                chrome.detailTitle && inServiceDetail -> servicesItems.firstOrNull { it.id == serviceId }?.name ?: stringResource(tab.label)
-                else -> stringResource(tab.label)
+            // Two panes (M12): no bar, only the status-bar inset; the list pane has the heading.
+            if (!chrome.topBar) {
+                Box(Modifier.fillMaxWidth().background(c.bg).statusBarsPadding())
+            } else {
+                val title = when {
+                    chrome.detailTitle && inDetail -> stringResource(R.string.incident_number, openNumber)
+                    chrome.detailTitle && inServiceDetail -> servicesItems.firstOrNull { it.id == serviceId }?.name ?: stringResource(tab.label)
+                    else -> stringResource(tab.label)
+                }
+                DozorTopBar(
+                    title,
+                    Modifier.background(c.bg).statusBarsPadding(),
+                    onBack = when {
+                        !chrome.topBarBack -> null
+                        inDetail -> ({ openId = null })
+                        inServiceDetail -> ({ serviceId = null })
+                        else -> null
+                    },
+                )
             }
-            DozorTopBar(
-                title,
-                Modifier.background(c.bg).statusBarsPadding(),
-                onBack = when {
-                    !chrome.topBarBack -> null
-                    inDetail -> ({ openId = null })
-                    inServiceDetail -> ({ serviceId = null })
-                    else -> null
-                },
-            )
         },
         bottomBar = {
             if (chrome.bottomBar) NavigationBar(containerColor = c.surface, contentColor = c.text) {
@@ -287,7 +296,7 @@ fun MainShell(
                         }
                         val id = openId
                         when {
-                            split -> ListDetailPanes(layout, list, id, detail, R.string.tablet_pick_incident)
+                            split -> ListDetailPanes(layout, MainTab.Incidents.label, list, id, detail, R.string.tablet_pick_incident)
                             id != null -> SingleColumn { detail(id) }
                             else -> SingleColumn { list() }
                         }
@@ -317,7 +326,7 @@ fun MainShell(
                         }
                         val id = serviceId
                         when {
-                            split -> ListDetailPanes(layout, list, id, detail, R.string.tablet_pick_service)
+                            split -> ListDetailPanes(layout, MainTab.Services.label, list, id, detail, R.string.tablet_pick_service)
                             id != null -> SingleColumn { detail(id) }
                             else -> SingleColumn { list() }
                         }
@@ -348,12 +357,14 @@ private fun SingleColumn(content: @Composable () -> Unit) {
 }
 
 /**
- * M12: the list on the left at the width [layout] gives, a hairline, then the open detail (or a hint to pick one), its content
- * capped at a readable width and centred in the rest of the window.
+ * M12: the list on the left at the width [layout] gives, on the surface colour with the tab's title as its heading (T-445; the
+ * shell shows no top bar in two panes), a hairline, then the open detail (or a hint to pick one), its content capped at a readable
+ * width and centred in the rest of the window.
  */
 @Composable
 private fun ListDetailPanes(
     layout: ShellLayout,
+    @StringRes title: Int,
     list: @Composable () -> Unit,
     /** The open incident or service; null shows [placeholder]. */
     detailId: String?,
@@ -362,10 +373,32 @@ private fun ListDetailPanes(
 ) {
     val c = Dozor.colors
     Row(Modifier.fillMaxSize()) {
-        Column(Modifier.width(layout.listPaneWidthDp.dp).fillMaxHeight().padding(horizontal = DozorSpacing.s6)) { list() }
+        Column(
+            Modifier
+                .width(layout.listPaneWidthDp.dp)
+                .fillMaxHeight()
+                .background(c.surface)
+                .padding(start = DozorSpacing.s6, end = DozorSpacing.s6, top = DozorSpacing.s6),
+            verticalArrangement = Arrangement.spacedBy(DozorSpacing.s3),
+        ) {
+            Text(
+                stringResource(title),
+                style = Dozor.type.title.copy(fontSize = 24.sp, lineHeight = 29.sp),
+                color = c.text,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = DozorSpacing.s1).semantics { heading() },
+            )
+            list()
+        }
         Box(Modifier.width(1.dp).fillMaxHeight().background(c.outline))
         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = ShellLayout.DETAIL_MAX_WIDTH_DP.dp).fillMaxWidth().padding(horizontal = DozorSpacing.s6)) {
+            // The same top inset as the list pane (M12: both start 28 px down); the detail screens add their own small top gap.
+            Column(
+                Modifier
+                    .widthIn(max = ShellLayout.DETAIL_MAX_WIDTH_DP.dp)
+                    .fillMaxWidth()
+                    .padding(start = DozorSpacing.s6, end = DozorSpacing.s6, top = DozorSpacing.s6),
+            ) {
                 if (detailId != null) {
                     detail(detailId)
                 } else {

@@ -498,7 +498,14 @@
     <string name="service_chart_no_data">За 24 часа нет результатов этой проверки</string>
     <string name="service_chart_failed">Не удалось загрузить график</string>
     <string name="service_chart_hint">Нажмите на проверку, чтобы показать её график</string>
-    <string name="service_chart_description">График за 24 часа: %1$d часов, со сбоями %2$d</string>
+    <!-- %1$s: service_chart_hours ("24 часа") -->
+    <string name="service_chart_description">График за 24 часа: %1$s, со сбоями %2$d</string>
+    <plurals name="service_chart_hours">
+        <item quantity="one">%d час</item>
+        <item quantity="few">%d часа</item>
+        <item quantity="many">%d часов</item>
+        <item quantity="other">%d часа</item>
+    </plurals>
 
     <!-- T-398: D4 status-page update and sparkline -->
     <string name="status_page_item">Обновить статус-страницу</string>
@@ -523,7 +530,14 @@
     <string name="status_page_retry_hint">Текст сохранён, его можно отправить ещё раз.</string>
     <string name="spark_open">Ответ проверки, последние 30 мин</string>
     <string name="spark_resolved">Ответ проверки, 30 мин до решения</string>
-    <string name="spark_description">Ответ проверки по минутам: %1$d минут, со сбоями %2$d</string>
+    <!-- %1$s: spark_minutes ("30 минут") -->
+    <string name="spark_description">Ответ проверки по минутам: %1$s, со сбоями %2$d</string>
+    <plurals name="spark_minutes">
+        <item quantity="one">%d минута</item>
+        <item quantity="few">%d минуты</item>
+        <item quantity="many">%d минут</item>
+        <item quantity="other">%d минуты</item>
+    </plurals>
 
     <!-- T-398: shift to calendar -->
     <string name="calendar_add">В календарь</string>

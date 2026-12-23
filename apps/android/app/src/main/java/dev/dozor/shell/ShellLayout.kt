@@ -26,11 +26,12 @@ data class ShellLayout(
     /**
      * The top and bottom bars for [tab]; [detailOpen] is whether that tab has a detail open (an incident or a service).
      * A phone hides the bottom bar and offers Back in the top bar while a detail is open (unchanged); in two panes the list stays
-     * on screen, so the bottom bar stays and the title is the tab's.
+     * on screen, so the bottom bar stays. T-445: in two panes there is no top bar either (M12 has none): the list pane carries the
+     * tab's title as its own heading, and the detail shows its own title.
      */
     fun chrome(tab: MainTab, detailOpen: Boolean): ShellChrome =
         if (splits(tab)) {
-            ShellChrome(bottomBar = true, topBarBack = false, detailTitle = false)
+            ShellChrome(bottomBar = true, topBarBack = false, detailTitle = false, topBar = false)
         } else {
             ShellChrome(bottomBar = !detailOpen, topBarBack = detailOpen, detailTitle = detailOpen)
         }
@@ -57,5 +58,8 @@ data class ShellLayout(
     }
 }
 
-/** What the shell's bars show: the bottom navigation, a Back arrow in the top bar, and the detail's title instead of the tab's. */
-data class ShellChrome(val bottomBar: Boolean, val topBarBack: Boolean, val detailTitle: Boolean)
+/**
+ * What the shell's bars show: the bottom navigation, a Back arrow in the top bar, the detail's title instead of the tab's, and
+ * whether there is a top bar at all (false: only the status-bar inset is kept, the list pane has the heading).
+ */
+data class ShellChrome(val bottomBar: Boolean, val topBarBack: Boolean, val detailTitle: Boolean, val topBar: Boolean = true)

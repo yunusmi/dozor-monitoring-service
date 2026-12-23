@@ -48,7 +48,7 @@ const iso = (value: unknown): string | null => (value instanceof Date && !Number
 
 /**
  * The contract Incident of a row read with VIEW_COLUMNS (the answer is checked by the contract after the handler). `ai`: what the switch
- * of the company and its region say (ai/availability.ts); a route that did not read them passes 'unknown' and shows only a stored summary
+ * of the company and its region say (modules/ai/providers.ts aiState); a route that did not read them passes 'unknown' and shows only a stored summary
  * (T-082, `summaryView`). The stored document itself (attempt stamps, errors) is never answered as it is.
  */
 export function incidentView(row: Row, ai: AiAvailability = 'unknown'): Record<string, unknown> {

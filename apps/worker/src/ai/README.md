@@ -20,5 +20,9 @@ and what is logged. Providers, prompts and the data of one incident: `@dozor/con
   dropped first), 150 events, 20 alerts, 5 failures, 5 deploys; answers cut per field.
 - Only open incidents are summarised: dozor_system may read only `org_id, id, status` of incidents, so a resolved incident keeps the last
   summary it had. The company list is `SELECT DISTINCT org_id ... WHERE status <> 'resolved'` (no index covers it without `kind`).
+- Fair between companies: at most 10 asks a pass and 3 a company (`asksPerCompany`); the next pass goes on after the last company
+  served, the end of the list starts over.
+- The claim blocks on a stamp within one minute around the database clock, a little in the future included (`now()` is the start of
+  a transaction, so a concurrent claim may carry a later stamp); a stamp further in the future or of a wrong type does not block.
 - A failure is stored as `summary_error` (the previous summary stays) and tried again after the minute, when a new event came.
 - Not audited: derived data of the worker, like a notification.

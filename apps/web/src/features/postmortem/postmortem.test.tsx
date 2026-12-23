@@ -345,6 +345,20 @@ describe('AI draft', () => {
     expect(screen.getByText('Постмортема ещё нет')).toBeTruthy();
   });
 
+  it('AI off in the incident (Q-13): no "Черновик ИИ" anywhere, the rest of the screen works', async () => {
+    const off = { ...SAMPLE_CONTEXT, aiOff: true };
+    await mount({ postmortem: null, context: off });
+    expect(await screen.findByText('Постмортема ещё нет')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Черновик ИИ' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Начать черновик' }));
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Сохранить' })).toBeTruthy(); });
+    expect(screen.queryByRole('button', { name: 'Черновик ИИ' })).toBeNull();
+    cleanup();
+    await mount({ context: off });
+    expect(await screen.findByRole('button', { name: 'Редактировать' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Черновик ИИ' })).toBeNull();
+  });
+
   it('409 ai_unavailable of the server (T-082) gets the same message', async () => {
     await mount({ postmortem: null, fail: (a) => (a === 'draft' ? new ApiError({ code: 'ai_unavailable', status: 409, message: 'x' }) : null) });
     fireEvent.click(await screen.findByRole('button', { name: 'Черновик ИИ' }));
@@ -585,6 +599,18 @@ describe('the contract', () => {
       events_next_cursor: null, alerts: [],
     });
     expect(ctx.events.map((e) => e.detail)).toEqual(['hello', '']);
+    expect(ctx.aiOff).toBe(false);
+  });
+
+  it('reads AI off from the AI state of the incident (T-082); any other state keeps the AI controls', () => {
+    const detail = (aiSummary: unknown) => ({
+      id: uuid(1), number: 143, env_id: uuid(2), root_check_id: null, root_service_id: null, severity: 'critical', status: 'resolved', title: 'T', started_at: '2026-11-24T14:02:00.000Z',
+      acked_at: null, acked_by: null, resolved_at: null, escalated: false, escalation_level: 0, manual: false, has_postmortem: false, last_notified_at: null, policy_id: null, escalate_at: null, ai_summary: aiSummary,
+      events: [], events_next_cursor: null, alerts: [],
+    });
+    expect(parseContext(detail({ state: 'unavailable', reason: 'company_off' })).aiOff).toBe(true);
+    expect(parseContext(detail({ state: 'unavailable', reason: 'not_configured' })).aiOff).toBe(true);
+    for (const other of [{ state: 'pending' }, { state: 'ready', happening: 'h' }, { state: 'failed' }, null]) expect(parseContext(detail(other)).aiOff).toBe(false);
   });
 
   it('the body sent is accepted by the contract schema, and an oversize section is not', () => {

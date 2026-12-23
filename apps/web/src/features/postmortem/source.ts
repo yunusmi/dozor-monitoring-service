@@ -78,6 +78,11 @@ export interface IncidentContext {
   readonly ackedAt: string | null;
   readonly resolvedAt: string | null;
   readonly events: readonly TimelineEntry[];
+  /**
+   * The server said AI is off for the company or its region (`ai_summary.state === 'unavailable'`, T-082): the screen hides its AI
+   * controls (Q-13). Absent or false: shown; the 409 `ai_unavailable` of the draft stays the fallback.
+   */
+  readonly aiOff?: boolean;
 }
 
 export interface Person {
@@ -142,6 +147,7 @@ export function parseContext(raw: unknown): IncidentContext {
     ackedAt: d.acked_at,
     resolvedAt: d.resolved_at,
     events: d.events.map((e) => ({ id: e.id, at: e.at, type: e.type, detail: eventDetail(e.type, e.data) })),
+    aiOff: isRecord(d.ai_summary) && d.ai_summary['state'] === 'unavailable',
   };
 }
 

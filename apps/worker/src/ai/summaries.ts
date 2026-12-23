@@ -51,6 +51,11 @@ export interface AiSummaryOptions {
   readonly incidentsPerCompany?: number;
   /** Models asked in one pass at most (default 10): the rest waits for the next pass. */
   readonly asksPerTick?: number;
+  /**
+   * Models asked for one company in one pass at most (default 3): a company with many stale incidents never takes the whole pass; the
+   * next pass goes on after the last company served (round robin), so every company gets its turn.
+   */
+  readonly asksPerCompany?: number;
   readonly scopeTimeoutMs?: number;
 }
 
@@ -70,9 +75,13 @@ const OPEN = `SELECT i.id, i.ai_summary,
   FROM incidents i WHERE i.org_id = $1 AND i.status <> 'resolved' ORDER BY i.started_at DESC, i.id DESC LIMIT $2`;
 const DOC = `(CASE WHEN jsonb_typeof(ai_summary) = 'object' THEN ai_summary ELSE '{}'::jsonb END)`;
 const NOW_MS = 'floor(extract(epoch FROM now()) * 1000)';
-/** A stamp of a wrong type, or in the future, does not block. */
+/**
+ * A stamp within one interval around now blocks. A little in the future too: now() is the START of a transaction, so a claim by another
+ * worker whose transaction began later carries a stamp after this one's now(). A stamp of a wrong type, or further in the future (a
+ * broken value), does not block.
+ */
 const RECENT = `coalesce(jsonb_typeof(ai_summary -> 'summary_try_ms') = 'number'
-    AND (ai_summary ->> 'summary_try_ms')::numeric > ${NOW_MS} - $3 AND (ai_summary ->> 'summary_try_ms')::numeric <= ${NOW_MS}, false)`;
+    AND (ai_summary ->> 'summary_try_ms')::numeric > ${NOW_MS} - $3 AND (ai_summary ->> 'summary_try_ms')::numeric <= ${NOW_MS} + $3, false)`;
 const CLAIM = `UPDATE incidents SET ai_summary = ${DOC} || jsonb_build_object('summary_try_ms', ${NOW_MS})
   WHERE org_id = $1 AND id = $2 AND status <> 'resolved' AND NOT ${RECENT}
   RETURNING ai_summary ->> 'summary_try_ms' AS stamp`;
@@ -89,7 +98,8 @@ const instant = (v: unknown): number | null => {
 /** True when the summary is missing or older than the newest event, and the last attempt is at least `minIntervalMs` old (by `now`). */
 export function isDue(stored: unknown, lastEventAt: unknown, now: number, minIntervalMs: number): boolean {
   const tried = attemptOf(stored, 'summary_try_ms');
-  if (tried !== null && tried <= now && now - tried < minIntervalMs) return false;
+  // as RECENT: up to one interval in the future still counts (another worker's clock), further is a broken value
+  if (tried !== null && tried <= now + minIntervalMs && now - tried < minIntervalMs) return false;
   const summary = storedSummaryOf(stored);
   if (summary === null) return true;
   const newest = instant(lastEventAt);
@@ -130,27 +140,38 @@ export class AiSummaries {
     await this.#running;
   }
 
-  /** One pass. The failure of one company or incident is logged and does not stop the others. */
+  /**
+   * One pass. The failure of one company or incident is logged and does not stop the others. Fair between companies: at most
+   * asksPerCompany asks each, and the next pass starts after the last company this one looked at (when the ask budget ran out midway,
+   * the companies after it come first next time); the end of the list starts over from the beginning.
+   */
   async tick(): Promise<SummaryTickReport> {
     const timeoutMs = this.#o.scopeTimeoutMs ?? 10_000;
     const perTick = this.#o.companiesPerTick ?? 200;
+    const asksPerTick = this.#o.asksPerTick ?? 10;
     const report = { companies: 0, asked: 0, written: 0, failed: 0, skipped: 0 };
     const after = this.#cursor;
     const orgs = await this.#o.system.system(async ({ query }) => query(COMPANIES, [after, perTick]), { timeoutMs });
-    // A short page is the end of the list: the next pass starts from the beginning again.
-    const last = orgs[orgs.length - 1]?.['org_id'];
-    this.#cursor = orgs.length < perTick || typeof last !== 'string' ? FIRST_ORG : last;
+    let served: string | null = null;
+    let stopped = false;
     for (const org of orgs) {
-      if (this.#halted || report.asked >= (this.#o.asksPerTick ?? 10)) break;
-      const orgId = String(org['org_id']);
+      if (this.#halted || report.asked >= asksPerTick) {
+        stopped = true;
+        break;
+      }
+      const raw = org['org_id'];
+      if (typeof raw !== 'string') continue;
+      served = raw;
       report.companies += 1;
       try {
-        await this.#company(orgId, report, timeoutMs);
+        await this.#company(raw, report, timeoutMs);
       } catch (error) {
         report.failed += 1;
-        this.#o.logger.error('ai.summary_company_failed', error, { orgId });
+        this.#o.logger.error('ai.summary_company_failed', error, { orgId: raw });
       }
     }
+    // Stopped early or a full page: go on after the last company looked at. A short page walked to its end: start over.
+    this.#cursor = (stopped || orgs.length >= perTick) && served !== null ? served : FIRST_ORG;
     return report;
   }
 
@@ -167,8 +188,10 @@ export class AiSummaries {
       return { provider, due };
     });
     if (found === null) return;
+    const before = report.asked;
+    const perCompany = this.#o.asksPerCompany ?? 3;
     for (const incidentId of found.due) {
-      if (this.#halted || report.asked >= (this.#o.asksPerTick ?? 10)) return;
+      if (this.#halted || report.asked >= (this.#o.asksPerTick ?? 10) || report.asked - before >= perCompany) return;
       try {
         await this.#incident(orgId, incidentId, found.provider, report, timeoutMs);
       } catch (error) {

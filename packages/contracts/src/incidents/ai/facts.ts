@@ -148,7 +148,7 @@ export async function readIncidentFacts(query: Query, orgId: string, incidentId:
     eventsAt = at;
     const base = { at, type, by: e['by_person'] === true ? ('person' as const) : ('system' as const) };
     const level = int(e['level']);
-    if (type === 'note' && e['note_kind'] === 'possible_deploy') events.push({ ...base, deploy: label(e['version'], 100) });
+    if (type === 'note' && e['note_kind'] === 'possible_deploy') events.push({ ...base, deploy: scrub(e['version'], 100) });
     else if (type === 'note') events.push({ ...base, text: scrub(e['text'], LIMITS.text) });
     else if (type === 'status_page') events.push({ ...base, text: scrub(e['message'], LIMITS.text), ...(typeof e['state'] === 'string' ? { state: label(e['state'], 40) } : {}) });
     else if (type === 'grouped') {
@@ -184,7 +184,7 @@ export async function readIncidentFacts(query: Query, orgId: string, incidentId:
   const deploys = deployRows.flatMap((d) => {
     const at = iso(d['at']);
     const id = str(d['id']);
-    return at === null || id === null ? [] : [{ id, service: str(d['service_name']) === null ? null : label(d['service_name'], 120), version: label(d['version'], 100), at }];
+    return at === null || id === null ? [] : [{ id, service: str(d['service_name']) === null ? null : label(d['service_name'], 120), version: scrub(d['version'], 100), at }];
   });
 
   const sources: AiSource[] = [];

@@ -14,7 +14,8 @@ export const DRAFT_CAPS: ProbeCaps = Object.freeze({ name: 'incidents.postmortem
 /**
  * The rate limit (BUSINESS_LOGIC 11, one per minute per incident): a compare-and-set of `draft_try_ms` in the AI document on the
  * database clock, under the incident row lock the request already holds. True when this request may ask; the stamp is merged into the
- * document (the summary's keys stay). A stamp of a wrong type, or one in the future, does not block.
+ * document (the summary's keys stay). A stamp up to one interval in the future blocks too (now() is the start of a transaction: a
+ * request whose transaction began later stamps after this one's now()); a stamp of a wrong type, or further in the future, does not.
  */
 export async function stampDraft(query: Query, orgId: string, incidentId: string, minIntervalMs: number): Promise<boolean> {
   const rows = await query(
@@ -24,7 +25,7 @@ export async function stampDraft(query: Query, orgId: string, incidentId: string
       WHERE org_id = $1 AND id = $2
         AND NOT coalesce(jsonb_typeof(ai_summary -> 'draft_try_ms') = 'number'
                          AND (ai_summary ->> 'draft_try_ms')::numeric > floor(extract(epoch FROM now()) * 1000) - $3
-                         AND (ai_summary ->> 'draft_try_ms')::numeric <= floor(extract(epoch FROM now()) * 1000), false)
+                         AND (ai_summary ->> 'draft_try_ms')::numeric <= floor(extract(epoch FROM now()) * 1000) + $3, false)
       RETURNING id`,
     [orgId, incidentId, minIntervalMs],
   );

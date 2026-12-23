@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import type { IncidentFacts } from './facts.ts';
 import { type AiLanguage, LIMITS } from './model.ts';
-import { label } from './scrub.ts';
+import { cutText, label } from './scrub.ts';
 
 export interface Prompt {
   readonly system: string;
@@ -64,12 +64,20 @@ export function dataBlock(facts: IncidentFacts): string {
   return `<incident_data>\n${json}\n</incident_data>`;
 }
 
+/**
+ * Output budgets that fit the timeouts (AI_TIMEOUT_MS: summary 30 s, draft 45 s) at a conservative ~70 output tokens a second, with the
+ * low effort the request asks for: an answer cut by the budget is a `truncated` failure, never a half JSON.
+ *   summary: three short fields (LIMITS.summaryField 1200 characters each at most) -> 1500 tokens, ~21 s
+ *   draft:   five short sections and up to ten tasks -> 3000 tokens, ~43 s
+ */
+export const MAX_TOKENS = Object.freeze({ summary: 1_500, draft: 3_000 });
+
 export function summaryPrompt(facts: IncidentFacts, language: AiLanguage): Prompt {
-  return { system: SUMMARY_SYSTEM(language), user: `${dataBlock(facts)}\nWrite the summary JSON for this incident.`, maxTokens: 4_000 };
+  return { system: SUMMARY_SYSTEM(language), user: `${dataBlock(facts)}\nWrite the summary JSON for this incident.`, maxTokens: MAX_TOKENS.summary };
 }
 
 export function postmortemPrompt(facts: IncidentFacts, language: AiLanguage): Prompt {
-  return { system: POSTMORTEM_SYSTEM(language), user: `${dataBlock(facts)}\nWrite the postmortem draft JSON for this incident.`, maxTokens: 8_000 };
+  return { system: POSTMORTEM_SYSTEM(language), user: `${dataBlock(facts)}\nWrite the postmortem draft JSON for this incident.`, maxTokens: MAX_TOKENS.draft };
 }
 
 /** The one JSON object of an answer (also inside a ``` fence or with words around it), or null. */
@@ -98,8 +106,7 @@ function sectionText(v: unknown, max: number): string {
   if (typeof v !== 'string') return '';
   const lines = v.slice(0, LIMITS.answerChars).replace(/\r\n?/g, '\n').split('\n').map((line) => label(line, max));
   const joined = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-  const chars = Array.from(joined);
-  return chars.length <= max ? joined : chars.slice(0, max).join('').trimEnd();
+  return cutText(joined, max).trimEnd();
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

@@ -4,7 +4,8 @@
 //   a fake provider for tests and development (never in production).
 // Without the keys of a region its AI is off. Keys, the folder id and the models come from the environment; the NAMES are in AI_ENV.
 // Nothing here logs. A failure is an AiProviderError with a kind and the HTTP status at most: never a body of the provider (it may echo
-// the prompt) and never a header (the key).
+// the prompt) and never a header (the key). A redirect is never followed (post()).
+import { label } from './scrub.ts';
 
 export const AI_ENV = Object.freeze({
   anthropicKey: 'ANTHROPIC_API_KEY',
@@ -31,7 +32,14 @@ const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 /** Bytes of a provider answer read at most. */
 const MAX_RESPONSE_BYTES = 1_000_000;
 
-export type FetchLike = (input: string, init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal }) => Promise<Response>;
+/**
+ * What a provider is asked over (the global fetch in production). `redirect` is always 'error': a redirect is never followed, since Node
+ * would send the key headers and the prompt again to the other host (and a ru prompt could leave the region).
+ */
+export type FetchLike = (
+  input: string,
+  init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal; redirect: 'error' },
+) => Promise<Response>;
 
 export interface AiRequest {
   readonly system: string;
@@ -171,10 +179,16 @@ async function readJson(status: number, body: ReadableStream<Uint8Array> | null)
 async function post(fetchFn: FetchLike, url: string, headers: Record<string, string>, body: unknown, signal: AbortSignal): Promise<unknown> {
   let response: Response;
   try {
-    response = await fetchFn(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal });
+    // redirect 'error': a 3xx rejects (network failure) instead of resending the key and the prompt elsewhere
+    response = await fetchFn(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal, redirect: 'error' });
   } catch (error) {
     if (signal.aborted) throw new AiProviderError('timeout');
     throw new AiProviderError('network', null, { cause: error });
+  }
+  // A fetch that hands a redirect back anyway (another implementation, or an opaque redirect): a failure too, never followed.
+  if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new AiProviderError('network', response.status);
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
@@ -218,7 +232,7 @@ export function createClaudeProvider(spec: ClaudeSpec, fetchFn: FetchLike): AiPr
       // Text blocks only: thinking and fallback blocks are skipped.
       const text = (raw['content'] as unknown[]).flatMap((block) => (isRecord(block) && block['type'] === 'text' && typeof block['text'] === 'string' ? [block['text']] : [])).join('');
       if (text.trim() === '') throw new AiProviderError('invalid_response');
-      return { text, model: typeof raw['model'] === 'string' ? raw['model'].slice(0, 100) : spec.model };
+      return { text, model: (typeof raw['model'] === 'string' ? label(raw['model'], 100) : '') || spec.model };
     },
   };
 }
@@ -252,7 +266,7 @@ export function createYandexProvider(spec: YandexSpec, fetchFn: FetchLike): AiPr
       const text = isRecord(message) && typeof message['text'] === 'string' ? message['text'] : '';
       if (text.trim() === '') throw new AiProviderError('invalid_response');
       const version = isRecord(result) && typeof result['modelVersion'] === 'string' ? `${spec.model}@${result['modelVersion']}` : spec.model;
-      return { text, model: version.slice(0, 100) };
+      return { text, model: label(version, 100) || spec.model };
     },
   };
 }

@@ -110,7 +110,10 @@ describe.each(models)('%s', (_name, model) => {
       return;
     }
     expect(column.default).not.toBe('now()');
-    const filled = column.default === "date_trunc('milliseconds'::text, now())";
+    // 0004-23 moved schedule_overrides.created_at to the actual clock time (clock_timestamp()); both forms are filled by the database.
+    const filled =
+      column.default === "date_trunc('milliseconds'::text, now())" ||
+      column.default === "date_trunc('milliseconds'::text, clock_timestamp())";
     if (filled) {
       expect(FILLED_BY_DATABASE).toContain(column.column);
       expect(column.nullable).toBe(false);

@@ -39,6 +39,12 @@ export interface FunctionRow {
   definer: boolean;
   config: string[] | null;
   executors: string[];
+  /**
+   * What is recorded of a function (sourceHash): its whole definition as pg_get_functiondef prints it, so the body and every attribute
+   * (arguments with names and defaults, result, language, volatility, STRICT, LEAKPROOF, PARALLEL, COST, ROWS, SUPPORT, SECURITY,
+   * SET). Owner and rights are not in it: checkCatalog checks them by themselves. An aggregate has no such text: its arguments and the
+   * fields of pg_aggregate stand for it.
+   */
   source: string;
 }
 export interface ColumnRow {
@@ -79,6 +85,14 @@ const userSchema = (column: string): string => `${column} NOT IN ('pg_catalog', 
 const grantee = (column: string): string => `CASE ${column} WHEN 0 THEN 'PUBLIC' ELSE pg_get_userbyid(${column})::text END`;
 
 export const sourceHash = (source: string): string => createHash('sha256').update(source.replaceAll('\r\n', '\n')).digest('hex');
+
+/** The fields of pg_aggregate of the aggregate `p` as one text, by names: an aggregate has no pg_get_functiondef. */
+const AGGREGATE_FIELDS = `SELECT concat_ws(' ', a.aggkind, a.aggnumdirectargs, a.aggtransfn::regproc, a.aggfinalfn::regproc, a.aggcombinefn::regproc,
+           a.aggserialfn::regproc, a.aggdeserialfn::regproc, a.aggmtransfn::regproc, a.aggminvtransfn::regproc, a.aggmfinalfn::regproc,
+           a.aggfinalextra, a.aggmfinalextra, a.aggfinalmodify, a.aggmfinalmodify, a.aggsortop::regoperator, a.aggtranstype::regtype,
+           a.aggtransspace, a.aggmtranstype::regtype, a.aggmtransspace, coalesce(quote_literal(a.agginitval), '-'),
+           coalesce(quote_literal(a.aggminitval), '-'))
+      FROM pg_catalog.pg_aggregate a WHERE a.aggfnoid = p.oid`;
 
 /**
  * Timescale numbers hypertables, chunks and aggregates with sequences that neither a rollback nor up-down-up resets. Names that differ only
@@ -122,7 +136,9 @@ export async function readCatalog(client: Client): Promise<Catalog> {
         FROM pg_catalog.pg_policies p WHERE p.schemaname = 'public' ORDER BY 1, 2`),
     functions: await rows<FunctionRow>(`
       SELECT n.nspname || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS signature, n.nspname::text AS schema,
-             pg_get_userbyid(p.proowner)::text AS owner, p.prosecdef AS definer, p.proconfig AS config, p.prosrc AS source,
+             pg_get_userbyid(p.proowner)::text AS owner, p.prosecdef AS definer, p.proconfig AS config,
+             CASE WHEN p.prokind = 'a' THEN 'aggregate (' || pg_get_function_arguments(p.oid) || ') ' || (${AGGREGATE_FIELDS})
+                  ELSE pg_get_functiondef(p.oid) END AS source,
              (SELECT coalesce(array_agg(${grantee('a.grantee')} ORDER BY 1), '{}')
                 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a WHERE a.grantee <> p.proowner) AS executors
         FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
@@ -371,8 +387,53 @@ export function checkCatalog(
 
 /** Tables of the frame and of sequelize-cli: they are not made by a migration. */
 const FRAME = "'^(SequelizeMeta|migration_marks)'";
+/** The same anywhere in a qualified name or an identity. */
+const FRAME_ANYWHERE = "'(SequelizeMeta|migration_marks)'";
+/** FirstNormalObjectId of Postgres: every object below it was made by initdb. */
+const FIRST_NORMAL_OID = 16384;
 
-/** A text form of the whole schema without oids, to compare before and after. */
+/**
+ * A hypertable of Timescale by a name that survives a rollback: a materialized one by its continuous aggregate, a compressed one by
+ * the hypertable it compresses. Their own names carry ids of Timescale (normaliseTimescale makes them N, so they could not be told apart).
+ */
+const HYPERTABLE_NAMES = `WITH ht AS (
+      SELECT h.id, coalesce('cagg ' || a.user_view_schema || '.' || a.user_view_name, 'compressed ' || p.schema_name || '.' || p.table_name,
+                            h.schema_name || '.' || h.table_name) AS name
+        FROM _timescaledb_catalog.hypertable h
+        LEFT JOIN _timescaledb_catalog.continuous_agg a ON a.mat_hypertable_id = h.id
+        LEFT JOIN _timescaledb_catalog.hypertable p ON p.compressed_hypertable_id = h.id)`;
+/**
+ * Settings and policies of Timescale, whole rows of its catalog without their ids (Timescale numbers them with sequences that no
+ * rollback resets) and with the hypertables by name: a new field of a later version shows up by itself. The jobs of the policies
+ * (retention, compression, refresh of an aggregate) with their schedule and config; the jobs of Timescale itself have no hypertable.
+ * Chunks and their settings are data: dumpCatalog leaves them out by name.
+ */
+const TIMESCALE = [
+  `${HYPERTABLE_NAMES}
+   SELECT 'timescale hypertable ' || concat_ws(' ', ht.name, (to_jsonb(h) - 'id' - 'schema_name' - 'table_name' - 'associated_table_prefix'
+            - 'compressed_hypertable_id')::text, 'compressed ' || coalesce((SELECT c.name FROM ht c WHERE c.id = h.compressed_hypertable_id), '-')) AS line
+     FROM _timescaledb_catalog.hypertable h JOIN ht ON ht.id = h.id`,
+  `${HYPERTABLE_NAMES}
+   SELECT 'timescale dimension ' || concat_ws(' ', ht.name, (to_jsonb(d) - 'id' - 'hypertable_id')::text) AS line
+     FROM _timescaledb_catalog.dimension d JOIN ht ON ht.id = d.hypertable_id`,
+  `SELECT 'timescale compression ' || concat_ws(' ', s.relid::text, (to_jsonb(s) - 'relid')::text) AS line FROM _timescaledb_catalog.compression_settings s`,
+  `${HYPERTABLE_NAMES}
+   SELECT 'timescale cagg ' || concat_ws(' ', a.user_view_schema || '.' || a.user_view_name, 'of ' || coalesce(r.name, '-'), 'parent ' || coalesce(m.name, '-'),
+            (to_jsonb(a) - 'mat_hypertable_id' - 'raw_hypertable_id' - 'parent_mat_hypertable_id')::text) AS line
+     FROM _timescaledb_catalog.continuous_agg a LEFT JOIN ht r ON r.id = a.raw_hypertable_id LEFT JOIN ht m ON m.id = a.parent_mat_hypertable_id`,
+  `${HYPERTABLE_NAMES}
+   SELECT 'timescale job ' || concat_ws(' ', 'on ' || ht.name, (to_jsonb(b) - 'id' - 'application_name' - 'hypertable_id' - 'config')::text,
+            coalesce(b.config - 'hypertable_id' - 'mat_hypertable_id', 'null'::jsonb)::text) AS line
+     FROM _timescaledb_config.bgw_job b LEFT JOIN ht ON ht.id = b.hypertable_id`,
+];
+
+/**
+ * A text form of the whole schema without oids, to compare before and after: one line per object, sorted. Relations, columns,
+ * constraints, indexes, policies, triggers, functions with every attribute, aggregates, types, enum labels in their order, domains
+ * with their constraints, sequence options and owners, comments, rights, rules, extensions, event triggers, and the settings and
+ * policies of Timescale. Not in it: storage and statistics settings of columns, extended statistics, casts, operators,
+ * collations, ranges, publications, security labels, comments of roles, row data.
+ */
 export async function dumpCatalog(client: Client): Promise<string[]> {
   const queries = [
     `SELECT 'relation ' || concat_ws(' ', n.nspname, c.relname, c.relkind, pg_get_userbyid(c.relowner), c.relrowsecurity, c.relforcerowsecurity,
@@ -387,19 +448,54 @@ export async function dumpCatalog(client: Client): Promise<string[]> {
       WHERE t.attnum > 0 AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'c') AND ${userSchema('n.nspname')}
         AND ${notExtension('pg_class', 'c.oid')} AND c.relname !~ ${FRAME}`,
     `SELECT 'constraint ' || concat_ws(' ', conrelid::regclass, conname, contype, condeferrable, convalidated, pg_get_constraintdef(oid)) AS line
-       FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conrelid <> 0 AND conrelid::regclass::text !~ '(SequelizeMeta|migration_marks)'`,
+       FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conrelid <> 0 AND conrelid::regclass::text !~ ${FRAME_ANYWHERE}`,
     `SELECT 'index ' || pg_get_indexdef(i.indexrelid) AS line FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid
        JOIN pg_namespace n ON n.oid = c.relnamespace WHERE ${userSchema('n.nspname')} AND c.relname !~ ${FRAME} AND ${notExtension('pg_class', 'c.oid')}`,
     `SELECT 'policy ' || concat_ws(' ', tablename, policyname, permissive, roles::text, cmd, qual, with_check) AS line FROM pg_policies`,
     `SELECT 'trigger ' || concat_ws(' ', pg_get_triggerdef(t.oid), t.tgenabled) AS line FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
        JOIN pg_namespace n ON n.oid = c.relnamespace WHERE NOT t.tgisinternal AND n.nspname = 'public'`,
-    `SELECT 'function ' || concat_ws(' ', p.oid::regprocedure, pg_get_userbyid(p.proowner), p.prosecdef, p.provolatile, p.proconfig::text,
-            p.proacl::text, md5(p.prosrc)) AS line
-       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE ${userSchema('n.nspname')} AND ${notExtension('pg_proc', 'p.oid')}`,
+    // Every attribute of a function, a NULL as '-' (concat_ws drops a NULL, and the fields after it would move).
+    `SELECT 'function ' || concat_ws(' ', p.oid::regprocedure, pg_get_userbyid(p.proowner), p.prokind, l.lanname, p.prosecdef, p.provolatile,
+            p.proisstrict, p.proleakproof, p.proparallel, p.procost, p.prorows, p.proretset, p.prosupport::regproc,
+            'args(' || pg_get_function_arguments(p.oid) || ')', 'returns(' || coalesce(pg_get_function_result(p.oid), '-') || ')',
+            coalesce(p.proconfig::text, '-'), coalesce(p.proacl::text, '-'), md5(p.prosrc), coalesce(md5(p.probin), '-')) AS line
+       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang
+      WHERE ${userSchema('n.nspname')} AND ${notExtension('pg_proc', 'p.oid')}`,
+    `SELECT 'aggregate ' || p.oid::regprocedure || ' ' || (${AGGREGATE_FIELDS}) AS line
+       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE p.prokind = 'a' AND ${userSchema('n.nspname')} AND ${notExtension('pg_proc', 'p.oid')}`,
     `SELECT 'type ' || concat_ws(' ', n.nspname, t.typname, t.typtype, t.typacl::text) AS line
        FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
       WHERE n.nspname = 'public' AND ${notExtension('pg_type', 't.oid')} AND t.typname !~ '(SequelizeMeta|migration_marks)'
         AND NOT EXISTS (SELECT 1 FROM pg_type e WHERE e.typarray = t.oid AND NOT ${notExtension('pg_type', 'e.oid')})`,
+    // The labels of an enum in their order; the sort numbers themselves are not printed (ADD VALUE BEFORE makes fractions).
+    `SELECT 'enum ' || concat_ws(' ', n.nspname, t.typname,
+            coalesce((SELECT array_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = t.oid)::text, '{}')) AS line
+       FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+      WHERE t.typtype = 'e' AND ${userSchema('n.nspname')} AND ${notExtension('pg_type', 't.oid')}`,
+    `SELECT 'domain ' || concat_ws(' ', n.nspname, t.typname, format_type(t.typbasetype, t.typtypmod), t.typnotnull, t.typcollation::regcollation,
+            coalesce(t.typdefault, '-'), coalesce(t.typacl::text, '-')) AS line
+       FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+      WHERE t.typtype = 'd' AND ${userSchema('n.nspname')} AND ${notExtension('pg_type', 't.oid')}`,
+    `SELECT 'domain constraint ' || concat_ws(' ', n.nspname, t.typname, k.conname, k.contype, k.condeferrable, k.convalidated, pg_get_constraintdef(k.oid)) AS line
+       FROM pg_constraint k JOIN pg_type t ON t.oid = k.contypid JOIN pg_namespace n ON n.oid = t.typnamespace
+      WHERE k.contypid <> 0 AND ${userSchema('n.nspname')} AND ${notExtension('pg_type', 't.oid')}`,
+    // Options of a sequence and the column it belongs to (OWNED BY: a, identity: i). Its current value is data.
+    `SELECT 'sequence ' || concat_ws(' ', n.nspname, c.relname, s.seqtypid::regtype, s.seqstart, s.seqincrement, s.seqmin, s.seqmax, s.seqcache,
+            s.seqcycle, coalesce((SELECT string_agg('owned ' || d.deptype::text || ' ' || d.refobjid::regclass::text || '.' || a.attname, ' ')
+                                    FROM pg_depend d JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
+                                   WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.refclassid = 'pg_class'::regclass
+                                     AND d.deptype IN ('a', 'i')), 'owned none')) AS line
+       FROM pg_sequence s JOIN pg_class c ON c.oid = s.seqrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE ${userSchema('n.nspname')} AND ${notExtension('pg_class', 'c.oid')} AND c.relname !~ ${FRAME}`,
+    // Comments of every object a database makes after initdb, and of every schema, by the identity of the object (no oid). The objects of
+    // initdb itself (oid below FirstNormalObjectId) belong to the superuser: no migration can comment on them.
+    `SELECT 'comment ' || concat_ws(' ', o.type, o.identity, quote_literal(d.description)) AS line
+       FROM pg_description d, pg_identify_object(d.classoid, d.objoid, d.objsubid) o
+      WHERE (d.objoid >= ${FIRST_NORMAL_OID} OR d.classoid = 'pg_namespace'::regclass)
+        AND (o.schema IS NULL OR ${userSchema('o.schema')}) AND o.identity !~ ${FRAME_ANYWHERE}`,
+    `SELECT 'comment database ' || quote_literal(d.description) AS line FROM pg_shdescription d
+      WHERE d.classoid = 'pg_database'::regclass AND d.objoid = (SELECT oid FROM pg_database WHERE datname = current_database())`,
     `SELECT 'default ' || concat_ws(' ', pg_get_userbyid(defaclrole), defaclnamespace::regnamespace, defaclobjtype, defaclacl::text) AS line FROM pg_default_acl`,
     `SELECT 'schema ' || concat_ws(' ', nspname, pg_get_userbyid(nspowner), nspacl::text) AS line FROM pg_namespace WHERE nspname !~ '^pg_(toast|temp)'`,
     `SELECT 'database ' || concat_ws(' ', pg_get_userbyid(datdba), datacl::text) AS line FROM pg_database WHERE datname = current_database()`,
@@ -408,6 +504,8 @@ export async function dumpCatalog(client: Client): Promise<string[]> {
     `SELECT 'extension ' || concat_ws(' ', extname, extversion, extnamespace::regnamespace) AS line FROM pg_extension`,
     `SELECT 'event trigger ' || evtname AS line FROM pg_event_trigger e WHERE ${notExtension('pg_event_trigger', 'e.oid')}`,
   ];
+  const { rows: timescale } = await client.query(`SELECT 1 FROM pg_extension WHERE extname = 'timescaledb'`);
+  if (timescale.length > 0) queries.push(...TIMESCALE);
   const lines: string[] = [];
   for (const query of queries) {
     const { rows } = await client.query<{ line: string }>(query);

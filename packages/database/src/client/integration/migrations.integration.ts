@@ -1,7 +1,7 @@
 // Migrations and seeders through the real sequelize-cli. Runs before nothing and leaves both slots migrated and without data.
 // The step tests compare dumpCatalog (src/client/catalog.ts), normalised. What that dump does NOT show, so a migration that changes only
-// this is not caught here: sequence options (start, increment, owner column), comments, storage and statistics settings of tables and
-// columns, extended statistics, casts, operators, aggregates, collations, domains' details, publications, row data. Extending the dump is T-257.
+// this is not caught here: storage and statistics settings of columns, extended statistics, casts, operators, collations, ranges,
+// publications, security labels, comments of roles, row data. "The step test itself" proves for every kind it does show that a change is seen.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
@@ -86,6 +86,45 @@ async function stepProblems(migration: ReturnType<Frame['migration']>): Promise<
   await migration.down(qi);
   return problems;
 }
+/** A migration a test applied itself (not through sequelize-cli), by its file. */
+interface Applied {
+  readonly file: string;
+  readonly down: () => Promise<void>;
+}
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+/**
+ * Runs `work`, then, whatever happened, takes back the migrations it left applied (`left()`, oldest first) newest first and runs `migrate`
+ * (db:migrate): the slot is migrated again for the tests after it. The first error is the one thrown, as it is; a later one (a down of
+ * the cleanup, named with the slot and its file and with the error of the down as cause, or db:migrate) is not lost: with more than
+ * one, an AggregateError of all of them in their order is thrown, the first also its cause and in its message. A failed down ends the
+ * cleanup: the migrations under it are still needed by it.
+ */
+async function restoring(database: string, work: () => Promise<void>, left: () => readonly Applied[], migrate: () => void): Promise<void> {
+  const errors: unknown[] = [];
+  try {
+    await work();
+  } catch (error) {
+    errors.push(error);
+  }
+  for (const migration of [...left()].reverse()) {
+    try {
+      await migration.down();
+    } catch (error) {
+      errors.push(new Error(`${database}: the down of ${migration.file} in the cleanup of the step test failed`, { cause: error }));
+      break;
+    }
+  }
+  try {
+    migrate();
+  } catch (error) {
+    errors.push(error);
+  }
+  const [first] = errors;
+  if (errors.length === 1) throw first;
+  if (errors.length > 1) {
+    throw new AggregateError(errors, `${database}: ${String(errors.length)} failures, the first: ${messageOf(first)}`, { cause: first });
+  }
+}
 const applied = (database: string = MAIN): Promise<string[]> =>
   withClient(
     'dozor_owner',
@@ -109,7 +148,10 @@ describe.each(DATABASES.map((database) => ({ database })))('$database', ({ datab
     expect(await applied(database)).toEqual([]);
     const empty1 = await dump(database);
     await withClient('dozor_owner', async (owner) => expect((await owner.query(`SELECT to_regclass('public.migration_marks') AS t`)).rows).toEqual([{ t: null }]), database);
-    expect(empty1.filter((line) => /^(relation|column|constraint|index|policy|trigger|function|type|rule|event trigger) /.test(line))).toEqual([]);
+    // What is left: schemas, extensions and the database with their comments, rights, and the jobs of Timescale itself (no hypertable).
+    const made =
+      /^(?:(?:relation|column|constraint|index|policy|trigger|function|aggregate|type|enum|domain|sequence|rule|event trigger|timescale (?:hypertable|dimension|compression|cagg|job on)) |comment (?!(?:schema|extension|database) ))/;
+    expect(empty1.filter((line) => made.test(line))).toEqual([]);
     cliOk(database, 'db:migrate');
     const up2 = await dump(database);
     expect(up2).toEqual(up1);
@@ -140,7 +182,8 @@ describe.each(DATABASES.map((database) => ({ database })))('$database', ({ datab
     const qi = queryInterface('dozor_owner', database);
     // How many of the migrations are up now (the first ones): a failure of an expectation must not leave the slot half migrated.
     let top = 0;
-    try {
+    const left = (): Applied[] => migrations.slice(0, top).map((migration, i) => ({ file: files[i] ?? '', down: () => migration.down(qi) }));
+    await restoring(database, async () => {
       for (const migration of migrations) {
         await migration.up(qi);
         top += 1;
@@ -160,10 +203,9 @@ describe.each(DATABASES.map((database) => ({ database })))('$database', ({ datab
           }
         }
       }
-    } finally {
-      for (; top >= 1; top -= 1) await migrations[top - 1]?.down(qi);
+    }, left, () => {
       cliOk(database, 'db:migrate');
-    }
+    });
     expect(await catalog(database)).toEqual(fresh[files.length]);
   });
 
@@ -176,7 +218,18 @@ describe.each(DATABASES.map((database) => ({ database })))('$database', ({ datab
 });
 
 describe('the step test itself', () => {
-  const GOOD: Record<string, { up: string; down: string }> = {
+  /** An enum value cannot be dropped: a correct down makes the type again. */
+  const ENUM_AGAIN = `ALTER TYPE public.zz_e RENAME TO zz_e_old; CREATE TYPE public.zz_e AS ENUM ('a', 'b'); DROP TYPE public.zz_e_old`;
+  const SEQUENCE = 'ALTER SEQUENCE public.zz_s';
+  const FUNCTION = 'ALTER FUNCTION public.zz_g(int)';
+  const DOMAIN = 'ALTER DOMAIN public.zz_d';
+  /** The retention job of zz_ts, whatever its id. */
+  const RETENTION_JOB = `FROM timescaledb_information.jobs j WHERE j.hypertable_schema = 'public' AND j.hypertable_name = 'zz_ts' AND j.proc_name = 'policy_retention'`;
+  /**
+   * A change and its correct down. `seen`: the lines of dumpCatalog of its kind, of which at least one must show it (another kind, such as
+   * the columns of the compressed table of Timescale, may show it too: then the kind itself would not be proven).
+   */
+  const GOOD: Record<string, { up: string; down: string; seen?: RegExp }> = {
     column: { up: `ALTER TABLE public.zz_step ADD COLUMN extra text NOT NULL DEFAULT 'x'`, down: 'ALTER TABLE public.zz_step DROP COLUMN extra' },
     default: { up: 'ALTER TABLE public.zz_step ALTER COLUMN id SET DEFAULT 5', down: 'ALTER TABLE public.zz_step ALTER COLUMN id DROP DEFAULT' },
     nullability: { up: 'ALTER TABLE public.zz_step ALTER COLUMN id SET NOT NULL', down: 'ALTER TABLE public.zz_step ALTER COLUMN id DROP NOT NULL' },
@@ -195,23 +248,103 @@ describe('the step test itself', () => {
     'force rls': { up: 'ALTER TABLE public.zz_step FORCE ROW LEVEL SECURITY', down: 'ALTER TABLE public.zz_step NO FORCE ROW LEVEL SECURITY' },
     sequence: { up: 'CREATE SEQUENCE public.zz_seq', down: 'DROP SEQUENCE public.zz_seq' },
     view: { up: 'CREATE VIEW public.zz_v AS SELECT id FROM public.zz_step', down: 'DROP VIEW public.zz_v' },
+    // T-257: the kinds the dump did not show before
+    'enum label': { up: `ALTER TYPE public.zz_e RENAME VALUE 'a' TO 'x'`, down: `ALTER TYPE public.zz_e RENAME VALUE 'x' TO 'a'`, seen: /^enum public zz_e / },
+    'enum order': { up: `ALTER TYPE public.zz_e ADD VALUE 'c' BEFORE 'a'`, down: ENUM_AGAIN, seen: /^enum public zz_e / },
+    'sequence start': { up: `${SEQUENCE} START WITH 10`, down: `${SEQUENCE} START WITH 1`, seen: /^sequence public zz_s / },
+    'sequence increment': { up: `${SEQUENCE} INCREMENT BY 5`, down: `${SEQUENCE} INCREMENT BY 1`, seen: /^sequence public zz_s / },
+    'sequence bounds': { up: `${SEQUENCE} MINVALUE 0 MAXVALUE 1000`, down: `${SEQUENCE} NO MINVALUE NO MAXVALUE`, seen: /^sequence public zz_s / },
+    'sequence cache': { up: `${SEQUENCE} CACHE 20`, down: `${SEQUENCE} CACHE 1`, seen: /^sequence public zz_s / },
+    'sequence cycle': { up: `${SEQUENCE} CYCLE`, down: `${SEQUENCE} NO CYCLE`, seen: /^sequence public zz_s / },
+    'sequence type': { up: `${SEQUENCE} AS integer`, down: `${SEQUENCE} AS bigint`, seen: /^sequence public zz_s / },
+    'sequence owner column': { up: `${SEQUENCE} OWNED BY public.zz_step.id`, down: `${SEQUENCE} OWNED BY NONE`, seen: /^sequence public zz_s .* owned a zz_step\.id$/ },
+    'function strict': { up: `${FUNCTION} STRICT`, down: `${FUNCTION} CALLED ON NULL INPUT`, seen: /^function zz_g\(integer\) / },
+    'function volatility': { up: `${FUNCTION} IMMUTABLE`, down: `${FUNCTION} VOLATILE`, seen: /^function zz_g\(integer\) / },
+    'function parallel': { up: `${FUNCTION} PARALLEL SAFE`, down: `${FUNCTION} PARALLEL UNSAFE`, seen: /^function zz_g\(integer\) / },
+    'function cost': { up: `${FUNCTION} COST 5`, down: `${FUNCTION} COST 100`, seen: /^function zz_g\(integer\) / },
+    'function setting': { up: `${FUNCTION} SET work_mem = '1MB'`, down: `${FUNCTION} RESET work_mem`, seen: /^function zz_g\(integer\) / },
+    'function argument default': {
+      up: `CREATE OR REPLACE FUNCTION public.zz_g(x int DEFAULT 1) RETURNS int LANGUAGE sql AS 'SELECT x'`,
+      // a default cannot be taken away by CREATE OR REPLACE
+      down: `DROP FUNCTION public.zz_g(int); CREATE FUNCTION public.zz_g(x int) RETURNS int LANGUAGE sql AS 'SELECT x'`,
+      seen: /^function zz_g\(integer\) .* args\(x integer DEFAULT 1\) /,
+    },
+    'table comment': { up: `COMMENT ON TABLE public.zz_step IS 'x'`, down: 'COMMENT ON TABLE public.zz_step IS NULL', seen: /^comment table public\.zz_step 'x'$/ },
+    'column comment': { up: `COMMENT ON COLUMN public.zz_step.a IS 'x'`, down: 'COMMENT ON COLUMN public.zz_step.a IS NULL', seen: /^comment table column public\.zz_step\.a 'x'$/ },
+    'function comment': { up: `COMMENT ON FUNCTION public.zz_g(int) IS 'x'`, down: 'COMMENT ON FUNCTION public.zz_g(int) IS NULL', seen: /^comment function public\.zz_g\(integer\) 'x'$/ },
+    'domain not null': { up: `${DOMAIN} SET NOT NULL`, down: `${DOMAIN} DROP NOT NULL`, seen: /^domain public zz_d / },
+    'domain default': { up: `${DOMAIN} SET DEFAULT 1`, down: `${DOMAIN} DROP DEFAULT`, seen: /^domain public zz_d / },
+    'domain check': { up: `${DOMAIN} ADD CONSTRAINT zz_dc CHECK (VALUE > 0)`, down: `${DOMAIN} DROP CONSTRAINT zz_dc`, seen: /^domain constraint public zz_d zz_dc / },
+    'timescale policy': {
+      up: `SELECT remove_retention_policy('public.zz_ts')`,
+      down: `SELECT add_retention_policy('public.zz_ts', INTERVAL '30 days')`,
+      seen: /^timescale job on public\.zz_ts .*"proc_name": "policy_retention"/,
+    },
+    'timescale policy schedule': {
+      up: `SELECT alter_job(j.job_id, schedule_interval => INTERVAL '2 hours') ${RETENTION_JOB}`,
+      down: `SELECT alter_job(j.job_id, schedule_interval => INTERVAL '1 day') ${RETENTION_JOB}`,
+      seen: /^timescale job on public\.zz_ts .*"schedule_interval": "02:00:00"/,
+    },
+    'timescale policy config': {
+      up: `SELECT alter_job(j.job_id, config => jsonb_set(j.config, '{drop_after}', '"60 days"')) ${RETENTION_JOB}`,
+      down: `SELECT alter_job(j.job_id, config => jsonb_set(j.config, '{drop_after}', '"30 days"')) ${RETENTION_JOB}`,
+      seen: /^timescale job on public\.zz_ts .* \{"drop_after": "60 days"\}$/,
+    },
+    'timescale compression policy': {
+      up: `SELECT add_compression_policy('public.zz_ts', INTERVAL '7 days')`,
+      down: `SELECT remove_compression_policy('public.zz_ts')`,
+      seen: /^timescale job on public\.zz_ts .*"proc_name": "policy_compression"/,
+    },
+    'timescale chunk interval': {
+      up: `SELECT set_chunk_time_interval('public.zz_ts', INTERVAL '2 days')`,
+      down: `SELECT set_chunk_time_interval('public.zz_ts', INTERVAL '1 day')`,
+      seen: /^timescale dimension public\.zz_ts .*"interval_length": 172800000000/,
+    },
+    'timescale compression settings': {
+      up: `ALTER TABLE public.zz_ts SET (timescaledb.compress_segmentby = 'v')`,
+      down: `ALTER TABLE public.zz_ts SET (timescaledb.compress_segmentby = '')`,
+      seen: /^timescale compression zz_ts .*"segmentby": \["v"\]/,
+    },
   };
   const cleanup = (): Promise<unknown> =>
     withClient('dozor_owner', (owner) =>
-      owner.query('DROP TABLE IF EXISTS public.zz_step CASCADE; DROP SEQUENCE IF EXISTS public.zz_seq; DROP FUNCTION IF EXISTS public.zz_f(), public.zz_trg()'),
+      owner.query(
+        // Timescale refuses to drop a hypertable together with other objects in one statement.
+        `DROP TABLE IF EXISTS public.zz_ts CASCADE; DROP TABLE IF EXISTS public.zz_step CASCADE; DROP SEQUENCE IF EXISTS public.zz_seq, public.zz_s;
+         DROP FUNCTION IF EXISTS public.zz_f(), public.zz_trg(), public.zz_g(int); DROP TYPE IF EXISTS public.zz_e, public.zz_e_old;
+         DROP DOMAIN IF EXISTS public.zz_d`,
+      ),
     );
   beforeEach(async () => {
     await cleanup();
     await withClient('dozor_owner', (owner) =>
       owner.query(
         `CREATE TABLE public.zz_step (id int, a text, b text); REVOKE ALL ON public.zz_step FROM PUBLIC, dozor_app, dozor_system;
-         CREATE FUNCTION public.zz_trg() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'`,
+         CREATE FUNCTION public.zz_trg() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+         CREATE FUNCTION public.zz_g(x int) RETURNS int LANGUAGE sql AS 'SELECT x';
+         CREATE SEQUENCE public.zz_s; CREATE TYPE public.zz_e AS ENUM ('a', 'b'); CREATE DOMAIN public.zz_d AS int;
+         CREATE TABLE public.zz_ts (time timestamptz NOT NULL, v int); SELECT create_hypertable('public.zz_ts', by_range('time', INTERVAL '1 day'));
+         SELECT add_retention_policy('public.zz_ts', INTERVAL '30 days');
+         ALTER TABLE public.zz_ts SET (timescaledb.compress, timescaledb.compress_orderby = 'time DESC', timescaledb.compress_segmentby = '')`,
       ),
     );
   });
   afterEach(cleanup);
 
   const names = Object.keys(GOOD);
+  const kinds = names.filter((name) => GOOD[name]?.seen !== undefined);
+  it.each(kinds)('%s: the lines of its kind show it', async (name) => {
+    const { up, down, seen } = GOOD[name] ?? { up: '', down: '' };
+    const before = await catalog();
+    const step = named({ up: [up], down: [down] });
+    await step.up(queryInterface());
+    const after = await catalog();
+    await step.down(queryInterface());
+    const changed = [...before.filter((line) => !after.includes(line)), ...after.filter((line) => !before.includes(line))];
+    expect(changed.filter((line) => seen?.test(line) === true), changed.join('\n')).not.toEqual([]);
+    expect(await catalog()).toEqual(before);
+  });
+
   it.each(names)('%s: a correct down passes', async (name) => {
     const { up, down } = GOOD[name] ?? { up: '', down: '' };
     expect(await stepProblems(named({ up: [up], down: [down] }))).toEqual([]);
@@ -251,6 +384,88 @@ describe('the step test itself', () => {
 
   it('a step that changes nothing is reported', async () => {
     expect(await stepProblems(named({ up: ['SELECT 1'], down: ['SELECT 1'] }))).toContain('up changes nothing');
+  });
+});
+
+describe('the cleanup of the step test', () => {
+  const SLOT = 'dozor_t000';
+  const ran: string[] = [];
+  const migration = (file: string, fails = false): Applied => ({
+    file,
+    down: () => {
+      ran.push(`down ${file}`);
+      return fails ? Promise.reject(new Error(`down of ${file} broke`)) : Promise.resolve();
+    },
+  });
+  const migrate = (fails = false) => (): void => {
+    ran.push('db:migrate');
+    if (fails) throw new Error('db:migrate broke');
+  };
+  const passes = (): Promise<void> => Promise.resolve();
+  beforeEach(() => {
+    ran.length = 0;
+  });
+
+  it('after a test that passed it takes back what is left, newest first, and runs db:migrate', async () => {
+    await restoring(SLOT, passes, () => [migration('0001-a.cjs'), migration('0002-b.cjs')], migrate());
+    expect(ran).toEqual(['down 0002-b.cjs', 'down 0001-a.cjs', 'db:migrate']);
+  });
+
+  it('nothing left: only db:migrate', async () => {
+    await restoring(SLOT, passes, () => [], migrate());
+    expect(ran).toEqual(['db:migrate']);
+  });
+
+  it('what is left is asked after the test: the migrations it took back itself are not taken back again', async () => {
+    let top = 2;
+    const all = [migration('0001-a.cjs'), migration('0002-b.cjs')];
+    const work = (): Promise<void> => {
+      top = 1;
+      return Promise.reject(new Error('expected 1 to be 2'));
+    };
+    await failure(() => restoring(SLOT, work, () => all.slice(0, top), migrate()));
+    expect(ran).toEqual(['down 0001-a.cjs', 'db:migrate']);
+  });
+
+  it('the error of the test is thrown as it is, after the cleanup and db:migrate', async () => {
+    const first = new Error('expected 1 to be 2');
+    const error = await failure(() => restoring(SLOT, () => Promise.reject(first), () => [migration('0001-a.cjs')], migrate()));
+    expect(error).toBe(first);
+    expect(ran).toEqual(['down 0001-a.cjs', 'db:migrate']);
+  });
+
+  it('a failing down of the cleanup names the slot and the file, has the error of the down as cause, ends the cleanup, and db:migrate still runs', async () => {
+    const left = (): Applied[] => [migration('0001-a.cjs'), migration('0002-b.cjs', true), migration('0003-c.cjs')];
+    const error = await failure(() => restoring(SLOT, passes, left, migrate()));
+    expect(ran).toEqual(['down 0003-c.cjs', 'down 0002-b.cjs', 'db:migrate']);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(AggregateError);
+    expect(error).toMatchObject({
+      message: 'dozor_t000: the down of 0002-b.cjs in the cleanup of the step test failed',
+      cause: { message: 'down of 0002-b.cjs broke' },
+    });
+  });
+
+  it('a failing db:migrate alone is thrown as it is', async () => {
+    const error = await failure(() => restoring(SLOT, passes, () => [migration('0001-a.cjs')], migrate(true)));
+    expect(ran).toEqual(['down 0001-a.cjs', 'db:migrate']);
+    expect(error).toMatchObject({ message: 'db:migrate broke' });
+  });
+
+  it('the test, a down of its cleanup and db:migrate fail: the first error stays first and is the cause, none is lost', async () => {
+    const first = new Error('expected 1 to be 2');
+    const error = await failure(() => restoring(SLOT, () => Promise.reject(first), () => [migration('0001-a.cjs', true)], migrate(true)));
+    expect(ran).toEqual(['down 0001-a.cjs', 'db:migrate']);
+    if (!(error instanceof AggregateError)) throw new Error(`not an AggregateError: ${String(error)}`);
+    expect(error.cause).toBe(first);
+    expect(error.errors[0]).toBe(first);
+    expect(error.errors.map(messageOf)).toEqual([
+      'expected 1 to be 2',
+      'dozor_t000: the down of 0001-a.cjs in the cleanup of the step test failed',
+      'db:migrate broke',
+    ]);
+    expect(error.errors[1]).toMatchObject({ cause: { message: 'down of 0001-a.cjs broke' } });
+    expect(error.message).toBe('dozor_t000: 3 failures, the first: expected 1 to be 2');
   });
 });
 

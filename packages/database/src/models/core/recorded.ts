@@ -193,15 +193,15 @@ export const recorded: Recorded = {
     }
   },
   "functions": {
-    "public.audit_log_delete_expired_only()": "d654768e69c6fd51adf41abc0b831462562ab93dda06bf6a8cb8446c43252467",
-    "public.check_check_refs()": "07856de27e64f7a254b471128f8aec11b90c6e429b513c6ece6aa4d532041627",
-    "public.check_env_refs()": "a4537597f474a4d65e2a9671c1fd494692355599bb1e6cebc172ee03073f4b69",
-    "public.check_secret_refs()": "7a46af7544a39497135efa504827ca168ed666b0290eba5578727cef7e3f77c7",
-    "public.check_service_env_address()": "0bf9e5512e9bc4d6d130fe839cb07181c648fa4bca7787c37f216c19fbc9c054",
-    "public.deploys_delete_archived_only()": "8b26358ad0cf9df862aaa5ab899e61a7bc73076e92ea573d3251a344ee5d2f6b",
-    "public.idempotency_delete_expired_only()": "7ed305a3a7843ba7a5d4c2568c9c0f7d4d7b11165a6f9aca56c441b3bdbd817e",
-    "public.token_delete_ended_only()": "350cde98ecb18aae09b097a09c8cc7753b31ef4e596fa1e74748de00b3e47857",
-    "public.touch_updated_at()": "37fd96382d9b90058484b01ab838e8abfcb66717075a1a0d8400cac7632f06ca"
+    "public.audit_log_delete_expired_only()": "9d4225c62701460fa38f41a6f244bf019422b0cbe18a1b2d64e9226ad401df37",
+    "public.check_check_refs()": "7dec27961d5672932b025d83191d32e0414f2c65049af3e5e02a2dd0fd02eb0f",
+    "public.check_env_refs()": "85bd409a9156264f0aa5adb494cbc25818f01f9744b533a699ed1e40638006c4",
+    "public.check_secret_refs()": "60401926fa50db0157b9345b529eac38b415230c5ea9bcbae0746a299f229afa",
+    "public.check_service_env_address()": "73d8df3253750793011214846d4c704bbea19fd8e977632141390852375445cb",
+    "public.deploys_delete_archived_only()": "42376ef23d778c5a64d5f656a4fd97d9f0238919558a4a9a36679005f415c5f1",
+    "public.idempotency_delete_expired_only()": "ef2a21f3b670af403c8c098d47785a2ebc08a12454c142b2d49fe19f027ff544",
+    "public.token_delete_ended_only()": "60b0b4480543f50af5d045905d7f1234acdd0c35794d292d8fdf910daadb5377",
+    "public.touch_updated_at()": "74d0d28c1494778edfc30310b6b54e079a78aa7fba4a348416fdb794c0c54e0f"
   },
   "triggers": {
     "account_idempotency_keys.account_idempotency_keys_delete_expired_only": "CREATE TRIGGER account_idempotency_keys_delete_expired_only BEFORE DELETE ON public.account_idempotency_keys FOR EACH ROW WHEN ((old.expires_at >= now())) EXECUTE FUNCTION idempotency_delete_expired_only()",

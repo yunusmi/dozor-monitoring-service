@@ -5,4 +5,5 @@ export * from './insert.ts';
 export * from './lock.ts';
 export * from './notify.ts';
 export * from './policy.ts';
+export * from './policy-read.ts';
 export * from './params.ts';

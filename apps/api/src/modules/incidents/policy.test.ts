@@ -1,10 +1,13 @@
 // Shared vectors of the policy of a new incident: the cases of apps/worker/src/incidents/pure.test.ts "policy of a new incident" are
-// repeated here against the API's copy (policy.ts) with the same rows and expectations, so the engine and a manual opening cannot copy
-// a policy differently without a failing test. A change of either side must change both files. The manual match is new here.
+// repeated here against what the API opens with (policy.ts, re-exports of @dozor/database/incidents) with the same rows and expectations,
+// so the engine and a manual opening cannot copy a policy differently without a failing test. A change of either side must change both
+// files. The manual match is new here. The live policy is read by the one statement both share (readPolicy, T-437); its race with a
+// concurrent PATCH against a real database is policy.integration.ts.
 import { readSnapshot } from '@dozor/core/oncall';
+import { POLICY_READ_SQL, readPolicy as sharedReadPolicy } from '@dozor/database/incidents';
 import { describe, expect, it } from 'vitest';
 import type { Query } from './escalate.ts';
-import { adminsCopy, chooseBinding, gapAfterStepZero, openingPolicy, policyForOpening, toCoreTarget } from './policy.ts';
+import { adminsCopy, chooseBinding, gapAfterStepZero, openingPolicy, policyForOpening, readPolicy, toCoreTarget } from './policy.ts';
 import type { Row } from './rows.ts';
 
 describe('policy of a new incident (worker pure.test.ts, value for value)', () => {
@@ -100,31 +103,61 @@ describe('the match of a manual incident (T-233)', () => {
   });
 });
 
-describe('policyForOpening: the reads of the worker store', () => {
+describe('policyForOpening: the policy read shared with the worker store (T-437)', () => {
   const POLICY = '0190a1b2-c3d4-7e5f-8a9b-00000000p001';
-  function scripted(o: { bindings: Row[]; policy?: Row | null; steps?: Row[]; admins?: Row[] }): { query: Query; sql: string[] } {
+  /** `policy`: the head with its aggregated `steps`, as the one statement of readPolicy answers. */
+  function scripted(o: { bindings: Row[]; policy?: Row | null; admins?: Row[] }): { query: Query; sql: string[] } {
     const sql: string[] = [];
     const query: Query = (text) => {
       sql.push(text);
       if (text.includes('FROM policy_bindings')) return Promise.resolve(o.bindings);
       if (text.includes('FROM escalation_policies')) return Promise.resolve(o.policy === undefined || o.policy === null ? [] : [o.policy]);
-      if (text.includes('FROM policy_steps')) return Promise.resolve(o.steps ?? []);
       if (text.includes('FROM memberships')) return Promise.resolve(o.admins ?? []);
       return Promise.reject(new Error(`unexpected statement: ${text.slice(0, 60)}`));
     };
     return { query, sql };
   }
   const match = { serviceId: 'svc', checkKind: null, severity: 'critical' };
+  const bound = [{ policy_id: POLICY, service_id: 'svc', check_kind: null, severity: null }];
 
-  it('copies the bound policy without reading the admins', async () => {
+  it('copies the bound policy, read by the one statement of @dozor/database (head and steps), without reading the admins', async () => {
     const db = scripted({
-      bindings: [{ policy_id: POLICY, service_id: 'svc', check_kind: null, severity: null }],
-      policy: { id: POLICY, version: 2, repeat_times: 1, repeat_pause_min: 10 },
-      steps: [{ delay_min: 3, targets: [{ type: 'user', id: 'u-1' }] }, { delay_min: 0, targets: [{ type: 'user', id: 'u-2' }] }],
+      bindings: bound,
+      policy: {
+        id: POLICY,
+        version: 2,
+        repeat_times: 1,
+        repeat_pause_min: 10,
+        steps: [{ delay_min: 3, targets: [{ type: 'user', id: 'u-1' }] }, { delay_min: 0, targets: [{ type: 'user', id: 'u-2' }] }],
+      },
     });
     const p = await policyForOpening(db.query, 'org', 'env', match);
     expect(p).toMatchObject({ policyId: POLICY, gap: { kind: 'gap', ms: 3 * 60_000 }, problem: null, snapshot: { policyId: POLICY, version: 2 } });
     expect(db.sql.some((s) => s.includes('FROM memberships'))).toBe(false);
+    // one statement for the policy, the shared one, and no separate read of the steps (T-275: a PATCH between two reads mixes versions)
+    expect(db.sql.filter((s) => s.includes('escalation_policies') || s.includes('policy_steps'))).toEqual([POLICY_READ_SQL]);
+    expect(readPolicy).toBe(sharedReadPolicy);
+  });
+
+  it('a PATCH committed right after the read of the head cannot mix versions: the copy is all of the version read', async () => {
+    // A scripted database whose policy turns from version 1 into version 2 as soon as a statement naming escalation_policies has
+    // answered. A read of the steps in a statement of its own (the API before T-437) would copy version 1 with the steps of version 2.
+    const v1 = { head: { id: POLICY, version: 1, repeat_times: 0, repeat_pause_min: 15 }, steps: [{ delay_min: 5, targets: [{ type: 'user', id: 'u-a' }] }, { delay_min: 0, targets: [{ type: 'user', id: 'u-b' }] }] };
+    const v2 = { head: { id: POLICY, version: 2, repeat_times: 2, repeat_pause_min: 30 }, steps: [{ delay_min: 1, targets: [{ type: 'user', id: 'u-c' }] }, { delay_min: 0, targets: [{ type: 'user', id: 'u-a' }] }] };
+    let live = v1;
+    const query: Query = (text) => {
+      const now = live;
+      if (text.includes('FROM escalation_policies')) live = v2;
+      if (text.includes('FROM policy_bindings')) return Promise.resolve(bound);
+      if (text.includes('FROM escalation_policies')) return Promise.resolve([{ ...now.head, ...(text.includes('policy_steps') ? { steps: now.steps } : {}) }]);
+      if (text.includes('FROM policy_steps')) return Promise.resolve(now.steps);
+      return Promise.reject(new Error(`unexpected statement: ${text.slice(0, 60)}`));
+    };
+    const p = await policyForOpening(query, 'org', 'env', match);
+    expect(live).toBe(v2);
+    const s = readSnapshot(JSON.parse(JSON.stringify(p.snapshot)));
+    expect({ version: s.version, repeatTimes: s.repeatTimes, repeatPauseMin: s.repeatPauseMin, delays: s.levels.map((l) => l.delayMin) }).toEqual({ version: 1, repeatTimes: 0, repeatPauseMin: 15, delays: [5, 0] });
+    expect(p).toMatchObject({ problem: null, gap: { kind: 'gap', ms: 5 * 60_000 } });
   });
 
   it('without a binding, or a bound policy that is gone, the admins of the environment get the copy', async () => {

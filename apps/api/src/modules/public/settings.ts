@@ -64,8 +64,16 @@ export function subscriberCap(value: number): number {
   return value;
 }
 
-/** The CORS answer of the public API: any origin may read it (an embedded widget), no credentials (no cookie is ever read). */
-export const CORS = Object.freeze({ allowOrigin: '*', allowMethods: 'GET, POST, OPTIONS', allowHeaders: 'content-type', maxAgeSeconds: 600 });
+/**
+ * The CORS answer of the public API: any origin may READ it (an embedded widget), no credentials (no cookie is ever read). Only GET
+ * and HEAD (T-435, found during T-121): a POST (subscribe, confirm, unsubscribe) is never allowed cross-origin, so no other site can
+ * make its visitors' browsers spread subscribe requests past the address window. Those POSTs carry JSON, which is not a "simple"
+ * request, so a browser sends them only after a preflight, and the preflight is refused (edge.ts). The status app posts from its
+ * server, which needs no CORS.
+ */
+export const CORS = Object.freeze({ allowOrigin: '*', allowMethods: 'GET, HEAD', allowHeaders: 'content-type', maxAgeSeconds: 600 });
+/** The methods a cross-origin request may use (CORS.allowMethods as a list). */
+export const CORS_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD']);
 
 function origin(value: string | undefined): string | null {
   if (value === undefined || value.trim() === '') return null;

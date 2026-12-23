@@ -4,8 +4,11 @@ import type { Logger } from '../../logger.ts';
 import { Janitor, type JanitorDatabases, type JanitorOptions, MAX_PURGED_ENVS } from './janitor.ts';
 import { ANSWERED_JANITOR_PARAMS, DAY_MS, type JanitorParams } from './params.ts';
 import {
+  ACCOUNT_TOKEN_TABLES,
   ARCHIVED_ENV_VALUES_LEFT_SQL,
   ARCHIVED_ENVS_SQL,
+  AUDIT_CLOSINGS_SQL,
+  AUDIT_PURGE_SQL,
   CLOCK_SQL,
   COMPANIES_SQL,
   LIFECYCLE_RULES_SQL,
@@ -13,11 +16,14 @@ import {
   ORPHANS_SQL,
   OVER_AGE_SQL,
   PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL,
+  PRUNE_ACCOUNT_TOKENS_SQL,
   PRUNE_ACK_TOKENS_SQL,
+  PRUNE_AUDIT_LOG_SQL,
   PRUNE_HEARTBEAT_RUNS_SQL,
   PRUNE_IDEMPOTENCY_KEYS_SQL,
   PRUNE_INVITES_SQL,
   PRUNE_ROUNDS_SQL,
+  PURGE_DEPLOYS_SQL,
   PURGE_SECRET_VALUES_SQL,
 } from './statements.ts';
 
@@ -52,13 +58,15 @@ function fake(answer: Answer): { db: JanitorDatabases; calls: Call[] } {
   return { calls, db: { system: (fn) => run('system', fn), tenant: (orgId, fn) => run(orgId, fn) } };
 }
 
-/** Clock, the given companies and environments; every other statement deletes nothing. */
+/** Clock, the given companies and environments, the audit rows written as asked; every other statement deletes nothing. */
 const base =
   (companies: readonly string[], envs: readonly Row[] = []): Answer =>
   (call) => {
     if (call.sql === CLOCK_SQL) return [{ now_at: new Date(NOW) }];
     if (call.sql === COMPANIES_SQL) return companies.map((id) => ({ id }));
     if (call.sql === ARCHIVED_ENVS_SQL) return [...envs];
+    if (call.sql === AUDIT_PURGE_SQL) return [{ id: call.values[1] }];
+    if (call.sql === AUDIT_CLOSINGS_SQL) return (JSON.parse(String(call.values[1])) as unknown[]).map(() => ({ id: 'audit' }));
     return [];
   };
 
@@ -116,9 +124,101 @@ describe('Janitor', () => {
     expect(callsOf(f.calls, PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL)).toEqual([
       { scope: 'system', sql: PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL, values: [keysCutoff, 500] },
     ]);
-    expect(f.calls.slice(-2).map((c) => c.sql)).toEqual([PRUNE_IDEMPOTENCY_KEYS_SQL, PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL]);
-    // nothing touches the audit log except the read of its times by the orphan statement
-    expect(f.calls.filter((c) => /audit_log/.test(c.sql)).map((c) => c.sql)).toEqual([ORPHANS_SQL]);
+    // T-329: then the account tokens as dozor_system, 90 days after they ended, refresh tokens before sessions; they are the last step
+    // (no outbox step, Q-141)
+    const tokens = ACCOUNT_TOKEN_TABLES.map((t) => PRUNE_ACCOUNT_TOKENS_SQL[t.task]);
+    expect(f.calls.slice(-7).map((c) => c.sql)).toEqual([PRUNE_IDEMPOTENCY_KEYS_SQL, PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL, ...tokens]);
+    for (const sql of tokens) expect(callsOf(f.calls, sql)).toEqual([{ scope: 'system', sql, values: [new Date(NOW - 90 * DAY_MS), 500] }]);
+    // the audit log: read by the orphan statement, and pruned per company as dozor_system after its other tasks, 365 days back
+    expect(f.calls.filter((c) => /audit_log/.test(c.sql)).map((c) => c.sql)).toEqual([ORPHANS_SQL, PRUNE_AUDIT_LOG_SQL]);
+    expect(callsOf(f.calls, PRUNE_AUDIT_LOG_SQL)).toEqual([{ scope: 'system', sql: PRUNE_AUDIT_LOG_SQL, values: [ORG1, new Date(NOW - 365 * DAY_MS), 500] }]);
+    const indexOf = (sql: string): number => f.calls.findIndex((c) => c.sql === sql);
+    expect(indexOf(PRUNE_AUDIT_LOG_SQL)).toBe(indexOf(PRUNE_INVITES_SQL) + 1);
+    expect(indexOf(PRUNE_AUDIT_LOG_SQL)).toBeLessThan(indexOf(ARCHIVED_ENVS_SQL));
+    // the archived environment's deploys are asked for only when it is found under its lock (here it is not)
+    expect(callsOf(f.calls, PURGE_DEPLOYS_SQL)).toHaveLength(0);
+  });
+
+  describe('retention of T-329', () => {
+    it('never deletes from the outbox (Q-141: finished rows are kept forever) and has no outbox window to warn about', async () => {
+      const log = logger();
+      const f = fake(base([ORG1]));
+      const report = await new Janitor({ db: f.db, logger: log, params: PARAMS }).tick();
+      expect(report).toMatchObject({ failed: 0 });
+      expect(report).not.toHaveProperty('outbox');
+      expect(f.calls.some((c) => /DELETE FROM outbox/.test(c.sql))).toBe(false);
+      expect(log.lines.filter((l) => /outbox/.test(l.event))).toEqual([]);
+    });
+
+    it('counts the account tokens of every table; a failing table is logged and the next one still runs', async () => {
+      const log = logger();
+      const failing = PRUNE_ACCOUNT_TOKENS_SQL.sessions;
+      const f = fake((call) => {
+        if (call.sql === failing) throw new Error('42501');
+        if (Object.values(PRUNE_ACCOUNT_TOKENS_SQL).includes(call.sql)) return [{ deleted: 1 }];
+        return base([])(call);
+      });
+      const report = await new Janitor({ db: f.db, logger: log, params: PARAMS }).tick();
+      expect(report).toMatchObject({ accountTokens: 4, failed: 1 });
+      expect(log.lines.filter((l) => l.level === 'error')).toEqual([{ level: 'error', event: 'janitor.step_failed', fields: { task: 'sessions' } }]);
+    });
+
+    it('prunes the audit log of each company while it comes back full, at most stepsPerTask times; a failure names the company', async () => {
+      const log = logger();
+      const f = fake((call) => {
+        if (call.sql === PRUNE_AUDIT_LOG_SQL && call.values[0] === ORG1) return [{ deleted: 1 }, { deleted: 1 }];
+        if (call.sql === PRUNE_AUDIT_LOG_SQL) throw new Error('42501');
+        return base([ORG1, ORG2])(call);
+      });
+      const report = await new Janitor({ db: f.db, logger: log, params: PARAMS, rowsPerStatement: 2, stepsPerTask: 3 }).tick();
+      expect(callsOf(f.calls, PRUNE_AUDIT_LOG_SQL).map((c) => c.values[0])).toEqual([ORG1, ORG1, ORG1, ORG2]);
+      expect(report).toMatchObject({ auditLog: 6, failed: 1 });
+      expect(log.lines.filter((l) => l.level === 'error')).toEqual([
+        { level: 'error', event: 'janitor.step_failed', fields: { orgId: ORG2, task: 'audit_log' } },
+      ]);
+    });
+
+    it('a stop during the audit prune of a company starts no further statement of it', async () => {
+      const held: { j: Janitor | null } = { j: null };
+      const f = fake((call) => {
+        if (call.sql === PRUNE_AUDIT_LOG_SQL) {
+          void held.j?.stop();
+          return [{ deleted: 1 }, { deleted: 1 }];
+        }
+        return base([ORG1, ORG2])(call);
+      });
+      const j = janitor(f.db, { rowsPerStatement: 2, tickMs: 1_000_000 });
+      held.j = j;
+      expect(await j.tick()).toMatchObject({ auditLog: 2, companies: 1 });
+      expect(callsOf(f.calls, PRUNE_AUDIT_LOG_SQL)).toHaveLength(1);
+      expect(f.calls.some((c) => c.scope === ORG2)).toBe(false);
+    });
+
+    it('purges the deploys of an archived environment with its secret values, goes on while either is full, and counts both', async () => {
+      let deploys = 0;
+      const f = fake((call) => {
+        if (call.sql === LOCK_ARCHIVED_ENV_SQL) return [{ id: ENV }];
+        if (call.sql === PURGE_DEPLOYS_SQL) return (deploys += 1) <= 2 ? [{ deleted: 1 }, { deleted: 1 }] : [{ deleted: 1 }];
+        return base([], [{ org_id: ORG1, id: ENV, archived_at: ARCHIVED }])(call);
+      });
+      const j = janitor(f.db, { rowsPerStatement: 2 });
+      expect(await j.tick()).toMatchObject({ environments: 1, secretValues: 0, deploys: 5, failed: 0 });
+      expect(callsOf(f.calls, PURGE_DEPLOYS_SQL).map((c) => [c.scope, c.values])).toEqual([
+        [ORG1, [ORG1, ENV, 2]],
+        [ORG1, [ORG1, ENV, 2]],
+        [ORG1, [ORG1, ENV, 2]],
+      ]);
+      // one audit row per step that deleted something, with the environment and the counts
+      expect(callsOf(f.calls, AUDIT_PURGE_SQL).map((c) => c.values.slice(2, 5))).toEqual([
+        [ENV, 0, 2],
+        [ENV, 0, 2],
+        [ENV, 0, 1],
+      ]);
+      // the last step was short and nothing is left: remembered, not visited again
+      const second = f.calls.length;
+      expect(await j.tick()).toMatchObject({ environments: 0 });
+      expect(callsOf(f.calls.slice(second), LOCK_ARCHIVED_ENV_SQL)).toHaveLength(0);
+    });
   });
 
   it('repeats a step while it comes back full, at most stepsPerTask times, and stops at the first short one', async () => {
@@ -431,9 +531,10 @@ describe('Janitor', () => {
       expect(callsOf(f.calls.slice(second), LOCK_ARCHIVED_ENV_SQL).map((c) => c.values[1])).toEqual([ENV]);
       const checks = callsOf(f.calls.slice(0, second), ARCHIVED_ENV_VALUES_LEFT_SQL);
       expect(checks.map((c) => [c.scope, c.values])).toEqual([[ORG1, [ORG1, ENV]]]);
-      // the check runs in the transaction of the short step, after its delete
+      // the check runs in the transaction of the short step, after its deletes (secret values, then deploys, T-329)
       const purge = f.calls.findIndex((c) => c.sql === PURGE_SECRET_VALUES_SQL);
-      expect(f.calls.indexOf(checks[0] as Call)).toBe(purge + 1);
+      expect(f.calls[purge + 1]?.sql).toBe(PURGE_DEPLOYS_SQL);
+      expect(f.calls.indexOf(checks[0] as Call)).toBe(purge + 2);
       // the lock is gone and the value with it: now it is remembered
       left = false;
       await j.tick();

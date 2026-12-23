@@ -92,10 +92,25 @@
 //                            ENCRYPTION_KEY is required: the token of a company bot is an encrypted secret, and the «Беру» buttons are
 //                            signed under the keyring, label dozor/v1/mac/telegram-callback, T-301). TELEGRAM_CALLBACK_KEYS (T-053) is
 //                            no longer read here; only the API keeps it for a while, verify only (API telegram README)
-//   TELEGRAM_BOT_TOKEN       PROVISIONAL Q-24, INTERIM Q-11  optional, the shared Dozor bot (`<id>:<secret>`), checked when set. UNUSED while
-//                            Q-114 is open (notifier/core/audience.ts SHARED_BOT_INTERIM_Q114): only channels with a bot of their own are
-//                            paged; the worker logs notifier.telegram_shared_bot_off at every start
+//   TELEGRAM_BOT_TOKEN       PROVISIONAL Q-24, INTERIM Q-11  optional, the shared Dozor bot (`<id>:<secret>`), checked when set. Writes to
+//                            chats confirmed with a code of their channel and to linked personal contacts (Q-114 answered, T-372,
+//                            notifier/core/audience.ts SHARED_BOT_INTERIM_Q114); unset, the worker logs notifier.telegram_shared_bot_missing
+//                            at every start and those deliveries fail (telegram.no_shared_bot)
 //   PUBLIC_URL               (above) an https origin gives the messages the «Открыть» button; http or unset: no button
+//
+// The AI summary of open incidents (T-082, ai/README.md; read by aiSettingsFromEnv of @dozor/contracts/incidents/ai, the same names and
+// rules as the API's ai module). Runs with the scheduler (WORKER_SCHEDULER=on). Never required: a region without its keys has no provider
+// (its AI is off); no provider at all: the sweep does not start. A variable set wrong is ignored and named once (ai.settings_ignored),
+// never its value; it is not a start error (AI is optional). Never in an error or a log.
+//   ANTHROPIC_API_KEY        Claude (region eu)
+//   ANTHROPIC_MODEL          optional, default claude-opus-5-5
+//   ANTHROPIC_BASE_URL       optional, https only, default https://api.anthropic.com
+//   YANDEX_GPT_API_KEY       YandexGPT (region ru), with YANDEX_GPT_FOLDER_ID
+//   YANDEX_GPT_FOLDER_ID     the Yandex Cloud folder (lower-case letters and digits)
+//   YANDEX_GPT_MODEL         optional, default yandexgpt/latest
+//   YANDEX_GPT_BASE_URL      optional, https only, default https://llm.api.cloud.yandex.net
+//   AI_FAKE_PROVIDER         'on': the fake provider for both regions (development and tests); ignored when NODE_ENV=production
+import { type AiSettings, aiSettingsFromEnv } from '@dozor/contracts/incidents/ai';
 import { CLOUD_REGIONS } from '@dozor/contracts/common';
 import {
   type CloudProbeSettings,
@@ -153,6 +168,11 @@ export interface WorkerConfig {
    * environment (configurations built before T-355): the default public resolvers, no deny list of Dozor's own addresses.
    */
   readonly cloudProbe?: CloudProbeSettings;
+  /**
+   * The AI providers (T-082, ANTHROPIC_* and YANDEX_GPT_*). loadConfig always sets it; absent is AI off (configurations built before
+   * T-082). Holds the keys: never logged.
+   */
+  readonly ai?: AiSettings;
 }
 
 /** A day in milliseconds (the janitor's windows are whole days). */
@@ -225,7 +245,7 @@ export interface NotifierConfig {
 
 export interface TelegramConfig {
   /**
-   * TELEGRAM_BOT_TOKEN (shared bot, unused while Q-114 is open) and PUBLIC_URL. A Secret: the token never
+   * TELEGRAM_BOT_TOKEN (shared bot: confirmed chats and linked persons, T-372) and PUBLIC_URL. A Secret: the token never
    * reach a log, an error or the JSON of the configuration; worker.ts exposes it once, for the sender.
    */
   readonly settings: Secret<TelegramSettings>;
@@ -599,6 +619,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
     domainReverify: scheduler ? reverify : null,
     scheduledSends,
     cloudProbe: cloud,
+    ai: aiSettingsFromEnv(env),
   };
   const keyring = readKeyring(env['ENCRYPTION_KEY'], needsKey.length === 0 ? null : needsKey.join(' or '));
   if (!notifierOn) return config;

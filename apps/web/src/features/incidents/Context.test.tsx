@@ -1,9 +1,11 @@
-import { cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { ChainCard, LastErrorCard } from './Context';
-import type { IncidentEventRecord, ResultPoint, ServiceGraphData } from './contract';
-import { SERVICE, sampleGraph, uuid } from './fake';
+import type { CheckKindValue, IncidentEventRecord, ResultPoint, ServiceGraphData } from './contract';
+import { createFakeIncidentsSource, SERVICE, sampleGraph, sampleIncidents, uuid } from './fake';
+import { IncidentView } from './IncidentPage';
 import { manualClock, mount, T0, type Who } from './harness.test-utils';
 import { messages } from './messages';
 import { DENIED, type Denied, type Loaded } from './useContextData';
@@ -28,8 +30,8 @@ async function chain(graph: Loaded<ServiceGraphData | Denied>, events: IncidentE
   return screen.findByRole('region', { name: who.locale === 'en' ? 'Dependency chain' : 'Цепочка зависимостей' });
 }
 
-async function lastError(results: Loaded<readonly ResultPoint[] | Denied>, check: string | null = uuid(801), who: Who = RU) {
-  await mount(<LastErrorCard incident={{ root_check_id: check }} results={results} />, who, manualClock());
+async function lastError(results: Loaded<readonly ResultPoint[] | Denied>, check: string | null = uuid(801), who: Who = RU, kind: CheckKindValue | null = null) {
+  await mount(<LastErrorCard incident={{ root_check_id: check }} results={results} kind={kind} />, who, manualClock());
   return screen.findByRole('region', { name: who.locale === 'en' ? 'Last error' : 'Последняя ошибка' });
 }
 
@@ -190,6 +192,103 @@ describe('A2 last error card', () => {
     const card = await lastError(loaded([point(1000, 'fail', { error: null })]), uuid(801), EN);
     expect(within(card).getByText('HTTP 503')).toBeTruthy();
     expect(within(card).getByText(/location: fra/)).toBeTruthy();
+  });
+});
+
+describe('T-432: a denial in the last error is put in words by the check kind, as in K1 (Q-59)', () => {
+  const denied = (error: string, extra: Partial<ResultPoint> = {}) => loaded([point(1000, 'fail', { error, status: null, ...extra })]);
+
+  it.each([
+    ['auth_failed', 'node', 'доступ запрещён (401): проверьте или обновите токен'],
+    ['forbidden', 'k8s', 'доступ запрещён (403): у токена нет прав'],
+    ['auth_failed', 'postgres', 'доступ запрещён: проверьте или обновите учётные данные'],
+    ['forbidden', 'redis', 'доступ запрещён: у учётной записи нет прав'],
+  ] as const)('"%s" of a %s check: the words, never the code', async (code, kind, words) => {
+    const card = await lastError(denied(code), uuid(801), RU, kind);
+    expect(card.querySelector('.inc-error-text')?.textContent).toBe(words);
+    expect(within(card).queryByText(code)).toBeNull();
+  });
+  it('the params of the stored text stay visible as data (control characters dropped)', async () => {
+    const card = await lastError(denied('auth_failed (host=db.example.com)'), uuid(801), RU, 'postgres');
+    expect(within(card).getByText('доступ запрещён: проверьте или обновите учётные данные (host=db.example.com)')).toBeTruthy();
+    cleanup();
+    expect(takeUnexpectedErrors()).toEqual([]);
+    const other = await lastError(denied('forbidden (ns=prod\u202e)'), uuid(801), RU, 'k8s');
+    expect(within(other).getByText('доступ запрещён (403): у токена нет прав (ns=prod)')).toBeTruthy();
+  });
+  it('in English, both codes', async () => {
+    const card = await lastError(denied('auth_failed'), uuid(801), EN, 'node');
+    expect(within(card).getByText('access denied (401): check or renew the token')).toBeTruthy();
+    cleanup();
+    expect(takeUnexpectedErrors()).toEqual([]);
+    const other = await lastError(denied('forbidden (vhost=/)'), uuid(801), EN, 'rabbitmq');
+    expect(within(other).getByText('access denied: the account has no permission (vhost=/)')).toBeTruthy();
+  });
+  it('the status and the latency are still shown beside the words', async () => {
+    const card = await lastError(denied('auth_failed', { status: 401 }), uuid(801), RU, 'http');
+    expect(within(card).getByText('доступ запрещён (401): проверьте или обновите токен')).toBeTruthy();
+    expect(within(card).getByText('код 401 · 182 мс')).toBeTruthy();
+  });
+  it('the kind unknown (not read, a 403, a failure): the raw error, as before', async () => {
+    const card = await lastError(denied('auth_failed (host=db.example.com)'));
+    expect(within(card).getByText('auth_failed (host=db.example.com)')).toBeTruthy();
+    expect(within(card).queryByText(/доступ запрещён/)).toBeNull();
+  });
+  it.each(['forbidden_by_proxy', 'HTTP 403: forbidden', 'auth_failed: bad password', 'auth_failed ()', `forbidden (${'x'.repeat(1000)})`])(
+    'anything else stays the raw text, even with the kind: %s',
+    async (error) => {
+      const card = await lastError(denied(error), uuid(801), RU, 'k8s');
+      expect(card.querySelector('.inc-error-text')?.textContent).toBe(error.slice(0, 1000));
+      expect(within(card).queryByText(/доступ запрещён/)).toBeNull();
+    },
+  );
+});
+
+describe('T-432: the check is read for its kind only when the last error is a denial', () => {
+  type ReadKind = (checkId: string, signal: AbortSignal) => Promise<CheckKindValue | null>;
+  const failure = (error: string): ResultPoint => point(1000, 'fail', { error, status: null });
+  const settle = () => act(() => new Promise<void>((resolve) => { setTimeout(resolve, 0); }));
+
+  async function page(results: readonly ResultPoint[], read: ReadKind | null, who: Who = RU) {
+    const fake = createFakeIncidentsSource(sampleIncidents(T0), { now: () => T0, results: { [uuid(801)]: results } });
+    const spy = vi.fn(read ?? (() => Promise.resolve(null)));
+    const source = read === null ? fake : { ...fake, checkKind: spy };
+    await mount(<IncidentView source={source} incidentId={uuid(1)} />, who, manualClock());
+    const card = await screen.findByRole('region', { name: who.locale === 'en' ? 'Last error' : 'Последняя ошибка' });
+    return { spy, card };
+  }
+
+  it('a denial: the check of the incident is read once and its kind words the error', async () => {
+    const { spy, card } = await page([failure('auth_failed (host=db.example.com)')], () => Promise.resolve('postgres'));
+    expect(await within(card).findByText('доступ запрещён: проверьте или обновите учётные данные (host=db.example.com)')).toBeTruthy();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0]?.[0]).toBe(uuid(801));
+  });
+  it('in English', async () => {
+    const { card } = await page([failure('forbidden')], () => Promise.resolve('k8s'), EN);
+    expect(await within(card).findByText('access denied (403): the token has no permission')).toBeTruthy();
+  });
+  it('any other error: no request for the check', async () => {
+    const { spy, card } = await page([failure('HTTP 503: fcm: quota exceeded')], () => Promise.resolve('k8s'));
+    expect(await within(card).findByText('HTTP 503: fcm: quota exceeded')).toBeTruthy();
+    await settle();
+    expect(spy).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['a 403', () => Promise.reject(new ApiError({ code: 'forbidden', status: 403, message: 'no' }))],
+    ['a failure', () => Promise.reject(new ApiError({ code: 'not_found', status: 404, message: 'gone' }))],
+    ['a kind this client does not know', () => Promise.resolve(null)],
+  ] as const)('%s: the raw error stays, asked once', async (_case, read: ReadKind) => {
+    const { spy, card } = await page([failure('auth_failed')], read);
+    await vi.waitFor(() => { expect(spy).toHaveBeenCalledTimes(1); });
+    await settle();
+    expect(within(card).getByText('auth_failed')).toBeTruthy();
+    expect(within(card).queryByText(/доступ запрещён/)).toBeNull();
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+  it('a source that cannot read the check (the demo data): the raw error', async () => {
+    const { card } = await page([failure('forbidden')], null);
+    expect(await within(card).findByText('forbidden')).toBeTruthy();
   });
 });
 

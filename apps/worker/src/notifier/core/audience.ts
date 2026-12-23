@@ -25,7 +25,7 @@ import {
   type UserRule,
 } from '@dozor/core/notify';
 import type { Recipient, Target as OncallTarget } from '@dozor/core/oncall';
-import { MAX_DELIVERIES_PER_MESSAGE, MAX_WAIT_MS, PERSONAL_LIMITS } from './params.ts';
+import { MAX_DELIVERIES_PER_MESSAGE, MAX_WAIT_MS, PERSONAL_LIMITS, RECOVERY_WITHOUT_CHOICE_INTERIM } from './params.ts';
 import { channelAddress } from '../telegram/sender.ts';
 import { type Delivery, type DeliveryChannel, DELIVERY_CHANNELS, type MessageEvent, type Subject } from './payload.ts';
 
@@ -38,6 +38,19 @@ export interface NotifierPolicy {
   readonly withoutRule: 'all_verified_contacts' | 'nothing';
   /** A recovery goes along the recovery routes; `current_step` also tells the people of the last step that was sent. */
   readonly recoveryPeople: 'current_step' | 'none';
+  /**
+   * T-416 (open, T-392 report): a paged person who never chose the M5 Recovery switch (Person.recovery null) hears of a recovery
+   * (`deliver`) or not (`skip`). Absent: RECOVERY_WITHOUT_CHOICE_INTERIM of params.ts. A person's own choice always rules.
+   */
+  readonly recoveryWithoutChoice?: RecoveryWithoutChoice;
+}
+
+export type RecoveryWithoutChoice = 'deliver' | 'skip';
+
+/** Whether a paged person hears of a recovery through their contacts: their own switch, else the policy for those who never chose. */
+export function hearsRecovery(person: Pick<Person, 'recovery'>, withoutChoice: RecoveryWithoutChoice): boolean {
+  if (person.recovery === true || person.recovery === false) return person.recovery;
+  return withoutChoice === 'deliver';
 }
 
 /**
@@ -64,12 +77,14 @@ export const ADMINS_PAGE_INTERIM_Q103: AdminsPagePolicy = { adminsPageRules: 'pe
 export type SharedBotUse = 'none' | 'all';
 
 /**
- * INTERIM Q-114 (open, T-053 review I4): nothing proves yet that the chat of a channel on the shared bot belongs to the company, so a
- * company could make the Dozor bot post into the chat of another one; and a person's telegram contact cannot be linked yet (T-302). Until
- * the owner answers, the shared bot sends nothing. The answer changes two places: this value (worker.ts reads it too, for the token of the
- * sender) and `NOTICE_SENDERS` in core/index.ts, which leaves telegram out of the notices while Q-114 is open.
+ * Q-114 (T-053 review I4), answered by the owner on 2026-12-20 (T-372): a chat of a channel on the shared bot is used only after a
+ * one-time code of the channel was posted inside it (apps/api telegram chat-proof.ts); then the shared bot delivers channels and personal
+ * contacts (linked by the person, T-302; the last account owns a Telegram id, T-371). So the shared bot is used for `all`: a channel whose
+ * chat is not confirmed is left out by the fan-out (`notifier.telegram_chat_unconfirmed`) and refused again by the sender at every send
+ * (`telegram.chat_unconfirmed`). worker.ts reads this value for the token of the sender; `NOTICE_SENDERS` in core/index.ts lists telegram.
+ * `none` stays possible (an operator without a shared bot gets the same result from an unset TELEGRAM_BOT_TOKEN).
  */
-export const SHARED_BOT_INTERIM_Q114: SharedBotUse = 'none';
+export const SHARED_BOT_INTERIM_Q114: SharedBotUse = 'all';
 
 /** The token of the shared bot the Telegram sender gets: none unless `use` allows the shared bot (a second line behind the fan-out). */
 export function sharedBotTokenFor(use: SharedBotUse, token: string | null): string | null {
@@ -96,6 +111,11 @@ export interface Person {
   /** user_rules of the company, already in the shape of core (delay_s read as delayS). */
   readonly rules: readonly UserRule[];
   readonly contacts: readonly ContactRow[];
+  /**
+   * T-416: the M5 Recovery switch of the member in this company (user_notification_settings.notify_recovery); null or absent: never
+   * chose (NotifierPolicy.recoveryWithoutChoice decides). Read by the incident fan-out for a recovery only.
+   */
+  readonly recovery?: boolean | null;
 }
 
 export interface PlannedDelivery {
@@ -136,7 +156,7 @@ export interface IncidentPlanInput {
    * and every other person are paged as before.
    */
   readonly snoozed?: ReadonlySet<string>;
-  /** What the shared Dozor bot may be used for; absent: SHARED_BOT_INTERIM_Q114 (open). */
+  /** What the shared Dozor bot may be used for; absent: SHARED_BOT_INTERIM_Q114 (answered, T-372). */
   readonly sharedBot?: SharedBotUse;
 }
 
@@ -233,6 +253,11 @@ function addChannel(c: Common, out: Collector, channel: ChannelRow): void {
     }
     if (read.botSecret === null && c.sharedBot !== 'all') {
       out.problems.add('notifier.telegram_shared_bot_channel');
+      return;
+    }
+    // T-372 (Q-114): the shared bot writes only to a chat confirmed with a code of the channel (code only, never the chat id)
+    if (!read.chatConfirmed) {
+      out.problems.add('notifier.telegram_chat_unconfirmed');
       return;
     }
     const key = dedupKey(c, `channel:${channel.id}`, 0);
@@ -342,11 +367,19 @@ export function planIncident(input: IncidentPlanInput): Plan {
   for (const problem of step?.problems ?? []) out.problems.add(problem.code);
 
   const paged: PersonSteps[] = [];
+  const withoutChoice = input.policy.recoveryWithoutChoice ?? RECOVERY_WITHOUT_CHOICE_INTERIM;
   for (const recipient of input.recipients) {
     if (recipient.type === 'nobody') out.problems.add(`notifier.nobody.${recipient.reason}`);
     if (recipient.type !== 'user' || recipient.muted) continue;
     if (input.snoozed?.has(recipient.userId) === true) {
       out.problems.add('notifier.person_snoozed');
+      continue;
+    }
+    // T-416: a person who switched recovery messages off hears of none through their contacts; the company channels of the recovery
+    // routes are paged all the same (they never depend on the people).
+    const person = input.people.get(recipient.userId);
+    if (event === 'recovery' && person !== undefined && !hearsRecovery(person, withoutChoice)) {
+      out.problems.add('notifier.person_recovery_off');
       continue;
     }
     const steps = personSteps(input, recipient, out);
@@ -443,7 +476,7 @@ export interface AdminPlanInput {
   readonly event: 'round_invalid' | 'escalation_invalid';
   readonly admins: readonly Person[];
   readonly senders: ReadonlySet<DeliveryChannel>;
-  /** What the shared Dozor bot may be used for; absent: SHARED_BOT_INTERIM_Q114 (open). */
+  /** What the shared Dozor bot may be used for; absent: SHARED_BOT_INTERIM_Q114 (answered, T-372). */
   readonly sharedBot?: SharedBotUse;
 }
 

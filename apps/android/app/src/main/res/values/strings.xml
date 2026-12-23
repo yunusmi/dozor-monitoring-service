@@ -10,6 +10,9 @@
     <string name="tab_services">Сервисы</string>
     <string name="tab_oncall">Дежурства</string>
     <string name="tab_profile">Профиль</string>
+    <!-- T-404: the empty detail pane of the tablet layout (M12) -->
+    <string name="tablet_pick_incident">Выберите инцидент в списке</string>
+    <string name="tablet_pick_service">Выберите сервис в списке</string>
 
     <!-- Profile -->
     <string name="profile_signed_in_as">Вы вошли как</string>
@@ -198,6 +201,28 @@
     <string name="error_forbidden">Недостаточно прав для этого действия.</string>
     <string name="error_not_found">Инцидент не найден.</string>
     <string name="error_conflict">Состояние инцидента уже изменилось. Обновите экран.</string>
+
+    <!-- T-405: D4 «Позвать на помощь» (Q-128): эскалация на следующий уровень и заметка в хронологию -->
+    <string name="action_help">Позвать на помощь</string>
+    <string name="action_help_hint">Следующий уровень эскалации получит вызов сейчас.</string>
+    <string name="action_help_denied">Нужна роль инженера или выше с доступом к окружению инцидента.</string>
+    <string name="help_title">Позвать на помощь?</string>
+    <string name="help_body">Следующий уровень эскалации получит вызов сейчас. В хронологию добавится заметка:</string>
+    <string name="help_confirm">Позвать</string>
+    <string name="help_note">Запрошена помощь: %1$s</string>
+    <string name="help_note_anonymous">Запрошена помощь</string>
+    <string name="help_paged">Помощь вызвана: следующий уровень получил вызов.</string>
+    <string name="help_paged_note_queued">Помощь вызвана. Заметка отправится автоматически, как только получится.</string>
+    <string name="help_paged_note_failed">Помощь вызвана, но заметка не добавлена: %1$s</string>
+    <string name="help_note_not_saved">очередь заполнена или нет места.</string>
+    <string name="help_nobody">Никто не вызван: следующего уровня нет или эскалация сейчас невозможна. Заметка не добавлена.</string>
+    <string name="help_queued">Нет связи. Вызов помощи и заметка отправятся автоматически, как только получится.</string>
+    <string name="help_queued_note_not_saved">Нет связи. Вызов помощи отправится автоматически, но заметку сохранить не удалось.</string>
+    <string name="help_not_saved">Вызов помощи не сохранён: очередь заполнена или нет места. Повторите позже.</string>
+    <string name="help_rejected">Помощь не вызвана: %1$s</string>
+    <string name="action_help_waiting">Вызов помощи уже ждёт отправки.</string>
+    <string name="help_already_at_level">Инцидент уже эскалирован дальше (уровень %1$d): этот вызов никого не позвал. Заметка не добавлена.</string>
+    <string name="rejected_reason_no_escalation">Эскалация, к которой это относилось, не прошла или никого не вызвала.</string>
 
     <!-- T-113: services, on call, profile, widgets -->
     <string name="services_empty">В этом окружении пока нет сервисов.</string>

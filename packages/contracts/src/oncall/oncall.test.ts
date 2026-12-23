@@ -7,6 +7,8 @@ import {
   Layer,
   LayerInput,
   LayerMembersRequest,
+  LayerSettingsRequest,
+  LayerSettingsVersion,
   LayerView,
   MAX_LAYER_MEMBERS,
   MAX_LISTED_OVERRIDES,
@@ -24,8 +26,11 @@ import {
   TimelineSegment,
   TimelineView,
   VacationItem,
+  endpoints,
   meSwapRequests,
+  schedulesLayersSettings,
   schedulesLayersUpdate,
+  schedulesOverridesDelete,
   schedulesOverridesList,
   schedulesTimeline,
   schedulesVacations,
@@ -163,6 +168,84 @@ describe('T-261: the timeline warnings, overrides, vacations, rotation order', (
     expect(schedulesLayersUpdate.params.safeParse({ id: ID, kind: 'secondary' }).success).toBe(true);
     expect(schedulesLayersUpdate.params.safeParse({ id: ID, kind: 'tertiary' }).success).toBe(false);
     expect([schedulesLayersUpdate.method, schedulesLayersUpdate.action, schedulesLayersUpdate.minRole, schedulesLayersUpdate.audited]).toEqual(['PATCH', 'schedules.manage', 'engineer', true]);
+  });
+});
+
+describe('T-367: the version of a rotation order, deleting an override', () => {
+  const OTHER = '0190a5b0-0000-7000-8000-000000000002';
+
+  it('expected_members is optional (clients before T-367), bounded like members, uuids only', () => {
+    expect(LayerMembersRequest.safeParse({ members: [ID] }).success).toBe(true);
+    expect(LayerMembersRequest.safeParse({ members: [ID], expected_members: [OTHER, ID, ID] }).success).toBe(true);
+    expect(LayerMembersRequest.safeParse({ members: [ID], expected_members: Array.from({ length: MAX_LAYER_MEMBERS }, () => ID) }).success).toBe(true);
+    for (const bad of [[], Array.from({ length: MAX_LAYER_MEMBERS + 1 }, () => ID), ['x'], null, ID, [ID, null]]) {
+      expect(LayerMembersRequest.safeParse({ members: [ID], expected_members: bad }).success, JSON.stringify(bad).slice(0, 40)).toBe(false);
+    }
+    expect(schedulesLayersUpdate.body).toBe(LayerMembersRequest);
+  });
+
+  it('DELETE /schedules/{id}/overrides/{override_id}: an engineer or above, schedules.manage, audited, 204 without a body', () => {
+    expect(schedulesOverridesDelete).toMatchObject({ method: 'DELETE', path: '/api/v1/schedules/{id}/overrides/{override_id}', action: 'schedules.manage', minRole: 'engineer', status: 204, audited: true });
+    expect(schedulesOverridesDelete.params.safeParse({ id: ID, override_id: OTHER }).success).toBe(true);
+    expect(schedulesOverridesDelete.params.safeParse({ id: ID, override_id: 'x' }).success).toBe(false);
+    expect(schedulesOverridesDelete.params.safeParse({ id: ID }).success).toBe(false);
+    expect(endpoints).toContain(schedulesOverridesDelete);
+  });
+});
+
+describe('T-387: the settings of a layer', () => {
+  const version = { rotation_days: 7, offset_days: 0, restrictions: [night] };
+  const body = { rotation_days: 14, offset_days: 7, restrictions: [night, { ...night, from: '12:00', to: '13:00' }], expected: version };
+  const accepts = (value: unknown): boolean => LayerSettingsRequest.safeParse(value).success;
+
+  it('PUT /schedules/{id}/layers/{kind}/settings: an engineer or above, schedules.manage, audited, answers the schedule', () => {
+    expect(schedulesLayersSettings).toMatchObject({ method: 'PUT', path: '/api/v1/schedules/{id}/layers/{kind}/settings', action: 'schedules.manage', minRole: 'engineer', audited: true, idempotent: false });
+    expect(schedulesLayersSettings.body).toBe(LayerSettingsRequest);
+    expect(schedulesLayersSettings.response).toBe(ScheduleView);
+    expect(schedulesLayersSettings.params.safeParse({ id: ID, kind: 'secondary' }).success).toBe(true);
+    expect(schedulesLayersSettings.params.safeParse({ id: ID, kind: 'tertiary' }).success).toBe(false);
+    expect(endpoints).toContain(schedulesLayersSettings);
+  });
+
+  it('all three settings and the version are required; restrictions may be null or an empty list', () => {
+    expect(accepts(body)).toBe(true);
+    expect(accepts({ ...body, restrictions: null })).toBe(true);
+    expect(accepts({ ...body, restrictions: [] })).toBe(true);
+    for (const key of ['rotation_days', 'offset_days', 'restrictions', 'expected'] as const) {
+      const rest: Record<string, unknown> = { ...body };
+      delete rest[key];
+      expect(accepts(rest), key).toBe(false);
+    }
+    expect(accepts({ ...body, members: [ID] })).toBe(false);
+  });
+
+  it('the bounds of the columns: 1..365 days a shift, 0..365 days of lag, whole numbers only, at most MAX_RESTRICTIONS', () => {
+    for (const [field, value, ok] of [
+      ['rotation_days', 1, true], ['rotation_days', 365, true], ['rotation_days', 0, false], ['rotation_days', 366, false], ['rotation_days', 1.5, false], ['rotation_days', '7', false], ['rotation_days', Number.NaN, false],
+      ['offset_days', 0, true], ['offset_days', 365, true], ['offset_days', -1, false], ['offset_days', 366, false], ['offset_days', null, false],
+    ] as const) {
+      expect(accepts({ ...body, [field]: value }), `${field} ${String(value)}`).toBe(ok);
+      expect(accepts({ ...body, expected: { ...version, [field]: value } }), `expected ${field} ${String(value)}`).toBe(ok);
+    }
+    expect(accepts({ ...body, restrictions: Array.from({ length: MAX_RESTRICTIONS }, () => night) })).toBe(true);
+    expect(accepts({ ...body, restrictions: Array.from({ length: MAX_RESTRICTIONS + 1 }, () => night) })).toBe(false);
+    expect(accepts({ ...body, expected: { ...version, restrictions: Array.from({ length: MAX_RESTRICTIONS + 1 }, () => night) } })).toBe(false);
+  });
+
+  it('a new restriction is exactly {type, from, to}; the one record of before is not accepted here', () => {
+    for (const bad of [{ ...night, extra: 1 }, { type: 'quiet', from: '22:00', to: '08:00' }, { ...night, from: '7:00' }, null]) {
+      expect(accepts({ ...body, restrictions: [bad] }), JSON.stringify(bad)).toBe(false);
+    }
+    expect(accepts({ ...body, restrictions: night })).toBe(false);
+  });
+
+  it('the version is the restriction_list as read: an empty list for none, never null; nothing but the three keys', () => {
+    expect(accepts({ ...body, expected: { ...version, restrictions: [] } })).toBe(true);
+    expect(accepts({ ...body, expected: { ...version, restrictions: null } })).toBe(false);
+    expect(accepts({ ...body, expected: { ...version, members: [ID] } })).toBe(false);
+    expect(accepts({ ...body, expected: null })).toBe(false);
+    expect(LayerSettingsVersion.safeParse({ ...version, restrictions: [{ ...night, to: 'ab:cd' }] }).success).toBe(false);
+    expect(LayerSettingsVersion.safeParse({ ...version, restrictions: [{ ...night, note: 'x' }] }).success).toBe(false);
   });
 });
 

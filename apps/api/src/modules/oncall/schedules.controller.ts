@@ -1,5 +1,5 @@
-// Schedules (R1, API.md "Дежурства"): list, create, the resolved timeline, overrides, vacations, the rotation order of a layer, swap
-// requests and their accept. Who is on call when is always core/oncall (rotation, overrides newer-wins Q-44, vacations, Q-40).
+// Schedules (R1, API.md "Дежурства"): list, create, the resolved timeline, overrides and their deletion (T-367), vacations, the rotation
+// order of a layer (with its version, T-367), the settings of a layer (with their version, T-387), swap requests and their accept. Who is on call when is always core/oncall (rotation, overrides newer-wins Q-44, vacations, Q-40).
 import { Controller, Inject, Optional } from '@nestjs/common';
 import {
   MAX_OVERRIDES,
@@ -19,9 +19,11 @@ import {
 import {
   type TimelineWarning,
   schedulesCreate,
+  schedulesLayersSettings,
   schedulesLayersUpdate,
   schedulesList,
   schedulesOverridesCreate,
+  schedulesOverridesDelete,
   schedulesOverridesList,
   schedulesSwapRequestsCreate,
   schedulesTimeline,
@@ -46,8 +48,10 @@ import {
   refuseLongTimeline,
   refuseTruncated,
   requestField,
+  sameSettings,
   scheduleAnswer,
   segmentAnswer,
+  settingsField,
   storedRestrictions,
   swapAnswer,
   truncatedWarning,
@@ -55,7 +59,7 @@ import {
   type Window,
 } from './rules.ts';
 import { ONCALL_STORE } from './tokens.ts';
-import type { LayerRecord, NewLayer, OnCallStore, OverrideRecord, ScheduleRecord, Tenant } from './store.ts';
+import type { LayerRecord, LayerSettings, NewLayer, OnCallStore, OverrideRecord, ScheduleRecord, Tenant } from './store.ts';
 import { coreSwapOf, swapOutboxPayload, swapRefusal } from './swaps.ts';
 
 type TimelineWarningAnswer = z.input<typeof TimelineWarning>;
@@ -90,6 +94,11 @@ function refuseOutranked(loaded: Loaded, stored: OverrideRecord): void {
   if (!finalTimeline(schedule, from, to).every((seg) => seg.userId === stored.userId)) {
     throw new ApiError('conflict', 'a concurrent override of this schedule is newer; try again');
   }
+}
+
+/** The same people in the same order (the version of a rotation order, T-367). */
+function sameOrder(stored: readonly string[], expected: readonly string[]): boolean {
+  return stored.length === expected.length && stored.every((m, i) => m === expected[i]);
 }
 
 function scheduleAudit(rec: ScheduleRecord): Record<string, unknown> {
@@ -227,6 +236,11 @@ export class SchedulesController {
     if (before === null) throw notFound('schedule');
     const layer = before.layers.find((l) => l.kind === ctx.params.kind);
     if (layer === undefined) throw new ApiError('not_found', 'the schedule has no such layer', { field: 'params.kind' });
+    // T-367: the order the client edited is the version; read under the schedule lock, so of two saves of one version one wins.
+    const expected = ctx.body.expected_members;
+    if (expected !== undefined && !sameOrder(layer.members, expected)) {
+      throw new ApiError('conflict', 'the rotation order was changed meanwhile; read it again', { field: 'body.expected_members' });
+    }
     const next: ScheduleRecord = { ...before, layers: before.layers.map((l) => (l.id === layer.id ? { ...l, members: [...ctx.body.members] } : l)) };
     const members = await this.store.membersAmong(t, next.layers.flatMap((l) => l.members));
     // A person who left may stay where they were (core skips them, as the database trigger allows); a new one must be a member.
@@ -246,6 +260,58 @@ export class SchedulesController {
       objectId: before.id,
       before: { kind: layer.kind, members: [...layer.members] },
       after: { kind: layer.kind, members: [...ctx.body.members] },
+    });
+    this.#changed(ctx, t, before.id);
+    return scheduleAnswer(next);
+  }
+
+  /**
+   * T-387: the settings of one layer (shift length, lag, restrictions). Like a new rotation order: the schedule row is locked first, the
+   * version (`expected`, the settings as the client read them) is compared under that lock, then core's checks of a new schedule for
+   * this layer, then Q-40 over the next SAME_PERSON_CHECK_DAYS on a whole window of overrides; nothing is written before all of them.
+   */
+  @Route(schedulesLayersSettings)
+  async settings(@Ctx() ctx: RequestContext<typeof schedulesLayersSettings>): Promise<unknown> {
+    const t = tenantOf(ctx);
+    memberOf(ctx);
+    const now = ctx.now.getTime();
+    const body = ctx.body;
+    const before = await this.store.findSchedule(t, ctx.params.id, 'no_key_update');
+    if (before === null) throw notFound('schedule');
+    const index = before.layers.findIndex((l) => l.kind === ctx.params.kind);
+    const layer = before.layers[index];
+    if (layer === undefined) throw new ApiError('not_found', 'the schedule has no such layer', { field: 'params.kind' });
+    if (!sameSettings(layer, body.expected)) {
+      throw new ApiError('conflict', 'the settings of the layer were changed meanwhile; read them again', { field: 'body.expected' });
+    }
+    const settings: LayerSettings = { rotationDays: body.rotation_days, offsetDays: body.offset_days, restrictions: storedRestrictions(body.restrictions, 'body.restrictions') };
+    const next: ScheduleRecord = {
+      ...before,
+      layers: before.layers.map((l) => (l.id === layer.id ? { ...l, rotationDays: settings.rotationDays, offsetDays: settings.offsetDays, restrictions: settings.restrictions } : l)),
+    };
+    const listed = next.layers.flatMap((l) => l.members);
+    const window = { from: now, to: now + SAME_PERSON_CHECK_DAYS * DAY_MS };
+    // core, as for a new schedule, on this layer's settings only: the members are not changed here (a person who left may stay listed)
+    const probe = coreScheduleOf(next, [], [], window).schedule;
+    const invalid = issueError(validateSchedule(probe, { userIds: new Set(listed) }).filter((i) => settingsField(i.path, index) !== null), (path) => settingsField(path, index) ?? 'body');
+    if (invalid !== null) throw invalid;
+    if (scheduleConfigProblems(probe).length > 0) throw new ApiError('invalid_state', 'the schedule cannot be computed');
+    const field = settings.rotationDays !== layer.rotationDays ? 'body.rotation_days' : settings.offsetDays !== layer.offsetDays ? 'body.offset_days' : 'body';
+    const members = await this.store.membersAmong(t, listed);
+    const read = await this.store.overridesIn(t, before.id, new Date(window.from), new Date(window.to), MAX_OVERRIDES + 1);
+    const { rows: overrides, truncated } = capped(read, MAX_OVERRIDES);
+    if (truncated) this.logger.warn('oncall.overrides_truncated', { orgId: t.orgId, scheduleId: before.id, limit: MAX_OVERRIDES });
+    // Q-40 is never judged on a cut window, and it is judged on every change of the settings (as on a new order)
+    refuseTruncated(truncated, MAX_OVERRIDES, field);
+    const { schedule } = coreScheduleOf(next, overrides, departedOf(next, members), window);
+    refuseSamePerson(schedule, window.from, window.to, field);
+    await this.store.updateLayerSettings(t, layer.id, settings);
+    // under the kind of the layer: the diff keeps only the keys that changed, and the layer must still be named
+    await ctx.audit.record({
+      objectType: 'schedule',
+      objectId: before.id,
+      before: { [layer.kind]: { rotation_days: layer.rotationDays, offset_days: layer.offsetDays, restrictions: layer.restrictions ?? null } },
+      after: { [layer.kind]: { rotation_days: settings.rotationDays, offset_days: settings.offsetDays, restrictions: settings.restrictions } },
     });
     this.#changed(ctx, t, before.id);
     return scheduleAnswer(next);
@@ -292,6 +358,35 @@ export class SchedulesController {
     await ctx.audit.record({ objectType: 'schedule_override', objectId: row.id, after: item });
     this.#changed(ctx, t, loaded.rec.id);
     return { id: row.id, schedule_id: row.scheduleId, user_id: row.userId, starts_at: item.starts_at, ends_at: item.ends_at, created_by: member.userId };
+  }
+
+  /**
+   * T-367: deletes one override. The schedule row is locked first, as by every writer of a schedule, so a concurrent create or delete
+   * waits; a second delete of the same override then finds nothing (404). An override that has ended stays (history); a running one
+   * goes whole (the table keeps no edits of a row). Q-40 is judged on what remains of its range without it, before anything is written.
+   */
+  @Route(schedulesOverridesDelete)
+  async deleteOverride(@Ctx() ctx: RequestContext<typeof schedulesOverridesDelete>): Promise<undefined> {
+    const t = tenantOf(ctx);
+    memberOf(ctx);
+    const now = ctx.now.getTime();
+    const rec = await this.store.findSchedule(t, ctx.params.id, 'no_key_update');
+    if (rec === null) throw notFound('schedule');
+    const target = await this.store.findOverride(t, rec.id, ctx.params.override_id);
+    if (target === null) throw notFound('override');
+    const endsAt = target.endsAt.getTime();
+    if (!(endsAt > now)) throw new ApiError('invalid_state', 'the override has ended; it stays as the history of who was on call', { field: 'params.override_id' });
+    const from = Math.max(now, target.startsAt.getTime());
+    const to = Math.min(endsAt, from + MAX_RANGE_MS);
+    const loaded = await this.#load(t, rec.id, 'none', { from, to });
+    refuseTruncated(loaded.truncated, MAX_OVERRIDES, 'params.override_id');
+    const rest = loaded.overrides.filter((o) => o.id !== target.id);
+    const { schedule } = coreScheduleOf(loaded.rec, rest, departedOf(loaded.rec, loaded.members), { from, to });
+    refuseSamePerson(schedule, from, to, 'params.override_id');
+    if (!(await this.store.deleteOverride(t, rec.id, target.id))) throw notFound('override');
+    await ctx.audit.record({ objectType: 'schedule_override', objectId: target.id, before: overrideItem(target) });
+    this.#changed(ctx, t, rec.id);
+    return undefined;
   }
 
   @Route(schedulesSwapRequestsCreate)

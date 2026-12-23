@@ -86,13 +86,28 @@ describe('the check form speaks the contract', () => {
   it('the refusals of a test come back as the API sends them', async () => {
     const replies: WireReply[] = [
       { status: 400, error: { code: 'validation_failed', message: 'an HTTP check is tested against the address of its service', field: 'body.service_id' } },
-      { status: 409, error: { code: 'invalid_state', message: 'a test through an agent is not available yet', field: 'body.run_from' } },
+      // T-410: an agent run is refused on its agent (another company), its environment, or a secret with no value there
+      { status: 400, error: { code: 'validation_failed', message: 'not an agent of this company', field: 'body.run_from' } },
+      { status: 400, error: { code: 'validation_failed', message: 'the agent does not run checks in this environment', field: 'body.env_id' } },
+      { status: 400, error: { code: 'validation_failed', message: 'the secret has no value for this environment', field: 'body.config.password.secret' } },
     ];
     const { api } = open(() => replies.shift() ?? { status: 500, error: { code: 'internal', message: 'x' } });
     const source = createHttpCheckFormSource(api);
     const body = { kind: 'tcp', config: { host: 'db.example.com', port: 5432 }, service_id: SVC, env_id: PROD, run_from: `agent:${AGENT}` };
     await expect(source.test(body, signal())).rejects.toMatchObject({ code: 'validation_failed', field: 'body.service_id' });
-    await expect(source.test(body, signal())).rejects.toMatchObject({ code: 'invalid_state', field: 'body.run_from' });
+    await expect(source.test(body, signal())).rejects.toMatchObject({ status: 400, code: 'validation_failed', field: 'body.run_from' });
+    await expect(source.test(body, signal())).rejects.toMatchObject({ status: 400, code: 'validation_failed', field: 'body.env_id' });
+    await expect(source.test(body, signal())).rejects.toMatchObject({ status: 400, code: 'validation_failed', field: 'body.config.password.secret' });
+  });
+
+  it('T-419: an agent run answers 200 with the usual test result; a failure carries its code in error', async () => {
+    const replies: WireReply[] = [
+      { body: { ok: false, status: null, latency_ms: null, phases: { dns: null, tcp: null, tls: null, ttfb: null }, body_preview: null, assertions: [], error: 'agent_offline' } },
+    ];
+    const { api, calls } = open(() => replies.shift() ?? { status: 500, error: { code: 'internal', message: 'x' } });
+    const body = { kind: 'tcp', config: { host: 'db.example.com', port: 5432 }, service_id: SVC, env_id: PROD, run_from: `agent:${AGENT}` };
+    expect(await createHttpCheckFormSource(api).test(body, signal())).toMatchObject({ ok: false, error: 'agent_offline' });
+    expect(calls[0]).toMatchObject({ endpoint: 'checks.test', body: { run_from: `agent:${AGENT}` } });
   });
 });
 

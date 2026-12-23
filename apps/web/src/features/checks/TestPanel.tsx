@@ -10,15 +10,19 @@ import type { ReactNode } from 'react';
 import type { CertLevel } from './cert';
 import { LEVEL_TAG } from './CertInfo';
 import type { EnvOption } from './CommonFields';
-import type { TestOutcome } from './contract';
+import type { CheckKind, TestOutcome } from './contract';
 import { messages } from './messages';
-import type { MessageKey } from './model';
+import { agentTestError, denialText, type MessageKey } from './model';
 
 export type TestState =
   | { readonly phase: 'idle' }
   | { readonly phase: 'running' }
-  | { readonly phase: 'done'; readonly outcome: TestOutcome; readonly fresh: boolean }
-  | { readonly phase: 'failed'; readonly message: MessageKey };
+  /**
+   * `agent`: the run went through an agent, so its `error` codes have their own texts (agentTestError). `kind`: the kind it ran as; a
+   * denial (`auth_failed`, `forbidden`) has a text by kind (denialText, T-426).
+   */
+  | { readonly phase: 'done'; readonly outcome: TestOutcome; readonly fresh: boolean; readonly agent: boolean; readonly kind: CheckKind }
+  | { readonly phase: 'failed'; readonly message: MessageKey; readonly params?: Readonly<Record<string, string | number>> };
 
 export interface FromOption {
   readonly value: string;
@@ -63,6 +67,15 @@ export function TestPanel(p: Props) {
   const done = state.phase === 'done' ? state : null;
   const shown = done?.outcome ?? null;
   const dimmed = done !== null && !done.fresh;
+  const agentText = done !== null && done.agent ? agentTestError(done.outcome.error) : null;
+  // the code of a failure has a text only where one exists; anything else is shown as the data it is (T-419)
+  const denial = done !== null && agentText === null ? denialText(done.outcome.error, done.kind) : null;
+  let failure: string | null = null;
+  if (shown !== null && shown.error !== null && shown.error !== '') {
+    if (agentText !== null) failure = t(agentText);
+    else if (denial !== null) failure = t('testError', { error: denial.detail === null ? t(denial.key) : t('failureWithDetail', { text: t(denial.key), detail: denial.detail }) });
+    else failure = t('testError', { error: shown.error });
+  }
   return (
     <aside className="chk-test" aria-labelledby="chk-test-title">
       <div className="chk-test-head">
@@ -86,7 +99,7 @@ export function TestPanel(p: Props) {
       <div className="chk-result" role="status" aria-live="polite">
         {state.phase === 'idle' && <p className="chk-quiet">{p.invalid ? t('testInvalid') : p.idleText}</p>}
         {running && <p className="chk-quiet">{t('testRunning')}</p>}
-        {state.phase === 'failed' && <p className="chk-failure">{t(state.message)}</p>}
+        {state.phase === 'failed' && <p className="chk-failure">{t(state.message, state.params)}</p>}
         {shown !== null && done !== null && (
           <div className={dimmed ? 'chk-outcome chk-outcome-stale' : 'chk-outcome'}>
             <p className={shown.ok ? 'chk-verdict' : 'chk-verdict chk-verdict-bad'}>
@@ -102,7 +115,7 @@ export function TestPanel(p: Props) {
                 </Tag>
               )}
             </div>
-            {shown.error !== null && shown.error !== '' && <p className="chk-failure">{t('testError', { error: shown.error })}</p>}
+            {failure !== null && <p className="chk-failure">{failure}</p>}
             {shown.assertions.length > 0 && (
               <ul className="chk-assertions" aria-label={t('testAssertions')}>
                 {shown.assertions.map((a, i) => (

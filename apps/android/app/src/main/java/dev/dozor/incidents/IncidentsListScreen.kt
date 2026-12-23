@@ -31,6 +31,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,6 +56,8 @@ fun IncidentsListScreen(
     clock: () -> Long,
     queuedCount: Int,
     onOpen: (Incident) -> Unit,
+    /** T-404: the incident shown in the detail pane next to the list (tablets); null on phones. */
+    selectedId: String? = null,
 ) {
     val state by vm.state.collectAsState()
     val now = rememberNow(clock)
@@ -115,7 +118,7 @@ fun IncidentsListScreen(
                 verticalArrangement = Arrangement.spacedBy(DozorSpacing.s3),
             ) {
                 items(state.items, key = { it.id }) { incident ->
-                    IncidentRow(incident, me, state.names, now) { onOpen(incident) }
+                    IncidentRow(incident, me, state.names, now, selected = incident.id == selectedId) { onOpen(incident) }
                 }
                 if (state.nextCursor != null) {
                     item(key = "more") {
@@ -165,7 +168,14 @@ private fun FilterChip(labelRes: Int, iconRes: Int, selected: Boolean, onClick: 
 }
 
 @Composable
-private fun IncidentRow(incident: Incident, me: String, names: Map<String, String>, now: Long, onClick: () -> Unit) {
+private fun IncidentRow(
+    incident: Incident,
+    me: String,
+    names: Map<String, String>,
+    now: Long,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
     val c = Dozor.colors
     val critical = incident.severity == Severity.CRITICAL && incident.isOpen
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
@@ -173,8 +183,15 @@ private fun IncidentRow(incident: Incident, me: String, names: Map<String, Strin
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(if (incident.isOpen) c.surface else androidx.compose.ui.graphics.Color.Transparent)
-            .then(if (critical) Modifier.border(1.dp, c.accent, shape) else Modifier)
+            .background(
+                when {
+                    selected -> c.navPill // M12: the incident shown next to the list
+                    incident.isOpen -> c.surface
+                    else -> androidx.compose.ui.graphics.Color.Transparent
+                },
+            )
+            .then(if (critical || selected) Modifier.border(1.dp, c.accent, shape) else Modifier)
+            .then(if (selected) Modifier.semantics { this.selected = true } else Modifier)
             .clickable(role = Role.Button, onClick = onClick)
             .heightIn(min = 72.dp)
             .padding(horizontal = DozorSpacing.s6, vertical = DozorSpacing.s4 + DozorSpacing.s1),

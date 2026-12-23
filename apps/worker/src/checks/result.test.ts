@@ -2,7 +2,7 @@ import { SSL_ISSUES, type SslCertificate, type SslIssue } from '@dozor/checkers/
 import type { CheckRun } from '@dozor/checkers/node';
 import { CertificateReading, MAX_CERT_SAN } from '@dozor/contracts/checks';
 import { describe, expect, it } from 'vitest';
-import { boundedJson, MAX_SAN_BYTES, runnerResult, sanList, toRunResult } from './result.ts';
+import { boundedJson, MAX_SAN_BYTES, personErrorText, runnerResult, sanList, toRunResult } from './result.ts';
 
 const VALID_TO = Date.parse('2027-01-09T12:00:00.000Z');
 const subjects = { auth_failed: 'target', network_denied: 'policy', dial_failed: 'target' } as const;
@@ -42,6 +42,61 @@ describe('toRunResult', () => {
       state: null,
     } as unknown as CheckRun<unknown>;
     expect(toRunResult({ family: 'infra', kind: 'kafka', result: run })).toMatchObject({ outcome: 'fail', error: 'lag: critical (over_threshold)', payload: { level: 'critical' } });
+  });
+
+  describe('T-426: a denial in words for {{check.error}} (Q-59: an expired token must not go unnoticed)', () => {
+    const denied = (kind: 'k8s' | 'node' | 'kafka', code: 'auth_failed' | 'forbidden', params: Record<string, string> = {}) =>
+      toRunResult({
+        family: 'infra',
+        kind,
+        result: { outcome: 'fail', level: 'failed', latencyMs: 30, error: { code, params }, conditions: [], payload: null, state: null } as unknown as CheckRun<unknown>,
+      });
+
+    it('the stored error stays the code (the agent stores the same, the web and the API read it as data)', () => {
+      expect(denied('k8s', 'auth_failed')).toMatchObject({ outcome: 'fail', error: 'auth_failed', payload: { code: 'auth_failed', subject: 'target' } });
+      expect(denied('node', 'forbidden')).toMatchObject({ outcome: 'fail', error: 'forbidden' });
+    });
+
+    it('a 401/403 kind names the status and the token, in the reader\'s language', () => {
+      const error = (kind: 'k8s' | 'node', code: 'auth_failed' | 'forbidden') => denied(kind, code)?.error ?? null;
+      expect(personErrorText(error('k8s', 'auth_failed'), 'k8s', 'ru')).toBe('доступ запрещён (401): проверьте или обновите токен');
+      expect(personErrorText(error('k8s', 'forbidden'), 'k8s', 'ru')).toBe('доступ запрещён (403): у токена нет прав');
+      expect(personErrorText(error('node', 'auth_failed'), 'node', 'en')).toBe('access denied (401): check or renew the token');
+      expect(personErrorText(error('node', 'forbidden'), 'node', 'en')).toBe('access denied (403): the token has no permission');
+    });
+
+    it('a kind with a login names the credentials; the params stay as data', () => {
+      const error = denied('kafka', 'auth_failed', { host: 'kafka-1:9092' })?.error ?? null;
+      expect(error).toBe('auth_failed (host=kafka-1:9092)');
+      expect(personErrorText(error, 'kafka', 'ru')).toBe('доступ запрещён: проверьте или обновите учётные данные (host=kafka-1:9092)');
+      for (const kind of ['postgres', 'redis', 'rabbitmq', 'kafka']) {
+        expect(personErrorText('auth_failed', kind, 'en')).toBe('access denied: check or renew the credentials');
+        expect(personErrorText('forbidden', kind, 'en')).toBe('access denied: the account has no permission');
+      }
+      const pg = toRunResult({ family: 'data', kind: 'postgres', subjects, result: { ok: false, latency_ms: 3, error: { code: 'auth_failed', params: {} }, payload: null } });
+      expect(personErrorText(pg?.error ?? null, 'postgres', 'ru')).toBe('доступ запрещён: проверьте или обновите учётные данные');
+    });
+
+    it('the locale is read as the notifier reads it: anything but en is Russian', () => {
+      for (const locale of [null, undefined, '', 'de', 'EN', 'ru']) expect(personErrorText('forbidden', 'k8s', locale)).toBe('доступ запрещён (403): у токена нет прав');
+      // an unknown kind, or none, has the words of the 401/403 kinds
+      expect(personErrorText('auth_failed', null, 'en')).toBe('access denied (401): check or renew the token');
+      expect(personErrorText('auth_failed', 'constructor', 'en')).toBe('access denied (401): check or renew the token');
+    });
+
+    it('anything else is returned as it is', () => {
+      for (const error of [null, '', 'auth_failed ()', 'auth_failed (', 'auth_failed (x', 'auth_failedx', 'forbidden_x', ' forbidden', 'forbidden ', 'FORBIDDEN', 'scheme_forbidden', 'HTTP 403', 'lag: critical (forbidden)', 'timeout 5000 ms']) {
+        expect(personErrorText(error, 'k8s', 'ru')).toBe(error);
+      }
+      const long = `auth_failed (${'x'.repeat(1000)})`;
+      expect(personErrorText(long, 'k8s', 'ru')).toBe(long);
+      // exactly MAX_ERROR (1000) is read; the words are longer than the code, so the text is cut at 1000
+      const atLimit = `auth_failed (${'x'.repeat(986)})`;
+      expect(atLimit).toHaveLength(1000);
+      const text = personErrorText(atLimit, 'k8s', 'ru');
+      expect(text?.startsWith('доступ запрещён (401): проверьте или обновите токен (xxx')).toBe(true);
+      expect(text).toHaveLength(1000);
+    });
   });
 
   it('a code of the runner is no_data and names its subject', () => {

@@ -171,9 +171,21 @@ export const recorded: Recorded = {
       "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
       "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
     },
+    "telegram_claims.self": {
+      "using": "(user_id = ( SELECT (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid AS \"nullif\"))",
+      "check": "(user_id = ( SELECT (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid AS \"nullif\"))"
+    },
     "unsubscribe_links.tenant": {
       "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
       "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
+    },
+    "user_contacts.claim_delete": {
+      "using": "((type = 'telegram'::text) AND (EXISTS ( SELECT 1\n   FROM telegram_claims c\n  WHERE ((c.user_id = ( SELECT (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid AS \"nullif\")) AND (c.telegram_id = user_contacts.value)))))",
+      "check": null
+    },
+    "user_contacts.claim_read": {
+      "using": "((type = 'telegram'::text) AND (EXISTS ( SELECT 1\n   FROM telegram_claims c\n  WHERE ((c.user_id = ( SELECT (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid AS \"nullif\")) AND (c.telegram_id = user_contacts.value)))))",
+      "check": null
     },
     "user_contacts.member_read": {
       "using": "(EXISTS ( SELECT 1\n   FROM memberships m\n  WHERE ((m.user_id = user_contacts.user_id) AND (m.org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\")))))",
@@ -257,5 +269,7 @@ export const migrations: Readonly<Record<string, string>> = {
   "0004-09-incident-alerts-first-idx.cjs": "9c2e05d40de1cc1090c336c73fbce07b64c56e0d4d1712a4c6adaa3c761290d1",
   "0004-10-heartbeat-runs-event-idx.cjs": "3c2329c0396dbe60c9400616667ff91e69ed60487b049de9e640373e34ea2a99",
   "0004-12-subscriber-link-hashes.cjs": "1a0c9416ac009f08713b04048bde9c6efdd278a9a6ba052e50d4cc24e439e394",
-  "0004-16-incident-pages.cjs": "de126cd4f616c1d90891d3db80c29ab1b1b20f542a43303bdc7f751f100a6b32"
+  "0004-16-incident-pages.cjs": "de126cd4f616c1d90891d3db80c29ab1b1b20f542a43303bdc7f751f100a6b32",
+  "0004-18-telegram-claims.cjs": "d6774493fdca1db6796510b09db6ba4df5fe415ae7554dad90868a5828b32937",
+  "0004-20-outbox-account-mail.cjs": "0212022158ea073227a97d5294221ebebc2cd2cb2111a706de76cb86f29c20d4"
 };

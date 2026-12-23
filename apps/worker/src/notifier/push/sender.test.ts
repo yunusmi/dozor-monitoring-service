@@ -206,6 +206,30 @@ describe('PushSender', () => {
     }
   });
 
+  // T-431: the last failure comes with the incident and fills {{check.error}} of the push template
+  it('{{check.error}}: the denial in the language of the member, the stored error otherwise, empty without a failure; one incident read', async () => {
+    const send = async (world: World): Promise<{ aps: unknown; statements: readonly { sql: string }[]; lines: unknown }> => {
+      const db = database({ template: 'Ошибка: {{check.error}}', ...world });
+      const p = providers();
+      const logger = memoryLogger();
+      await new PushSender({ app: db.app, logger, apns: p.apns, fcm: p.fcm, issue }).handle(taken(delivery()), signal());
+      return { aps: p.apnsCalls[0]?.message.payload['aps'], statements: db.statements, lines: logger.lines };
+    };
+    const english = await send({ locale: 'en', incident: { check_error: 'forbidden', check_kind: 'k8s' } });
+    expect(english.aps).toMatchObject({ alert: { body: 'Ошибка: access denied (403): the token has no permission' } });
+    const reads = english.statements.filter((s) => s.sql.includes('FROM incidents i'));
+    expect(reads).toHaveLength(1);
+    expect(reads[0]?.sql).toContain('FROM check_results_of_org r');
+    expect(english.statements.filter((s) => s.sql.includes('check_results'))).toHaveLength(1);
+    expect(JSON.stringify(english.lines)).not.toMatch(/forbidden|access denied/);
+    expect((await send({ locale: 'ru', incident: { check_error: 'auth_failed (host=db-1)', check_kind: 'postgres' } })).aps).toMatchObject({
+      alert: { body: 'Ошибка: доступ запрещён: проверьте или обновите учётные данные (host=db-1)' },
+    });
+    expect((await send({ locale: 'en', incident: { check_error: 'HTTP 503', check_kind: 'http' } })).aps).toMatchObject({ alert: { body: 'Ошибка: HTTP 503' } });
+    expect((await send({ incident: { check_error: null } })).aps).toMatchObject({ alert: { body: 'Ошибка: ' } });
+    expect((await send({})).aps).toMatchObject({ alert: { body: 'Ошибка: ' } });
+  });
+
   it('a device of the member without critical-alert permission gets a time-sensitive alert', async () => {
     const db = database({ devices: [{ id: IOS, platform: 'ios', push_token: IOS_TOKEN, critical_allowed: false }] });
     const p = providers();

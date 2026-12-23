@@ -385,10 +385,10 @@ describe('channels', () => {
     const shared = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: 'Shared', config: { chat_id: '-100300' } } });
     expect(shared.status).toBe(201);
     expect(registered).toHaveLength(2);
-    // Q-114 interim (T-311): a test of a shared-bot channel sends nothing anywhere
+    // T-372: a test of a shared-bot channel sends nothing anywhere and says that its chat is not confirmed yet
     tests.length = 0;
     const sharedTest = await call(`/api/v1/channels/${shared.body['id'] as string}/test`, owner, { method: 'POST' });
-    expect(sharedTest.body).toEqual({ ok: false, error: TEST_ERRORS.sharedBot });
+    expect(sharedTest.body).toEqual({ ok: false, error: TEST_ERRORS.chatUnconfirmed });
     expect(tests).toEqual([]);
     expect(registered).toHaveLength(2);
     const lines = logs.join('\n');
@@ -637,9 +637,9 @@ describe('channel test sends (T-333)', () => {
     // a chat id the worker would not send to: nothing sent
     const odd = await create({ type: 'telegram', name: 'Odd chat', config: { chat_id: 'general', bot_token: { secret: 'bot' } } });
     expect((await test(odd)).body).toEqual({ ok: false, error: TEST_ERRORS.chatMalformed });
-    // INTERIM Q-114: the shared bot sends nothing (the test of every channel: last test below)
+    // T-372: the shared bot sends no test; an unconfirmed chat says so (the test of every channel: last test below)
     const shared = await create({ type: 'telegram', name: 'Shared chat', config: { chat_id: '-100701' } });
-    expect((await test(shared)).body).toEqual({ ok: false, error: TEST_ERRORS.sharedBot });
+    expect((await test(shared)).body).toEqual({ ok: false, error: TEST_ERRORS.chatUnconfirmed });
     expect(messages.filter((m) => m.body['chat_id'] === '-100701')).toEqual([]);
     expect(messages.filter((m) => m.body['chat_id'] === 'general')).toEqual([]);
     const lines = logs.join('\n');
@@ -713,7 +713,7 @@ describe('channel test sends (T-333)', () => {
     expect(all.status).toBe(200);
     const results = all.body['results'] as { channel_id: string }[];
     for (const channelId of [bot, mail, push]) expect(results.find((r) => r.channel_id === channelId)).toEqual({ channel_id: channelId, ok: true, error: null });
-    expect(results.find((r) => r.channel_id === shared)).toEqual({ channel_id: shared, ok: false, error: TEST_ERRORS.sharedBot });
+    expect(results.find((r) => r.channel_id === shared)).toEqual({ channel_id: shared, ok: false, error: TEST_ERRORS.chatUnconfirmed });
     expect(results.find((r) => r.channel_id === early)).toEqual({ channel_id: early, ok: false, error: TEST_ERRORS.cooldown });
     expect(messages.map((m) => m.body['chat_id'])).toEqual(['-100902', '-100900']);
     // and the test of every channel holds the cooldown of each bot it reached: a single test right after is refused
@@ -811,7 +811,7 @@ describe('personal notification rules', () => {
     expect(errorOf(over)).toMatchObject({ code: 'validation_failed', field: 'body.rules.0.steps.1.delay_s' });
     const ok = await call('/api/v1/me/notification-rules', viewer, { method: 'PUT', body: { rules: [rule(3600), { ...rule(60, 'warning'), quiet_hours: { from: '22:00', to: '08:00' } }] } });
     expect(ok.status).toBe(200);
-    expect(ok.body).toEqual({ rules: [rule(3600), { ...rule(60, 'warning'), quiet_hours: { from: '22:00', to: '08:00' } }] });
+    expect(ok.body).toEqual({ recovery: true, rules: [rule(3600), { ...rule(60, 'warning'), quiet_hours: { from: '22:00', to: '08:00' } }] });
   });
 
   it('one rule per severity; an empty quiet window is refused', async () => {
@@ -823,11 +823,11 @@ describe('personal notification rules', () => {
 
   it('each member reads and writes only their own rules; the worker reads delay_s (rows as stored)', async () => {
     const mine = await call('/api/v1/me/notification-rules', owner);
-    expect(mine.body).toEqual({ rules: [] });
+    expect(mine.body).toEqual({ recovery: true, rules: [] });
     const [row] = await db.tenant(a.orgId, (s) => s.query("SELECT steps FROM user_rules WHERE user_id = $1 AND severity = 'critical'", [viewer.userId]));
     expect(row?.['steps']).toEqual([{ channel: 'push', delay_s: 0 }, { channel: 'telegram', delay_s: 3600 }]);
     const cleared = await call('/api/v1/me/notification-rules', viewer, { method: 'PUT', body: { rules: [] } });
-    expect(cleared.body).toEqual({ rules: [] });
+    expect(cleared.body).toEqual({ recovery: true, rules: [] });
     expect(await audits('user_rules')).toBe(2);
   });
 
@@ -835,12 +835,12 @@ describe('personal notification rules', () => {
     const put = await call('/api/v1/me/notification-rules', viewer, { method: 'PUT', body: { rules: [rule(30)] } });
     expect(put.status).toBe(200);
     const empty = await call('/api/v1/me/notification-rules', limited);
-    expect(empty).toEqual({ status: 200, body: { rules: [] } });
+    expect(empty).toEqual({ status: 200, body: { recovery: true, rules: [] } });
     const mine = await call('/api/v1/me/notification-rules', limited, { method: 'PUT', body: { rules: [rule(120, 'warning')] } });
-    expect(mine).toEqual({ status: 200, body: { rules: [rule(120, 'warning')] } });
-    expect((await call('/api/v1/me/notification-rules', limited)).body).toEqual({ rules: [rule(120, 'warning')] });
+    expect(mine).toEqual({ status: 200, body: { recovery: true, rules: [rule(120, 'warning')] } });
+    expect((await call('/api/v1/me/notification-rules', limited)).body).toEqual({ recovery: true, rules: [rule(120, 'warning')] });
     // the rules of the viewer are untouched and never shown to the limited member
-    expect((await call('/api/v1/me/notification-rules', viewer)).body).toEqual({ rules: [rule(30)] });
+    expect((await call('/api/v1/me/notification-rules', viewer)).body).toEqual({ recovery: true, rules: [rule(30)] });
     const rows = await db.tenant(a.orgId, (s) => s.query('SELECT user_id FROM user_rules WHERE user_id = $1', [limited.userId]));
     expect(rows).toHaveLength(1);
     const audit = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.count({ where: { objectType: 'user_rules', objectId: limited.userId }, transaction }));
@@ -863,9 +863,9 @@ describe('personal notification rules', () => {
 
     it('a viewer limited to some environments, or to none, reads and writes their own rules; company-wide reading stays closed', async () => {
       for (const person of [scopedViewer, noEnvViewer]) {
-        expect(await call('/api/v1/me/notification-rules', person)).toEqual({ status: 200, body: { rules: [] } });
-        expect(await call('/api/v1/me/notification-rules', person, { method: 'PUT', body: { rules: [rule(45, 'warning')] } })).toEqual({ status: 200, body: { rules: [rule(45, 'warning')] } });
-        expect(await call('/api/v1/me/notification-rules', person)).toEqual({ status: 200, body: { rules: [rule(45, 'warning')] } });
+        expect(await call('/api/v1/me/notification-rules', person)).toEqual({ status: 200, body: { recovery: true, rules: [] } });
+        expect(await call('/api/v1/me/notification-rules', person, { method: 'PUT', body: { rules: [rule(45, 'warning')] } })).toEqual({ status: 200, body: { recovery: true, rules: [rule(45, 'warning')] } });
+        expect(await call('/api/v1/me/notification-rules', person)).toEqual({ status: 200, body: { recovery: true, rules: [rule(45, 'warning')] } });
         expect(await rowsOf(person)).toHaveLength(1);
         expect(errorOf(await call('/api/v1/routes', person))['code']).toBe('env_scope_denied');
       }
@@ -890,12 +890,12 @@ describe('personal notification rules', () => {
     it('an owner and an admin of every environment read and replace only their own rules, never a member\'s', async () => {
       await call('/api/v1/me/notification-rules', viewer, { method: 'PUT', body: { rules: [rule(30)] } });
       const viewerRows = await rowsOf(viewer);
-      expect(await call('/api/v1/me/notification-rules', owner, { method: 'PUT', body: { rules: [rule(600)] } })).toEqual({ status: 200, body: { rules: [rule(600)] } });
-      expect(await call('/api/v1/me/notification-rules', admin, { method: 'PUT', body: { rules: [] } })).toEqual({ status: 200, body: { rules: [] } });
-      expect((await call('/api/v1/me/notification-rules', admin)).body).toEqual({ rules: [] });
-      expect((await call('/api/v1/me/notification-rules', owner)).body).toEqual({ rules: [rule(600)] });
+      expect(await call('/api/v1/me/notification-rules', owner, { method: 'PUT', body: { rules: [rule(600)] } })).toEqual({ status: 200, body: { recovery: true, rules: [rule(600)] } });
+      expect(await call('/api/v1/me/notification-rules', admin, { method: 'PUT', body: { rules: [] } })).toEqual({ status: 200, body: { recovery: true, rules: [] } });
+      expect((await call('/api/v1/me/notification-rules', admin)).body).toEqual({ recovery: true, rules: [] });
+      expect((await call('/api/v1/me/notification-rules', owner)).body).toEqual({ recovery: true, rules: [rule(600)] });
       expect(await rowsOf(viewer)).toEqual(viewerRows);
-      expect((await call('/api/v1/me/notification-rules', viewer)).body).toEqual({ rules: [rule(30)] });
+      expect((await call('/api/v1/me/notification-rules', viewer)).body).toEqual({ recovery: true, rules: [rule(30)] });
     });
 
     it('another company is never reached: a non-member asking with this company gets 404 (hidden) and writes nothing; its own company shows only its own', async () => {
@@ -909,11 +909,115 @@ describe('personal notification rules', () => {
       // a member of A asking with B, where they are no member, gets nothing of B either
       expect((await call('/api/v1/me/notification-rules', scopedViewer, { org: b.orgId })).status).toBe(404);
       // B's owner keeps rules in B only; A's members never see them, and B never sees A's
-      expect(await call('/api/v1/me/notification-rules', bOwner, { org: b.orgId, method: 'PUT', body: { rules: [rule(9)] } })).toEqual({ status: 200, body: { rules: [rule(9)] } });
-      expect((await call('/api/v1/me/notification-rules', bOwner, { org: b.orgId })).body).toEqual({ rules: [rule(9)] });
-      expect((await call('/api/v1/me/notification-rules', scopedViewer)).body).toEqual({ rules: [rule(45, 'warning')] });
+      expect(await call('/api/v1/me/notification-rules', bOwner, { org: b.orgId, method: 'PUT', body: { rules: [rule(9)] } })).toEqual({ status: 200, body: { recovery: true, rules: [rule(9)] } });
+      expect((await call('/api/v1/me/notification-rules', bOwner, { org: b.orgId })).body).toEqual({ recovery: true, rules: [rule(9)] });
+      expect((await call('/api/v1/me/notification-rules', scopedViewer)).body).toEqual({ recovery: true, rules: [rule(45, 'warning')] });
       const bRows = await db.tenant(b.orgId, (s) => s.query('SELECT user_id FROM user_rules'));
       expect(bRows).toEqual([{ user_id: bOwner.userId }]);
+    });
+  });
+
+  describe('the M5 Recovery switch (T-416)', () => {
+    const PATH = '/api/v1/me/notification-rules';
+    let first: Person;
+    let second: Person;
+    const stored = (person: Person, org: Company = a): Promise<Record<string, unknown>[]> =>
+      db.tenant(org.orgId, (s) => s.query('SELECT notify_recovery FROM user_notification_settings WHERE user_id = $1', [person.userId]));
+    const auditsOf = (person: Person) =>
+      db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.findAll({ where: { objectType: 'user_rules', objectId: person.userId }, order: [['id', 'ASC']], transaction }));
+    beforeAll(async () => {
+      [first, second] = await Promise.all([createPerson(db), createPerson(db)]);
+      await addMember(db, a, first, 'engineer');
+      await addMember(db, a, second, 'viewer', [a.envId]);
+    });
+
+    it('a member who never chose reads the interim default (true); nothing is stored by reading', async () => {
+      expect(await call(PATH, first)).toEqual({ status: 200, body: { rules: [], recovery: true } });
+      expect(await stored(first)).toEqual([]);
+    });
+
+    it('PUT stores the switch, GET answers it, the audit carries it before (null: never chose) and after', async () => {
+      const off = await call(PATH, first, { method: 'PUT', body: { rules: [rule(30)], recovery: false } });
+      expect(off).toEqual({ status: 200, body: { rules: [rule(30)], recovery: false } });
+      expect(await stored(first)).toEqual([{ notify_recovery: false }]);
+      expect(await call(PATH, first)).toEqual({ status: 200, body: { rules: [rule(30)], recovery: false } });
+      const [audit] = await auditsOf(first);
+      expect(audit?.diff).toMatchObject({ before: { rules: [], recovery: null }, after: { rules: [rule(30)], recovery: false } });
+    });
+
+    it('a PUT without `recovery` (a client of before T-392) keeps the stored switch; a later one changes it', async () => {
+      const kept = await call(PATH, first, { method: 'PUT', body: { rules: [] } });
+      expect(kept).toEqual({ status: 200, body: { rules: [], recovery: false } });
+      expect(await stored(first)).toEqual([{ notify_recovery: false }]);
+      const on = await call(PATH, first, { method: 'PUT', body: { rules: [], recovery: true } });
+      expect(on).toEqual({ status: 200, body: { rules: [], recovery: true } });
+      expect(await stored(first)).toEqual([{ notify_recovery: true }]);
+      const rows = await auditsOf(first);
+      // the diff holds the keys that changed: the kept switch is not in the second entry, the third holds the switch only
+      expect(rows.map((row) => row.diff)).toEqual([
+        { before: { rules: [], recovery: null }, after: { rules: [rule(30)], recovery: false } },
+        { before: { rules: [rule(30)] }, after: { rules: [] } },
+        { before: { recovery: false }, after: { recovery: true } },
+      ]);
+    });
+
+    it('a switch that is not a boolean is refused and changes nothing', async () => {
+      for (const recovery of ['false', null, 0]) {
+        const refused = await call(PATH, first, { method: 'PUT', body: { rules: [], recovery } });
+        expect(refused.status).toBe(400);
+        expect(errorOf(refused)).toMatchObject({ code: 'validation_failed', field: 'body.recovery' });
+      }
+      expect(await stored(first)).toEqual([{ notify_recovery: true }]);
+    });
+
+    it('one switch per member and company: another member, a limited member and another company are not touched', async () => {
+      expect((await call(PATH, second, { method: 'PUT', body: { rules: [], recovery: false } })).body).toEqual({ rules: [], recovery: false });
+      expect(await stored(second)).toEqual([{ notify_recovery: false }]);
+      expect(await stored(first)).toEqual([{ notify_recovery: true }]);
+      // the owner of B in B: a switch of their own, never visible from A
+      expect((await call(PATH, bOwner, { org: b.orgId, method: 'PUT', body: { rules: [], recovery: false } })).body).toEqual({ rules: [], recovery: false });
+      expect(await stored(bOwner, b)).toEqual([{ notify_recovery: false }]);
+      const seenFromA = await db.tenant(a.orgId, (s) => s.query('SELECT user_id FROM user_notification_settings WHERE user_id = $1', [bOwner.userId]));
+      expect(seenFromA).toEqual([]);
+      const seenFromB = await db.tenant(b.orgId, (s) => s.query('SELECT user_id FROM user_notification_settings'));
+      expect(seenFromB).toEqual([{ user_id: bOwner.userId }]);
+    });
+
+    it('a removal of the membership that commits while the PUT waits writes nothing and is never a foreign-key conflict', async () => {
+      const leaving = await createPerson(db);
+      await addMember(db, a, leaving, 'viewer');
+      const pending = <T>(promise: Promise<T>): Promise<'pending' | 'done'> =>
+        Promise.race([promise.then(() => 'done' as const, () => 'done' as const), new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), 500))]);
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let deleted: () => void = () => undefined;
+      const deletedRow = new Promise<void>((resolve) => (deleted = resolve));
+      const remover = db.tenant(a.orgId, async ({ query }) => {
+        await query('DELETE FROM memberships WHERE org_id = $1 AND user_id = $2', [a.orgId, leaving.userId]);
+        deleted();
+        await held;
+      });
+      await deletedRow;
+      const put = call(PATH, leaving, { method: 'PUT', body: { rules: [rule(30)], recovery: false } });
+      // the request waits on the membership row (the share lock of the rights of a change, then FOR KEY SHARE before any write)
+      expect(await pending(put)).toBe('pending');
+      release();
+      await remover;
+      const answer = await put;
+      // no member any more: the answer of any non-member (hidden company), never 409 from a foreign key of user_rules
+      expect(answer.status).toBe(404);
+      expect(errorOf(answer)['code']).toBe('not_found');
+      expect(await stored(leaving)).toEqual([]);
+      expect(await db.tenant(a.orgId, (s) => s.query('SELECT 1 FROM user_rules WHERE user_id = $1', [leaving.userId]))).toEqual([]);
+    });
+
+    it('the switch goes with the membership: a member who leaves takes it along', async () => {
+      const leaving = await createPerson(db);
+      await addMember(db, a, leaving, 'viewer');
+      expect((await call(PATH, leaving, { method: 'PUT', body: { rules: [], recovery: false } })).status).toBe(200);
+      expect(await stored(leaving)).toHaveLength(1);
+      await db.tenant(a.orgId, (s) => s.query('DELETE FROM memberships WHERE org_id = $1 AND user_id = $2', [a.orgId, leaving.userId]));
+      expect(await stored(leaving)).toEqual([]);
     });
   });
 });

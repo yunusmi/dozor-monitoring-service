@@ -121,6 +121,7 @@ fun RejectionsDialog(items: List<QueueRejection>, onDismiss: () -> Unit) {
                         RejectReason.TOO_MANY_ATTEMPTS -> stringResource(R.string.rejected_reason_attempts)
                         RejectReason.EXPIRED -> stringResource(R.string.rejected_reason_expired)
                         RejectReason.INVALID -> stringResource(R.string.rejected_reason_invalid)
+                        RejectReason.NO_ESCALATION -> stringResource(R.string.rejected_reason_no_escalation)
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(DozorSpacing.s1)) {
                         Text(

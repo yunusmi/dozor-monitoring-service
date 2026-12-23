@@ -50,6 +50,12 @@
 .chk-set legend { padding: 0 0 6px; font-size: 12px; color: var(--color-neutral-300); }
 .chk-checks { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .chk-set-error { margin: 6px 0 0; }
+/* T-423: the quorum of the check can never be met; no room while empty, still on the page to announce what is put into it */
+.chk-quorum { display: flex; align-items: flex-start; gap: 6px; margin: 6px 0 0; }
+.chk-quorum svg { flex: none; margin-top: 3px; color: var(--color-accent-300); }
+.chk-quorum:empty { margin: 0; }
+.chk-all-quorum { display: inline-flex; align-items: flex-start; gap: 4px; font-size: 11px; line-height: 1.4; color: var(--color-accent-300); }
+.chk-all-quorum svg { flex: none; margin-top: 2px; }
 .chk-test { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 14px; padding: 22px 24px; border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--shadow-md); min-width: 0; }
 .chk-test-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .chk-test-title { margin: 0; font-size: 15px; font-weight: 500; letter-spacing: normal; }

@@ -116,7 +116,7 @@ function answerOk(text: string): boolean {
 //
 // `POST /channels/{id}/test` of a channel with a bot of its own: the bot sends TELEGRAM_TEST_TEXT to the saved chat (and topic). Only a
 // company bot: the bot belongs to the company (its token is a secret of the company), so it reaches only chats the company added it to.
-// The shared Dozor bot never sends a test (INTERIM Q-114, channel-test.ts). One sendMessage, the same guards as setWebhook: the
+// The shared Dozor bot never sends a test (the API has no token of it, T-372, channel-test.ts). One sendMessage, the same guards as setWebhook: the
 // token checked against the BotFather form before it becomes a part of the path, redirects refused, nothing of the request or the
 // answer logged or returned (the path holds the token, the answer may echo the chat).
 

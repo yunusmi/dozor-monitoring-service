@@ -24,6 +24,7 @@ const policy: NotifierPolicy = {
   shiftAndQuiet: { onlyOnShiftMutesCritical: false, onlyOnShiftMutesDirectlyNamed: false, quietHoursAction: 'postpone', postponedSteps: 'spread' },
   withoutRule: 'all_verified_contacts',
   recoveryPeople: 'current_step',
+  recoveryWithoutChoice: 'deliver',
 };
 
 const snapshot = {

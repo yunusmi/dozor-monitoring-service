@@ -8,6 +8,8 @@
     <string name="tab_services">Services</string>
     <string name="tab_oncall">On-call</string>
     <string name="tab_profile">Profile</string>
+    <string name="tablet_pick_incident">Pick an incident in the list</string>
+    <string name="tablet_pick_service">Pick a service in the list</string>
 
     <string name="profile_signed_in_as">Signed in as</string>
     <string name="profile_mfa_setup">Two-factor authentication</string>
@@ -187,6 +189,28 @@
     <string name="error_forbidden">You do not have the rights for this action.</string>
     <string name="error_not_found">Incident not found.</string>
     <string name="error_conflict">The incident has already changed. Refresh the screen.</string>
+
+    <!-- T-405: D4 "Call for help" (Q-128): escalation to the next level and a note in the timeline -->
+    <string name="action_help">Call for help</string>
+    <string name="action_help_hint">The next escalation level is paged now.</string>
+    <string name="action_help_denied">Needs the engineer role or higher with access to the incident\'s environment.</string>
+    <string name="help_title">Call for help?</string>
+    <string name="help_body">The next escalation level is paged now. This note is added to the timeline:</string>
+    <string name="help_confirm">Call</string>
+    <string name="help_note">Help requested by %1$s</string>
+    <string name="help_note_anonymous">Help requested</string>
+    <string name="help_paged">Help called: the next level has been paged.</string>
+    <string name="help_paged_note_queued">Help called. The note will be sent automatically as soon as possible.</string>
+    <string name="help_paged_note_failed">Help called, but the note was not added: %1$s</string>
+    <string name="help_note_not_saved">the queue is full or there is no space.</string>
+    <string name="help_nobody">Nobody was paged: there is no next level or escalation is not possible now. No note was added.</string>
+    <string name="help_queued">No connection. The call for help and the note will be sent automatically as soon as possible.</string>
+    <string name="help_queued_note_not_saved">No connection. The call for help will be sent automatically, but the note could not be saved.</string>
+    <string name="help_not_saved">The call for help was not saved: the queue is full or there is no space. Try again later.</string>
+    <string name="help_rejected">Help was not called: %1$s</string>
+    <string name="action_help_waiting">A call for help is already waiting to be sent.</string>
+    <string name="help_already_at_level">The incident is already escalated further (level %1$d): this call paged nobody. No note was added.</string>
+    <string name="rejected_reason_no_escalation">The escalation it belonged to did not go through or paged nobody.</string>
 
     <!-- T-113: services, on call, profile, widgets -->
     <string name="services_empty">There are no services in this environment yet.</string>

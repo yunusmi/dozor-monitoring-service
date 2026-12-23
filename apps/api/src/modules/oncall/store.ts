@@ -3,7 +3,7 @@
 // (sql-guard of @dozor/database); the tables of core (services, environments) go through their models. Every statement runs in the
 // transaction of the request with app.org_id, and says `org_id = $1` again although RLS filters as well.
 //
-// Locks: writers of one schedule (an override, the accept of a swap, a new rotation order) are serialised by FOR NO KEY UPDATE on the
+// Locks: writers of one schedule (an override and its deletion, the accept of a swap, a new rotation order, new layer settings) are serialised by FOR NO KEY UPDATE on the
 // schedule row; a policy change by FOR NO KEY UPDATE on the policy row; the count of schedules or policies before a create by FOR NO KEY
 // UPDATE on the company row (as agents and incident numbers do). Never FOR UPDATE: the request's own foreign-key inserts take KEY SHARE.
 import type { TenantScope } from '@dozor/database/client';
@@ -47,6 +47,13 @@ export interface NewLayer {
   readonly kind: 'primary' | 'secondary';
   readonly rotationDays: number;
   readonly members: readonly string[];
+  readonly offsetDays: number;
+  readonly restrictions: readonly Readonly<Record<string, string>>[] | null;
+}
+
+/** What `PUT .../layers/{kind}/settings` writes (T-387). */
+export interface LayerSettings {
+  readonly rotationDays: number;
   readonly offsetDays: number;
   readonly restrictions: readonly Readonly<Record<string, string>>[] | null;
 }
@@ -165,11 +172,17 @@ export interface OnCallStore {
   findSchedule(t: Tenant, id: string, lock: Lock): Promise<ScheduleRecord | null>;
   insertSchedule(t: Tenant, s: NewSchedule): Promise<void>;
   updateLayerMembers(t: Tenant, layerId: string, members: readonly string[]): Promise<void>;
+  /** The settings of one layer (T-387); restrictions null for none. */
+  updateLayerSettings(t: Tenant, layerId: string, settings: LayerSettings): Promise<void>;
   /** Overrides of the schedule that touch [from, to), newest first (created_at DESC, id: the order of the worker), at most `limit`. */
   overridesIn(t: Tenant, scheduleId: string, from: Date, to: Date, limit: number): Promise<OverrideRecord[]>;
   /** Overrides of the schedule that end after `at`. */
   countOverridesEndingAfter(t: Tenant, scheduleId: string, at: Date): Promise<number>;
   insertOverride(t: Tenant, o: NewOverride): Promise<OverrideRecord>;
+  /** One override of the schedule; null when there is none (also of another schedule or company). */
+  findOverride(t: Tenant, scheduleId: string, id: string): Promise<OverrideRecord | null>;
+  /** Deletes one override of the schedule; false when there was none to delete. */
+  deleteOverride(t: Tenant, scheduleId: string, id: string): Promise<boolean>;
   /** The ids among `userIds` that are members of the company. */
   membersAmong(t: Tenant, userIds: readonly string[]): Promise<Set<string>>;
   /** Owners, then admins, of every environment (no environment scope), at most `limit`. */
@@ -424,6 +437,14 @@ export function sqlOnCallStore(newId: () => string): OnCallStore {
       if (rows.length !== 1) throw new StoredDataError('schedule_layers: the layer of a locked schedule is gone');
     },
 
+    async updateLayerSettings(t, layerId, s) {
+      const rows = await t.query(
+        'UPDATE schedule_layers SET rotation_days = $3, offset_days = $4, restrictions = $5::jsonb WHERE org_id = $1 AND id = $2 RETURNING id',
+        [t.orgId, layerId, s.rotationDays, s.offsetDays, s.restrictions === null ? null : JSON.stringify(s.restrictions)],
+      );
+      if (rows.length !== 1) throw new StoredDataError('schedule_layers: the layer of a locked schedule is gone');
+    },
+
     async overridesIn(t, scheduleId, from, to, limit) {
       const rows = await t.query(
         `SELECT ${OVERRIDE_COLUMNS} FROM schedule_overrides
@@ -446,6 +467,16 @@ export function sqlOnCallStore(newId: () => string): OnCallStore {
       );
       if (row === undefined) throw new StoredDataError('schedule_overrides: the insert returned nothing');
       return overrideOf(row);
+    },
+
+    async findOverride(t, scheduleId, id) {
+      const [row] = await t.query(`SELECT ${OVERRIDE_COLUMNS} FROM schedule_overrides WHERE org_id = $1 AND schedule_id = $2 AND id = $3`, [t.orgId, scheduleId, id]);
+      return row === undefined ? null : overrideOf(row);
+    },
+
+    async deleteOverride(t, scheduleId, id) {
+      const rows = await t.query('DELETE FROM schedule_overrides WHERE org_id = $1 AND schedule_id = $2 AND id = $3 RETURNING id', [t.orgId, scheduleId, id]);
+      return rows.length === 1;
     },
 
     async membersAmong(t, userIds) {

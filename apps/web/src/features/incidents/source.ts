@@ -1,5 +1,6 @@
 import type { useApi } from '../../app/public';
 import {
+  parseCheckKind,
   parseDetail,
   parseEvent,
   parseIncident,
@@ -7,6 +8,7 @@ import {
   parsePage,
   parseResultPoints,
   parseServiceGraph,
+  type CheckKindValue,
   type CreateBody,
   type IncidentDetailRecord,
   type IncidentEventRecord,
@@ -34,10 +36,15 @@ import {
  *      incidents/access.ts), and the list stops at 1000 members, so the timeline says "a member or an API token" and the owner column
  *      "a member". While the list is loading, failed or is not for this member (403, a limited member) the words are "a member" too.
  *      The chain of levels (who was notified) comes only from event `data` (item 5).
- *   4. `ai_summary` is the AI task's document (Q-13, Q-22). ASSUMED object, every field optional, unknown fields ignored:
- *        { happening: string, cause: string, actions: string[], sources: string[], updated_at: ISO time }
- *      Anything else is read as "no summary" (never a crash, never raw JSON on screen). null means "none yet or the company turned AI off":
- *      the contract cannot tell the two apart, so the screen says only that there is no summary.
+ *   4. `ai_summary` is the AI document of T-082 (@dozor/contracts/incidents/ai `summaryView`), read tolerantly (present.ts summaryState):
+ *        { state: 'ready', happening, cause|null, actions: string[], sources: string[], source_refs: [{kind, id, label}], updated_at }
+ *        { state: 'pending' }   AI on, the incident is open, no summary yet (it is built by the worker, at most once a minute)
+ *        { state: 'failed' }    AI on, the last attempt failed and there is no summary yet
+ *        { state: 'unavailable', reason: 'company_off' | 'not_configured' }   AI off: the card and its controls are HIDDEN
+ *        null                   nothing to show (a resolved incident without a summary)
+ *      `source_refs` kinds (check, deploy, similar incident) are translated here; without them the plain `sources` labels are shown. A
+ *      document without `state` is read as a summary (the demo data). Anything else is "no summary" (never a crash, never raw JSON).
+ *      Only the detail and the list answers carry the state; the answers of ack, resolve, ... carry a stored summary or null.
  *   5. Event `data` (a bounded JSON object) is read tolerantly, strings and numbers only, by type:
  *        opened: { reason?, check?, severity? }   notified: { channels?: string[], recipient?: string, level?: number }
  *        acked: { source?, mtta_ms? }   escalated: { level?: number (the 1-based level that was notified), recipient? }   note: { text }   status_page: { state?, message? }
@@ -81,6 +88,9 @@ import {
  *      (fixed: read once) or now (re-read while open). The newest point with `outcome: fail` is the last error: its text (or
  *      `HTTP {status}`), time, location, status code and latency. `no_data` is not a failure. None in the window: a placeholder.
  *      GAP: "3/3 attempts" and the timeout of the mockup have no field (no round or attempt count per point, no timeout in a result).
+ *      DENIAL (T-432, Q-59): a last error `auth_failed` / `forbidden` (with its params) is put in words by the check's kind (token or
+ *      login, checks/model.ts denialText). Neither the incident nor a result carries the kind, so ONLY then `GET /checks/{root_check_id}`
+ *      is read (the kind only; it never changes, so it is read once). A 403, a failure, an unknown kind or not loaded yet: the raw error.
  *  15. MEMBERS. `GET /orgs/{org}/members` for names (item 3). Company-wide `view`: not asked for a limited member (403
  *      env_scope_denied), a 403 is kept as final. Read once per company and kept 5 minutes; at most 1000 members are served.
  */
@@ -135,6 +145,11 @@ export interface IncidentsSource {
   graph(envId: string, signal: AbortSignal): Promise<ServiceGraphData>;
   /** Raw results of a check, newest first (item 14). */
   results(request: ResultsRequest): Promise<readonly ResultPoint[]>;
+  /**
+   * The kind of a check (item 14, T-432), null for a kind this client does not know. Optional: a source without it (the demo data) has
+   * no kind, and the last error is shown as the raw text.
+   */
+  checkKind?(checkId: string, signal: AbortSignal): Promise<CheckKindValue | null>;
   /** The members of the company (items 3 and 15). */
   members(orgId: string, signal: AbortSignal): Promise<readonly MemberRecord[]>;
   get(request: DetailRequest): Promise<IncidentDetailRecord>;
@@ -204,6 +219,7 @@ export function createHttpIncidentsSource(api: ReturnType<typeof useApi>): Incid
       signal: r.signal,
       parse: parseResultPoints,
     }),
+    checkKind: (checkId, signal) => api.request({ path: `/checks/${encodeURIComponent(checkId)}`, signal, parse: parseCheckKind }),
     members: (orgId, signal) => api.request({ path: `/orgs/${encodeURIComponent(orgId)}/members`, signal, parse: parseMembers }),
     ack: (id, key) => post(id, '/ack', key, one, { source: 'web' }),
     escalate: (id, key, expectLevel) => post(id, '/escalate', key, one, expectLevel === undefined ? undefined : { expect_level: expectLevel }),

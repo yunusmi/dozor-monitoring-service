@@ -9,6 +9,8 @@ import { type CloudProbeSettings, cloudDnsTransport, cloudProbeSettings, createN
 import { type AppDatabase, createAppDatabase, createSystemDatabase, type SystemDatabase } from '@dozor/database/client';
 import { createMailer, type Mailer, type MailerConfig } from '@dozor/mailer/mailer';
 import { Redis } from 'ioredis';
+import type { FetchLike } from '@dozor/contracts/incidents/ai';
+import { type AiSummaries, startAiSummaries } from './ai/summaries.ts';
 import { Broker } from './amqp/broker.ts';
 import { assertRealtimeTopology, REALTIME_CHANNEL } from './amqp/topology.ts';
 import type { NotifierConfig, WorkerConfig } from './config.ts';
@@ -29,7 +31,8 @@ import { ReverifySweep } from './domains/sweep.ts';
 import { AgentResultConsumer } from './jobs/agent-consumer.ts';
 import { prefetchWithin, RunConsumer } from './jobs/consumer.ts';
 import type { Logger } from './logger.ts';
-import type { InviteHandler, MessageHandler, StatusHandler } from './notifier/core/consumer.ts';
+import { AccountMailSender } from './notifier/account/mail.ts';
+import type { AccountHandler, InviteHandler, MessageHandler, StatusHandler } from './notifier/core/consumer.ts';
 import { type NotifierPolicy, type PersonNoticePolicy, type RunningNotifier, startNotifier } from './notifier/core/index.ts';
 import { SHARED_BOT_INTERIM_Q114, sharedBotTokenFor } from './notifier/core/audience.ts';
 import { INTERIM_NOTIFIER_POLICY, WEBHOOK_TIMEOUT_MS } from './notifier/core/params.ts';
@@ -113,6 +116,10 @@ export interface WorkerDeps {
   readonly domainReverifyTickMs?: number;
   /** The look-up of a domain's proof (default productionProofProbe: the public resolvers of WorkerConfig.cloudProbe, real sockets). Tests pass fakes. */
   readonly domainProofProbe?: ProofProbe;
+  /** What the AI providers are asked over (default the global fetch). Tests pass a fake provider API. */
+  readonly aiFetch?: FetchLike;
+  /** Pause between two passes of the AI summary sweep (default 15 s, ai/summaries.ts). */
+  readonly aiTickMs?: number;
 }
 
 /**
@@ -216,6 +223,11 @@ export interface RunningWorker {
    * compare-and-set). Its stop cancels the statement and the look in flight.
    */
   readonly domainReverify: ReverifySweep | null;
+  /**
+   * Recomputes the AI summary of open incidents (T-082, ai/README.md); runs with the scheduler (WORKER_SCHEDULER) when at least one
+   * region has a provider (config.ai), else null. Safe on several workers at once (compare-and-set on the stamp of the attempt).
+   */
+  readonly aiSummaries: AiSummaries | null;
   readonly consumer: RunConsumer | null;
   /**
    * Agent results handed over by the API (dozor.agent.results, T-215): stored once with the incident engine in their transaction. Every
@@ -274,10 +286,11 @@ export function webhookDnsOf(config: WorkerConfig, direct: DnsTransport = nodeDn
 
 /**
  * The senders this instance has: one per channel, the mail of status pages (T-271; only with email on and the status links set) and the
- * letters of invites (T-251; with email on). All mail of the instance goes through ONE mailer (one SMTP pool, one close at shutdown).
+ * letters of invites (T-251; with email on and the invite settings set) and the account notices (T-427, wired by T-430: ownership_email and
+ * telegram_moved_email; with email on, nothing else needed). Without email those rows wait for an instance that has it. All mail of the instance goes through ONE mailer (one SMTP pool, one close at shutdown).
  * Telegram (T-300): the sender writes the X8 banner (telegram_chat_problems, migration 0004-05) and gets the shared bot's token only when
- * SHARED_BOT_INTERIM_Q114 allows the shared bot (open Q-114: it does not), so a channel whose config lost its own bot after the fan-out
- * fails at send (telegram.no_shared_bot) instead of being written by the shared bot.
+ * SHARED_BOT_INTERIM_Q114 allows the shared bot (`all` since the answer to Q-114, T-372; `none` would leave it null). The sender writes
+ * with the shared bot only to a confirmed chat (telegram.chat_unconfirmed otherwise) and to linked personal contacts.
  */
 function senders(
   config: NotifierConfig,
@@ -289,10 +302,12 @@ function senders(
   readonly channels: Partial<Record<DeliveryChannel, MessageHandler>>;
   readonly statusMail: StatusHandler | null;
   readonly inviteMail: InviteHandler | null;
+  readonly accountMail: AccountHandler | null;
 } {
   const handlers: Partial<Record<DeliveryChannel, MessageHandler>> = {};
   let statusMail: StatusHandler | null = null;
   let inviteMail: InviteHandler | null = null;
+  let accountMail: AccountHandler | null = null;
   if (config.webhook !== null) {
     handlers.webhook = new WebhookSender({
       app: app(),
@@ -317,6 +332,7 @@ function senders(
     if (invites !== null) {
       inviteMail = new InviteMailSender({ app: app(), mailer, keyring: invites.keyring, publicUrl: invites.publicUrl, messageIdDomain: config.email.messageIdDomain });
     }
+    accountMail = new AccountMailSender({ app: app(), mailer, messageIdDomain: config.email.messageIdDomain });
   }
   const telegram = config.telegram ?? null;
   if (telegram !== null) {
@@ -337,7 +353,7 @@ function senders(
     keep.push(push);
     handlers.push = push.sender;
   }
-  return { channels: handlers, statusMail, inviteMail };
+  return { channels: handlers, statusMail, inviteMail, accountMail };
 }
 
 /** Stops the three jobs together (each waits for the company in flight); the first failure is thrown after all of them stopped. */
@@ -381,6 +397,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   let janitor: Janitor | null = null;
   let scopeJanitor: ScopeJanitorTimer | null = null;
   let domainReverify: ReverifySweep | null = null;
+  let aiSummaries: AiSummaries | null = null;
   let consumer: RunConsumer | null = null;
   let agentResults: AgentResultConsumer | null = null;
   let notifier: RunningNotifier | null = null;
@@ -464,6 +481,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         senders: handlers.channels,
         statusMail: handlers.statusMail,
         inviteMail: handlers.inviteMail,
+        accountMail: handlers.accountMail,
         relay: true,
         ...(deps.relayTickMs === undefined ? {} : { relayTickMs: deps.relayTickMs }),
       });
@@ -535,6 +553,17 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         ...(deps.escalationTickMs === undefined ? {} : { tickMs: deps.escalationTickMs }),
       });
       escalation.start();
+      // No leader: an incident is claimed by a compare-and-set of its attempt stamp (at most once a minute, ai/summaries.ts). null: no
+      // region has a provider (config.ai), nothing runs.
+      aiSummaries = startAiSummaries({
+        system: system(),
+        app: app(),
+        logger,
+        settings: config.ai ?? { ru: null, eu: null, problems: [] },
+        ...(deps.aiFetch === undefined ? {} : { fetch: deps.aiFetch }),
+        ...(deps.now === undefined ? {} : { now: deps.now }),
+        ...(deps.aiTickMs === undefined ? {} : { tickMs: deps.aiTickMs }),
+      });
       // No leader either: the request rows are locked SKIP LOCKED and written only while pending (oncall/expiry.ts).
       swapExpiry = new SwapExpirySweep({
         system: system(),
@@ -582,6 +611,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
     await heartbeat?.stop().catch(() => undefined);
     await agentSweep?.stop().catch(() => undefined);
     await escalation?.stop().catch(() => undefined);
+    await aiSummaries?.stop().catch(() => undefined);
     await swapExpiry?.stop().catch(() => undefined);
     await janitor?.stop().catch(() => undefined);
     await scopeJanitor?.stop().catch(() => undefined);
@@ -611,8 +641,12 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   // Plain http for webhooks is an explicit choice of the deployment (the owner's, open question); it is said once at every start.
   if (config.notifier?.webhook?.schemes.includes('http:') === true) logger.warn('notifier.webhook_plain_http', {});
   if (config.notifier !== null) logPushStart(config.notifier.push, logger);
-  // INTERIM Q-114: the shared Telegram bot writes to nobody (only channels with a bot of their own are paged); said once at every start.
-  if ((config.notifier?.telegram ?? null) !== null) logger.warn('notifier.telegram_shared_bot_off', { question: 'Q-114', use: SHARED_BOT_INTERIM_Q114 });
+  // Q-114 (answered, T-372): `none` would keep the shared Telegram bot silent (only channels with a bot of their own paged); said once at
+  // every start, only then.
+  const telegram = config.notifier?.telegram ?? null;
+  if (telegram !== null && SHARED_BOT_INTERIM_Q114 === 'none') logger.warn('notifier.telegram_shared_bot_off', { question: 'Q-114', use: SHARED_BOT_INTERIM_Q114 });
+  // With the shared bot allowed but no TELEGRAM_BOT_TOKEN, confirmed chats and personal contacts fail (telegram.no_shared_bot): said once.
+  if (telegram !== null && SHARED_BOT_INTERIM_Q114 === 'all' && telegram.settings.expose().sharedBotToken === null) logger.warn('notifier.telegram_shared_bot_missing', {});
   // The scheduled sends are off unless switched on: said once at every start of a notifier, so a deployment never misses them silently.
   if (config.notifier !== null && config.scheduledSends !== true) logger.warn('notifier.scheduled_sends_off', {});
   // Without the status links this instance sends no status page mail: said once at every start (those rows wait for another instance).
@@ -630,8 +664,25 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
     janitor: janitorInfo,
     domainReverify: reverifyInfo,
     scheduledSends: scheduledSends !== null,
+    aiSummaries: aiSummaries !== null,
   });
-  const started = { scheduler, sweeper, heartbeat, agentSweep, escalation, swapExpiry, janitor, scopeJanitor, domainReverify, consumer, agentResults, notifier, realtime, scheduledSends };
+  const started = {
+    scheduler,
+    sweeper,
+    heartbeat,
+    agentSweep,
+    escalation,
+    swapExpiry,
+    janitor,
+    scopeJanitor,
+    domainReverify,
+    aiSummaries,
+    consumer,
+    agentResults,
+    notifier,
+    realtime,
+    scheduledSends,
+  };
   let closing: Promise<void> | null = null;
   return {
     ...started,
@@ -659,6 +710,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
           step('worker.heartbeat_stop_failed', () => started.heartbeat?.stop()),
           step('worker.agent_sweep_stop_failed', () => started.agentSweep?.stop()),
           step('worker.escalation_stop_failed', () => started.escalation?.stop()),
+          step('worker.ai_summaries_stop_failed', () => started.aiSummaries?.stop()),
           step('worker.swap_expiry_stop_failed', () => started.swapExpiry?.stop()),
           step('worker.janitor_stop_failed', () => started.janitor?.stop()),
           step('worker.scope_janitor_stop_failed', () => started.scopeJanitor?.stop()),

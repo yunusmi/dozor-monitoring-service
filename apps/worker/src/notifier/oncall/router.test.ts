@@ -88,8 +88,8 @@ describe('MessageRouter', () => {
     expect(got).toBe(controller.signal);
   });
 
-  it('the composition writes notices for the channels that have a sender: email and push (telegram is not wired)', () => {
-    expect([...NOTICE_SENDERS].sort()).toEqual(['email', 'push']);
+  it('the composition writes notices for the channels that have a sender: email, push and telegram (since the answer to Q-114, T-372)', () => {
+    expect([...NOTICE_SENDERS].sort()).toEqual(['email', 'push', 'telegram']);
   });
 });
 

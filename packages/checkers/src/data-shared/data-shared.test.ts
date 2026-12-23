@@ -489,6 +489,21 @@ describe('codes that do not judge the target', () => {
     expect([...outside].sort()).toEqual(Object.keys(expected).filter((code) => expected[code] !== 'target').sort());
   });
 
+  // Q-59, owner 2026-12-23 (T-422): a denial of the target (401, 403, refused or missing credentials, no rights for the
+  // commands of the check) is a failure that alerts, never a code outside the verdict.
+  it.each([
+    ['postgres', POSTGRES_CODE_SUBJECTS, POSTGRES_NOT_A_VERDICT, ['auth_failed']],
+    ['redis', REDIS_CODE_SUBJECTS, REDIS_NOT_A_VERDICT, ['auth_failed', 'auth_required', 'auth_not_configured', 'acl_denied']],
+    ['rabbitmq', RABBIT_CODE_SUBJECTS, RABBIT_NOT_A_VERDICT, ['auth_failed', 'forbidden']],
+  ] as const)('%s: a denial judges the target', (_name, subjects, set, codes) => {
+    const table: Readonly<Record<string, string>> = subjects;
+    const outside: ReadonlySet<string> = set;
+    for (const code of codes) {
+      expect(table[code], code).toBe('target');
+      expect(outside.has(code), code).toBe(false);
+    }
+  });
+
   it('every code that appears in the sources is classified', () => {
     const tables = { postgres: POSTGRES_CODE_SUBJECTS, redis: REDIS_CODE_SUBJECTS, rabbitmq: RABBIT_CODE_SUBJECTS } as const;
     for (const [name, table] of Object.entries(tables)) {

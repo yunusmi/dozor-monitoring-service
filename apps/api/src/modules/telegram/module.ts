@@ -7,7 +7,7 @@ import { Inject, type MiddlewareConsumer, Module, type NestModule } from '@nestj
 import { type ApiModuleDefinition, KEYRING } from '../../app/index.ts';
 import { webhookGate } from './secret.ts';
 import { TELEGRAM_SETTINGS, type TelegramWebhookSettings, telegramSettingsFromEnv } from './settings.ts';
-import { TelegramLinkController, TelegramProblemsController, TelegramWebhookController } from './telegram.controller.ts';
+import { TelegramChatProofController, TelegramLinkController, TelegramProblemsController, TelegramWebhookController } from './telegram.controller.ts';
 
 /** The module with the given settings (tests pass their own); `apiModule` reads the environment. */
 export function telegramModule(settings: () => TelegramWebhookSettings = () => telegramSettingsFromEnv(process.env)): ApiModuleDefinition {
@@ -15,7 +15,9 @@ export function telegramModule(settings: () => TelegramWebhookSettings = () => t
     // TelegramProblemsController (GET /telegram/problems, X8) reads telegram_chat_problems (migration 0004-05, T-300): deploy the
     // migration before this API. The webhook gate below covers the webhook controller only; the banner route goes through the usual pipeline.
     // TelegramLinkController (POST /me/telegram/link, T-302) is an account route of the usual pipeline, like the banner.
-    controllers: [TelegramWebhookController, TelegramProblemsController, TelegramLinkController],
+    // TelegramChatProofController (POST/GET /telegram/chat-proofs, T-372): company routes of the usual pipeline; the code they issue is
+    // read by the webhook controller (chat-proof.ts).
+    controllers: [TelegramWebhookController, TelegramProblemsController, TelegramLinkController, TelegramChatProofController],
     providers: [{ provide: TELEGRAM_SETTINGS, useFactory: settings }],
   })
   class TelegramModule implements NestModule {

@@ -117,7 +117,15 @@ export const access: AreaAccess = {
     notification_channels: tenant(siud(['org_id', 'id', 'type', 'name', 'config', 'enabled'], ['name', 'config', 'enabled'])),
     routes: tenant({ select: 'all', insert: 'all', delete: true }),
     message_templates: tenant(siud(['org_id', 'event', 'channel', 'body'], ['body'])),
-    user_contacts: account(siud(['user_id', 'id', 'type', 'value', 'verified_at'], ['value', 'verified_at'])),
+    // T-371: while the caller holds a claim of a Telegram id (telegram_claims), it reads and deletes the telegram rows of exactly that id
+    // of any account.
+    user_contacts: {
+      ...account(siud(['user_id', 'id', 'type', 'value', 'verified_at'], ['value', 'verified_at'])),
+      policies: { self: all(USER), member_read: read(ORG), claim_read: read(USER), claim_delete: { command: 'DELETE', settings: [USER] } },
+    },
+    // Written and deleted again inside the transaction of a Telegram /start (T-371, the pattern of device_claims); never changed, so no
+    // UPDATE. Its key, the Telegram id, spans accounts on purpose: two links of one Telegram account by different accounts wait.
+    telegram_claims: { policies: { self: all(USER) }, app: { select: 'all', insert: ['user_id', 'telegram_id'], delete: true }, system: {} },
     // T-314: while the caller holds a claim of a token (device_claims), it reads and deletes the rows of exactly that token of any account.
     devices: {
       ...account(siud(['user_id', 'id', 'platform', 'push_token', 'critical_allowed', 'last_seen_at'], ['push_token', 'critical_allowed', 'last_seen_at'])),
@@ -157,7 +165,9 @@ export const access: AreaAccess = {
     // T-270 (0004-12): the hashes of the unsubscribe links, written by the API and the worker before a mail; the newest 8 are kept.
     unsubscribe_links: tenant(sid(['org_id', 'subscriber_id', 'link_hash'])),
     slos: tenant(siud(['org_id', 'id', 'name', 'service_ids', 'sli', 'target', 'window_days'], ['name', 'service_ids', 'sli', 'target', 'window_days'])),
-    deploys: tenant(si(['org_id', 'id', 'env_id', 'service_id', 'version', 'deployed_by', 'source'])),
+    // T-329 (migration 0004-19): the janitor deletes the deploys of an environment archived more than 30 days ago (Q-65); trigger
+    // deploys_delete_archived_only refuses dozor_app any other deploy (the API never deletes one; cascades run as the owner).
+    deploys: tenant(sid(['org_id', 'id', 'env_id', 'service_id', 'version', 'deployed_by', 'source'])),
     // ---- alert rules, digest, snoozes, once-only sends (T-310) ----
     alert_rules: tenant(siu(['org_id', 'defaults'], ['defaults'])),
     alert_rule_overrides: tenant(siud(['org_id', 'env_id', 'rules'], ['rules'])),
@@ -207,6 +217,8 @@ export const access: AreaAccess = {
     'public.reset_domain_verification()',
     'public.outbox_delete_realtime_only()',
     'public.check_agent_discoveries_bound()',
+    // T-329 (migration 0004-19); its source is recorded in core/recorded.ts with the other functions of that migration.
+    'public.deploys_delete_archived_only()',
   ],
   // Chunks, compressed chunks, materialization tables and the partial and direct views of the aggregates. No grant at all is declared
   // there: any grant in this schema is red.

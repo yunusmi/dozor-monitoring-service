@@ -10,7 +10,7 @@
 //    signature of the worker's scheme over an EMPTY body (the checker sends no body). 2xx is ok.
 //  - telegram (T-333): a company bot gets its webhook registered (TelegramBots, telegram.ts); a registration that fails answers why
 //    (`telegramRegisterError`: the token refused, Telegram unreachable); then the bot sends the fixed TELEGRAM_TEST_TEXT to the saved
-//    chat (telegram.ts sendTelegramTest). The shared Dozor bot sends nothing (INTERIM Q-114: TEST_ERRORS.sharedBot).
+//    chat (telegram.ts sendTelegramTest). The shared Dozor bot sends nothing (T-372: TEST_ERRORS.sharedBot or chatUnconfirmed).
 //  - email (T-333): only to the addresses of the channel that are the verified sign-in email of a current member (memberSignInAddresses,
 //    read in step 1), with the fixed EMAIL_TEST_TEXT through the SMTP mailer of the process, once per channel per TEST_COOLDOWN.cooldownMs.
 //  - push (T-333): an outbox row of source `channel_test` written in step 1 (queuePushTest); the worker sends it to the caller's own
@@ -46,7 +46,7 @@ export interface TelegramBotTarget {
 
 export type TestRequest =
   | { readonly type: 'webhook'; readonly url: string; readonly secret: Hidden<string> | null }
-  /** A company bot only: the shared bot never gets here (Q-114, the controller answers sharedBot without a request). */
+  /** A company bot only: the shared bot never gets here (the controller answers sharedBot or chatUnconfirmed without a request). */
   /**
    * `register`: the setWebhook of the bot (telegram.ts TelegramBots.register), run by the tester after the cooldown is claimed and before
    * the message, so a looped test reaches Telegram at most once per cooldown; null without a registrar (the message is still sent).
@@ -84,8 +84,10 @@ export const TEST_ERRORS = Object.freeze({
   unreachable: 'the webhook did not answer',
   status: 'the webhook answered with a status other than 2xx',
   unsupported: 'a test of this channel type is not available yet',
-  /** Q-114 (open): nothing proves the chat belongs to the company, so the shared Dozor bot never posts a test to it. */
-  sharedBot: 'a test through the shared Dozor bot waits until the chat is confirmed as the company own',
+  /** T-372: the chat of a channel on the shared Dozor bot is confirmed; the API holds no token of that bot and sends no test. */
+  sharedBot: 'the shared Dozor bot sends no test message: the chat of the channel is confirmed and its alerts go there',
+  /** T-372 (Q-114): no code of the channel was posted in its chat yet, so the shared Dozor bot writes nothing to it. */
+  chatUnconfirmed: 'the chat of the channel is not confirmed: post the confirmation code of the channel in the chat',
   timedOut: 'the test took too long',
   secret: 'the secret of the channel cannot be used',
   /** A company bot: Telegram answered setWebhook with a refusal (4xx, `ok: false`), or the token is not of the BotFather form. */

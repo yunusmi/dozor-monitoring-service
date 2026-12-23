@@ -68,7 +68,7 @@ export function sampleListedChecks(): Record<string, ListedCheck[]> {
   return {
     [uuid(0xa02)]: [
       base(0xc11, uuid(0xa02), 'http', { method: 'GET', path: '/api', expect: { status: 200 } }),
-      base(0xc12, uuid(0xa02), 'ssl', { host: 'auth.padelapp.club', port: 443, warn_days: 14, crit_days: 3 }, { intervalS: 21_600, runFrom: ['fra'], stats: null }),
+      base(0xc12, uuid(0xa02), 'ssl', { host: 'auth.padelapp.club', port: 443, warn_days: 14, crit_days: 3 }, { intervalS: 21_600, runFrom: ['fra'], minLocations: 1, stats: null }),
     ],
     [FAKE_SERVICE.id]: [
       base(0xc01, FAKE_SERVICE.id, 'http', { method: 'GET', path: '/push-api/health', expect: { status: 200 } }, { stats: { p95Ms: 503, recent: up(24, [23]) } }),

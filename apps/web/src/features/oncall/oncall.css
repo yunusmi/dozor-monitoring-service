@@ -43,6 +43,10 @@
 .oncall-restriction svg { flex: none; color: var(--color-neutral-400); }
 .oncall-vacations { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0 0 0 26px; list-style: none; font-size: 13px; color: var(--color-neutral-300); }
 .oncall-vacations-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-left: 26px; }
+/* T-367: the list of overrides of the shown days, under both cards */
+.oncall-card-wide { grid-column: 1 / -1; }
+.oncall-overrides { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--color-neutral-300); }
+.oncall-override { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 32px; }
 .oncall-rotation { display: flex; flex-direction: column; gap: 8px; }
 .oncall-rotation-title { font-size: 12px; color: var(--color-neutral-300); }
 .oncall-rotation-actions { display: flex; justify-content: flex-end; gap: 8px; }
@@ -74,3 +78,8 @@
 .oncall-fieldset > legend { padding: 0 4px; font-size: 13px; color: var(--color-neutral-300); }
 .dz-dialog.oncall-create { width: min(560px, 100%); }
 @media (max-width: 767px) { .oncall-create .oncall-form-row { grid-template-columns: minmax(0, 1fr); } }
+
+/* T-387: the settings of a layer (the "only Critical" windows of the dialog, the opener under each rotation) */
+.oncall-window { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: 10px; }
+.oncall-window-add { display: flex; }
+.oncall-settings-open { display: flex; justify-content: flex-start; }

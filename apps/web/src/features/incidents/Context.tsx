@@ -11,11 +11,13 @@ import { Stack } from '@phosphor-icons/react/dist/ssr/Stack';
 import { Tray } from '@phosphor-icons/react/dist/ssr/Tray';
 import { useId, type ReactNode } from 'react';
 import { useFormat } from '../../app/public';
+import { messages as checkMessages } from '../checks/messages';
+import { denialText } from '../checks/model';
 import { buildChain, groupedServiceIds, lastFailure, stateTone, type ChainNode } from './chain';
-import type { IncidentEventRecord, IncidentRecord, ResultPoint, ServiceGraphData } from './contract';
+import type { CheckKindValue, IncidentEventRecord, IncidentRecord, ResultPoint, ServiceGraphData } from './contract';
 import { messages } from './messages';
 import { cleanForDisplay } from './text';
-import { DENIED, type Denied, type Loaded } from './useContextData';
+import { DENIED, shownError, type Denied, type Loaded } from './useContextData';
 
 type Key = Parameters<ReturnType<typeof messages.useT>>[0];
 
@@ -126,11 +128,17 @@ export interface LastErrorCardProps {
   readonly incident: Pick<IncidentRecord, 'root_check_id'>;
   /** DENIED: the server refused (403): a placeholder without a retry. */
   readonly results: Loaded<readonly ResultPoint[] | Denied>;
+  /**
+   * The kind of the check (useRootCheckKind): a denial (`auth_failed`, `forbidden`) is put in words by it, the same as K1 (T-432, Q-59).
+   * null: unknown, the error is shown as the raw text.
+   */
+  readonly kind: CheckKindValue | null;
 }
 
 /** A2 "Последняя ошибка" (source.ts, item 14): the newest failed result of the incident's check. */
-export function LastErrorCard({ incident, results }: LastErrorCardProps) {
+export function LastErrorCard({ incident, results, kind }: LastErrorCardProps) {
   const t = messages.useT();
+  const tc = checkMessages.useT();
   const f = useFormat();
   const labelId = useId();
   let body: ReactNode;
@@ -142,8 +150,11 @@ export function LastErrorCard({ incident, results }: LastErrorCardProps) {
     const point = lastFailure(results.data);
     if (point === null) body = <Placeholder text={t('lastNone')} />;
     else {
-      const error = point.error === null ? '' : cleanForDisplay(point.error, 1000).trim();
-      const text = error !== '' ? error : point.status !== null ? t('lastHttp', { status: point.status }) : t('lastNoText');
+      const error = shownError(point);
+      // a denial in words, its params as data (as K1 shows them); without the kind, or anything else: the text as it came
+      const denial = kind === null ? null : denialText(error, kind);
+      const words = denial === null ? error : denial.detail === null ? tc(denial.key) : tc('failureWithDetail', { text: tc(denial.key), detail: denial.detail });
+      const text = error !== '' ? words : point.status !== null ? t('lastHttp', { status: point.status }) : t('lastNoText');
       const location = cleanForDisplay(point.location, 64).trim();
       let when: string;
       try { when = f.dateTime(point.time); } catch { when = point.time; }

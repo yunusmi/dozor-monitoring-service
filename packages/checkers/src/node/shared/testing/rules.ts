@@ -6,14 +6,16 @@ export const OUTCOMES: OutcomeRules = { denied: 'fail', partlyDenied: 'no_data',
 /** Everything that has a rule alerts. */
 export const STRICT: OutcomeRules = { denied: 'fail', partlyDenied: 'fail', addressRefused: 'fail', partlyUnreachable: 'fail', overLimit: 'fail', unsupported: 'fail' };
 
+/** Nothing that has a rule alerts; what alerts anyway is not a choice of the caller. */
+export const QUIET_OUTCOMES: OutcomeRules = { partlyDenied: 'no_data', addressRefused: 'no_data', partlyUnreachable: 'no_data', overLimit: 'no_data', unsupported: 'no_data' };
+
 /** `base`, and every combination of the changes: one of each axis. */
 export const vary = <R extends object>(base: R, ...axes: readonly (readonly Partial<R>[])[]): readonly R[] =>
   axes.reduce<readonly R[]>((all, axis) => all.flatMap((rules) => axis.map((change): R => ({ ...rules, ...change }))), [base]);
 
-/** All 64 of them. */
+/** All 32 of them (a denial is not a choice, T-422). */
 export const ALL_OUTCOMES: readonly OutcomeRules[] = vary(
   STRICT,
-  [{}, { denied: 'no_data' }],
   [{}, { partlyDenied: 'no_data' }],
   [{}, { addressRefused: 'no_data' }],
   [{}, { partlyUnreachable: 'no_data' }],

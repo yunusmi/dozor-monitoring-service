@@ -9,6 +9,7 @@ import {
   defineMembership,
   defineOrg,
   defineOrgSettings,
+  defineUserNotificationSettings,
 } from './company.ts';
 import {
   defineAccountAuditLog,
@@ -42,6 +43,7 @@ export function defineCoreModels(sequelize: Sequelize) {
     OrgSettings: defineOrgSettings(sequelize),
     Environment: defineEnvironment(sequelize),
     Membership: defineMembership(sequelize),
+    UserNotificationSettings: defineUserNotificationSettings(sequelize),
     Invite: defineInvite(sequelize),
     ApiToken: defineApiToken(sequelize),
     Agent: defineAgent(sequelize),

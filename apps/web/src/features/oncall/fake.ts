@@ -1,5 +1,7 @@
 import type { LayerKind } from '@dozor/core/oncall';
-import type { NewScheduleInput, OnCallSource, OverrideInput, OverrideRow, PersonRow, ScheduleRow, VacationItem } from './source';
+import { ApiError } from '../../app/public';
+import { sameSettings } from './layerSettings';
+import { settingsOf, type LayerSettingsInput, type NewScheduleInput, type OnCallSource, type OverrideInput, type OverrideRow, type PersonRow, type ScheduleRow, type VacationItem } from './source';
 
 export interface FakeOnCall extends OnCallSource {
   readonly calls: string[];
@@ -11,7 +13,10 @@ export interface FakeOptions {
   delayMs?: number;
   /** Instants for created overrides (tests inject a clock). */
   now?: () => number;
-  /** An error for the call of the named action ("list", "create", "people", "window", "override", "reorder", "vacations"); null = work. */
+  /**
+   * An error for the call of the named action ("list", "create", "people", "window", "override", "reorder", "settings", "vacations",
+   * "overrides", "deleteOverride"); null = work.
+   */
   fail?: (action: string) => Error | null;
   overrides?: readonly OverrideRow[];
   /** Served by window() (the core checks) and by vacations() (the list). */
@@ -69,9 +74,33 @@ export function createFakeOnCallSource(schedules: readonly ScheduleRow[], people
       overrides = [...overrides, row];
       return row;
     },
-    async reorderMembers(scheduleId: string, kind: LayerKind, members: readonly string[]) {
+    async reorderMembers(scheduleId: string, kind: LayerKind, members: readonly string[], expected: readonly string[]) {
       await enter('reorder');
+      // the version of the order, as the API checks it first (T-367): the stored order must be the one the client edited
+      const stored = rows.find((r) => r.id === scheduleId)?.layers.find((l) => l.kind === kind)?.members;
+      if (stored !== undefined && !sameOrder(stored, expected)) {
+        throw new ApiError({ code: 'conflict', status: 409, message: 'the rotation order was changed meanwhile', field: 'body.expected_members' });
+      }
       rows = rows.map((r) => (r.id === scheduleId ? { ...r, layers: r.layers.map((l) => (l.kind === kind ? { ...l, members: [...members] } : l)) } : r));
+      const saved = rows.find((r) => r.id === scheduleId);
+      if (saved === undefined) throw new Error('fake: no such schedule');
+      return saved;
+    },
+    async updateLayerSettings(scheduleId: string, kind: LayerKind, next: LayerSettingsInput, expected: LayerSettingsInput) {
+      await enter('settings');
+      // the version of the settings, as the API checks it first (T-387); Q-40 and core's checks are not judged here (tests bring them
+      // through `fail('settings')`)
+      const layer = rows.find((r) => r.id === scheduleId)?.layers.find((l) => l.kind === kind);
+      if (layer === undefined) throw new ApiError({ code: 'not_found', status: 404, message: 'no such layer', field: 'params.kind' });
+      if (!sameSettings(settingsOf(layer), expected)) {
+        throw new ApiError({ code: 'conflict', status: 409, message: 'the settings were changed meanwhile', field: 'body.expected' });
+      }
+      const restrictions = next.restrictions.map((r) => ({ ...r }));
+      rows = rows.map((r) =>
+        r.id === scheduleId
+          ? { ...r, layers: r.layers.map((l) => (l.kind === kind ? { kind: l.kind, members: l.members, rotationDays: next.rotationDays, offsetDays: next.offsetDays, ...(restrictions.length === 0 ? {} : { restrictions }) } : l)) }
+          : r,
+      );
       const saved = rows.find((r) => r.id === scheduleId);
       if (saved === undefined) throw new Error('fake: no such schedule');
       return saved;
@@ -80,8 +109,23 @@ export function createFakeOnCallSource(schedules: readonly ScheduleRow[], people
       await enter('vacations');
       return (options.vacations ?? []).filter((v) => v.startsAt < to && from < v.endsAt);
     },
+    async overrides(_id, from, to) {
+      await enter('overrides');
+      return overrides.filter((o) => o.startsAt < to && from < o.endsAt).sort((a, b) => a.startsAt - b.startsAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    },
+    // As the API: 404 for one that is gone (also a second delete), 409 invalid_state for one that has ended. Q-40 and the limit of the
+    // server are not judged here; tests bring them through `fail('deleteOverride')`.
+    async deleteOverride(_id: string, overrideId: string) {
+      await enter('deleteOverride');
+      const target = overrides.find((o) => o.id === overrideId);
+      if (target === undefined) throw new ApiError({ code: 'not_found', status: 404, message: 'no such override' });
+      if (!(target.endsAt > now())) throw new ApiError({ code: 'invalid_state', status: 409, message: 'the override has ended', field: 'params.override_id' });
+      overrides = overrides.filter((o) => o.id !== overrideId);
+    },
   };
 }
+
+const sameOrder = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
 
 export const SAMPLE_PEOPLE: readonly PersonRow[] = [
   { id: 'u-anna', name: 'Аня Ковалёва' },

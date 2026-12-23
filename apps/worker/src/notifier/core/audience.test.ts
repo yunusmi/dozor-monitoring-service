@@ -10,6 +10,7 @@ import type { ChatProblemStore } from '../telegram/state.ts';
 import {
   type ChannelRow,
   emailAddresses,
+  hearsRecovery,
   type IncidentPlanInput,
   type NotifierPolicy,
   type Person,
@@ -22,6 +23,7 @@ import {
 import type { TakenRow } from './consumer.ts';
 import { fakeQuery, fakeTenant, memoryLogger } from './fakes.test-support.ts';
 import { eventOf, stepIndexOf } from './fanout.ts';
+import { INTERIM_NOTIFIER_POLICY, RECOVERY_WITHOUT_CHOICE_INTERIM } from './params.ts';
 import { type Delivery, DeliverySchema, kindOf, readMessage, roundInvalidPayload } from './payload.ts';
 
 const ORG = '01890000-0000-7000-8000-000000000001';
@@ -39,6 +41,7 @@ const policy: NotifierPolicy = {
   shiftAndQuiet: { onlyOnShiftMutesCritical: false, onlyOnShiftMutesDirectlyNamed: false, quietHoursAction: 'postpone', postponedSteps: 'spread' },
   withoutRule: 'all_verified_contacts',
   recoveryPeople: 'current_step',
+  recoveryWithoutChoice: 'deliver',
 };
 
 const channels: ChannelRow[] = [
@@ -52,6 +55,7 @@ const person = (over: Partial<Person> = {}): Person => ({
   timeZone: 'Europe/Berlin',
   rules: [],
   contacts: [{ id: CONTACT, type: 'email', value: 'me@example.test', verifiedAtMs: AT - 1000 }],
+  recovery: null,
   ...over,
 });
 
@@ -343,17 +347,22 @@ const SHARED = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ';
 const COMPANY = '987654321:BBHdqTcvCH1vGWJxfSeofSAs0K5PALDsawZ';
 /** A channel with a bot of its own: config `bot_token: {secret}` (contracts TelegramConfig). */
 const companyBot: ChannelRow = { id: TG, type: 'telegram', enabled: true, config: { chat_id: CHAT, topic_id: 7, bot_token: { secret: 'telegram-bot-token' } } };
-/** A channel of the shared Dozor bot: no `bot_token`. */
-const sharedBot: ChannelRow = { id: TG, type: 'telegram', enabled: true, config: { chat_id: CHAT } };
+/**
+ * A channel of the shared Dozor bot (no `bot_token`) whose chat is confirmed (T-372): the form the API writes after a code of the channel
+ * was posted in the chat (apps/api telegram chat-proof.ts).
+ */
+const sharedBot: ChannelRow = { id: TG, type: 'telegram', enabled: true, config: { chat_id: CHAT, chat_proof: { confirmed: { chat_id: CHAT, at: AT - 1000 } } } };
+/** A channel of the shared bot with a chat id typed in and never confirmed (perhaps somebody else's chat). */
+const unconfirmedShared: ChannelRow = { id: TG, type: 'telegram', enabled: true, config: { chat_id: CHAT } };
 const telegramOnly = (channel: ChannelRow, over: Partial<IncidentPlanInput> = {}): IncidentPlanInput =>
   input({ channels: [channel], routes: [{ event: 'critical', channelId: TG }], recipients: [], stepTargets: null, senders: new Set(['telegram'] as const), ...over });
 const tgRule = [{ severity: 'critical' as const, steps: [{ channel: 'telegram' as const, delayS: 0 }], quietHours: null, onlyOnShift: false }];
 const tgPerson = (over: Partial<Person> = {}): Person =>
   person({ rules: tgRule, contacts: [{ id: TG_CONTACT, type: 'telegram', value: PERSON_CHAT, verifiedAtMs: AT - 1000 }], ...over });
 
-describe('Telegram in the fan-out (INTERIM Q-114: the shared bot writes to nobody)', () => {
-  it('the interim answer is `none`, and the sender then gets no shared token whatever TELEGRAM_BOT_TOKEN is', () => {
-    expect(SHARED_BOT_INTERIM_Q114).toBe('none');
+describe('Telegram in the fan-out (Q-114 answered, T-372: the shared bot writes to confirmed chats and linked persons)', () => {
+  it('the answer is `all`; with `none` the sender would get no shared token whatever TELEGRAM_BOT_TOKEN is', () => {
+    expect(SHARED_BOT_INTERIM_Q114).toBe('all');
     expect(sharedBotTokenFor('none', SHARED)).toBeNull();
     expect(sharedBotTokenFor('all', SHARED)).toBe(SHARED);
     expect(sharedBotTokenFor('all', null)).toBeNull();
@@ -372,17 +381,36 @@ describe('Telegram in the fan-out (INTERIM Q-114: the shared bot writes to nobod
     expect(readMessage('webhook', payload)).toBeNull();
   });
 
-  it('a channel of the shared bot is left out and reported (a code, never the chat); with `all` it is paged', () => {
+  it('a confirmed chat of the shared bot is paged; with `none` it is left out and reported (a code, never the chat)', () => {
     const plan = planIncident(telegramOnly(sharedBot));
-    expect(plan.deliveries).toEqual([]);
-    expect(plan.problems).toEqual(['notifier.telegram_shared_bot_channel']);
-    expect(JSON.stringify(plan.problems)).not.toContain(CHAT);
-    // `bot_token: null` is the shared bot too
-    expect(planIncident(telegramOnly({ ...sharedBot, config: { chat_id: CHAT, bot_token: null } })).problems).toEqual(['notifier.telegram_shared_bot_channel']);
-    const open = planIncident(telegramOnly(sharedBot, { sharedBot: 'all' }));
-    expect(open.deliveries.map((d) => [d.payload.channel, d.payload.target])).toEqual([['telegram', { type: 'channel', channelId: TG }]]);
-    // the explicit interim value is the default
-    expect(planIncident(telegramOnly(sharedBot, { sharedBot: 'none' }))).toEqual(plan);
+    expect(plan.problems).toEqual([]);
+    expect(plan.deliveries.map((d) => [d.payload.channel, d.payload.target])).toEqual([['telegram', { type: 'channel', channelId: TG }]]);
+    // the answer is the default
+    expect(planIncident(telegramOnly(sharedBot, { sharedBot: 'all' }))).toEqual(plan);
+    const off = planIncident(telegramOnly(sharedBot, { sharedBot: 'none' }));
+    expect(off.deliveries).toEqual([]);
+    expect(off.problems).toEqual(['notifier.telegram_shared_bot_channel']);
+    expect(JSON.stringify(off.problems)).not.toContain(CHAT);
+  });
+
+  it('T-372: a chat of the shared bot that is not confirmed is left out and reported (a code, never the chat)', () => {
+    const configs: unknown[] = [
+      // typed in, never confirmed; `bot_token: null` is the shared bot too
+      { chat_id: CHAT },
+      { chat_id: CHAT, bot_token: null },
+      // confirmed for another chat (the chat id was moved), only a pending code, a proof of another form
+      { chat_id: CHAT, chat_proof: { confirmed: { chat_id: '-1009999999999', at: AT } } },
+      { chat_id: CHAT, chat_proof: { pending: { hash: 'a'.repeat(64), expires_at: AT + 600_000, attempts: 0 } } },
+      { chat_id: CHAT, chat_proof: { confirmed: { chat_id: Number(CHAT), at: AT } } },
+      { chat_id: CHAT, chat_proof: 'confirmed' },
+    ];
+    for (const config of configs) {
+      const plan = planIncident(telegramOnly({ ...unconfirmedShared, config }));
+      expect([config, plan.deliveries, plan.problems]).toEqual([config, [], ['notifier.telegram_chat_unconfirmed']]);
+      expect(JSON.stringify(plan.problems)).not.toContain(CHAT);
+    }
+    // a company bot needs no proof
+    expect(planIncident(telegramOnly(companyBot)).problems).toEqual([]);
   });
 
   it('a malformed telegram config is reported and gets nothing, whatever the bot', () => {
@@ -432,28 +460,31 @@ describe('Telegram in the fan-out (INTERIM Q-114: the shared bot writes to nobod
     expect(plan.problems).not.toContain('notifier.channel_unsupported.telegram');
   });
 
-  it('a personal telegram step (always the shared bot) is skipped and reported; with `all` it is a contact delivery', () => {
+  it('a personal telegram step (always the shared bot) is a contact delivery; with `none` it is skipped and reported', () => {
     const over = { routes: [], people: new Map([[USER, tgPerson()]]), senders: new Set(['telegram', 'email'] as const) };
     const plan = planIncident(input(over));
-    expect(plan.deliveries).toEqual([]);
-    expect(plan.problems).toEqual(['notifier.telegram_shared_bot_contact']);
-    expect(JSON.stringify(plan.problems)).not.toContain(PERSON_CHAT);
-    const open = planIncident(input({ ...over, sharedBot: 'all' }));
-    expect(open.deliveries.map((d) => [d.payload.channel, d.payload.target])).toEqual([['telegram', { type: 'contact', userId: USER, contactId: TG_CONTACT }]]);
-    // a person without a rule (all verified contacts): the email contact still goes, the telegram one is reported
+    expect(plan.problems).toEqual([]);
+    expect(plan.deliveries.map((d) => [d.payload.channel, d.payload.target])).toEqual([['telegram', { type: 'contact', userId: USER, contactId: TG_CONTACT }]]);
+    const off = planIncident(input({ ...over, sharedBot: 'none' }));
+    expect(off.deliveries).toEqual([]);
+    expect(off.problems).toEqual(['notifier.telegram_shared_bot_contact']);
+    expect(JSON.stringify(off.problems)).not.toContain(PERSON_CHAT);
+    // a person without a rule (all verified contacts): both contacts go; with `none` the email one still goes, the telegram one is reported
     const both = person({ contacts: [...person().contacts, { id: TG_CONTACT, type: 'telegram', value: PERSON_CHAT, verifiedAtMs: AT - 1000 }] });
-    const mixed = planIncident(input({ routes: [], people: new Map([[USER, both]]), senders: new Set(['telegram', 'email'] as const) }));
+    const mixedOver = { routes: [], people: new Map([[USER, both]]), senders: new Set(['telegram', 'email'] as const) };
+    expect(planIncident(input(mixedOver)).deliveries.map((d) => d.payload.channel).sort()).toEqual(['email', 'telegram']);
+    const mixed = planIncident(input({ ...mixedOver, sharedBot: 'none' }));
     expect(mixed.deliveries.map((d) => d.payload.channel)).toEqual(['email']);
     expect(mixed.problems).toContain('notifier.telegram_shared_bot_contact');
   });
 
-  it('the page of the admins skips a telegram contact the same way', () => {
+  it('the page of the admins reaches a telegram contact the same way; with `none` it is skipped', () => {
     const subject = { type: 'round_invalid' as const, checkId: INCIDENT, envId: ENV, roundAt: AT, field: 'incident.status' };
     const page = { orgId: ORG, parentId: '7', subject, event: 'round_invalid' as const, admins: [tgPerson()], senders: new Set(['telegram'] as const) };
-    const plan = planAdminPage(page);
-    expect(plan.deliveries).toEqual([]);
-    expect(plan.problems).toEqual(['notifier.telegram_shared_bot_contact']);
-    expect(planAdminPage({ ...page, sharedBot: 'all' }).deliveries.map((d) => d.payload.target)).toEqual([{ type: 'contact', userId: USER, contactId: TG_CONTACT }]);
+    expect(planAdminPage(page).deliveries.map((d) => d.payload.target)).toEqual([{ type: 'contact', userId: USER, contactId: TG_CONTACT }]);
+    const off = planAdminPage({ ...page, sharedBot: 'none' });
+    expect(off.deliveries).toEqual([]);
+    expect(off.problems).toEqual(['notifier.telegram_shared_bot_contact']);
   });
 });
 
@@ -533,8 +564,8 @@ describe('a planned telegram delivery through the TelegramSender (fake database,
     expect(t.marks).toEqual([`clear:${TG}`]);
   });
 
-  it('a channel that lost its own bot after the fan-out is never written by the shared bot: failed, nothing sent, nothing of the chat logged', async () => {
-    const t = setup(sharedBot);
+  it('with `none`, a channel that lost its own bot after the fan-out is never written by the shared bot: failed, nothing sent or logged of the chat', async () => {
+    const t = setup(sharedBot, 'none');
     expect(await t.sender.handle(taken(planned(companyBot)), signal)).toEqual({ kind: 'failed', reason: 'telegram.no_shared_bot' });
     expect(t.calls).toEqual([]);
     expect(t.logger.events()).toEqual(['notifier.telegram_unusable']);
@@ -542,10 +573,105 @@ describe('a planned telegram delivery through the TelegramSender (fake database,
     for (const secret of [CHAT, SHARED, COMPANY, 'API down']) expect(logged).not.toContain(secret);
   });
 
-  it('with `all` (the owner allows the shared bot) a shared-bot channel is planned and sent by the shared bot', async () => {
-    const t = setup(sharedBot, 'all');
-    expect(await t.sender.handle(taken(planned(sharedBot, 'all')), signal)).toEqual({ kind: 'sent' });
+  it('with the answer (`all`) a confirmed shared-bot channel is planned and sent by the shared bot', async () => {
+    const t = setup(sharedBot);
+    expect(await t.sender.handle(taken(planned(sharedBot)), signal)).toEqual({ kind: 'sent' });
     expect(t.calls[0]?.url).toBe(`https://api.telegram.org/bot${SHARED}/sendMessage`);
     expect(t.calls[0]?.body).toMatchObject({ chat_id: CHAT });
+  });
+
+  it('T-372: a chat moved to an unconfirmed one after the fan-out is refused at send: failed, nothing sent, nothing of the chat logged', async () => {
+    const t = setup(unconfirmedShared);
+    expect(await t.sender.handle(taken(planned(sharedBot)), signal)).toEqual({ kind: 'failed', reason: 'telegram.chat_unconfirmed' });
+    expect(t.calls).toEqual([]);
+    expect(t.marks).toEqual([]);
+    expect(JSON.stringify(t.logger.lines)).not.toContain(CHAT);
+  });
+});
+
+// ---- T-416: the personal M5 Recovery switch ----
+
+describe('the recovery switch of a paged person (T-416)', () => {
+  const OTHER = '01890000-0000-7000-8000-0000000000b2';
+  const OTHER_CONTACT = '01890000-0000-7000-8000-0000000000c2';
+  const recovery = (over: Partial<IncidentPlanInput> = {}): IncidentPlanInput =>
+    input({
+      subject: { type: 'incident', incidentId: INCIDENT, envId: ENV, severity: 'critical', reason: 'resolved', audience: 'recovery' },
+      event: 'recovery',
+      routes: [
+        { event: 'recovery', channelId: MAIL },
+        { event: 'recovery', channelId: HOOK },
+      ],
+      ...over,
+    });
+  const who = (plan: { deliveries: readonly { payload: Delivery }[] }): string[] =>
+    plan.deliveries.map((d) => (d.payload.target.type === 'contact' ? `contact:${d.payload.target.userId}` : `channel:${d.payload.target.channelId}`));
+  const COMPANY = [`channel:${MAIL}`, `channel:${MAIL}`, `channel:${HOOK}`];
+  const people = (...list: Person[]): ReadonlyMap<string, Person> => new Map(list.map((p) => [p.userId, p]));
+
+  it('hearsRecovery: the own choice of the person rules; without one (null, absent) the policy decides', () => {
+    for (const withoutChoice of ['deliver', 'skip'] as const) {
+      expect(hearsRecovery({ recovery: true }, withoutChoice)).toBe(true);
+      expect(hearsRecovery({ recovery: false }, withoutChoice)).toBe(false);
+      expect(hearsRecovery({ recovery: null }, withoutChoice)).toBe(withoutChoice === 'deliver');
+      expect(hearsRecovery({}, withoutChoice)).toBe(withoutChoice === 'deliver');
+    }
+  });
+
+  it('INTERIM: a member who never chose hears of a recovery (the behaviour before the switch), in the policy the worker passes too', () => {
+    expect(RECOVERY_WITHOUT_CHOICE_INTERIM).toBe('deliver');
+    expect(INTERIM_NOTIFIER_POLICY.recoveryWithoutChoice).toBe('deliver');
+  });
+
+  it('switched off: no delivery to the contacts of the person, reported; the company channels of the recovery routes are paged as before', () => {
+    const off = planIncident(recovery({ people: people(person({ recovery: false })) }));
+    expect(who(off)).toEqual(COMPANY);
+    expect(off.problems).toContain('notifier.person_recovery_off');
+    // control: switched on, the same message also reaches the person
+    const on = planIncident(recovery({ people: people(person({ recovery: true })) }));
+    expect(who(on)).toEqual([...COMPANY, `contact:${USER}`]);
+    expect(on.problems).not.toContain('notifier.person_recovery_off');
+  });
+
+  it('only the person who switched it off is left out; the other paged people hear of the recovery', () => {
+    const other = person({ userId: OTHER, contacts: [{ id: OTHER_CONTACT, type: 'email', value: 'other@example.test', verifiedAtMs: AT - 1000 }] });
+    const plan = planIncident(
+      recovery({ recipients: [user, { ...user, userId: OTHER }], people: people(person({ recovery: false }), other), stepTargets: [{ type: 'user', userId: USER }, { type: 'user', userId: OTHER }] }),
+    );
+    expect(who(plan)).toEqual([...COMPANY, `contact:${OTHER}`]);
+  });
+
+  it('never chose: `deliver` pages the person, `skip` leaves them out (reported); a person who chose is not touched by the policy', () => {
+    for (const choice of [null, undefined] as const) {
+      const never = choice === null ? person({ recovery: null }) : { userId: USER, timeZone: 'Europe/Berlin', rules: [], contacts: person().contacts };
+      expect(who(planIncident(recovery({ people: people(never) })))).toEqual([...COMPANY, `contact:${USER}`]);
+      const skipped = planIncident(recovery({ people: people(never), policy: { ...policy, recoveryWithoutChoice: 'skip' } }));
+      expect(who(skipped)).toEqual(COMPANY);
+      expect(skipped.problems).toContain('notifier.person_recovery_off');
+    }
+    const chose = planIncident(recovery({ people: people(person({ recovery: true })), policy: { ...policy, recoveryWithoutChoice: 'skip' } }));
+    expect(who(chose)).toEqual([...COMPANY, `contact:${USER}`]);
+  });
+
+  it('a policy without the answer uses the interim one (deliver)', () => {
+    const older: NotifierPolicy = { routing: policy.routing, shiftAndQuiet: policy.shiftAndQuiet, withoutRule: policy.withoutRule, recoveryPeople: policy.recoveryPeople };
+    expect(older).not.toHaveProperty('recoveryWithoutChoice');
+    expect(who(planIncident(recovery({ people: people(person({ recovery: null })), policy: older })))).toEqual([...COMPANY, `contact:${USER}`]);
+    expect(who(planIncident(recovery({ people: people(person({ recovery: false })), policy: older })))).toEqual(COMPANY);
+  });
+
+  it('only a recovery reads the switch: every other message of the incident reaches a person who switched it off', () => {
+    for (const event of ['critical', 'warning', 'escalation'] as const) {
+      const routes = [{ event, channelId: MAIL }];
+      const plan = planIncident(input({ event, routes, people: people(person({ recovery: false })) }));
+      expect(who(plan)).toContain(`contact:${USER}`);
+      expect(plan.problems).not.toContain('notifier.person_recovery_off');
+    }
+  });
+
+  it('no recovery route and the only person switched off: nothing is delivered, and it is reported', () => {
+    const plan = planIncident(recovery({ routes: [], people: people(person({ recovery: false })) }));
+    expect(plan.deliveries).toEqual([]);
+    expect(plan.problems).toContain('notifier.person_recovery_off');
   });
 });

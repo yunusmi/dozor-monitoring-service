@@ -15,7 +15,7 @@ import { openapiModule } from './module.ts';
 
 const ORIGIN = 'https://eu.dozor.example';
 /** Operations of the public document no module routes yet, with the task that builds them. */
-const NOT_BUILT_YET: ReadonlyMap<string, string> = new Map([['incidents.postmortem.draft', 'T-235']]);
+const NOT_BUILT_YET: ReadonlyMap<string, string> = new Map<string, string>();
 const TOKEN = { kind: 'token', tokenId: '0190a5b0-0000-7000-8000-0000000000f1', orgId: '0190a5b0-0000-7000-8000-0000000000aa', scopes: ['services:write'], envScope: null } as const;
 
 let app: INestApplication;

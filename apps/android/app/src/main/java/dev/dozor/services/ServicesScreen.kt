@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,7 +51,13 @@ private const val AUTO_REFRESH_MILLIS = 30_000L
 
 /** M3: environment pills, "N of M are healthy", then the services, problems first. */
 @Composable
-fun ServicesScreen(vm: ServicesViewModel, onOpen: (ServiceItem) -> Unit, clock: () -> Long = System::currentTimeMillis) {
+fun ServicesScreen(
+    vm: ServicesViewModel,
+    onOpen: (ServiceItem) -> Unit,
+    clock: () -> Long = System::currentTimeMillis,
+    /** T-404: the service shown in the detail pane next to the list (tablets); null on phones. */
+    selectedId: String? = null,
+) {
     val state by vm.state.collectAsState()
     // Entering the screen (also after a sign-out and back in) loads; what is already shown stays until it arrives.
     LaunchedEffect(Unit) { vm.refresh(silent = vm.state.value.loaded) }
@@ -84,7 +91,7 @@ fun ServicesScreen(vm: ServicesViewModel, onOpen: (ServiceItem) -> Unit, clock: 
             )
             else -> LazyColumn(Modifier.fillMaxSize()) {
                 item(key = "summary") { SummaryCard(state.summary) }
-                items(state.items, key = { it.id }) { item -> ServiceRow(item) { onOpen(item) } }
+                items(state.items, key = { it.id }) { item -> ServiceRow(item, selected = item.id == selectedId) { onOpen(item) } }
             }
         }
     }
@@ -133,7 +140,7 @@ private fun SummaryCard(summary: ServicesSummary) {
 }
 
 @Composable
-private fun ServiceRow(item: ServiceItem, onClick: () -> Unit) {
+private fun ServiceRow(item: ServiceItem, selected: Boolean, onClick: () -> Unit) {
     val c = Dozor.colors
     val state = stringResource(item.health.labelRes())
     val sub = listOfNotNull(ServiceTypes.label(item.type), item.ownerTeam).joinToString(" \u00b7 ")
@@ -141,9 +148,20 @@ private fun ServiceRow(item: ServiceItem, onClick: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
+            // T-404: the service shown next to the list (tablets) is marked as in M12; phones never pass a selection.
+            .then(
+                if (selected) {
+                    Modifier.clip(Dozor.shapes.md).background(c.navPill).border(1.dp, c.accent, Dozor.shapes.md)
+                } else {
+                    Modifier
+                },
+            )
             .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "${item.name}, $state" }
-            .padding(vertical = DozorSpacing.s4),
+            .semantics {
+                contentDescription = "${item.name}, $state"
+                if (selected) this.selected = true
+            }
+            .padding(vertical = DozorSpacing.s4, horizontal = if (selected) DozorSpacing.s3 else 0.dp),
         horizontalArrangement = Arrangement.spacedBy(DozorSpacing.s4 + DozorSpacing.s1),
         verticalAlignment = Alignment.CenterVertically,
     ) {

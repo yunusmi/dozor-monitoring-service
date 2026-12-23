@@ -525,17 +525,139 @@ describe('the test request as the API serves it (T-167)', () => {
     expect(fake.calls.tests[0]).toMatchObject({ kind: 'http', service_id: FAKE_SERVICE.id, env_id: FAKE_SERVICE.envs[0]!.envId, run_from: 'fra' });
   });
 
-  it('a test through an agent is refused by the API: the form says so, blames no field and keeps saving closed', async () => {
-    const { fake } = await mount();
-    await field('Путь от базового URL');
+  /** The agent is the only location of the check (the defaults are Frankfurt and Helsinki), so the test runs through it. */
+  const onlyTheAgent = (): void => {
     fireEvent.click(agentBox());
     fireEvent.click(screen.getByRole('checkbox', { name: 'Франкфурт' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Хельсинки' }));
-    fireEvent.click(testButton());
-    expect(await screen.findByText('Пробный запрос через агента пока недоступен. Выберите облачную локацию.')).toBeTruthy();
-    expect(fake.calls.tests[0]).toMatchObject({ run_from: 'agent:00000000-0000-4000-8000-000000000b01' });
-    expect(screen.queryByText('Сервер не принял это значение.')).toBeNull();
+  };
+  const OLD_409_TEXT = /через агента пока недоступен/;
+
+  it('T-419: a test through an agent runs on the agent (200) and a passed one opens saving; the old 409 refusal is gone', async () => {
+    const { fake } = await mount();
+    await field('Путь от базового URL');
+    onlyTheAgent();
+    await runTest();
+    expect(screen.getByText('Проверка прошла')).toBeTruthy();
+    expect(fake.calls.tests[0]).toMatchObject({ run_from: 'agent:00000000-0000-4000-8000-000000000b01', env_id: FAKE_SERVICE.envs[0]!.envId });
+    expect(screen.queryByText(OLD_409_TEXT)).toBeNull();
+    await waitFor(() => { expect((saveButton() as HTMLButtonElement).disabled).toBe(false); });
+  });
+
+  const failedWith = (error: string) => () => ({ ok: false, status: null, latencyMs: null, phases: { dns: null, tcp: null, tls: null, ttfb: null }, bodyPreview: null, assertions: [], error });
+
+  it.each([
+    ['timeout', 'Агент не дождался ответа: цель отвечала слишком долго или агент потерял связь с Dozor. Повторите или увеличьте таймаут.'],
+    ['internal_error', 'Агент не смог выполнить пробный запрос. Подробности в журнале агента.'],
+    ['busy', 'Агент занят другими пробными запросами. Подождите немного и повторите.'],
+    ['unsupported', 'Агент не умеет выполнять такой пробный запрос: обновите агента до последней версии.'],
+    ['agent_error', 'Агент не смог выполнить пробный запрос. Подробности в журнале агента.'],
+    ['secret_missing', 'У агента нет значения секрета для этого окружения. Дождитесь, пока агент получит настройки, и повторите.'],
+  ])('T-419: an agent run that ends "%s" says it in words, not as a code, and keeps saving closed', async (code, text) => {
+    await mount({ outcome: failedWith(code) });
+    await field('Путь от базового URL');
+    onlyTheAgent();
+    await runTest();
+    expect(screen.getByText('Проверка не прошла')).toBeTruthy();
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByText(`Пробный запрос не удался: ${code}`)).toBeNull();
     expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('T-419: an agent that is not online answers agent_offline at once (the fake as the API)', async () => {
+    const { fake } = await mount({ agents: [{ id: '00000000-0000-4000-8000-000000000b01', name: 'acme-dc-1', envIds: [FAKE_SERVICE.envs[0]!.envId], online: false }] });
+    await field('Путь от базового URL');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'агент acme-dc-1 (не в сети)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Франкфурт' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Хельсинки' }));
+    await runTest();
+    expect(screen.getByText('Агент не в сети: пробный запрос не отправлен. Запустите агента или выберите другую локацию.')).toBeTruthy();
+    expect(fake.calls.tests).toHaveLength(1);
+    expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('T-419: the same code from the cloud is not read as an agent one (shown as data)', async () => {
+    await mount({ outcome: failedWith('timeout') });
+    await field('Путь от базового URL');
+    await runTest();
+    expect(screen.getByText('Пробный запрос не удался: timeout')).toBeTruthy();
+    expect(screen.queryByText(/Агент не дождался ответа/)).toBeNull();
+  });
+
+  it('T-419: an unknown code of an agent run is shown as data', async () => {
+    await mount({ outcome: failedWith('ECONNREFUSED') });
+    await field('Путь от базового URL');
+    onlyTheAgent();
+    await runTest();
+    expect(screen.getByText('Пробный запрос не удался: ECONNREFUSED')).toBeTruthy();
+  });
+
+  it('T-419: 400 on body.run_from (not an agent of this company) is said in the panel and at the locations', async () => {
+    const { fake } = await mount({ fail: (c) => (c === 'test' ? new ApiError({ code: 'validation_failed', status: 400, message: 'not an agent of this company', field: 'body.run_from' }) : null) });
+    await field('Путь от базового URL');
+    onlyTheAgent();
+    fireEvent.click(testButton());
+    const text = 'Этого агента нет в компании: он удалён или принадлежит другой компании. Выберите другую локацию.';
+    await waitFor(() => { expect(screen.getAllByText(text)).toHaveLength(2); });
+    expect(fake.calls.tests).toHaveLength(1);
+    const locations = screen.getByRole('group', { name: 'Проверять из' });
+    expect(locations.getAttribute('data-invalid')).toBe('true');
+    expect(within(locations).getByText(text)).toBeTruthy();
+    expect(screen.queryByText(OLD_409_TEXT)).toBeNull();
+    expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+    // any edit of the locations clears the server's word at the field
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Франкфурт' }));
+    await waitFor(() => { expect(locations.getAttribute('data-invalid')).toBeNull(); });
+  });
+
+  it('T-419: 400 on body.env_id (the agent is not in the environment of the test) names the environment at the locations', async () => {
+    // the agent serves staging only; the test runs in the first environment (production)
+    await mount({ agents: [{ id: '00000000-0000-4000-8000-000000000b01', name: 'acme-dc-1', envIds: [FAKE_SERVICE.envs[1]!.envId], online: true }] });
+    await field('Путь от базового URL');
+    onlyTheAgent();
+    fireEvent.click(testButton());
+    await waitFor(() => { expect(screen.getAllByText(/^Агент не работает в окружении «[^»]+»\. Выберите другую локацию или другое окружение пробного запроса\.$/)).toHaveLength(2); });
+    expect(screen.getByRole('group', { name: 'Проверять из' }).getAttribute('data-invalid')).toBe('true');
+    expect(screen.queryByText('Сервер не принял это значение.')).toBeNull();
+  });
+
+  it('T-419: 400 on a secret with no value for the environment marks that secret field', async () => {
+    const { fake } = await mount({ secretHasValue: (name) => name !== 'pg-monitor-password' });
+    await screen.findByRole('group', { name: 'Тип проверки' });
+    fireEvent.click(within(screen.getByRole('group', { name: 'Тип проверки' })).getByRole('radio', { name: 'Postgres' }));
+    type(await field('Хост'), 'pg.internal');
+    type(await field('Порт'), '5432');
+    type(await field('База'), 'padel');
+    type(await field('Пользователь'), 'monitor_ro');
+    type(await field(/^Пароль/), 'pg-monitor-password');
+    onlyTheAgent();
+    fireEvent.click(testButton());
+    await waitFor(() => { expect(screen.getAllByText(/^Сервер не принял секрет для окружения «[^»]+»: его нет, у него нет значения в этом окружении или он не подходит этому полю\.$/)).toHaveLength(2); });
+    expect(fake.calls.tests[0]).toMatchObject({ kind: 'postgres', run_from: 'agent:00000000-0000-4000-8000-000000000b01', config: { password: { secret: 'pg-monitor-password' } } });
+    expect((await field(/^Пароль/)).getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('T-419: 409 on body.run_from of a cloud run (an address only an agent may use) asks for an agent, not "not available yet"', async () => {
+    await mount({ fail: (c) => (c === 'test' ? new ApiError({ code: 'invalid_state', status: 409, message: 'x', field: 'body.run_from' }) : null) });
+    await field('Путь от базового URL');
+    fireEvent.click(testButton());
+    expect(await screen.findByText('Этот адрес доступен только через агента. Выберите агента в поле «Откуда» и повторите; если агента там нет, сначала отметьте его в «Проверять из».')).toBeTruthy();
+    expect(screen.queryByText(OLD_409_TEXT)).toBeNull();
+    expect(screen.queryByText('Сервер не принял это значение.')).toBeNull();
+  });
+
+  it('T-419: the fake refuses as the API does', async () => {
+    const env = FAKE_SERVICE.envs[0]!.envId;
+    const body = (runFrom: string, config: Record<string, unknown> = { host: 'db.internal', port: 5432 }) => ({ kind: 'tcp', config, service_id: FAKE_SERVICE.id, env_id: env, run_from: runFrom });
+    const signal = new AbortController().signal;
+    await expect(createFakeCheckFormSource({ agents: [] }).test(body('agent:00000000-0000-4000-8000-000000000b01'), signal)).rejects.toMatchObject({ status: 400, code: 'validation_failed', field: 'body.run_from' });
+    const elsewhere = [{ id: '00000000-0000-4000-8000-000000000b01', name: 'a', envIds: [FAKE_SERVICE.envs[1]!.envId], online: true }];
+    await expect(createFakeCheckFormSource({ agents: elsewhere }).test(body('agent:00000000-0000-4000-8000-000000000b01'), signal)).rejects.toMatchObject({ status: 400, field: 'body.env_id' });
+    expect((await createFakeCheckFormSource().test(body('agent:00000000-0000-4000-8000-000000000b01'), signal)).ok).toBe(true);
+    expect((await createFakeCheckFormSource().test(body('fra'), signal)).ok).toBe(true);
+    const http = { kind: 'http', config: { method: 'GET', path: '/', expect: { status: 200 }, headers: [{ k: 'X-Trace', v: 'dozor' }, { k: 'Authorization', secret: 'gateway-health-token', prefix: 'Bearer ' }] }, service_id: FAKE_SERVICE.id, env_id: env, run_from: 'agent:00000000-0000-4000-8000-000000000b01' };
+    await expect(createFakeCheckFormSource({ secretHasValue: () => false }).test(http, signal)).rejects.toMatchObject({ status: 400, field: 'body.config.headers.1.secret' });
+    await expect(createFakeCheckFormSource({ secrets: [] }).test(http, signal)).rejects.toMatchObject({ status: 400, field: 'body.config.headers.1.secret' });
   });
 
   it('with a cloud location among the agents, the test runs from the cloud by default', async () => {
@@ -556,6 +678,63 @@ describe('the test request as the API serves it (T-167)', () => {
     await field('Путь от базового URL');
     fireEvent.click(testButton());
     expect(await screen.findByText('Проверку этого типа пока нельзя запустить из облака.')).toBeTruthy();
+  });
+});
+
+describe('T-426: a denial of the target in words (Q-59: an expired token must not go unnoticed)', () => {
+  const pick = async (name: string, group = 'Тип проверки') => {
+    fireEvent.click(within(await screen.findByRole('group', { name: group })).getByRole('radio', { name }));
+  };
+  const failedWith = (error: string) => () => ({ ok: false, status: null, latencyMs: 15, phases: { dns: null, tcp: null, tls: null, ttfb: null }, bodyPreview: null, assertions: [], error });
+  const nodeExporter = async (): Promise<void> => {
+    await pick('Сервер');
+    type(await field('Адрес node-exporter'), 'http://10.0.0.5:9100');
+  };
+  const postgres = async (): Promise<void> => {
+    await pick('Postgres');
+    type(await field('Хост'), 'rc1a-pg.mdb.yandexcloud.net');
+    type(await field('База'), 'padel');
+    type(await field('Пользователь'), 'monitor_ro');
+    type(await field(/^Пароль/), 'pg-monitor-password');
+  };
+
+  it.each([
+    ['auth_failed', 'Пробный запрос не удался: доступ запрещён (401): проверьте или обновите токен'],
+    ['forbidden', 'Пробный запрос не удался: доступ запрещён (403): у токена нет прав'],
+  ])('a check with a token (node exporter) that ends "%s" names the status and the token, never the code', async (code, text) => {
+    const { fake } = await mount({ outcome: failedWith(code) });
+    await nodeExporter();
+    await runTest();
+    expect(fake.calls.tests[0]).toMatchObject({ kind: 'node' });
+    expect(screen.getByText('Проверка не прошла')).toBeTruthy();
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByText(`Пробный запрос не удался: ${code}`)).toBeNull();
+    expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('a check with a login (Postgres) names the credentials; the params of the stored text stay as data', async () => {
+    const { fake } = await mount({ outcome: failedWith('auth_failed (host=db.example.com)') });
+    await postgres();
+    await runTest();
+    expect(fake.calls.tests[0]).toMatchObject({ kind: 'postgres' });
+    expect(screen.getByText('Пробный запрос не удался: доступ запрещён: проверьте или обновите учётные данные (host=db.example.com)')).toBeTruthy();
+    expect(screen.queryByText(/токен/)).toBeNull();
+  });
+
+  it('English', async () => {
+    await mount({ outcome: failedWith('auth_failed') }, { ...OWNER, locale: 'en' });
+    await pick('Server', 'Check type');
+    type(await field('node-exporter address'), 'http://10.0.0.5:9100');
+    await runTest();
+    expect(screen.getByText('The test request failed: access denied (401): check or renew the token')).toBeTruthy();
+  });
+
+  it('a code inside another text, or another code, stays data', async () => {
+    await mount({ outcome: failedWith('forbidden_by_proxy') });
+    await nodeExporter();
+    await runTest();
+    expect(screen.getByText('Пробный запрос не удался: forbidden_by_proxy')).toBeTruthy();
+    expect(screen.queryByText(/доступ запрещён/)).toBeNull();
   });
 });
 

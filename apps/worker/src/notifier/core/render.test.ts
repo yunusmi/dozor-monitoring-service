@@ -1,8 +1,10 @@
 import { BUILT_IN_EVENTS, BUILT_IN_WORDS, builtInSubject, builtInText as coreBuiltInText, safeSubject } from '@dozor/core/notify';
 import { checkSubject } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
+import { personErrorText } from '../../checks/result.ts';
 import { pushTexts } from '../push/sender.ts';
-import { builtInHtml } from '../telegram/format.ts';
+import { builtInHtml, telegramText } from '../telegram/format.ts';
+import { MAX_VALUE_LENGTH } from './params.ts';
 import { loadUserLocale } from './load.ts';
 import { MESSAGE_EVENTS, SWAP_EVENTS } from './payload.ts';
 import { builtInText, emailTexts, fallbackTitleOf, FALLBACK_TITLE, type MessageFacts, normaliseTemplate, subjectOf, templateContext, textLocaleOf, type SwapNoticeFacts, swapNoticeTexts } from './render.ts';
@@ -112,12 +114,114 @@ describe('templates', () => {
   });
 
   it('the context holds only the fixed list of variables', () => {
-    expect(Object.keys(templateContext(facts())).sort()).toEqual(['check.title', 'env.name', 'incident.id', 'incident.started_at', 'service.name']);
+    expect(Object.keys(templateContext(facts())).sort()).toEqual(['check.error', 'check.title', 'env.name', 'incident.id', 'incident.started_at', 'service.name']);
   });
 
   it('the built-in text has no control characters of the title', () => {
     expect(builtInText(facts({ serviceName: 'a\u0000b‮c' }))).not.toMatch(/[\u0000‮]/);
     expect(builtInText(facts())).toContain('Сервис: gateway');
+  });
+});
+
+// T-431: {{check.error}} is the last failure of the incident as a person reads it (checks/result.ts personErrorText), rendered by the
+// same renderer, limits and escaping as every other variable.
+describe('{{check.error}} (T-431)', () => {
+  const TEMPLATE = 'Ошибка: {{check.error}}.';
+  const html = (over: Partial<MessageFacts>, template = TEMPLATE): string | undefined => emailTexts(facts(over), template).html;
+
+  it('a denial is the words of the recipient language, by the kind of the check', () => {
+    expect(html({ checkError: 'auth_failed', checkKind: 'k8s' })).toBe('Ошибка: доступ запрещён (401): проверьте или обновите токен.');
+    expect(html({ checkError: 'auth_failed', checkKind: 'k8s', locale: 'en' })).toBe('Ошибка: access denied (401): check or renew the token.');
+    expect(html({ checkError: 'forbidden', checkKind: 'node', locale: 'en' })).toBe('Ошибка: access denied (403): the token has no permission.');
+    expect(html({ checkError: 'forbidden', checkKind: 'rabbitmq', locale: 'en' })).toBe('Ошибка: access denied: the account has no permission.');
+    // the params of the stored error stay as data
+    expect(html({ checkError: 'auth_failed (host=db.example.com)', checkKind: 'postgres' })).toBe(
+      'Ошибка: доступ запрещён: проверьте или обновите учётные данные (host=db.example.com).',
+    );
+    // a check that is gone has no kind: the words of the token kinds
+    expect(html({ checkError: 'forbidden', checkKind: null })).toBe('Ошибка: доступ запрещён (403): у токена нет прав.');
+    expect(html({ checkError: 'forbidden' })).toBe('Ошибка: доступ запрещён (403): у токена нет прав.');
+  });
+
+  it('a recipient without a language or with another one reads Russian; the context is exactly personErrorText', () => {
+    for (const locale of [undefined, null, '', 'EN', 'de', 'ru']) {
+      expect(html({ checkError: 'auth_failed', checkKind: 'redis', locale })).toBe('Ошибка: доступ запрещён: проверьте или обновите учётные данные.');
+    }
+    for (const [error, kind, locale] of [
+      ['auth_failed', 'kafka', 'en'],
+      ['forbidden (namespace=prod)', 'k8s', 'ru'],
+      ['HTTP 503', 'http', 'en'],
+    ] as const) {
+      expect(templateContext(facts({ checkError: error, checkKind: kind, locale }))['check.error']).toBe(personErrorText(error, kind, locale));
+    }
+  });
+
+  it('any other stored error is rendered as stored, in every language', () => {
+    for (const error of ['HTTP 503', 'timeout 5000 ms', 'dial_failed (dial_reason=refused)', 'auth_failed: in a longer text', 'forbidden (', 'AUTH_FAILED']) {
+      for (const locale of ['ru', 'en']) expect(html({ checkError: error, checkKind: 'k8s', locale })).toBe(`Ошибка: ${error}.`);
+    }
+  });
+
+  it('empty when the incident has no failing result: no value, a section on it is left out', () => {
+    for (const checkError of [undefined, null, '']) {
+      expect(templateContext(facts({ checkError }))['check.error']).toBe(checkError === '' ? '' : null);
+      expect(html({ checkError })).toBe('Ошибка: .');
+      expect(html({ checkError }, '{{#check.error}}Ошибка: {{check.error}}. {{/check.error}}{{check.title}}')).toBe('API down');
+    }
+    expect(html({ checkError: 'HTTP 503' }, '{{#check.error}}Ошибка: {{check.error}}. {{/check.error}}{{check.title}}')).toBe('Ошибка: HTTP 503. API down');
+  });
+
+  // The same value as {{check.error}} and as {{check.title}} renders the same in every channel: the error has no path of its own.
+  it('bounded and escaped per channel exactly like check.title', () => {
+    const values = [...NASTY, '<img src=x onerror=alert(1)>', '<b>&amp;</b> "q" \'a\'', '{{check.title}}', 'ok\u2028Bcc: x@y', 'x'.repeat(MAX_VALUE_LENGTH + 1), 'я'.repeat(5_000)];
+    for (const value of values) {
+      const asError = facts({ checkError: value, checkKind: 'k8s', title: 'other' });
+      const asTitle = facts({ title: value });
+      const email = (f: MessageFacts, name: string) => {
+        const t = emailTexts(f, `E: {{${name}}}`);
+        return [t.html, t.problems];
+      };
+      const telegram = (f: MessageFacts, name: string) => {
+        const t = telegramText(f, `E: <b>{{${name}}}</b>`);
+        return [t.text, t.problems];
+      };
+      const push = (f: MessageFacts, name: string) => {
+        const t = pushTexts(f, `E: {{${name}}}`);
+        return [t.body, t.problems];
+      };
+      expect(email(asError, 'check.error')).toEqual(email(asTitle, 'check.title'));
+      expect(telegram(asError, 'check.error')).toEqual(telegram(asTitle, 'check.title'));
+      expect(push(asError, 'check.error')).toEqual(push(asTitle, 'check.title'));
+    }
+  });
+
+  it('escaped in the HTML of email and Telegram; a long error is cut and reported by code, never by value', () => {
+    expect(html({ checkError: '<img src=x onerror=alert(1)>' })).toBe('Ошибка: &lt;img src=x onerror=alert(1)&gt;.');
+    const telegram = telegramText(facts({ checkError: '<a href="x">y</a> & z' }), '<b>{{check.error}}</b>');
+    expect(telegram.text).not.toContain('<a');
+    expect(telegram.text).toContain('&lt;a href=');
+    expect(telegram.text).toContain('&amp; z');
+    const long = `HTTP 503 ${'s'.repeat(5_000)}`;
+    const texts = emailTexts(facts({ checkError: long }), '{{check.error}}');
+    expect(texts.problems).toContain('template.render.value_cut');
+    expect(Array.from(texts.html ?? '').length).toBeLessThanOrEqual(MAX_VALUE_LENGTH + 1);
+    expect(texts.html?.startsWith('HTTP 503 sss')).toBe(true);
+    expect(JSON.stringify(texts.problems)).not.toContain('sss');
+  });
+
+  it('the built-in texts do not change with the error (it is a template variable only)', () => {
+    for (const event of MESSAGE_EVENTS) {
+      for (const locale of ['ru', 'en'] as const) {
+        const without = facts({ event, locale });
+        const withError = facts({ event, locale, checkError: 'auth_failed', checkKind: 'k8s' });
+        expect([subjectOf(withError), builtInText(withError), builtInHtml(withError), pushTexts(withError, null)]).toEqual([
+          subjectOf(without),
+          builtInText(without),
+          builtInHtml(without),
+          pushTexts(without, null),
+        ]);
+      }
+    }
   });
 });
 

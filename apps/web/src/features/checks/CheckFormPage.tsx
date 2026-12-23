@@ -24,16 +24,20 @@ import {
   draftFromCheck,
   draftSignature,
   fieldFromApi,
+  isAgentLocation,
   newDraft,
   probeSignature,
   signature,
   SPECS,
   testBody,
+  testRefusal,
   updateBody,
   type Draft,
   type Errors,
   type MessageKey,
+  type Problem,
 } from './model';
+import { ENGINE_AGENTS_IN_QUORUM, formMinLocations, quorumShortfall, quorumWarning } from './quorum';
 import { createHttpCheckFormSource, type CheckFormSource } from './source';
 import { TestPanel, type FromOption, type TestState } from './TestPanel';
 import './checks.css';
@@ -73,7 +77,11 @@ export interface CheckFormProps {
   readonly embedded?: boolean;
 }
 
-type Done = { readonly outcome: TestOutcome; readonly sig: string };
+/**
+ * A test answer, the settings it was run with, whether it ran through an agent (its `error` codes then have their own texts) and the
+ * kind it ran as (the text of a denial depends on it, T-426).
+ */
+type Done = { readonly outcome: TestOutcome; readonly sig: string; readonly agent: boolean; readonly kind: CheckKind };
 
 const CREATE: FormMode = { kind: 'create' };
 
@@ -277,10 +285,13 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
   }, [envs, initial, company, t]);
   const testEnv = testEnvs.some((e) => e.id === testEnvPick) ? testEnvPick : (testEnvs[0]?.id ?? '');
   const fromList = draft.runFrom;
-  // the API runs a test from the cloud only (an agent location is 409 until T-410): a cloud location of the check is the default one
+  // a test runs from the cloud or through an agent (T-410); a cloud location of the check is the default one, since it needs no agent
+  // online, and the person picks an agent in "From"
   const testFrom = fromList.includes(testFromPick) ? testFromPick : (fromList.find((f) => REGION_LABEL[f] !== undefined) ?? fromList[0] ?? '');
   const built = useMemo(() => build(draft, service, ctx), [draft, service, ctx]);
   const sig = signature(draft, testEnv, testFrom, service);
+  const baseUrl = service.envs.find((e) => e.envId === testEnv)?.baseUrl ?? null;
+  const noAddress = draft.kind === 'http' && testEnv !== '' && baseUrl === null;
   const fresh = done !== null && done.sig === sig;
   const passed = fresh && done.outcome.ok;
   const heartbeat = draft.kind === 'heartbeat';
@@ -291,6 +302,9 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
   const plan = useMemo(() => (check === null || built.body === null ? null : updateBody(built.body, check, draft.envIds)), [check, built.body, draft.envIds]);
   const foreign = plan?.kind === 'foreign';
   const mayStore = !gone && !unchanged && !foreign && (passed || probeKept);
+  // T-423 (Q-20): the quorum of the check as it is (or will be once saved) can never be met: said under its locations
+  const shortfall = quorumShortfall(draft.kind, draft.runFrom, formMinLocations(check, plan, unchanged), ENGINE_AGENTS_IN_QUORUM);
+  const quorum = shortfall === null ? null : quorumWarning(shortfall);
 
   const mark = (id: string): void => { setTouched((s) => (s.has(id) ? s : new Set(s).add(id))); };
   const shownErrors = useMemo<Errors>(() => {
@@ -354,29 +368,32 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
     const controller = new AbortController();
     testAbort.current = controller;
     const started = sig;
+    // a heartbeat sends no location: it never runs on an agent
+    const viaAgent = draft.kind !== 'heartbeat' && isAgentLocation(testFrom);
+    const testedKind = draft.kind;
     setTestState({ phase: 'running' });
     try {
       const outcome = await source.test(body, controller.signal);
       if (controller.signal.aborted) return;
-      setDone({ outcome, sig: started });
-      setTestState({ phase: 'done', outcome, fresh: true });
+      setDone({ outcome, sig: started, agent: viaAgent, kind: testedKind });
+      setTestState({ phase: 'done', outcome, fresh: true, agent: viaAgent, kind: testedKind });
     } catch (error) {
       if (isAbort(error) || controller.signal.aborted) return;
       setDone(null);
-      let message: MessageKey = 'testErrorTransport';
+      let problem: Problem = { key: 'testErrorTransport' };
       if (isApiError(error) && !outcomeUnknown(error)) {
-        if (isForbidden(error)) message = 'testErrorForbidden';
-        else if (error.status === 429) message = 'testErrorRateLimited';
-        else if (error.status === 404) message = 'testErrorNotFound';
-        // the API cannot test through an agent yet, or this kind from the cloud (checks.controller runTestOf): no field of the form is wrong
-        else if (error.code === 'invalid_state' && error.field === 'body.run_from') message = 'testErrorAgent';
-        else if (error.code === 'invalid_state' && error.field === 'body.kind') message = 'testErrorKind';
+        if (isForbidden(error)) problem = { key: 'testErrorForbidden' };
+        else if (error.status === 429) problem = { key: 'testErrorRateLimited' };
+        else if (error.status === 404) problem = { key: 'testErrorNotFound' };
         else {
-          message = 'testErrorRejected';
-          blame(error);
+          // T-419: a refusal of the run (an agent of another company or another environment, a secret with no value there) is said
+          // in the panel and at the field it is about
+          const refusal = testRefusal(draft, error, { from: testFrom, envName: testEnvs.find((e) => e.id === testEnv)?.name ?? t('envUnknown'), noAddress });
+          problem = refusal.message;
+          if (refusal.field !== null) setServerErrors({ [refusal.field.id]: refusal.field.problem });
         }
       }
-      setTestState({ phase: 'failed', message });
+      setTestState({ phase: 'failed', message: problem.key, ...(problem.params === undefined ? {} : { params: problem.params }) });
       focusFirstInvalid();
     }
   };
@@ -470,15 +487,13 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
     });
   };
 
-  const baseUrl = service.envs.find((e) => e.envId === testEnv)?.baseUrl ?? null;
   const method = draft.values['method'] ?? 'GET';
   const preview = draft.kind === 'http' && baseUrl !== null ? t('testPreview', { method, url: `${baseUrl.replace(/\/+$/, '')}${(draft.values['path'] ?? '').trim()}` }) : null;
-  const noAddress = draft.kind === 'http' && testEnv !== '' && baseUrl === null;
   const invalid = built.body === null;
   // K4 of a test run: the days left come only inside an assertion name of the API (cert.ts); the level by the thresholds being edited
   const testDays = draft.kind === 'ssl' && done !== null ? daysFromTest(done.outcome.assertions) : null;
   const certDays = testDays === null ? null : { days: testDays, level: levelOfDays(testDays, built.body === null ? null : thresholdsOf(built.body.config)) };
-  const panelState: TestState = testState.phase === 'done' && done !== null ? { phase: 'done', outcome: done.outcome, fresh } : testState.phase === 'done' ? { phase: 'idle' } : testState;
+  const panelState: TestState = testState.phase === 'done' && done !== null ? { phase: 'done', outcome: done.outcome, fresh, agent: done.agent, kind: done.kind } : testState.phase === 'done' ? { phase: 'idle' } : testState;
   let saveHint: string | null;
   if (editing) {
     if (gone) saveHint = null;
@@ -599,6 +614,7 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
               errors={shownErrors}
               heartbeat={heartbeat}
               runFrom={draft.runFrom}
+              quorum={quorum}
               envIds={draft.envIds}
               envs={formEnvs}
               agents={agents}

@@ -25,7 +25,9 @@ import {
   refuseLongTimeline,
   refuseTruncated,
   requestField,
+  sameSettings,
   scheduleAnswer,
+  settingsField,
   storedRestrictions,
   swapAnswer,
   truncatedWarning,
@@ -328,5 +330,37 @@ describe('simulation', () => {
       warnings: [{ code: 'admins_truncated' }],
     });
     expect(adminsInstead([], 5).recipients).toEqual([{ type: 'nobody', scheduleId: null, layer: null, reason: 'no_targets' }]);
+  });
+});
+
+describe('the settings of a layer (T-387)', () => {
+  const night = { type: 'critical_only', from: '22:00', to: '08:00' } as const;
+  const noon = { type: 'critical_only', from: '12:00', to: '13:00' } as const;
+  const layer = (restrictions: unknown): ScheduleRecord['layers'][number] => ({ id: id(200), kind: 'primary', rotationDays: 7, members: [A], offsetDays: 3, restrictions });
+
+  it('sameSettings: the length, the lag and the applied restrictions in stored order, nothing else', () => {
+    const read = { rotation_days: 7, offset_days: 3, restrictions: [night, noon] };
+    expect(sameSettings(layer([night, noon]), read)).toBe(true);
+    expect(sameSettings(layer([night, noon]), { ...read, rotation_days: 8 })).toBe(false);
+    expect(sameSettings(layer([night, noon]), { ...read, offset_days: 0 })).toBe(false);
+    expect(sameSettings(layer([noon, night]), read)).toBe(false);
+    expect(sameSettings(layer([night]), read)).toBe(false);
+    expect(sameSettings(layer([night, noon, night]), read)).toBe(false);
+    expect(sameSettings(layer([night, { ...noon, to: '13:00:00' }]), read)).toBe(false);
+    // what core skips was never answered: not part of the version
+    expect(sameSettings(layer([night, { type: 'quiet' }, noon, { ...night, to: '22:00' }]), read)).toBe(true);
+    expect(sameSettings(layer(null), { ...read, restrictions: [] })).toBe(true);
+    expect(sameSettings(layer(night), { ...read, restrictions: [] })).toBe(true);
+    expect(sameSettings(layer(null), read)).toBe(false);
+  });
+
+  it('settingsField: the paths of core for the edited layer in the words of the request; any other path is not this request', () => {
+    expect(settingsField('layers[1].rotationDays', 1)).toBe('body.rotation_days');
+    expect(settingsField('layers[1].offsetDays', 1)).toBe('body.offset_days');
+    expect(settingsField('layers[1].restrictions', 1)).toBe('body.restrictions');
+    expect(settingsField('layers[1].restrictions[9]', 1)).toBe('body.restrictions[9]');
+    for (const other of ['layers[0].rotationDays', 'layers[1].members[0]', 'layers[1].kind', 'layers[11].rotationDays', 'anchorDate', 'timezone', 'layers[1].restrictions[1].from', 'layers[1].restrictions[x]', 'layers[1].restrictions[123]']) {
+      expect(settingsField(other, 1), other).toBeNull();
+    }
   });
 });

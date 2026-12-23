@@ -16,7 +16,7 @@ import {
   scheduleConfigProblems,
 } from '@dozor/core/oncall';
 import type { LayerKind, NobodyReason, Override, Schedule, Vacation } from '@dozor/core/oncall';
-import type { OverrideRow, ScheduleRow, ServerSegment, VacationRow } from './source';
+import type { LayerSettingsInput, OverrideRow, ScheduleRow, ServerSegment, VacationRow } from './source';
 
 export const DAYS_SHOWN = 14;
 
@@ -76,7 +76,14 @@ export function positionOf(g: Grid, t: number): number {
 /** Length of grid day `i` in hours (23 / 25 on a DST change). */
 export const dayHours = (g: Grid, i: number): number => ((g.bounds[i + 1] ?? 0) - (g.bounds[i] ?? 0)) / HOUR;
 
-export function toCoreSchedule(row: ScheduleRow, overrides: readonly OverrideRow[], vacations: readonly VacationRow[], order?: { readonly kind: LayerKind; readonly members: readonly string[] }): Schedule {
+/** A change of one layer the screen is about to send: a new order (`members`) or new settings (T-387). */
+export interface LayerPatch {
+  readonly kind: LayerKind;
+  readonly members?: readonly string[];
+  readonly settings?: LayerSettingsInput;
+}
+
+export function toCoreSchedule(row: ScheduleRow, overrides: readonly OverrideRow[], vacations: readonly VacationRow[], patch?: LayerPatch): Schedule {
   return {
     id: row.id,
     timezone: row.timezone,
@@ -84,13 +91,18 @@ export function toCoreSchedule(row: ScheduleRow, overrides: readonly OverrideRow
     handoffTime: row.handoffTime,
     anchorDate: row.anchorDate,
     rules: RULES,
-    layers: row.layers.map((l) => ({
-      kind: l.kind,
-      rotationDays: l.rotationDays,
-      members: order !== undefined && order.kind === l.kind ? order.members : l.members,
-      offsetDays: l.offsetDays,
-      ...(l.restrictions === undefined ? {} : { restrictions: l.restrictions }),
-    })),
+    layers: row.layers.map((l) => {
+      const p = patch !== undefined && patch.kind === l.kind ? patch : undefined;
+      const s = p?.settings;
+      const restrictions = s === undefined ? l.restrictions : s.restrictions.length === 0 ? undefined : s.restrictions;
+      return {
+        kind: l.kind,
+        rotationDays: s?.rotationDays ?? l.rotationDays,
+        members: p?.members ?? l.members,
+        offsetDays: s?.offsetDays ?? l.offsetDays,
+        ...(restrictions === undefined ? {} : { restrictions }),
+      };
+    }),
     overrides: overrides.map<Override>((o) => ({ id: o.id, kind: o.kind, createdAt: o.createdAt, userId: o.userId, startsAt: o.startsAt, endsAt: o.endsAt, ...(o.createdBy === undefined ? {} : { createdBy: o.createdBy }) })),
     vacations: vacations.map<Vacation>((v) => ({ userId: v.userId, startsAt: v.startsAt, endsAt: v.endsAt })),
   };
@@ -250,11 +262,16 @@ export function zonedParts(ms: number, timeZone: string): { readonly date: strin
 /** How far ahead a new order is checked for the same-person rule (several rotations of any layer). */
 export const ORDER_CHECK_DAYS = 120;
 
-/** Would this order of a layer put one person on both layers at once (Q-40)? Checked ahead of `now`. */
-export function orderProblem(row: ScheduleRow, overrides: readonly OverrideRow[], vacations: readonly VacationRow[], kind: LayerKind, members: readonly string[], now: number): 'samePerson' | 'invalidSchedule' | null {
-  const draft = toCoreSchedule(row, overrides, vacations, { kind, members });
+/** Would this change of a layer put one person on both layers at once (Q-40)? Checked ahead of `now`, as the server checks it. */
+export function patchProblem(row: ScheduleRow, overrides: readonly OverrideRow[], vacations: readonly VacationRow[], patch: LayerPatch, now: number): 'samePerson' | 'invalidSchedule' | null {
+  const draft = toCoreSchedule(row, overrides, vacations, patch);
   if (scheduleConfigProblems(draft).length > 0) return 'invalidSchedule';
   return sameInBothLayers(draft, now, now + ORDER_CHECK_DAYS * DAY).length > 0 ? 'samePerson' : null;
+}
+
+/** Would this order of a layer put one person on both layers at once (Q-40)? Checked ahead of `now`. */
+export function orderProblem(row: ScheduleRow, overrides: readonly OverrideRow[], vacations: readonly VacationRow[], kind: LayerKind, members: readonly string[], now: number): 'samePerson' | 'invalidSchedule' | null {
+  return patchProblem(row, overrides, vacations, { kind, members }, now);
 }
 
 /** Moves one item; out-of-range indexes leave the list as it was. */

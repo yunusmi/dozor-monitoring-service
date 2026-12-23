@@ -10,6 +10,7 @@ import { CaretRight } from '@phosphor-icons/react/dist/ssr/CaretRight';
 import { Moon } from '@phosphor-icons/react/dist/ssr/Moon';
 import { Airplane } from '@phosphor-icons/react/dist/ssr/Airplane';
 import { Bell } from '@phosphor-icons/react/dist/ssr/Bell';
+import { GearSix } from '@phosphor-icons/react/dist/ssr/GearSix';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { UserSwitch } from '@phosphor-icons/react/dist/ssr/UserSwitch';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -17,6 +18,7 @@ import { Link } from '@tanstack/react-router';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ErrorScreen, ListEmpty, isAbort, isApiError, queryKey, useApi, useFormat, useI18n, useSession } from '../../app/public';
 import { Avatar } from './Avatar';
+import { LayerSettingsDialog } from './LayerSettingsDialog';
 import { OverrideDialog, mayHaveBeenApplied } from './OverrideDialog';
 import { OverrideList } from './Overrides';
 import { Rotation } from './Rotation';
@@ -159,6 +161,8 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
   const [notice, setNotice] = useState('');
   const [reorderFailure, setReorderFailure] = useState<MessageKey | null>(null);
   const [reorderBusy, setReorderBusy] = useState<LayerRow['kind'] | null>(null);
+  // T-387: the layer whose settings dialog is open
+  const [settingsFor, setSettingsFor] = useState<LayerRow['kind'] | null>(null);
   const [drafts, setDrafts] = useState<Partial<Record<LayerRow['kind'], readonly string[]>>>({});
   const [creating, setCreating] = useState(false);
   // after a schedule is created the opener may be gone (the empty state): the focus then goes to the title, never to the page
@@ -384,6 +388,22 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
       onSave={(members, expected) => reorder(layer.kind, members, expected)}
     />
   );
+  // T-387: the opener of the settings of a layer, under its rotation (an editor only)
+  const settingsButton = (layer: LayerRow) => (
+    <span className="oncall-settings-open">
+      <Button variant="ghost" icon={<GearSix size={16} aria-hidden="true" />} aria-label={t('settingsOpenLabel', { layer: layerName(layer.kind) })} onClick={() => { setSettingsFor(layer.kind); }}>
+        {t('settingsOpen')}
+      </Button>
+    </span>
+  );
+  const settingsLayer = settingsFor === null ? undefined : row.layers.find((l) => l.kind === settingsFor);
+  // the same knowledge as the check of a new order: blocking only when the screen saw every override and the vacations ahead
+  const settingsContext = {
+    overrides: win.data?.overrides ?? [],
+    vacations: [...(win.data?.vacations ?? []), ...(checkVac.data ?? [])],
+    now: clock,
+    sure: checkVac.isSuccess && win.data?.complete === true,
+  };
 
   let board;
   if (win.isError) board = <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void win.refetch(); }} />;
@@ -485,16 +505,22 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
         <section className="oncall-card" aria-label={t('rotation')}>
           <span className="oncall-kicker">{t('rotation')}</span>
           {primary !== undefined && rotationOf(primary)}
+          {canEdit && primary !== undefined && settingsButton(primary)}
           {reserve !== undefined && rotationOf(reserve)}
+          {canEdit && reserve !== undefined && settingsButton(reserve)}
           {!canEdit && <span className="oncall-quiet">{t('noRightHint')}</span>}
         </section>
         <section className="oncall-card" aria-label={t('restrictions')}>
           <span className="oncall-kicker">{t('restrictions')}</span>
           {(primary?.restrictions ?? []).map((r, i) => {
             const w = criticalWindow(r);
-            return <span key={i} className="oncall-restriction"><Moon size={16} aria-hidden="true" />{t('restrictionCritical', w)}</span>;
+            return <span key={`p${String(i)}`} className="oncall-restriction"><Moon size={16} aria-hidden="true" />{t('restrictionCritical', w)}</span>;
           })}
-          {(primary?.restrictions ?? []).length === 0 && <span className="oncall-restriction oncall-quiet">{t('restrictionsNone')}</span>}
+          {(reserve?.restrictions ?? []).map((r, i) => {
+            const w = criticalWindow(r);
+            return <span key={`s${String(i)}`} className="oncall-restriction"><Moon size={16} aria-hidden="true" />{t('restrictionCriticalReserve', w)}</span>;
+          })}
+          {(primary?.restrictions ?? []).length === 0 && (reserve?.restrictions ?? []).length === 0 && <span className="oncall-restriction oncall-quiet">{t('restrictionsNone')}</span>}
           <span className="oncall-restriction"><Airplane size={16} aria-hidden="true" />{t('restrictionVacation')}</span>
           {grid !== null && (
             <VacationList
@@ -547,6 +573,26 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
           onClose={() => { setDialog(null); }}
           onStale={refresh}
           onDone={(_row, name) => { setDialog(null); setNotice(t('overrideSaved', { name })); refresh(); }}
+        />
+      )}
+      {settingsLayer !== undefined && (
+        <LayerSettingsDialog
+          // another schedule or layer is another form: nothing of the previous one carries over
+          key={`${row.id}:${settingsLayer.kind}`}
+          source={source}
+          row={row}
+          layer={settingsLayer}
+          layerName={layerName(settingsLayer.kind)}
+          context={settingsContext}
+          onClose={() => { setSettingsFor(null); }}
+          onStale={refresh}
+          onDone={(saved) => {
+            // the answer is the schedule as stored: the board, the tags and the cards follow it at once, the refresh brings the server rows
+            client.setQueryData<readonly ScheduleRow[]>(schedulesKey, (old) => old?.map((s) => (s.id === saved.id ? saved : s)));
+            setSettingsFor(null);
+            setNotice(t('settingsSaved'));
+            refresh();
+          }}
         />
       )}
     </>,

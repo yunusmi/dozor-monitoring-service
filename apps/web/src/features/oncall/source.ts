@@ -3,7 +3,7 @@ import { Override as OverrideContract, Schedule as ScheduleContract, Timeline } 
 import { Member } from '@dozor/contracts/orgs';
 import type { LayerKind, NobodyReason, Restriction } from '@dozor/core/oncall';
 import type { useApi } from '../../app/public';
-import { MAX_LISTED_OVERRIDES, OverrideItem } from './contract';
+import { MAX_LISTED_OVERRIDES, MAX_RESTRICTIONS, OverrideItem } from './contract';
 
 /**
  * API of R1 = `packages/contracts/src/oncall` (GET and POST /schedules, GET /schedules/{id}/timeline, GET, POST and DELETE
@@ -16,6 +16,13 @@ import { MAX_LISTED_OVERRIDES, OverrideItem } from './contract';
  *    `body.members[i]`: a person who is not a member of the company and was not in the layer before), 409 `invalid_state` (`field`
  *    `body.members`: Q-40, one person on both layers within the next 120 days), 404 `not_found` (the schedule, or `field` `params.kind`:
  *    the layer), 403. See `reorderFailureKey`.
+ *  - `PUT /schedules/{id}/layers/{kind}/settings` (LayerSettingsRequest, T-387) {rotation_days, offset_days, restrictions, expected} ->
+ *    200 Schedule; the same rights as a new order. `expected` is the version: the three settings exactly as this screen last read them
+ *    (`restrictions` = the layer's `restriction_list`). Refusals: 409 `conflict` (`field` `body.expected`: somebody changed them
+ *    meanwhile, nothing written; checked first), 400 `validation_failed` (`field` `body.rotation_days`, `body.offset_days`,
+ *    `body.restrictions[j]`: a value core cannot use), 409 `invalid_state` (Q-40 within the next 120 days, more than 2000 overrides
+ *    there, or a schedule core cannot compute), 404 `not_found`, 403. See `settingsFailure` (layerSettings.ts). The handoff day and time
+ *    are settings of the whole schedule: no endpoint changes them yet.
  *  - `GET /schedules/{id}/vacations?from=&to=` -> [{user_id, starts_at, ends_at, reason}] (at most 200). There is no vacation calendar
  *    yet: the only reason is `left_company` (a member listed in a layer who left; away for the whole asked range, as the worker reads it).
  *  - `GET /schedules/{id}/overrides?from=&to=` -> OverrideItem[] (at most 2000, winning order): the list of overrides of the shown days,
@@ -32,7 +39,8 @@ import { MAX_LISTED_OVERRIDES, OverrideItem } from './contract';
  *    decides on save.
  *  - A vacation reason this client does not know (a newer server) is shown as `other`; the row still counts as a vacation.
  *  - Deleting an override is not in the mockup; the list of overrides with its Delete action is this client's own (T-367).
- *  - A restriction of a layer is a free-form record in the contract; only {type:"critical_only", from, to} is understood.
+ *  - A restriction of a layer is a free-form record in the contract; only {type:"critical_only", from, to} is understood. The layer's
+ *    `restriction_list` (every restriction the engine applies, T-261) is read when the answer has it, else the one `restrictions` record.
  *  - Schedule rules: Q-40 says one person is never primary and reserve at the same time; the screen applies that rule.
  */
 export interface LayerRow {
@@ -41,7 +49,31 @@ export interface LayerRow {
   /** In rotation order, user ids. */
   readonly members: readonly string[];
   readonly offsetDays: number;
+  /** Every restriction the engine applies, in stored order; absent for none. */
   readonly restrictions?: readonly Restriction[];
+}
+
+/** The settings of one layer (`PUT .../layers/{kind}/settings`, T-387); also their version, as read. */
+export interface LayerSettingsInput {
+  readonly rotationDays: number;
+  readonly offsetDays: number;
+  /** Empty: none. */
+  readonly restrictions: readonly Restriction[];
+}
+
+/** The settings of a layer as this screen read them: the version of a change of them. */
+export const settingsOf = (l: LayerRow): LayerSettingsInput => ({ rotationDays: l.rotationDays, offsetDays: l.offsetDays, restrictions: l.restrictions ?? [] });
+
+const restrictionsBody = (list: readonly Restriction[]) => list.map((r) => ({ type: r.type, from: r.from, to: r.to }));
+
+/** The body of `PUT .../layers/{kind}/settings` as the contract has it (snake_case); no restriction is sent as null. */
+export function layerSettingsBody(next: LayerSettingsInput, expected: LayerSettingsInput): Record<string, unknown> {
+  return {
+    rotation_days: next.rotationDays,
+    offset_days: next.offsetDays,
+    restrictions: next.restrictions.length === 0 ? null : restrictionsBody(next.restrictions),
+    expected: { rotation_days: expected.rotationDays, offset_days: expected.offsetDays, restrictions: restrictionsBody(expected.restrictions) },
+  };
 }
 
 export interface ScheduleRow {
@@ -175,6 +207,12 @@ export interface OnCallSource {
    * state: repeating it is harmless, so it needs no key.
    */
   reorderMembers(scheduleId: string, kind: LayerKind, members: readonly string[], expected: readonly string[]): Promise<ScheduleRow>;
+  /**
+   * Replaces the settings of one layer (shift length, lag, restrictions) and answers the schedule as stored. `expected` is the version:
+   * the settings exactly as last read; when the stored ones differ the server refuses with 409 `conflict` and writes nothing. A PUT
+   * that sets a state: repeating it is harmless (a repeat after an unknown outcome meets its own version and is refused, never doubled).
+   */
+  updateLayerSettings(scheduleId: string, kind: LayerKind, next: LayerSettingsInput, expected: LayerSettingsInput): Promise<ScheduleRow>;
   /** The overrides that touch [from, to), in the order of their start. */
   overrides(scheduleId: string, from: number, to: number, signal: AbortSignal): Promise<readonly OverrideRow[]>;
   /** Deletes one override (204). Deleting the same one twice is refused with 404, so a DELETE needs no key. */
@@ -199,15 +237,32 @@ function restrictionOf(raw: unknown): Restriction | null {
   return r['type'] === 'critical_only' && typeof r['from'] === 'string' && typeof r['to'] === 'string' ? { type: 'critical_only', from: r['from'], to: r['to'] } : null;
 }
 
+/**
+ * The restrictions of a layer of the answer: its `restriction_list` (T-261, every one the engine applies, in stored order) when it has
+ * one, else the one `restrictions` record of before. An element this client cannot read (a type of a newer server) is left out.
+ */
+function restrictionsOf(rawLayer: unknown, record: unknown): Restriction[] {
+  const list: unknown = isRecord(rawLayer) ? rawLayer['restriction_list'] : undefined;
+  if (Array.isArray(list)) {
+    const items: readonly unknown[] = list;
+    return items.slice(0, MAX_RESTRICTIONS).map(restrictionOf).filter((r): r is Restriction => r !== null);
+  }
+  const one = restrictionOf(record);
+  return one === null ? [] : [one];
+}
+
 export function parseSchedule(raw: unknown): ScheduleRow | null {
   const parsed = CLIENT_SCHEDULE.safeParse(raw);
   if (!parsed.success) return null;
   const s = parsed.data;
+  // the parse keeps the order of the layers: the raw layer of the same index carries the restriction_list the contract of Schedule has not
+  const listed: unknown = isRecord(raw) ? raw['layers'] : undefined;
+  const rawLayers: readonly unknown[] = Array.isArray(listed) ? listed : [];
   const layers: LayerRow[] = [];
-  for (const l of s.layers) {
+  for (const [i, l] of s.layers.entries()) {
     if (l.kind !== 'primary' && l.kind !== 'secondary') continue; // a kind of a newer server: not drawn
-    const restriction = restrictionOf(l.restrictions);
-    layers.push({ kind: l.kind, rotationDays: l.rotation_days, members: [...l.members], offsetDays: l.offset_days, ...(restriction === null ? {} : { restrictions: [restriction] }) });
+    const restrictions = restrictionsOf(rawLayers[i], l.restrictions);
+    layers.push({ kind: l.kind, rotationDays: l.rotation_days, members: [...l.members], offsetDays: l.offset_days, ...(restrictions.length === 0 ? {} : { restrictions }) });
   }
   return { id: s.id, name: s.name, team: s.team, timezone: s.timezone, anchorDate: s.anchor_date, handoffDow: s.handoff_dow, handoffTime: s.handoff_time, layers };
 }
@@ -334,6 +389,8 @@ export function createHttpOnCallSource(api: ReturnType<typeof useApi>, orgId: st
       api.request({ method: 'POST', path: `/schedules/${id(scheduleId)}/overrides`, idempotencyKey, body: { user_id: input.userId, starts_at: iso(input.startsAt), ends_at: iso(input.endsAt) }, parse: parseOverride }),
     reorderMembers: (scheduleId, kind, members, expected) =>
       api.request({ method: 'PATCH', path: `/schedules/${id(scheduleId)}/layers/${id(kind)}`, body: { members: [...members], expected_members: [...expected] }, parse: parseReorderAnswer }),
+    updateLayerSettings: (scheduleId, kind, next, expected) =>
+      api.request({ method: 'PUT', path: `/schedules/${id(scheduleId)}/layers/${id(kind)}/settings`, body: layerSettingsBody(next, expected), parse: parseReorderAnswer }),
     overrides: (scheduleId, from, to, signal) =>
       api.request({ path: `/schedules/${id(scheduleId)}/overrides`, query: { from: iso(from), to: iso(to) }, signal, parse: parseOverrideList }),
     deleteOverride: (scheduleId, overrideId) =>

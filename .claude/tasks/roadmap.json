@@ -7412,7 +7412,10 @@
         "packages/database/migrations/0004-21*",
         "packages/database/src/models/ops/recorded.ts",
         "packages/database/src/models/ops/access.ts",
-        "apps/worker/src/incidents/store.ts"
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/incidents/store.test.ts",
+        "apps/worker/src/incidents/deploy-link.integration.ts",
+        "packages/database/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

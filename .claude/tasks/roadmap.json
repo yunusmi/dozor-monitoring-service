@@ -13863,7 +13863,7 @@
         "apps/worker/src/notifier/status/**",
         "packages/contracts/src/public/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "subscribe, confirm and unsubscribe by Telegram (shared bot, T-372) and webhook",
         "updates delivered",
@@ -13873,8 +13873,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T13:55:42.291Z"
     },
     {
       "id": "T-382",
@@ -15925,7 +15925,9 @@
       ],
       "owns": [
         "apps/worker/src/notifier/core/index.ts",
-        "apps/worker/src/worker.ts"
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/worker.account-mail.test.ts",
+        "apps/worker/src/notifier/core/index.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

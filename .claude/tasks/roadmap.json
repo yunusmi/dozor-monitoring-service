@@ -14856,9 +14856,10 @@
         "apps/android/app/src/main/java/dev/dozor/incidents/**",
         "apps/android/app/src/test/java/dev/dozor/incidents/**",
         "apps/android/app/src/main/res/values/**",
-        "apps/android/app/src/main/res/values-en/**"
+        "apps/android/app/src/main/res/values-en/**",
+        "apps/android/app/src/main/java/dev/dozor/shell/MainShell.kt"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the button on the incident screen uses the existing escalate call with the note",
         "disabled without the right to escalate",

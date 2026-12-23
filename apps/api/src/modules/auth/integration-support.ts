@@ -13,7 +13,7 @@ import type { DeferredWork } from './deferred.ts';
 import type { AuthMail } from './mail.ts';
 import { defineAuthModules } from './module.ts';
 import type { OAuthClient, OAuthIdentity } from './oauth.ts';
-import { type AuthSettings, MAIL_LIMITS_DEVELOPMENT } from './settings.ts';
+import { type AuthSettings, MAIL_LIMITS_DEVELOPMENT, PASSWORD_CHANGE_LIMITS_DEVELOPMENT } from './settings.ts';
 import { DEFERRED_WORK } from './tokens.ts';
 
 export const SETTINGS: AuthSettings = {
@@ -24,6 +24,8 @@ export const SETTINGS: AuthSettings = {
   hasher: { maxConcurrent: 2, maxQueued: 8 },
   // Every test client is 127.0.0.1: the limits of a development process (the tests of the limits set their own, T-434).
   mailLimits: MAIL_LIMITS_DEVELOPMENT,
+  // The same for password changes (the limit of T-448 sets its own in me.integration.ts).
+  passwordChanges: PASSWORD_CHANGE_LIMITS_DEVELOPMENT,
 };
 
 export interface StartOptions {

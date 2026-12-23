@@ -108,6 +108,21 @@ Sign-up, verify-email resend and password forgot make Dozor mail an address anyb
   after verify-email, and `password_changed` after a reset and after the `/me` password change (me module, T-447). The `/me` letter has
   no cap per account on purpose: only someone with a session and the current password triggers it, and a cap would let whoever holds
   both withhold the notice of their next change.
+- **Password changes of `/me` are limited instead** (T-448; `PasswordChangeWindows` of `me/me.controller.ts`). A successful change
+  resets the counter of failed tries, so before this one signed-in account alternating two passwords could make 5-10 letters a second
+  and fill the account lane below (4 sends and 32 waiting), and the reset links and notices of OTHER accounts were dropped as `busy`;
+  with a victim's password an attacker could flood first and then change it so that its notice was lost. Successful changes are counted
+  per account id (`AUTH_PASSWORD_CHANGES_PER_ACCOUNT_PER_HOUR`, default 5) and per client address, the one of the address limit of the
+  foundation (`requestAddressKey`, IPv6 by its /64; `AUTH_PASSWORD_CHANGES_PER_CLIENT_PER_HOUR`, default 20); development and test have
+  1000 and 10 000 (`PASSWORD_CHANGE_LIMITS_DEVELOPMENT`). PLACEHOLDER numbers with Q-72. A spent window answers 429 `rate_limited` with
+  Retry-After before anything else: the try is not counted, the password is not checked and argon2 does no work (so with a spent window
+  a wrong password also gets 429; only the holder of the session can spend or reach it). Only successful changes count, at the end of
+  the change in one synchronous look-and-count: changes running at once cannot together go past a window, and one refused there is
+  rolled back with its transaction and sends nothing. Every change that happens still sends its letter. The client table keeps live
+  windows when full (new clients share an overflow window of 50 times the window of one client); the account table evicts its oldest.
+- **The account lane can still drop letters under load.** Its queue (32) is per process and shared by every letter to a confirmed
+  account; enough reset links, "already have an account" notices and `password_changed` letters at once (or many attackers, each within its limits) still drop
+  the newest ones as `busy`, which is logged (`auth.mail_dropped`, `audience: account`, `reason: busy`) and should be alerted on.
 - **Send slots per audience.** The process mailer has `PROCESS_MAILER_SLOTS` (8) concurrent sends, its `maxConcurrentSends`, defined
   only in `modules/mail/mailer.ts` (settings.ts re-exports it). Every sender of the API holds a share of them (T-434, T-439, T-446):
   - sign-in mail of unconfirmed addresses: `AUTH_MAIL_UNCONFIRMED_SLOTS` (default 2);

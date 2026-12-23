@@ -8,6 +8,8 @@
 //   AUTH_MAIL_PER_ACCOUNT_PER_HOUR,
 //   AUTH_MAIL_{UNCONFIRMED,ACCOUNT}_SLOTS   limits of the mail of sign-in (T-434, `MAIL_LIMITS`; larger defaults in development and
 //                               test, `MAIL_LIMITS_DEVELOPMENT`)
+//   AUTH_PASSWORD_CHANGES_PER_ACCOUNT_PER_HOUR, AUTH_PASSWORD_CHANGES_PER_CLIENT_PER_HOUR   successful /me password changes (T-448,
+//                               `PASSWORD_CHANGE_LIMITS`; larger defaults in development and test, `PASSWORD_CHANGE_LIMITS_DEVELOPMENT`)
 // Without SMTP_URL no mail is sent (codes, reset links): the API logs `auth.mail_not_configured` with the kind of mail only.
 // Without the OAuth variables of a provider its sign-in answers not_found.
 import type { OAUTH_PROVIDERS } from '@dozor/contracts/auth';
@@ -40,6 +42,19 @@ export interface AuthSettings {
   readonly hasher: { readonly maxConcurrent: number; readonly maxQueued: number };
   /** Limits of the mail that anybody can make sign-in send (T-434, README "Mail abuse"). */
   readonly mailLimits: AuthMailLimits;
+  /** Successful password changes of /me (T-448, README "Mail abuse"). */
+  readonly passwordChanges: PasswordChangeLimits;
+}
+
+/**
+ * Successful password changes through /me per hour (T-448): each one sends a `password_changed` letter in the account lane of the mail
+ * gate, so one signed-in account alternating two passwords could otherwise fill that lane and get the letters of other accounts dropped.
+ */
+export interface PasswordChangeLimits {
+  /** Per account id. */
+  readonly perAccountPerHour: number;
+  /** Per client address as the address limit of the foundation sees it (`requestAddressKey`, IPv6 by its /64). */
+  readonly perClientPerHour: number;
 }
 
 /**
@@ -105,6 +120,12 @@ export const MAIL_LIMITS_DEVELOPMENT: AuthMailLimits = {
   perAccountPerHour: 1_000,
   slots: MAIL_LIMITS.slots,
 };
+
+/** PLACEHOLDER numbers (Q-72 open): 5 successful password changes per account and 20 per client address per hour. */
+export const PASSWORD_CHANGE_LIMITS: PasswordChangeLimits = { perAccountPerHour: 5, perClientPerHour: 20 };
+
+/** The defaults of a development or test process (the rule of `MAIL_LIMITS_DEVELOPMENT`); explicit variables win in every mode. */
+export const PASSWORD_CHANGE_LIMITS_DEVELOPMENT: PasswordChangeLimits = { perAccountPerHour: 1_000, perClientPerHour: 10_000 };
 
 /** Lifetimes and limits. Values without a product decision are parameters here (one place). */
 export const AUTH_LIMITS = {
@@ -232,7 +253,16 @@ function mailLimitsOf(env: Readonly<Record<string, string | undefined>>, develop
   };
 }
 
-/** Reads only the variables named at the top and in `mailLimitsOf`. Messages name the variable, never its value. */
+/** AUTH_PASSWORD_CHANGES_PER_ACCOUNT_PER_HOUR and AUTH_PASSWORD_CHANGES_PER_CLIENT_PER_HOUR (PROVISIONAL names); the defaults of the mode otherwise. */
+function passwordChangesOf(env: Readonly<Record<string, string | undefined>>, development: boolean): PasswordChangeLimits {
+  const base = development ? PASSWORD_CHANGE_LIMITS_DEVELOPMENT : PASSWORD_CHANGE_LIMITS;
+  return {
+    perAccountPerHour: wholeNumber(env, 'AUTH_PASSWORD_CHANGES_PER_ACCOUNT_PER_HOUR', base.perAccountPerHour, 1, 1_000_000),
+    perClientPerHour: wholeNumber(env, 'AUTH_PASSWORD_CHANGES_PER_CLIENT_PER_HOUR', base.perClientPerHour, 1, 1_000_000),
+  };
+}
+
+/** Reads only the variables named at the top, in `mailLimitsOf` and in `passwordChangesOf`. Messages name the variable, never its value. */
 export function authSettingsFromEnv(env: Readonly<Record<string, string | undefined>>): AuthSettings {
   const publicUrl = publicUrlOf(env['PUBLIC_URL']);
   const mode = env['NODE_ENV'];
@@ -242,5 +272,13 @@ export function authSettingsFromEnv(env: Readonly<Record<string, string | undefi
   const secureCookies = !(development || plainHttp);
   const oauth = oauthOf(env);
   if (Object.keys(oauth).length > 0 && publicUrl === null) throw new AuthSettingsError('OAuth needs PUBLIC_URL for the redirect address');
-  return { publicUrl, secureCookies, oauth, smtp: smtpOf(env), hasher: { maxConcurrent: 2, maxQueued: 8 }, mailLimits: mailLimitsOf(env, development) };
+  return {
+    publicUrl,
+    secureCookies,
+    oauth,
+    smtp: smtpOf(env),
+    hasher: { maxConcurrent: 2, maxQueued: 8 },
+    mailLimits: mailLimitsOf(env, development),
+    passwordChanges: passwordChangesOf(env, development),
+  };
 }

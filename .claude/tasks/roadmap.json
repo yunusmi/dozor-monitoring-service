@@ -13869,7 +13869,7 @@
         "packages/crypto/src/keyring/**",
         "apps/worker/src/worker.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "subscribe, confirm and unsubscribe by Telegram (shared bot, T-372) and webhook",
         "updates delivered",

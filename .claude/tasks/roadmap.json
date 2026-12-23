@@ -16261,9 +16261,10 @@
         "apps/api/src/modules/incidents/policy.ts",
         "apps/api/src/modules/incidents/policy.test.ts",
         "packages/database/src/incidents/**",
-        "apps/worker/src/incidents/store.ts"
+        "apps/worker/src/incidents/store.ts",
+        "apps/api/src/modules/incidents/policy.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one shared one-statement policy read",
         "API and worker use it",

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+// Needed (T-455): a `.ts` test is picked by the `node` project of vitest.workspace.ts, and this docblock switches the file to jsdom
+// ("a docblock still wins" there) for the states pages rendered below; without it `renderApp` has no document.
 import { cleanup, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { featureLoaders } from '../discover';

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CHECK_KINDS, DEFAULT_MIN_LOCATIONS, type CheckKind } from './contract';
 import { FAKE_SERVICE } from './fake';
-import { agentTestError, build, denialText, fieldFromApi, initialValues, newDraft, signature, SPECS, testBody, testRefusal, type Draft } from './model';
+import { agentTestError, build, denialText, draftSignature, fieldFromApi, initialValues, newDraft, probeSignature, signature, SPECS, testBody, testRefusal, type Draft } from './model';
 
 const ctx = { nowMs: Date.UTC(2026, 11, 4, 12), timezone: 'Europe/Moscow' };
 const draftOf = (kind: CheckKind, values: Record<string, string> = {}, extra: Partial<Draft> = {}): Draft => {
@@ -207,6 +207,22 @@ describe('signature', () => {
     const off = { ...FAKE_SERVICE, envs: FAKE_SERVICE.envs.map((e, i) => (i === 1 ? { ...e, enabled: false } : e)) };
     expect(signature(d, e1, 'fra', off)).not.toBe(s);
     expect(initialValues('http', ctx)['path']).toBe('/');
+  });
+
+  it('T-455: the locations and the environments count as sets, the location and environment of the run as they are', () => {
+    const [e1, e2] = [FAKE_SERVICE.envs[0]!.envId, FAKE_SERVICE.envs[1]!.envId];
+    const d = { ...draftOf('http'), runFrom: ['fra', 'hel', 'msk'], envIds: [e1, e2] };
+    const s = signature(d, e1, 'fra', FAKE_SERVICE);
+    // a box unticked and ticked again moves to the end: no edit, the passed test stays fresh
+    expect(signature({ ...d, runFrom: ['fra', 'msk', 'hel'], envIds: [e2, e1] }, e1, 'fra', FAKE_SERVICE)).toBe(s);
+    expect(probeSignature({ ...d, runFrom: ['msk', 'hel', 'fra'] })).toBe(probeSignature(d));
+    expect(draftSignature({ ...d, runFrom: ['hel', 'fra', 'msk'] })).toBe(draftSignature(d));
+    // another set is an edit
+    expect(signature({ ...d, runFrom: ['fra', 'hel'] }, e1, 'fra', FAKE_SERVICE)).not.toBe(s);
+    expect(signature({ ...d, envIds: [e1] }, e1, 'fra', FAKE_SERVICE)).not.toBe(s);
+    expect(probeSignature({ ...d, runFrom: ['fra', 'hel'] })).not.toBe(probeSignature(d));
+    // where the test ran still counts on its own
+    expect(signature(d, e1, 'hel', FAKE_SERVICE)).not.toBe(s);
   });
 });
 

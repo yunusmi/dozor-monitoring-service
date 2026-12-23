@@ -153,6 +153,26 @@ describe('/checks/new: the service picker', () => {
     }
   });
 
+  it('T-455: after an unknown outcome the picker and the save are usable while the lists are read again', async () => {
+    let creates = 0;
+    let reads = 0;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const form = createFakeCheckFormSource({ services: ALL, fail: (c) => (c === 'create' && ++creates === 1 ? new ApiError({ code: 'unknown_code', status: 503, message: 'down' }) : null) });
+    // the first read shows the form; the re-read after the unknown outcome hangs until released
+    const slow: typeof form = { ...form, service: async (...args) => { if (++reads > 1) await held; return form.service(...args); } };
+    await renderProbe(<NewCheckView source={slow} services={createFakeServicePickSource(ALL.map(pickOf))} backTo={ALL_CHECKS_PATH} now={CLOCK} />, OWNER);
+    await choose('auth');
+    fireEvent.change(await pathField(), { target: { value: '/health' } });
+    const select = await picker();
+    await testAndSave();
+    expect(await screen.findByText(/Возможно, она уже сохранена/)).toBeTruthy();
+    await waitFor(() => { expect(reads).toBe(2); });
+    await waitFor(() => { expect(select.disabled).toBe(false); });
+    expect(saveButton().disabled).toBe(false);
+    release();
+  });
+
   it('T-454: a save elsewhere in the app (not the form\'s) leaves the picker usable', async () => {
     const { app } = await mount();
     await choose('auth');

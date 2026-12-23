@@ -244,6 +244,26 @@ describe('K1 for a saved check: saving', () => {
     expect(fake.calls.updates[1]!.body).toEqual(fake.calls.updates[0]!.body);
   });
 
+  it('T-455: an unknown outcome does not lock the form while the lists are read again', async () => {
+    let updates = 0;
+    let reads = 0;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const fake = createFakeCheckFormSource({ fail: (c) => (c === 'update' && ++updates === 1 ? new ApiError({ code: 'unknown_code', status: 503, message: 'down' }) : null) });
+    // the first read shows the form; the re-read after the unknown outcome hangs until released
+    const slow = { ...fake, service: async (...args: Parameters<typeof fake.service>) => { if (++reads > 1) await held; return fake.service(...args); } };
+    await renderProbe(<CheckFormView source={slow} serviceId={FAKE_SERVICE.id} mode={{ kind: 'edit', checkId: HTTP.id }} now={CLOCK} />, OWNER);
+    await severityWarning();
+    fireEvent.click(saveButton());
+    expect(await screen.findByText(/Не знаем, сохранились ли изменения/)).toBeTruthy();
+    await waitFor(() => { expect(reads).toBe(2); });
+    await waitFor(() => { expect(saveButton().disabled).toBe(false); });
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Удалить проверку' }).disabled).toBe(false);
+    fireEvent.click(saveButton());
+    await waitFor(() => { expect(fake.calls.updates).toHaveLength(2); });
+    release();
+  });
+
   it('English', async () => {
     await edit({}, HTTP.id, { ...OWNER, locale: 'en' });
     expect(await screen.findByRole('heading', { level: 1, name: 'Edit check' })).toBeTruthy();

@@ -70,6 +70,56 @@ describe('S4: an HTTP endpoint', () => {
     await waitFor(() => { expect((saveButton() as HTMLButtonElement).disabled).toBe(true); });
   });
 
+  it('T-455: a location or an environment unticked and ticked again keeps the passed test (same sets, same run)', async () => {
+    const { fake } = await mount();
+    await field('Путь от базового URL');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Москва' }));
+    await runTest();
+    await waitFor(() => { expect((saveButton() as HTMLButtonElement).disabled).toBe(false); });
+    for (const name of ['Хельсинки', 'production']) {
+      const box = screen.getByRole<HTMLInputElement>('checkbox', { name });
+      fireEvent.click(box);
+      await waitFor(() => { expect(box.checked).toBe(false); });
+      expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(box);
+      await waitFor(() => { expect((saveButton() as HTMLButtonElement).disabled).toBe(false); });
+    }
+    expect(fake.calls.tests).toHaveLength(1);
+    fireEvent.click(saveButton());
+    await waitFor(() => { expect(fake.calls.creates).toHaveLength(1); });
+    // the order of what is sent follows the clicks; nothing reads it as more than a set
+    expect(fake.calls.creates[0]!.body).toMatchObject({ run_from: ['fra', 'msk', 'hel'], env_ids: null });
+  });
+
+  it('T-455: an unknown outcome does not lock the form while the lists are read again', async () => {
+    let creates = 0;
+    let reads = 0;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const fake = createFakeCheckFormSource({ fail: (c) => (c === 'create' && ++creates === 1 ? new ApiError({ code: 'unknown_code', status: 503, message: 'down' }) : null) });
+    const slow: CheckFormSource = {
+      ...fake,
+      // the first read shows the form; the re-read after the unknown outcome hangs until released
+      service: async (...args) => {
+        if (++reads > 1) await held;
+        return fake.service(...args);
+      },
+    };
+    await mount({}, OWNER, slow);
+    await field('Путь от базового URL');
+    await runTest();
+    await waitFor(() => { expect((saveButton() as HTMLButtonElement).disabled).toBe(false); });
+    fireEvent.click(saveButton());
+    expect(await screen.findByText(/Возможно, она уже сохранена/)).toBeTruthy();
+    await waitFor(() => { expect(reads).toBe(2); });
+    // the re-read is still running: saving again is possible now, with the same key
+    await waitFor(() => { expect((saveButton() as HTMLButtonElement).disabled).toBe(false); });
+    fireEvent.click(saveButton());
+    await waitFor(() => { expect(fake.calls.creates).toHaveLength(2); });
+    expect(fake.calls.creates[1]!.key).toBe(fake.calls.creates[0]!.key);
+    release();
+  });
+
   it('a failed test does not open saving', async () => {
     await mount({ outcome: () => ({ ok: false, status: 503, latencyMs: 40, phases: { dns: 1, tcp: 2, tls: null, ttfb: 3 }, bodyPreview: 'down', assertions: [{ name: 'status = 200', ok: false }], error: null }) });
     await field('Путь от базового URL');

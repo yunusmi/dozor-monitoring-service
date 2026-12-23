@@ -15933,7 +15933,7 @@
         "apps/worker/src/notifier/core/load.ts",
         "apps/worker/src/notifier/core/load.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "{{check.error}} renders the human text for auth_failed/forbidden and the stored error otherwise, bounded and escaped per channel",
         "empty when the incident has no failing result",
@@ -15943,8 +15943,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T13:06:52.760Z"
     },
     {
       "id": "T-432",
@@ -15960,7 +15960,7 @@
         "apps/web/src/features/incidents/Context.tsx",
         "apps/web/src/features/incidents/context.test.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the last-error card shows the RU/EN words for both codes and the raw error otherwise",
         "tests"
@@ -15969,8 +15969,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T13:06:53.015Z"
     }
   ]
 }

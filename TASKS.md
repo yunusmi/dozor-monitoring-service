@@ -284,8 +284,8 @@
 | T-425 | E-mail the previous account when its Telegram moves to another Dozor account (owner answer Q-136, 2026-12-23; found during T-371) | backend | T-371, T-427 | ⬜ TODO |  |  |
 | T-429 | On-call: edit the schedule handover (weekday and time) without re-creating the schedule (found during T-387 review; BUSINESS_LOGIC 5 lists 'время передачи' with the layer settings; blocked by owner q… | backend | T-387 | ⛔ BLOCKED |  | owner question Q-139 (how the rotation anchor moves when the handover changes) |
 | T-430 | Wire the account mail sender into the worker (found during T-427): NotifierDeps.accountMail and the consumer handler in notifier/core/index.ts, AccountMailSender built in worker.ts senders() when e-m… | backend | T-427, T-372 | ⬜ TODO |  |  |
-| T-431 | Alert templates fill {{check.error}} (found during T-426; the handoff template variables list check.error, the notifier never sets it): load the failing check's latest error and kind with the inciden… | backend | T-426 | ⬜ TODO |  |  |
-| T-432 | Incident page 'last error' shows the denial text for auth_failed/forbidden (found during T-426, Q-59): reuse the K1 denialText in apps/web/src/features/incidents/Context.tsx | frontend | T-426 | ⬜ TODO |  |  |
+| T-431 | Alert templates fill {{check.error}} (found during T-426; the handoff template variables list check.error, the notifier never sets it): load the failing check's latest error and kind with the inciden… | backend | T-426 | 🟡 IN_PROGRESS |  |  |
+| T-432 | Incident page 'last error' shows the denial text for auth_failed/forbidden (found during T-426, Q-59): reuse the K1 denialText in apps/web/src/features/incidents/Context.tsx | frontend | T-426 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

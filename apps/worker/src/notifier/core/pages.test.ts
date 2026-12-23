@@ -184,6 +184,7 @@ const policy: NotifierPolicy = {
   shiftAndQuiet: { onlyOnShiftMutesCritical: false, onlyOnShiftMutesDirectlyNamed: false, quietHoursAction: 'postpone', postponedSteps: 'spread' },
   withoutRule: 'all_verified_contacts',
   recoveryPeople: 'current_step',
+  recoveryWithoutChoice: 'deliver',
 };
 const snapshot = { policyId: 'p-1', version: 1, repeatTimes: 0, repeatPauseMin: 15, levels: [{ delayMin: 0, targets: [{ type: 'user', userId: ANNA }] }] };
 

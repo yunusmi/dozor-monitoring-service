@@ -111,9 +111,13 @@ export const access: AreaAccess = {
       { select: ['org_id', 'raw_retention_days', 'aggregate_retention_days'] },
     ),
     // archived_at (Q-65, migration 0002-06): set and cleared by the app, read by the scheduler and the janitor.
-    environments: tenant(siud(['org_id', 'id', 'name', 'key', 'oncall_enabled', 'copied_from'], ['name', 'oncall_enabled', 'archived_at']), {
-      select: ['org_id', 'id', 'archived_at'],
-    }),
+    // own_read (migration 0004-14, T-374): the account scope reads the environments of its memberships (GET /me/orgs); declared in T-416,
+    // where the catalog test found it missing.
+    environments: tenant(
+      siud(['org_id', 'id', 'name', 'key', 'oncall_enabled', 'copied_from'], ['name', 'oncall_enabled', 'archived_at']),
+      { select: ['org_id', 'id', 'archived_at'] },
+      { own_read: read(ORG, USER) },
+    ),
     memberships: {
       policies: {
         tenant_read: read(ORG),
@@ -125,6 +129,9 @@ export const access: AreaAccess = {
       app: siud(['org_id', 'user_id', 'role', 'scope_kind', 'env_scope', 'teams'], ['role', 'scope_kind', 'env_scope', 'teams']),
       system: {},
     },
+    // T-416 (migration 0004-17): the personal switches of a member in one company; written by the API only, read by the notifier too.
+    // No DELETE: a row goes only with its membership (the cascade of the foreign key).
+    user_notification_settings: tenant(siu(['org_id', 'user_id', 'notify_recovery'], ['notify_recovery'])),
     invites: tenant(
       siud(
         // teams (migration 0004-11, T-249): written once with the invite, no UPDATE.

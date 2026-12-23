@@ -18,6 +18,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ErrorScreen, ListEmpty, isAbort, isApiError, queryKey, useApi, useFormat, useI18n, useSession } from '../../app/public';
 import { Avatar } from './Avatar';
 import { OverrideDialog, mayHaveBeenApplied } from './OverrideDialog';
+import { OverrideList } from './Overrides';
 import { Rotation } from './Rotation';
 import { ScheduleDialog } from './ScheduleDialog';
 import { messages, type MessageKey } from './messages';
@@ -43,8 +44,9 @@ export interface ReorderFailure {
 
 /**
  * The refusals of `PATCH /schedules/{id}/layers/{kind}` (see source.ts). Every refusal that may come from data changed since the screen
- * read it (Q-40 with a new override, a person who left, a deleted schedule or layer, a future `conflict` of a versioned order) reads the
- * data again; the draft stays for a new try.
+ * read it (Q-40 with a new override, a person who left, a deleted schedule or layer, `conflict`: the order was replaced since this screen
+ * read it, T-367) reads the data again. The draft stays for a new try, except after a `conflict`: the refresh brings the other order and
+ * the rotation drops the draft built on the old one (and says so).
  */
 export function reorderFailureKey(error: unknown): ReorderFailure {
   if (mayHaveBeenApplied(error)) return { key: 'failMaybe', refresh: true };
@@ -235,12 +237,22 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
     }
   }, [core, grid, invalid, win.data?.server]);
 
-  const reorder = async (kind: LayerRow['kind'], members: readonly string[]): Promise<boolean> => {
+  // The overrides of the shown days with their ids (the list and its Delete, T-367).
+  const shownFrom = grid === null ? 0 : gridFrom(grid);
+  const shownTo = grid === null ? 0 : gridTo(grid);
+  const ovr = useQuery({
+    queryKey: queryKey(scope, 'oncall', 'overrides', rowId, String(shownFrom), String(shownTo)),
+    queryFn: ({ signal }) => source.overrides(rowId, shownFrom, shownTo, signal),
+    enabled: row !== undefined && grid !== null,
+    retry: retryable,
+  });
+
+  const reorder = async (kind: LayerRow['kind'], members: readonly string[], expected: readonly string[]): Promise<boolean> => {
     if (row === undefined) return false;
     setReorderBusy(kind);
     setReorderFailure(null);
     try {
-      const saved = await source.reorderMembers(row.id, kind, members);
+      const saved = await source.reorderMembers(row.id, kind, members, expected);
       // the answer is the schedule as stored: the rotation shows it at once, the refresh brings the rows
       client.setQueryData<readonly ScheduleRow[]>(schedulesKey, (old) => old?.map((s) => (s.id === saved.id ? saved : s)));
       setNotice(t('orderSaved'));
@@ -369,7 +381,7 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
         return { text: t(sure ? 'orderSamePerson' : 'orderSamePersonMaybe'), blocking: sure };
       })()}
       onDraft={(members) => { setDrafts((d) => ({ ...d, [layer.kind]: members ?? undefined })); }}
-      onSave={(members) => reorder(layer.kind, members)}
+      onSave={(members, expected) => reorder(layer.kind, members, expected)}
     />
   );
 
@@ -504,6 +516,22 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
           )}
           <span className="oncall-restriction"><Bell size={16} aria-hidden="true" />{t('restrictionReminder')}</span>
         </section>
+        {grid !== null && (
+          <OverrideList
+            // another schedule: no note or open confirmation of the previous one carries over
+            key={row.id}
+            source={source}
+            scheduleId={row.id}
+            rows={ovr.data}
+            failed={ovr.isError}
+            onRetry={() => { void ovr.refetch(); }}
+            now={clock}
+            canEdit={canEdit}
+            nameOf={nameOf}
+            periodOf={(o) => t('range', { from: formatInstant(locale, zone, o.startsAt), to: formatInstant(locale, zone, o.endsAt) })}
+            onChanged={refresh}
+          />
+        )}
       </div>
       {dialog !== null && core !== null && (
         <OverrideDialog

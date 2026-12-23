@@ -3,6 +3,9 @@ package dev.dozor.incidents
 import dev.dozor.core.api.ApiErrorCode
 import dev.dozor.core.api.ApiException
 import dev.dozor.incidents.queue.QueuedAction
+import dev.dozor.services.ChartWindow
+import dev.dozor.services.DemoResults
+import dev.dozor.services.ResultBucket
 import kotlinx.coroutines.delay
 
 /**
@@ -42,10 +45,55 @@ class FakeIncidentsSource(
 
     init {
         val now = clock()
-        add(Incident("inc-147", 147, Severity.CRITICAL, IncidentStatus.TRIGGERED, "gateway: /push-api/health \u2192 503", now - 14 * 60_000, null, null, null, false, now + 252_000))
-        add(Incident("inc-146", 146, Severity.WARNING, IncidentStatus.TRIGGERED, "SSL auth.padelapp.club \u2014 9 \u0434\u043d\u0435\u0439", now - 9 * 3_600_000, null, null, null, false, null))
-        add(Incident("inc-145", 145, Severity.CRITICAL, IncidentStatus.ACKNOWLEDGED, "queue: backlog 12k", now - 3_600_000, now - 3_000_000, meId, null, false, null))
-        add(Incident("inc-144", 144, Severity.WARNING, IncidentStatus.RESOLVED, "mailer: timeout 5000 ms", now - 30 * 3_600_000, null, null, now - 29 * 3_600_000, false, null))
+        // T-398: each one names its root check (the sparkline of D4); the check ids are those of FakeServicesSource.
+        add(Incident("inc-147", 147, Severity.CRITICAL, IncidentStatus.TRIGGERED, "gateway: /push-api/health \u2192 503", now - 14 * 60_000, null, null, null, false, now + 252_000, envId = ENV, rootCheckId = "chk-gw-push"))
+        add(Incident("inc-146", 146, Severity.WARNING, IncidentStatus.TRIGGERED, "SSL auth.padelapp.club \u2014 9 \u0434\u043d\u0435\u0439", now - 9 * 3_600_000, null, null, null, false, null, envId = ENV, rootCheckId = "chk-auth-health"))
+        add(Incident("inc-145", 145, Severity.CRITICAL, IncidentStatus.ACKNOWLEDGED, "queue: backlog 12k", now - 3_600_000, now - 3_000_000, meId, null, false, null, envId = ENV, rootCheckId = "chk-rabbit"))
+        add(Incident("inc-144", 144, Severity.WARNING, IncidentStatus.RESOLVED, "mailer: timeout 5000 ms", now - 30 * 3_600_000, null, null, now - 29 * 3_600_000, false, null, envId = ENV, rootCheckId = "chk-mailer-health"))
+    }
+
+    /** T-398: every status-page update that reached the "server" (after de-duplication by key): incident, state, message. */
+    val statusUpdates: MutableList<Triple<String, String, String>> = java.util.Collections.synchronizedList(ArrayList())
+
+    /**
+     * T-398: `POST /incidents/{id}/status-page`. The same key is applied once (a retry after a lost answer), a resolved incident is 409
+     * (as the web offers none for it), and the update shows in the timeline.
+     */
+    override suspend fun statusPage(incidentId: String, body: StatusPageBody, idempotencyKey: String, org: String?) {
+        enter()
+        val incident = incidents[incidentId] ?: throw ApiException(ApiErrorCode.NOT_FOUND, 404)
+        if (StatusPageState.entries.none { it.wire == body.state } || body.message.isBlank() || body.message.length > StatusPageRules.MAX_MESSAGE) {
+            throw ApiException(ApiErrorCode.VALIDATION_FAILED, 400)
+        }
+        if (idempotencyKey !in appliedKeys && !incident.isOpen) throw ApiException(ApiErrorCode.INVALID_STATE, 409)
+        if (appliedKeys.add(idempotencyKey)) {
+            statusUpdates += Triple(incidentId, body.state, body.message)
+            timelines.getValue(incidentId) += entry(TimelineKind.STATUS_PAGE, clock(), meId)
+        }
+        if (dropNextAnswer) {
+            dropNextAnswer = false
+            throw ApiException(ApiErrorCode.TIMEOUT)
+        }
+    }
+
+    /**
+     * T-398: the minutes of a root check. The check of an open incident fails from the incident's start (the mockup's red tail); a
+     * resolved incident's check failed until its resolution.
+     */
+    override suspend fun results(checkId: String, envId: String?, window: ChartWindow): List<ResultBucket> {
+        enter()
+        val incident = incidents.values.firstOrNull { it.rootCheckId == checkId }
+        val start = incident?.startedAtMillis
+        val failingSince = when {
+            incident == null || start == null -> null
+            incident.isOpen -> start
+            else -> start.takeIf { it < window.endMillis }
+        }
+        return DemoResults.buckets(checkId, window, baseMs = 90, failingSince = failingSince)
+    }
+
+    private companion object {
+        const val ENV = "env-prod"
     }
 
     private fun add(i: Incident) {

@@ -95,6 +95,14 @@ describe('server messages', () => {
     expect(message.sync.skippedSecrets).toEqual([1]);
   });
 
+  it('reads check.test: a check it does not understand is kept as null for an answer, a message without a request id is refused', () => {
+    const check = { id: ID, kind: 'tcp', env_ids: [ID], targets: [{ env_id: ID, base_url: null }], interval_s: 60, timeout_ms: 1000, config: { host: 'h', port: 1 } };
+    expect(decodeServerMessage(JSON.stringify({ type: 'check.test', request_id: ID.toUpperCase(), check }))).toMatchObject({ type: 'check.test', requestId: ID, check: { id: ID, kind: 'tcp' } });
+    expect(decodeServerMessage(JSON.stringify({ type: 'check.test', request_id: ID, check: { ...check, kind: 'mysql' } }))).toEqual({ type: 'check.test', requestId: ID, check: null });
+    expect(decodeServerMessage(JSON.stringify({ type: 'check.test', check }))).toEqual({ type: 'refused', reason: 'invalid' });
+    expect(decodeServerMessage(JSON.stringify({ type: 'check.test', request_id: 'x', check }))).toEqual({ type: 'refused', reason: 'invalid' });
+  });
+
   it('reads run_now and update.available, refuses unknown types, broken UTF-8 and bad JSON', () => {
     expect(decodeServerMessage(JSON.stringify({ type: 'check.run_now', check_id: ID }))).toEqual({ type: 'check.run_now', checkId: ID });
     expect(decodeServerMessage(JSON.stringify({ type: 'update.available', version: '1.2.3', url: 'https://x.example/a', sha256: 'a'.repeat(64) }))).toEqual({

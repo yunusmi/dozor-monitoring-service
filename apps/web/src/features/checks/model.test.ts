@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CHECK_KINDS, type CheckKind } from './contract';
 import { FAKE_SERVICE } from './fake';
-import { build, fieldFromApi, initialValues, newDraft, signature, SPECS, testBody, type Draft } from './model';
+import { agentTestError, build, fieldFromApi, initialValues, newDraft, signature, SPECS, testBody, testRefusal, type Draft } from './model';
 
 const ctx = { nowMs: Date.UTC(2026, 11, 4, 12), timezone: 'Europe/Moscow' };
 const draftOf = (kind: CheckKind, values: Record<string, string> = {}, extra: Partial<Draft> = {}): Draft => {
@@ -193,5 +193,48 @@ describe('signature', () => {
     const off = { ...FAKE_SERVICE, envs: FAKE_SERVICE.envs.map((e, i) => (i === 1 ? { ...e, enabled: false } : e)) };
     expect(signature(d, e1, 'fra', off)).not.toBe(s);
     expect(initialValues('http', ctx)['path']).toBe('/');
+  });
+});
+
+describe('T-419: a refused test and the answer of an agent run', () => {
+  const AGENT = 'agent:00000000-0000-4000-8000-000000000b01';
+  const run = (from: string, noAddress = false) => ({ from, envName: 'production', noAddress });
+  const pg = draftOf('postgres', FILLED.postgres, { runFrom: [AGENT] });
+
+  it('the codes of an agent run have texts; anything else (or none) is data', () => {
+    expect(['agent_offline', 'timeout', 'busy', 'unsupported', 'agent_error', 'secret_missing', 'internal_error'].map(agentTestError)).toEqual([
+      'testAgentOffline', 'testAgentTimeout', 'testAgentBusy', 'testAgentUnsupported', 'testAgentError', 'testAgentSecretMissing', 'testAgentError',
+    ]);
+    expect(agentTestError(null)).toBeNull();
+    expect(agentTestError('constructor')).toBeNull();
+    expect(agentTestError('ENOTFOUND')).toBeNull();
+  });
+
+  it('an agent run: the agent and its environment go to the locations, a secret to its own field', () => {
+    expect(testRefusal(pg, { code: 'validation_failed', field: 'body.run_from' }, run(AGENT))).toEqual({ message: { key: 'testAgentForeign' }, field: { id: 'runFrom', problem: { key: 'testAgentForeign' } } });
+    const env = { key: 'testAgentEnv', params: { env: 'production' } };
+    expect(testRefusal(pg, { code: 'validation_failed', field: 'body.env_id' }, run(AGENT))).toEqual({ message: env, field: { id: 'runFrom', problem: env } });
+    const secret = { key: 'testSecretRefused', params: { env: 'production' } };
+    expect(testRefusal(pg, { code: 'validation_failed', field: 'body.config.password.secret' }, run(AGENT))).toEqual({ message: secret, field: { id: 'password', problem: secret } });
+    const header = { id: 'h1', name: 'Authorization', mode: 'secret' as const, value: '', secret: 'gateway-health-token', prefix: 'Bearer ' };
+    const http = draftOf('http', FILLED.http, { runFrom: [AGENT], headers: [header] });
+    expect(testRefusal(http, { code: 'validation_failed', field: 'body.config.headers.0.secret' }, run(AGENT)).field).toEqual({ id: 'header:h1', problem: secret });
+  });
+
+  it('an HTTP service with no address there is not blamed on the agent', () => {
+    const http = draftOf('http', FILLED.http, { runFrom: [AGENT] });
+    expect(testRefusal(http, { code: 'validation_failed', field: 'body.env_id' }, run(AGENT, true))).toEqual({ message: { key: 'testErrorRejected' }, field: null });
+  });
+
+  it('a cloud run: run_from is the generic refusal at the locations; a 409 asks for an agent; a 409 on the kind names no field', () => {
+    const cloud = draftOf('postgres', FILLED.postgres);
+    expect(testRefusal(cloud, { code: 'validation_failed', field: 'body.run_from' }, run('fra'))).toEqual({ message: { key: 'testErrorRejected' }, field: { id: 'runFrom', problem: { key: 'serverRefusedField' } } });
+    expect(testRefusal(cloud, { code: 'invalid_state', field: 'body.run_from' }, run('fra'))).toEqual({ message: { key: 'testErrorCloudAddress' }, field: null });
+    expect(testRefusal(cloud, { code: 'invalid_state', field: 'body.kind' }, run(AGENT))).toEqual({ message: { key: 'testErrorKind' }, field: null });
+    expect(testRefusal(cloud, { code: 'validation_failed', field: undefined }, run('fra'))).toEqual({ message: { key: 'testErrorRejected' }, field: null });
+    // a secret is refused on a cloud run too (no such secret, wrong type, no value, unreadable, not fit for a header): the same text
+    const secret = { key: 'testSecretRefused', params: { env: 'production' } };
+    expect(testRefusal(cloud, { code: 'validation_failed', field: 'body.config.password.secret' }, run('fra'))).toEqual({ message: secret, field: { id: 'password', problem: secret } });
+    expect(testRefusal(cloud, { code: 'validation_failed', field: 'body.config.ca.secret' }, run('hel'))).toEqual({ message: secret, field: { id: 'ca', problem: secret } });
   });
 });

@@ -1,5 +1,6 @@
-// T-351: R1 against the API of T-060. Reordering members (PATCH /schedules/{id}/layers/{kind}) with the API's refusals, the vacations of
-// GET /schedules/{id}/vacations, a person repeated in a rotation, and the real HTTP source behind the real page.
+// T-351: R1 against the API of T-060. Reordering members (PATCH /schedules/{id}/layers/{kind}, with the version of the order since
+// T-367) with the API's refusals, the vacations of GET /schedules/{id}/vacations, a person repeated in a rotation, and the real HTTP
+// source behind the real page. The list and the deletion of overrides (T-367) are in overrides.test.tsx.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
@@ -109,6 +110,8 @@ describe('the refusals of a reorder', () => {
     expect(reorderFailureKey(api('not_found', 404))).toEqual({ key: 'orderGone', refresh: true });
     expect(reorderFailureKey(api('not_found', 404, 'params.kind'))).toEqual({ key: 'orderGone', refresh: true });
     expect(reorderFailureKey(api('conflict', 409))).toEqual({ key: 'orderConflict', refresh: true });
+    // T-367: the stale version of the order
+    expect(reorderFailureKey(api('conflict', 409, 'body.expected_members'))).toEqual({ key: 'orderConflict', refresh: true });
     for (const code of ['forbidden', 'insufficient_scope', 'env_scope_denied'] as const) expect(reorderFailureKey(api(code, 403))).toEqual({ key: 'failForbidden', refresh: false });
     expect(reorderFailureKey(api('rate_limited', 429))).toEqual({ key: 'failGeneric', refresh: false });
     expect(reorderFailureKey(api('unknown_code', 418))).toEqual({ key: 'failGeneric', refresh: false });
@@ -317,21 +320,37 @@ describe('reordering (fake source)', () => {
     expect(source.calls.filter((c) => c === 'list').length).toBe(lists);
   });
 
-  it('the order changed by somebody else under a draft: the draft is dropped and the screen says so', async () => {
-    let refuse = false;
-    const source = await openFake([PRIMARY_ONLY], { fail: (a) => (a === 'reorder' && refuse ? new ApiError({ code: 'conflict', status: 409, message: 'x' }) : null) });
+  it('the order changed by somebody else under a draft: the version check refuses the save, the draft is dropped and the screen says so', async () => {
+    const source = await openFake([PRIMARY_ONLY]);
     fireEvent.click(screen.getByRole('button', { name: 'Сдвинуть Аня Ковалёва позже' }));
-    // another editor saves meanwhile (last one wins in the API: no version)
-    await source.reorderMembers(PRIMARY_ONLY.id, 'primary', ['u-mark', 'u-igor', 'u-you', 'u-anna']);
-    refuse = true;
+    // another editor saves meanwhile, on the order they read (the same one this screen read)
+    await source.reorderMembers(PRIMARY_ONLY.id, 'primary', ['u-mark', 'u-igor', 'u-you', 'u-anna'], ['u-anna', 'u-you', 'u-igor', 'u-mark']);
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить ротацию' }));
     expect(await screen.findByText(/Расписание изменилось на сервере/)).toBeTruthy();
     expect(await screen.findByText(/изменился, пока вы его редактировали/)).toBeTruthy();
     await waitFor(() => expect(chipNames()).toEqual(['Марк Лебедев', 'Игорь Савин', 'Вы', 'Аня Ковалёва']));
     expect(screen.queryByRole('button', { name: 'Сохранить ротацию' })).toBeNull();
-    // a new move clears the notice
+    // the other order stays: ours was never written over it
+    expect(source.state().schedules[0]?.layers[0]?.members).toEqual(['u-mark', 'u-igor', 'u-you', 'u-anna']);
+    // a new move clears the notice; saved now, on the order just read, it goes through
     fireEvent.click(screen.getByRole('button', { name: 'Сдвинуть Марк Лебедев позже' }));
     expect(screen.queryByText(/изменился, пока вы его редактировали/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ротацию' }));
+    await waitFor(() => expect(source.state().schedules[0]?.layers[0]?.members).toEqual(['u-igor', 'u-mark', 'u-you', 'u-anna']));
+  });
+
+  it('the fake checks the version as the API does: a stale expected order is 409 conflict at body.expected_members, nothing written', async () => {
+    const source = createFakeOnCallSource([PRIMARY_ONLY], SAMPLE_PEOPLE, { now: clock });
+    const read = ['u-anna', 'u-you', 'u-igor', 'u-mark'];
+    const error = await source.reorderMembers(PRIMARY_ONLY.id, 'primary', ['u-you', 'u-anna'], ['u-anna', 'u-you', 'u-igor']).catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: 'conflict', status: 409, field: 'body.expected_members' });
+    // same people, other order: stale too
+    await expect(source.reorderMembers(PRIMARY_ONLY.id, 'primary', ['u-you'], ['u-you', 'u-anna', 'u-igor', 'u-mark'])).rejects.toMatchObject({ code: 'conflict' });
+    expect(source.state().schedules[0]?.layers[0]?.members).toEqual(read);
+    await source.reorderMembers(PRIMARY_ONLY.id, 'primary', ['u-you', 'u-anna'], read);
+    expect(source.state().schedules[0]?.layers[0]?.members).toEqual(['u-you', 'u-anna']);
+    // the order just written is the version now; the one read before is stale
+    await expect(source.reorderMembers(PRIMARY_ONLY.id, 'primary', ['u-anna'], read)).rejects.toMatchObject({ code: 'conflict' });
   });
 
   it('our own save is not reported as a change by somebody else', async () => {
@@ -383,7 +402,11 @@ const member = (user_id: string, name: string) => ({ user_id, email: `${name.spl
 
 interface Seen { method: string; path: string; query: URLSearchParams; body: unknown }
 
-/** A tiny server of T-060: schedules, members, timeline, vacations (a departed member, echoing the asked range) and the PATCH. */
+/**
+ * A tiny server of T-060: schedules, members, timeline, vacations (a departed member, echoing the asked range), no overrides, and the
+ * PATCH. The PATCH checks the version of the order as the API does (T-367): `expected_members` that differ from the stored order are
+ * 409 `conflict` before anything else; absent, the last save wins.
+ */
 function server(patch: (body: unknown) => { status: number; body: unknown }, vacations?: (q: URLSearchParams) => { status: number; body: unknown }) {
   const seen: Seen[] = [];
   let members = [ID.anna, ID.you, ID.igor, ID.gone];
@@ -404,14 +427,21 @@ function server(patch: (body: unknown) => { status: number; body: unknown }, vac
       const answer = vacations?.(url.searchParams) ?? { status: 200, body: [{ user_id: ID.gone, starts_at: url.searchParams.get('from'), ends_at: url.searchParams.get('to'), reason: 'left_company' }] };
       return Promise.resolve(json(answer.status, answer.body));
     }
+    if (p === `/api/v1/schedules/${ID.schedule}/overrides` && method === 'GET') return Promise.resolve(json(200, []));
     if (p === `/api/v1/schedules/${ID.schedule}/layers/primary` && method === 'PATCH') {
+      const expected = typeof body === 'object' && body !== null && 'expected_members' in body && Array.isArray(body.expected_members) ? body.expected_members.map(String) : null;
+      if (expected !== null && (expected.length !== members.length || expected.some((m, i) => m !== members[i]))) {
+        return Promise.resolve(json(409, { error: { code: 'conflict', message: 'changed meanwhile', field: 'body.expected_members' } }));
+      }
       const answer = patch(body);
       if (answer.status === 200 && typeof body === 'object' && body !== null && 'members' in body && Array.isArray(body.members)) members = body.members.map(String);
       return Promise.resolve(json(answer.status, answer.body));
     }
     return Promise.resolve(json(404, { error: { code: 'not_found', message: `no route ${method} ${p}` } }));
   };
-  return { fetchFn, seen };
+  /** Another editor saves an order meanwhile. */
+  const setMembers = (next: readonly string[]): void => { members = [...next]; };
+  return { fetchFn, seen, setMembers };
 }
 
 async function openHttp(patch: Parameters<typeof server>[0] = (b) => ({ status: 200, body: stored((b as { members: string[] }).members) }), vacations?: Parameters<typeof server>[1]) {
@@ -439,15 +469,45 @@ describe('HTTP: the real source', () => {
     expect(screen.getByText('Сейчас дежурит Игорь Савин.')).toBeTruthy();
   });
 
-  it('saves a new order with PATCH /schedules/{id}/layers/primary {members} and shows the stored order at once', async () => {
+  it('saves a new order with PATCH /schedules/{id}/layers/primary {members, expected_members} and shows the stored order at once', async () => {
     const { seen } = await openHttp();
     fireEvent.click(screen.getByRole('button', { name: 'Сдвинуть Аня Ковалёва позже' }));
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить ротацию' }));
     await screen.findByText('Ротация сохранена.', { selector: 'p' });
     const patches = seen.filter((c) => c.method === 'PATCH').map((c) => ({ path: c.path, body: c.body }));
-    expect(patches).toEqual([{ path: `/api/v1/schedules/${ID.schedule}/layers/primary`, body: { members: [ID.you, ID.anna, ID.igor, ID.gone] } }]);
+    // expected_members: the order as read, same people, same order, same length (the version of T-367)
+    expect(patches).toEqual([{ path: `/api/v1/schedules/${ID.schedule}/layers/primary`, body: { members: [ID.you, ID.anna, ID.igor, ID.gone], expected_members: [ID.anna, ID.you, ID.igor, ID.gone] } }]);
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Сохранить ротацию' })).toBeNull());
     expect(chipNames()).toEqual(['Вы', 'Аня Ковалёва', 'Игорь Савин', 'Бывший участник']);
+  });
+
+  it('a second save sends the order stored by the first as its version', async () => {
+    const { seen } = await openHttp();
+    fireEvent.click(screen.getByRole('button', { name: 'Сдвинуть Аня Ковалёва позже' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ротацию' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Сохранить ротацию' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Сдвинуть Игорь Савин раньше' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ротацию' }));
+    await waitFor(() => expect(seen.filter((c) => c.method === 'PATCH')).toHaveLength(2));
+    expect(seen.filter((c) => c.method === 'PATCH')[1]?.body).toEqual({ members: [ID.you, ID.igor, ID.anna, ID.gone], expected_members: [ID.you, ID.anna, ID.igor, ID.gone] });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Сохранить ротацию' })).toBeNull());
+    expect(screen.queryByText(/Расписание изменилось на сервере/)).toBeNull();
+  });
+
+  it('somebody else saved meanwhile: the server refuses the stale version (409 conflict), the screen says so, refreshes and shows their order', async () => {
+    // without expected_members the server would take this save (last one wins) and write over the other order: this test then fails
+    const s = await openHttp();
+    fireEvent.click(screen.getByRole('button', { name: 'Сдвинуть Аня Ковалёва позже' }));
+    s.setMembers([ID.igor, ID.anna, ID.you, ID.gone]);
+    const lists = s.seen.filter((c) => c.path === '/api/v1/schedules').length;
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить ротацию' }));
+    const banner = await screen.findByText(/Расписание изменилось на сервере/);
+    expect(banner.closest('[role="alert"]')).not.toBeNull();
+    await waitFor(() => expect(s.seen.filter((c) => c.path === '/api/v1/schedules').length).toBeGreaterThan(lists));
+    await waitFor(() => expect(chipNames()).toEqual(['Игорь Савин', 'Аня Ковалёва', 'Вы', 'Бывший участник']));
+    expect(await screen.findByText(/изменился, пока вы его редактировали/)).toBeTruthy();
+    expect(screen.queryByText('Ротация сохранена.', { selector: 'p' })).toBeNull();
+    expect(s.seen.filter((c) => c.method === 'PATCH')).toHaveLength(1);
   });
 
   const refusals: { name: string; status: number; body: unknown; text: RegExp; refresh: boolean; applied?: boolean }[] = [
@@ -488,11 +548,5 @@ describe('HTTP: the real source', () => {
     expect(await within(restrictionsCard()).findByText('Не удалось загрузить отпуска.', undefined, { timeout: 8000 })).toBeTruthy();
     expect(within(restrictionsCard()).queryByText('В эти 14 дней отпусков нет.')).toBeNull();
     expect(screen.getByRole('list', { name: 'Итог' })).toBeTruthy();
-  });
-
-  it('there is no way to delete an override: the API has no DELETE endpoint (a gap), the screen does not offer it', async () => {
-    const { seen } = await openHttp();
-    expect(screen.queryByRole('button', { name: /Удалить|Delete/i })).toBeNull();
-    expect(seen.some((c) => c.method === 'DELETE')).toBe(false);
   });
 });

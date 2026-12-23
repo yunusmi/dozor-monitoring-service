@@ -1,3 +1,3 @@
 // The adapter of this feature to @dozor/contracts (the boundary of T-114, app/api/contracts-boundary.test.ts). New code of the feature
 // imports the contract from here; source.ts still imports the package directly and is on the list to migrate.
-export { CreateScheduleRequest, MAX_LAYER_MEMBERS } from '@dozor/contracts/oncall';
+export { CreateScheduleRequest, MAX_LAYER_MEMBERS, MAX_LISTED_OVERRIDES, OverrideItem } from '@dozor/contracts/oncall';

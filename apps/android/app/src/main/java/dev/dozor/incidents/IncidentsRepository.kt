@@ -7,6 +7,8 @@ import dev.dozor.incidents.queue.FlushResult
 import dev.dozor.incidents.queue.OfflineQueue
 import dev.dozor.incidents.queue.QueuedAction
 import dev.dozor.incidents.queue.SendOutcome
+import dev.dozor.services.ChartWindow
+import dev.dozor.services.ResultBucket
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -74,6 +76,26 @@ class IncidentsRepository(
 
     /** [org]: the company to read it in (an alert of another company, T-415); null: the current one. */
     suspend fun get(id: String, org: String? = null): IncidentDetail = source.get(id, org)
+
+    /** T-398: the minutes of the incident's root check (the D4 sparkline). */
+    suspend fun results(checkId: String, envId: String?, window: ChartWindow): List<ResultBucket> = source.results(checkId, envId, window)
+
+    /**
+     * T-398: publishes a status-page update now, never through the offline queue (see [StatusPageRules]). It goes to the company that
+     * is current when pressed, so a switch after the press cannot move it. Runs on [scope] like [perform]: leaving the screen mid-send
+     * does not lose the answer of the call.
+     */
+    suspend fun publishStatus(attempt: PendingStatus): StatusOutcome =
+        scope.async {
+            try {
+                source.statusPage(attempt.incidentId, attempt.body(), attempt.key, company?.invoke())
+                StatusOutcome.Published
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                StatusPageLogic.outcomeOf(e)
+            }
+        }.await()
 
     /** What is waiting to be sent (for the "waiting" notes on the screens). */
     val queued get() = queue.actions

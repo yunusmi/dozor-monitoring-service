@@ -34,10 +34,22 @@ export interface CheckRun<State = null> {
 /** no_data never alerts (core), fail does. */
 export type UnknownOutcome = 'fail' | 'no_data';
 
+/**
+ * What a denial of the target is: 401, 403 to everything, refused credentials. Owner, 2026-12-23 (Q-59, T-422): a failure
+ * that alerts, never no data (an expired token must not go unnoticed). It is not a choice of the caller.
+ */
+export const DENIED_OUTCOME = 'fail' satisfies UnknownOutcome;
+
+/** Failure codes that are a denial of the whole target (see DENIED_OUTCOME). A 403 to a part is `partlyDenied`. */
+export const DENIED_CODES: ReadonlySet<string> = new Set<FailureCode>(['auth_failed', 'forbidden']);
+
 /** Q-59: what it means when a target cannot be judged. Product decisions of the owner: there are no defaults. */
 export interface OutcomeRules {
-  /** 401, 403 to everything, refused credentials (an expired token would go unnoticed with no_data). */
-  readonly denied: UnknownOutcome;
+  /**
+   * No longer a choice (T-422): a denial always fails, see DENIED_OUTCOME. Kept so that callers that still pass it compile;
+   * readOutcomes refuses anything but 'fail'.
+   */
+  readonly denied?: typeof DENIED_OUTCOME;
   /** A part of what the check needs may not be read (Kubernetes, Kafka). */
   readonly partlyDenied: UnknownOutcome;
   /** The policy of the checker refuses the address; also of brokers a cluster advertises. */
@@ -86,7 +98,8 @@ export function unknownLevel(reason: string, rules: OutcomeRules): 'failed' | 'n
   let rule = ruleOf(reason, rules) ?? rules.partlyUnreachable;
   if (NEVER_ALERTS.has(reason)) rule = 'no_data';
   else if (reason === 'forbidden' || reason === 'topic_forbidden') rule = rules.partlyDenied;
-  else if (reason === 'auth_failed') rule = rules.denied;
+  // Refused credentials, also of one broker: they are wrong everywhere (T-422).
+  else if (reason === 'auth_failed') rule = DENIED_OUTCOME;
   // A list that expires again and again is an answer of the server.
   else if (reason === 'list_expired') rule = 'fail';
   return rule === 'fail' ? 'failed' : 'no_data';
@@ -95,7 +108,7 @@ export function unknownLevel(reason: string, rules: OutcomeRules): 'failed' | 'n
 /** 2: judges the target; 1: does not, and the rules let it alert; 0: does not, and stays silent. */
 function weight(failure: CheckFailure, rules: OutcomeRules): number {
   const { code } = failure;
-  const judges = !NOT_ABOUT_TARGET.has(code) && code !== 'unsupported' && code !== 'auth_failed' && code !== 'forbidden';
+  const judges = !NOT_ABOUT_TARGET.has(code) && code !== 'unsupported' && !DENIED_CODES.has(code);
   return judges ? 2 : failedRun(failure, 0, rules).outcome === 'fail' ? 1 : 0;
 }
 
@@ -122,8 +135,8 @@ const elapsedSince = (startedAt: number): number => Math.max(0, Math.min(600_000
 /** `rules`: null as long as the rules themselves are not read (then only the caller can be wrong, which is no_data). */
 export function failedRun<State>(error: unknown, startedAt: number, rules: OutcomeRules | null): CheckRun<State> {
   const failure = toFailure(error);
-  const denied = failure.code === 'auth_failed' || failure.code === 'forbidden';
-  const rule = rules === null ? null : denied ? rules.denied : ruleOf(failure.code, rules);
+  // A whole run that was denied: 401, 403 to everything that was asked, refused credentials. Always a failure (T-422).
+  const rule = DENIED_CODES.has(failure.code) ? DENIED_OUTCOME : rules === null ? null : ruleOf(failure.code, rules);
   const noData = rule === null ? failure.isNoData : rule === 'no_data';
   return {
     outcome: noData ? 'no_data' : 'fail',
@@ -179,8 +192,10 @@ export const unknownOutcome = (field: string, value: unknown): UnknownOutcome =>
 
 export function readOutcomes(raw: unknown): OutcomeRules {
   if (!isRecord(raw)) throw new CheckFailure('options_invalid', { field: 'outcomes' });
+  // Absent, or the one value it can have: a caller that asks for no_data is refused, not silently overruled.
+  if (raw.denied !== undefined) oneOf('denied', raw.denied, [DENIED_OUTCOME]);
   return {
-    denied: unknownOutcome('denied', raw.denied),
+    denied: DENIED_OUTCOME,
     partlyDenied: unknownOutcome('partlyDenied', raw.partlyDenied),
     addressRefused: unknownOutcome('addressRefused', raw.addressRefused),
     partlyUnreachable: unknownOutcome('partlyUnreachable', raw.partlyUnreachable),

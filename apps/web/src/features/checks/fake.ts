@@ -17,6 +17,8 @@ export interface FakeOptions {
   services?: readonly ServiceInfo[];
   agents?: readonly AgentInfo[];
   secrets?: readonly SecretInfo[];
+  /** T-410: whether a secret has a value in an environment (a test through an agent refuses one without); default: every secret has. */
+  secretHasValue?: (name: string, envId: string) => boolean;
   /** Saved checks the edit mode reads (default: FAKE_CHECKS); an id that is not there answers 404. */
   checks?: readonly StoredCheck[];
   /** K4: the decisive recent result of a check in an environment (default: none in the window). */
@@ -97,6 +99,44 @@ const passed = (): TestOutcome => ({
   error: null,
 });
 
+const refused = (message: string, field: string): ApiError => new ApiError({ code: 'validation_failed', status: 400, message, field });
+
+/** The secrets a test config references by name, with the field the API names when it refuses one (checks/secrets.ts secretRefs). */
+function secretRefs(config: unknown): { readonly name: string; readonly path: string }[] {
+  if (!isObject(config)) return [];
+  const refs: { name: string; path: string }[] = [];
+  for (const [key, value] of Object.entries(config)) {
+    if (isObject(value) && typeof value['secret'] === 'string') refs.push({ name: value['secret'], path: `body.config.${key}.secret` });
+  }
+  const headers = config['headers'];
+  if (Array.isArray(headers)) {
+    headers.forEach((h: unknown, index) => {
+      if (isObject(h) && typeof h['secret'] === 'string') refs.push({ name: h['secret'], path: `body.config.headers.${String(index)}.secret` });
+    });
+  }
+  return refs;
+}
+
+/**
+ * A test through an agent as the API runs it (T-410, checks.controller agentTestOf): an agent of another company is refused on
+ * `body.run_from`, one not registered in the environment on `body.env_id`, a secret with no value there on its field (400); an agent
+ * that is not online answers `agent_offline` at once. Null: the agent runs it (the outcome is decided as for the cloud).
+ */
+function agentRefusal(body: Readonly<Record<string, unknown>>, runFrom: string, options: FakeOptions): TestOutcome | null {
+  const id = runFrom.slice('agent:'.length).toLowerCase();
+  const agent = (options.agents ?? FAKE_AGENTS).find((a) => a.id.toLowerCase() === id);
+  if (agent === undefined) throw refused('not an agent of this company', 'body.run_from');
+  const envId = typeof body['env_id'] === 'string' ? body['env_id'].toLowerCase() : '';
+  if (!agent.envIds.some((e) => e.toLowerCase() === envId)) throw refused('the agent does not run checks in this environment', 'body.env_id');
+  const known = new Set((options.secrets ?? FAKE_SECRETS).map((s) => s.name));
+  const hasValue = options.secretHasValue ?? (() => true);
+  for (const ref of secretRefs(body['config'])) {
+    if (!known.has(ref.name) || !hasValue(ref.name, envId)) throw refused('the secret has no value for this environment', ref.path);
+  }
+  if (!agent.online) return { ok: false, status: null, latencyMs: null, phases: { dns: null, tcp: null, tls: null, ttfb: null }, bodyPreview: null, assertions: [], error: 'agent_offline' };
+  return null;
+}
+
 /** Stand-in for the missing API (tests, demo mode). */
 export function createFakeCheckFormSource(options: FakeOptions = {}): FakeCheckForm {
   const calls: FakeCheckForm['calls'] = { tests: [], creates: [], updates: [], removes: [], latest: [] };
@@ -134,10 +174,13 @@ export function createFakeCheckFormSource(options: FakeOptions = {}): FakeCheckF
       calls.tests.push(body);
       await enter('test');
       // the refusals of the API (checks.controller runTestOf), before any outcome: a body outside the contract, an HTTP test without its
-      // service (T-166), a run through an agent (no test message in the agent protocol yet, T-410)
+      // service (T-166)
       if (!testBodyIsValid(body) || !isObject(body)) throw new ApiError({ code: 'validation_failed', status: 400, message: 'invalid body' });
       if (body['kind'] === 'http' && body['service_id'] === undefined) throw new ApiError({ code: 'validation_failed', status: 400, message: 'an HTTP check is tested against the address of its service', field: 'body.service_id' });
-      if (typeof body['run_from'] === 'string' && body['run_from'].startsWith('agent:')) throw new ApiError({ code: 'invalid_state', status: 409, message: 'a test through an agent is not available yet', field: 'body.run_from' });
+      if (typeof body['run_from'] === 'string' && body['run_from'].startsWith('agent:')) {
+        const answered = agentRefusal(body, body['run_from'], options);
+        if (answered !== null) return answered;
+      }
       if (options.outcome !== undefined) return options.outcome(body);
       // a heartbeat is passive: the API only says whether the schedule can fire
       if (body['kind'] === 'heartbeat') return { ok: true, status: null, latencyMs: null, phases: { dns: null, tcp: null, tls: null, ttfb: null }, bodyPreview: null, assertions: [{ name: 'schedule', ok: true }], error: null };

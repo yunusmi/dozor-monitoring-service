@@ -983,6 +983,34 @@ describe('personal notification rules', () => {
       expect(seenFromB).toEqual([{ user_id: bOwner.userId }]);
     });
 
+    it('a removal of the membership that commits while the PUT waits writes nothing and is never a foreign-key conflict', async () => {
+      const leaving = await createPerson(db);
+      await addMember(db, a, leaving, 'viewer');
+      const pending = <T>(promise: Promise<T>): Promise<'pending' | 'done'> =>
+        Promise.race([promise.then(() => 'done' as const, () => 'done' as const), new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), 500))]);
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let deleted: () => void = () => undefined;
+      const deletedRow = new Promise<void>((resolve) => (deleted = resolve));
+      const remover = db.tenant(a.orgId, async ({ query }) => {
+        await query('DELETE FROM memberships WHERE org_id = $1 AND user_id = $2', [a.orgId, leaving.userId]);
+        deleted();
+        await held;
+      });
+      await deletedRow;
+      const put = call(PATH, leaving, { method: 'PUT', body: { rules: [rule(30)], recovery: false } });
+      // the request waits on the membership row (the share lock of the rights of a change, then FOR KEY SHARE before any write)
+      expect(await pending(put)).toBe('pending');
+      release();
+      await remover;
+      const answer = await put;
+      // no member any more: the answer of any non-member (hidden company), never 409 from a foreign key of user_rules
+      expect(answer.status).toBe(404);
+      expect(errorOf(answer)['code']).toBe('not_found');
+      expect(await stored(leaving)).toEqual([]);
+      expect(await db.tenant(a.orgId, (s) => s.query('SELECT 1 FROM user_rules WHERE user_id = $1', [leaving.userId]))).toEqual([]);
+    });
+
     it('the switch goes with the membership: a member who leaves takes it along', async () => {
       const leaving = await createPerson(db);
       await addMember(db, a, leaving, 'viewer');

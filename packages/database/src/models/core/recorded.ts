@@ -235,5 +235,5 @@ export const migrations: Readonly<Record<string, string>> = {
   "0004-11-invite-teams.cjs": "e45fbddc412bfdb8476bb2a085169603438ee68079a95b8b1e7a1e4dde390502",
   "0004-13-check-cloud-pause.cjs": "d48908079a965fd3789933272879ed379c2f81ad32072d552934d360563c5ab0",
   "0004-14-environments-own-read.cjs": "2012eb0ce5573a0372ad48d48225096b949e7b104da56beb4336c710e5d80289",
-  "0004-17-user-notification-settings.cjs": "6e31d7d28ed2007ab946bb5bded57b491c2ed36736c954e6b0a59287672a7587"
+  "0004-17-user-notification-settings.cjs": "891d6a9c6a44bf7c5962f7e4721677b0fc27a0e5f96d8fab9f6965932ea12034"
 };

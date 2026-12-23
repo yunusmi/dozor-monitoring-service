@@ -91,14 +91,12 @@ export class DocumentsController {
     const wanted = ctx.body.recovery;
     // One writer of the rules of a company at a time (store.ts): a repeated PUT of the same person cannot meet a half-replaced set.
     await this.store.lockCompany(t);
+    // The rows written below reference the membership: it is locked FOR KEY SHARE before any of them. A removal that committed after the
+    // check of the request (a leave, a removal by an admin) is seen here and refused like any non-member, never a foreign-key conflict.
+    if (!(await this.store.lockMembership(t, member.userId))) throw new ApiError('forbidden', 'not allowed');
     const before = { ...userRulesAnswer(await this.store.listUserRules(t, member.userId)), recovery: await this.store.readRecovery(t, member.userId) };
     await this.store.replaceUserRules(t, member.userId, rules);
-    let recovery = before.recovery;
-    if (wanted !== undefined) {
-      recovery = await this.store.writeRecovery(t, member.userId, wanted);
-      // the membership left between the check of the request and the lock: nothing of a non-member is stored
-      if (recovery === null) throw new ApiError('forbidden', 'not allowed');
-    }
+    const recovery = wanted === undefined ? before.recovery : await this.store.writeRecovery(t, member.userId, wanted);
     const after = { ...userRulesAnswer(await this.store.listUserRules(t, member.userId)), recovery };
     await ctx.audit.record({ objectType: 'user_rules', objectId: member.userId, before, after });
     return { ...after, recovery: recoveryInForce(recovery) };

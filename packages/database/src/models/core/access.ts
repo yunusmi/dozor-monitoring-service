@@ -130,7 +130,8 @@ export const access: AreaAccess = {
       system: {},
     },
     // T-416 (migration 0004-17): the personal switches of a member in one company; written by the API only, read by the notifier too.
-    user_notification_settings: tenant(siud(['org_id', 'user_id', 'notify_recovery'], ['notify_recovery'])),
+    // No DELETE: a row goes only with its membership (the cascade of the foreign key).
+    user_notification_settings: tenant(siu(['org_id', 'user_id', 'notify_recovery'], ['notify_recovery'])),
     invites: tenant(
       siud(
         // teams (migration 0004-11, T-249): written once with the invite, no UPDATE.

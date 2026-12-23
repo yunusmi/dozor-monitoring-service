@@ -87,13 +87,16 @@ export interface AlertingStore {
   upsertTemplate(t: Tenant, event: string, channel: string, body: string): Promise<TemplateRecord>;
   listUserRules(t: Tenant, userId: string): Promise<UserRuleRecord[]>;
   replaceUserRules(t: Tenant, userId: string, rules: readonly UserRuleWrite[]): Promise<void>;
+  /**
+   * FOR KEY SHARE on the membership of a person (backend.md): the rows a personal write inserts (user_rules, user_notification_settings)
+   * reference it, so a removal that commits meanwhile is seen here, before any insert, and never surfaces as a foreign-key error. False:
+   * the person is no member of the company (any more).
+   */
+  lockMembership(t: Tenant, userId: string): Promise<boolean>;
   /** The stored M5 Recovery switch of a member (user_notification_settings, T-416); null: the member never chose (no row). */
   readRecovery(t: Tenant, userId: string): Promise<boolean | null>;
-  /**
-   * Stores the switch (insert, or update of the row), after FOR KEY SHARE on the membership the row references (backend.md). Answers
-   * the stored value, or null when the person is no member of the company any more (nothing is written).
-   */
-  writeRecovery(t: Tenant, userId: string, value: boolean): Promise<boolean | null>;
+  /** Stores the switch (insert, or update of the row) and answers the stored value. The caller holds lockMembership. */
+  writeRecovery(t: Tenant, userId: string, value: boolean): Promise<boolean>;
   /** The secrets of these names, locked FOR SHARE (a secret PATCH takes NO KEY UPDATE: a rotation waits and then sees the channel). */
   lockSecrets(t: Tenant, names: readonly string[]): Promise<Map<string, ReferencedSecret>>;
   /** Decrypted values of a secret by place; null for a value that cannot be read. */
@@ -114,7 +117,7 @@ const flagOf = (value: unknown, what: string): boolean => {
   if (typeof value !== 'boolean') throw new StoredDataError(`${what} is not a boolean`);
   return value;
 };
-const lockClause =(lock: Lock): string => (lock === 'no_key_update' ? ' FOR NO KEY UPDATE' : '');
+const lockClause = (lock: Lock): string => (lock === 'no_key_update' ? ' FOR NO KEY UPDATE' : '');
 
 const CHANNEL_COLUMNS = 'id, type, name, config, enabled, created_at';
 function channelOf(row: Row): ChannelRecord {
@@ -224,9 +227,11 @@ export function sqlAlertingStore(keyring: Keyring, logger: Logger): AlertingStor
       const [row] = await t.query('SELECT notify_recovery FROM user_notification_settings WHERE org_id = $1 AND user_id = $2', [t.orgId, userId]);
       return row === undefined ? null : flagOf(row['notify_recovery'], 'recovery switch');
     },
-    async writeRecovery(t, userId, value) {
+    async lockMembership(t, userId) {
       const member = await t.query('SELECT 1 AS member FROM memberships WHERE org_id = $1 AND user_id = $2 FOR KEY SHARE', [t.orgId, userId]);
-      if (member.length === 0) return null;
+      return member.length === 1;
+    },
+    async writeRecovery(t, userId, value) {
       const [row] = await t.query(
         `INSERT INTO user_notification_settings (org_id, user_id, notify_recovery) VALUES ($1, $2, $3)
          ON CONFLICT (org_id, user_id) DO UPDATE SET notify_recovery = EXCLUDED.notify_recovery RETURNING notify_recovery`,

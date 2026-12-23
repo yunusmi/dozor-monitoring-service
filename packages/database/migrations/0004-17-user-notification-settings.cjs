@@ -8,9 +8,11 @@
 // One row per membership (PRIMARY KEY (org_id, user_id), FOREIGN KEY to memberships like user_rules): the row belongs to the company (the
 // notifier reads those of every paged member) and goes with the membership. Written by the API only (PUT /me/notification-rules, with
 // INSERT ... ON CONFLICT DO UPDATE after FOR KEY SHARE on the membership), read by the API and the notifier of the worker (dozor_app).
-// Old code on the new schema works unchanged (nothing before T-416 reads or writes the table). Deploy order: this migration, then the API
-// and the worker (an API on the old schema fails the PUT that carries `recovery` with 42P01; a client sends it only when GET reports it,
-// and GET of the new API reads the table). Rollback: the API and the worker of before first, then down; down drops the stored choices.
+// No DELETE grant: nothing deletes a row but the cascade of its membership (run by the database, not by dozor_app), like incident_pages.
+// Old code on the new schema works unchanged (nothing before T-416 reads or writes the table). Deploy order: this migration BEFORE both the
+// API and the worker. Either of them on the old schema fails with 42P01: the new API on every GET and PUT of /me/notification-rules (it
+// reads the switch), the new worker on EVERY incident fan-out (loadPeople joins the table), so no page would go out.
+// Rollback: the API and the worker of before first, then down; down drops the stored choices.
 const { NOW, migration, rls, tenantPolicy } = require('../config/migration.cjs');
 
 module.exports = migration(__filename, {
@@ -27,7 +29,7 @@ module.exports = migration(__filename, {
        FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
      ${rls('user_notification_settings')}
      ${tenantPolicy('user_notification_settings')}
-     GRANT SELECT, INSERT (org_id, user_id, notify_recovery), UPDATE (notify_recovery), DELETE ON public.user_notification_settings TO dozor_app;`,
+     GRANT SELECT, INSERT (org_id, user_id, notify_recovery), UPDATE (notify_recovery) ON public.user_notification_settings TO dozor_app;`,
   ],
   down: ['DROP TABLE public.user_notification_settings;'],
 });

@@ -1,6 +1,24 @@
 # Status
 
-## 2026-12-23 night: where we are (read this first)
+## 2026-12-24 early morning: where we are (read this first)
+- **Tracker:** 404 done (332 CONFIGURED + 72 VERIFIED), 13 not applicable. Open: 7 in review, 1 in progress, 5 TODO, 5 BLOCKED,
+  and the 2 harness tasks (T-002, T-006).
+- **Verified overnight:** T-121 (security review closed: every finding fixed or asked), T-434 (sign-in mail limits: per-client
+  window with IPv6 /64 and /48, per-account caps, deferred resend/forgot; three security rounds), T-435 (public CORS reads only,
+  HSTS, strict STATUS_LINK_KEYS, secret header names), T-436 (key rotation runbook and re-encryption job), T-437 (one policy read
+  for manual incidents), T-439 (status-page mail share and budget), review-minor batches T-441, T-442, T-444 (demo INC-143 now
+  dated from today, audit labels).
+- **In review:** T-257 (catalog dump; approved, its catalog/extension integration run is going), T-440 (notifications minors),
+  T-446 (channel-test e-mail share; STATUS_MAIL_SLOTS default becomes 1 so 2+4+1+1 = 8 mailer sends), and the batch tasks
+  T-196, T-275, T-329, T-425 (waiting for the batch full DB run, still running). In progress: T-443 (onboarding minors).
+- **Left:** T-445 (Android minors, needs Gradle: run when RAM allows), the full gate after the merges, qa-live on the local stand.
+  New owner question: Q-146 (Redis budget for several API replicas; recommendation: park T-438 while one API process runs).
+- **New prod variables** (in `infra/prod/compose.yml` and `environment.example`): AUTH_MAIL_* (T-434), STATUS_MAIL_* (T-439);
+  a bad STATUS_LINK_KEYS (unpadded, base64url, weak) now stops API and worker at start: check the production value before the deploy.
+- **Housekeeping for the owner:** a T-446 agent left a detached scratch worktree at `C:/Users/yunus_mil/AppData/Local/Temp/t446/mut`
+  (subagents may not remove worktrees); `git worktree remove --force` it when convenient.
+
+## 2026-12-23 night (superseded by the early-morning section above)
 - **Tracker:** 395 done (332 CONFIGURED + 63 VERIFIED), 13 not applicable. Open: 4 in review, 4 in progress, 5 TODO,
   4 BLOCKED, and the 2 harness tasks.
 - **main:** the full gate is GREEN on e4e4b491 (gate-main24). This is the first full run after the evening merges.

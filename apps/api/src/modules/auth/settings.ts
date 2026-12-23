@@ -70,8 +70,8 @@ export interface AuthMailLimits {
 /**
  * The concurrent sends of the one mailer of the process: a copy of `maxConcurrentSends` in modules/mail/mailer.ts (not of this module;
  * keep the two equal). The slots of the two audiences together stay within it, so the mail of unconfirmed addresses never holds a slot
- * the mail of accounts could use. It does not reserve a slot for sign-in: the mail of status page subscriptions (modules/public) shares
- * the same mailer without a cap of its own and can take every slot of it (capping it: T-439).
+ * the mail of accounts could use. Status page subscription mail (modules/public) has its own share of the same mailer, and the public
+ * module refuses to start when the shares together exceed the mailer (T-439); alerting channel-test e-mail is not counted yet (T-446).
  */
 export const PROCESS_MAILER_SLOTS = 8;
 

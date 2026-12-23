@@ -203,12 +203,12 @@ describe('POST /incidents/{id}/postmortem/draft', () => {
     }
   });
 
-  it('the company switch: 403 ai_unavailable, nothing sent, nothing stamped', async () => {
+  it('the company switch: 409 ai_unavailable, nothing sent, nothing stamped', async () => {
     const id = await newIncident();
     await setAi(false);
     const answer = await call(`/incidents/${id}/postmortem/draft`, { method: 'POST' });
-    expect(answer.status).toBe(403);
-    expect(answer.body.error?.message).toMatch(/^ai_unavailable: /);
+    expect([answer.status, answer.body.error?.code]).toEqual([409, 'ai_unavailable']);
+    expect(answer.body.error?.message).toMatch(/company/);
     expect(model.sent).toHaveLength(0);
     const [row] = await q('SELECT ai_summary FROM incidents WHERE id = $1', [id]);
     expect(row?.['ai_summary']).toBeNull();

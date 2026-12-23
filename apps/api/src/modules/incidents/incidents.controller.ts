@@ -313,7 +313,7 @@ export class IncidentsController {
 
   /**
    * AI draft of the postmortem (T-235, draft.ts): a suggestion from this incident's own data, never stored. The rights of a save
-   * (`postmortems.manage`, the same locks), then the company switch and its region (403 `ai_unavailable: ...`), the per-incident rate
+   * (`postmortems.manage`, the same locks), then the company switch and its region (409 `ai_unavailable`), the per-incident rate
    * limit (429), the audit entry; the model is asked outside the transaction (app/probe-steps.ts, DRAFT_CAPS). A failure of the model is
    * 503 and is logged by its kind only, never with the prompt or the answer.
    */

@@ -10,7 +10,8 @@ import type { useApi } from '../../app/public';
  *  1. No postmortem yet = GET answers 404. The screen then offers "start a draft" (an empty one) and "AI draft"; nothing is stored until the first PUT.
  *  2. `POST .../postmortem/draft` (AI) RETURNS a Postmortem with the sections filled in (status `draft`). It is a SUGGESTION: the screen puts it
  *     into the editor and the person saves it with PUT. (If the server stores it already, the first PUT simply overwrites it.) The model sees only
- *     this incident's data (BUSINESS_LOGIC 11); a company that turned AI off gets 403 or 404 here and the screen says "AI is not available".
+ *     this incident's data (BUSINESS_LOGIC 11); a company that turned AI off (or whose region has no provider) gets 409 `ai_unavailable`
+ *     (T-082) and the screen says "AI is not available"; 403, 404 and 501 are still read the same way.
  *  3. The status moves by PUT {status, body, tasks}: draft -> review -> published, and review -> draft ("return for edits"). A published
  *     postmortem is read-only: the contract allows any status, but no rule says who may unpublish, so the screen does not offer it (open question).
  *  4. The contract has five text sections: summary, impact, root_cause, resolution, lessons. The mockup's "Что случилось / Почему / Что сработало хорошо"

@@ -34,11 +34,11 @@ describe('runDraft', () => {
 });
 
 describe('refusals', () => {
-  it('AI off is 403 with an ai_unavailable message naming the reason; too soon is 429 with Retry-After', () => {
-    expect(aiUnavailable('company_off')).toMatchObject({ code: 'forbidden', status: 403 });
-    expect(aiUnavailable('company_off').message).toMatch(/^ai_unavailable: .*company/);
-    expect(aiUnavailable('not_configured').status).toBe(403);
-    expect(aiUnavailable('not_configured').message).toMatch(/^ai_unavailable: .*region/);
+  it('AI off is 409 ai_unavailable with a message naming the reason; too soon is 429 with Retry-After', () => {
+    expect(aiUnavailable('company_off')).toMatchObject({ code: 'ai_unavailable', status: 409 });
+    expect(aiUnavailable('company_off').message).toMatch(/company/);
+    expect(aiUnavailable('not_configured')).toMatchObject({ code: 'ai_unavailable', status: 409 });
+    expect(aiUnavailable('not_configured').message).toMatch(/region/);
     expect(draftTooSoon(60_000)).toMatchObject({ code: 'rate_limited', status: 429, headers: { 'retry-after': '60' } });
   });
   it('the call of the model ends before the slot of the pipeline gives up on it', () => {

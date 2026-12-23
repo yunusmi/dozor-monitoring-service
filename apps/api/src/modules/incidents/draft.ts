@@ -35,12 +35,11 @@ export const draftTooSoon = (minIntervalMs: number): ApiError =>
   new ApiError('rate_limited', 'an AI draft of this incident was asked less than a minute ago', { headers: { 'retry-after': String(Math.ceil(minIntervalMs / 1000)) } });
 
 /**
- * AI off for the company or its region. 403 (the web's postmortem screen shows "AI is not available" for it, postmortem/source.ts
- * assumption 2); the message starts with `ai_unavailable` and names the reason. The contract has no `ai_unavailable` code (common is not
- * this task's): asked in the report.
+ * AI off for the company or its region: 409 `ai_unavailable` (a lasting state, not a transient failure: that one is 503 `unavailable`).
+ * The web's postmortem screen shows "AI is not available" for it; the message names the reason.
  */
 export const aiUnavailable = (reason: 'company_off' | 'not_configured'): ApiError =>
-  new ApiError('forbidden', reason === 'company_off' ? 'ai_unavailable: AI is turned off in the settings of the company' : 'ai_unavailable: AI is not set up for the region of the company');
+  new ApiError('ai_unavailable', reason === 'company_off' ? 'AI is turned off in the settings of the company' : 'AI is not set up for the region of the company');
 
 export interface DraftInput {
   readonly prompt: ReturnType<typeof postmortemPrompt>;

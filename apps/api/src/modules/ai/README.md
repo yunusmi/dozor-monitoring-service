@@ -37,4 +37,4 @@ required, and both processes need the same values. Names only here; the values l
 
 `orgs.ai_enabled` must be exactly true (else `company_off`, which wins), and the region must have a provider (else `not_configured`).
 GET `/incidents` and GET `/incidents/{id}` answer it in `ai_summary` (`{state: 'unavailable', reason}`), so the clients hide their AI
-controls; the draft answers 403 `forbidden` with a message starting `ai_unavailable:` (the contract has no `ai_unavailable` code yet).
+controls; the draft answers 409 `ai_unavailable` (a lasting state; a failure of the model is 503 `unavailable`).

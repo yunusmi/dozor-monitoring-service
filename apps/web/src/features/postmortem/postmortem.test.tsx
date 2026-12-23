@@ -344,6 +344,13 @@ describe('AI draft', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Черновик ИИ недоступен');
     expect(screen.getByText('Постмортема ещё нет')).toBeTruthy();
   });
+
+  it('409 ai_unavailable of the server (T-082) gets the same message', async () => {
+    await mount({ postmortem: null, fail: (a) => (a === 'draft' ? new ApiError({ code: 'ai_unavailable', status: 409, message: 'x' }) : null) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Черновик ИИ' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Черновик ИИ недоступен');
+    expect(screen.getByText('Постмортема ещё нет')).toBeTruthy();
+  });
 });
 
 describe('empty, loading and error', () => {

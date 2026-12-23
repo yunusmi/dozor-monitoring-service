@@ -200,7 +200,9 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
       },
       (error) => {
         aiAction.settle(error);
-        return isApiError(error) && (error.status === 403 || error.status === 404 || error.status === 501) ? 'aiUnavailable' : null;
+        // 409 ai_unavailable: AI off for the company or its region (T-082); the statuses are the earlier assumption (source.ts item 2)
+        const off = isApiError(error) && (error.code === 'ai_unavailable' || error.status === 403 || error.status === 404 || error.status === 501);
+        return off ? 'aiUnavailable' : null;
       },
     );
   };

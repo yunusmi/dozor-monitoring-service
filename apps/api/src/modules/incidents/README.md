@@ -23,7 +23,7 @@ POST /incidents/{id}/postmortem/draft              → 200 Postmortem (AI sugges
 - **AI (T-082, T-235; `draft.ts`, `../ai/README.md`).** `ai_summary` of GET one and of the list is the AI state (`summaryView` of
   `@dozor/contracts/incidents/ai`): `ready` with the summary, `pending`, `failed`, `unavailable` (company switch off or no provider for the
   region: the clients hide the AI controls), or null. Other answers (ack, resolve, ...) carry only a stored summary or null.
-  The draft: the rights and locks of a postmortem save, then the company switch and region (403 `forbidden`, message `ai_unavailable: ...`),
+  The draft: the rights and locks of a postmortem save, then the company switch and region (409 `ai_unavailable`),
   the probe slots (`DRAFT_CAPS`), one per minute per incident (429, compare-and-set of `draft_try_ms` in the AI document), the audit entry;
   the model is asked outside the transaction (app/probe-steps.ts) with only this incident's data, cleaned and fenced; a failure is 503.
   The answer is a Postmortem with status `draft` and the id of the stored postmortem (or a new id), never stored: the person saves it.
@@ -124,4 +124,4 @@ POST /incidents/{id}/postmortem/draft              → 200 Postmortem (AI sugges
 
 ## Not done
 
-- A dedicated `ai_unavailable` error code (contracts common is not T-082's): the draft answers 403 `forbidden` with an `ai_unavailable:` message.
+- Nothing open: the AI draft is built (T-235, with T-082).

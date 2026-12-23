@@ -44,7 +44,8 @@ export function useIncidentActions(source: IncidentsSource, id: string) {
         const incident = await (kind === 'ack' ? source.ack(id, holder.key()) : kind === 'escalate' ? source.escalate(id, holder.key(), expectLevel) : source.resolve(id, holder.key()));
         holder.settle();
         // the answer is the incident as it is now: show it at once, then read the events (they changed too)
-        client.setQueryData<IncidentDetailRecord>(queryKey(scope, 'incidents', 'one', id), (old) => (old === undefined ? old : { ...old, ...incident }));
+        // The AI state is answered by the detail only (source.ts item 4): the summary shown stays until the refresh below brings it.
+        client.setQueryData<IncidentDetailRecord>(queryKey(scope, 'incidents', 'one', id), (old) => (old === undefined ? old : { ...old, ...incident, ai_summary: old.ai_summary }));
         void refresh();
         return { ok: true };
       } catch (error) {

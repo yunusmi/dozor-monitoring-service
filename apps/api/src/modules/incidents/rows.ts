@@ -3,6 +3,7 @@
 // notifier's schema is @dozor/contracts/incidents IncidentNotifySchema, so both writers of an incident row write it alike. What is the
 // API's own: the answers (views, audit snapshots) and the check of every outbox payload against the notifier's schema. Pure.
 import { IncidentNotifySchema } from '@dozor/contracts/incidents';
+import { type AiAvailability, summaryView } from '@dozor/contracts/incidents/ai';
 import { INCIDENT_COLUMNS, type IncidentRow, notifyOutboxStatement, type NotifyPayload, type Statement } from '@dozor/database/incidents';
 
 export {
@@ -45,8 +46,12 @@ export function outboxStatement(orgId: string, payload: NotifyPayload): Statemen
 
 const iso = (value: unknown): string | null => (value instanceof Date && !Number.isNaN(value.getTime()) ? value.toISOString() : null);
 
-/** The contract Incident of a row read with VIEW_COLUMNS (the answer is checked by the contract after the handler). */
-export function incidentView(row: Row): Record<string, unknown> {
+/**
+ * The contract Incident of a row read with VIEW_COLUMNS (the answer is checked by the contract after the handler). `ai`: what the switch
+ * of the company and its region say (ai/availability.ts); a route that did not read them passes 'unknown' and shows only a stored summary
+ * (T-082, `summaryView`). The stored document itself (attempt stamps, errors) is never answered as it is.
+ */
+export function incidentView(row: Row, ai: AiAvailability = 'unknown'): Record<string, unknown> {
   return {
     id: row['id'],
     number: row['number'],
@@ -67,7 +72,7 @@ export function incidentView(row: Row): Record<string, unknown> {
     last_notified_at: iso(row['last_notified_at']),
     policy_id: row['policy_id'] ?? null,
     escalate_at: iso(row['escalate_at']),
-    ai_summary: row['ai_summary'] ?? null,
+    ai_summary: summaryView(row['ai_summary'], String(row['status']), ai),
   };
 }
 

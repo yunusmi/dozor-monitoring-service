@@ -5,7 +5,7 @@
 // creator SHARE, incident FOR NO KEY UPDATE, a 404 when not visible, canChange / tokenCanChange, then core decides and ONE conditional
 // UPDATE writes it; audited in the same transaction. Idempotency-Key replays are the pipeline's; a repeat without a key is a no-change
 // of core (same answer, nothing written).
-import { Controller, Inject } from '@nestjs/common';
+import { Controller, Inject, Optional } from '@nestjs/common';
 import {
   incidentsAck,
   incidentsCreate,
@@ -13,6 +13,7 @@ import {
   incidentsGet,
   incidentsList,
   incidentsNote,
+  incidentsPostmortemDraft,
   incidentsPostmortemGet,
   incidentsPostmortemPut,
   incidentsResolve,
@@ -21,9 +22,12 @@ import {
   MAX_ALERTS,
 } from '@dozor/contracts/incidents';
 import { IncidentStatus, Severity } from '@dozor/contracts/common';
+import { type AiProviders, INTERIM_AI_PARAMS } from '@dozor/contracts/incidents/ai';
 import type { Incident } from '@dozor/core/incidents';
 import { uuidv7 } from '@dozor/database/client';
-import { ApiError, Ctx, FoundationError, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
+import { ApiError, callerOf, Ctx, detached, FoundationError, LOGGER, type Logger, PROBE_SLOTS, type ProbeSlots, type RequestContext, Route } from '../../app/index.ts';
+import { AI_PROVIDERS, aiState } from '../ai/providers.ts';
+import { aiUnavailable, DRAFT_CAPS, draftAudit, draftInput, draftTooSoon, draftView, runDraft, stampDraft } from './draft.ts';
 import { tenantOf } from '../services/access.ts';
 import { companyEnvIds } from '../services/store.ts';
 import { evictSnapshots } from '../public/pages.ts';
@@ -49,12 +53,16 @@ export class IncidentsController {
   constructor(
     @Inject(LOGGER) private readonly logger: Logger,
     @Inject(REALTIME) private readonly realtime: Realtime,
+    @Inject(PROBE_SLOTS) private readonly slots: ProbeSlots,
+    // The AI module (modules/ai); an app without it has no AI (every company: not_configured).
+    @Optional() @Inject(AI_PROVIDERS) private readonly ai: AiProviders | null = null,
   ) {}
 
   @Route(incidentsList)
   async list(@Ctx() ctx: RequestContext<typeof incidentsList>): Promise<unknown> {
     const tenant = tenantOf(ctx);
     const scope = listScope(ctx, await companyEnvIds(tenant));
+    const ai = await aiState(tenant.query, tenant.orgId, this.ai);
     const { query: q } = ctx;
     const found = await listIncidents(tenant.query, tenant.orgId, {
       envIds: scope,
@@ -66,7 +74,7 @@ export class IncidentsController {
       ...(q.assignee === undefined ? {} : { assignee: q.assignee }),
       ...(q.from === undefined ? {} : { from: q.from }),
     });
-    return { items: found.rows.map(incidentView), next_cursor: found.next };
+    return { items: found.rows.map((row) => incidentView(row, ai.availability)), next_cursor: found.next };
   }
 
   @Route(incidentsGet)
@@ -80,8 +88,9 @@ export class IncidentsController {
     const childVisible = scope === null || shown.includes(String(row['env_id']));
     const events = childVisible ? await readEvents(tenant.query, tenant.orgId, id, ctx.query.events_cursor, ctx.query.events_limit) : { rows: [], next: null };
     const alerts = childVisible ? await readAlerts(tenant.query, tenant.orgId, id, MAX_ALERTS) : [];
+    const ai = await aiState(tenant.query, tenant.orgId, this.ai);
     return {
-      ...incidentView(row),
+      ...incidentView(row, ai.availability),
       events: events.rows.map(eventView),
       events_next_cursor: events.next,
       alerts: alerts.map((a) => ({ check_id: a['check_id'], first_at: iso(a['first_at']), last_at: iso(a['last_at']), count: a['count'] })),
@@ -302,6 +311,48 @@ export class IncidentsController {
     return postmortemView(saved);
   }
 
+  /**
+   * AI draft of the postmortem (T-235, draft.ts): a suggestion from this incident's own data, never stored. The rights of a save
+   * (`postmortems.manage`, the same locks), then the company switch and its region (403 `ai_unavailable: ...`), the per-incident rate
+   * limit (429), the audit entry; the model is asked outside the transaction (app/probe-steps.ts, DRAFT_CAPS). A failure of the model is
+   * 503 and is logged by its kind only, never with the prompt or the answer.
+   */
+  @Route(incidentsPostmortemDraft)
+  async postmortemDraft(@Ctx() ctx: RequestContext<typeof incidentsPostmortemDraft>): Promise<unknown> {
+    const tenant = tenantOf(ctx);
+    const { before } = await this.lockedForChange(ctx, tenant, 'postmortems.manage');
+    const { orgId, query } = tenant;
+    const incidentId = String(before['id']);
+    const envId = String(before['env_id']);
+    const ai = await aiState(query, orgId, this.ai);
+    if (ai.provider === null) throw aiUnavailable(ai.availability);
+    const provider = ai.provider;
+    // Busy slots refuse before the stamp: a refused request does not use up the minute of the incident.
+    this.slots.check(DRAFT_CAPS, orgId, callerOf(ctx.principal));
+    if (!(await stampDraft(query, orgId, incidentId, INTERIM_AI_PARAMS.minIntervalMs))) throw draftTooSoon(INTERIM_AI_PARAMS.minIntervalMs);
+    const input = await draftInput(query, orgId, incidentId, ctx.now.getTime());
+    if (input === null) throw new FoundationError('a locked incident is still there');
+    const stored = await readPostmortem(query, orgId, incidentId);
+    const answerId = stored === null ? uuidv7() : String(stored['id']);
+    await ctx.audit.record({ objectType: 'incident', objectId: incidentId, envId, after: { ai_postmortem_draft: 'asked', provider: provider.name } });
+    return detached({
+      caps: DRAFT_CAPS,
+      probe: (signal) => runDraft(provider, input, signal),
+      settle: {
+        kind: 'transaction',
+        run: async (end, step) => {
+          const outcome = end.kind === 'timed_out' ? ({ kind: 'failed', reason: 'timeout' } as const) : end.value;
+          if (outcome.kind === 'failed') {
+            this.logger.warn('ai.draft_failed', { orgId, incidentId, provider: provider.name, reason: outcome.reason });
+            throw new ApiError('unavailable', 'the AI could not build a draft now, try again later');
+          }
+          await step.audit.record({ objectType: 'incident', objectId: incidentId, envId, after: draftAudit(outcome.draft) });
+          return draftView(answerId, incidentId, outcome.draft, step.now);
+        },
+      },
+    });
+  }
+
   // ---- helpers ------------------------------------------------------------------------------------------------------------
 
   /** Releases the incidents absorbed into a root this request resolved; each one is audited and published after COMMIT. */
@@ -329,7 +380,9 @@ export class IncidentsController {
 
   /** lock.ts: the locks, seeing (404) and changing (canChange) of the stored incident of the path. */
   private lockedForChange(
-    ctx: RequestContext<typeof incidentsAck | typeof incidentsResolve | typeof incidentsEscalate | typeof incidentsNote | typeof incidentsPostmortemPut | typeof incidentsSnooze>,
+    ctx: RequestContext<
+      typeof incidentsAck | typeof incidentsResolve | typeof incidentsEscalate | typeof incidentsNote | typeof incidentsPostmortemPut | typeof incidentsPostmortemDraft | typeof incidentsSnooze
+    >,
     tenant: Tenant,
     action: IncidentAction,
     pushAction: PushAction | null = null,

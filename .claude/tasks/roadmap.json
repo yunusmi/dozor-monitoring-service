@@ -16189,7 +16189,18 @@
         "infra/prod/caddy/Caddyfile",
         "infra/prod/web/server.mjs",
         "apps/status/src/middleware.ts",
-        "packages/contracts/src/common/check-config.ts"
+        "packages/contracts/src/common/check-config.ts",
+        "apps/api/src/modules/status/status.integration.ts",
+        "apps/api/src/modules/public/public.test.ts",
+        "packages/contracts/src/checks/checks.test.ts",
+        "infra/prod/web/server.test.mjs",
+        "apps/status/src/app.test.ts",
+        "apps/worker/src/notifier/status/links.ts",
+        "apps/worker/src/notifier/status/status.test.ts",
+        "packages/crypto/src/keyring/keyring.ts",
+        "packages/crypto/src/keyring/index.ts",
+        "apps/api/src/modules/public/README.md",
+        "apps/web/src/features/checks/model.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

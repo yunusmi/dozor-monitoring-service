@@ -16748,10 +16748,54 @@
         "apps/api/src/modules/me/*.integration.ts",
         "apps/api/src/modules/me/module.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "password_changed is sent through MAIL_GATE.send('account', ...) like auth.controller.ts:377",
         "auth README Mail abuse section describes the four shares as on main",
+        "tests"
+      ],
+      "evidence": [
+        "me+auth unit 94 (after main merge), me.integration 20/20, auth security.integration 23/23 on t447a/b, typecheck/lint clean, check-diff OK"
+      ],
+      "review": "security reviewer APPROVED (follow-up T-448)",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T17:39:56.259Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate runs after the batch of night merges",
+        "review": "security reviewer APPROVED (follow-up T-448)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T17:54:07.074Z"
+      }
+    },
+    {
+      "id": "T-448",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Limit successful password changes so the account mail lane cannot be flooded (found during the T-447 review): a successful /me password change resets the attempt counter, so one signed-in account alternating two passwords enqueues 5-10 password_changed letters a second, fills the account lane (4 sends + 32 queued) and drops other accounts' reset links and password_changed notices as busy",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/me/me.controller.ts",
+        "apps/api/src/modules/me/*.test.ts",
+        "apps/api/src/modules/me/*.integration.ts",
+        "apps/api/src/modules/auth/README.md",
+        "apps/api/src/modules/auth/settings.ts",
+        "apps/api/src/modules/auth/integration-support.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "POST /me/password answers 429 beyond N successful changes per account and per client per hour (PLACEHOLDER, Q-72)",
+        "every change that happens still sends its notice (no cap on the notice)",
+        "README Mail abuse notes the account-lane queue can drop letters",
         "tests"
       ],
       "evidence": [],
@@ -16759,7 +16803,7 @@
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T17:39:56.259Z"
+      "claimedAt": "2026-12-23T17:54:21.511Z"
     }
   ]
 }

@@ -26,12 +26,13 @@ The short list of `../passwords.ts` and the other weak rules come first and stil
 
 ## Source and licence
 
-**Current state: PLACEHOLDER.** `list.data.ts` holds 8 keyboard walks typed by hand (`placeholder: true`), because the task was
-done without network access. They are not taken from a published list. The real list has to be generated before release:
+**Current state (2026-12-23):** generated from SecLists (Daniel Miessler and contributors, licence **MIT**) at commit
+`c205c36a445bff37f8e58a9ec829105cd4975c58`, file `Passwords/Common-Credentials/xato-net-10-million-passwords-1000000.txt`
+(the former `10-million-password-list-top-1000000.txt`, removed upstream as a duplicate). The list derives from Mark Burnett's
+"10 million passwords" release (2015), which he published for research. Input SHA-256
+`424a3e03a17df0a2bc2b3ca749d81b04e79d59cb7aeec8876a5a3f308d0caf51`, 46 146 entries of 12+ characters (`placeholder: false`).
 
-Recommended source: SecLists (Daniel Miessler and contributors), licence **MIT**,
-`Passwords/Common-Credentials/10-million-password-list-top-1000000.txt`. The list itself derives from Mark Burnett's
-"10 million passwords" release (2015). Check both licences again at the commit you take and write the result here.
+To rebuild (newer commit, other limit):
 
 1. Download the file at a fixed commit (replace `<commit>` with a commit SHA of `danielmiessler/SecLists`, not a branch name):
    `curl -fL -o top-1m.txt https://raw.githubusercontent.com/danielmiessler/SecLists/<commit>/Passwords/Common-Credentials/10-million-password-list-top-1000000.txt`

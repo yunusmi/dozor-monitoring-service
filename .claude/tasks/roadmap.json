@@ -16954,19 +16954,33 @@
       "owns": [
         "apps/web/src/features/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "all webhookRefusal forms of apps/api/src/modules/alerting/webhook-ports.ts map to the specific ru/en text",
         "messages no longer say port 443 only",
         "tests",
         "contracts-boundary test green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; alerting + contracts-boundary 220 tests (reviewer rerun), web 3053, typecheck, lint, gate GREEN in worktree"
+      ],
+      "review": "reviewer aac38b9b08410ce96 APPROVED (parser matches every webhookRefusal form; ports shown only after strict validation, plain React text)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-23T20:00:38.076Z"
+      "claimedAt": "2026-12-23T20:00:38.076Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate GREEN in the T-451 worktree",
+        "review": "reviewer aac38b9b08410ce96 APPROVED (parser matches every webhookRefusal form; ports shown only after strict validation, plain React text)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T20:35:14.230Z"
+      }
     }
   ]
 }

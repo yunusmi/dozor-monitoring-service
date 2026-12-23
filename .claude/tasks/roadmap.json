@@ -15963,7 +15963,12 @@
       ],
       "owns": [
         "apps/web/src/features/incidents/Context.tsx",
-        "apps/web/src/features/incidents/context.test.tsx"
+        "apps/web/src/features/incidents/Context.test.tsx",
+        "apps/web/src/features/incidents/source.ts",
+        "apps/web/src/features/incidents/contract.ts",
+        "apps/web/src/features/incidents/useContextData.ts",
+        "apps/web/src/features/incidents/useContextData.test.ts",
+        "apps/web/src/features/incidents/IncidentPage.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

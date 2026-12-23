@@ -3183,7 +3183,8 @@
         "apps/worker/src/worker.ts",
         "apps/worker/src/config.ts",
         "packages/contracts/src/common/**",
-        "apps/web/src/features/postmortem/**"
+        "apps/web/src/features/postmortem/**",
+        "apps/api/src/app/errors.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

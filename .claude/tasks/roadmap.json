@@ -3179,7 +3179,11 @@
         "apps/api/src/modules/incidents/**",
         "apps/web/src/features/incidents/**",
         "packages/contracts/src/incidents/**",
-        "packages/contracts/src/ai/**"
+        "packages/contracts/src/ai/**",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/config.ts",
+        "packages/contracts/src/common/**",
+        "apps/web/src/features/postmortem/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -7417,7 +7417,7 @@
         "apps/worker/src/incidents/deploy-link.integration.ts",
         "packages/database/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reversible migration grants dozor_app INSERT on incident_events.at",
         "catalog recorded",
@@ -15762,7 +15762,7 @@
         "apps/api/src/modules/telegram/link.integration.ts",
         "packages/database/migrations/0004-22*"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "mail through the outbox in the link transaction",
         "masked target account",
@@ -15921,7 +15921,7 @@
         "apps/api/src/modules/oncall/**",
         "apps/web/src/features/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "PATCH /schedules/{id} handoff_dow/handoff_time with a version check under the schedule lock",
         "the anchor moves by the Q-139 rule",

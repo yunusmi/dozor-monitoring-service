@@ -20,7 +20,7 @@ import {
 } from '@dozor/core/oncall';
 import { CheckKind, Severity } from '@dozor/contracts/common';
 import { type Policy, type Recipient, type StepWarning, Target } from '@dozor/contracts/policies';
-import type { LayerInput, OverrideItem, ScheduleView, SwapRequest, TimelineSegment, TimelineWarning } from '@dozor/contracts/oncall';
+import type { LayerInput, LayerSettingsVersion, OverrideItem, ScheduleView, SwapRequest, TimelineSegment, TimelineWarning } from '@dozor/contracts/oncall';
 import { ApiError } from '../../app/index.ts';
 import type { BindingRecord, LayerRecord, OverrideRecord, PolicyRecord, ScheduleRecord, SwapRecord } from './store.ts';
 import { StoredDataError } from './store.ts';
@@ -309,6 +309,41 @@ export function storedRestrictions(raw: RestrictionsInput, field: string): Reado
     out.push({ type: r.type, from: r.from, to: r.to });
   }
   return out.length === 0 ? null : out;
+}
+
+type SettingsVersion = z.output<typeof LayerSettingsVersion>;
+
+/**
+ * The version of the settings of a layer (T-387): the stored layer still has the shift length, the lag and the restrictions the client
+ * read. Restrictions are compared as the client saw them, the `restriction_list` of the answer (what core applies, in stored order):
+ * a stored element core skips was never shown, so it is not part of the version.
+ */
+export function sameSettings(layer: LayerRecord, expected: SettingsVersion): boolean {
+  if (layer.rotationDays !== expected.rotation_days || layer.offsetDays !== expected.offset_days) return false;
+  const applied = appliedRestrictions(layer.restrictions);
+  return (
+    applied.length === expected.restrictions.length &&
+    applied.every((r, i) => {
+      const e = expected.restrictions[i];
+      return e !== undefined && e.type === r.type && e.from === r.from && e.to === r.to;
+    })
+  );
+}
+
+/**
+ * The field of `PUT .../layers/{kind}/settings` an issue of core names, for the layer at `index` of the checked schedule:
+ * `layers[i].rotationDays` -> `body.rotation_days`, `layers[i].restrictions[j]` -> `body.restrictions[j]`; null for any other path
+ * (another layer, the members, the schedule-level fields: not what this request changes).
+ */
+export function settingsField(corePath: string, index: number): string | null {
+  const prefix = `layers[${String(index)}].`;
+  if (!corePath.startsWith(prefix)) return null;
+  const rest = corePath.slice(prefix.length);
+  if (rest === 'rotationDays') return 'body.rotation_days';
+  if (rest === 'offsetDays') return 'body.offset_days';
+  if (rest === 'restrictions') return 'body.restrictions';
+  const element = /^restrictions\[(\d{1,2})\]$/.exec(rest);
+  return element === null ? null : `body.restrictions[${element[1] ?? ''}]`;
 }
 
 /** The first issue of core as an error of the request. Unknown people, schedules and channels are input errors too. */

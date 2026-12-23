@@ -277,16 +277,16 @@
 | T-376 | Light theme contrast (found during T-120, Q-45): token pairs failing WCAG AA (app switcher env, notes, hints, onboarding counters, auth divider) retuned; D12 dark theme: the submit button of the new … | frontend |  | ⚙️ CONFIGURED | review r1 changes, r2 CONFIRMED; 10256358: ui 128 browser + contrast 18, web 2306, admin 56, site 23, status 115; E2E desktop-light/dark on t376a: no color-contrast violation (6 failures are D14 axe … | Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA) |
 | T-381 | BL 7 / Q1: status-page subscriptions by Telegram and webhook (today 400 unsupported), with delivery (handoff gap, coverage re-audit 2026-12-21) | backend | T-372 | ⬜ TODO |  |  |
 | T-385 | Snooze mutes only non-critical notices (owner answer Q-40); SNOOZE_INTERIM mutes critical repeats and escalation too (handoff gap, coverage re-audit 2026-12-21) | backend | T-369 | ⚙️ CONFIGURED | review r1 ACCEPT; 115b1460 worker unit 1371, escalation IT 19/19 on t385a, gate --base main GREEN |  |
-| T-387 | On-call: edit layer settings (rotation length, handover time, restrictions) - API endpoint and web R1 (handoff gap, coverage re-audit 2026-12-21) | backend | T-386, T-367 | 🔍 IN_REVIEW |  |  |
 | T-399 | iOS parity (needs a Mac): X-Dozor-Org and company picker, token refresh and server sign-out, QR sign-in, status-page update, charts, calendar, persistent offline cache, recipient guard (handoff gap, … | mobile |  | ⛔ BLOCKED |  | no Mac (owner sold it, 2026-12-14) |
 | T-401 | BL 2 / K2 traffic-found dependencies (owner answer Q-125, 2026-12-21): an unconfirmed dependency edge (source traffic) when a host:port from the agent discovery matches an address of another service … | backend |  | ⚙️ CONFIGURED | review r1 changes, r2 CONFIRMED; 425d3dee api unit 1475, agents IT 38/38 on t401a/b, gate --base main GREEN |  |
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 | T-420 | Ownership transfer hardening (owner answer Q-135, 2026-12-23; found during T-383): the transfer asks for the second factor or the password, both the old and the new owner get an e-mail through the ou… | backend | T-383 | 🔍 IN_REVIEW |  |  |
 | T-425 | E-mail the previous account when its Telegram moves to another Dozor account (owner answer Q-136, 2026-12-23; found during T-371) | backend | T-371, T-427 | ⬜ TODO |  |  |
-| T-426 | Check failure texts for auth_failed and forbidden: RU/EN user text 'доступ запрещён (401/403): проверьте или обновите токен' in the web check views and the alert template {{check.error}} (found durin… | frontend | T-419 | 🟡 IN_PROGRESS |  |  |
-| T-427 | Account notice e-mails (found during T-420 and T-371; Q-135, Q-136): outbox kinds ownership_email and telegram_moved_email (migration 0004-20 with payload CHECKs) and the worker senders | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-426 | Check failure texts for auth_failed and forbidden: RU/EN user text 'доступ запрещён (401/403): проверьте или обновите токен' in the web check views and the alert template {{check.error}} (found durin… | frontend | T-419 | 🔍 IN_REVIEW |  |  |
 | T-428 | min_locations 1 outside the check form (found during T-423, Q-20): imports IMPORT_MIN_LOCATIONS and onboarding still create checks needing 2 of fra+hel, which never confirm with one probe location in… | backend | T-423 | 🟡 IN_PROGRESS |  |  |
 | T-429 | On-call: edit the schedule handover (weekday and time) without re-creating the schedule (found during T-387 review; BUSINESS_LOGIC 5 lists 'время передачи' with the layer settings; blocked by owner q… | backend | T-387 | ⛔ BLOCKED |  | owner question Q-139 (how the rotation anchor moves when the handover changes) |
+| T-430 | Wire the account mail sender into the worker (found during T-427): NotifierDeps.accountMail and the consumer handler in notifier/core/index.ts, AccountMailSender built in worker.ts senders() when e-m… | backend | T-427, T-372 | ⬜ TODO |  |  |
+| T-431 | Alert templates fill {{check.error}} (found during T-426; the handoff template variables list check.error, the notifier never sets it): load the failing check's latest error and kind with the inciden… | backend | T-426 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -416,7 +416,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 64 — `tasks.mjs render --scope all`
+Closed: 66 — `tasks.mjs render --scope all`
 
 ## Open questions
 

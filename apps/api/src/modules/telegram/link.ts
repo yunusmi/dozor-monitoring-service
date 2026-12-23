@@ -13,8 +13,12 @@
 //  5. The last account owns a Telegram id (T-371, owner answer to the T-302 question): a claim of the id (telegram_claims, migration
 //     0004-18) lets this transaction delete the telegram contacts of exactly that id of every other account; the claim is deleted again
 //     before the commit. Its key is the id alone, so two accounts linking one Telegram account wait for each other and the later one wins.
-//     The claim comes BEFORE the own contact rows are locked: the other /start then waits on the claim holding no contact row, and the
-//     DELETE of its row cannot deadlock with it.
+//     Lock order (no cycle, T-371 review r1): the transaction claims the new id AND every Telegram id the person holds now, all in one
+//     sorted order, before it deletes or locks any contact row. A contact row of a Telegram id is only deleted (another account's) or
+//     locked (the own ones) by the holder of the claim of that id, so every wait between two /start is a wait on a claim, and claims are
+//     taken in one order. Example, a crossed swap: A holds T1, B holds T2; T2 opens A's link while T1 opens B's link. Both claim T1 first,
+//     one waits for the other, and the ids swap (A ends with T2, B with T1). Claiming only the new id would let each delete the other's
+//     row and then wait for its own row the other holds: 40P01.
 //  6. The person keeps ONE telegram contact (X1 shows one): the row of this Telegram id is refreshed, else the oldest telegram row gets the
 //     new id, else a row is inserted; further telegram rows of the person are deleted. verified_at = the time of the request.
 //  7. The use is audited (action telegram.link, object telegram_link/<link id>, source telegram, contact id, outcome and the NUMBER of
@@ -121,13 +125,34 @@ async function telegramRows(scope: UserScope<ApiModels>, lock: boolean): Promise
 }
 
 /**
- * Takes the Telegram id from every other account (step 5): the claim, the DELETE of the telegram contacts of exactly that id that are not
- * the caller's, and the count of the accounts they belonged to. The claim stays until releaseClaim, in the same transaction.
+ * What a /start can ever claim or take: the text of a positive safe integer (the CHECK of telegram_claims.telegram_id is the same).
+ * A telegram contact with another value (written past this module) is never the new id of a /start, so no other transaction deletes or
+ * waits for it, and it needs no claim.
  */
-async function claimTelegram(scope: UserScope<ApiModels>, value: string): Promise<number> {
-  const claimed = await scope.query('INSERT INTO telegram_claims (user_id, telegram_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING user_id', [scope.userId, value]);
-  // A claim outlives no transaction; one left behind (or a conflict that did not wait) would keep the id where it is: fail closed.
-  if (claimed.length !== 1) throw new FoundationError('the Telegram id could not be claimed');
+const CLAIMABLE = /^[1-9][0-9]{0,15}$/;
+
+/**
+ * The claims of one /start (step 5): the new id and every claimable id the person holds now, in one sorted order (the same in every
+ * transaction, so two /start never wait for each other in a cycle). Runs before any contact row is deleted or locked; the person's own
+ * ids cannot change meanwhile: only the person's own /start adds one (serialised by the users row), and another account deletes one only
+ * while it holds its claim. Returns the claimed ids, released again by releaseClaims in the same transaction.
+ */
+async function claimAll(scope: UserScope<ApiModels>, value: string): Promise<readonly string[]> {
+  const current = (await telegramRows(scope, false)).map((row) => row.value).filter((held) => CLAIMABLE.test(held));
+  const ids = [...new Set([value, ...current])].sort();
+  for (const id of ids) {
+    const claimed = await scope.query('INSERT INTO telegram_claims (user_id, telegram_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING user_id', [scope.userId, id]);
+    // A claim outlives no transaction; one left behind (or a conflict that did not wait) would keep the id where it is: fail closed.
+    if (claimed.length !== 1) throw new FoundationError('a Telegram id could not be claimed');
+  }
+  return ids;
+}
+
+/**
+ * Takes the Telegram id from every other account under its claim: the DELETE of the telegram contacts of exactly that id that are not
+ * the caller's, and the count of the accounts they belonged to.
+ */
+async function takeTelegram(scope: UserScope<ApiModels>, value: string): Promise<number> {
   const [taken] = await scope.query(
     `WITH gone AS (DELETE FROM user_contacts WHERE type = 'telegram' AND value = $1 AND user_id <> $2 RETURNING user_id)
      SELECT count(DISTINCT user_id)::int AS n FROM gone`,
@@ -138,9 +163,9 @@ async function claimTelegram(scope: UserScope<ApiModels>, value: string): Promis
   return accounts;
 }
 
-async function releaseClaim(scope: UserScope<ApiModels>, value: string): Promise<void> {
-  const released = await scope.query('DELETE FROM telegram_claims WHERE user_id = $1 AND telegram_id = $2 RETURNING user_id', [scope.userId, value]);
-  if (released.length !== 1) throw new FoundationError('the Telegram claim of this transaction is gone');
+async function releaseClaims(scope: UserScope<ApiModels>, ids: readonly string[]): Promise<void> {
+  const released = await scope.query('DELETE FROM telegram_claims WHERE user_id = $1 AND telegram_id = ANY ($2::text[]) RETURNING telegram_id', [scope.userId, [...ids]]);
+  if (released.length !== ids.length) throw new FoundationError('a Telegram claim of this transaction is gone');
 }
 
 export async function linkTelegram(deps: LinkDeps, message: LinkMessage, sharedBot: string): Promise<LinkOutcome> {
@@ -171,8 +196,11 @@ export async function linkTelegram(deps: LinkDeps, message: LinkMessage, sharedB
       [userId, LINK_ISSUED, LINK_OBJECT],
     );
     if (newest?.['object_id'] !== check.linkId) return { result: 'superseded' };
-    const movedFrom = await claimTelegram(scope, value);
+    const claims = await claimAll(scope, value);
+    const movedFrom = await takeTelegram(scope, value);
     const rows = await telegramRows(scope, true);
+    // the claims were taken from these very rows: an unclaimed id here would break the lock order, so it fails closed
+    if (rows.some((row) => CLAIMABLE.test(row.value) && !claims.includes(row.value))) throw new FoundationError('the telegram contacts changed while they were claimed');
     const same = rows.find((row) => row.value === value);
     const keep = same ?? rows[0];
     let contactId: string;
@@ -186,7 +214,7 @@ export async function linkTelegram(deps: LinkDeps, message: LinkMessage, sharedB
     }
     const others = rows.filter((row) => row.id !== contactId).map((row) => row.id);
     if (others.length > 0) await scope.query(`DELETE FROM user_contacts WHERE user_id = $1 AND type = 'telegram' AND id = ANY ($2::uuid[])`, [userId, others]);
-    await releaseClaim(scope, value);
+    await releaseClaims(scope, claims);
     const outcome = same === undefined ? (keep === undefined ? 'added' : 'replaced') : 'refreshed';
     // The Telegram id is personal data and the code a credential: neither is audited, nor which accounts lost the id (a count only).
     // Source telegram (Q-62 answer 5).

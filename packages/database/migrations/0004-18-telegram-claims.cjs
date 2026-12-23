@@ -13,6 +13,7 @@
 // A partial index on user_contacts (value) of the telegram rows serves the DELETE by id (the unique key starts with user_id).
 // DEPLOY NOTE: the index is built inside the transaction of the migration and blocks writes to user_contacts while it builds (a small
 // table). Old code on the new schema works unchanged (it never writes telegram_claims); the new API code needs this migration first.
+// ROLLBACK ORDER: revert the API first, then run this down (the API of T-371 fails every Telegram link without telegram_claims).
 const { USER, migration, policy, rls } = require('../config/migration.cjs');
 
 const CLAIMED = `user_contacts.type = 'telegram' AND EXISTS (SELECT 1 FROM public.telegram_claims c WHERE c.user_id = ${USER} AND c.telegram_id = user_contacts.value)`;

@@ -87,11 +87,15 @@ needs the bot settings).
   takes the Telegram id from every other Dozor account in the same transaction: a claim row `telegram_claims(user_id, telegram_id)`
   (migration 0004-18, the pattern of `device_claims`) lets this transaction read and delete the `telegram` contacts of exactly that id
   (policies `user_contacts.claim_read/claim_delete`); the claim is deleted before the commit. Its key is the id alone, so two accounts
-  linking one Telegram account wait for each other and the later one keeps it. The claim is taken before the own contact rows are locked
-  (no deadlock with the other /start). A claim that cannot be taken (one left behind) fails closed: 500, nothing changes, the code stays
-  usable. Contacts of other channels and other ids are never touched. Rows of before T-371 with one id on several accounts stay until
-  one of them links again; until then a chat «Беру» of that Telegram account is refused as ambiguous (`ack.ts`).
-  DEPLOY: migration 0004-18 before this API.
+  linking one Telegram account wait for each other and the later one keeps it. Lock order: the /start claims the new id AND every
+  Telegram id the person holds now, sorted, before it deletes or locks any contact row; a contact row of an id is only deleted or locked
+  by the holder of that id's claim, so two /start only ever wait on claims, in one order. A crossed swap (A holds T1, B holds T2, T2
+  opens A's link while T1 opens B's link) therefore waits instead of deadlocking (claiming only the new id would end in 40P01), and the
+  ids swap. A claim that cannot be taken (one left behind) fails closed: 500, nothing changes, the code stays usable. Contacts of other
+  channels and other ids are never touched. Rows of before T-371 with one id on several accounts stay until one of them links again;
+  until then a chat «Беру» of that Telegram account is refused as ambiguous (`ack.ts`).
+  DEPLOY: migration 0004-18 before this API. ROLLBACK: revert the API first, then run the down of 0004-18 (the API of T-371 refuses
+  every link without `telegram_claims`; the API before it never touches the table or the policies).
 - **Answer.** One `sendMessage` in the webhook answer, into that private chat only (the person just wrote to the bot, so the chat is
   theirs); Russian, English for an English Telegram. `linked` and `already` name the account by its masked e-mail (`maskEmail`: first
   character of the local part and of the domain, the top-level domain: `i***@e***.com`, at most 36 characters), so a person who opened

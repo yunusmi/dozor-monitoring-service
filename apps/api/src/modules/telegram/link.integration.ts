@@ -6,11 +6,13 @@
 // account that linked it last (claim of migration 0004-18), the answer names the account by its masked e-mail.
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { Global, type INestApplication, Module } from '@nestjs/common';
 import { signTelegramLinkCode, telegramWebhookSecret } from '@dozor/crypto/hmac';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DATABASE_PACKAGE, url } from '../../../test/slots.ts';
 import { appDatabase, createPerson, itModule, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase } from '../../app/index.ts';
@@ -130,6 +132,68 @@ const otherContacts = (person: Person) =>
 
 /** The Telegram claims of the person (migration 0004-18): none outside a /start. */
 const claimsOf = (person: Person) => db.user(person.userId, ({ query }) => query('SELECT telegram_id FROM telegram_claims WHERE user_id = $1', [person.userId]));
+
+type ScopeQuery = (sql: string, values?: readonly unknown[]) => Promise<Record<string, unknown>[]>;
+
+/**
+ * A transaction of `person` held open: `setup` runs, `ready` resolves, and the transaction stays open (its locks held) until `end`, which
+ * runs `teardown` and commits. Stands in for another /start between its claim and its commit.
+ */
+function holdOpen(person: Person, setup: (query: ScopeQuery) => Promise<unknown>, teardown: (query: ScopeQuery) => Promise<unknown>) {
+  let release = (): void => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let opened = (): void => undefined;
+  const isOpen = new Promise<void>((resolve) => {
+    opened = resolve;
+  });
+  const done = db.user(person.userId, async ({ query }) => {
+    await setup(query);
+    opened();
+    await gate;
+    await teardown(query);
+  });
+  const closedEarly = done.then(() => Promise.reject(new Error('the held transaction ended before it was held')));
+  return {
+    ready: Promise.race([isOpen, closedEarly]),
+    end: async (): Promise<void> => {
+      release();
+      await done;
+    },
+  };
+}
+
+interface PgClient {
+  connect(): Promise<void>;
+  query(sql: string): Promise<{ rows: { n: number }[] }>;
+  end(): Promise<void>;
+}
+
+/**
+ * Waits until `count` statements wait for a lock while inserting a Telegram claim, and returns that count. The sql guard of the database
+ * client refuses pg_* relations, so a plain connection of the same role (pg of the database package; the app role sees the statements
+ * and wait events of its own backends) polls pg_stat_activity. Red after 15 s.
+ */
+async function claimWaits(count: number): Promise<number> {
+  const { Client } = createRequire(`${DATABASE_PACKAGE}package.json`)('pg') as { Client: new (options: { connectionString: string }) => PgClient };
+  const client = new Client({ connectionString: url('dozor_app') });
+  await client.connect();
+  try {
+    const until = Date.now() + 15_000;
+    for (;;) {
+      const { rows } = await client.query(
+        "SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%INSERT INTO telegram_claims%'",
+      );
+      const n = rows[0]?.n ?? 0;
+      if (n >= count) return n;
+      if (Date.now() > until) throw new Error(`${n} of ${count} /start waited for a Telegram claim`);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  } finally {
+    await client.end();
+  }
+}
 
 const audit = (person: Person, action: string) =>
   db.user(person.userId, ({ query }) =>
@@ -467,15 +531,62 @@ describe('the last account owns a Telegram id (T-371)', () => {
     expect((await contacts(owner)).map((row) => row.value)).toEqual([String(tg)]);
   });
 
-  it('two accounts link one Telegram account at once: both are answered, exactly one keeps it, no claim is left', async () => {
+  it('another account linking the same Telegram account at the same time: this /start waits for its claim, then takes the id (the later wins)', async () => {
     const tg = tgId();
-    const [one, two] = [await withLink(), await withLink()];
-    const answers = await Promise.all([start(`/start ${one.code}`, { from: tg }), start(`/start ${two.code}`, { from: tg })]);
-    expect(answers.map((answer) => answer.body['text']).sort()).toEqual([LINKED(one.person), LINKED(two.person)].sort());
-    const held = [...(await contacts(one.person)), ...(await contacts(two.person))];
-    expect(held.map((row) => row.value)).toEqual([String(tg)]);
-    expect(await claimsOf(one.person)).toEqual([]);
-    expect(await claimsOf(two.person)).toEqual([]);
+    const other = await createPerson(db);
+    const { person, code } = await withLink();
+    // the other account's /start, held open between its claim and its commit (it links tg to itself, as linkTelegram would)
+    const holder = holdOpen(other, async (query) => {
+      await query('INSERT INTO telegram_claims (user_id, telegram_id) VALUES ($1, $2)', [other.userId, String(tg)]);
+      await query(`INSERT INTO user_contacts (user_id, id, type, value, verified_at) VALUES ($1, $2, 'telegram', $3, now())`, [other.userId, uuidv7(), String(tg)]);
+    }, (query) => query('DELETE FROM telegram_claims WHERE user_id = $1', [other.userId]));
+    await holder.ready;
+    let answered = false;
+    const answer = start(`/start ${code}`, { from: tg }).finally(() => {
+      answered = true;
+    });
+    try {
+      expect(await claimWaits(1)).toBe(1);
+      expect(answered).toBe(false);
+    } finally {
+      await holder.end();
+    }
+    expect(await answer).toEqual(reply(tg, LINKED(person)));
+    expect((await contacts(person)).map((row) => row.value)).toEqual([String(tg)]);
+    expect(await contacts(other)).toEqual([]);
+    expect((await audit(person, 'telegram.link'))[0]).toMatchObject({ diff: { after: { moved_from_accounts: 1 } } });
+    expect(await claimsOf(person)).toEqual([]);
+    expect(await claimsOf(other)).toEqual([]);
+  });
+
+  it('a crossed swap (A holds T1, B holds T2; T2 opens the link of A, T1 the link of B): both claim T1 first, no deadlock, the ids swap', async () => {
+    // consecutive ids of one length: t1 is also the smaller text, the order the claims are taken in
+    const t1 = tgId();
+    const t2 = tgId();
+    expect(String(t1) < String(t2)).toBe(true);
+    const a = await withLink();
+    const b = await withLink();
+    await plant(a.person, String(t1));
+    await plant(b.person, String(t2));
+    // a third account holds the claim of T1 open, so that both /start are seen waiting at their FIRST claim (T1, the smaller id): with
+    // only the new id claimed, the /start of T2 (A's link) would claim T2 alone and never wait here
+    const blocker = await createPerson(db);
+    const holder = holdOpen(blocker, (query) => query('INSERT INTO telegram_claims (user_id, telegram_id) VALUES ($1, $2)', [blocker.userId, String(t1)]), (query) =>
+      query('DELETE FROM telegram_claims WHERE user_id = $1', [blocker.userId]),
+    );
+    await holder.ready;
+    const answers = Promise.all([start(`/start ${a.code}`, { from: t2 }), start(`/start ${b.code}`, { from: t1 })]);
+    try {
+      expect(await claimWaits(2)).toBe(2);
+      expect(await contacts(a.person)).toHaveLength(1);
+      expect(await contacts(b.person)).toHaveLength(1);
+    } finally {
+      await holder.end();
+    }
+    expect(await answers).toEqual([reply(t2, LINKED(a.person)), reply(t1, LINKED(b.person))]);
+    expect((await contacts(a.person)).map((row) => row.value)).toEqual([String(t2)]);
+    expect((await contacts(b.person)).map((row) => row.value)).toEqual([String(t1)]);
+    for (const person of [a.person, b.person, blocker]) expect(await claimsOf(person)).toEqual([]);
   });
 
   it('a claim of the id that somebody else holds (it never outlives a transaction): fails closed, nothing is linked or moved', async () => {

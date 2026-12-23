@@ -558,3 +558,30 @@ describe('the visitor address passed on to the API (T-408)', () => {
     for (const g of gets) expect(g.forwarded).toBe('203.0.113.77');
   });
 });
+
+describe('Strict-Transport-Security (T-435)', () => {
+  /** HSTS of middleware.ts (which imports astro:middleware, so a test outside the build cannot import it). */
+  const HSTS = 'max-age=31536000';
+  const hsts = async (origin: string, path: string, proto?: string): Promise<string | null> =>
+    (await fetch(`${origin}${path}`, { redirect: 'manual', headers: proto === undefined ? {} : { 'x-forwarded-proto': proto } })).headers.get('strict-transport-security');
+
+  it('behind a listed proxy that says https: one year for exactly this host, on pages, errors and the 404 alike', async () => {
+    for (const path of ['/all-good', '/acme/subscribe', '/acme/subscription', '/made-up-hsts']) {
+      expect(await hsts(proxiedBase, path, 'https'), path).toBe(HSTS);
+    }
+    // the right-most entry is the listed proxy's own word; blanks and case do not matter
+    expect(await hsts(proxiedBase, '/all-good', 'http, https')).toBe(HSTS);
+    expect(await hsts(proxiedBase, '/all-good', ' HTTPS ')).toBe(HSTS);
+  });
+
+  it('never over plain HTTP: no proto, http, a last entry of http, an oversized header', async () => {
+    for (const proto of [undefined, 'http', 'https, http', 'httpsx', `${'x'.repeat(300)},https`]) {
+      expect(await hsts(proxiedBase, '/all-good', proto), String(proto).slice(-20)).toBeNull();
+    }
+  });
+
+  it('a visitor that is no listed proxy cannot ask for it with its own X-Forwarded-Proto', async () => {
+    expect(await hsts(base, '/all-good', 'https')).toBeNull();
+    expect(await hsts(base, '/all-good')).toBeNull();
+  });
+});

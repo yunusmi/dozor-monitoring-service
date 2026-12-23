@@ -259,9 +259,19 @@ describe('public status API', () => {
         expect(text).not.toContain(owner.email);
       }
     }
+    // T-435: CORS for reads only. A preflight for POST gets no CORS header (the browser never sends the subscribe request); one for
+    // GET gets GET and HEAD; a POST answer carries no allow-origin.
     const pre = await fetch(`${base}/public/v1/${slug}/subscribe`, { method: 'OPTIONS', headers: { origin: 'https://widget.example', 'access-control-request-method': 'POST' } });
     expect(pre.status).toBe(204);
-    expect(pre.headers.get('access-control-allow-methods')).toContain('POST');
+    expect(pre.headers.get('access-control-allow-origin')).toBeNull();
+    expect(pre.headers.get('access-control-allow-methods')).toBeNull();
+    const read = await fetch(`${base}/public/v1/${slug}/status`, { method: 'OPTIONS', headers: { origin: 'https://widget.example', 'access-control-request-method': 'GET' } });
+    expect(read.status).toBe(204);
+    expect(read.headers.get('access-control-allow-origin')).toBe('*');
+    expect(read.headers.get('access-control-allow-methods')).toBe('GET, HEAD');
+    const posted = await fetch(`${base}/public/v1/${slug}/subscribe`, { method: 'POST', headers: { origin: 'https://widget.example', 'content-type': 'application/json' }, body: '{}' });
+    expect(posted.status).toBeGreaterThanOrEqual(400);
+    expect(posted.headers.get('access-control-allow-origin')).toBeNull();
   });
 
   it('incidents (cached 30 s), badge, RSS', async () => {

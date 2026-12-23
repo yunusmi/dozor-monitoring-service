@@ -6,7 +6,7 @@ import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { configFrom, createServer, fileOf, ServerConfigError } from './server.mjs';
+import { configFrom, createServer, fileOf, HSTS, ServerConfigError, viaHttps } from './server.mjs';
 
 const CSP = "default-src 'none'; script-src 'self'; frame-ancestors 'none'";
 
@@ -88,7 +88,12 @@ describe('static server', () => {
       req.on('end', () => {
         seen.push({ method: req.method, url: req.url, headers: req.headers, body: Buffer.concat(chunks).toString('utf8') });
         // a header named in Connection is hop-by-hop for this connection only (RFC 9110 7.6.1)
-        const extra = req.url === '/api/connection-listed' ? { connection: 'x-hop, keep-alive', 'x-hop': 'private' } : {};
+        const extra =
+          req.url === '/api/connection-listed'
+            ? { connection: 'x-hop, keep-alive', 'x-hop': 'private' }
+            : req.url === '/api/upstream-hsts'
+              ? { 'strict-transport-security': 'max-age=1' }
+              : {};
         res.writeHead(201, { 'content-type': 'application/json', 'set-cookie': 'sid=1; HttpOnly', 'x-api': 'yes', ...extra });
         res.end('{"ok":true}');
       });
@@ -212,6 +217,44 @@ describe('static server', () => {
     const res = await get(port, '/api/v1/x');
     assert.equal(res.status, 502);
     assert.equal(res.headers['cache-control'], 'no-store');
+    // T-435: the error answer of an HTTPS request carries HSTS too
+    assert.equal((await get(port, '/api/v1/x', { headers: { 'x-forwarded-proto': 'https' } })).headers['strict-transport-security'], HSTS);
+  });
+
+  it('HSTS (T-435): one year, this host only, on every answer to a request the nearest proxy says came over HTTPS', async () => {
+    assert.equal(HSTS, 'max-age=31536000');
+    const port = await start({ SPA: 'off', PROXY_TARGET: `http://127.0.0.1:${upstreamPort}`, PROXY_PREFIXES: '/api/' });
+    const hsts = async (path, headers = {}, method = 'GET') => (await get(port, path, { method, headers })).headers['strict-transport-security'];
+    const https = { 'x-forwarded-proto': 'https' };
+    // plain HTTP (no proxy, or the proxy says http): never (RFC 6797 7.2)
+    assert.equal(await hsts('/'), undefined);
+    assert.equal(await hsts('/', { 'x-forwarded-proto': 'http' }), undefined);
+    assert.equal(await hsts('/api/v1/x'), undefined);
+    // static, 404, 405, proxied
+    assert.equal(await hsts('/', https), HSTS);
+    assert.equal(await hsts('/missing.js', https), HSTS);
+    assert.equal(await hsts('/', https, 'POST'), HSTS);
+    assert.equal(await hsts('/api/v1/x', https), HSTS);
+    // the API's own value is replaced over HTTPS and left alone otherwise
+    assert.equal(await hsts('/api/upstream-hsts', https), HSTS);
+    assert.equal(await hsts('/api/upstream-hsts'), 'max-age=1');
+    // the bad request answer of a target that is not a path
+    const bad = await raw(port, 'GET http://x/ HTTP/1.1\r\nHost: x\r\nX-Forwarded-Proto: https\r\nConnection: close\r\n\r\n');
+    assert.match(bad, /^HTTP\/1\.1 400 /);
+    assert.match(bad, /strict-transport-security: max-age=31536000/i);
+  });
+
+  it('viaHttps reads the right-most X-Forwarded-Proto entry (the nearest proxy), bounded, or a TLS socket', () => {
+    const of = (headers, encrypted = false) => viaHttps({ headers, socket: { encrypted } });
+    assert.equal(of({}), false);
+    assert.equal(of({}, true), true);
+    assert.equal(of({ 'x-forwarded-proto': 'https' }), true);
+    assert.equal(of({ 'x-forwarded-proto': ' HTTPS ' }), true);
+    assert.equal(of({ 'x-forwarded-proto': 'http, https' }), true);
+    assert.equal(of({ 'x-forwarded-proto': 'https, http' }), false);
+    assert.equal(of({ 'x-forwarded-proto': 'httpsx' }), false);
+    assert.equal(of({ 'x-forwarded-proto': '' }), false);
+    assert.equal(of({ 'x-forwarded-proto': `${'x'.repeat(300)},https` }), false);
   });
 
   it('pipes a WebSocket upgrade under WS_PREFIXES and refuses it elsewhere', async () => {

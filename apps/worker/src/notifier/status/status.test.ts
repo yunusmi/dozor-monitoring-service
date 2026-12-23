@@ -87,6 +87,19 @@ describe('links', () => {
     expect(publicOrigin('http://127.0.0.1:4321')).toBe('http://127.0.0.1:4321');
     expect(publicOrigin('not a url')).toBeNull();
   });
+
+  it('STATUS_LINK_KEYS by the rules of the API (T-435): canonical base64, at least 32 random bytes; the position, never a value', () => {
+    const text = randomBytes(32).toString('base64');
+    expect(readLinkKeys(` ${text} , ${randomBytes(40).toString('base64')}`)).toHaveLength(2);
+    expect(() => readLinkKeys(`${text.slice(0, 10)}!${text.slice(10)}`)).toThrow(/^STATUS_LINK_KEYS: key 1 is not canonical base64$/);
+    expect(() => readLinkKeys(text.replace(/=+$/, ''))).toThrow(/key 1 is not canonical/);
+    expect(() => readLinkKeys(`${text},,${text}`)).toThrow(/key 2 is not canonical/);
+    expect(() => readLinkKeys(`${text},${randomBytes(31).toString('base64')}`)).toThrow(/key 2 is shorter than 32 bytes/);
+    expect(() => readLinkKeys(`${text},${Buffer.alloc(32, 7).toString('base64')}`)).toThrow(/key 2 is not random/);
+    expect(() => readLinkKeys(Buffer.from('correct horse battery staple 2026!').toString('base64'))).toThrow(/key 1 is not random/);
+    expect(() => readLinkKeys(Array.from({ length: 5 }, () => text).join(','))).toThrow(/at most 4 keys/);
+    expect(() => readLinkKeys(`${text.slice(0, 20)}*${text.slice(20)}`)).not.toThrow(new RegExp(text.slice(0, 20).replace(/[+/=]/g, '.')));
+  });
 });
 
 describe('texts', () => {

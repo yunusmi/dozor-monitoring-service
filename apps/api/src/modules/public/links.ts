@@ -14,9 +14,11 @@
 //     A new first key adds one more hash per subscriber; hashes of earlier keys stay, so their links keep working after the key is gone.
 //     It does not expire.
 // v1 (T-090 to T-270, verify only): `v1.<payload>.<mac>`, payload = purpose, page id, subscriber id, issue time (seconds), MAC =
-// HMAC-SHA256 under a key of STATUS_LINK_KEYS (PROVISIONAL name, Q-24: comma-separated base64 keys of at least 32 bytes, all verify).
-// Links of mails sent before T-270 keep working while the key that signed them is listed; they are found by the slug of the path.
+// HMAC-SHA256 under a key of STATUS_LINK_KEYS (PROVISIONAL name, Q-24: comma-separated canonical base64 keys of at least 32 bytes,
+// all verify; readLinkKeys). Links of mails sent before T-270 keep working while the key that signed them is listed; they are
+// found by the slug of the path.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { isWeakKey } from '@dozor/crypto/keyring';
 
 export const LINK_PURPOSES = { confirm: 1, unsubscribe: 2 } as const;
 export type LinkPurpose = keyof typeof LINK_PURPOSES;
@@ -39,14 +41,25 @@ export class LinkKeyError extends Error {
   override readonly name = 'LinkKeyError';
 }
 
-/** The keys of STATUS_LINK_KEYS; null when the variable is not set. The message names the variable, never a value. */
+/**
+ * The keys of STATUS_LINK_KEYS; null when the variable is not set. Each key is the canonical base64 of at least MIN_KEY_BYTES bytes
+ * (padding included, as `openssl rand -base64 32` prints it): Buffer.from skips what it cannot decode, so `abc!def` or a key cut in
+ * half would otherwise become a shorter key without a word. A key that is not random bytes (a placeholder, a padded or a typed
+ * password: isWeakKey) is refused too: the rules of the keyring of @dozor/crypto. The worker's copy has the same rules
+ * (apps/worker/src/notifier/status/links.ts). The message names the variable and the position of the key, never a value.
+ */
 export function readLinkKeys(value: string | undefined): Buffer[] | null {
   if (value === undefined || value.trim() === '') return null;
-  const keys = value.split(',').map((part) => Buffer.from(part.trim(), 'base64'));
-  if (keys.length > MAX_KEYS || keys.some((key) => key.length < MIN_KEY_BYTES)) {
-    throw new LinkKeyError(`STATUS_LINK_KEYS: at most ${String(MAX_KEYS)} base64 keys of at least ${String(MIN_KEY_BYTES)} bytes`);
-  }
-  return keys;
+  const parts = value.split(',');
+  if (parts.length > MAX_KEYS) throw new LinkKeyError(`STATUS_LINK_KEYS: at most ${String(MAX_KEYS)} keys`);
+  return parts.map((part, index) => {
+    const text = part.trim();
+    const key = Buffer.from(text, 'base64');
+    if (text === '' || key.toString('base64') !== text) throw new LinkKeyError(`STATUS_LINK_KEYS: key ${String(index + 1)} is not canonical base64`);
+    if (key.length < MIN_KEY_BYTES) throw new LinkKeyError(`STATUS_LINK_KEYS: key ${String(index + 1)} is shorter than ${String(MIN_KEY_BYTES)} bytes`);
+    if (isWeakKey(key)) throw new LinkKeyError(`STATUS_LINK_KEYS: key ${String(index + 1)} is not random (openssl rand -base64 32)`);
+    return key;
+  });
 }
 
 const uuidBytes = (id: string): Buffer | null => (UUID.test(id) ? Buffer.from(id.replaceAll('-', ''), 'hex') : null);

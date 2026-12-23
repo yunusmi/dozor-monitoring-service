@@ -16,7 +16,7 @@ import {
   MAX_INTERVAL_S,
   MIN_INTERVAL_S,
   KAFKA_SASL,
-  SENSITIVE_HEADERS,
+  isSensitiveHeaderName,
   createBodyIsValid,
   firstIssuePath,
   jsonEqual,
@@ -413,7 +413,8 @@ function finishKind(kind: CheckKind, v: Values, config: Config, errors: Record<s
 // ---- http ----
 
 function isSensitive(name: string): boolean {
-  return (SENSITIVE_HEADERS as readonly string[]).includes(name.trim().toLowerCase());
+  // T-435: the same rule as the server (contracts), so new credential header names are refused here too.
+  return isSensitiveHeaderName(name.trim());
 }
 
 /** Headers go to the config as `{k, v}` or `{k, secret, prefix?}`; a header that would be a credential only takes a secret. */

@@ -30,7 +30,8 @@
   - First run: 44 of 56 passed. The 12 failures were one defect: axe serious label-content-name-mismatch on screen 28, from T-387.
   - T-452 fixed it, and the R1 on-call rerun passed 12 of 12.
   - This is viewport emulation in Chromium, not an OS simulator or a device.
-  - Not covered here: the Android emulator pass, including the T-445 check that closing M8 returns to Profile, and iOS (no Mac).
+  - Not covered here: the Android emulator pass, including the T-445 check that closing M8 returns to Profile (the SDK has the emulator
+    and the android-36 image but no AVD; creating one needs the owner's OK), and iOS (no Mac).
 - **Then:** green full DB run (T-449) → deploy (owner) → T-122. Open owner question Q-146 (Redis budget; recommendation: park T-438).
 - **New prod variables** in `infra/prod/compose.yml` and `environment.example`: AUTH_MAIL_*, STATUS_MAIL_*, CHANNEL_TEST_MAIL_SLOTS,
   AUTH_PASSWORD_CHANGES_*. The four mail shares together must not exceed 8 (default 2+4+1+1). Check STATUS_LINK_KEYS before the deploy:

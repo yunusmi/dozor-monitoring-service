@@ -15430,20 +15430,33 @@
       "owns": [
         "packages/checkers/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "every infrastructure checker maps a full 401/403 to a failure with a clear reason",
         "partial 403 unchanged",
         "tests"
       ],
       "evidence": [
-        "58ee7744; checkers 3267 tests, lint, typecheck; agent and worker typecheck; check-diff OK 9 files"
+        "58ee7744; checkers 3267 tests, lint, typecheck; agent and worker typecheck; check-diff OK 9 files",
+        "merged; checkers 3267 by the executor, 1075 re-run by the reviewer; agent and worker typecheck"
       ],
-      "review": null,
+      "review": "reviewer opus: APPROVED, minors only",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T10:32:37.352Z"
+      "claimedAt": "2026-12-23T10:32:37.352Z",
+      "verification": {
+        "gate": null,
+        "waived": "main gate runs batched after this wave; targeted suites green",
+        "review": "reviewer opus: APPROVED, minors only",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T10:52:26.659Z"
+      }
     },
     {
       "id": "T-423",
@@ -15518,6 +15531,34 @@
         "mail through the outbox in the link transaction",
         "masked target account",
         "no Telegram id in the mail or logs",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-426",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Check failure texts for auth_failed and forbidden: RU/EN user text 'доступ запрещён (401/403): проверьте или обновите токен' in the web check views and the alert template {{check.error}} (found during T-422; Q-59 asks that an expired token is not missed)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-419"
+      ],
+      "owns": [
+        "apps/web/src/features/checks/**",
+        "apps/worker/src/checks/result.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "web shows the text for both codes",
+        "alert text renders it instead of the raw code",
+        "RU/EN",
         "tests"
       ],
       "evidence": [],

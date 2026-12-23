@@ -206,12 +206,13 @@ const isRefusedForRights = (error: unknown): boolean =>
 export type DeleteProblem = 'gone' | 'forbidden' | 'unknown' | 'other';
 
 /**
- * A failed `DELETE`. `gone` (404) is what was wanted: deleted by someone else, or by the first attempt whose answer was lost. A repeat
- * after `unknown` is safe: it answers 204 or 404.
+ * A failed `DELETE`. `gone` (404 `not_found` of the API) is what was wanted: deleted by someone else, or by the first attempt whose
+ * answer was lost. A repeat after `unknown` is safe: it answers 204 or 404. A 404 with any other code (a proxy, a route the API does
+ * not know) says nothing about the object: a refusal, never "deleted".
  */
 export function readDeleteProblem(error: unknown): DeleteProblem {
   if (outcomeUnknown(error)) return 'unknown';
-  if (isApiError(error, 'not_found') || (isApiError(error) && error.status === 404)) return 'gone';
+  if (isApiError(error, 'not_found')) return 'gone';
   if (isRefusedForRights(error)) return 'forbidden';
   return 'other';
 }

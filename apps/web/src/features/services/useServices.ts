@@ -64,7 +64,8 @@ const FIRST_PAGE: string | null = null;
  * The query resource of the history: its own, not `services`. Server events invalidate `services` on every `check.result` (app/api/
  * invalidation.ts), and a refetch of an infinite query reads every loaded batch again (up to `HISTORY_BATCH.maxRequests` each) from an
  * endpoint that is costly until T-349 adds its indexes. No event names this resource: the history is read again when it is older
- * than `HISTORY_STALE_MS` and the tab is opened or the window regains focus, or by the retry of an error.
+ * than `HISTORY_STALE_MS` and the tab is opened or the window regains focus, by the retry of an error, and after a change made here
+ * (`useRefreshServices`, a deploy marked in K5, a check saved or deleted in K1), which is rare.
  */
 export const HISTORY_RESOURCE = 'service-history';
 export const HISTORY_STALE_MS = 60_000;
@@ -83,13 +84,43 @@ export function useHistory(source: ServicesSource, id: string, envId: string | n
   });
 }
 
-/** Refreshes every services query of the company (all environments): a change to one service shows in every list that holds it. */
+const REFRESHED: readonly unknown[] = ['services', 'checks', HISTORY_RESOURCE];
+
+/**
+ * Refreshes every services query of the company (all environments), its checks and the history of its services: a change to one
+ * service or check shows in every list that holds it and in the timeline of K6.
+ */
 export function useRefreshServices(): () => Promise<void> {
   const client = useQueryClient();
   const { company } = useSession();
   const orgId = company?.id ?? '';
   return useCallback(
-    () => client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'dozor' && q.queryKey[1] === orgId && (q.queryKey[3] === 'services' || q.queryKey[3] === 'checks') }),
+    () => client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'dozor' && q.queryKey[1] === orgId && REFRESHED.includes(q.queryKey[3]) }),
+    [client, orgId],
+  );
+}
+
+const isServiceList = (key: readonly unknown[], orgId: string): boolean => key[0] === 'dozor' && key[1] === orgId && key[3] === 'services' && key[4] === 'list';
+
+/**
+ * The lists of services of the company (every environment) after a delete of one service: `drop` takes it out of what is cached at
+ * once, so a list shown before the next read never offers a link to it; `reread` reads the lists again. Neither touches the screen
+ * of the service itself, which would answer 404 under its open dialog.
+ */
+export function useServiceLists(): { drop: (id: string) => Promise<void>; reread: () => Promise<void> } {
+  const client = useQueryClient();
+  const { company } = useSession();
+  const orgId = company?.id ?? '';
+  return useMemo(
+    () => ({
+      drop: async (id: string): Promise<void> => {
+        const predicate = (q: { queryKey: readonly unknown[] }): boolean => isServiceList(q.queryKey, orgId);
+        // a read already under way, started before the delete, would put the service back when it lands
+        await client.cancelQueries({ predicate });
+        client.setQueriesData<readonly ServiceRow[]>({ predicate }, (rows) => rows?.filter((r) => r.id !== id));
+      },
+      reread: () => client.invalidateQueries({ predicate: (q) => isServiceList(q.queryKey, orgId) }),
+    }),
     [client, orgId],
   );
 }

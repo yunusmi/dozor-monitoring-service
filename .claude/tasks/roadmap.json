@@ -15207,14 +15207,16 @@
         "apps/worker/src/notifier/fanout*.test.ts",
         "apps/worker/src/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "migration reversible with RLS and grants",
         "GET answers recovery and PUT stores it, audited",
         "the worker skips recovery for a person who switched it off, company channels unaffected",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "a91d84e1; migration up/down/up on t416a; db 629, api alerting 99, worker notifier 617 unit; alerting.integration 43, notifier.integration 12, db catalog+models+rls 1763; gate --skip-native GREEN"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

@@ -26,18 +26,11 @@ describe('janitor parameters', () => {
     // technical (T-358): an hour past the 24 h of a key
     expect(IDEMPOTENCY_KEYS_GRACE_MS).toBe(3_600_000);
     expect('heartbeatRunsRetentionMs' in ANSWERED_JANITOR_PARAMS).toBe(false);
-    // Q-62 item 3 (T-329): the audit log a year; the outbox window is open, so no value of it is answered
+    // Q-62 item 3 (T-329): the audit log a year; no outbox window at all (Q-141: finished outbox rows are kept forever)
     expect(AUDIT_LOG_RETENTION_MS).toBe(365 * 86_400_000);
     expect(ANSWERED_JANITOR_PARAMS.auditLogRetentionMs).toBe(AUDIT_LOG_RETENTION_MS);
-    expect('outboxRetentionMs' in ANSWERED_JANITOR_PARAMS).toBe(false);
+    expect(Object.keys(ANSWERED_JANITOR_PARAMS).some((key) => /outbox/i.test(key))).toBe(false);
     expect(checkJanitorParams(valid)).toEqual(valid);
-  });
-
-  it('the open outbox window (T-329): absent or null turns the outbox pruning off, a window is taken as given', () => {
-    expect(checkJanitorParams(valid).outboxRetentionMs).toBeUndefined();
-    expect(checkJanitorParams({ ...valid, outboxRetentionMs: null }).outboxRetentionMs).toBeNull();
-    expect(checkJanitorParams({ ...valid, outboxRetentionMs: DAY_MS }).outboxRetentionMs).toBe(DAY_MS);
-    expect(checkJanitorParams({ ...valid, outboxRetentionMs: 3650 * DAY_MS }).outboxRetentionMs).toBe(3650 * DAY_MS);
   });
 
   it('keeps at least the window the engine may read: 3 x the largest flap_m', () => {
@@ -67,6 +60,7 @@ describe('janitor parameters', () => {
     ['heartbeatRunsRetentionMs', -30 * DAY_MS],
     ['heartbeatRunsRetentionMs', null],
     ['endedTokensRetentionMs', 0],
+    ['endedTokensRetentionMs', 90 * DAY_MS - 1],
     ['endedTokensRetentionMs', 3651 * DAY_MS],
     // never inside the restore window of an archived environment
     ['archivedEnvPurgeAfterMs', ARCHIVED_ENV_PURGE_AFTER_MS - 1],
@@ -81,12 +75,6 @@ describe('janitor parameters', () => {
     ['auditLogRetentionMs', AUDIT_LOG_RETENTION_MS - 1],
     ['auditLogRetentionMs', Number.NaN],
     ['auditLogRetentionMs', undefined],
-    // a NaN or a unit mistake must not silently delete everything or nothing
-    ['outboxRetentionMs', Number.NaN],
-    ['outboxRetentionMs', 0],
-    ['outboxRetentionMs', DAY_MS - 1],
-    ['outboxRetentionMs', 3651 * DAY_MS],
-    ['outboxRetentionMs', '30'],
   ];
   it.each(wrong)('refuses %s = %s', (field, value) => {
     expect(() => checkJanitorParams({ ...valid, [field]: value })).toThrow(new RegExp(field));

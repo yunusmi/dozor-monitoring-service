@@ -14,7 +14,6 @@ import {
   PRUNE_ACCOUNT_TOKENS_SQL,
   PRUNE_AUDIT_LOG_SQL,
   PRUNE_HEARTBEAT_RUNS_SQL,
-  PRUNE_OUTBOX_SQL,
   PURGE_DEPLOYS_SQL,
   PURGE_SECRET_VALUES_SQL,
 } from './statements.ts';
@@ -33,7 +32,6 @@ import {
   pruneHeartbeatRuns,
   pruneIdempotencyKeys,
   pruneInvites,
-  pruneOutbox,
   pruneRounds,
   purgeArchivedEnv,
   purgeArchivedEnvStep,
@@ -215,7 +213,6 @@ describe('the delete steps', () => {
       (t) => [`pruneAccountTokens ${t.table}`, (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneAccountTokens(q, t, c, l)] as const,
     ),
     ['pruneAuditLog', (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneAuditLog(q, ORG, c, l)],
-    ['pruneOutbox', (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneOutbox(q, c, l)],
   ] as const;
   /** No UPDATE right for a row lock: these DELETEs lock their rows themselves (statements.ts). */
   const withoutRowLock: readonly string[] = [
@@ -252,6 +249,8 @@ describe('the delete steps', () => {
       // the DELETE re-checks the row it locked (d.), not the snapshot of the CTE
       expect(sql).toMatch(/AND least\(d\.expires_at(, d\.(used_at|revoked_at|consumed_at))+\) < \$1/);
     }
+    // a used (rotated) refresh token has not ended: its reuse ends the session (T-329 security review)
+    expect(PRUNE_ACCOUNT_TOKENS_SQL.refresh_tokens).not.toMatch(/used_at/);
     // the five tables of the task, refresh tokens before sessions (a session takes its tokens with it)
     expect(ACCOUNT_TOKEN_TABLES.map((t) => t.table)).toEqual(['refresh_tokens', 'sessions', 'password_reset_tokens', 'pairing_codes', 'email_codes']);
   });
@@ -271,14 +270,6 @@ describe('the delete steps', () => {
       await expect(pruneAuditLog(none.query, org, cutoff, 500)).rejects.toThrow(RangeError);
       expect(none.calls).toHaveLength(0);
     }
-  });
-
-  it('the outbox (T-329) keeps pending rows, rows a pending delivery reads as its parent, and children of a pending parent', () => {
-    expect(PRUNE_OUTBOX_SQL).toMatch(/WHERE o\.status <> 'pending' AND o\.created_at < \$1/);
-    expect(PRUNE_OUTBOX_SQL).toMatch(/c\.payload->>'source' = 'delivery' AND c\.payload->>'parent' = o\.id::text\s+AND c\.status = 'pending'/);
-    expect(PRUNE_OUTBOX_SQL).toMatch(/p\.status = 'pending'\s+AND p\.id = CASE WHEN o\.payload->>'parent' ~ '\^\[0-9\]\{1,18\}\$' THEN/);
-    expect(PRUNE_OUTBOX_SQL).toMatch(/d\.status <> 'pending' AND d\.created_at < \$1/);
-    expect(PRUNE_OUTBOX_SQL).toMatch(/ORDER BY o\.created_at, o\.org_id, o\.id/);
   });
 
   it.each(steps)('%s refuses an invalid cutoff or limit before any statement', async (_, step) => {

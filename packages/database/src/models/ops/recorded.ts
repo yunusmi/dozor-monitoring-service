@@ -206,7 +206,7 @@ export const recorded: Recorded = {
     "public.check_round_verdict_once()": "b13504a13087dc20b280a1c772abd41462e12dfdd10b09759e690178b09fade7",
     "public.check_service_ids()": "69c090ec3863483d8b7492b61ce69ab598867fe2816328e499b7e132b8026212",
     "public.check_subscriber_components()": "026fc759f2d0ce96368c0ff7c970fde58b50911e795d5bc15b820d2d08d2b9a8",
-    "public.outbox_delete_realtime_only()": "4fc3b565ce4cbce7c563e47da8cc63e07924803c6718bb32b0881f9d69e11da9",
+    "public.outbox_delete_realtime_only()": "c52dc8cbac3353c30f90e21c6f5f18dcbda9344d09b75a60c8c3dadee45d62a8",
     "public.reset_domain_verification()": "f08de7f756c2c21a4894bbae505e2656b8ad6847b01fb34aef2ba44b26a98cdf"
   },
   "triggers": {

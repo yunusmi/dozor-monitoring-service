@@ -42,7 +42,6 @@ import {
   pruneHeartbeatRuns,
   pruneIdempotencyKeys,
   pruneInvites,
-  pruneOutbox,
   pruneRounds,
   purgeArchivedEnv,
   type Query,
@@ -1121,7 +1120,7 @@ describe('expired idempotency keys (T-358)', () => {
   });
 });
 
-// ---- T-329 (migration 0004-19): ended account tokens, the audit log and finished outbox rows, as dozor_system ----
+// ---- T-329 (migration 0004-19): ended account tokens and the audit log as dozor_system; the outbox is kept (Q-141) ----
 const sysNow = (): Promise<number> =>
   sysQuery(async (q) => {
     const at = (await q(CLOCK_SQL))[0]?.['now_at'];
@@ -1134,9 +1133,12 @@ const tokenTable = (task: AccountTokenTable['task']): AccountTokenTable => {
   if (found === undefined) throw new Error(`no token table ${task}`);
   return found;
 };
-/** The columns that end a row besides its expiry (the `live` condition of the trigger of 0004-19), written out apart from the SQL. */
+/**
+ * The columns that end a row besides its expiry (the trigger of 0004-19), written out apart from the SQL. Not the use of a refresh token:
+ * a rotated token stays until it expires or is revoked, its reuse ends the session (T-329 security review).
+ */
 const END_COLUMNS: Readonly<Record<AccountTokenTable['task'], readonly string[]>> = {
-  refresh_tokens: ['used_at', 'revoked_at'],
+  refresh_tokens: ['revoked_at'],
   sessions: ['revoked_at'],
   password_reset_tokens: ['used_at'],
   pairing_codes: ['used_at'],
@@ -1223,7 +1225,8 @@ describe('ended account tokens (T-329, Q-62: 90 days after they ended)', () => {
   const made: { task: AccountTokenTable['task']; id: string }[] = [];
   afterEach(async () => {
     const rows = made.splice(0);
-    const before = d(Date.now() - MIN);
+    // what the trigger lets dozor_system delete: ended more than 90 days ago (younger rows of a case stay, they never count at 400 days)
+    const before = d(Date.now() - 91 * DAY_MS);
     for (const t of ACCOUNT_TOKEN_TABLES) {
       const ids = rows.filter((r) => r.task === t.task).map((r) => r.id);
       if (ids.length > 0) await sysQuery((q) => q(`DELETE FROM ${t.table} WHERE id = ANY ($1::uuid[]) AND ${t.ended} < $2`, [ids, before]));
@@ -1257,8 +1260,11 @@ describe('ended account tokens (T-329, Q-62: 90 days after they ended)', () => {
         await add(`${column}-at`, cutoff + DAY_MS, { [column]: cutoff });
       }
       await add('live', now + DAY_MS);
+      // a refresh token used long ago but not expired or revoked: it stays (its reuse is what ends a stolen session)
+      const used = t.task === 'refresh_tokens' ? ['used-long-ago'] : [];
+      for (const name of used) await add(name, cutoff + DAY_MS, { used_at: cutoff - DAY_MS });
       const step = (limit: number): Promise<number> => sysQuery((q) => pruneAccountTokens(q, t, d(cutoff), limit));
-      const kept = ['expired-at', 'live', ...END_COLUMNS[t.task].map((column) => `${column}-at`)].sort();
+      const kept = ['expired-at', 'live', ...used, ...END_COLUMNS[t.task].map((column) => `${column}-at`)].sort();
 
       expect(await step(1)).toBe(1);
       expect(await left(t, names)).toEqual([...kept, ...END_COLUMNS[t.task].map((column) => `${column}-before`)].sort());
@@ -1298,8 +1304,10 @@ describe('ended account tokens (T-329, Q-62: 90 days after they ended)', () => {
     const now = await sysNow();
     for (const t of ACCOUNT_TOKEN_TABLES) {
       const live = await row(t.task, now + DAY_MS);
-      // trigger <table>_delete_ended_only (42501), whatever the statement
+      const recent = await row(t.task, now - 89 * DAY_MS);
+      // trigger <table>_delete_ended_only (42501), whatever the statement: a live row, and one that ended less than 90 days ago
       await expect(sysQuery((q) => q(`DELETE FROM ${t.table} WHERE id = $1`, [live]))).rejects.toMatchObject(denied);
+      await expect(sysQuery((q) => q(`DELETE FROM ${t.table} WHERE id = $1`, [recent]))).rejects.toMatchObject(denied);
       await expect(sysQuery((q) => pruneAccountTokens(q, t, d(now + 2 * DAY_MS), 5000))).rejects.toMatchObject(denied);
       // the grants: no secret, no account, no change, no new row
       await expect(sysQuery((q) => q(`SELECT ${SECRET_COLUMN[t.task]} FROM ${t.table} LIMIT 1`))).rejects.toMatchObject(denied);
@@ -1307,7 +1315,18 @@ describe('ended account tokens (T-329, Q-62: 90 days after they ended)', () => {
       await expect(sysQuery((q) => q(`UPDATE ${t.table} SET expires_at = $2 WHERE id = $1`, [live, d(now)]))).rejects.toMatchObject(denied);
       await expect(sysQuery((q) => q(`INSERT INTO ${t.table} (id, expires_at) VALUES ($1, $2)`, [uuidv7(), d(now)]))).rejects.toMatchObject(denied);
       expect(await sysQuery((q) => q(`SELECT id, expires_at FROM ${t.table} WHERE id = $1`, [live]))).toEqual([{ id: live, expires_at: d(now + DAY_MS) }]);
+      expect(await sysQuery((q) => q(`SELECT id FROM ${t.table} WHERE id = $1`, [recent]))).toEqual([{ id: recent }]);
     }
+  });
+
+  it('a used refresh token that has not expired and is not revoked is refused to dozor_system (42501): its reuse ends the session (I1)', async () => {
+    const now = await sysNow();
+    const rotated = await row('refresh_tokens', now + DAY_MS, { used_at: now - 400 * DAY_MS });
+    await expect(sysQuery((q) => q('DELETE FROM refresh_tokens WHERE id = $1', [rotated]))).rejects.toMatchObject(denied);
+    // the janitor does not even ask for it, and may not read when it was used
+    expect(await sysQuery((q) => pruneAccountTokens(q, tokenTable('refresh_tokens'), d(now - 90 * DAY_MS), 5000))).toBeGreaterThanOrEqual(0);
+    await expect(sysQuery((q) => q('SELECT used_at FROM refresh_tokens WHERE id = $1', [rotated]))).rejects.toMatchObject(denied);
+    expect(await sysQuery((q) => q('SELECT id FROM refresh_tokens WHERE id = $1', [rotated]))).toEqual([{ id: rotated }]);
   });
 });
 
@@ -1412,94 +1431,28 @@ const setOutbox = (rows: readonly (readonly [string, string, number])[]): Promis
     rows.map(([id, status, at]) => ['UPDATE public.outbox SET status = $2, created_at = $3 WHERE id = $1', [id, status, d(at)]] as const),
   );
 
-describe('finished outbox rows (T-329; how long they are kept is an open parameter)', () => {
-  // The cutoffs lie 400 days back; every case removes its rows (as the owner), so counts across companies are exact.
+describe('finished outbox rows are kept forever (Q-141): 0004-19 does not widen the outbox delete', () => {
   const made: string[] = [];
   afterEach(async () => {
     const ids = made.splice(0);
     if (ids.length > 0) await asOwner('outbox', [['DELETE FROM public.outbox WHERE id = ANY ($1::bigint[])', [ids]]]);
   });
-  const add = async (c: Company, payload?: Readonly<Record<string, unknown>>): Promise<string> => {
-    const id = await outboxRow(c, payload);
-    made.push(id);
-    return id;
-  };
-  const left = async (c: Company, names: ReadonlyMap<string, string>): Promise<string[]> =>
-    (await tenant(c, (q) => q('SELECT id FROM outbox WHERE org_id = $1 AND id = ANY ($2::bigint[])', [c.orgId, [...names.keys()]])))
-      .map((r) => names.get(String(r['id'])) ?? '?')
-      .sort();
 
-  it('deletes sent, failed and expired rows of every company created before the cutoff; keeps the boundary, pending rows and what a running delivery reads', async () => {
-    const c = await createCompany(app, 0);
-    const other = await createCompany(app, 0);
-    const now = await dbNow(c);
-    const cutoff = now - 400 * DAY_MS;
-    const parent = await add(c);
-    const pendingParent = await add(c);
-    const rows: [string, string, string, number][] = [
-      // name, id, status, created at
-      ['sent-before', await add(c), 'sent', cutoff - 1],
-      ['failed-before', await add(c), 'failed', cutoff - 2],
-      ['expired-before', await add(c), 'expired', cutoff - 3],
-      ['other-company', await add(other), 'sent', cutoff - 4],
-      ['sent-at', await add(c), 'sent', cutoff],
-      ['pending-old', await add(c), 'pending', cutoff - DAY_MS],
-      // the push sender reads the parent of a delivery it sends; the fan-out reads the children of a parent still pending
-      ['parent', parent, 'sent', cutoff - DAY_MS],
-      ['child-pending', await add(c, { source: 'delivery', parent }), 'pending', cutoff - DAY_MS],
-      ['pending-parent', pendingParent, 'pending', cutoff - DAY_MS],
-      ['child-of-pending', await add(c, { source: 'delivery', parent: pendingParent }), 'sent', cutoff - DAY_MS],
-      // a parent that is no id is no parent, and no failing cast
-      ['odd-parent', await add(c, { source: 'delivery', parent: 'not-an-id' }), 'sent', cutoff - 2 * DAY_MS],
-      ['huge-parent', await add(c, { source: 'delivery', parent: '9'.repeat(20) }), 'failed', cutoff - 2 * DAY_MS + 1],
-    ];
-    await setOutbox(rows.map(([, id, status, at]) => [id, status, at] as const));
-    const names = new Map(rows.map(([name, id]) => [id, name]));
-    const step = (limit: number): Promise<number> => sysQuery((q) => pruneOutbox(q, d(cutoff), limit));
-
-    expect(await step(2)).toBe(2);
-    expect(await left(c, names)).not.toContain('odd-parent');
-    expect(await left(c, names)).not.toContain('huge-parent');
-    expect([await step(2), await step(2), await step(2)]).toEqual([2, 2, 0]);
-    expect(await left(c, names)).toEqual(['child-of-pending', 'child-pending', 'parent', 'pending-old', 'pending-parent', 'sent-at']);
-    expect(await left(other, names)).toEqual([]);
-  });
-
-  it('a row the relay holds is skipped without waiting and deleted by a later run', async () => {
-    const c = await createCompany(app, 0);
-    const cutoff = (await dbNow(c)) - 400 * DAY_MS;
-    const [held, free] = [await add(c), await add(c)];
-    await setOutbox([
-      [held, 'sent', cutoff - 2],
-      [free, 'sent', cutoff - 1],
-    ]);
-    const release = gate();
-    const locked = gate();
-    const relay = sysQuery(async (q) => {
-      await q('SELECT id FROM outbox WHERE org_id = $1 AND id = $2 FOR UPDATE', [c.orgId, held]);
-      locked.open();
-      await release.wait;
-    });
-    await locked.wait;
-    expect(await within(sysQuery((q) => pruneOutbox(q, d(cutoff), 500)), 5_000)).toBe(1);
-    release.open();
-    await relay;
-    expect(await sysQuery((q) => pruneOutbox(q, d(cutoff), 500))).toBe(1);
-  });
-
-  it('dozor_system may not delete a pending row or a finished one younger than a day (trigger)', async () => {
+  it('dozor_system may not delete a notify row of any state or age (trigger outbox_delete_realtime_only of 0003-92, unchanged)', async () => {
     const c = await createCompany(app, 0);
     const now = await dbNow(c);
-    const [pending, young] = [await add(c), await add(c)];
-    await setOutbox([
-      [pending, 'pending', now - 400 * DAY_MS],
-      [young, 'sent', now - 60 * MIN],
-    ]);
-    const remove = (id: string): Promise<unknown> => sysQuery((q) => q('DELETE FROM outbox WHERE org_id = $1 AND id = $2', [c.orgId, id]));
-    await expect(remove(pending)).rejects.toMatchObject(denied);
-    await expect(remove(young)).rejects.toMatchObject(denied);
-    await expect(sysQuery((q) => pruneOutbox(q, d(now + DAY_MS), 5000))).rejects.toMatchObject(denied);
-    expect(await left(c, new Map([[pending, 'pending'], [young, 'young']]))).toEqual(['pending', 'young']);
+    const rows: [string, string, number][] = [];
+    for (const status of ['sent', 'failed', 'expired', 'pending']) {
+      const id = await outboxRow(c);
+      made.push(id);
+      rows.push([id, status, now - 3650 * DAY_MS]);
+    }
+    await setOutbox(rows);
+    for (const [id] of rows) {
+      await expect(sysQuery((q) => q('DELETE FROM outbox WHERE org_id = $1 AND id = $2', [c.orgId, id]))).rejects.toMatchObject(denied);
+    }
+    const left = await tenant(c, async (q) => (await q('SELECT id FROM outbox WHERE org_id = $1 AND id = ANY ($2::bigint[])', [c.orgId, made])).length);
+    expect(left).toBe(rows.length);
   });
 });
 
@@ -1556,8 +1509,7 @@ describe('Janitor.tick with the real roles', () => {
     const janitor = new Janitor({
       db: ownCompanies(janitorDatabases(app, system, 30_000), [c.orgId]),
       logger: silentLogger,
-      // the outbox retention is open: the longest window the parameter allows, so the statement runs as dozor_system and deletes nothing
-      params: { ...ANSWERED_JANITOR_PARAMS, heartbeatRunsRetentionMs: 30 * DAY_MS, outboxRetentionMs: 3650 * DAY_MS },
+      params: { ...ANSWERED_JANITOR_PARAMS, heartbeatRunsRetentionMs: 30 * DAY_MS },
       companiesPerTick: 100_000,
       environmentsPerTick: 100_000,
     });

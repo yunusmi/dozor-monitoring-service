@@ -63,16 +63,11 @@ export interface JanitorParams {
   readonly idempotencyKeysGraceMs: number;
   /** Audit entries older than this are deleted (T-329), except the newest agents.trafficDep entry per pair. At least 365 days. */
   readonly auditLogRetentionMs: number;
-  /**
-   * OPEN (T-329): neither the spec nor a question names how long finished outbox rows (sent, failed, expired) are kept. No value here on
-   * purpose: absent or null, the janitor deletes NO outbox row (and says so once at construction); whoever wires it passes the window.
-   * At least one day (trigger outbox_delete_realtime_only refuses a younger row; the delivery counters of the channels read 24 h).
-   */
-  readonly outboxRetentionMs?: number | null;
+  // No outbox window: finished outbox rows (alerts, mails, webhooks) are kept forever (Q-141); the janitor never deletes one.
 }
 
-/** Every answered value; the wiring adds the open ones (`heartbeatRunsRetentionMs`, `outboxRetentionMs`). */
-export const ANSWERED_JANITOR_PARAMS: Omit<JanitorParams, 'heartbeatRunsRetentionMs' | 'outboxRetentionMs'> = Object.freeze({
+/** Every answered value; the wiring adds the open ones (`heartbeatRunsRetentionMs`). */
+export const ANSWERED_JANITOR_PARAMS: Omit<JanitorParams, 'heartbeatRunsRetentionMs'> = Object.freeze({
   orphanCloseDays: ORPHAN_CLOSE_DAYS,
   ackOnResolve: ORPHAN_ACK_ON_RESOLVE,
   roundsRetentionMs: RAW_RESULTS_RETENTION_MS,
@@ -100,12 +95,11 @@ export function checkJanitorParams(params: JanitorParams): JanitorParams {
     ['roundsRetentionMs', wholeIn(params.roundsRetentionMs, DAY_MS, MAX_WINDOW_MS)],
     ['keepNewestRounds', wholeIn(params.keepNewestRounds, KEEP_NEWEST_ROUNDS, 100_000)],
     ['heartbeatRunsRetentionMs', wholeIn(params.heartbeatRunsRetentionMs, DAY_MS, MAX_WINDOW_MS)],
-    ['endedTokensRetentionMs', wholeIn(params.endedTokensRetentionMs, DAY_MS, MAX_WINDOW_MS)],
+    // never shorter than Q-62's 90 days: the triggers of 0004-19 refuse dozor_system a token that ended later, so a shorter window would only fail
+    ['endedTokensRetentionMs', wholeIn(params.endedTokensRetentionMs, ENDED_TOKENS_RETENTION_MS, MAX_WINDOW_MS)],
     ['archivedEnvPurgeAfterMs', wholeIn(params.archivedEnvPurgeAfterMs, ARCHIVED_ENV_PURGE_AFTER_MS, MAX_WINDOW_MS)],
     ['idempotencyKeysGraceMs', wholeIn(params.idempotencyKeysGraceMs, 60_000, DAY_MS)],
     ['auditLogRetentionMs', wholeIn(params.auditLogRetentionMs, AUDIT_LOG_RETENTION_MS, MAX_WINDOW_MS)],
-    // Absent or null: no outbox pruning. Any other value (NaN, a string, 0) must be a window, or the janitor does not start.
-    ['outboxRetentionMs', params.outboxRetentionMs === undefined || params.outboxRetentionMs === null || wholeIn(params.outboxRetentionMs, DAY_MS, MAX_WINDOW_MS)],
   ];
   const wrong = fields.find(([, ok]) => !ok);
   if (wrong !== undefined) throw new RangeError(`janitor parameter ${wrong[0]} is missing or out of range`);

@@ -1,10 +1,10 @@
 // The work of the janitor in the scope of ONE company (dozor_app, RLS): each function is one bounded step in the caller's transaction.
-// Except the idempotency keys (T-358), the ended account tokens and the finished outbox rows (T-329): dozor_system, across companies and
-// accounts; and the audit log (T-329): dozor_system, one company at a time, every statement naming it.
+// Except the idempotency keys (T-358) and the ended account tokens (T-329): dozor_system, across companies and accounts; and the audit
+// log (T-329): dozor_system, one company at a time, every statement naming it. The outbox is never pruned (Q-141).
 // The caller (janitor.ts) computes every cutoff from the clock of the database and repeats a step while it comes back full.
 // Audit rows (T-329, Q-62 item 5; actor and source `system`): one per incident the janitor closes, and one per purge step of an archived
 // environment that deleted something, each in the transaction of the change. The retention deletes of technical rows (rounds, heartbeat
-// signals, ended tokens and invites, idempotency keys, outbox rows, audit entries) write none: they would be most of the audit log.
+// signals, ended tokens and invites, idempotency keys, audit entries) write none: they would be most of the audit log.
 import type { Row } from '@dozor/database/client';
 import { type AckOnResolve, type Closure, decideOrphanClosures, type OrphanCandidate } from '@dozor/core/incidents';
 import { changeStatementWithEvent } from '../../incidents/realtime.ts';
@@ -31,7 +31,6 @@ import {
   PRUNE_HEARTBEAT_RUNS_SQL,
   PRUNE_IDEMPOTENCY_KEYS_SQL,
   PRUNE_INVITES_SQL,
-  PRUNE_OUTBOX_SQL,
   PRUNE_ROUNDS_SQL,
   PURGE_DEPLOYS_SQL,
   PURGE_SECRET_VALUES_SQL,
@@ -109,11 +108,6 @@ export async function pruneAccountTokens(query: Query, table: AccountTokenTable,
 export async function pruneAuditLog(query: Query, orgId: string, cutoff: Date, limit: number): Promise<number> {
   if (typeof orgId !== 'string' || !UUID.test(orgId)) throw new RangeError('janitor company is not an id');
   return await deleted(query, PRUNE_AUDIT_LOG_SQL, [orgId, checkCutoff(cutoff), checkLimit(limit)]);
-}
-
-/** dozor_system (T-329): finished outbox rows of every company created before `cutoff` that no running delivery reads. */
-export async function pruneOutbox(query: Query, cutoff: Date, limit: number): Promise<number> {
-  return await deleted(query, PRUNE_OUTBOX_SQL, [checkCutoff(cutoff), checkLimit(limit)]);
 }
 
 /** What one purge step of an archived environment deleted. */

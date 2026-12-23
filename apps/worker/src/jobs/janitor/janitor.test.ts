@@ -22,7 +22,6 @@ import {
   PRUNE_HEARTBEAT_RUNS_SQL,
   PRUNE_IDEMPOTENCY_KEYS_SQL,
   PRUNE_INVITES_SQL,
-  PRUNE_OUTBOX_SQL,
   PRUNE_ROUNDS_SQL,
   PURGE_DEPLOYS_SQL,
   PURGE_SECRET_VALUES_SQL,
@@ -125,12 +124,11 @@ describe('Janitor', () => {
     expect(callsOf(f.calls, PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL)).toEqual([
       { scope: 'system', sql: PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL, values: [keysCutoff, 500] },
     ]);
-    // T-329: then the account tokens as dozor_system, 90 days after they ended, refresh tokens before sessions; no outbox step while its
-    // window is not given (the warning said so at construction)
+    // T-329: then the account tokens as dozor_system, 90 days after they ended, refresh tokens before sessions; they are the last step
+    // (no outbox step, Q-141)
     const tokens = ACCOUNT_TOKEN_TABLES.map((t) => PRUNE_ACCOUNT_TOKENS_SQL[t.task]);
     expect(f.calls.slice(-7).map((c) => c.sql)).toEqual([PRUNE_IDEMPOTENCY_KEYS_SQL, PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL, ...tokens]);
     for (const sql of tokens) expect(callsOf(f.calls, sql)).toEqual([{ scope: 'system', sql, values: [new Date(NOW - 90 * DAY_MS), 500] }]);
-    expect(callsOf(f.calls, PRUNE_OUTBOX_SQL)).toHaveLength(0);
     // the audit log: read by the orphan statement, and pruned per company as dozor_system after its other tasks, 365 days back
     expect(f.calls.filter((c) => /audit_log/.test(c.sql)).map((c) => c.sql)).toEqual([ORPHANS_SQL, PRUNE_AUDIT_LOG_SQL]);
     expect(callsOf(f.calls, PRUNE_AUDIT_LOG_SQL)).toEqual([{ scope: 'system', sql: PRUNE_AUDIT_LOG_SQL, values: [ORG1, new Date(NOW - 365 * DAY_MS), 500] }]);
@@ -142,26 +140,14 @@ describe('Janitor', () => {
   });
 
   describe('retention of T-329', () => {
-    it('warns once at construction when the open outbox window is not given, and prunes the outbox with it, as dozor_system', async () => {
+    it('never deletes from the outbox (Q-141: finished rows are kept forever) and has no outbox window to warn about', async () => {
       const log = logger();
-      const f = fake(base([]));
-      expect(new Janitor({ db: f.db, logger: log, params: PARAMS })).toBeInstanceOf(Janitor);
-      expect(log.lines).toEqual([{ level: 'warn', event: 'janitor.outbox_retention_unset', fields: undefined }]);
-      const quiet = logger();
-      let outbox = 0;
-      const g = fake((call) => (call.sql === PRUNE_OUTBOX_SQL ? ((outbox += 1) === 1 ? [{ deleted: 1 }, { deleted: 1 }] : [{ deleted: 1 }]) : base([])(call)));
-      const report = await new Janitor({ db: g.db, logger: quiet, params: { ...PARAMS, outboxRetentionMs: 7 * DAY_MS }, rowsPerStatement: 2 }).tick();
-      expect(quiet.lines.filter((l) => l.event === 'janitor.outbox_retention_unset')).toEqual([]);
-      expect(callsOf(g.calls, PRUNE_OUTBOX_SQL).map((c) => [c.scope, c.values])).toEqual([
-        ['system', [new Date(NOW - 7 * DAY_MS), 2]],
-        ['system', [new Date(NOW - 7 * DAY_MS), 2]],
-      ]);
-      expect(g.calls.at(-1)?.sql).toBe(PRUNE_OUTBOX_SQL);
-      expect(report).toMatchObject({ outbox: 3, failed: 0 });
-      // null is "not given" too
-      const off = fake(base([]));
-      await new Janitor({ db: off.db, logger: logger(), params: { ...PARAMS, outboxRetentionMs: null } }).tick();
-      expect(callsOf(off.calls, PRUNE_OUTBOX_SQL)).toHaveLength(0);
+      const f = fake(base([ORG1]));
+      const report = await new Janitor({ db: f.db, logger: log, params: PARAMS }).tick();
+      expect(report).toMatchObject({ failed: 0 });
+      expect(report).not.toHaveProperty('outbox');
+      expect(f.calls.some((c) => /DELETE FROM outbox/.test(c.sql))).toBe(false);
+      expect(log.lines.filter((l) => /outbox/.test(l.event))).toEqual([]);
     });
 
     it('counts the account tokens of every table; a failing table is logged and the next one still runs', async () => {

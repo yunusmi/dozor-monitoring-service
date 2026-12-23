@@ -4,7 +4,7 @@
 //    split the work instead of waiting for each other or deleting twice (heartbeat_runs and the idempotency keys: see their
 //    statements);
 //  - states its age rule against a cutoff passed in, computed from the clock of the database by the caller. The retention deletes
-//    (rounds, heartbeat runs, ack tokens, invites, idempotency keys, account tokens, audit entries, outbox rows) use a strict `<`: a row
+//    (rounds, heartbeat runs, ack tokens, invites, idempotency keys, account tokens, audit entries) use a strict `<`: a row
 //    exactly at the cutoff stays. Two rules are
 //    inclusive on purpose: ORPHANS_SQL (`<=`, exactly what core decideOrphanClosures closes: at - since >= orphanDays) and the archived
 //    environments (`<=`, "31 days or more", params.ts ARCHIVED_ENV_PURGE_AFTER_MS);
@@ -350,7 +350,8 @@ export const AUDIT_PURGE_SQL = `INSERT INTO audit_log (org_id, id, actor_type, a
  * Order: refresh tokens before sessions (a deleted session takes its refresh tokens with it, as the owner, through the foreign key).
  */
 export const ACCOUNT_TOKEN_TABLES = [
-  { task: 'refresh_tokens', table: 'refresh_tokens', ended: 'least(expires_at, used_at, revoked_at)' },
+  // a used (rotated) refresh token has not ended: its reuse ends the session (apps/api auth/sessions.ts), so only expiry or revocation
+  { task: 'refresh_tokens', table: 'refresh_tokens', ended: 'least(expires_at, revoked_at)' },
   { task: 'sessions', table: 'sessions', ended: 'least(expires_at, revoked_at)' },
   { task: 'password_reset_tokens', table: 'password_reset_tokens', ended: 'least(expires_at, used_at)' },
   { task: 'pairing_codes', table: 'pairing_codes', ended: 'least(expires_at, used_at)' },
@@ -365,7 +366,8 @@ export type AccountTokenTable = (typeof ACCOUNT_TOKEN_TABLES)[number];
  * keys: dozor_system has no UPDATE right (which a row lock needs) and gets none; the DELETE locks its rows itself and re-checks the rule on
  * the row it locked, so a second worker waits for one bounded statement and deletes nothing twice. A row the API revives (it never revives
  * an ended row: a revoked session or a used token stays so) would fail the re-check. Trigger `<table>_delete_ended_only` refuses this role
- * a row that is still live. Identifiers come from ACCOUNT_TOKEN_TABLES only, never from input.
+ * a row that did not end at least 90 days ago (so the window must never be shorter, params.ts). Identifiers come from ACCOUNT_TOKEN_TABLES
+ * only, never from input.
  */
 export function pruneAccountTokensSql(t: AccountTokenTable): string {
   return `WITH target AS (
@@ -406,31 +408,4 @@ export const PRUNE_AUDIT_LOG_SQL = `WITH target AS (
      LIMIT $3
   )
   DELETE FROM audit_log d USING target t WHERE d.org_id = $1 AND d.org_id = t.org_id AND d.id = t.id AND d.at < $2
-  RETURNING 1 AS deleted`;
-
-/**
- * dozor_system: finished outbox rows (sent, failed, expired) of every company created before $1, at most $2, oldest first along
- * outbox_finished_idx, locked FOR UPDATE SKIP LOCKED (dozor_system may UPDATE the delivery columns, so it can take a row lock: a row the
- * notifier or the relay holds is skipped). Kept whatever their age, because a running delivery still reads them:
- *  - a parent with a pending delivery (the push sender reads the parent of the delivery it sends, notifier/push/sender.ts);
- *  - a child whose parent is still pending (the fan-out reads the keys of the children of the parent before it writes more,
- *    notifier/core/fanout.ts childKeys, notifier/status/children.ts).
- * The parent is named in the payload as text; anything but a bigint is no parent (never a failing cast). Trigger
- * outbox_delete_realtime_only refuses this role a pending row and one younger than a day. Strict `<`.
- */
-export const PRUNE_OUTBOX_SQL = `WITH target AS (
-    SELECT o.org_id, o.id FROM outbox o
-     WHERE o.status <> 'pending' AND o.created_at < $1
-       AND NOT EXISTS (SELECT 1 FROM outbox c
-                        WHERE c.org_id = o.org_id AND c.payload->>'source' = 'delivery' AND c.payload->>'parent' = o.id::text
-                          AND c.status = 'pending')
-       AND NOT EXISTS (SELECT 1 FROM outbox p
-                        WHERE p.org_id = o.org_id AND p.status = 'pending'
-                          AND p.id = CASE WHEN o.payload->>'parent' ~ '^[0-9]{1,18}$' THEN (o.payload->>'parent')::bigint END)
-     ORDER BY o.created_at, o.org_id, o.id
-     LIMIT $2
-     FOR UPDATE OF o SKIP LOCKED
-  )
-  DELETE FROM outbox d USING target t
-   WHERE d.org_id = t.org_id AND d.id = t.id AND d.status <> 'pending' AND d.created_at < $1
   RETURNING 1 AS deleted`;

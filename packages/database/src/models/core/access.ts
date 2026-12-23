@@ -83,7 +83,8 @@ export const access: AreaAccess = {
         siu(['id', 'user_id', 'session_id', 'token_hash', 'expires_at', 'used_at', 'revoked_at', 'replaced_by'], ['used_at', 'revoked_at', 'replaced_by']),
         { lookup_hash: byHash },
       ),
-      system: ended(['used_at', 'revoked_at']),
+      // a used (rotated) token is not ended: its reuse ends the session (T-329 security review), so it stays until expiry or revocation
+      system: ended(['revoked_at']),
     },
     email_codes: {
       ...account(siu(['id', 'user_id', 'purpose', 'email', 'code_mac', 'attempts', 'expires_at', 'consumed_at'], ['attempts', 'consumed_at'])),

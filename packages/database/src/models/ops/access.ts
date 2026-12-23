@@ -141,8 +141,7 @@ export const access: AreaAccess = {
     outbox: tenant(si(['org_id', 'kind', 'payload', 'max_attempts', 'due_at']), {
       select: 'all',
       update: ['status', 'attempts', 'next_retry_at', 'last_attempt_at', 'retry_delay_ms'],
-      // T-310: the relay deletes a realtime row once it is published. T-329 (migration 0004-19): the janitor deletes finished rows of any
-      // kind; trigger outbox_delete_realtime_only refuses a pending row of another kind and one created less than a day ago.
+      // T-310: the relay deletes a realtime row once it is published; trigger outbox_delete_realtime_only refuses any other kind.
       delete: true,
     }),
     // ---- status pages, SLO, deploys ----

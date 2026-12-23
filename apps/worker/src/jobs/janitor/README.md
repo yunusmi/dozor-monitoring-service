@@ -79,17 +79,16 @@ per-environment cutoffs as arrays (`envCutoff`), and core decides each group of 
 
 | Rule | Role | Statement | Guard in the database |
 |---|---|---|---|
-| Sessions, refresh tokens, password reset tokens, pairing codes, email codes: 90 days after they ended (expired, revoked, used or consumed; Q-62) | dozor_system, across accounts | `pruneAccountTokensSql`, along `<table>_ended_idx` | `<table>_delete_ended_only` refuses a live row; SELECT only of `id`, `expires_at` and the end columns |
+| Sessions, refresh tokens, password reset tokens, pairing codes, email codes: 90 days after they ended (expired, revoked, used or consumed; Q-62) | dozor_system, across accounts | `pruneAccountTokensSql`, along `<table>_ended_idx` | `<table>_delete_ended_only` refuses a row that did not end 90 days ago; SELECT only of `id`, `expires_at` and the end columns. A used (rotated) refresh token has not ended: it stays until it expires or is revoked, because its reuse ends the session |
 | Audit log: 365 days (Q-62 item 3), per company; the newest `service_dep` / `agents.trafficDep` entry per object is kept (T-401) | dozor_system, company named in every statement | `PRUNE_AUDIT_LOG_SQL`, along `audit_log_at_idx` | `audit_log_delete_expired_only`; SELECT only of `org_id, id, action, object_type, object_id, at` |
 | Deploys of an environment archived 31 days ago, with its secret values | dozor_app in the company scope | `PURGE_DEPLOYS_SQL` in the purge step | `deploys_delete_archived_only` refuses dozor_app (the API too) a deploy whose environment is not archived more than 30 days ago |
-| Finished outbox rows (sent, failed, expired) older than `outboxRetentionMs` | dozor_system, across companies, SKIP LOCKED | `PRUNE_OUTBOX_SQL`, along `outbox_finished_idx`; a parent with a pending delivery and a child of a pending parent stay | `outbox_delete_realtime_only` refuses a pending row and one younger than a day |
 
-`outboxRetentionMs` is an **open** parameter (no answer in the spec): absent or null means no outbox pruning, and the janitor warns
-`janitor.outbox_retention_unset` once. The wiring in `worker.ts` does not pass it yet.
+The outbox is never pruned: finished rows (alerts, mails, webhooks) are kept forever (Q-141, owner). dozor_system deletes realtime rows
+only, as since 0003-92 (`outbox_delete_realtime_only`, unchanged by 0004-19).
 
 Audit rows of the janitor (Q-62 item 5, source and actor `system`): one per incident it closes (`janitor.incident_close`, diff reason
 `orphaned` or `max_open`) and one per purge step that deleted something (`janitor.archived_env_purge`, counts per table). Technical
-retention (rounds, signals, tokens, keys, outbox, the audit prune itself) writes none: it removes only what ended, and an audit row per batch
+retention (rounds, signals, tokens, keys, the audit prune itself) writes none: it removes only what ended, and an audit row per batch
 would grow the log it prunes.
 
 ## Not done (needs grants, a migration or a decision)

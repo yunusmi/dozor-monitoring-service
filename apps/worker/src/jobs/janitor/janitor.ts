@@ -13,8 +13,8 @@
 //   then the environments archived more than 30 days ago (Q-65): their per-environment secret values and, since T-329, their deploys
 //   (one a read without a lock confirmed empty is remembered with its archived_at and not visited again, T-330);
 //   then, as dozor_system across companies and accounts (T-358, migration 0004-06), the idempotency keys an hour past their expiry
-//   (params.ts IDEMPOTENCY_KEYS_GRACE_MS), and (T-329, migration 0004-19) the account tokens that ended more than 90 days ago and, only
-//   when its open window is given, the finished outbox rows; each table at most `stepsPerTask` statements of `rowsPerStatement` per tick.
+//   (params.ts IDEMPOTENCY_KEYS_GRACE_MS), and (T-329, migration 0004-19) the account tokens that ended more than 90 days ago; each table
+//   at most `stepsPerTask` statements of `rowsPerStatement` per tick. The outbox is never pruned (Q-141: finished rows are kept forever).
 // Audit rows (T-329, Q-62 item 5, source `system`): one per incident closed and one per purge step that deleted something (tasks.ts).
 // Two workers at the same time walk the same companies (they do not split the work); that is safe, never doing a thing twice, because
 // every rule is evaluated again by the statement that changes the row (statements.ts). Most statements lock FOR UPDATE / FOR NO KEY UPDATE
@@ -47,7 +47,6 @@ import {
   pruneHeartbeatRuns,
   pruneIdempotencyKeys,
   pruneInvites,
-  pruneOutbox,
   pruneRounds,
   purgeArchivedEnvStep,
   type Query,
@@ -106,7 +105,6 @@ export type Task =
   | 'idempotency_keys'
   | 'account_idempotency_keys'
   | 'audit_log'
-  | 'outbox'
   | AccountTokenTable['task'];
 
 export interface JanitorReport {
@@ -130,8 +128,6 @@ export interface JanitorReport {
   readonly accountTokens: number;
   /** Audit entries older than the retention deleted (T-329). */
   readonly auditLog: number;
-  /** Finished outbox rows deleted (T-329; 0 while the window is not given). */
-  readonly outbox: number;
   /** Steps that threw (logged; tried again on a later pass). */
   readonly failed: number;
 }
@@ -206,8 +202,6 @@ export class Janitor {
     this.#budgetMs = positive('budgetMs', options.budgetMs, 30_000);
     this.#clock = options.clock ?? (() => performance.now());
     this.#newId = options.newId ?? uuidv7;
-    // The outbox window is open (params.ts): without it nothing of the outbox is deleted, and the operator hears it once per start.
-    if (this.#params.outboxRetentionMs === undefined || this.#params.outboxRetentionMs === null) this.#logger.warn('janitor.outbox_retention_unset');
   }
 
   /** Ticks every `tickMs` until `stop`; a failed tick is logged and the next one tries again. */
@@ -252,7 +246,6 @@ export class Janitor {
       accountIdempotencyKeys: 0,
       accountTokens: 0,
       auditLog: 0,
-      outbox: 0,
       failed: 0,
     };
     const now = await this.#db.system(async (query) => ClockRow.parse((await query(CLOCK_SQL))[0]).now_at.getTime());
@@ -263,8 +256,6 @@ export class Janitor {
     const envCutoff = new Date(now - p.archivedEnvPurgeAfterMs);
     const keysCutoff = new Date(now - p.idempotencyKeysGraceMs);
     const auditCutoff = new Date(now - p.auditLogRetentionMs);
-    const outboxWindow = p.outboxRetentionMs ?? null;
-    const outboxCutoff = outboxWindow === null ? null : new Date(now - outboxWindow);
 
     // Companies page by page after the cursor until the budget is spent, a stop is asked for, or a short page ends the pass. The cursor
     // moves to each company as it is visited: a spent budget or a stop leaves it at the last one, so the next tick goes on after it and
@@ -344,7 +335,6 @@ export class Janitor {
     for (const table of ACCOUNT_TOKEN_TABLES) {
       await this.#system(c, table.task, 'accountTokens', (query) => pruneAccountTokens(query, table, tokensCutoff, this.#rows));
     }
-    if (outboxCutoff !== null) await this.#system(c, 'outbox', 'outbox', (query) => pruneOutbox(query, outboxCutoff, this.#rows));
     if (c.failed > 0 || c.orphansClosed > 0 || c.overAgeClosed > 0 || c.secretValues > 0 || c.deploys > 0) this.#logger.info('janitor.tick', { ...c });
     return c;
   }
@@ -357,7 +347,7 @@ export class Janitor {
   async #system(
     c: Counters,
     task: Task,
-    field: 'idempotencyKeys' | 'accountIdempotencyKeys' | 'accountTokens' | 'auditLog' | 'outbox',
+    field: 'idempotencyKeys' | 'accountIdempotencyKeys' | 'accountTokens' | 'auditLog',
     step: (query: Query) => Promise<number>,
     orgId?: string,
   ): Promise<void> {

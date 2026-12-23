@@ -16378,6 +16378,195 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-23T16:25:39.834Z"
+    },
+    {
+      "id": "T-440",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Review minors B1 (owner permission 2026-12-23): web notifications page and channel dialog polish from docs/MINORS.md (T-341, T-316, T-344, T-433)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/alerting/NotificationsPage.tsx",
+        "apps/web/src/features/alerting/ChannelDialog.tsx",
+        "apps/web/src/features/alerting/ChatProofPanel.tsx",
+        "apps/web/src/features/alerting/messages.ts",
+        "apps/web/src/features/alerting/*.test.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each listed minor fixed or reported as already fixed",
+        "tests",
+        "web checks green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-441",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Review minors B2 (owner permission 2026-12-23): web on-call page polish from docs/MINORS.md (T-344, T-351, T-367, T-386, T-261)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/oncall/OnCallPage.tsx",
+        "apps/web/src/features/oncall/Overrides.tsx",
+        "apps/web/src/features/oncall/source.ts",
+        "apps/web/src/features/oncall/messages.ts",
+        "apps/web/src/features/oncall/*.test.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each listed minor fixed or reported as already fixed",
+        "tests",
+        "web checks green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-442",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Review minors B3 (owner permission 2026-12-23): web services history and delete fixes from docs/MINORS.md (T-343, T-389, T-352)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/services/HistoryTab.tsx",
+        "apps/web/src/features/services/useServices.ts",
+        "apps/web/src/features/services/DeleteDialogs.tsx",
+        "apps/web/src/features/services/ServicePage.tsx",
+        "apps/web/src/features/services/logic.ts",
+        "apps/web/src/features/services/messages.ts",
+        "apps/web/src/features/services/SslTab.tsx",
+        "apps/web/src/features/services/*.test.tsx",
+        "apps/web/src/features/services/*.test.ts",
+        "apps/web/src/features/deploys/DeploysPage.tsx",
+        "apps/web/src/features/checks/CheckFormPage.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each listed minor fixed or reported as already fixed",
+        "tests",
+        "web checks green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-443",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Review minors B4 (owner permission 2026-12-23): web onboarding, verify-email and imports texts from docs/MINORS.md (T-205, T-244, T-321, T-391)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/onboarding/NotifyStep.tsx",
+        "apps/web/src/features/onboarding/ServicesStep.tsx",
+        "apps/web/src/features/onboarding/probeLane.ts",
+        "apps/web/src/features/onboarding/messages.ts",
+        "apps/web/src/features/onboarding/*.test.tsx",
+        "apps/web/src/app/public.ts",
+        "apps/web/src/features/auth/VerifyEmailPage.tsx",
+        "apps/web/src/features/auth/*.test.tsx",
+        "apps/web/src/features/imports/messages.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each listed minor fixed or reported as already fixed",
+        "tests",
+        "web checks green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-444",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Review minors B5 (owner permission 2026-12-23): web demo incident dates (urgent, INC-143 leaves the 30-day list on 2026-12-24), audit labels, search and small fixes from docs/MINORS.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/audit/AuditPage.tsx",
+        "apps/web/src/features/audit/messages.ts",
+        "apps/web/src/features/audit/*.test.tsx",
+        "apps/web/src/features/search/source.ts",
+        "apps/web/src/features/search/actions.ts",
+        "apps/web/src/features/search/*.test.ts",
+        "apps/web/src/features/search/*.test.tsx",
+        "apps/web/src/features/checks/NewCheckPage.tsx",
+        "apps/web/src/features/agents/messages.ts",
+        "apps/web/src/features/overview/OverviewPage.tsx",
+        "apps/web/src/features/incidents/fake.ts",
+        "apps/web/src/features/postmortem/fake.ts",
+        "apps/web/src/features/states/ListEmpty.tsx",
+        "apps/web/src/features/states/*.test.tsx",
+        "apps/web/src/app/features/registry.real.test.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "each listed minor fixed or reported as already fixed",
+        "demo incidents dated relative to now",
+        "tests",
+        "web checks green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T16:38:00.474Z"
+    },
+    {
+      "id": "T-445",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Review minors B6 (owner permission 2026-12-23): Android incident and service polish from docs/MINORS.md (T-395, T-404, T-398, T-405)",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/android/app/src/main/java/dev/dozor/incidents/IncidentDetailScreen.kt",
+        "apps/android/app/src/main/java/dev/dozor/incidents/IncidentsListScreen.kt",
+        "apps/android/app/src/main/java/dev/dozor/services/ServicesScreen.kt",
+        "apps/android/app/src/main/java/dev/dozor/shell/DozorApp.kt",
+        "apps/android/app/src/main/res/values/strings.xml",
+        "apps/android/app/src/main/res/values-en/strings.xml"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "each listed minor fixed or reported as already fixed",
+        "Android unit tests and lint green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

@@ -15217,7 +15217,7 @@
         "apps/worker/src/notifier/fanout*.test.ts",
         "apps/worker/src/oncall/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "migration reversible with RLS and grants",
         "GET answers recovery and PUT stores it, audited",
@@ -15227,9 +15227,9 @@
       "evidence": [
         "a91d84e1; migration up/down/up on t416a; db 629, api alerting 99, worker notifier 617 unit; alerting.integration 43, notifier.integration 12, db catalog+models+rls 1763; gate --skip-native GREEN"
       ],
-      "review": null,
+      "review": "reviewer opus: CHANGES_REQUESTED - membership lock after user_rules insert, no failing-without-lock test",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-23T09:13:27.670Z"
     },

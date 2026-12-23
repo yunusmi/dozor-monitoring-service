@@ -10090,7 +10090,8 @@
         "apps/worker/src/escalation/resolver.ts",
         "packages/core/src/oncall/**",
         "apps/api/src/modules/oncall/rules.ts",
-        "packages/database/migrations/0004-23*"
+        "packages/database/migrations/0004-23*",
+        "packages/database/src/models/ops/recorded.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -15758,9 +15759,7 @@
         "apps/api/src/modules/telegram/link.ts",
         "apps/api/src/modules/telegram/link.test.ts",
         "apps/api/src/modules/telegram/link.integration.ts",
-        "packages/database/migrations/0004-22*",
-        "packages/database/src/models/ops/recorded.ts",
-        "packages/database/src/models/ops/access.ts"
+        "packages/database/migrations/0004-22*"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

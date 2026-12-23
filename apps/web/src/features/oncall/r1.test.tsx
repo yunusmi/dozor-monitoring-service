@@ -298,17 +298,29 @@ describe('reordering (fake source)', () => {
     await waitFor(() => expect(inner.calls.filter((c) => c === 'vacations')).toHaveLength(2));
     await waitFor(() => expect(chipNames(0)).toEqual(['Вы', 'Бывший участник']));
     await moveGhostEarlier();
-    // the read of this hour is known: Q-40 blocks
-    expect(await screen.findByText(/^С таким порядком один человек окажется/)).toBeTruthy();
+    // the read of this hour is known: Q-40 blocks, an error (alert)
+    const blocking = await screen.findByText(/^С таким порядком один человек окажется/);
+    expect(blocking.getAttribute('role')).toBe('alert');
+    expect(blocking.className).toBe('oncall-problem');
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить ротацию' }).disabled).toBe(true);
+    // the warning region of the rotation is already there, empty
+    const region = document.querySelector('.oncall-rotation [role="status"]:not(p)');
+    expect(region?.textContent).toBe('');
+    expect(region?.className).toBe('dz-sr-only');
     // the next hour: the screen clock ticks (once a minute), the read ahead of the new hour never answers
     stall();
     time = NOW + 60 * 60_000 + 60_000;
     const tick = ticks.mock.calls.filter((c) => c[1] === 60_000).map((c) => c[0]).at(-1);
     if (typeof tick !== 'function') throw new Error('the screen clock is not running');
     act(() => { tick(); });
-    expect(await screen.findByText(/^Похоже, с таким порядком один человек окажется/)).toBeTruthy();
+    const warning = await screen.findByText(/^Похоже, с таким порядком один человек окажется/);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить ротацию' }).disabled).toBe(false);
+    // a warning, not an error: the quiet notice in the same live region, no alert left
+    expect(warning.closest('[role="status"]')).toBe(region);
+    expect(region?.className).toBe('');
+    expect(warning.closest('.dz-banner')?.className).toBe('dz-banner');
+    expect(screen.queryByText(/^С таким порядком один человек окажется/)).toBeNull();
+    expect(document.querySelector('.oncall-rotation [role="alert"]')).toBeNull();
     // the read of the previous hour still stands in (the departed member keeps their name): only its weight in the check changed
     expect(chipNames(0)).toEqual(['Бывший участник', 'Вы']);
     expect(inner.calls.filter((c) => c === 'vacations')).toHaveLength(2);

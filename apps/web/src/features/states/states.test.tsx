@@ -35,7 +35,6 @@ describe('X7 empty states: the right next step per role', () => {
     schedules: 'Дежурства не настроены',
     agents: 'Агентов нет',
     channels: 'Некуда отправлять алерты',
-    search: 'Ничего не нашлось',
   };
 
   it('every list has its heading and text from the mockup', async () => {
@@ -115,16 +114,14 @@ describe('X7 empty states: the right next step per role', () => {
     expect(within(screen.getByRole('main')).queryByRole('button')).toBeNull();
   });
 
-  it('search: the button resets the filters through the caller; without a caller there is no button; a note is shown', async () => {
-    const reset = vi.fn();
-    await renderProbe(<ListEmpty kind="search" onAction={reset} note="Последний закрыт 2 дня назад" />, role('viewer'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Сбросить фильтры' }));
-    expect(reset).toHaveBeenCalledTimes(1);
+  it('incidents with a caller: the button takes the caller\'s step, and a note is shown (T-444: the unused `search` kind is gone)', async () => {
+    const history = vi.fn();
+    await renderProbe(<ListEmpty kind="incidents" onAction={history} note="Последний закрыт 2 дня назад" />, role('viewer'));
+    fireEvent.click(await screen.findByRole('button', { name: 'История инцидентов' }));
+    expect(history).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Последний закрыт 2 дня назад')).toBeTruthy();
-    cleanup();
-    await renderProbe(<ListEmpty kind="search" />, role('viewer'));
-    await screen.findByRole('heading', { name: 'Ничего не нашлось' });
-    expect(within(screen.getByRole('main')).queryByRole('button')).toBeNull();
+    expect(Object.keys(EMPTY_KINDS)).not.toContain('search');
+    expect(Object.keys(messages.ru).filter((k) => k.startsWith('emptySearch'))).toEqual([]);
   });
 
   it('English texts exist for every kind and the same step is offered', async () => {
@@ -132,7 +129,7 @@ describe('X7 empty states: the right next step per role', () => {
     expect(await screen.findByRole('heading', { name: 'No services yet' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Add a service' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Connect an agent' })).toBeTruthy();
-    expect(Object.keys(EMPTY_KINDS)).toHaveLength(6);
+    expect(Object.keys(EMPTY_KINDS)).toHaveLength(5);
     expect(Object.keys(messages.ru)).toEqual(Object.keys(messages.en));
   });
 });

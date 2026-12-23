@@ -8,8 +8,10 @@ import { Textarea } from '@dozor/ui/textarea';
 import { Toggle } from '@dozor/ui/toggle';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ApiError, queryKey, useActionKey, useCompanyScope } from '../../app/public';
+import { ChatProofPanel } from './ChatProofPanel';
+import { usesSharedBot } from './chatProof';
 import {
   ADDRESSES_MAX,
   CHANNEL_TYPES,
@@ -36,7 +38,19 @@ import type { AlertingSource, ChannelView } from './source';
 
 type T = ReturnType<typeof messages.useT>;
 
-export type ChannelDialogMode = { readonly kind: 'create' } | { readonly kind: 'edit'; readonly channel: ChannelView };
+export type ChannelDialogMode =
+  | { readonly kind: 'create' }
+  | {
+      readonly kind: 'edit';
+      readonly channel: ChannelView;
+      /** A telegram channel on the shared bot: issue the code of its chat at once (T-433). */
+      readonly confirmChat?: boolean;
+      /** The channel was just created by this dialog (said in the dialog). */
+      readonly created?: boolean;
+    };
+
+/** The channel read again after its chat was confirmed (T-433): the form must not keep the chat id typed before. */
+type Reload = 'idle' | 'loading' | 'failed';
 
 /** What the dialog says after a refused or unknown save. */
 type Failure =
@@ -103,9 +117,12 @@ export function ChannelDialog({ source, mode, onClose, onSaved }: ChannelDialogP
   const t = messages.useT();
   const client = useQueryClient();
   const scope = useCompanyScope();
-  const editing = mode.kind === 'edit' ? mode.channel : undefined;
-  const initial = useMemo<ChannelDraft>(() => (editing === undefined ? emptyDraft('telegram') : draftOf(editing) ?? emptyDraft('telegram')), [editing]);
-  const [draft, setDraft] = useState<ChannelDraft>(initial);
+  // the channel as last read: after a confirmation of its chat it is read again (the server moved its chat id and may drop its topic)
+  const [editing, setEditing] = useState<ChannelView | undefined>(mode.kind === 'edit' ? mode.channel : undefined);
+  const [draft, setDraft] = useState<ChannelDraft>(() => (editing === undefined ? emptyDraft('telegram') : draftOf(editing) ?? emptyDraft('telegram')));
+  const [reload, setReload] = useState<Reload>('idle');
+  const [reloaded, setReloaded] = useState(false);
+  const reloadRun = useRef<AbortController | null>(null);
   const [touched, setTouched] = useState<ReadonlySet<DraftField>>(new Set());
   const [tried, setTried] = useState(false);
   const [serverField, setServerField] = useState<DraftField | null>(null);
@@ -147,7 +164,11 @@ export function ChannelDialog({ source, mode, onClose, onSaved }: ChannelDialogP
     },
     onSuccess: async ({ channel, created }) => {
       action.settle();
-      await client.invalidateQueries({ queryKey: queryKey(scope, 'channels') });
+      // a new chat id or bot changes whether the chat is confirmed (T-433)
+      await Promise.all([
+        client.invalidateQueries({ queryKey: queryKey(scope, 'channels') }),
+        client.invalidateQueries({ queryKey: queryKey(scope, 'telegram-chat-proofs') }),
+      ]);
       onSaved(channel, created);
     },
     onError: async (error) => {
@@ -163,6 +184,47 @@ export function ChannelDialog({ source, mode, onClose, onSaved }: ChannelDialogP
     },
   });
 
+  const orgId = scope.orgId;
+  const channelsKey = useMemo(() => queryKey({ orgId, envId: null }, 'channels'), [orgId]);
+  /**
+   * After a confirmation (T-372 security review): the chat id of the channel is now the confirmed chat's, and a chat change dropped its
+   * topic. A save of the form as it was would write the typed chat id back and drop the confirmation, so the channel is read again and
+   * its telegram fields replace the draft's (name and the switch keep what was typed). Saving waits until the read succeeded.
+   */
+  const readAgain = useCallback(async (): Promise<void> => {
+    if (editing === undefined) return;
+    reloadRun.current?.abort();
+    const mine = new AbortController();
+    reloadRun.current = mine;
+    setReload('loading');
+    setReloaded(false);
+    try {
+      // a read already in flight may have started before the confirmation: it is cancelled, the one used here starts now
+      await client.cancelQueries({ queryKey: channelsKey });
+      const list = await client.fetchQuery({ queryKey: channelsKey, queryFn: ({ signal }) => source.listChannels(signal), staleTime: 0, retry: false });
+      if (mine.signal.aborted) return;
+      const fresh = list.find((c) => c.id === editing.id);
+      if (fresh === undefined) {
+        setReload('idle');
+        setFailure({ kind: 'gone' });
+        return;
+      }
+      const next = draftOf(fresh);
+      setEditing(fresh);
+      if (next !== null) setDraft((d) => ({ ...next, name: d.name, enabled: d.enabled }));
+      setTouched((s) => { const out = new Set(s); for (const f of ['chatId', 'topicId', 'botToken'] as const) out.delete(f); return out; });
+      setServerField(null);
+      setReload('idle');
+      setReloaded(true);
+    } catch {
+      // whatever failed, the form still holds the old chat id: it stays blocked until a read succeeds
+      if (!mine.signal.aborted) setReload('failed');
+    }
+  }, [client, channelsKey, editing, source]);
+  useEffect(() => () => { reloadRun.current?.abort(); }, []);
+  const staleChannel = useCallback(() => { void client.invalidateQueries({ queryKey: channelsKey }); }, [client, channelsKey]);
+  const confirmed = useCallback(() => { void readAgain(); }, [readAgain]);
+
   const change = (patch_: Partial<ChannelDraft>, field?: DraftField): void => {
     setDraft((d) => ({ ...d, ...patch_ }));
     if (field !== undefined) {
@@ -173,15 +235,20 @@ export function ChannelDialog({ source, mode, onClose, onSaved }: ChannelDialogP
   };
 
   const blocked = hasProblems(problems);
+  const waitingForRead = reload !== 'idle';
   const submit = (): void => {
     setTried(true);
-    if (blocked || unchanged || save.isPending) return;
+    if (blocked || unchanged || waitingForRead || save.isPending) return;
     save.mutate(draft);
   };
 
   const title = editing === undefined ? t('dlgAddTitle') : t('dlgEditTitle', { name: editing.name });
   const reasonId = `${formId}-reason`;
-  const reason = tried && blocked ? t('blockedChannel') : unchanged ? t('nothingChanged') : '';
+  const reason = waitingForRead ? t('proofReloadBlocks') : tried && blocked ? t('blockedChannel') : unchanged ? t('nothingChanged') : '';
+  // the stored channel goes through the shared bot: its chat is confirmed by a code (T-433)
+  const shared = editing !== undefined && usesSharedBot(editing);
+  const storedChat = editing?.config.type === 'telegram' ? editing.config.chatId : null;
+  const chatMoves = shared && draft.type === 'telegram' && storedChat !== null && draft.chatId.trim() !== storedChat;
   const secretOptions = secrets.data ?? [];
   const typeLabel = (type: ChannelType): string => t(`type_${type}`);
 
@@ -196,13 +263,14 @@ export function ChannelDialog({ source, mode, onClose, onSaved }: ChannelDialogP
         <>
           <span id={reasonId} className={tried && blocked ? 'al-save-note al-save-note-problem' : 'al-save-note'} role="status">{reason}</span>
           <Button variant="ghost" onClick={onClose}>{t('cancel')}</Button>
-          <Button variant="primary" type="submit" form={formId} loading={save.isPending} disabled={unchanged} aria-describedby={reason === '' ? undefined : reasonId}>
+          <Button variant="primary" type="submit" form={formId} loading={save.isPending} disabled={unchanged || waitingForRead} aria-describedby={reason === '' ? undefined : reasonId}>
             {editing === undefined ? t('create') : t('save')}
           </Button>
         </>
       }
     >
       <form id={formId} className="al-dialog-form" noValidate onSubmit={(e) => { e.preventDefault(); submit(); }}>
+        {mode.kind === 'edit' && mode.created === true && editing !== undefined && shared && <p className="al-quiet">{t('createdConfirmChat', { name: editing.name })}</p>}
         {editing === undefined ? (
           <Field label={t('fType')}>
             {(f) => (
@@ -232,6 +300,20 @@ export function ChannelDialog({ source, mode, onClose, onSaved }: ChannelDialogP
             <Field label={t('fBotToken')} hint={t('hBotToken')} error={shown('botToken')}>
               {(f) => <Input {...f} className="al-mono" value={draft.botToken} maxLength={SECRET_NAME_MAX} list={listId} autoComplete="off" spellCheck={false} invalid={shown('botToken') !== undefined} onChange={(e) => { change({ botToken: e.target.value }, 'botToken'); }} />}
             </Field>
+            {editing === undefined && draft.botToken.trim() === '' && <p className="al-quiet">{t('sharedBotNeedsCode')}</p>}
+            {chatMoves && <p className="al-quiet">{t('chatMoveNeedsCode')}</p>}
+            {shared && editing !== undefined && (
+              <>
+                <ChatProofPanel source={source} channel={editing} issueNow={mode.kind === 'edit' && mode.confirmChat === true} onConfirmed={confirmed} onStale={staleChannel} />
+                {reload === 'loading' && <p className="al-quiet" role="status">{t('proofReloading')}</p>}
+                {reload === 'failed' && (
+                  <Banner tone="problem" icon={<Warning size={20} />} title={t('proofReloadFailed')} announce="assertive" action={<Button variant="secondary" onClick={() => { void readAgain(); }}>{t('retry')}</Button>}>
+                    {t('proofReloadFailedText')}
+                  </Banner>
+                )}
+                {reloaded && editing.config.type === 'telegram' && <p className="al-quiet" role="status">{t('proofReloaded', { chat: editing.config.chatId })}</p>}
+              </>
+            )}
           </>
         )}
 

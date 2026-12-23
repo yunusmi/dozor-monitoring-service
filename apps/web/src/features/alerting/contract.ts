@@ -12,6 +12,7 @@ import {
   UpdateChannelRequest,
 } from '@dozor/contracts/channels';
 import { Secret } from '@dozor/contracts/secrets';
+import { CHAT_PROOF_CODE, ChatProof, telegramChatProofList } from '@dozor/contracts/telegram';
 import { Digest } from '@dozor/contracts/digest';
 import { RoutesResponse } from '@dozor/contracts/routes';
 import { MAX_TEMPLATE_LENGTH, Template } from '@dozor/contracts/templates';
@@ -98,6 +99,24 @@ export const emailListIsValid = emailListFits;
 /** Would the contract refuse this body? The last gate before a POST or PATCH (the dialog shows its own field errors first). */
 export const createChannelBodyIsValid = (body: unknown): boolean => CreateChannelRequest.safeParse(body).success;
 export const updateChannelBodyIsValid = (body: unknown): boolean => UpdateChannelRequest.safeParse(body).success;
+
+// ---- the chat of a channel on the shared Telegram bot (G3, T-433; API T-372) ----
+
+const CLIENT_CHAT_PROOF = toClient(ChatProof);
+const CLIENT_CHAT_PROOF_LIST = toClient(telegramChatProofList.response);
+
+/** POST /telegram/chat-proofs. The client schema keeps no regex: the form of the code and the link is checked by the caller (source.ts). */
+export function parseChatProof(raw: unknown) {
+  const p = CLIENT_CHAT_PROOF.safeParse(raw);
+  return p.success ? p.data : null;
+}
+/** GET /telegram/chat-proofs. */
+export function parseChatProofList(raw: unknown) {
+  const p = CLIENT_CHAT_PROOF_LIST.safeParse(raw);
+  return p.success ? p.data : null;
+}
+/** The form of a code (60 characters of base64url), the contract's own rule. */
+export const chatProofCodeIsValid = (v: string): boolean => CHAT_PROOF_CODE.test(v);
 
 /** Check kinds this client knows (the contract's list). A kind of a newer server is not one of them. */
 export const isKnownKind = (kind: string): boolean => (CHECK_KINDS as readonly string[]).includes(kind);

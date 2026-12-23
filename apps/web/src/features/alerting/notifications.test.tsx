@@ -206,9 +206,14 @@ describe('G3 edit a channel', () => {
     expect(url.value).toBe('');
     expect(d.textContent).not.toContain('token=FAKE');
     expect(within(d).getByText(/Сохранённый адрес не показывается \(hooks\.example\.test\)/)).toBeTruthy();
+    // empty keeps the stored URL: not required until the config changes
+    expect(url.getAttribute('aria-required')).toBeNull();
     type(within(d).getByRole('combobox', { name: 'Секрет для подписи HMAC' }), 'other-key');
     expect(within(d).getByText('Чтобы изменить подпись, введите URL ещё раз')).toBeTruthy();
+    // asked again: required, also for a screen reader
+    expect(url.getAttribute('aria-required')).toBe('true');
     type(url, 'https://hooks.example.test/new');
+    expect(url.getAttribute('aria-required')).toBe('true');
     fireEvent.click(within(d).getByRole('button', { name: 'Сохранить' }));
     await waitFor(() => { expect(update).toHaveBeenCalledTimes(1); });
     expect(update.mock.calls[0]?.[1]).toEqual({ type: 'webhook', config: { url: 'https://hooks.example.test/new', hmac_secret: { secret: 'other-key' } } });
@@ -329,9 +334,14 @@ describe('G3 channel test', () => {
   it.each([
     // any port (the default, also in production)
     [REFUSED(''), 'Адрес вебхука не подходит для теста: нужен https и публичный адрес.'],
-    // exactly 443: the sentence before T-450, word for word
-    ['the address of the webhook is not allowed for a test (https on port 443 to a public address only)', 'Адрес вебхука не подходит для теста: нужен https и публичный адрес, разрешённые порты: 443.'],
+    // exactly 443: the sentence before T-450, word for word; one port is said in the singular (T-453)
+    ['the address of the webhook is not allowed for a test (https on port 443 to a public address only)', 'Адрес вебхука не подходит для теста: нужен https и публичный адрес, разрешённый порт: 443.'],
     [` ${REFUSED('on ports 443, 8000-8100 ')} `, 'Адрес вебхука не подходит для теста: нужен https и публичный адрес, разрешённые порты: 443, 8000-8100.'],
+    [REFUSED('on ports 8000-8100 '), 'Адрес вебхука не подходит для теста: нужен https и публичный адрес, разрешённые порты: 8000-8100.'],
+    // "on port" names one port only, never a list or a range; not a port at all: not named
+    [REFUSED('on port 443, 8443 '), RU_REFUSED_ALLOWED],
+    [REFUSED('on port 8000-8100 '), RU_REFUSED_ALLOWED],
+    [REFUSED('on port 0 '), RU_REFUSED_ALLOWED],
     // too long to name
     [REFUSED('on the allowed ports '), RU_REFUSED_ALLOWED],
     // the frame with ports this version cannot read: still the refusal, the ports not named
@@ -355,7 +365,8 @@ describe('G3 channel test', () => {
 
   it.each([
     [REFUSED(''), 'The webhook address is not allowed for a test: https to a public address only.'],
-    [REFUSED('on port 8443 '), 'The webhook address is not allowed for a test: https to a public address only, allowed ports: 8443.'],
+    [REFUSED('on port 8443 '), 'The webhook address is not allowed for a test: https to a public address only, allowed port: 8443.'],
+    [REFUSED('on ports 443, 8443 '), 'The webhook address is not allowed for a test: https to a public address only, allowed ports: 443, 8443.'],
     [REFUSED('on the allowed ports '), 'The webhook address is not allowed for a test: https to a public address on an allowed port only.'],
   ])('English: the refusal %j has its own English text', async (error, text) => {
     const { source } = await open({ ...ADMIN, locale: 'en' });
@@ -506,19 +517,54 @@ describe('G3 delete a channel', () => {
     expect(await screen.findByRole('button', { name: 'Удалить канал Email' })).toBeTruthy();
   });
 
-  it('a channel an escalation policy names: the 409 says so, with the server sentence as data; the channel stays', async () => {
+  it('a channel an escalation policy names: the 409 says so in our words, the policy names as data; the channel stays', async () => {
     const { source } = await open();
-    vi.spyOn(source as Required<AlertingSource>, 'deleteChannel').mockRejectedValueOnce(
-      new ApiError({ code: 'conflict', status: 409, message: 'escalation policies send to this channel: "<i>Night</i>"; remove it from their steps first' }),
-    );
+    const sentence = 'escalation policies send to this channel: "<i>Night</i>"; remove it from their steps first';
+    vi.spyOn(source as Required<AlertingSource>, 'deleteChannel').mockRejectedValueOnce(new ApiError({ code: 'conflict', status: 409, message: sentence, field: 'escalation_policies' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Удалить канал Push' }));
     const confirm = await screen.findByRole('alertdialog');
     fireEvent.click(within(confirm).getByRole('button', { name: 'Удалить' }));
     await within(confirm).findByText(/Канал «Push» нельзя удалить: в него отправляют политики эскалации/);
-    expect(within(confirm).getByText('Ответ сервера: escalation policies send to this channel: "<i>Night</i>"; remove it from their steps first')).toBeTruthy();
+    expect(confirm.querySelector('.al-reason')?.textContent).toBe('Политики: "<i>Night</i>".');
+    // the server's English is not shown, and the names are text, not markup
+    expect(confirm.textContent).not.toContain('escalation policies');
+    expect(confirm.textContent).not.toContain('Ответ сервера');
     expect(confirm.querySelector('i')).toBeNull();
     fireEvent.click(within(confirm).getByRole('button', { name: 'Отмена' }));
     expect(within(await screen.findByRole('list', { name: 'Каналы' })).getByRole('button', { name: 'Изменить канал Push' })).toBeTruthy();
+  });
+
+  const refusal = (message: string, field?: string): ApiError => new ApiError({ code: 'conflict', status: 409, message, ...(field === undefined ? {} : { field }) });
+  it.each([
+    [refusal('escalation policies send to this channel: "A", "B", "C", "D", "E" and 2 more; remove it from their steps first', 'escalation_policies'), /в него отправляют политики эскалации/, 'Политики: "A", "B", "C", "D", "E" и ещё 2.'],
+    [refusal('the routing sends these events to this channel: critical, escalation; change the routing first', 'routes'), /Канал «Push» нельзя удалить: маршрутизация отправляет в него события/, 'События: Critical, Эскалация.'],
+    // a sentence this version cannot read: the kind by the field, nothing of the server's English
+    [refusal('policies of a newer server still use it', 'escalation_policies'), /в него отправляют политики эскалации/, null],
+    [refusal('the routing sends these events to this channel: critical, sms; change the routing first', 'routes'), /маршрутизация отправляет в него события/, null],
+    // neither the sentence nor the field: a plain refusal, not "policies"
+    [refusal('something else is in the way'), /^Не удалось удалить канал «Push»\.$/, null],
+  ])('a refused deletion %# is said in our words', async (error, text, detail) => {
+    const { source } = await open();
+    vi.spyOn(source as Required<AlertingSource>, 'deleteChannel').mockRejectedValueOnce(error);
+    fireEvent.click(await screen.findByRole('button', { name: 'Удалить канал Push' }));
+    const confirm = await screen.findByRole('alertdialog');
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Удалить' }));
+    const alert = await within(confirm).findByRole('alert');
+    expect(alert.firstChild?.textContent).toMatch(text);
+    expect(alert.querySelector('.al-reason')?.textContent ?? null).toBe(detail);
+    expect(alert.textContent).not.toContain(error.message);
+  });
+
+  it('English: the refusal of a deletion has its own English text', async () => {
+    const { source } = await open({ ...ADMIN, locale: 'en' });
+    vi.spyOn(source as Required<AlertingSource>, 'deleteChannel').mockRejectedValueOnce(
+      refusal('escalation policies send to this channel: "Night" and 1 more; remove it from their steps first', 'escalation_policies'),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete the channel Push' }));
+    const confirm = await screen.findByRole('alertdialog');
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
+    const alert = await within(confirm).findByRole('alert');
+    expect(alert.textContent).toBe('The channel “Push” cannot be deleted: escalation policies send to it. Remove it from their steps and try again.Policies: "Night" and 1 more.');
   });
 
   it('with a source that can delete: confirm first; cancel keeps; delete removes the channel and its column', async () => {

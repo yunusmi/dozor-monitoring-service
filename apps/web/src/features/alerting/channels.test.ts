@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   configChanged,
   createBody,
+  deleteRefusalOf,
   draftOf,
   draftProblems,
   emptyDraft,
@@ -273,5 +274,33 @@ describe('delivery counters and the test of every channel: answers', () => {
     expect(() => parseTestAllOutcome({ results: [], not_tested: 1.5 })).toThrow(TypeError);
     expect(() => parseTestAllOutcome({ results: [], not_tested: -1 })).toThrow(TypeError);
     expect(() => parseTestAllOutcome([])).toThrow(TypeError);
+  });
+});
+
+describe('the refusal of a channel deletion (API policiesRefusal / routesRefusal, T-453)', () => {
+  const P = (names: string): string => `escalation policies send to this channel: ${names}; remove it from their steps first`;
+  const R = (events: string): string => `the routing sends these events to this channel: ${events}; change the routing first`;
+
+  it('reads the policy names (as the server quoted them) and how many more there are', () => {
+    expect(deleteRefusalOf(P('"Night"'), 'escalation_policies')).toEqual({ kind: 'policies', names: '"Night"', more: 0 });
+    expect(deleteRefusalOf(P('"P0", "P1", "P2", "P3", "P4" and 3 more'), 'escalation_policies')).toEqual({ kind: 'policies', names: '"P0", "P1", "P2", "P3", "P4"', more: 3 });
+    // a name that itself ends like the tail is still one quoted name
+    expect(deleteRefusalOf(P('"a" and 3 more"'), undefined)).toEqual({ kind: 'policies', names: '"a" and 3 more"', more: 0 });
+  });
+
+  it('reads the events when every one is known', () => {
+    expect(deleteRefusalOf(R('critical, warning'), 'routes')).toEqual({ kind: 'routes', events: ['critical', 'warning'] });
+    // an event of a newer server: the kind by the field, no list
+    expect(deleteRefusalOf(R('critical, sms_storm'), 'routes')).toEqual({ kind: 'routes', events: [] });
+  });
+
+  it('a sentence it cannot read keeps the kind of the field without names; neither: other', () => {
+    expect(deleteRefusalOf('policies still use it', 'escalation_policies')).toEqual({ kind: 'policies', names: '', more: 0 });
+    expect(deleteRefusalOf(P('Night'), 'escalation_policies')).toEqual({ kind: 'policies', names: '', more: 0 });
+    expect(deleteRefusalOf('', 'routes')).toEqual({ kind: 'routes', events: [] });
+    expect(deleteRefusalOf('something else', undefined)).toEqual({ kind: 'other' });
+    expect(deleteRefusalOf(P(''), undefined)).toEqual({ kind: 'other' });
+    // unbounded input is not read
+    expect(deleteRefusalOf(P(`"${'x'.repeat(3000)}"`), undefined)).toEqual({ kind: 'other' });
   });
 });

@@ -1,5 +1,8 @@
-// G3 channel dialog: the draft of a channel, its field errors and the bodies of POST /channels and PATCH /channels/{id}.
+// G3 channel dialog: the draft of a channel, its field errors and the bodies of POST /channels and PATCH /channels/{id}; the reasons of
+// a failed channel test and of a refused deletion in our words (shared by the settings and step 4 of the onboarding).
 // Pure functions; the dialog (ChannelDialog.tsx) renders them. Secrets are references by name (`{secret: name}`), never values.
+import { NOTIFY_EVENTS } from '@dozor/core/notify';
+import type { messages } from './messages';
 import {
   channelNameIsValid,
   chatIdIsValid,
@@ -208,4 +211,132 @@ export function fieldOfServerPath(path: string | undefined): DraftField | null {
   if (p.startsWith('config.url')) return 'url';
   if (p.startsWith('config.hmac_secret')) return 'hmacSecret';
   return null;
+}
+
+type T = ReturnType<typeof messages.useT>;
+
+/**
+ * The fixed sentences of a failed channel test (API alerting/channel-test.ts TEST_ERRORS, channels-test-all.ts TEST_ALL_FAILED); they
+ * live in the API, not in @dozor/contracts, so no test can compare this table with them. The answer carries no code, so the exact
+ * sentence is the stable key; each has its own text in both locales. A sentence this table does not know (a newer server) gets one
+ * generic text: the server's English is never shown inside the Russian screen. The refusal of a webhook address is not here: it names
+ * the ports the server allows, see refusalText.
+ */
+const TEST_ERROR_CODES: ReadonlyMap<string, TestErrorCode> = new Map<string, TestErrorCode>([
+  ['the webhook did not answer', 'unreachable'],
+  ['the webhook answered with a status other than 2xx', 'status'],
+  ['a test of this channel type is not available yet', 'unsupported'],
+  ['the shared Dozor bot sends no test message: the chat of the channel is confirmed and its alerts go there', 'sharedBot'],
+  ['the chat of the channel is not confirmed: post the confirmation code of the channel in the chat', 'chatUnconfirmed'],
+  ['the test took too long', 'timedOut'],
+  ['the secret of the channel cannot be used', 'secret'],
+  ['Telegram refused the bot token of the channel: check the token in its secret', 'botRefused'],
+  ['Telegram could not be reached to register the webhook of the bot', 'botUnreachable'],
+  ['the chat of the channel is not a Telegram chat id or @username', 'chatMalformed'],
+  ['Telegram refused the message: check the chat id and that the bot is in the chat', 'chatRefused'],
+  ['Telegram asked to wait before the next message: try again later', 'telegramBusy'],
+  ['Telegram could not be reached to send the test message', 'telegramUnreachable'],
+  ['mail is not configured on this server', 'mailOff'],
+  ['a test goes only to addresses that are the verified sign-in email of a member of the company: this channel has none', 'emailNoMember'],
+  ['the test went only to the addresses that are the verified sign-in email of a member; the other addresses got none', 'emailSomeSkipped'],
+  ['a test of this channel was sent a moment ago: wait a minute before the next one', 'cooldown'],
+  ['the mail server did not accept the test', 'mailFailed'],
+  ['other test letters are being sent right now: try again later', 'mailBusy'],
+  // the test of every channel: a test that threw on the server (channels-test-all.ts TEST_ALL_FAILED)
+  ['the test could not be run', 'notRun'],
+  ['a push test goes to your own phones: sign in to the Dozor app on a phone first', 'pushNoDevice'],
+]);
+
+type TestErrorCode =
+  | 'unreachable' | 'status' | 'unsupported' | 'sharedBot' | 'chatUnconfirmed' | 'timedOut' | 'secret' | 'botRefused'
+  | 'botUnreachable' | 'chatMalformed' | 'chatRefused' | 'telegramBusy' | 'telegramUnreachable' | 'mailOff' | 'emailNoMember'
+  | 'emailSomeSkipped' | 'cooldown' | 'mailFailed' | 'mailBusy' | 'notRun' | 'pushNoDevice';
+
+/**
+ * The refusal of a webhook address (API alerting/webhook-ports.ts webhookRefusal, T-450) is one frame around the ports the server
+ * allows: nothing (any port, the default), "on port 443" (one port; the sentence before T-450), "on ports 443, 8000-8100", or "on the
+ * allowed ports" when the list is too long to name.
+ */
+const REFUSAL_HEAD = 'the address of the webhook is not allowed for a test (https ';
+const REFUSAL_TAIL = 'to a public address only)';
+/** One named port, or a list of single ports and ranges with ", " between them; at most this long (the API names up to 120 characters). */
+const NAMED_PORT = /^on port (\d{1,5}) $/;
+const NAMED_PORTS = /^on ports (\d{1,5}(?:-\d{1,5})?(?:, \d{1,5}(?:-\d{1,5})?)*) $/;
+const MAX_NAMED_PORTS = 200;
+
+/** Every number of a port list is a port (1..65535) and every range goes up: otherwise the list is not shown. */
+function portsAreSane(list: string): boolean {
+  return list.split(', ').every((item) => {
+    const [from, to] = item.split('-').map(Number);
+    const last = to ?? from;
+    return from !== undefined && last !== undefined && from >= 1 && last <= 65_535 && from <= last;
+  });
+}
+
+/** The refusal of a webhook address in our words; null when `error` is not that refusal. */
+function refusalText(t: T, error: string): string | null {
+  if (error.length < REFUSAL_HEAD.length + REFUSAL_TAIL.length || !error.startsWith(REFUSAL_HEAD) || !error.endsWith(REFUSAL_TAIL)) return null;
+  const where = error.slice(REFUSAL_HEAD.length, error.length - REFUSAL_TAIL.length);
+  if (where === '') return t('testErr_refused');
+  if (where.length <= MAX_NAMED_PORTS) {
+    const port = NAMED_PORT.exec(where)?.[1];
+    if (port !== undefined && portsAreSane(port)) return t('testErr_refusedPort', { port });
+    const ports = NAMED_PORTS.exec(where)?.[1];
+    if (ports !== undefined && portsAreSane(ports)) return t('testErr_refusedPorts', { ports });
+  }
+  // "on the allowed ports", or ports this version cannot read: still the refusal, without naming them
+  return t('testErr_refusedAllowedPorts');
+}
+
+/** Why a channel test failed, in our words; '' when the server named no reason. */
+export function testErrorText(t: T, error: string | null): string {
+  if (error === null || error.trim() === '') return '';
+  const text = error.trim();
+  const refusal = refusalText(t, text);
+  if (refusal !== null) return refusal;
+  const code = TEST_ERROR_CODES.get(text);
+  return code === undefined ? t('testErrOther') : t(`testErr_${code}`);
+}
+
+/**
+ * Why the server refused to delete a channel (409; API alerting/channels-store.ts policiesRefusal, routesRefusal). Like the test reasons
+ * the answer has no code, so the sentence is read by its fixed frame; the policy names inside it are stored labels (data, shown as
+ * such) and the events must all be ones this client knows. A sentence it cannot read still gives the kind by the answer's `field`, only
+ * without the names; neither: 'other'.
+ */
+export type DeleteRefusal =
+  | { readonly kind: 'policies'; /** `"A", "B"` as the server quoted them; '' when not readable. */ readonly names: string; readonly more: number }
+  | { readonly kind: 'routes'; /** Known events only; empty when not readable. */ readonly events: readonly NotifyEvent[] }
+  | { readonly kind: 'other' };
+
+type NotifyEvent = (typeof NOTIFY_EVENTS)[number];
+const isNotifyEvent = (v: string): v is NotifyEvent => (NOTIFY_EVENTS as readonly string[]).includes(v);
+
+const POLICIES_HEAD = 'escalation policies send to this channel: ';
+const POLICIES_TAIL = '; remove it from their steps first';
+const ROUTES_HEAD = 'the routing sends these events to this channel: ';
+const ROUTES_TAIL = '; change the routing first';
+/** Longer sentences are not read (a few policy names fit many times over). */
+const MAX_REFUSAL = 2000;
+
+const between = (text: string, head: string, tail: string): string | null =>
+  text.length > head.length + tail.length && text.startsWith(head) && text.endsWith(tail) ? text.slice(head.length, text.length - tail.length) : null;
+
+export function deleteRefusalOf(message: string, field: string | undefined): DeleteRefusal {
+  const text = message.length <= MAX_REFUSAL ? message.trim() : '';
+  const policies = between(text, POLICIES_HEAD, POLICIES_TAIL);
+  if (policies !== null) {
+    const more = /^(".*") and (\d{1,6}) more$/s.exec(policies);
+    if (more?.[1] !== undefined && more[2] !== undefined) return { kind: 'policies', names: more[1], more: Number(more[2]) };
+    if (/^".*"$/s.test(policies)) return { kind: 'policies', names: policies, more: 0 };
+  }
+  const routes = between(text, ROUTES_HEAD, ROUTES_TAIL);
+  if (routes !== null) {
+    const words = routes.split(', ');
+    const events = words.filter(isNotifyEvent);
+    if (events.length === words.length) return { kind: 'routes', events };
+  }
+  if (field === 'escalation_policies') return { kind: 'policies', names: '', more: 0 };
+  if (field === 'routes') return { kind: 'routes', events: [] };
+  return { kind: 'other' };
 }

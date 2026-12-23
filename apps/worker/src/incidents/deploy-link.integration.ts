@@ -184,10 +184,14 @@ describe('the deploy link at the opening (BUSINESS_LOGIC 10, T-379)', () => {
     expect(await notes(c, incident.id)).toEqual([noted(d, '2.4.1')]);
     // the note is part of the opening: no event of its own, the opened event announces the incident with its timeline
     expect(await realtimeTypes(c)).toEqual(['incident.opened']);
-    // the note was written with the opened event, in the same instant (the database time of the opening statement)
+    // the note was written with the opened event, in the same instant: the engine clock of the opening, the started_at of the row (T-196),
+    // 30 min after the database time of the deploy, so the default of the column (the time of the database) would differ
     const timeline = await q(c, "SELECT type, at FROM incident_events WHERE incident_id = $1 AND type IN ('opened', 'note')", [incident.id]);
     expect(timeline.map((r) => r['type']).sort()).toEqual(['note', 'opened']);
-    expect(new Set(timeline.map((r) => (r['at'] instanceof Date ? r['at'].getTime() : Number.NaN))).size).toBe(1);
+    const instants = timeline.map((r) => (r['at'] instanceof Date ? r['at'].getTime() : Number.NaN));
+    expect(new Set(instants).size).toBe(1);
+    const opened = timeline.find((r) => r['type'] === 'opened');
+    expect(opened?.['at'] instanceof Date ? opened['at'].getTime() : Number.NaN).toBe(incident.startedAt);
   });
 
   it('just over 30 min (one millisecond): not linked, the incident opens as before', async () => {

@@ -4,14 +4,16 @@
 //    split the work instead of waiting for each other or deleting twice (heartbeat_runs and the idempotency keys: see their
 //    statements);
 //  - states its age rule against a cutoff passed in, computed from the clock of the database by the caller. The retention deletes
-//    (rounds, heartbeat runs, ack tokens, invites, idempotency keys) use a strict `<`: a row exactly at the cutoff stays. Two rules are
+//    (rounds, heartbeat runs, ack tokens, invites, idempotency keys, account tokens, audit entries) use a strict `<`: a row
+//    exactly at the cutoff stays. Two rules are
 //    inclusive on purpose: ORPHANS_SQL (`<=`, exactly what core decideOrphanClosures closes: at - since >= orphanDays) and the archived
 //    environments (`<=`, "31 days or more", params.ts ARCHIVED_ENV_PURGE_AFTER_MS);
 //  - is idempotent: the DELETE checks the rule again on its own snapshot, and a second run finds nothing more to do. For rounds and
 //    heartbeat runs the DELETE re-checks only the age and the verdict, not the keep rules (60 newer decided rounds; a newer signal of
 //    the same event, not the first start of the run in progress). That is safe because these conditions only become more true over time: what makes
 //    a row deletable is newer rows of its check, which keep being added, and the newest ones are never deletable themselves.
-// Nothing here reads or writes audit_log rows except the read of their times in ORPHANS_SQL.
+// audit_log (T-329): ORPHANS_SQL reads the times of entries, AUDIT_CLOSINGS_SQL and AUDIT_PURGE_SQL write the janitor's own entries, and
+// PRUNE_AUDIT_LOG_SQL (dozor_system) deletes entries past the retention. Nothing else touches it.
 import { INCIDENT_COLUMNS } from '../../incidents/rows.ts';
 
 /**
@@ -285,9 +287,125 @@ export const PURGE_SECRET_VALUES_SQL = `WITH target AS (
   RETURNING 1 AS deleted`;
 
 /**
- * Whether environment $2 of company $1 still has a per-environment secret value (T-330 review). A plain read WITHOUT a lock, in the
- * transaction of the short purge step after its delete: it sees the values that step deleted as gone and every committed value a
- * concurrent transaction holds as still there (a row lock does not hide a row from a plain read). The janitor remembers an environment
- * as purged only when this finds nothing; secret_values is the only table the purge deletes from.
+ * Deploys of environment $2 of company $1, at most $3 (T-329, migration 0004-19; run only after LOCK_ARCHIVED_ENV_SQL found it). dozor_app
+ * has no UPDATE right on deploys, so no SKIP LOCKED: the DELETE locks its rows itself, in the order of the id, so a second purge waits for
+ * one bounded statement and deletes nothing twice. Deploys are only ever inserted, so no request holds one. Trigger
+ * deploys_delete_archived_only refuses this role a deploy whose environment is not archived more than 30 days ago.
  */
-export const ARCHIVED_ENV_VALUES_LEFT_SQL = 'SELECT 1 AS found FROM secret_values WHERE org_id = $1 AND env_id = $2 LIMIT 1';
+export const PURGE_DEPLOYS_SQL = `WITH target AS (
+    SELECT id FROM deploys WHERE org_id = $1 AND env_id = $2 ORDER BY id LIMIT $3
+  )
+  DELETE FROM deploys d USING target t WHERE d.org_id = $1 AND d.id = t.id AND d.env_id = $2
+  RETURNING 1 AS deleted`;
+
+/**
+ * Whether environment $2 of company $1 still has a per-environment secret value or a deploy (T-330 review, T-329). A plain read WITHOUT a
+ * lock, in the transaction of the short purge step after its deletes: it sees the rows that step deleted as gone and every committed row a
+ * concurrent transaction holds as still there (a row lock does not hide a row from a plain read). The janitor remembers an environment
+ * as purged only when this finds nothing; secret_values and deploys are the only tables the purge deletes from.
+ */
+export const ARCHIVED_ENV_VALUES_LEFT_SQL = `SELECT 1 AS found FROM secret_values WHERE org_id = $1 AND env_id = $2
+  UNION ALL SELECT 1 FROM deploys WHERE org_id = $1 AND env_id = $2
+  LIMIT 1`;
+
+// ---- audit rows of the janitor (T-329, Q-62 item 5) --------------------------------------------------------------------------------------
+
+/** Backend rules: an insert that references `orgs` (the audit row) takes FOR KEY SHARE on the company row first. */
+export const LOCK_COMPANY_SQL = 'SELECT id FROM orgs WHERE id = $1 FOR KEY SHARE';
+
+/** The actor and the source of every audit row of the janitor: a job of the worker (Q-62 answer 5; migration 0003-99). */
+export const AUDIT_SOURCE = 'system';
+/** An incident the janitor closed: an orphan, or one open longer than max_open_days (diff `reason`). */
+export const AUDIT_INCIDENT_CLOSED = 'janitor.incident_close';
+/** What the purge of an archived environment deleted in one step (diff `deleted`: counts per table). */
+export const AUDIT_ARCHIVED_ENV_PURGED = 'janitor.archived_env_purge';
+
+/**
+ * One audit row per incident the janitor closed, company $1, in the transaction of the closing. $2 is a JSON array of
+ * `{id, incident, env, before}` (the audit id, the incident, its environment, its status before), $3 the reason, $4 the action, $5 the
+ * source. Columns of the API's audit rows: actor `system` without an id, object the incident.
+ */
+export const AUDIT_CLOSINGS_SQL = `INSERT INTO audit_log (org_id, id, actor_type, actor_id, action, object_type, object_id, env_id, diff, source)
+  SELECT $1, (e->>'id')::uuid, 'system', NULL, $4, 'incident', e->>'incident', (e->>'env')::uuid,
+         jsonb_build_object('before', jsonb_build_object('status', e->>'before'), 'after', jsonb_build_object('status', 'resolved'),
+                            'reason', $3::text),
+         $5
+    FROM jsonb_array_elements($2::jsonb) AS e
+  RETURNING id`;
+
+/**
+ * The audit row of one purge step of environment $3 of company $1 that deleted something: id $2, $4 secret values and $5 deploys deleted,
+ * action $6, source $7. The environment row stays (Q-65), so env_id names it. $3 is cast to uuid in both places: a parameter has one type.
+ */
+export const AUDIT_PURGE_SQL = `INSERT INTO audit_log (org_id, id, actor_type, actor_id, action, object_type, object_id, env_id, diff, source)
+  VALUES ($1, $2, 'system', NULL, $6, 'environment', $3::uuid::text, $3::uuid,
+          jsonb_build_object('deleted', jsonb_build_object('secret_values', $4::integer, 'deploys', $5::integer)), $7)
+  RETURNING id`;
+
+// ---- dozor_system: retention across accounts and companies (T-329, migration 0004-19) ----------------------------------------------------
+
+/**
+ * The account token tables with the moment a row ended: the first of its expiry and its revocation, use or consumption (Q-62: kept 90
+ * days after that). The expression is the one of the index `<table>_ended_idx`, character for character, so the walk is an index scan.
+ * Order: refresh tokens before sessions (a deleted session takes its refresh tokens with it, as the owner, through the foreign key).
+ */
+export const ACCOUNT_TOKEN_TABLES = [
+  // a used (rotated) refresh token has not ended: its reuse ends the session (apps/api auth/sessions.ts), so only expiry or revocation
+  { task: 'refresh_tokens', table: 'refresh_tokens', ended: 'least(expires_at, revoked_at)' },
+  { task: 'sessions', table: 'sessions', ended: 'least(expires_at, revoked_at)' },
+  { task: 'password_reset_tokens', table: 'password_reset_tokens', ended: 'least(expires_at, used_at)' },
+  { task: 'pairing_codes', table: 'pairing_codes', ended: 'least(expires_at, used_at)' },
+  { task: 'email_codes', table: 'email_codes', ended: 'least(expires_at, consumed_at)' },
+] as const;
+
+export type AccountTokenTable = (typeof ACCOUNT_TOKEN_TABLES)[number];
+
+/**
+ * dozor_system: rows of `t` of every account that ended before $1, at most $2, oldest first along `<table>_ended_idx` (ties by id, so
+ * two workers lock in the same order). Strict `<`: a row that ended exactly at the cutoff stays. Without SKIP LOCKED, like the idempotency
+ * keys: dozor_system has no UPDATE right (which a row lock needs) and gets none; the DELETE locks its rows itself and re-checks the rule on
+ * the row it locked, so a second worker waits for one bounded statement and deletes nothing twice. A row the API revives (it never revives
+ * an ended row: a revoked session or a used token stays so) would fail the re-check. Trigger `<table>_delete_ended_only` refuses this role
+ * a row that did not end at least 90 days ago (so the window must never be shorter, params.ts). Identifiers come from ACCOUNT_TOKEN_TABLES
+ * only, never from input.
+ */
+export function pruneAccountTokensSql(t: AccountTokenTable): string {
+  return `WITH target AS (
+    SELECT id FROM ${t.table}
+     WHERE ${t.ended} < $1
+     ORDER BY ${t.ended}, id
+     LIMIT $2
+  )
+  DELETE FROM ${t.table} d USING target x WHERE d.id = x.id AND ${t.ended.replaceAll(/\b(expires_at|used_at|revoked_at|consumed_at)\b/g, 'd.$1')} < $1
+  RETURNING 1 AS deleted`;
+}
+
+/** The statement of each account token table, built once (tests compare with these). */
+export const PRUNE_ACCOUNT_TOKENS_SQL: Readonly<Record<AccountTokenTable['task'], string>> = Object.freeze(
+  Object.fromEntries(ACCOUNT_TOKEN_TABLES.map((t) => [t.task, pruneAccountTokensSql(t)])) as Record<AccountTokenTable['task'], string>,
+);
+
+/** The object type and action of the memory of a traffic suggestion (apps/api agents/traffic-deps.ts TRAFFIC_DEP_OBJECT / _ACTION). */
+export const TRAFFIC_DEP_OBJECT = 'service_dep';
+export const TRAFFIC_DEP_ACTION = 'agents.trafficDep';
+
+/**
+ * dozor_system: audit entries of company $1 older than $2, at most $3, oldest first along audit_log_at_idx (org_id, at DESC, id DESC,
+ * read backwards). Kept whatever their age: the newest entry per object_id of object type service_dep and action agents.trafficDep
+ * (T-401: the memory that a traffic suggestion a person removed is never made again; an older entry of the same pair goes). Strict `<`.
+ * Without SKIP LOCKED (no UPDATE right, as above); audit rows are only ever inserted, so nobody holds one. The DELETE re-checks the age;
+ * the keep rule only becomes weaker over time (a newer entry can only be added). Trigger audit_log_delete_expired_only refuses this role an
+ * entry younger than 365 days and the newest of a pair. Every statement names the company: dozor_system bypasses row level security.
+ */
+export const PRUNE_AUDIT_LOG_SQL = `WITH target AS (
+    SELECT a.org_id, a.id FROM audit_log a
+     WHERE a.org_id = $1 AND a.at < $2
+       AND NOT (a.object_type = '${TRAFFIC_DEP_OBJECT}' AND a.action = '${TRAFFIC_DEP_ACTION}'
+                AND NOT EXISTS (SELECT 1 FROM audit_log n
+                                 WHERE n.org_id = a.org_id AND n.object_type = a.object_type AND n.object_id = a.object_id
+                                   AND n.action = a.action AND (n.at, n.id) > (a.at, a.id)))
+     ORDER BY a.at, a.id
+     LIMIT $3
+  )
+  DELETE FROM audit_log d USING target t WHERE d.org_id = $1 AND d.org_id = t.org_id AND d.id = t.id AND d.at < $2
+  RETURNING 1 AS deleted`;

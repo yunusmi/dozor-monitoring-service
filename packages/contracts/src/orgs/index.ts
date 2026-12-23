@@ -3,6 +3,7 @@ import {
   API_TOKEN_SCOPES,
   ApiTokenScope,
   AuditSource,
+  BackupCode,
   Email,
   EnvKey,
   EnvScope,
@@ -16,10 +17,12 @@ import {
   NoContent,
   OrgRef,
   Page,
+  PASSWORD_MAX_LENGTH,
   pageQueryShape,
   Region,
   Role,
   SessionResponse,
+  SixDigitCode,
   Slug,
   Timestamp,
   USER,
@@ -368,8 +371,27 @@ export const orgsLeave = defineEndpoint({ ...NONE, id: 'orgs.leave', action: 'or
  * company with every environment (core `validateOwnershipTransfer`: not the owner themselves, not limited). In ONE transaction the
  * owner becomes an admin and the admin the owner, so the company never has none or two more; both member rows are audited.
  * Refusals: 404 `not_found` on `body.user_id` (not a member), 409 `invalid_state` on `body.user_id` (self, limited, not an admin).
+ *
+ * T-420 (owner answer Q-135): the owner confirms with exactly ONE factor, the strongest they have:
+ *   - second factor on: `code` (TOTP) or `backup_code`; `current_password` is refused with 409 `invalid_state` on `body.code`;
+ *   - second factor off: `current_password`; a code is refused with 409 `invalid_state` on `body.code` / `body.backup_code`.
+ * A wrong factor: 403 `invalid_credentials` on `body.current_password`, 400 `invalid_code` on `body.code` / `body.backup_code`; tries
+ * are counted like sign-in (5 failures lock that factor for 15 minutes: 423 `account_locked` with Retry-After).
+ * In a company that requires a second factor (`Org.mfa_required`) the new owner must have it on: 409 `mfa_required` on `body.user_id`.
  */
-export const TransferOwnershipRequest = z.strictObject({ user_id: Uuid });
+export const TransferOwnershipRequest = z
+  .strictObject({
+    user_id: Uuid,
+    current_password: text(PASSWORD_MAX_LENGTH, 1).optional(),
+    code: SixDigitCode.optional(),
+    backup_code: BackupCode.optional(),
+  })
+  .check(
+    z.refine((o) => [o.current_password, o.code, o.backup_code].filter((v) => v !== undefined).length === 1, {
+      message: 'confirm with exactly one of current_password, code, backup_code',
+      path: ['current_password'],
+    }),
+  );
 /** Both changed members as they are after the transfer: the former owner (now admin) and the new owner. */
 export const TransferOwnershipResponse = z.object({ previous_owner: Member, owner: Member });
 

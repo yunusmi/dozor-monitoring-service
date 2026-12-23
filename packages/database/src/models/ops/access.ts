@@ -100,7 +100,8 @@ export const access: AreaAccess = {
     incident_alerts: tenant(
       siud(['org_id', 'incident_id', 'check_id', 'first_at', 'last_at', 'count', 'wake'], ['last_at', 'count', 'wake']),
     ),
-    incident_events: tenant(si(['org_id', 'id', 'incident_id', 'type', 'actor_id', 'data'])),
+    // T-196 (0004-21): `at` too, the engine writes its own clock; a writer that leaves it out gets the time of the database (the default).
+    incident_events: tenant(si(['org_id', 'id', 'incident_id', 'type', 'actor_id', 'data', 'at'])),
     postmortems: tenant(siu(['org_id', 'id', 'incident_id', 'status', 'body', 'tasks'], ['status', 'body', 'tasks'])),
     maintenance_windows: tenant(
       siud(
@@ -165,7 +166,9 @@ export const access: AreaAccess = {
     // T-270 (0004-12): the hashes of the unsubscribe links, written by the API and the worker before a mail; the newest 8 are kept.
     unsubscribe_links: tenant(sid(['org_id', 'subscriber_id', 'link_hash'])),
     slos: tenant(siud(['org_id', 'id', 'name', 'service_ids', 'sli', 'target', 'window_days'], ['name', 'service_ids', 'sli', 'target', 'window_days'])),
-    deploys: tenant(si(['org_id', 'id', 'env_id', 'service_id', 'version', 'deployed_by', 'source'])),
+    // T-329 (migration 0004-19): the janitor deletes the deploys of an environment archived more than 30 days ago (Q-65); trigger
+    // deploys_delete_archived_only refuses dozor_app any other deploy (the API never deletes one; cascades run as the owner).
+    deploys: tenant(sid(['org_id', 'id', 'env_id', 'service_id', 'version', 'deployed_by', 'source'])),
     // ---- alert rules, digest, snoozes, once-only sends (T-310) ----
     alert_rules: tenant(siu(['org_id', 'defaults'], ['defaults'])),
     alert_rule_overrides: tenant(siud(['org_id', 'env_id', 'rules'], ['rules'])),
@@ -215,6 +218,8 @@ export const access: AreaAccess = {
     'public.reset_domain_verification()',
     'public.outbox_delete_realtime_only()',
     'public.check_agent_discoveries_bound()',
+    // T-329 (migration 0004-19); its source is recorded in core/recorded.ts with the other functions of that migration.
+    'public.deploys_delete_archived_only()',
   ],
   // Chunks, compressed chunks, materialization tables and the partial and direct views of the aggregates. No grant at all is declared
   // there: any grant in this schema is red.

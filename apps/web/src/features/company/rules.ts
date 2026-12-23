@@ -1,5 +1,22 @@
 import { can, validateMemberLeave } from '@dozor/core/config';
-import type { CompanyMember } from './source';
+import type { CompanyMember, TransferFactor } from './source';
+
+/** The factors that confirm a transfer (T-420), in the order of the choice. */
+export const TRANSFER_FACTORS: readonly TransferFactor[] = ['password', 'code', 'backup_code'];
+
+export type ProofProblem = 'empty' | 'codeFormat' | 'backupFormat';
+
+/**
+ * What is wrong with the typed factor before it is sent (the bounds of the contract): a password as typed (never trimmed, 1..256),
+ * a TOTP code of 6 digits, a backup code of 6..32 characters (both trimmed).
+ */
+export function proofProblem(factor: TransferFactor, value: string): ProofProblem | null {
+  if (factor === 'password') return value === '' || value.length > 256 ? 'empty' : null;
+  const typed = value.trim();
+  if (typed === '') return 'empty';
+  if (factor === 'code') return /^\d{6}$/.test(typed) ? null : 'codeFormat';
+  return typed.length >= 6 && typed.length <= 32 ? null : 'backupFormat';
+}
 
 export interface Actor {
   /** As the server sent it; an unknown or missing role has no rights. */

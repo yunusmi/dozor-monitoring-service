@@ -11,14 +11,28 @@
 //   - a removal or a leaving of the target locks the row FOR UPDATE, which conflicts with this lock: the transfer waits and finds no
 //     member (404), or the removal waits and then finds an owner, whom core lets no admin remove and who is the last one.
 // No company row lock: the transfer touches no invites (the reason removal and leaving take it, see README.md).
+//
+// T-420 (owner answer Q-135), after the decision and before any write:
+//   - in a company that requires a second factor, the target must have one (409 mfa_required on body.user_id);
+//   - the owner confirms with the strongest factor they have (step-up.ts), checked and used in this transaction;
+//   - both owners get a letter through the outbox in this transaction (ownership-mail.ts).
+// Refusals about the target come first, so they cost the owner no try of a factor.
 import { Controller, Inject } from '@nestjs/common';
 import { validateOwnershipTransfer, type MemberChangeError, type Subject } from '@dozor/core/config';
 import { orgsTransferOwnership } from '@dozor/contracts/orgs';
+import type { Keyring } from '@dozor/crypto/keyring';
+import type { PasswordHasher } from '@dozor/crypto/password';
+import type { TenantScope } from '@dozor/database/client';
 import { toEnvScope } from '@dozor/database/models/core';
-import { ApiError, Ctx, FoundationError, Route, type RequestContext } from '../../app/index.ts';
+import { type ApiDatabase, type ApiModels, ApiError, Ctx, DATABASE, FoundationError, KEYRING, Route, type RequestContext } from '../../app/index.ts';
+import { AttemptStore } from '../auth/attempts.ts';
+import { hasSecondFactor, loadMfaRequired } from '../auth/company-mfa.ts';
+import { PASSWORD_HASHER } from '../auth/tokens.ts';
 import { ACCESS_CHANGES, type AccessChanges, announceAccessChange } from './access-changes.ts';
 import { findMembership, memberOf, memberResponses, memberSnapshot, tenantOf } from './data.ts';
 import { memberError, refuse } from './errors.ts';
+import { OWNERSHIP_MAIL, ownershipLetters, type OwnershipMail } from './ownership-mail.ts';
+import { proofOf, proveOwner } from './step-up.ts';
 
 /**
  * Who may receive the ownership: the acceptance of T-383 says "to an admin member". Core alone would let any unlimited member through
@@ -50,16 +64,52 @@ function refuseTransfer(errors: readonly TransferRefusal[]): void {
   }
 }
 
+/** The language of a member's account for their letter (the policy of `users` shows the members of this company). */
+async function accountOf(scope: TenantScope<ApiModels>, userId: string): Promise<{ userId: string; locale: unknown }> {
+  const user = await scope.models.User.findOne({ where: { id: userId }, attributes: ['id', 'locale'], transaction: scope.transaction });
+  if (user === null) throw new FoundationError('a member of the transfer has no visible account');
+  return { userId, locale: user.locale };
+}
+
 const noSuchMember = (): ApiError => new ApiError('not_found', 'no such member', { field: 'body.user_id' });
+
+/**
+ * T-420: in a company that requires a second factor the new owner must have it on, or the company would get an owner it refuses
+ * (403 mfa_required on every request). 409, not the 403 of the pipeline: that one tells the CALLER to set up their own factor.
+ */
+export const targetWithoutSecondFactor = (): ApiError =>
+  new ApiError('mfa_required', 'this company requires a second factor: the new owner must switch it on first', { field: 'body.user_id', status: 409 });
+
+/**
+ * Whether the target has a second factor. Their user_credentials row is visible only in a scope of their own account (RLS `self`), so it
+ * is read in a short transaction of that account, the way the session authenticator reads it (hasSecondFactor). Not locked: switching
+ * it off right after this read gives a company whose owner it refuses until they switch it on again (the enforcement of T-382).
+ */
+export type TargetSecondFactor = (userId: string) => Promise<boolean>;
 
 @Controller()
 export class TransferOwnershipController {
-  constructor(@Inject(ACCESS_CHANGES) private readonly access: AccessChanges) {}
+  readonly #targetSecondFactor: TargetSecondFactor;
 
-  @Route(orgsTransferOwnership)
+  constructor(
+    @Inject(ACCESS_CHANGES) private readonly access: AccessChanges,
+    @Inject(OWNERSHIP_MAIL) private readonly mail: OwnershipMail,
+    @Inject(AttemptStore) private readonly attempts: AttemptStore,
+    @Inject(PASSWORD_HASHER) private readonly hasher: PasswordHasher,
+    @Inject(KEYRING) private readonly keyring: Keyring,
+    @Inject(DATABASE) database: ApiDatabase,
+  ) {
+    this.#targetSecondFactor = (userId) => database.user(userId, (scope) => hasSecondFactor(scope, userId));
+  }
+
+  /** `accountRows`: app.user_id of the owner beside app.org_id, so the step-up reads and uses the owner's own credentials here. */
+  @Route(orgsTransferOwnership, { accountRows: true })
   async transfer(@Ctx() ctx: RequestContext<typeof orgsTransferOwnership>): Promise<unknown> {
     const scope = tenantOf(ctx);
     const actor = memberOf(ctx);
+    // The contract lets exactly one factor through; anything else here is refused, never let through.
+    const proof = proofOf(ctx.body);
+    if (proof === null) throw new ApiError('validation_failed', 'confirm with exactly one of current_password, code, backup_code', { field: 'body.current_password' });
     // Postgres orders uuids as their lowercase text: the same spelling for the comparison and the lock order below.
     const targetId = ctx.body.user_id.toLowerCase();
     if (targetId === actor.userId.toLowerCase()) {
@@ -78,6 +128,10 @@ export class TransferOwnershipController {
     if (owner === null) throw new FoundationError('the acting member has no row');
     if (target === null) throw noSuchMember();
     refuseTransfer(transferRefusals({ role: owner.role, envScope: toEnvScope(owner) }, { role: target.role, envScope: toEnvScope(target) }, false));
+    if ((await loadMfaRequired(scope)) && !(await this.#targetSecondFactor(target.userId))) throw targetWithoutSecondFactor();
+    // The owner's own account in this transaction (accountRows set app.user_id to the person of the session; never anybody else's).
+    if (ctx.principal.kind !== 'user' || ctx.principal.userId.toLowerCase() !== owner.userId.toLowerCase()) throw new FoundationError('the step-up runs for the signed-in person only');
+    await proveOwner({ attempts: this.attempts, hasher: this.hasher, keyring: this.keyring }, { ...scope, userId: owner.userId }, proof, ctx.now);
 
     const before = { owner: memberSnapshot(owner), target: memberSnapshot(target) };
     const { models, transaction } = scope;
@@ -88,6 +142,7 @@ export class TransferOwnershipController {
     if (previous === null || next === null) throw new FoundationError('a member of the transfer has no row after it');
     await ctx.audit.record({ objectType: 'member', objectId: owner.userId, before: before.owner, after: memberSnapshot(previous) });
     await ctx.audit.record({ objectType: 'member', objectId: target.userId, before: before.target, after: memberSnapshot(next) });
+    await this.mail.deliver(scope, ownershipLetters(await accountOf(scope, owner.userId), await accountOf(scope, target.userId)));
     // Both roles changed: their live connections recheck after the COMMIT.
     announceAccessChange(this.access, ctx, scope.orgId, owner.userId);
     announceAccessChange(this.access, ctx, scope.orgId, target.userId);

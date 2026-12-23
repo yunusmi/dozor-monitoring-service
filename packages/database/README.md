@@ -373,7 +373,9 @@ database: the API takes the next one, a collision fails on `incidents_number_key
 - No foreign key from incidents to checks, services and agents (`root_check_id`, `root_service_id`, `agent_id`): an incident outlives them, and
   the engine finds out by their absence (`escalation_waits` 'deleted_check'). No foreign key from results to checks either: a cascade would
   rewrite chunks; the retention drops them.
-- `at` of `incident_events`, `status_updates`, `deploys` and `heartbeat_runs` is the time of the database, not the time of the engine.
+- `at` of `status_updates`, `deploys` and `heartbeat_runs` is the time of the database, not the time of the engine. `at` of `incident_events`
+  is the time of the database by default; since 0004-21 (T-196) dozor_app may insert it, and the incident engine of the worker writes the
+  instant it decided at (the clock of its incident row), while the API, the janitor and the notifier's notes keep the default.
 - A status page domain is unique only once verified (`status_pages_custom_domain_key` is partial): an unverified claim blocks nobody. A
   verification belongs to its domain: when `custom_domain` changes, `domain_verified_at` becomes NULL unless the same UPDATE sets a new time
   (trigger `status_pages_domain`); repeating the old time is not a new verification.

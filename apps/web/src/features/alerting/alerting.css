@@ -46,6 +46,16 @@
 .al-counters-total { display: flex; flex-direction: column; gap: 4px; }
 .al-counters-total p { margin: 0; font-size: 13px; }
 .al-dialog-form { display: flex; flex-direction: column; gap: 12px; }
+/* T-433: the chat of a channel on the shared bot. Quiet while confirmed; the accent only says that nothing is sent to the chat. */
+.al-proof { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--color-neutral-800); border-radius: var(--radius-md); }
+.al-proof p { margin: 0; }
+.al-proof-title { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 500; color: var(--color-neutral-300); }
+.al-proof-status p { font-size: 13px; color: var(--color-neutral-300); }
+.al-proof-problem { font-size: 13px; color: var(--color-accent-200); }
+.al-proof-ok { color: var(--color-text); }
+.al-proof-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.al-proof-code { display: flex; flex-direction: column; gap: 8px; }
+.al-proof-meta { font-size: 13px; color: var(--color-neutral-300); }
 .al-scroll { overflow-x: auto; }
 .al-matrix { width: 100%; border-collapse: collapse; font-size: 13px; }
 .al-matrix th, .al-matrix td { padding: 8px 10px; text-align: left; border-top: 1px solid var(--color-neutral-800); }

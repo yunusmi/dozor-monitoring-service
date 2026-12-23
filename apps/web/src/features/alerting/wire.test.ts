@@ -6,6 +6,7 @@ import { ErrorResponse } from '@dozor/contracts/common';
 import { endpoints as digestEndpoints } from '@dozor/contracts/digest';
 import { endpoints as routeEndpoints } from '@dozor/contracts/routes';
 import { endpoints as secretEndpoints } from '@dozor/contracts/secrets';
+import { endpoints as telegramEndpoints } from '@dozor/contracts/telegram';
 import { endpoints as templateEndpoints } from '@dozor/contracts/templates';
 import { afterEach, describe, expect, it } from 'vitest';
 import { contractServer, type ContractServer, type WireCall, type WireReply } from '../services/wire.test-utils';
@@ -13,7 +14,7 @@ import { fakeRules } from './fake';
 import { readSaveProblem } from './problems';
 import { createHttpAlertingSource } from './source';
 
-const ENDPOINTS = [...alertingEndpoints, ...channelEndpoints, ...digestEndpoints, ...routeEndpoints, ...secretEndpoints, ...templateEndpoints];
+const ENDPOINTS = [...alertingEndpoints, ...channelEndpoints, ...digestEndpoints, ...routeEndpoints, ...secretEndpoints, ...templateEndpoints, ...telegramEndpoints];
 const TG = '00000000-0000-4000-8000-000000000001';
 const HOOK = '00000000-0000-4000-8000-000000000005';
 const SECRET = '00000000-0000-4000-8000-000000000d01';
@@ -106,6 +107,44 @@ describe('the alerting screens speak the contract', () => {
     await expect(source.deleteChannel?.(TG)).rejects.toMatchObject({ code: 'conflict', message: 'the escalation policy "night" still sends to this channel' });
     await expect(source.createChannel({ type: 'telegram', name: 'x', enabled: true, config: { chat_id: '1', bot_token: { secret: 'nope' } } }, 'channel-key-0002')).rejects.toMatchObject({ field: 'body.config.bot_token.secret' });
     expect(readSaveProblem(await source.putRules(fakeRules()).catch((e: unknown) => e))).toEqual({ kind: 'forbidden' });
+  });
+
+  it('G3 (T-433): issues the code of a chat (fresh key per click) and lists which chats are confirmed', async () => {
+    const SHARED = '00000000-0000-4000-8000-000000000002';
+    const code = `${'Ab0_-'.repeat(11)}xyz12`;
+    const { source, calls } = open((call) => {
+      if (call.endpoint === 'telegram.chatProof.issue') {
+        return { status: 200, body: { code, start_command: `/start@dozor_test_bot ${code}`, url: `https://t.me/dozor_test_bot?startgroup=${code}`, expires_at: AT } };
+      }
+      return {
+        body: {
+          items: [
+            { channel_id: SHARED, confirmed: true, confirmed_at: AT, chat_title: 'Ops', chat_type: 'supergroup', code_expires_at: null },
+            { channel_id: TG, confirmed: false, confirmed_at: null, chat_title: null, chat_type: null, code_expires_at: AT },
+          ],
+        },
+      };
+    });
+    const first = await source.issueChatProof(SHARED, signal());
+    expect(first).toEqual({ url: `https://t.me/dozor_test_bot?startgroup=${code}`, command: `/start@dozor_test_bot ${code}`, expiresAt: Date.parse(AT) });
+    await source.issueChatProof(SHARED, signal());
+    expect(await source.listChatProofs(signal())).toEqual([
+      { channelId: SHARED, confirmed: true, confirmedAt: Date.parse(AT), chatTitle: 'Ops', chatType: 'supergroup', codeExpiresAt: null },
+      { channelId: TG, confirmed: false, confirmedAt: null, chatTitle: null, chatType: null, codeExpiresAt: Date.parse(AT) },
+    ]);
+    expect(calls.map((c) => [c.endpoint, c.body])).toEqual([
+      ['telegram.chatProof.issue', { channel_id: SHARED }],
+      ['telegram.chatProof.issue', { channel_id: SHARED }],
+      ['telegram.chatProof.list', undefined],
+    ]);
+    const keys = calls.filter((c) => c.endpoint === 'telegram.chatProof.issue').map((c) => c.idempotencyKey);
+    expect(keys.every((k) => k !== null)).toBe(true);
+    expect(new Set(keys).size).toBe(2);
+  });
+
+  it('G3 (T-433): a 503 of a server without the shared bot is read by its code', async () => {
+    const { source } = open(() => ({ status: 503, error: { code: 'unavailable', message: 'the shared Telegram bot is not configured on this server' } }));
+    await expect(source.issueChatProof('00000000-0000-4000-8000-000000000002', signal())).rejects.toMatchObject({ code: 'unavailable', status: 503 });
   });
 
   it('G4: the API does not serve /integrations yet (Q-122): a GET is 404 not_found', async () => {

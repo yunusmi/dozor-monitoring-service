@@ -1,4 +1,5 @@
 import { toClient } from '@dozor/contracts/common';
+import { meGet } from '@dozor/contracts/me';
 import { Org, orgsMembersList, TransferOwnershipResponse } from '@dozor/contracts/orgs';
 import type { useApi } from '../../app/public';
 
@@ -18,6 +19,11 @@ import type { useApi } from '../../app/public';
  *   POST  /orgs/{org}/transfer-ownership {user_id} -> {previous_owner, owner}   owner (T-383): to an admin of every environment;
  *                                   the owner becomes an admin. 409 invalid_state / 404 not_found on body.user_id when the member
  *                                   cannot take it (any more)
+ *                                   T-420: plus ONE factor of the owner: current_password (2FA off) or code / backup_code (2FA on).
+ *                                   403 invalid_credentials on body.current_password, 400 invalid_code on body.code|backup_code,
+ *                                   423 account_locked, 409 invalid_state on the field of the factor to use instead, 409 mfa_required
+ *                                   on body.user_id (the company requires 2FA and the new owner has none)
+ *   GET   /me                       -> {mfa_enabled, ...}         which factor the dialog asks for (T-420)
  *
  * ASSUMED (not in the contract, one place to change when the backend decides):
  *   1. Usage cards of the mockup: `GET /orgs/{org}/usage` -> {members, pending_invites, services, checks, environments, status_pages}
@@ -61,13 +67,26 @@ export interface CompanySource {
   listMembers(signal: AbortSignal): Promise<readonly CompanyMember[]>;
   /** `key` is the Idempotency-Key of the user ACTION (the same for every retry of it). */
   leave(key: string): Promise<void>;
-  /** T-383: hands the company to `userId`; `key` as for `leave`. */
-  transferOwnership(userId: string, key: string): Promise<TransferResult>;
+  /** T-383: hands the company to `userId`; `key` as for `leave`. T-420: confirmed with one factor of the owner (never stored here). */
+  transferOwnership(userId: string, proof: TransferProof, key: string): Promise<TransferResult>;
+  /** T-420: whether the signed-in person has the second factor on (`GET /me`), so the dialog asks for a code or for the password. */
+  ownSecondFactor(signal: AbortSignal): Promise<boolean>;
 }
 
 const ORG = toClient(Org);
 const MEMBERS = toClient(orgsMembersList.response);
 const TRANSFER = toClient(TransferOwnershipResponse);
+const ME = toClient(meGet.response);
+
+/** The factor that confirms a transfer (T-420): exactly one, the strongest the owner has. */
+export type TransferFactor = 'password' | 'code' | 'backup_code';
+export interface TransferProof {
+  readonly factor: TransferFactor;
+  readonly value: string;
+}
+
+/** The body field of a factor (the same names the server puts into `field` of an error, after `body.`). */
+export const FACTOR_FIELD: Readonly<Record<TransferFactor, string>> = { password: 'current_password', code: 'code', backup_code: 'backup_code' };
 export type TransferResult = ReturnType<typeof TRANSFER.parse>;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -120,7 +139,8 @@ export function createHttpCompanySource(api: ReturnType<typeof useApi>, orgId: s
     usage: (signal) => api.request({ path: `${org}/usage`, signal, parse: parseUsage }),
     listMembers: (signal) => api.request({ path: `${org}/members`, signal, parse: parseMembers }),
     leave: (key) => api.request({ method: 'POST', idempotencyKey: key, path: `${org}/leave`, parse: () => undefined }),
-    transferOwnership: (userId, key) =>
-      api.request({ method: 'POST', idempotencyKey: key, path: `${org}/transfer-ownership`, body: { user_id: userId }, parse: (raw) => TRANSFER.parse(raw) }),
+    transferOwnership: (userId, proof, key) =>
+      api.request({ method: 'POST', idempotencyKey: key, path: `${org}/transfer-ownership`, body: { user_id: userId, [FACTOR_FIELD[proof.factor]]: proof.value }, parse: (raw) => TRANSFER.parse(raw) }),
+    ownSecondFactor: (signal) => api.request({ path: '/me', signal, parse: (raw) => ME.parse(raw).mfa_enabled }),
   };
 }

@@ -18,6 +18,8 @@
 //   (`modules/ws/address.ts`: the forwarded client behind TRUSTED_PROXIES, else the socket address).
 //   Without TRUSTED_PROXIES the process warns once when it apparently runs behind a proxy: HOST of this machine only at the start
 //   (config.ts `proxyHint`), a forwarded header on a request at run time (`ForwardedHeaderWarning`).
+// - Sign-up, verify-email resend and password forgot have a much smaller window of their own per client (modules/auth, T-434), keyed
+//   by `requestAddressKey`, the same client as here.
 import { isIPv4, isIPv6 } from 'node:net';
 import { ApiError } from './errors.ts';
 
@@ -83,6 +85,21 @@ export function addressKey(remote: string | undefined): string {
     return `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
   }
   return `${groups.slice(0, 4).map((g) => g.toString(16)).join(':')}::/64`;
+}
+
+/** What the address of a request is read from: Express's `ip` when the request passed Express, and the socket. */
+export interface AddressedRequest {
+  readonly socket: { readonly remoteAddress?: string | undefined };
+}
+
+/**
+ * The rate-limit key of the client of an HTTP request, by the rule of the address limit of the foundation (bootstrap.ts): Express's
+ * `request.ip` (with TRUSTED_PROXIES the nearest address that is not a listed proxy), else the socket address; then `addressKey`
+ * (IPv6 by its /64). For limits of a module on its own routes (T-434: the mail of sign-in), so that they see the same client.
+ */
+export function requestAddressKey(request: AddressedRequest): string {
+  const ip: unknown = Reflect.get(request, 'ip');
+  return addressKey(typeof ip === 'string' && ip !== '' ? ip : request.socket.remoteAddress);
 }
 
 /** The in-flight key of an anonymous caller: `anon:` and the key of its address, the same bucket for every route it calls. */

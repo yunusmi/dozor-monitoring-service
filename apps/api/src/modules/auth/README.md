@@ -63,6 +63,44 @@ which the core imports (`mail` of the core options; the shipped module passes `p
 One transport, one limit of concurrent sends, closed once at shutdown. Without SMTP_URL the kind of each mail is logged
 (`auth.mail_not_configured`). Invite letters are the worker's (outbox kind `invite_email`, `orgs/README.md`).
 
+## Mail abuse (T-434)
+
+Sign-up, verify-email resend and password forgot make Dozor mail an address anybody types. Beside the pause of one minute per address
+(`throttle.ts`) and the address limit of the foundation (1200/min, `app/rate-limit.ts`), three limits (`mail-gate.ts`):
+
+- **Per client.** The three routes share one window per client address and hour (`AUTH_MAIL_PER_CLIENT_PER_HOUR`, default 10). The
+  client is the one the address limit of the foundation sees (`requestAddressKey`: Express `request.ip`, which follows TRUSTED_PROXIES,
+  else the socket; IPv6 by its /64). Every request counts, also one the pause refuses; sign-up counts after the checks of the form
+  (address the mailer accepts, password rules) and before the argon2 work, so one client cannot fill the hasher queue either. Over the
+  window: 429 `rate_limited` with Retry-After, the same for every address, before anything about the address is read.
+- **Budget per audience and process.** Every mail these routes can trigger is counted when it is decided, before its code or link is
+  made, in the budget of its audience (`MailAudience`): `unconfirmed` (codes of sign-up and resend; the "already have an account" notice
+  and the reset link of an account that is not confirmed) and `account` (the same two mails to a confirmed account). Per hour:
+  `AUTH_MAIL_UNCONFIRMED_PER_HOUR` (default 200) and `AUTH_MAIL_ACCOUNT_PER_HOUR` (default 1000). Over the budget no code or link is
+  made and nothing is sent; the answer does not change (Q-73); `auth.mail_dropped` is logged with audience, reason and kind (at most once
+  a minute, with the count), never the address. Mail after a proven step (the reset link after verify-email, `password_changed`) is
+  outside the budgets.
+- **Send slots per audience.** The process mailer has 8 concurrent sends (modules/mail, shared with the mail of status pages). The mail
+  of unconfirmed addresses takes at most `AUTH_MAIL_UNCONFIRMED_SLOTS` (default 2) of them, the mail of accounts at most
+  `AUTH_MAIL_ACCOUNT_SLOTS` (default 4), together at most 8; each audience waits in a queue of its own (32), a mail beyond it is dropped
+  and logged (`reason: busy`). A flood of mail to strangers therefore never takes a slot that the reset link of an account needs.
+  `/me` mail (me module) still sends straight through `AUTH_MAIL`.
+
+Defaults: `MAIL_LIMITS` (settings.ts). A process with NODE_ENV `development` or `test` (the rule of `secureCookies`) has the larger
+`MAIL_LIMITS_DEVELOPMENT`, because local stands and the e2e suite sign up many accounts from one address; explicit variables win in every
+mode. Values: whole numbers, malformed ones stop the start naming the variable. The numbers are parameters until the owner confirms them
+(Q-72, like the other limits).
+
+All three are in the memory of ONE process: with N API processes a client gets N windows and the budgets are N times as large. The API
+has no Redis connection, so there is no cluster-wide budget yet (follow-up).
+
+**Same time for every address.** Resend and forgot answer from the in-memory checks only (window, pause) and do the lookup, the write
+(code or reset link, with its account audit entry in the same transaction) and the mail after the answer was sent (`deferred.ts`, on
+the `finish` of a 2xx answer). The answer no longer waits for a lookup or a transaction that only a known address has. The deferred work
+is bounded: 2 jobs at once (one pool connection each), 64 waiting, more are dropped and logged (`auth.deferred_dropped`); at shutdown the
+queue is dropped and the running jobs are awaited before the database closes. A job that fails is logged by its label and the name of
+the error only. Sign-up keeps its work in the request: both of its paths hash the password and write an audit entry already.
+
 ## Company-required second factor (T-382)
 
 `company-mfa.ts`: the check of one request of a member to a company that requires a second factor (`org_settings.mfa_required`,
@@ -99,5 +137,5 @@ error code `mfa_required`, answered 403 (the session is valid; the company is cl
 
 ## Left (see the T-030 report)
 
-Equal work for known and unknown addresses in resend and forgot (a known address writes a code or a link; an unknown one does not),
-the breach-corpus password check, and `scopes.userNow` of the foundation to replace the scopes `attempts.ts` opens itself.
+The breach-corpus password check, and `scopes.userNow` of the foundation to replace the scopes `attempts.ts` opens itself. (Equal time
+for known and unknown addresses in resend and forgot: done by T-434, see "Mail abuse".)

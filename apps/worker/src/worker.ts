@@ -287,8 +287,8 @@ export function webhookDnsOf(config: WorkerConfig, direct: DnsTransport = nodeDn
  * The senders this instance has: one per channel, the mail of status pages (T-271; only with email on and the status links set) and the
  * letters of invites (T-251; with email on). All mail of the instance goes through ONE mailer (one SMTP pool, one close at shutdown).
  * Telegram (T-300): the sender writes the X8 banner (telegram_chat_problems, migration 0004-05) and gets the shared bot's token only when
- * SHARED_BOT_INTERIM_Q114 allows the shared bot (open Q-114: it does not), so a channel whose config lost its own bot after the fan-out
- * fails at send (telegram.no_shared_bot) instead of being written by the shared bot.
+ * SHARED_BOT_INTERIM_Q114 allows the shared bot (`all` since the answer to Q-114, T-372; `none` would leave it null). The sender writes
+ * with the shared bot only to a confirmed chat (telegram.chat_unconfirmed otherwise) and to linked personal contacts.
  */
 function senders(
   config: NotifierConfig,
@@ -635,8 +635,12 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   // Plain http for webhooks is an explicit choice of the deployment (the owner's, open question); it is said once at every start.
   if (config.notifier?.webhook?.schemes.includes('http:') === true) logger.warn('notifier.webhook_plain_http', {});
   if (config.notifier !== null) logPushStart(config.notifier.push, logger);
-  // INTERIM Q-114: the shared Telegram bot writes to nobody (only channels with a bot of their own are paged); said once at every start.
-  if ((config.notifier?.telegram ?? null) !== null) logger.warn('notifier.telegram_shared_bot_off', { question: 'Q-114', use: SHARED_BOT_INTERIM_Q114 });
+  // Q-114 (answered, T-372): `none` would keep the shared Telegram bot silent (only channels with a bot of their own paged); said once at
+  // every start, only then.
+  const telegram = config.notifier?.telegram ?? null;
+  if (telegram !== null && SHARED_BOT_INTERIM_Q114 === 'none') logger.warn('notifier.telegram_shared_bot_off', { question: 'Q-114', use: SHARED_BOT_INTERIM_Q114 });
+  // With the shared bot allowed but no TELEGRAM_BOT_TOKEN, confirmed chats and personal contacts fail (telegram.no_shared_bot): said once.
+  if (telegram !== null && SHARED_BOT_INTERIM_Q114 === 'all' && telegram.settings.expose().sharedBotToken === null) logger.warn('notifier.telegram_shared_bot_missing', {});
   // The scheduled sends are off unless switched on: said once at every start of a notifier, so a deployment never misses them silently.
   if (config.notifier !== null && config.scheduledSends !== true) logger.warn('notifier.scheduled_sends_off', {});
   // Without the status links this instance sends no status page mail: said once at every start (those rows wait for another instance).

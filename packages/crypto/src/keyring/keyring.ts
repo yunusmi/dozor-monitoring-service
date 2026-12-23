@@ -165,8 +165,11 @@ function isText(key: Uint8Array): boolean {
   }
 }
 
-/** Patterns a random key has with a probability of at most about 2^-35: a placeholder, a padded or a typed password. */
-function isWeak(key: Uint8Array): boolean {
+/**
+ * Patterns a random key has with a probability of at most about 2^-35: a placeholder, a padded or a typed password. Exported as
+ * isWeakKey for other keys of random bytes read from the environment (STATUS_LINK_KEYS of the API and the worker, T-435).
+ */
+export function isWeakKey(key: Uint8Array): boolean {
   if (new Set(key).size < 16) return true;
   // Counters of bytes, of 16, 32 and 64-bit words: every one of them is arithmetic in every eighth byte.
   if (isArithmetic(key, 8)) return true;
@@ -192,7 +195,7 @@ function decodeKey(text: string, entry: number): Buffer {
   // Buffer.from ignores what it cannot decode: only the canonical encoding is accepted.
   if (text === '' || bytes.toString('base64') !== text) throw new KeyringError('bad_key_encoding', entry);
   if (bytes.length !== AES_KEY_BYTES) throw new KeyringError('bad_key_length', entry);
-  if (isWeak(bytes)) throw new KeyringError('weak_key', entry);
+  if (isWeakKey(bytes)) throw new KeyringError('weak_key', entry);
   return bytes;
 }
 

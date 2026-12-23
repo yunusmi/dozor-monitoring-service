@@ -107,14 +107,17 @@ const isServiceList = (key: readonly unknown[], orgId: string): boolean => key[0
  * once, so a list shown before the next read never offers a link to it; `reread` reads the lists again. Neither touches the screen
  * of the service itself, which would answer 404 under its open dialog.
  */
-export function useServiceLists(): { drop: (id: string) => void; reread: () => Promise<void> } {
+export function useServiceLists(): { drop: (id: string) => Promise<void>; reread: () => Promise<void> } {
   const client = useQueryClient();
   const { company } = useSession();
   const orgId = company?.id ?? '';
   return useMemo(
     () => ({
-      drop: (id: string): void => {
-        client.setQueriesData<readonly ServiceRow[]>({ predicate: (q) => isServiceList(q.queryKey, orgId) }, (rows) => rows?.filter((r) => r.id !== id));
+      drop: async (id: string): Promise<void> => {
+        const predicate = (q: { queryKey: readonly unknown[] }): boolean => isServiceList(q.queryKey, orgId);
+        // a read already under way, started before the delete, would put the service back when it lands
+        await client.cancelQueries({ predicate });
+        client.setQueriesData<readonly ServiceRow[]>({ predicate }, (rows) => rows?.filter((r) => r.id !== id));
       },
       reread: () => client.invalidateQueries({ predicate: (q) => isServiceList(q.queryKey, orgId) }),
     }),

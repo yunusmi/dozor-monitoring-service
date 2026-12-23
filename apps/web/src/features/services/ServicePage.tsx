@@ -73,7 +73,7 @@ export function ServiceView({ source, deploys, serviceId, now, listPath = '/serv
   const deleted = async (): Promise<void> => {
     // the cached lists lose it before the list is shown, so no link to it is there while they are read again; reading first would
     // turn this screen into "not found" under the person
-    lists.drop(service.id);
+    await lists.drop(service.id);
     // the screen of the service is over: the list says what happened (the router moves the focus to the main region)
     leaveNotice(company?.id ?? '', { kind: 'services' }, t('deleteServiceDone', { name: service.name }));
     await navigate({ to: listPath });

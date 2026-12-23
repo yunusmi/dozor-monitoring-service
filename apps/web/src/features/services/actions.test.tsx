@@ -180,18 +180,37 @@ describe('S3: delete the service', () => {
     expect(await screen.findByRole('link', { name: 'gateway' })).toBeTruthy();
     await act(async () => { await app.app.router.navigate({ to: `/probe/${GATEWAY?.id ?? ''}` }); });
     await screen.findByRole('heading', { name: /gateway/, level: 1 });
-    // from now on the lists are read slowly: what the list shows first is the cache
-    let release: () => void = () => undefined;
-    const held = new Promise<void>((resolve) => { release = resolve; });
+    // From now on a read answers with the rows of the moment it was asked, but only when let go. Reads asked before the delete (they
+    // still hold gateway) are let go right after it lands; reads asked after it wait, so what the list shows first is the cache.
+    let deleted = false;
+    let releaseOld: () => void = () => undefined;
+    let releaseNew: () => void = () => undefined;
+    const oldHeld = new Promise<void>((resolve) => { releaseOld = resolve; });
+    const newHeld = new Promise<void>((resolve) => { releaseNew = resolve; });
     const list = source.list.bind(source);
-    vi.spyOn(source, 'list').mockImplementation(async (envId, signal) => { await held; return list(envId, signal); });
+    vi.spyOn(source, 'list').mockImplementation(async (envId, signal) => {
+      const asked = deleted;
+      const answer = await list(envId, signal);
+      await (asked ? newHeld : oldHeld);
+      return answer;
+    });
+    const remove = source.remove.bind(source);
+    vi.spyOn(source, 'remove').mockImplementation(async (id) => {
+      await remove(id);
+      deleted = true;
+      setTimeout(releaseOld, 0);
+    });
+    // a read of the lists already under way when the delete starts (a server event, the window regaining focus)
+    void app.app.queryClient.refetchQueries({ predicate: (q) => q.queryKey[3] === 'services' && q.queryKey[4] === 'list', type: 'all' });
     fireEvent.click(screen.getByRole('button', { name: 'Удалить сервис' }));
     fireEvent.click(within(await dialog(/gateway/)).getByRole('button', { name: 'Удалить сервис' }));
     const table = await screen.findByRole('table', { name: 'Сервисы: Приложения' });
+    // the old reads have landed by now; cancelled before the drop, they cannot put gateway back
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
     expect(within(table).getByRole('link', { name: 'auth' })).toBeTruthy();
     expect(within(table).queryByRole('link', { name: 'gateway' })).toBeNull();
-    release();
-    await waitFor(() => { expect(source.calls.list.length).toBeGreaterThan(1); });
+    releaseNew();
+    await waitFor(() => { expect(source.calls.list.length).toBeGreaterThan(2); });
     expect(screen.queryByRole('link', { name: 'gateway' })).toBeNull();
   });
 });

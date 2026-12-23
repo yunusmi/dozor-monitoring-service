@@ -232,7 +232,7 @@ describe('S3 a service and its tabs', () => {
     expect(text).toContain('в порядке');
     expect(within(list).getByRole('progressbar', { name: '75 дней' }).getAttribute('aria-valuenow')).toBe('83');
     expect(list.querySelector('.dz-tag-accent')).toBeNull();
-    expect(screen.queryByText(/Выберите окружение: сертификат/)).toBeNull();
+    expect(screen.queryByText(/Выберите окружение: данные о сертификате/)).toBeNull();
     // the results of the check in the environment of the session, judged only by where the check runs from now
     expect(source.calls.latest).toEqual([{ checkId: '00000000-0000-4000-8000-000000000203', envId: PROD.id, locations: ['fra'] }]);
   });
@@ -304,7 +304,7 @@ describe('S3 a service and its tabs', () => {
     const source = await openOne({ ...OWNER, environments: [] });
     fireEvent.click(screen.getByRole('tab', { name: 'SSL' }));
     const list = await screen.findByRole('list', { name: 'Сертификаты сервиса' });
-    expect(screen.getAllByText('Выберите окружение: сертификат читается по результатам проверок в нём.')).toHaveLength(1);
+    expect(screen.getAllByText('Выберите окружение: данные о сертификате берутся из результатов проверок в нём.')).toHaveLength(1);
     expect(list.textContent).toContain('gateway.padelapp.club');
     expect(list.textContent).not.toContain('нет данных о сертификате');
     expect(list.textContent).not.toContain('в порядке');
@@ -451,12 +451,12 @@ describe('S3 a service and its tabs', () => {
     await openOne(TODAY, { history });
     fireEvent.click(screen.getByRole('tab', { name: 'История' }));
     const events = await screen.findByRole('list', { name: 'События сервиса' });
-    expect(events.textContent).toContain('Проверка GET /health изменена: параметры, constructor, окружения, порог флаппинга, интервал, точек для подтверждения, откуда проверять, важность при сбое, таймаут');
+    expect(events.textContent).toContain('Проверка GET /health изменена: параметры, constructor, окружения, порог флаппинга, интервал, число точек для подтверждения, проверять из, важность при сбое, таймаут');
     cleanup();
     await openOne({ ...TODAY, locale: 'en' }, { history });
     fireEvent.click(screen.getByRole('tab', { name: 'History' }));
     expect((await screen.findByRole('list', { name: 'Events of the service' })).textContent)
-      .toContain('Check GET /health changed: settings, constructor, environments, flapping threshold, interval, locations to confirm, locations, severity on failure, timeout');
+      .toContain('Check GET /health changed: settings, constructor, environments, flapping threshold, interval, locations to confirm, check from, severity on failure, timeout');
     expect(screen.getByRole('heading', { level: 2, name: 'History · gateway' })).toBeTruthy();
   });
 

@@ -9,7 +9,7 @@ import { useIsMutating, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useApi, useSession } from '../../app/public';
 import { isForbidden } from '../services/useServices';
-import { ALL_CHECKS_PATH, CheckFormView, fromAll, OVERVIEW_PATH } from './CheckFormPage';
+import { ALL_CHECKS_PATH, CheckFormView, CREATE_CHECK_MUTATION, fromAll, OVERVIEW_PATH } from './CheckFormPage';
 import { messages } from './messages';
 import { createHttpServicePickSource, pickable, type ServicePickSource } from './pick';
 import { createHttpCheckFormSource, type CheckFormSource } from './source';
@@ -54,8 +54,8 @@ export function NewCheckView({ source, services, backTo, now }: NewCheckProps) {
   });
   const offered = useMemo(() => pickable(company, list.data ?? []), [company, list.data]);
   // T-390: while the embedded form saves, another service would unmount it mid-save (a new draft, a lost outcome, a second key).
-  // The form's save is the only mutation of this screen; any other running one keeps the picker still too, which is the safe side.
-  const saving = useIsMutating() > 0;
+  // Only the form's own save counts (T-454): a save elsewhere in the app does not lock the picker.
+  const saving = useIsMutating({ mutationKey: CREATE_CHECK_MUTATION }) > 0;
 
   if (!allowed) return <ErrorScreen kind="forbidden" />;
 

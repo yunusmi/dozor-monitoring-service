@@ -74,9 +74,13 @@ Step 1 reads the channel and the value it signs/sends with (default value, else 
 with no transaction (app/probe-steps.ts, caps `channels.test`: 4 per process, 2 per company, 1 per caller, 10 s, PLACEHOLDER);
 nothing is written but the outbox row of a push test (the contract: not audited, not idempotent).
 
-- webhook: one POST through the HTTP checker of `@dozor/checkers` (public addresses only, https on port 443, no redirects), headers
+- webhook: one POST through the HTTP checker of `@dozor/checkers` (public addresses only, https, no redirects), headers
   `X-Dozor-Event: test`, `X-Dozor-Delivery: dozor-test-<uuid>`, `X-Dozor-Signature` over an EMPTY body (the checker sends no body).
-  A webhook the worker may reach (other port, http allowed by NOTIFIER_WEBHOOK_SCHEMES) can fail the test.
+  The ports are those of the worker's deliveries (T-450, `webhook-ports.ts`): `NOTIFIER_WEBHOOK_PORTS`, the same syntax and default
+  (`any`, or a list such as `443, 8000-8100`; a malformed value stops the API as it stops the worker). A refused address answers
+  `webhookRefusal` of those ports, which names them (exactly `443`: the sentence of before T-450). A webhook the worker may reach over
+  plain http (NOTIFIER_WEBHOOK_SCHEMES) or that NOTIFIER_WEBHOOK_DENY_CIDRS keeps from the worker is still judged by the https-only,
+  CLOUD_PROBE_DENY_CIDRS rules of the test.
 - telegram of the shared Dozor bot (no `bot_token`, T-372): `{ok: false, error: TEST_ERRORS.chatUnconfirmed}` until a code of the channel
   was posted in its chat (telegram module README, "The chat of a channel on the shared bot"), then `TEST_ERRORS.sharedBot`. Nothing is
   sent: the API holds no token of the shared bot.
@@ -92,7 +96,11 @@ nothing is written but the outbox row of a push test (the contract: not audited,
   (`TestCooldown`, monotonic clock, bounded, fails closed; with N processes up to N tests, as every limit of Q-72), claimed before the
   first send and kept whatever the outcome. Answers: `emailNoMember` (nothing sent, no cooldown taken), `mailOff` (no SMTP_URL),
   `cooldown`, `mailFailed` (refused or no answer), `emailSomeSkipped` (the members got it, the other addresses did not: `ok: false`,
-  so the web shows why), else `ok: true`.
+  so the web shows why), `mailBusy` (no send of the share free within the 10 s: nothing sent, no cooldown taken), else `ok: true`.
+  The share (T-446): all channel tests of the process together hold at most `CHANNEL_TEST_MAIL_SLOTS` sends of the mailer (default 1
+  of its 8, mail/shares.ts), a test holds one from its first letter to its last. So the e-mail channels of one test of every channel
+  (`POST /channels/test`, up to 4 at once) take turns on that one send: each waits in a list of at most 16 within its own 10 s, and
+  one still waiting then answers `mailBusy` while the others are sent.
 - push (T-333): a push channel has no address, so a test goes to the CALLER's own iOS and Android devices. Step 1 (`queuePushTest`)
   takes the company row FOR KEY SHARE and the channel FOR NO KEY UPDATE (two tests of one channel are serialised), answers
   `pushNoDevice` when the caller has none, `cooldown` when a test row of the same channel and caller is younger than

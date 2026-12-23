@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { isAbort, queryKey, useCompanyScope } from '../../app/public';
 import { ChannelDialog } from '../alerting/ChannelDialog';
+import { testErrorText } from '../alerting/channels';
 import { channelDetail, usesSharedBot } from '../alerting/chatProof';
 import { messages as alertingMessages } from '../alerting/messages';
 import { isForbidden, readSaveProblem, useRights } from '../alerting/problems';
@@ -16,9 +17,6 @@ import { useFocusOnMount } from './focus';
 import { RoutesFull, routeCriticalTo } from './routing';
 // the channel dialog of the settings is styled by the alerting stylesheet, which only its own pages load otherwise
 import '../alerting/alerting.css';
-
-/** The longest reason of a failed test shown (the server's own sentence, shown as data). */
-const REASON_MAX = 300;
 
 const readRetry = (n: number, e: unknown): boolean => !isAbort(e) && !isForbidden(e) && n < 1;
 
@@ -73,8 +71,8 @@ export function NotifyStep({ channels: source, onFinish }: { channels: AlertingS
       const shared = usesSharedBot(c);
       if (r.ok) setNotice(ta('testOk', { name: c.name }));
       else setNotice(shared ? ta('testSharedBot', { name: c.name }) : ta('testFailed', { name: c.name }));
-      // the server's own sentence, as data; the shared-bot case is already said in our words
-      setReason(!r.ok && !shared && r.error !== null ? ta('testReason', { reason: r.error.slice(0, REASON_MAX) }) : '');
+      // the reason in the words of the settings (never the server's English); the shared-bot case is already said in our words
+      setReason(!r.ok && !shared ? testErrorText(ta, r.error) : '');
     },
     onError: (e, c) => {
       setReason('');

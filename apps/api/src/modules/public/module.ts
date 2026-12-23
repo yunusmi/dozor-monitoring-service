@@ -3,10 +3,10 @@
 import { Global, Inject, type MiddlewareConsumer, Module, type NestModule, RequestMethod, type Type } from '@nestjs/common';
 import { type ApiModuleDefinition, CLOCK, type Clock, LOGGER, type Logger } from '../../app/index.ts';
 import { RateLimiter } from '../../app/rate-limit.ts';
-import { channelTestMailSlotsFromEnv } from '../alerting/channel-test.ts';
 import { authSettingsFromEnv } from '../auth/settings.ts';
 import { defineMailModule, SMTP_MAILER, type SmtpTransport } from '../mail/mailer.ts';
 import { processMail } from '../mail/module.ts';
+import { channelTestMailSlotsFromEnv } from '../mail/shares.ts';
 import { PUBLIC_API_PREFIXES, type PublicPrefix, publicSet } from './descriptors.ts';
 import { DomainCache } from './domains.ts';
 import { edgeMiddleware } from './edge.ts';

@@ -174,6 +174,33 @@ describe('S3: delete the service', () => {
     expect(app.app.router.state.location.pathname).toBe('/probe');
   });
 
+  it('T-454: an unknown outcome does not lock the dialog while the lists are read again', async () => {
+    const { source } = await openGateway(OWNER, failing('remove', serverError(503, 'unavailable')));
+    fireEvent.click(screen.getByRole('button', { name: 'Удалить сервис' }));
+    const box = await dialog(/gateway/);
+    // the re-read after the failure hangs until let go
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const list = source.list.bind(source);
+    const before = source.calls.list.length;
+    vi.spyOn(source, 'list').mockImplementation(async (envId, signal) => {
+      const answer = await list(envId, signal);
+      await held;
+      return answer;
+    });
+    fireEvent.click(within(box).getByRole('button', { name: 'Удалить сервис' }));
+    expect((await within(box).findByRole('alert')).textContent).toContain('мог уже удалиться');
+    await waitFor(() => { expect(source.calls.list.length).toBeGreaterThan(before); });
+    // the read is still under way: Cancel works and the submit is not "Удаляем…"
+    const cancel = within(box).getByRole('button', { name: 'Отмена' });
+    expect(cancel.hasAttribute('disabled')).toBe(false);
+    expect(within(box).queryByRole('button', { name: 'Удаляем…' })).toBeNull();
+    expect(within(box).getByRole('button', { name: 'Удалить сервис' })).toBeTruthy();
+    fireEvent.click(cancel);
+    await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
+    await act(async () => { release(); await Promise.resolve(); });
+  });
+
   it('a list seen before never offers the deleted service, not even while it is read again', async () => {
     const source = createFakeServicesSource(ROWS);
     const app = await renderServices(source, OWNER, '/probe');

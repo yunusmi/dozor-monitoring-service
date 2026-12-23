@@ -55,8 +55,8 @@ export const PASSWORD_CHANGE_OVERFLOW_FACTOR = 50;
  * lane and the letters of other accounts are dropped as `busy`. The letter itself has no cap: every change that happens is told.
  * Only successful changes count. `assertOpen` refuses before any work when a window is already spent (also a wrong password then gets
  * 429, not invalid_credentials: only a holder of the session reaches the route); `count` looks and counts again in one synchronous step
- * at the end of the change, so requests that passed `assertOpen` at the same time cannot together go past a window (the one refused
- * there rolls its change back).
+ * once the current password was checked and the new one hashed, before the change is written, so requests that passed `assertOpen` at
+ * the same time cannot together go past a window (the one refused there writes nothing, and its password try is given back, T-450).
  * The account table evicts its oldest window when full, like the account caps of the mail gate (a key needs a successful change of a
  * real account); the client table never evicts a live window and sends new clients to a shared overflow window instead (`WhenFull`).
  * In the memory of ONE process, like every limit of the API (app/rate-limit.ts).
@@ -202,16 +202,12 @@ export class MeController {
     if (!checked.ok) throw new ApiError('invalid_credentials', 'the current password is wrong', { field: 'body.current_password' });
     const user = await models.User.findOne({ where: { id: userId }, attributes: ['email', 'locale'], transaction });
     if (user === null) throw new ApiError('unauthenticated', 'not signed in');
-    assertNewPassword(ctx.body.password, user.email);
-    const passwordHash = await hashPassword(this.hasher, ctx.body.password);
+    const passwordHash = await this.#acceptNewPassword(userId, user.email, ctx.body.password, request, now);
     await models.UserCredential.update({ passwordHash, passwordChangedAt: now, failedPasswordAttempts: 0, passwordLockedUntil: null }, { where: { userId }, transaction });
     // Reset links, email codes and MFA tickets made for the old password stop working.
     await voidPendingProofs(scope, now);
     const ended = await this.sessions.revokeAll(scope, now, sessionId);
     await ctx.audit.record({ objectType: 'user', objectId: userId, after: { password_changed: true, sessions_ended: ended } });
-    // T-448: counted once the change is done, in one synchronous step with a last look; a refusal here rolls the whole change back
-    // (this transaction), before the session events and the letter, which wait for the commit or the answer.
-    this.#passwordChanges.count(userId, request, now.getTime());
     this.events.sessionEnded(ctx, userId);
     // T-447: through the account lane of the sign-in share of the mailer, like the notice after a reset (auth.controller.ts), never
     // straight through AUTH_MAIL: a send outside the shares could make the mailer refuse a code or a reset link as `busy`. No cap per
@@ -220,6 +216,26 @@ export class MeController {
     // flooded through this route; every change that happens still sends its letter.
     afterSuccess(response, () => this.mail.send('account', { kind: 'password_changed', to: user.email, locale: user.locale }));
     return undefined;
+  }
+
+  /**
+   * After the current password was found right: the rules of the new one, its hash, and the count of the change (T-448), the hash
+   * returned. T-450: a refusal here (a weak or leaked new password, a busy hasher, a window of changes spent meanwhile) does not cost
+   * a password try: the reservation committed on its own and the reset of the change would roll back with the error, so the counter
+   * is reset in a transaction of its own first, as a right password at sign-in does (auth.controller.ts). That needs the scope of the
+   * request not to hold the credentials row yet, so this runs before its UPDATE. The count is the last step that may refuse: a change
+   * counted here that then fails (a database error before the COMMIT) keeps its count, the safe side of the limit.
+   */
+  async #acceptNewPassword(userId: string, email: string, password: string, request: AddressedRequest, now: Date): Promise<string> {
+    try {
+      assertNewPassword(password, email);
+      const passwordHash = await hashPassword(this.hasher, password);
+      this.#passwordChanges.count(userId, request, now.getTime());
+      return passwordHash;
+    } catch (error) {
+      await this.attempts.reset(userId, 'password');
+      throw error;
+    }
   }
 
   // ---- second factor ----

@@ -25,6 +25,7 @@ import { createLink } from '@tanstack/react-router';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ApiError, isAbort, queryKey, useLeaveGuard, useSession } from '../../app/public';
 import { ChannelDialog, type ChannelDialogMode } from './ChannelDialog';
+import { deleteRefusalOf, testErrorText, type DeleteRefusal } from './channels';
 import { chatText, useChatProofs } from './ChatProofPanel';
 import { channelDetail, knownType, statesById, unconfirmedChannels, usesSharedBot } from './chatProof';
 import { clockTimeIsValid, timeZoneIsValid, type DigestRecord } from './contract';
@@ -58,50 +59,6 @@ const TYPE_ICONS = {
 
 /** A router link with the look of the kit's Button (the kit's ButtonLink, navigating through the router). */
 const RouterButtonLink = createLink(ButtonLink);
-
-/**
- * The fixed sentences of a failed channel test (API alerting/channel-test.ts TEST_ERRORS, channels-test-all.ts TEST_ALL_FAILED); they
- * live in the API, not in @dozor/contracts, so no test can compare this table with them. The answer carries no code, so the exact
- * sentence is the stable key; each has its own text in both locales. A sentence this table does not know (a newer server) gets one
- * generic text: the server's English is never shown inside the Russian screen.
- */
-const TEST_ERROR_CODES: ReadonlyMap<string, TestErrorCode> = new Map<string, TestErrorCode>([
-  ['the address of the webhook is not allowed for a test (https on port 443 to a public address only)', 'refused'],
-  ['the webhook did not answer', 'unreachable'],
-  ['the webhook answered with a status other than 2xx', 'status'],
-  ['a test of this channel type is not available yet', 'unsupported'],
-  ['the shared Dozor bot sends no test message: the chat of the channel is confirmed and its alerts go there', 'sharedBot'],
-  ['the chat of the channel is not confirmed: post the confirmation code of the channel in the chat', 'chatUnconfirmed'],
-  ['the test took too long', 'timedOut'],
-  ['the secret of the channel cannot be used', 'secret'],
-  ['Telegram refused the bot token of the channel: check the token in its secret', 'botRefused'],
-  ['Telegram could not be reached to register the webhook of the bot', 'botUnreachable'],
-  ['the chat of the channel is not a Telegram chat id or @username', 'chatMalformed'],
-  ['Telegram refused the message: check the chat id and that the bot is in the chat', 'chatRefused'],
-  ['Telegram asked to wait before the next message: try again later', 'telegramBusy'],
-  ['Telegram could not be reached to send the test message', 'telegramUnreachable'],
-  ['mail is not configured on this server', 'mailOff'],
-  ['a test goes only to addresses that are the verified sign-in email of a member of the company: this channel has none', 'emailNoMember'],
-  ['the test went only to the addresses that are the verified sign-in email of a member; the other addresses got none', 'emailSomeSkipped'],
-  ['a test of this channel was sent a moment ago: wait a minute before the next one', 'cooldown'],
-  ['the mail server did not accept the test', 'mailFailed'],
-  ['other test letters are being sent right now: try again later', 'mailBusy'],
-  // the test of every channel: a test that threw on the server (channels-test-all.ts TEST_ALL_FAILED)
-  ['the test could not be run', 'notRun'],
-  ['a push test goes to your own phones: sign in to the Dozor app on a phone first', 'pushNoDevice'],
-]);
-
-type TestErrorCode =
-  | 'refused' | 'unreachable' | 'status' | 'unsupported' | 'sharedBot' | 'chatUnconfirmed' | 'timedOut' | 'secret' | 'botRefused'
-  | 'botUnreachable' | 'chatMalformed' | 'chatRefused' | 'telegramBusy' | 'telegramUnreachable' | 'mailOff' | 'emailNoMember'
-  | 'emailSomeSkipped' | 'cooldown' | 'mailFailed' | 'mailBusy' | 'notRun' | 'pushNoDevice';
-
-/** Why a channel test failed, in our words; '' when the server named no reason. */
-export function testErrorText(t: T, error: string | null): string {
-  if (error === null || error.trim() === '') return '';
-  const code = TEST_ERROR_CODES.get(error.trim());
-  return code === undefined ? t('testErrOther') : t(`testErr_${code}`);
-}
 
 /** The one-line notice of the channels card, with the reason of a failed test under it ('' when none). */
 interface Notice {
@@ -247,14 +204,27 @@ function ChannelsCard({ source, canEdit, channels, stats, testAll, chats, chatsF
 
 // ---- delete (only when the source can: DELETE /channels/{id} of T-345, see source.ts 6a) ----
 
+/** The refusal of a deletion in our words: the line, and the policy names or events under it ('' when not readable). */
+function refusalLines(t: T, refusal: DeleteRefusal, name: string): { text: string; detail: string } {
+  if (refusal.kind === 'policies') {
+    const detail = refusal.names === '' ? '' : refusal.more > 0 ? t('delPoliciesMore', { names: refusal.names, count: refusal.more }) : t('delPolicies', { names: refusal.names });
+    return { text: t('delInUse', { name }), detail };
+  }
+  if (refusal.kind === 'routes') {
+    const detail = refusal.events.length === 0 ? '' : t('delEvents', { events: refusal.events.map((e) => t(`ev_${e}`)).join(', ') });
+    return { text: t('delInRoutes', { name }), detail };
+  }
+  return { text: t('delFailed', { name }), detail: '' };
+}
+
 function DeleteDialog({ channel, remove, onClose, onDone }: { channel: ChannelView; remove: (id: string) => Promise<void>; onClose: () => void; onDone: (text: string) => void }) {
   const t = messages.useT();
   const client = useQueryClient();
   const scope = useScope();
   const cancel = useRef<HTMLButtonElement>(null);
   const [problem, setProblem] = useState<SaveProblem | null>(null);
-  /** The server's sentence of a 409: the escalation policies that still send to the channel (data, shown as such). */
-  const [inUse, setInUse] = useState<string | null>(null);
+  /** Why a 409 refused the deletion: the escalation policies (or routes) that still send to the channel. */
+  const [inUse, setInUse] = useState<DeleteRefusal | null>(null);
   const del = useMutation({
     mutationFn: () => remove(channel.id),
     onSuccess: async () => {
@@ -274,10 +244,11 @@ function DeleteDialog({ channel, remove, onClose, onDone }: { channel: ChannelVi
         return;
       }
       setProblem(next);
-      setInUse(error instanceof ApiError && error.code === 'conflict' ? error.message.slice(0, 300) : null);
+      setInUse(error instanceof ApiError && error.code === 'conflict' ? deleteRefusalOf(error.message, error.field) : null);
       if (next.kind === 'unknown') await client.invalidateQueries({ queryKey: queryKey(scope, 'channels') });
     },
   });
+  const refused = refusalLines(t, inUse ?? { kind: 'other' }, channel.name);
   return (
     <Dialog
       open
@@ -299,10 +270,8 @@ function DeleteDialog({ channel, remove, onClose, onDone }: { channel: ChannelVi
             ? t('forbiddenText')
             : problem.kind === 'unknown'
               ? t('delUnknown', { name: channel.name })
-              : inUse !== null
-                ? t('delInUse', { name: channel.name })
-                : t('delFailed', { name: channel.name })}
-          {problem.kind === 'other' && inUse !== null && inUse !== '' && <span className="al-row-hint al-reason">{t('testReason', { reason: inUse })}</span>}
+              : refused.text}
+          {problem.kind === 'other' && refused.detail !== '' && <span className="al-row-hint al-reason">{refused.detail}</span>}
         </p>
       )}
     </Dialog>

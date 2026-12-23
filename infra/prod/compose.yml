@@ -254,6 +254,8 @@ services:
       - STATUS_MAIL_SLOTS
       - STATUS_MAIL_PER_HOUR
       - CHANNEL_TEST_MAIL_SLOTS
+      # The ports of the webhook test of a channel: the same variable as the deliveries of the worker (T-450)
+      - NOTIFIER_WEBHOOK_PORTS
       - AUTH_PASSWORD_CHANGES_PER_ACCOUNT_PER_HOUR
       - AUTH_PASSWORD_CHANGES_PER_CLIENT_PER_HOUR
     healthcheck:

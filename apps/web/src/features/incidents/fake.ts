@@ -1,7 +1,7 @@
 import { ApiError } from '../../app/public';
 import type { CreateBody, IncidentDetailRecord, IncidentEventRecord, IncidentRecord, MemberRecord, ResultPoint, ServiceGraphData, StatusPageState } from './contract';
 import { RESULTS_LIMIT, type DetailRequest, type IncidentPage, type IncidentsSource, type ListRequest, type ResultsRequest } from './source';
-import { SAMPLE_CONTEXT, SAMPLE_INCIDENT_ID } from '../postmortem/fake';
+import { SAMPLE_INCIDENT_ID, sampleContext } from '../postmortem/fake';
 
 export type FakeCall = 'list' | 'get' | 'ack' | 'escalate' | 'resolve' | 'note' | 'statusPage' | 'create' | 'graph' | 'results' | 'members';
 
@@ -191,21 +191,23 @@ export function sampleIncidents(now: number): IncidentDetailRecord[] {
       events_next_cursor: null,
       alerts: [],
     },
-    postmortemSampleIncident(),
+    postmortemSampleIncident(now),
   ];
 }
 
 /**
- * INC-143 of the postmortem sample, at the times of its postmortem timeline: SAMPLE_CONTEXT, a few days before the day the module was
- * loaded (postmortem/fake.ts sampleDay), not relative to `now`, so the two fakes always show one incident.
+ * INC-143 of the postmortem sample, at the times of its postmortem timeline for the same clock: sampleContext(now), a few days before
+ * the day of `now` (postmortem/fake.ts sampleDay). On the same day as the postmortem fake's SAMPLE_CONTEXT the two show one incident,
+ * and a test with a fixed clock gets an INC-143 before that clock, whatever the real date (T-454).
  */
-function postmortemSampleIncident(): IncidentDetailRecord {
-  const { startedAt, ackedAt, resolvedAt } = SAMPLE_CONTEXT;
+function postmortemSampleIncident(now: number): IncidentDetailRecord {
+  const sample = sampleContext(now);
+  const { startedAt, ackedAt, resolvedAt } = sample;
   const ms = (from: string, to: string): number => Date.parse(to) - Date.parse(from);
   const event = (n: number, at: string, type: string, data: Record<string, string | number>, actor: string | null = null): IncidentEventRecord => ({ id: uuid(2100 + n), at, type, actor_id: actor, data });
   return {
-    id: SAMPLE_INCIDENT_ID, number: SAMPLE_CONTEXT.number, env_id: SAMPLE_CONTEXT.envId, root_check_id: CHECK_PG, root_service_id: SERVICE.db, severity: 'critical', status: 'resolved',
-    title: SAMPLE_CONTEXT.title, started_at: startedAt, acked_at: ackedAt, acked_by: ACTOR, resolved_at: resolvedAt, escalated: false, escalation_level: 0, manual: false, has_postmortem: false,
+    id: SAMPLE_INCIDENT_ID, number: sample.number, env_id: sample.envId, root_check_id: CHECK_PG, root_service_id: SERVICE.db, severity: 'critical', status: 'resolved',
+    title: sample.title, started_at: startedAt, acked_at: ackedAt, acked_by: ACTOR, resolved_at: resolvedAt, escalated: false, escalation_level: 0, manual: false, has_postmortem: false,
     last_notified_at: null, policy_id: null, escalate_at: null, ai_summary: null,
     events: [
       event(1, startedAt, 'opened', { reason: 'Critical' }),

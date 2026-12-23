@@ -16875,9 +16875,10 @@
         "packages/database/src/client/integration/extension.integration.ts",
         "packages/database/src/client/integration/support.ts",
         "packages/database/.sequelizerc",
-        "packages/database/config/**"
+        "packages/database/config/**",
+        "packages/database/src/client/integration/models.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "0004-18 step test green with 0004-19..23 applied (undo later dependents first, as other step tests do, or equivalent)",
         "sequelize-cli without a URL test green on Node 26 and the config still holds no connection",
@@ -16891,6 +16892,261 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-23T19:14:18.530Z"
+    },
+    {
+      "id": "T-450",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Backend review minors B7 (found during T-121/T-434/T-446/T-448 reviews): password-change refusal by count resets attempts, channel-test webhook ports follow NOTIFIER_WEBHOOK_PORTS, auth contract summaries, mail env readers into modules/mail, one client address helper",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/me/**",
+        "apps/api/src/modules/alerting/**",
+        "apps/api/src/modules/mail/**",
+        "apps/api/src/modules/public/module.ts",
+        "apps/api/src/modules/public/settings.ts",
+        "apps/api/src/modules/auth/settings.ts",
+        "apps/api/src/app/rate-limit.ts",
+        "apps/api/src/app/rate-limit.test.ts",
+        "apps/api/src/app/bootstrap.ts",
+        "packages/contracts/src/auth/index.ts",
+        "infra/prod/compose.yml",
+        "infra/prod/environment.example",
+        "apps/api/.env.example"
+      ],
+      "status": "VERIFIED",
+      "acceptance": [
+        "each listed MINORS item fixed or explained",
+        "unit + targeted integration tests green",
+        "contracts additive only",
+        "no new dependencies"
+      ],
+      "evidence": [
+        "merge 4b0fe6ad; apps/api unit 1961, contracts 467, me.integration 25, alerting+channels 62, gate GREEN in worktree; orchestrator: both T-450 regression tests fail on the old controller (2 vs 0) and pass on the new"
+      ],
+      "review": "reviewer a8a1b7e052ba13e18 APPROVED (security: default any ports no wider than check test runs; brute force still bounded)",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T19:15:50.109Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate GREEN in the T-450 worktree",
+        "review": "reviewer a8a1b7e052ba13e18 APPROVED (security: default any ports no wider than check test runs; brute force still bounded)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T20:00:37.651Z"
+      }
+    },
+    {
+      "id": "T-451",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: recognise every channel-test webhook refusal sentence (found during T-450): with NOTIFIER_WEBHOOK_PORTS the API sentence names the allowed ports or none, the web matched only the 443 sentence",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/alerting/**"
+      ],
+      "status": "VERIFIED",
+      "acceptance": [
+        "all webhookRefusal forms of apps/api/src/modules/alerting/webhook-ports.ts map to the specific ru/en text",
+        "messages no longer say port 443 only",
+        "tests",
+        "contracts-boundary test green"
+      ],
+      "evidence": [
+        "merged; alerting + contracts-boundary 220 tests (reviewer rerun), web 3053, typecheck, lint, gate GREEN in worktree"
+      ],
+      "review": "reviewer aac38b9b08410ce96 APPROVED (parser matches every webhookRefusal form; ports shown only after strict validation, plain React text)",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T20:00:38.076Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate GREEN in the T-451 worktree",
+        "review": "reviewer aac38b9b08410ce96 APPROVED (parser matches every webhookRefusal form; ports shown only after strict validation, plain React text)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T20:35:14.230Z"
+      }
+    },
+    {
+      "id": "T-452",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web on-call: the layer settings button's accessible name must contain its visible text (found during qa-live e2e 2026-12-24: axe serious label-content-name-mismatch on screen 28, all 6 viewports; from T-387)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/oncall/messages.ts",
+        "apps/web/src/features/oncall/handoff.test.tsx",
+        "apps/web/src/features/oncall/settings.test.tsx"
+      ],
+      "status": "VERIFIED",
+      "acceptance": [
+        "button name contains «Настройки смены» / Shift settings and the layer",
+        "dialog title unchanged",
+        "oncall tests green",
+        "e2e R1 on-call green in all projects"
+      ],
+      "evidence": [
+        "ec561b8e; oncall vitest 180/180 (reviewer rerun); e2e prototype2 R1 on-call 12/12 in all projects on the local stand"
+      ],
+      "review": "reviewer a8e9acaa920b89288 APPROVED (axe rule satisfied, layers distinguishable, no other dependants)",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-23T20:46:39.515Z",
+      "verification": {
+        "gate": null,
+        "waived": "web-only string change; full gate after the T-449 merge",
+        "review": "reviewer a8e9acaa920b89288 APPROVED (axe rule satisfied, layers distinguishable, no other dependants)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T20:52:33.726Z"
+      }
+    },
+    {
+      "id": "T-453",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web minors: notifications and onboarding texts and refusals (found during T-440/T-441/T-443/T-451 reviews, MINORS)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/alerting/**",
+        "apps/web/src/features/onboarding/**"
+      ],
+      "status": "VERIFIED",
+      "acceptance": [
+        "T-451 one allowed port reads singular in ru and en, stale comment at messages.ts:207 fixed",
+        "T-433 chat-proof expiry text says 'код'",
+        "T-440 policy and route delete refusals shown in Russian via i18n, onboarding NotifyStep channel test errors use the shared test error text",
+        "T-443 onboarding banner is accurate when only a check failed, failed-save row has no own role=status",
+        "T-341 server answer line cleared with a later notice, server field mark reset on submit, URL field in edit mode has aria-required",
+        "tests for each",
+        "web lint, typecheck, test green"
+      ],
+      "evidence": [
+        "executor: web lint/typecheck clean, test 121 files 3071/3071, gate GREEN in WT; reviewer: targeted 170/170, typecheck+lint clean; merged 96f0cf1a"
+      ],
+      "review": "reviewer APPROVED (opus, independent): parsed sentences match API webhook-ports.ts and channels-store.ts, no ReDoS, names as text, i18n ru+en, a11y one alert banner; minors to MINORS",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T22:11:39.198Z",
+      "verification": {
+        "gate": null,
+        "waived": "web-only change; full gate in WT GREEN, full gate on main runs after the T-449 merge",
+        "review": "reviewer APPROVED (opus, independent): parsed sentences match API webhook-ports.ts and channels-store.ts, no ReDoS, names as text, i18n ru+en, a11y one alert banner; minors to MINORS",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T23:03:16.240Z"
+      }
+    },
+    {
+      "id": "T-454",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web minors: on-call, services, auth, audit, checks, incidents (found during T-205/T-329/T-337/T-436/T-441/T-442/T-444/T-452 reviews, MINORS)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/oncall/**",
+        "apps/web/src/features/services/**",
+        "apps/web/src/features/auth/**",
+        "apps/web/src/features/audit/**",
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/incidents/**"
+      ],
+      "status": "VERIFIED",
+      "acceptance": [
+        "T-441 retry label names both re-reads",
+        "T-442 delete dialog re-read does not lock the dialog",
+        "T-205 VerifyEmailPage resets recheck on submit, test lost answer then retry then mismatch",
+        "T-337 env order sorted before the edit diff, empty secret prefix shows the set placeholder",
+        "audit labels for janitor.incident_close, janitor.archived_env_purge, system.rekey and object type heartbeat_token in ru and en",
+        "T-444 demo INC-143 built from sampleContext(now) and the incident test compares against sampleContext(T0), NewCheckPage counts only its own save mutation",
+        "T-452 shorter English settings label",
+        "tests for each",
+        "web lint, typecheck, test green"
+      ],
+      "evidence": [
+        "executor: web lint/typecheck clean, test 121 files 3057/3057, gate GREEN in WT, check-diff 13 files OK; reviewer: 36 files 963/963, typecheck+lint clean"
+      ],
+      "review": "reviewer APPROVED (opus, independent): each change matches its minor, tests fail on old code, void reread safe (invalidateQueries swallows), no other useIsMutating consumers; T-337 empty-prefix item not applicable (no masked prefix rendering, HttpFields.tsx:125 plain input); T-205 and audit labels already on main",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T22:11:39.351Z",
+      "verification": {
+        "gate": null,
+        "waived": "web-only change; full gate in WT GREEN, full gate on main runs after the T-449 merge",
+        "review": "reviewer APPROVED (opus, independent): each change matches its minor, tests fail on old code, void reread safe (invalidateQueries swallows), no other useIsMutating consumers; T-337 empty-prefix item not applicable (no masked prefix rendering, HttpFields.tsx:125 plain input); T-205 and audit labels already on main",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T23:05:01.837Z"
+      }
+    },
+    {
+      "id": "T-455",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web minors: checks test-run signature, postmortem date flake, stale comments (found during T-454/T-301/T-260 reviews, MINORS)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/postmortem/**",
+        "apps/web/src/features/states/notices.ts",
+        "apps/web/src/app/features/registry.real.test.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "checks test-run freshness signature compares environments and selected locations as sets (untick and re-tick does not ask for a new test run",
+        "edit signature runFrom too)",
+        "create.onError does not lock the form while it re-reads after an unknown outcome",
+        "postmortem.test.tsx no longer depends on the wall clock crossing 00:00 UTC",
+        "states/notices.ts stale descriptors.ts pointer fixed",
+        "registry.real.test.ts jsdom pragma resolved",
+        "tests for each",
+        "web lint, typecheck, test green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T23:05:41.110Z"
     }
   ]
 }

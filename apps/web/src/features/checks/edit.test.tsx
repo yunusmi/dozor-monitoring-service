@@ -7,7 +7,7 @@ import { CheckFormView, backPath } from './CheckFormPage';
 import { isForbidden } from '../services/useServices';
 import { parseStoredCheck, parseStoredChecks, type CheckKind, type StoredCheck } from './contract';
 import { createFakeCheckFormSource, FAKE_CHECKS, FAKE_SERVICE, type FakeOptions } from './fake';
-import { build, draftFromCheck, fieldFromApi, newDraft, probeSignature, updateBody, type Draft, type UpdatePlan } from './model';
+import { build, draftFromCheck, draftSignature, fieldFromApi, newDraft, probeSignature, updateBody, type Draft, type UpdatePlan } from './model';
 import { createHttpCheckFormSource } from './source';
 
 const OWNER: RoleOptions = { role: 'owner', unrestrictedScope: true };
@@ -312,6 +312,17 @@ describe('the model of a saved check', () => {
     const draft = draftFromCheck(HTTP, 'http', svc, ctx);
     expect(probeSignature({ ...draft, values: { ...draft.values, severity: 'warning', interval: '60' } })).toBe(probeSignature(draft));
     expect(probeSignature({ ...draft, values: { ...draft.values, timeout: '9000' } })).not.toBe(probeSignature(draft));
+  });
+
+  it('T-454: the signatures do not depend on the order of the environments, only on the set', () => {
+    const a = '00000000-0000-4000-8000-0000000000a1';
+    const b = '00000000-0000-4000-8000-0000000000b2';
+    const draft = draftFromCheck({ ...HTTP, envIds: [b, a] }, 'http', svc, ctx);
+    // unticking and ticking the first one again puts it at the end
+    const reordered = { ...draft, envIds: [a, b] };
+    expect(probeSignature(reordered)).toBe(probeSignature(draft));
+    expect(draftSignature(reordered)).toBe(draftSignature(draft));
+    expect(probeSignature({ ...draft, envIds: [a] })).not.toBe(probeSignature(draft));
   });
 
   it('updateBody keeps min_locations unless it cannot be met, and refuses what the contract would', () => {

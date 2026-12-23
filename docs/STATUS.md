@@ -1,6 +1,45 @@
 # Status
 
-## 2026-12-24 early morning: where we are (read this first)
+## 2026-12-24 night, after midnight (read this first)
+- **Tracker:** 411 done (332 CONFIGURED + 79 VERIFIED), 13 not applicable. Open: 4 in review (T-196, T-275, T-329, T-425, all
+  waiting only for a green full DB run), 1 in progress (T-449), 4 TODO (T-122 after the deploy; T-198/T-207 operator panel, Q-24;
+  T-313 iOS), 5 BLOCKED (T-178, T-197, T-263, T-399, T-438), and the 2 harness tasks (T-002, T-006).
+- **Verified since the early-morning section:** T-440, T-441, T-442, T-443, T-444 (web minors), T-445 (Android minors: build with
+  Gradle 8.13; unit tests live 704 / demo 784 green, lint 0 errors), T-446 (channel-test e-mail share), T-447 (password_changed via the
+  account lane), T-448 (password change limit), T-257 (catalog dump).
+- **Batch full DB run (migrations 0004-14 … 0004-23) was RED:** 46 of 2403 tests. There are three causes, and the rest is a cascade
+  on a broken slot:
+  1. The 0004-18 step test runs that migration's down while 0004-22 (T-425) is still applied. A 0004-22 policy reads
+     telegram_claims, so the down fails with 2BP01. This is test order only: real rollbacks go in reverse.
+  2. Node 26 loads `packages/database/.sequelizerc` as ESM, so the "config holds no connection" test gets a ReferenceError. That run
+     still fails closed.
+  3. The nested run of extension.integration.ts timed out at 2400 s. Full runs must set `DOZOR_IT_NESTED_TIMEOUT_MS=7200000`, and I
+     forgot it. The broken teardown then cascaded.
+  
+  T-449 fixes all three and is in progress. After its review, one full DB run on main; if it is green, T-196, T-275, T-329 and T-425
+  become VERIFIED.
+- **Full gate on main: GREEN** after the T-445/T-257 merges (gate-main9, 2026-12-24 ~01:00). Android assembleDemoDebug + assembleLiveDebug: BUILD SUCCESSFUL on main (APKs in apps/android/app/build/outputs/apk/{demo,live}/debug).
+- **Also verified after midnight:**
+  - T-450, backend minors B7. A refused password change no longer costs a password try. The channel-test webhook ports follow
+    NOTIFIER_WEBHOOK_PORTS (new prod variable for the api service; default `any`, like the worker). Mail shares moved to `mail/shares.ts`.
+  - T-451: the web recognises every channel-test refusal sentence.
+  - T-452: the a11y name of the on-call layer settings button.
+- **qa-live (web, local stand, 2026-12-24 ~03:00):** ran `node e2e/run.mjs`, the Playwright scenarios of both handoff prototypes
+  (screens 19-31). It covered 6 projects (desktop, tablet and mobile, each in light and dark), with axe, console and network checks
+  and screenshots.
+  - First run: 44 of 56 passed. The 12 failures were one defect: axe serious label-content-name-mismatch on screen 28, from T-387.
+  - T-452 fixed it, and the R1 on-call rerun passed 12 of 12.
+  - This is viewport emulation in Chromium, not an OS simulator or a device.
+  - Not covered here: the Android emulator pass, including the T-445 check that closing M8 returns to Profile (the SDK has the emulator
+    and the android-36 image but no AVD; creating one needs the owner's OK), and iOS (no Mac).
+- **Then:** green full DB run (T-449) → deploy (owner) → T-122. Open owner question Q-146 (Redis budget; recommendation: park T-438).
+- **New prod variables** in `infra/prod/compose.yml` and `environment.example`: AUTH_MAIL_*, STATUS_MAIL_*, CHANNEL_TEST_MAIL_SLOTS,
+  AUTH_PASSWORD_CHANGES_*. The four mail shares together must not exceed 8 (default 2+4+1+1). Check STATUS_LINK_KEYS before the deploy:
+  a bad value stops API and worker.
+- **Owner notes:** T-434 needed a third review round (the round-2 fix had an overflow lockout). Gradle 8.13 for the Android build was
+  downloaded from services.gradle.org (sha256 verified) into the session scratchpad: the wrapper cache had only a partial file.
+
+## 2026-12-24 early morning (superseded by the section above)
 - **Tracker:** 404 done (332 CONFIGURED + 72 VERIFIED), 13 not applicable. Open: 7 in review, 1 in progress, 5 TODO, 5 BLOCKED,
   and the 2 harness tasks (T-002, T-006).
 - **Verified overnight:** T-121 (security review closed: every finding fixed or asked), T-434 (sign-in mail limits: per-client

@@ -119,10 +119,13 @@ export interface AddressedRequest {
 }
 
 /**
- * The client address of an HTTP request, by the rule of the address limit of the foundation (bootstrap.ts): Express's `request.ip`
- * (with TRUSTED_PROXIES the nearest address that is not a listed proxy), else the socket address.
+ * The client address of an HTTP request: Express's `request.ip` (with TRUSTED_PROXIES the nearest address that is not a listed proxy)
+ * when the request passed Express, else the socket address. The ONE reading of it: the address limit and the in-flight cap of the
+ * foundation (bootstrap.ts) and the limits of modules (`requestAddressKey`) see the same client (T-450). An empty `ip` names no
+ * client, so the socket address is taken, as for no `ip` at all (before T-450 the foundation alone made it the key 'unknown'). Express
+ * gives an empty one only when a TRUSTED proxy forwards an empty entry.
  */
-function requestAddress(request: AddressedRequest): string | undefined {
+export function requestAddress(request: AddressedRequest): string | undefined {
   const ip: unknown = Reflect.get(request, 'ip');
   return typeof ip === 'string' && ip !== '' ? ip : request.socket.remoteAddress;
 }

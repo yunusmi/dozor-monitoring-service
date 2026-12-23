@@ -11,7 +11,8 @@ export const messages = defineMessages('oncall', {
     tabsLabel: 'Разделы дежурств',
     staleFailed: 'Не удалось обновить данные: показаны загруженные ранее.',
     staleForbidden: 'Нет доступа к дежурствам: возможно, ваши права изменились. Показаны данные, загруженные ранее.',
-    staleRetryLabel: 'Обновить расписания ещё раз',
+    // T-454: the retry reads the schedules and the people again, so the name covers both
+    staleRetryLabel: 'Обновить данные ещё раз',
     override: 'Подмена',
     scheduleLabel: 'Расписание',
     weekly: 'каждые {days} дн., {day} {time}',
@@ -196,7 +197,8 @@ export const messages = defineMessages('oncall', {
     // T-387: the settings of a layer (PUT /schedules/{id}/layers/{kind}/settings)
     restrictionCriticalReserve: 'Резервный: с {from} до {to} только Critical',
     settingsOpen: 'Настройки смены',
-    settingsOpenLabel: 'Настройки слоя «{layer}»',
+    // T-452: the accessible name starts with the visible text (axe label-content-name-mismatch)
+    settingsOpenLabel: 'Настройки смены: слой «{layer}»',
     settingsTitle: 'Настройки слоя «{layer}»',
     settingsIntro: 'Длина смены и окна «только Critical» этого слоя. Новая длина или сдвиг пересчитывают ротацию от даты начала: сегодняшний дежурный может измениться.',
     // T-429: the handover of the schedule (PATCH /schedules/{id}), in the settings dialog of a layer
@@ -241,7 +243,7 @@ export const messages = defineMessages('oncall', {
     tabsLabel: 'On-call sections',
     staleFailed: 'Could not refresh the data: showing what was loaded earlier.',
     staleForbidden: 'No access to on-call: your rights may have changed. Showing the data loaded earlier.',
-    staleRetryLabel: 'Refresh the schedules again',
+    staleRetryLabel: 'Refresh the data again',
     override: 'Override',
     scheduleLabel: 'Schedule',
     weekly: 'every {days} d, {day} {time}',
@@ -423,7 +425,7 @@ export const messages = defineMessages('oncall', {
     deleteFailed: 'Could not delete the override. Try again.',
     restrictionCriticalReserve: 'Reserve: only Critical from {from} to {to}',
     settingsOpen: 'Shift settings',
-    settingsOpenLabel: 'Settings of the "{layer}" layer',
+    settingsOpenLabel: 'Shift settings: "{layer}" layer',
     settingsTitle: 'Settings of the "{layer}" layer',
     settingsIntro: 'The shift length and the "only Critical" windows of this layer. A new length or lag recomputes the rotation from the start date: the person on call today may change.',
     handoffLegend: 'Handoff',

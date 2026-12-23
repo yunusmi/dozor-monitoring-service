@@ -236,11 +236,21 @@ describe('R1 screen', () => {
       expect(text.closest('.dz-banner')?.className).toBe('dz-banner');
       expect(screen.queryByRole('alert')).toBeNull();
       heal();
-      fireEvent.click(within(region as HTMLElement).getByRole('button', { name: 'Обновить расписания ещё раз' }));
+      fireEvent.click(within(region as HTMLElement).getByRole('button', { name: 'Обновить данные ещё раз' }));
       await waitFor(() => expect(screen.queryByText('Не удалось обновить данные: показаны загруженные ранее.')).toBeNull());
       expect(region?.isConnected).toBe(true);
       expect(region?.textContent).toBe('');
       expect(screen.getByRole('list', { name: 'Итог' })).toBeTruthy();
+    });
+
+    it('T-454: a failed re-read of the people has the same retry, named for the data, not only the schedules', async () => {
+      const { heal } = await reReadWith('people', new ApiError({ code: 'rate_limited', status: 429, message: 'x' }));
+      const text = await screen.findByText('Не удалось обновить данные: показаны загруженные ранее.');
+      const region = text.closest('[role="status"]') as HTMLElement;
+      expect(within(region).queryByRole('button', { name: /расписания/ })).toBeNull();
+      heal();
+      fireEvent.click(within(region).getByRole('button', { name: 'Обновить данные ещё раз' }));
+      await waitFor(() => expect(screen.queryByText('Не удалось обновить данные: показаны загруженные ранее.')).toBeNull());
     });
 
     it('rights revoked meanwhile (403 on the people): says so, with no retry that cannot help', async () => {

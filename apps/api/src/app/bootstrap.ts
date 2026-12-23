@@ -34,6 +34,7 @@ import { RequestPipeline } from './pipeline.ts';
 import { ProbeSlots } from './probe-steps.ts';
 import {
   ADDRESS_LIMIT,
+  type AddressedRequest,
   addressKey,
   anonymousInFlightKey,
   CALLER_LIMIT,
@@ -44,6 +45,7 @@ import {
   MACHINE_MAX_IN_FLIGHT,
   type RateLimit,
   RateLimiter,
+  requestAddress,
 } from './rate-limit.ts';
 import { stateOf } from './request-state.ts';
 import { checkRoutes, type RouteDefinition, routesOfModule } from './route.ts';
@@ -158,7 +160,7 @@ export class InFlightGate implements NestInterceptor {
     const principal = stateOf(request).principal;
     if (principal === undefined) throw new FoundationError('the guard did not run');
     const machine = principal.kind === 'agent' || principal.kind === 'path_token';
-    const key = callerKey(principal) ?? anonymousInFlightKey(clientAddress(request));
+    const key = callerKey(principal) ?? anonymousInFlightKey(requestAddress(request));
     const release = (machine ? this.machines : this.callers).acquire(key);
     try {
       return next.handle().pipe(finalize(release));
@@ -186,17 +188,6 @@ export class ApiErrorFilter implements ExceptionFilter {
     const routed = stateOf(host.switchToHttp().getRequest<object>()).route !== undefined;
     this.#inner.catch(routed ? exception : (clientErrorBeforeRouting(exception) ?? exception), host);
   }
-}
-
-/** What the address limit and the in-flight cap read of a request. */
-interface AddressedRequest {
-  readonly ip?: string;
-  readonly socket: { readonly remoteAddress?: string };
-}
-
-/** The client address: Express's `request.ip` (with TRUSTED_PROXIES the nearest address not of a listed proxy), else the socket's. */
-function clientAddress(request: AddressedRequest): string | undefined {
-  return request.ip ?? request.socket.remoteAddress;
 }
 
 class FoundationModule {}
@@ -285,7 +276,7 @@ export async function createApi(deps: ApiDependencies): Promise<INestApplication
     forwarded.observe(request.headers);
     response.setHeader('x-content-type-options', 'nosniff');
     response.setHeader('cross-origin-resource-policy', 'same-origin');
-    const retryAfter = limiters.address.hit(addressKey(clientAddress(request)), clock().getTime());
+    const retryAfter = limiters.address.hit(addressKey(requestAddress(request)), clock().getTime());
     if (retryAfter === null) {
       next();
       return;

@@ -10091,7 +10091,9 @@
         "packages/core/src/oncall/**",
         "apps/api/src/modules/oncall/rules.ts",
         "packages/database/migrations/0004-23*",
-        "packages/database/src/models/ops/recorded.ts"
+        "packages/database/src/models/ops/recorded.ts",
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "apps/worker/src/incidents/policy-copy.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

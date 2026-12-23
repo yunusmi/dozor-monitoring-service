@@ -16231,7 +16231,7 @@
         "apps/worker/src/jobs/rekey/**",
         "apps/worker/package.json"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "README section 9 rewritten (add as decrypt, switch, re-encrypt, remove)",
         "dozor.sh rotate-key runs the job",

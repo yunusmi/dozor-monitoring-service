@@ -16202,7 +16202,8 @@
         "packages/crypto/src/keyring/index.ts",
         "apps/api/src/modules/public/README.md",
         "apps/web/src/features/checks/model.ts",
-        "apps/web/src/features/checks/contract.ts"
+        "apps/web/src/features/checks/contract.ts",
+        "apps/web/src/features/checks/model.test.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

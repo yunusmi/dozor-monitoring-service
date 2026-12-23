@@ -40,6 +40,23 @@
     <string name="region_ru">Россия</string>
     <string name="region_eu">Европа</string>
 
+    <!-- Sign in by the QR code of the web panel (T-403) -->
+    <string name="pair_or">или</string>
+    <string name="pair_scan_button">Сканировать QR из веб-панели</string>
+    <string name="pair_kicker">Вход по QR-коду</string>
+    <string name="pair_title">Войти на этот сервер?</string>
+    <string name="pair_lead">QR-код выдан сервером ниже. Входите, только если это ваш сервер Dozor и код показан в вашей веб-панели.</string>
+    <string name="pair_server_label">Сервер</string>
+    <string name="pair_server_local">Локальный сервер разработки</string>
+    <string name="pair_valid_until">Код действует до %1$s и работает один раз.</string>
+    <string name="pair_confirm_button">Войти</string>
+    <string name="pair_issue_not_dozor">Это не QR-код для входа в Dozor. В веб-панели откройте «Профиль → Подключить телефон».</string>
+    <string name="pair_issue_foreign">QR-код выдан другим сервером: %1$s. Приложение работает только со своим сервером, вход отменён.</string>
+    <string name="pair_issue_foreign_unknown">QR-код выдан другим сервером. Приложение работает только со своим сервером, вход отменён.</string>
+    <string name="pair_issue_expired">QR-код устарел. Покажите новый в веб-панели и отсканируйте его.</string>
+    <string name="pair_issue_rejected">Сервер не принял QR-код: он уже использован или устарел. Покажите новый в веб-панели.</string>
+    <string name="pair_issue_unavailable">Сканер QR-кодов недоступен: нужны сервисы Google Play.</string>
+
     <!-- Email code -->
     <string name="verify_kicker">Подтверждение</string>
     <string name="verify_title">Проверьте почту</string>

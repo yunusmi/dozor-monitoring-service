@@ -61,6 +61,10 @@ class HttpAuthSource(private val api: ApiClient) : AuthSource {
         api.post(ApiPaths.MFA, MfaBackupRequest(ticket, backupCode), MfaBackupRequest.serializer(), SessionResponse.serializer(), authenticated = false)
             .toAuthSession()
 
+    override suspend fun pair(code: String): AuthSession =
+        api.post(PAIRING_PATH, PairingRequest(code), PairingRequest.serializer(), SessionResponse.serializer(), authenticated = false)
+            .toAuthSession()
+
     override suspend fun refresh(refreshToken: String): MobileTokens {
         val answer = api.post(
             ApiPaths.REFRESH,
@@ -91,6 +95,9 @@ class HttpAuthSource(private val api: ApiClient) : AuthSource {
         api.post(ApiPaths.ME_MFA_ENABLE, MfaEnableRequest(code), MfaEnableRequest.serializer(), MfaEnableResponse.serializer())
             .backupCodes
 }
+
+/** `auth.pairing` of the contracts (ApiPaths lives in core/api, outside this task). An `/auth` route: never carries X-Dozor-Org. */
+internal const val PAIRING_PATH = "/api/v1/auth/pairing"
 
 internal fun SessionResponse.toAuthSession(): AuthSession {
     val t = tokens ?: throw ApiException(ApiErrorCode.MALFORMED_RESPONSE) // a mobile client must get tokens in the body

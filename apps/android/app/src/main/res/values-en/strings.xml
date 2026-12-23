@@ -36,6 +36,23 @@
     <string name="region_ru">Russia</string>
     <string name="region_eu">Europe</string>
 
+    <!-- Sign in by the QR code of the web panel (T-403) -->
+    <string name="pair_or">or</string>
+    <string name="pair_scan_button">Scan the QR code from the web panel</string>
+    <string name="pair_kicker">QR sign-in</string>
+    <string name="pair_title">Sign in to this server?</string>
+    <string name="pair_lead">The QR code was issued by the server below. Go on only if it is your Dozor server and the code is shown in your web panel.</string>
+    <string name="pair_server_label">Server</string>
+    <string name="pair_server_local">Local development server</string>
+    <string name="pair_valid_until">The code works until %1$s, once.</string>
+    <string name="pair_confirm_button">Sign in</string>
+    <string name="pair_issue_not_dozor">This is not a Dozor sign-in QR code. In the web panel open \"Profile → Connect a phone\".</string>
+    <string name="pair_issue_foreign">The QR code was issued by another server: %1$s. The app works with its own server only, sign-in cancelled.</string>
+    <string name="pair_issue_foreign_unknown">The QR code was issued by another server. The app works with its own server only, sign-in cancelled.</string>
+    <string name="pair_issue_expired">The QR code has expired. Show a new one in the web panel and scan it.</string>
+    <string name="pair_issue_rejected">The server did not take the QR code: it was used already or has expired. Show a new one in the web panel.</string>
+    <string name="pair_issue_unavailable">The QR scanner is not available: it needs Google Play services.</string>
+
     <string name="verify_kicker">Confirmation</string>
     <string name="verify_title">Check your email</string>
     <string name="verify_lead">We sent a 6-digit code to %1$s.</string>

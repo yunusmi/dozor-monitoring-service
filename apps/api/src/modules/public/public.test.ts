@@ -9,6 +9,8 @@ import { edgeMiddleware, publicRest } from './edge.ts';
 import { calendarOf } from './days.ts';
 import { buildComponents, buildIncidents, buildPreview, buildStatus, componentState, dayState, FEED_PARAMS, type FeedPage, type FeedRows, publicId, publicPageName, uptimeOf, worst } from './feed.ts';
 import { confirmLink, hashListed, readLink, readLinkKeys, readLinkV2, signLink, UNSUBSCRIBE_HASHES, unsubscribeLink } from './links.ts';
+// Test-only import of the worker's copy (as links.test.ts does): both read STATUS_LINK_KEYS by the same rules.
+import { readLinkKeys as workerReadLinkKeys } from '../../../../worker/src/notifier/status/links.ts';
 import { renderSubscriptionMail } from './mail.ts';
 import { type PageReader, SnapshotCache } from './pages.ts';
 import { escapeXml, renderBadge, renderRss } from './render.ts';
@@ -175,6 +177,58 @@ describe('links', () => {
     }
     expect(() => readLinkKeys(Array.from({ length: 5 }, () => randomBytes(32).toString('base64')).join(','))).toThrow();
     expect(readLinkKeys(`${randomBytes(32).toString('base64')},${randomBytes(40).toString('base64')}`)).toHaveLength(2);
+  });
+
+  // T-435 (found during T-121): the rules of the keyring of @dozor/crypto; the worker's copy follows the same table.
+  describe.each([
+    ['the API', readLinkKeys],
+    ['the worker', workerReadLinkKeys],
+  ])('keys, strict (%s)', (_copy, read) => {
+    const key = randomBytes(32);
+    const text = key.toString('base64');
+    const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    const message = (value: string): string => {
+      try {
+        read(value);
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        expect(error.name).toBe('LinkKeyError');
+        return error.message;
+      }
+      return 'accepted';
+    };
+
+    it('reads canonical keys, blanks around a key allowed, the bytes as given', () => {
+      const keys = read(` ${text} ,\n${randomBytes(40).toString('base64')}`);
+      expect(keys).toHaveLength(2);
+      expect(keys?.[0]?.equals(key)).toBe(true);
+      expect(read(Array.from({ length: 4 }, () => randomBytes(32).toString('base64')).join(','))).toHaveLength(4);
+    });
+
+    it('refuses what Buffer.from would skip or read leniently: junk, no padding, base64url, a respelled last character', () => {
+      expect(message(`${text.slice(0, 10)}!${text.slice(10)}`)).toBe('STATUS_LINK_KEYS: key 1 is not canonical base64');
+      expect(message(`${text.slice(0, 10)} ${text.slice(10)}`)).toMatch(/key 1 is not canonical/);
+      expect(message(text.replace(/=+$/, ''))).toMatch(/key 1 is not canonical/);
+      let urlKey = randomBytes(32);
+      while (!/[+/]/.test(urlKey.toString('base64'))) urlKey = randomBytes(32);
+      expect(message(`${urlKey.toString('base64url')}=`)).toMatch(/not canonical/);
+      // 32 bytes are 44 characters with one `=`: the last character before it carries two bits of padding
+      const last = text.at(-2) ?? 'A';
+      expect(message(`${text.slice(0, -2)}${ALPHABET[ALPHABET.indexOf(last) ^ 1] ?? 'A'}=`)).toMatch(/not canonical/);
+    });
+
+    it('names the position of the bad key: an empty entry, a short key, a weak key; never a value', () => {
+      expect(message(`${text},,${text}`)).toBe('STATUS_LINK_KEYS: key 2 is not canonical base64');
+      expect(message(`${text},${randomBytes(31).toString('base64')}`)).toBe('STATUS_LINK_KEYS: key 2 is shorter than 32 bytes');
+      expect(message(Array.from({ length: 5 }, () => text).join(','))).toBe('STATUS_LINK_KEYS: at most 4 keys');
+      const typed = Buffer.from('correct horse battery staple 2026!').toString('base64');
+      for (const weak of [Buffer.alloc(32).toString('base64'), Buffer.alloc(32, 7).toString('base64'), Buffer.from(Array.from({ length: 32 }, (_, i) => i)).toString('base64'), typed]) {
+        expect(message(`${text},${weak}`)).toMatch(/^STATUS_LINK_KEYS: key 2 is not random/);
+        expect(message(`${text},${weak}`)).not.toContain(weak.slice(0, 12));
+      }
+      const junk = `${text.slice(0, 20)}*${text.slice(20)}`;
+      expect(message(junk)).not.toContain(text.slice(0, 20));
+    });
   });
 });
 
@@ -494,7 +548,8 @@ describe('review round 1: edge limits', () => {
     };
     return r;
   }
-  const request = (method: string, url: string) => Object.assign(new EventEmitter(), { method, url, headers: {}, socket: { remoteAddress: '203.0.113.7' } });
+  const request = (method: string, url: string, headers: Record<string, string> = {}) =>
+    Object.assign(new EventEmitter(), { method, url, headers, socket: { remoteAddress: '203.0.113.7' } });
 
   function edge(address = new RateLimiter({ limit: 2, windowMs: 60_000 })) {
     return edgeMiddleware({ prefixes: ['/public/v1'], addressLimiter: address, now: () => NOW });
@@ -538,6 +593,61 @@ describe('review round 1: edge limits', () => {
     mw(request('GET', '/api/v1/status-pages') as never, other as never, () => (passed = true));
     expect(passed).toBe(true);
     expect(other.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  // T-435 (found during T-121): CORS for reads only, so no other site makes its visitors' browsers send subscribe POSTs.
+  const preflight = (asked: string, url = '/public/v1/acme/subscribe') => {
+    const res = response();
+    let passed = false;
+    edge()(request('OPTIONS', url, { origin: 'https://other.example', 'access-control-request-method': asked }) as never, res as never, () => (passed = true));
+    return { res, passed };
+  };
+  const corsHeaders = (res: FakeResponse): string[] => Object.keys(res.headers).filter((name) => name.startsWith('access-control-'));
+
+  it('a preflight for POST (or any method but GET and HEAD) gets 204 without a single CORS header', () => {
+    for (const asked of ['POST', 'post', 'PUT', 'DELETE', 'PATCH', 'GET, POST', 'get', '']) {
+      const { res, passed } = preflight(asked);
+      expect(passed, asked).toBe(false);
+      expect(res.statusCode, asked).toBe(204);
+      expect(corsHeaders(res), asked).toEqual([]);
+      expect(res.headers['vary']).toBe('Origin, Access-Control-Request-Method');
+    }
+  });
+
+  it('a preflight for GET or HEAD, and an OPTIONS that is no preflight, get the read answer: GET and HEAD only', () => {
+    for (const asked of ['GET', 'HEAD']) {
+      const { res } = preflight(asked, '/public/v1/acme/status');
+      expect(res.statusCode).toBe(204);
+      expect(res.headers['access-control-allow-origin']).toBe('*');
+      expect(res.headers['access-control-allow-methods']).toBe('GET, HEAD');
+      expect(res.headers['access-control-max-age']).toBe('600');
+    }
+    const plain = response();
+    edge()(request('OPTIONS', '/public/v1/acme/status') as never, plain as never, () => undefined);
+    expect(plain.headers['access-control-allow-methods']).toBe('GET, HEAD');
+    expect(plain.headers['access-control-allow-methods']).not.toContain('POST');
+  });
+
+  it('a POST answer (and any method but GET and HEAD) carries no allow-origin; it still reaches its route and the address window', () => {
+    for (const method of ['POST', 'PUT', 'DELETE']) {
+      const res = response();
+      let passed = false;
+      edge()(request(method, '/public/v1/acme/subscribe', { origin: 'https://other.example' }) as never, res as never, () => (passed = true));
+      expect(passed, method).toBe(true);
+      expect(res.headers['access-control-allow-origin'], method).toBeUndefined();
+      expect(res.headers['cross-origin-resource-policy']).toBe('cross-origin');
+    }
+    const limited = new RateLimiter({ limit: 1, windowMs: 60_000 });
+    edge(limited)(request('POST', '/public/v1/acme/subscribe') as never, response() as never, () => undefined);
+    const refused = response();
+    edge(limited)(request('POST', '/public/v1/acme/subscribe') as never, refused as never, () => undefined);
+    expect(refused.statusCode).toBe(429);
+    expect(refused.headers['access-control-allow-origin']).toBeUndefined();
+    for (const method of ['GET', 'HEAD']) {
+      const res = response();
+      edge()(request(method, '/public/v1/acme/badge.svg') as never, res as never, () => undefined);
+      expect(res.headers['access-control-allow-origin'], method).toBe('*');
+    }
   });
 });
 

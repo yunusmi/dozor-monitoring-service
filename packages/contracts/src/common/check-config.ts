@@ -40,16 +40,50 @@ const HeaderName = z
   .max(100)
   .regex(/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/)
   .check(z.refine((n) => !isForbiddenHeader(n), { message: 'the HTTP client sets this header itself' }));
-/** Header names whose literal value would be a credential: they take a secret reference instead. */
-export const SENSITIVE_HEADERS = ['authorization', 'cookie', 'x-api-key', 'x-auth-token'] as const;
-const isSensitiveHeader = (name: string): boolean => (SENSITIVE_HEADERS as readonly string[]).includes(name.toLowerCase());
+/**
+ * Header names whose literal value would be a credential: a check that is written takes a secret reference for them. An explicit
+ * list, not the key rule of the log redactor (@dozor/crypto/redact): that rule is broad on purpose (`signature`, `email`, `sid`, ...),
+ * which costs nothing in a log but would refuse ordinary literal headers of a check; and contracts depend on core and zod only.
+ */
+export const SENSITIVE_HEADERS = [
+  'authorization',
+  'cookie',
+  'x-api-key',
+  'x-auth-token',
+  // T-435 (found during T-121): credential headers of common services (GitLab, Vault, Kong/Supabase, Google, ...).
+  'private-token',
+  'x-vault-token',
+  'api-key',
+  'apikey',
+  'x-access-token',
+  'x-goog-api-key',
+] as const;
+/**
+ * The names refused before T-435. They stay refused on every parse; the later ones only where a check is written (HeaderRule), so a
+ * stored check with such a literal header keeps loading (the worker's `CONFIGS[kind]('req')`, `Check`, the agent's sync) until it is
+ * changed.
+ */
+const STORED_SENSITIVE_HEADERS: readonly string[] = ['authorization', 'cookie', 'x-api-key', 'x-auth-token'];
+/** `-` and `_` do not matter: `X_Api_Key` and `Api_Key` are the same credential as `X-Api-Key` and `Api-Key`. */
+const headerKey = (name: string): string => name.toLowerCase().replace(/[-_]/g, '');
+const WRITTEN_SENSITIVE: ReadonlySet<string> = new Set(SENSITIVE_HEADERS.map(headerKey));
+/** True when a check that is written must take a secret reference for this header name (any case, `-` or `_` alike). */
+export const isSensitiveHeaderName = (name: string): boolean => WRITTEN_SENSITIVE.has(headerKey(name));
+const isStoredSensitiveHeader = (name: string): boolean => STORED_SENSITIVE_HEADERS.includes(name.toLowerCase());
+/**
+ * Which names a literal header may not have: `write` (a check that is created, changed or test-run: isSensitiveHeaderName), `stored`
+ * (a check as it is stored and loaded: the names before T-435 only).
+ */
+export type HeaderRule = 'write' | 'stored';
 const headerValue = z.string().max(4096).check(z.refine(isHeaderText, { message: 'a header value is printable ASCII or latin-1, on one line' }));
 /** `{k, v}` a literal value, or `{k, secret, prefix?}` the value of a secret behind an optional prefix (`Bearer `). */
-export const HttpHeader = (m: Mode) =>
-  z.union([
-    obj(m, { k: HeaderName, v: headerValue }).check(z.refine((h) => !isSensitiveHeader(h.k), { message: 'use a secret reference', path: ['v'] })),
+export const HttpHeader = (m: Mode, rule: HeaderRule = 'stored') => {
+  const refused = rule === 'write' ? isSensitiveHeaderName : isStoredSensitiveHeader;
+  return z.union([
+    obj(m, { k: HeaderName, v: headerValue }).check(z.refine((h) => !refused(h.k), { message: 'use a secret reference', path: ['v'] })),
     obj(m, { k: HeaderName, secret: SecretName, prefix: z.string().max(40).check(z.refine(isHeaderText, { message: 'invalid prefix' })).optional() }),
   ]);
+};
 /** Status: one code, a class (`2xx`) or a list of codes (open question Q-36). */
 export const HttpStatusExpectation = z.union([
   z.int().min(100).max(599),
@@ -65,11 +99,12 @@ export const HttpExpect = (m: Mode) =>
     equals: z.union([text(2000), z.number().min(-1e15).max(1e15), z.boolean()]).optional(),
     max_ms: PositiveMs.optional(),
   }).check(z.refine((e) => e.equals === undefined || e.json_path !== undefined, { message: 'equals needs json_path', path: ['equals'] }));
-export const HttpConfig = (m: Mode) =>
+/** `rule`: `stored` by default (loading a stored check); the builders of written checks below pass `write`. */
+export const HttpConfig = (m: Mode, rule: HeaderRule = 'stored') =>
   obj(m, {
     method: z.enum(HTTP_CHECK_METHODS),
     path: HttpPath,
-    headers: z.array(HttpHeader(m)).max(50).optional(),
+    headers: z.array(HttpHeader(m, rule)).max(50).optional(),
     expect: HttpExpect(m),
   });
 
@@ -244,12 +279,13 @@ export const CONFIGS = {
 
 /**
  * One variant per kind: `{kind, config, ...shape}` (a discriminated union). A heartbeat has no probe locations,
- * interval or flapping window, so it takes its own shape.
+ * interval or flapping window, so it takes its own shape. `req` is a check that is written (create, test run): the `write` header rule;
+ * `res` is a stored one: the `stored` rule.
  */
 export function checkVariants<S extends z.ZodRawShape, H extends z.ZodRawShape = S>(m: Mode, shape: S, heartbeatShape?: H) {
   const hb = heartbeatShape ?? shape;
   return z.discriminatedUnion('kind', [
-    obj(m, { ...shape, kind: z.literal('http'), config: CONFIGS.http(m) }),
+    obj(m, { ...shape, kind: z.literal('http'), config: HttpConfig(m, m === 'req' ? 'write' : 'stored') }),
     obj(m, { ...shape, kind: z.literal('ssl'), config: CONFIGS.ssl(m) }),
     obj(m, { ...shape, kind: z.literal('dns'), config: CONFIGS.dns(m) }),
     obj(m, { ...shape, kind: z.literal('tcp'), config: CONFIGS.tcp(m) }),
@@ -263,11 +299,14 @@ export function checkVariants<S extends z.ZodRawShape, H extends z.ZodRawShape =
   ]);
 }
 
-/** The same variants for a change: `config` is optional (and, when sent, replaces the whole config). */
+/**
+ * The same variants for a change: `config` is optional (and, when sent, replaces the whole config, so it follows the `write` header
+ * rule; a change without `config` keeps the stored one as it is).
+ */
 export function checkPatchVariants<S extends z.ZodRawShape, H extends z.ZodRawShape = S>(shape: S, heartbeatShape?: H) {
   const hb = heartbeatShape ?? shape;
   return z.discriminatedUnion('kind', [
-    obj('req', { ...shape, kind: z.literal('http'), config: CONFIGS.http('req').optional() }),
+    obj('req', { ...shape, kind: z.literal('http'), config: HttpConfig('req', 'write').optional() }),
     obj('req', { ...shape, kind: z.literal('ssl'), config: CONFIGS.ssl('req').optional() }),
     obj('req', { ...shape, kind: z.literal('dns'), config: CONFIGS.dns('req').optional() }),
     obj('req', { ...shape, kind: z.literal('tcp'), config: CONFIGS.tcp('req').optional() }),

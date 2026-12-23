@@ -5,7 +5,8 @@
 // - SPA=on: a path without a file gets index.html (client routes of the web and admin apps); SPA=off: 404.html of the build or 404.
 // - Every answer carries the security headers the apps require of their production server (apps/web/src/app/build/csp.ts,
 //   apps/admin/vite.config.ts): the CSP header form from CSP_FILE (dist/csp.txt, read once at start; a missing file fails the start),
-//   X-Content-Type-Options: nosniff, Referrer-Policy: no-referrer, X-Frame-Options: DENY.
+//   X-Content-Type-Options: nosniff, Referrer-Policy: no-referrer, X-Frame-Options: DENY; and Strict-Transport-Security (one year,
+//   this host only) on every answer, proxied ones included, to a request the nearest proxy says came over HTTPS (viaHttps, T-435).
 // - PROXY_TARGET (http://host:port): requests under PROXY_PREFIXES go to the API unchanged (method, path, headers, body), with
 //   the peer address appended to X-Forwarded-For; WebSocket upgrades under WS_PREFIXES are piped through. STRIP_COOKIES=on drops
 //   Cookie and Set-Cookie on the proxied path (the admin app, which must never carry the tenant session).
@@ -112,12 +113,30 @@ export function configFrom(env) {
   };
 }
 
-function securityHeaders(config) {
+/** One year for exactly this host: no includeSubDomains, no preload (infra/prod/caddy/Caddyfile says why). */
+export const HSTS = 'max-age=31536000';
+const MAX_PROTO_HEADER = 256;
+
+/**
+ * Did the visitor reach us over HTTPS. This server speaks plain HTTP only, so that is what the nearest proxy says in
+ * X-Forwarded-Proto (its right-most entry; Caddy writes its own and drops what the client sent). The header is taken as it is: a
+ * client that writes it itself on a plain HTTP request only gets Strict-Transport-Security on a plain HTTP answer, which a browser
+ * ignores (RFC 6797 8.1), and over HTTPS the header is what we want anyway.
+ */
+export function viaHttps(req) {
+  if (req.socket?.encrypted === true) return true;
+  const header = req.headers['x-forwarded-proto'];
+  if (typeof header !== 'string' || header.length > MAX_PROTO_HEADER) return false;
+  return header.slice(header.lastIndexOf(',') + 1).trim().toLowerCase() === 'https';
+}
+
+function securityHeaders(config, req) {
   return {
     ...(config.csp === null ? {} : { 'content-security-policy': config.csp }),
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'no-referrer',
     'x-frame-options': 'DENY',
+    ...(viaHttps(req) ? { 'strict-transport-security': HSTS } : {}),
   };
 }
 
@@ -159,7 +178,7 @@ function send(res, status, headers, file, method) {
 }
 
 function serveStatic(config, req, res, pathname) {
-  const base = securityHeaders(config);
+  const base = securityHeaders(config, req);
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { ...base, allow: 'GET, HEAD', 'content-type': 'text/plain; charset=utf-8' });
     res.end('Method Not Allowed\n');
@@ -222,6 +241,7 @@ function proxy(config, req, res, onError) {
         if (config.stripCookies && name === 'set-cookie') continue;
         headers[name] = value;
       }
+      if (viaHttps(req)) headers['strict-transport-security'] = HSTS;
       res.writeHead(answer.statusCode ?? 502, headers);
       answer.pipe(res);
       answer.on('error', () => res.destroy());
@@ -234,7 +254,7 @@ function proxy(config, req, res, onError) {
       res.destroy();
       return;
     }
-    res.writeHead(502, { ...securityHeaders(config), 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+    res.writeHead(502, { ...securityHeaders(config, req), 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
     res.end('Bad Gateway\n');
   });
   // The client went away before the answer was complete: the API request is cancelled too.
@@ -286,7 +306,7 @@ export function createServer(config, onError = () => undefined) {
   const server = createHttpServer((req, res) => {
     const pathname = (req.url ?? '/').split('?')[0] ?? '/';
     if (!pathname.startsWith('/')) {
-      res.writeHead(400, { ...securityHeaders(config), 'content-type': 'text/plain; charset=utf-8' });
+      res.writeHead(400, { ...securityHeaders(config, req), 'content-type': 'text/plain; charset=utf-8' });
       res.end('Bad Request\n');
       return;
     }

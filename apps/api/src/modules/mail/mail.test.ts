@@ -12,13 +12,13 @@ import type { ApiDatabase } from '../../app/tokens.ts';
 import { defineAuthCore } from '../auth/core.ts';
 import type { AuthMailer } from '../auth/mail.ts';
 import { authCore } from '../auth/module.ts';
-import { authSettingsFromEnv } from '../auth/settings.ts';
+import { PROCESS_MAILER_SLOTS as AUTH_PROCESS_MAILER_SLOTS, authSettingsFromEnv } from '../auth/settings.ts';
 import { AUTH_MAIL } from '../auth/tokens.ts';
 import type { SubscriptionMailer } from '../public/mail.ts';
 import { apiModule as publicApiModule, publicModule } from '../public/module.ts';
 import { SUBSCRIPTION_MAILER } from '../public/public.controller.ts';
 import { publicSettingsFromEnv } from '../public/settings.ts';
-import { defineMailModule, mailDomain, mailerConfig, ProcessMailer } from './mailer.ts';
+import { checkMailerShares, defineMailModule, mailDomain, type MailerShare, mailerConfig, PROCESS_MAILER_SLOTS, ProcessMailer } from './mailer.ts';
 import { apiModule, processMail } from './module.ts';
 
 const PASSWORD = 'smtp-secret-pa55word';
@@ -133,12 +133,43 @@ describe('the process mailer', () => {
     const config = mailerConfig(smtp);
     expect(config).toMatchObject({ host: 'smtp.example.com', port: 587, tlsMode: 'starttls', from: 'noreply@mail.dozor.example', clientName: 'mail.dozor.example' });
     expect(config.limits.maxConcurrentSends).toBe(8);
+    expect(config.limits.maxConcurrentSends).toBe(PROCESS_MAILER_SLOTS);
     expect(config.auth?.user).toBe('mailer');
     expect(config.auth?.password.reveal()).toBe(PASSWORD);
     expect(JSON.stringify(config)).not.toContain(PASSWORD);
     expect(mailDomain('a@b.example')).toBe('b.example');
     expect(mailDomain('nobody')).toBe('nobody');
     expect(mailDomain('nobody@')).toBe('dozor.dev');
+  });
+
+  it('T-446: the one number of mailer sends lives here; sign-in takes the same one, not a copy', () => {
+    expect(PROCESS_MAILER_SLOTS).toBe(8);
+    expect(AUTH_PROCESS_MAILER_SLOTS).toBe(PROCESS_MAILER_SLOTS);
+  });
+
+  it('T-446 checkMailerShares: shares that fill the mailer exactly pass, one send more refuses naming the variables, never a value', () => {
+    const share = (variable: string, slots: number): MailerShare => ({ variable, slots });
+    expect(() => checkMailerShares([share('A_SLOTS', 2), share('B_SLOTS', 4), share('C_SLOTS', 1), share('D_SLOTS', 1)])).not.toThrow();
+    expect(() => checkMailerShares([share('A_SLOTS', PROCESS_MAILER_SLOTS)])).not.toThrow();
+    let message = '';
+    try {
+      checkMailerShares([share('A_SLOTS', 3), share('B_SLOTS', 4), share('C_SLOTS', 1), share('D_SLOTS', 1)]);
+    } catch (error: unknown) {
+      message = error instanceof TypeError ? error.message : '';
+    }
+    expect(message).toBe('A_SLOTS, B_SLOTS, C_SLOTS and D_SLOTS: together at most 8, the sends of the mailer');
+    expect(() => checkMailerShares([share('A_SLOTS', 9)])).toThrow(/^A_SLOTS: together at most 8/);
+  });
+
+  it.each([[Number.NaN], [0], [-1], [1.5], [Number.POSITIVE_INFINITY], [Number.MAX_SAFE_INTEGER + 2]])(
+    'T-446 checkMailerShares: a share of %s is refused whatever the others (never fails open)',
+    (slots) => {
+      expect(() => checkMailerShares([{ variable: 'A_SLOTS', slots: 1 }, { variable: 'B_SLOTS', slots }])).toThrow(TypeError);
+    },
+  );
+
+  it('T-446 checkMailerShares: no shares at all is refused too', () => {
+    expect(() => checkMailerShares([])).toThrow(TypeError);
   });
 
   it('close is idempotent: the transport is closed once', async () => {

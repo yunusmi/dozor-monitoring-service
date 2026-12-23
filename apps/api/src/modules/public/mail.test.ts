@@ -11,8 +11,10 @@ import { createLogger } from '../../app/logger.ts';
 import type { ApiDatabase } from '../../app/tokens.ts';
 import { deliveryOf, SmtpAuthMailer } from '../auth/mail.ts';
 import { AuthMailGate } from '../auth/mail-gate.ts';
+import { CHANNEL_TEST_MAIL, ProductionChannelTester, TEST_ERRORS, type TestResult } from '../alerting/channel-test.ts';
+import { processChannelTestMailSlots } from '../alerting/module.ts';
 import { authSettingsFromEnv, PROCESS_MAILER_SLOTS as AUTH_PROCESS_MAILER_SLOTS } from '../auth/settings.ts';
-import { defineMailModule, mailerConfig } from '../mail/mailer.ts';
+import { defineMailModule, mailerConfig, PROCESS_MAILER_SLOTS } from '../mail/mailer.ts';
 import { type AnySubscriptionMail, DROP_LOG_MS, HOUR_MS, MAIL_QUEUE, QUEUE_WAIT_MS, SmtpSubscriptionMailer, type SubscriptionMailer } from './mail.ts';
 import { processPublicSettings, publicModule } from './module.ts';
 import { SUBSCRIPTION_MAILER } from './public.controller.ts';
@@ -20,7 +22,7 @@ import {
   checkSubscriptionMailLimits,
   MAX_SUBSCRIPTION_MAIL_PER_HOUR,
   MAX_SUBSCRIPTION_MAIL_SLOTS,
-  PROCESS_MAILER_SLOTS,
+  type OtherMailShares,
   publicSettingsFromEnv,
   SUBSCRIPTION_MAIL_LIMITS,
   type SubscriptionMailLimits,
@@ -116,50 +118,71 @@ function setup(limits: SubscriptionMailLimits = SUBSCRIPTION_MAIL_LIMITS, maxCon
   return { fake, log, clock, mailer };
 }
 
-/** The sign-in lanes of a production process (T-434 defaults: 2 unconfirmed, 4 account). */
-const SIGN_IN = authSettingsFromEnv({ NODE_ENV: 'production' }).mailLimits.slots;
-/** Small sign-in lanes, so the bounds of STATUS_MAIL_SLOTS alone can be tested. */
-const SMALL = { unconfirmed: 1, account: 1 };
+/** The other shares of a production process (T-434 sign-in defaults: 2 unconfirmed, 4 account; T-446 channel tests: 1). */
+const OTHERS: OtherMailShares = { ...authSettingsFromEnv({ NODE_ENV: 'production' }).mailLimits.slots, channelTest: CHANNEL_TEST_MAIL.slots };
+/** Small other shares, so the bounds of STATUS_MAIL_SLOTS alone can be tested. */
+const SMALL: OtherMailShares = { unconfirmed: 1, account: 1, channelTest: 1 };
+/** The refusal of a sum over the mailer: it names the four variables. */
+const OVER = /STATUS_MAIL_SLOTS, AUTH_MAIL_UNCONFIRMED_SLOTS, AUTH_MAIL_ACCOUNT_SLOTS and CHANNEL_TEST_MAIL_SLOTS: together at most 8/;
 
-describe('settings of subscription mail (T-439)', () => {
-  it('defaults: 2 of the 8 sends of the process mailer and 300 letters an hour; the mailer of the process really has 8 sends', () => {
-    expect(SIGN_IN).toEqual({ unconfirmed: 2, account: 4 });
-    expect(subscriptionMailLimitsFromEnv({}, SIGN_IN)).toEqual({ slots: 2, perHour: 300 });
-    expect(subscriptionMailLimitsFromEnv({ NODE_ENV: 'production' }, SIGN_IN)).toEqual(SUBSCRIPTION_MAIL_LIMITS);
-    expect(subscriptionMailLimitsFromEnv({ NODE_ENV: 'development' }, authSettingsFromEnv({ NODE_ENV: 'development' }).mailLimits.slots)).toEqual(SUBSCRIPTION_MAIL_LIMITS);
+describe('settings of subscription mail (T-439, T-446)', () => {
+  it('defaults: 1 of the 8 sends of the process mailer and 300 letters an hour; the four default shares fill the 8 sends exactly', () => {
+    expect(OTHERS).toEqual({ unconfirmed: 2, account: 4, channelTest: 1 });
+    expect(subscriptionMailLimitsFromEnv({}, OTHERS)).toEqual({ slots: 1, perHour: 300 });
+    expect(subscriptionMailLimitsFromEnv({ NODE_ENV: 'production' }, OTHERS)).toEqual(SUBSCRIPTION_MAIL_LIMITS);
+    expect(
+      subscriptionMailLimitsFromEnv({ NODE_ENV: 'development' }, { ...authSettingsFromEnv({ NODE_ENV: 'development' }).mailLimits.slots, channelTest: CHANNEL_TEST_MAIL.slots }),
+    ).toEqual(SUBSCRIPTION_MAIL_LIMITS);
     const smtp = authSettingsFromEnv({ SMTP_URL: 'smtp://smtp.example.com:587', MAIL_FROM: 'noreply@mail.dozor.example' }).smtp;
     if (smtp === null) throw new Error('the test settings have SMTP');
     expect(mailerConfig(smtp).limits.maxConcurrentSends).toBe(PROCESS_MAILER_SLOTS);
     expect(AUTH_PROCESS_MAILER_SLOTS).toBe(PROCESS_MAILER_SLOTS);
-    expect(SUBSCRIPTION_MAIL_LIMITS.slots + SIGN_IN.unconfirmed + SIGN_IN.account).toBe(PROCESS_MAILER_SLOTS);
+    expect(SUBSCRIPTION_MAIL_LIMITS.slots + OTHERS.unconfirmed + OTHERS.account + OTHERS.channelTest).toBe(PROCESS_MAILER_SLOTS);
+    expect(processPublicSettings({ NODE_ENV: 'production' }).mailLimits).toEqual(SUBSCRIPTION_MAIL_LIMITS);
   });
 
   it('STATUS_MAIL_SLOTS and STATUS_MAIL_PER_HOUR override; blank is the default; the bounds are inclusive', () => {
-    expect(subscriptionMailLimitsFromEnv({ STATUS_MAIL_SLOTS: '1', STATUS_MAIL_PER_HOUR: '1' }, SIGN_IN)).toEqual({ slots: 1, perHour: 1 });
+    expect(subscriptionMailLimitsFromEnv({ STATUS_MAIL_SLOTS: '1', STATUS_MAIL_PER_HOUR: '1' }, OTHERS)).toEqual({ slots: 1, perHour: 1 });
     expect(subscriptionMailLimitsFromEnv({ STATUS_MAIL_SLOTS: ` ${MAX_SUBSCRIPTION_MAIL_SLOTS} `, STATUS_MAIL_PER_HOUR: String(MAX_SUBSCRIPTION_MAIL_PER_HOUR) }, SMALL)).toEqual({
       slots: MAX_SUBSCRIPTION_MAIL_SLOTS,
       perHour: MAX_SUBSCRIPTION_MAIL_PER_HOUR,
     });
-    expect(subscriptionMailLimitsFromEnv({ STATUS_MAIL_SLOTS: '  ', STATUS_MAIL_PER_HOUR: '' }, SIGN_IN)).toEqual(SUBSCRIPTION_MAIL_LIMITS);
+    expect(subscriptionMailLimitsFromEnv({ STATUS_MAIL_SLOTS: '  ', STATUS_MAIL_PER_HOUR: '' }, OTHERS)).toEqual(SUBSCRIPTION_MAIL_LIMITS);
   });
 
   it.each<[Readonly<Record<string, string>>, string]>([
-    [{ STATUS_MAIL_SLOTS: '3' }, 'status 3 + sign-in 2 + 4'],
-    [{ STATUS_MAIL_SLOTS: '4' }, 'status 4 + sign-in 2 + 4'],
-    [{ AUTH_MAIL_UNCONFIRMED_SLOTS: '3' }, 'status 2 + sign-in 3 + 4'],
-    [{ AUTH_MAIL_ACCOUNT_SLOTS: '5' }, 'status 2 + sign-in 2 + 5'],
-    [{ STATUS_MAIL_SLOTS: '1', AUTH_MAIL_UNCONFIRMED_SLOTS: '4', AUTH_MAIL_ACCOUNT_SLOTS: '4' }, 'status 1 + sign-in 4 + 4'],
-  ])('B1: %o (%s) is more than the 8 sends of the mailer: the process refuses to start', (env) => {
-    expect(() => processPublicSettings({ NODE_ENV: 'production', ...env })).toThrow(/STATUS_MAIL_SLOTS, AUTH_MAIL_UNCONFIRMED_SLOTS and AUTH_MAIL_ACCOUNT_SLOTS: together at most 8/);
+    [{ STATUS_MAIL_SLOTS: '2' }, 'status 2 (the T-439 default) + sign-in 2 + 4 + tests 1'],
+    [{ STATUS_MAIL_SLOTS: '3' }, 'status 3 + sign-in 2 + 4 + tests 1'],
+    [{ STATUS_MAIL_SLOTS: '4' }, 'status 4 + sign-in 2 + 4 + tests 1'],
+    [{ AUTH_MAIL_UNCONFIRMED_SLOTS: '3' }, 'status 1 + sign-in 3 + 4 + tests 1'],
+    [{ AUTH_MAIL_ACCOUNT_SLOTS: '5' }, 'status 1 + sign-in 2 + 5 + tests 1'],
+    [{ CHANNEL_TEST_MAIL_SLOTS: '2' }, 'status 1 + sign-in 2 + 4 + tests 2'],
+    [{ STATUS_MAIL_SLOTS: '1', AUTH_MAIL_UNCONFIRMED_SLOTS: '4', AUTH_MAIL_ACCOUNT_SLOTS: '4' }, 'status 1 + sign-in 4 + 4 + tests 1'],
+    [{ STATUS_MAIL_SLOTS: '1', AUTH_MAIL_UNCONFIRMED_SLOTS: '1', AUTH_MAIL_ACCOUNT_SLOTS: '3', CHANNEL_TEST_MAIL_SLOTS: '4' }, 'status 1 + sign-in 1 + 3 + tests 4'],
+  ])('B1, T-446: %o (%s) is more than the 8 sends of the mailer: the public and the alerting module both refuse to start', (env) => {
+    expect(() => processPublicSettings({ NODE_ENV: 'production', ...env })).toThrow(OVER);
+    expect(() => processChannelTestMailSlots({ NODE_ENV: 'production', ...env })).toThrow(OVER);
   });
 
-  it.each([
-    [{ unconfirmed: Number.NaN, account: 1 }],
-    [{ unconfirmed: 1, account: 0 }],
-    [{ unconfirmed: 1.5, account: 1 }],
-    [{ unconfirmed: -10, account: 1 }],
-  ])('sign-in slots %o that are not whole numbers of at least 1 are refused too (never fail open)', (signIn) => {
-    expect(() => subscriptionMailLimitsFromEnv({}, signIn)).toThrow(TypeError);
+  it('T-446: CHANNEL_TEST_MAIL_SLOTS is read and checked by the public settings too; exactly 8 together starts', () => {
+    const env = { NODE_ENV: 'production', STATUS_MAIL_SLOTS: '1', AUTH_MAIL_UNCONFIRMED_SLOTS: '1', AUTH_MAIL_ACCOUNT_SLOTS: '4', CHANNEL_TEST_MAIL_SLOTS: '2' };
+    expect(processPublicSettings(env).mailLimits).toEqual({ slots: 1, perHour: 300 });
+    expect(processChannelTestMailSlots(env)).toBe(2);
+    for (const value of ['0', '5', '-1', '1.5', 'two']) {
+      expect(() => processPublicSettings({ CHANNEL_TEST_MAIL_SLOTS: value })).toThrow(/CHANNEL_TEST_MAIL_SLOTS/);
+    }
+  });
+
+  it.each<[OtherMailShares]>([
+    [{ unconfirmed: Number.NaN, account: 1, channelTest: 1 }],
+    [{ unconfirmed: 1, account: 0, channelTest: 1 }],
+    [{ unconfirmed: 1.5, account: 1, channelTest: 1 }],
+    [{ unconfirmed: -10, account: 1, channelTest: 1 }],
+    [{ unconfirmed: 1, account: 1, channelTest: Number.NaN }],
+    [{ unconfirmed: 1, account: 1, channelTest: 0 }],
+    [{ unconfirmed: 1, account: 1, channelTest: -4 }],
+  ])('other shares %o that are not whole numbers of at least 1 are refused too (never fail open)', (others) => {
+    expect(() => subscriptionMailLimitsFromEnv({}, others)).toThrow(TypeError);
   });
 
   it('M2: the process reads and checks STATUS_MAIL_* also without SMTP; the settings carry them', () => {
@@ -220,7 +243,7 @@ describe('settings of subscription mail (T-439)', () => {
 
 describe('slots of subscription mail (T-439)', () => {
   it('at most `slots` letters are sent at once; the next one waits and goes when a slot frees', async () => {
-    const { fake, mailer } = setup();
+    const { fake, mailer } = setup({ slots: 2, perHour: 300 });
     for (let i = 0; i < 5; i += 1) mailer.send(confirm());
     expect(fake.sent).toHaveLength(2);
     expect(mailer.running).toBe(2);
@@ -256,28 +279,44 @@ describe('slots of subscription mail (T-439)', () => {
 
   it.each([
     [{}],
-    [{ STATUS_MAIL_SLOTS: '4', AUTH_MAIL_UNCONFIRMED_SLOTS: '1', AUTH_MAIL_ACCOUNT_SLOTS: '3' }],
-    [{ STATUS_MAIL_SLOTS: '1', AUTH_MAIL_UNCONFIRMED_SLOTS: '3', AUTH_MAIL_ACCOUNT_SLOTS: '4' }],
+    [{ STATUS_MAIL_SLOTS: '4', AUTH_MAIL_UNCONFIRMED_SLOTS: '1', AUTH_MAIL_ACCOUNT_SLOTS: '2' }],
+    [{ STATUS_MAIL_SLOTS: '1', AUTH_MAIL_UNCONFIRMED_SLOTS: '2', AUTH_MAIL_ACCOUNT_SLOTS: '3', CHANNEL_TEST_MAIL_SLOTS: '2' }],
     [{ STATUS_MAIL_SLOTS: '1', AUTH_MAIL_UNCONFIRMED_SLOTS: '1', AUTH_MAIL_ACCOUNT_SLOTS: '1' }],
-  ])('B1: with settings the process accepts (%o), every lane full at once never makes the mailer refuse a send', async (env) => {
+  ])('B1, T-446: with settings the process accepts (%o), every share full at once (channel tests too) never makes the mailer refuse a send', async (env) => {
     const processEnv = { NODE_ENV: 'production', ...env };
     const signIn = authSettingsFromEnv(processEnv).mailLimits;
     const limits = processPublicSettings(processEnv).mailLimits;
     if (limits === undefined) throw new Error('the process settings carry the mail limits');
+    const testSlots = processChannelTestMailSlots(processEnv);
     const { fake, mailer, log, clock } = setup(limits);
     const gate = new AuthMailGate(signIn, deliveryOf(new SmtpAuthMailer(fake.transport, log.logger)), log.logger, clock.now);
+    const tester = new ProductionChannelTester({ env: {} }, { transport: fake.transport, slots: testSlots });
+    const stopTests = new AbortController();
+    const tests: Promise<TestResult>[] = [];
     for (let i = 0; i < 100; i += 1) {
       mailer.send(i % 2 === 0 ? confirm() : manage());
       gate.send('unconfirmed', { kind: 'verify_code', to: `new${i}@example.test`, locale: 'ru', code: '123456' });
       gate.send('account', { kind: 'password_reset', to: `user${i}@example.test`, locale: 'en', resetUrl: null, token: 'reset-token' });
+      const channelId = `0190a5b2-0000-7000-8000-${String(i).padStart(12, '0')}`;
+      tests.push(tester.test({ type: 'email', channelId, to: [`member${i}@example.test`], skipped: false }, stopTests.signal));
     }
     await flush();
     expect(fake.refused).toHaveLength(0);
-    expect(fake.running()).toBe(limits.slots + signIn.slots.unconfirmed + signIn.slots.account);
+    expect(fake.running()).toBe(limits.slots + signIn.slots.unconfirmed + signIn.slots.account + testSlots);
     expect(fake.running()).toBeLessThanOrEqual(PROCESS_MAILER_SLOTS);
     expect(fake.sent.filter((m) => m.kind === 'auth')).toHaveLength(signIn.slots.unconfirmed + signIn.slots.account);
+    expect(fake.sent.filter((m) => m.messageId.startsWith('<dozor-test-'))).toHaveLength(testSlots);
     expect(log.events('auth.mail_failed')).toHaveLength(0);
     expect(log.events('status.subscription_mail_failed')).toHaveLength(0);
+    // the tests that hold the share finish; every other one (beyond the waiting list at once, the waiting ones when stopped) answers
+    // busy, having sent nothing
+    stopTests.abort();
+    for (const held of fake.held.filter((h) => h.message.messageId.startsWith('<dozor-test-'))) held.resolve();
+    const results = await Promise.all(tests);
+    expect(results.filter((r) => r.ok)).toHaveLength(testSlots);
+    expect(results.filter((r) => r.error === TEST_ERRORS.mailBusy)).toHaveLength(100 - testSlots);
+    expect(fake.sent.filter((m) => m.messageId.startsWith('<dozor-test-'))).toHaveLength(testSlots);
+    expect(fake.refused).toHaveLength(0);
   });
 
   it('a failed send frees its slot (logged with its code only) and the next letter goes', async () => {

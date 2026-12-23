@@ -16437,18 +16437,32 @@
         "apps/web/src/features/alerting/messages.ts",
         "apps/web/src/features/alerting/*.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "tests",
         "web checks green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "scoped gate GREEN on c5a88500 (web 3006 tests); alerting + contracts-boundary 206 after follow-ups; typecheck/lint clean; check-diff OK"
+      ],
+      "review": "reviewer APPROVED (minors in docs/MINORS.md; test-all and mailBusy phrases plus copy follow-ups applied in 41dad980)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-23T17:01:03.951Z"
+      "claimedAt": "2026-12-23T17:01:03.951Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate runs after the batch of night merges",
+        "review": "reviewer APPROVED (minors in docs/MINORS.md; test-all and mailBusy phrases plus copy follow-ups applied in 41dad980)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T17:46:25.003Z"
+      }
     },
     {
       "id": "T-441",
@@ -16560,9 +16574,11 @@
         "apps/web/src/features/auth/*.test.tsx",
         "apps/web/src/features/imports/messages.ts",
         "apps/web/src/features/imports/imports.test.tsx",
-        "apps/web/src/features/onboarding/DiscoveredCard.tsx"
+        "apps/web/src/features/onboarding/DiscoveredCard.tsx",
+        "apps/web/src/features/alerting/chatProof.ts",
+        "apps/web/src/features/alerting/NotificationsPage.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "tests",
@@ -16652,9 +16668,10 @@
         "apps/android/app/src/main/java/dev/dozor/services/ServicesScreen.kt",
         "apps/android/app/src/main/java/dev/dozor/shell/DozorApp.kt",
         "apps/android/app/src/main/res/values/strings.xml",
-        "apps/android/app/src/main/res/values-en/strings.xml"
+        "apps/android/app/src/main/res/values-en/strings.xml",
+        "apps/android/app/src/test/java/dev/dozor/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "Android unit tests and lint green"
@@ -16663,8 +16680,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-23T17:46:41.021Z"
     },
     {
       "id": "T-446",
@@ -16688,11 +16705,53 @@
         "apps/api/src/modules/public/README.md",
         "apps/api/src/modules/auth/settings.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "channel test e-mail holds at most its own share of mailer sends",
         "the startup check counts it so the shares of auth, status-page and channel-test mail fit the mailer",
         "account mail keeps its slots",
+        "tests"
+      ],
+      "evidence": [
+        "merged 13ebf44d; api alerting+mail+public+auth 348 on the merged tree; integration alerting+channels 62, subscriptions+mail-abuse 20 on t446a/b; typecheck/lint clean"
+      ],
+      "review": "security reviewer APPROVED (env docs fixed at merge; /me password_changed follow-up T-447)",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T17:16:04.378Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate runs after the batch of night merges",
+        "review": "security reviewer APPROVED (env docs fixed at merge; /me password_changed follow-up T-447)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T17:39:50.290Z"
+      }
+    },
+    {
+      "id": "T-447",
+      "phase": 1,
+      "priority": "P2",
+      "title": "The /me password_changed letter goes through the account mail share (found during the T-446 review): me.controller.ts:154 sends it straight through AUTH_MAIL, bypassing AuthMailGate, so a signed-in user can keep sends running outside every share; auth README Mail abuse section is stale (subscription mail uncapped, PROCESS_MAILER_SLOTS a copy)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/me/me.controller.ts",
+        "apps/api/src/modules/me/*.test.ts",
+        "apps/api/src/modules/auth/README.md",
+        "apps/api/src/modules/me/*.integration.ts",
+        "apps/api/src/modules/me/module.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "password_changed is sent through MAIL_GATE.send('account', ...) like auth.controller.ts:377",
+        "auth README Mail abuse section describes the four shares as on main",
         "tests"
       ],
       "evidence": [],
@@ -16700,7 +16759,7 @@
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T17:16:04.378Z"
+      "claimedAt": "2026-12-23T17:39:56.259Z"
     }
   ]
 }

@@ -225,3 +225,6 @@ Full texts of Q-NN are in `.claude/tasks/roadmap.json` (`questions`; 102 of 122 
 ## T-387 (on-call layer settings)
 - Q-139: the schedule handover (weekday and time, e.g. "пт 10:00") can be set only when the schedule is created; changing it today means deleting the schedule (losing overrides, swaps, history). To allow editing, a rule is needed for the rotation when the weekday changes. Recommendation: the change takes effect from the next handover after now; the current shift is extended or shortened to the new handover, then the rotation continues in the same member order (past shifts are not redrawn). Task T-429 waits for this answer.
 - Q-140: changing the shift length or reserve lag recomputes the rotation from the schedule's start date, so past shifts on the timeline redraw and the person on call now may change at once (the dialog warns). Recommendation: keep it for v1 (same as the member-order change from T-367).
+
+## T-329 (retention)
+- Q-141: how long finished outbox rows (sent alerts, mails, webhooks; the delivery log) are kept. The spec gives no number; the janitor prunes nothing until it is set (`outboxRetentionMs`). Recommendation: 30 days (the same as raw check results, Q-62), enough to investigate a missed alert.

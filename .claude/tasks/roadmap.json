@@ -15816,18 +15816,32 @@
         "terraform/internal/provider/check_resource.go",
         "apps/worker/src/incidents/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "imports and onboarding create checks with min_locations 1",
         "the stale comments say default 1 and why the worker column default stays 2",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 31a193ee; sources.test 31/31, onboarding 158/158, api and web typecheck clean, full web suite by the executor"
+      ],
+      "review": "reviewer APPROVED (minors in docs/MINORS.md)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T12:32:59.939Z"
+      "claimedAt": "2026-12-23T12:32:59.939Z",
+      "verification": {
+        "gate": null,
+        "waived": "next main gate covers this merge; manual-only checks skipped",
+        "review": "reviewer APPROVED (minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T13:02:56.041Z"
+      }
     },
     {
       "id": "T-429",

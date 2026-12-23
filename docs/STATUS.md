@@ -19,7 +19,19 @@
   T-449 fixes all three and is in progress. After its review, one full DB run on main; if it is green, T-196, T-275, T-329 and T-425
   become VERIFIED.
 - **Full gate on main: GREEN** after the T-445/T-257 merges (gate-main9, 2026-12-24 ~01:00). Android assembleDemoDebug + assembleLiveDebug: BUILD SUCCESSFUL on main (APKs in apps/android/app/build/outputs/apk/{demo,live}/debug).
-- **Then:** qa-live on the local stand → deploy (owner) → T-122. Open owner question Q-146 (Redis budget; recommendation: park T-438).
+- **Also verified after midnight:**
+  - T-450, backend minors B7. A refused password change no longer costs a password try. The channel-test webhook ports follow
+    NOTIFIER_WEBHOOK_PORTS (new prod variable for the api service; default `any`, like the worker). Mail shares moved to `mail/shares.ts`.
+  - T-451: the web recognises every channel-test refusal sentence.
+  - T-452: the a11y name of the on-call layer settings button.
+- **qa-live (web, local stand, 2026-12-24 ~03:00):** ran `node e2e/run.mjs`, the Playwright scenarios of both handoff prototypes
+  (screens 19-31). It covered 6 projects (desktop, tablet and mobile, each in light and dark), with axe, console and network checks
+  and screenshots.
+  - First run: 44 of 56 passed. The 12 failures were one defect: axe serious label-content-name-mismatch on screen 28, from T-387.
+  - T-452 fixed it, and the R1 on-call rerun passed 12 of 12.
+  - This is viewport emulation in Chromium, not an OS simulator or a device.
+  - Not covered here: the Android emulator pass, including the T-445 check that closing M8 returns to Profile, and iOS (no Mac).
+- **Then:** green full DB run (T-449) → deploy (owner) → T-122. Open owner question Q-146 (Redis budget; recommendation: park T-438).
 - **New prod variables** in `infra/prod/compose.yml` and `environment.example`: AUTH_MAIL_*, STATUS_MAIL_*, CHANNEL_TEST_MAIL_SLOTS,
   AUTH_PASSWORD_CHANGES_*. The four mail shares together must not exceed 8 (default 2+4+1+1). Check STATUS_LINK_KEYS before the deploy:
   a bad value stops API and worker.

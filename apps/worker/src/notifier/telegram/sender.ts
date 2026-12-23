@@ -205,6 +205,9 @@ async function factsOf(
         envName: incident.envName,
         serviceName: incident.serviceName,
         startedAtMs: incident.startedAtMs,
+        // T-431: {{check.error}}, read with the incident
+        checkError: incident.checkError,
+        checkKind: incident.checkKind,
         timeZone,
       },
       incidentId: incident.id,

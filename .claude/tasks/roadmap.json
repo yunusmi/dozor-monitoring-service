@@ -13495,19 +13495,33 @@
         "apps/worker/src/integration/telegram-wiring.integration.ts",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "proof flow tested incl. a forged chat id",
         "shared-bot delivery switched on",
         "personal contacts delivered",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 386d771d; worker notifier 659/659, api telegram+openapi 61/61, contracts 457/457, tsc clean"
+      ],
+      "review": "reviewer a4f671441e74fab99: security APPROVED round 2 (166554fc)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T12:32:59.565Z"
+      "claimedAt": "2026-12-23T12:32:59.565Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate batched after the merge wave (RAM)",
+        "review": "reviewer a4f671441e74fab99: security APPROVED round 2 (166554fc)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T13:50:42.370Z"
+      }
     },
     {
       "id": "T-373",
@@ -15947,18 +15961,32 @@
         "apps/worker/src/notifier/push/sender.test.ts",
         "apps/worker/src/notifier/core/notifier.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "{{check.error}} renders the human text for auth_failed/forbidden and the stored error otherwise, bounded and escaped per channel",
         "empty when the incident has no failing result",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 416f19c2 + telegram factsOf on main; worker notifier 659/659"
+      ],
+      "review": "reviewer: APPROVED; Telegram factsOf lines applied after T-372",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T13:06:52.760Z"
+      "claimedAt": "2026-12-23T13:06:52.760Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate batched after the merge wave (RAM)",
+        "review": "reviewer: APPROVED; Telegram factsOf lines applied after T-372",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T13:50:42.560Z"
+      }
     },
     {
       "id": "T-432",

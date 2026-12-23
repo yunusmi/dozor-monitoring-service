@@ -271,7 +271,6 @@
 | T-365 | Web contracts boundary test red on main (found during T-303): features/heartbeat/fake.ts imports @dozor/contracts/checks directly since T-209; move the import behind features/heartbeat/contract.ts (o… | frontend | T-209 | ⚙️ CONFIGURED | web typecheck+lint green; web test 84 files 2222 passed incl. contracts-boundary 8/8 and heartbeat 19/19; check-diff OK 2 files |  |
 | T-369 | Swap requests and shift reminders are delivered after quiet hours instead of dropped (owner accepted the T-340 recommendation, 2026-12-20) | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT (no blockers); ead9151f worker unit 1369, IT t369a 15/15, gate GREEN; minors in docs/MINORS.md |  |
 | T-370 | Telegram bot_token secret references count as uses of the secret (owner accepted the T-177 recommendation, 2026-12-20): delete/rename/retype guarded like webhook signing secrets | backend |  | ⚙️ CONFIGURED | 1e0451bf; unit 120/120 (reviewer, merged with main), IT secrets+alerting 81/81 (executor), gate GREEN in WT |  |
-| T-372 | Shared Telegram bot with chat ownership proof (owner accepted the Q-114 proposal, 2026-12-20): a shared-bot channel is saved only after the bot is in the chat and a one-time code is confirmed inside … | backend | T-371 | 🔍 IN_REVIEW |  |  |
 | T-373 | Android FCM pushes (owner approved the Q-115 dependency, 2026-12-20): firebase-messaging via firebase-bom, the Google services Gradle plugin, the messaging service behind the existing alerts interface | mobile |  | ⚙️ CONFIGURED | 70c44569; demo unit 364 / 0 fail, live tests+assemble OK (executor, this laptop); check-diff OK; gate GREEN |  |
 | T-375 | Web defects found by the E2E run (found during T-120): D5 empty-state CTAs /schedules/new and /agents/new lead to 404; D7 the SLO dialog sends limit/cursor to GET /services/{id}/checks (400); D4 Forb… | frontend |  | ⚙️ CONFIGURED | bc99cd60; web unit 2306, reviewer targeted 490/490 on the merged branch; check-diff OK; gate GREEN |  |
 | T-376 | Light theme contrast (found during T-120, Q-45): token pairs failing WCAG AA (app switcher env, notes, hints, onboarding counters, auth divider) retuned; D12 dark theme: the submit button of the new … | frontend |  | ⚙️ CONFIGURED | review r1 changes, r2 CONFIRMED; 10256358: ui 128 browser + contrast 18, web 2306, admin 56, site 23, status 115; E2E desktop-light/dark on t376a: no color-contrast violation (6 failures are D14 axe … | Q-45: owner answer pending (recommendation: retune the light tokens to WCAG AA) |
@@ -284,7 +283,6 @@
 | T-425 | E-mail the previous account when its Telegram moves to another Dozor account (owner answer Q-136, 2026-12-23; found during T-371) | backend | T-371, T-427 | ⬜ TODO |  |  |
 | T-429 | On-call: edit the schedule handover (weekday and time) without re-creating the schedule (found during T-387 review; BUSINESS_LOGIC 5 lists 'время передачи' with the layer settings; blocked by owner q… | backend | T-387 | ⛔ BLOCKED |  | owner question Q-139 (how the rotation anchor moves when the handover changes) |
 | T-430 | Wire the account mail sender into the worker (found during T-427): NotifierDeps.accountMail and the consumer handler in notifier/core/index.ts, AccountMailSender built in worker.ts senders() when e-m… | backend | T-427, T-372 | ⬜ TODO |  |  |
-| T-431 | Alert templates fill {{check.error}} (found during T-426; the handoff template variables list check.error, the notifier never sets it): load the failing check's latest error and kind with the inciden… | backend | T-426 | 🔍 IN_REVIEW |  |  |
 | T-433 | Web G3: confirm a shared-bot Telegram channel by a one-time code (found during T-372, Q-114): create the channel, POST /telegram/chat-proofs, show the t.me startgroup link and /start command with the… | frontend | T-372 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
@@ -415,7 +413,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 69 — `tasks.mjs render --scope all`
+Closed: 71 — `tasks.mjs render --scope all`
 
 ## Open questions
 

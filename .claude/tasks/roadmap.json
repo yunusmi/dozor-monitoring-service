@@ -14518,13 +14518,15 @@
         "apps/android/app/src/demo/java/dev/dozor/services/**",
         "apps/android/app/src/main/java/dev/dozor/shell/MainShell.kt"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "per mockups against the real API",
         "no new dependency without the owner",
         "unit tests; builds"
       ],
-      "evidence": [],
+      "evidence": [
+        "fb19e65d + 02350a94; demo 690 / live 610 unit tests green, both debug APKs built"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

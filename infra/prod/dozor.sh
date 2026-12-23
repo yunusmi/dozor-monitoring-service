@@ -17,6 +17,10 @@
 #   db-roles                  apply changed DOZOR_PG_*_PASSWORD values (the superuser's too): recreates postgres, updates the
 #                             roles, then `up`
 #   renew-certs               issue the server certificates again and restart postgres, redis, rabbitmq and the apps
+#   rotate-key [--dry-run] [--batch <n>] [--org <uuid>]...
+#                             step 3 of an ENCRYPTION_KEY rotation (README.md, section 9): encrypt every stored secret again under
+#                             the active key; prints the rows per key id; exit 0 nothing left, 3 rows left (run again), 1 failed
+#   rotate-key count          read only, as the superuser: every encrypted value and MAC per key id, also of accounts without a company
 #   smoke                     smoke check of the running installation (smoke.sh)
 #   compose <args...>         any other docker compose command with the same project and file
 set -eu
@@ -149,6 +153,44 @@ case "${1:-}" in
     dc restart api worker
     dc up -d --wait
     ;;
+  rotate-key)
+    check
+    shift
+    if [ "${1:-}" = count ]; then
+      # Read only. Key ids are not secret (every envelope and MAC names its key in clear); no value leaves the database. The
+      # superuser sees every row, also the accounts that belong to no company, which no role of the application may list.
+      # Envelope v1: byte 0 version, byte 1 length of the key id, then the key id. MACs: v1.<key id>.<mac>.
+      dc exec -T -u postgres postgres psql -X -q -d dozor -v ON_ERROR_STOP=1 -P pager=off <<'SQL'
+SELECT col AS "column", key_id AS "key", count(*) AS "rows" FROM (
+  SELECT 'secret_values.value_enc' AS col, encode(substring(value_enc FROM 3 FOR get_byte(value_enc, 1)), 'escape') AS key_id
+    FROM public.secret_values
+  UNION ALL
+  SELECT 'checks.heartbeat_token_enc', encode(substring(heartbeat_token_enc FROM 3 FOR get_byte(heartbeat_token_enc, 1)), 'escape')
+    FROM public.checks WHERE heartbeat_token_enc IS NOT NULL
+  UNION ALL
+  SELECT 'user_credentials.totp_secret_enc', encode(substring(totp_secret_enc FROM 3 FOR get_byte(totp_secret_enc, 1)), 'escape')
+    FROM public.user_credentials WHERE totp_secret_enc IS NOT NULL
+  UNION ALL
+  SELECT 'outbox.invite_email.token ' || CASE WHEN status = 'pending' THEN 'pending' ELSE 'final' END,
+         encode(substring(decode(payload->>'token', 'base64') FROM 3 FOR get_byte(decode(payload->>'token', 'base64'), 1)), 'escape')
+    FROM public.outbox WHERE kind = 'invite_email'
+  UNION ALL
+  SELECT 'backup_codes.code_hash unused', split_part(code_hash, '.', 2)
+    FROM public.backup_codes WHERE used_at IS NULL AND code_hash LIKE 'v1.%'
+  UNION ALL
+  SELECT 'email_codes.code_mac open', split_part(code_mac, '.', 2)
+    FROM public.email_codes WHERE consumed_at IS NULL AND expires_at > now()
+) AS keyed
+GROUP BY 1, 2
+ORDER BY 1, 2;
+SQL
+    else
+      # The worker image of DOZOR_VERSION with the worker's environment: DATABASE_URL (dozor_app, the scope of each company and
+      # account), DATABASE_SYSTEM_URL (dozor_system, the list of companies only) and ENCRYPTION_KEY. Ctrl+C stops it; a page
+      # in flight rolls back, what committed stays, and a second run goes on from there.
+      dc run --rm --no-deps worker node dist/rekey.cjs "$@"
+    fi
+    ;;
   smoke)
     shift
     result=0
@@ -172,7 +214,7 @@ case "${1:-}" in
     dc "$@"
     ;;
   *)
-    sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

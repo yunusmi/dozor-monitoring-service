@@ -15931,6 +15931,32 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-432",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Incident page 'last error' shows the denial text for auth_failed/forbidden (found during T-426, Q-59): reuse the K1 denialText in apps/web/src/features/incidents/Context.tsx",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-426"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/Context.tsx",
+        "apps/web/src/features/incidents/context.test.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the last-error card shows the RU/EN words for both codes and the raw error otherwise",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

@@ -11954,8 +11954,7 @@
         "apps/worker/src/jobs/janitor/**",
         "packages/database/migrations/0004-19*",
         "packages/database/src/models/core/recorded.ts",
-        "apps/worker/src/incidents/realtime.test.ts",
-        "packages/database/src/models/ops/recorded.ts"
+        "apps/worker/src/incidents/realtime.test.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -15757,10 +15756,10 @@
       ],
       "owns": [
         "apps/api/src/modules/telegram/link.ts",
-        "apps/api/src/modules/telegram/link*.test.ts",
-        "apps/api/src/modules/telegram/*.integration.ts"
+        "apps/api/src/modules/telegram/link.test.ts",
+        "apps/api/src/modules/telegram/link.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "mail through the outbox in the link transaction",
         "masked target account",
@@ -15771,8 +15770,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T14:21:48.869Z"
     },
     {
       "id": "T-426",

@@ -16727,7 +16727,9 @@
       "owns": [
         "apps/api/src/modules/me/me.controller.ts",
         "apps/api/src/modules/me/*.test.ts",
-        "apps/api/src/modules/auth/README.md"
+        "apps/api/src/modules/auth/README.md",
+        "apps/api/src/modules/me/*.integration.ts",
+        "apps/api/src/modules/me/module.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

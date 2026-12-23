@@ -1,6 +1,7 @@
 package dev.dozor.incidents
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -33,6 +37,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -53,11 +60,12 @@ import dev.dozor.core.design.Kicker
 import dev.dozor.core.offline.OfflineStatus
 import dev.dozor.core.offline.StaleBanner
 import kotlinx.coroutines.delay
+import java.util.Locale
 
 private const val AUTO_REFRESH_MILLIS = 15_000L
 private const val NOTE_MAX = 4000
 
-private enum class SheetPage { MENU, SNOOZE, NOTE, RESOLVE }
+private enum class SheetPage { MENU, SNOOZE, NOTE, RESOLVE, STATUS }
 
 /**
  * D4: tags, title, the escalation countdown, the timeline, and the actions in a bottom sheet.
@@ -118,6 +126,7 @@ fun IncidentDetailScreen(
                     waiting = queued.filter { it.incidentId == detail.incident.id },
                     onOpenActions = { sheetOpen = true },
                     onDismissNotice = vm::dismissNotice,
+                    onDismissStatusNotice = vm::dismissStatusNotice,
                 )
             }
         }
@@ -135,6 +144,18 @@ fun IncidentDetailScreen(
                 sheetOpen = false
                 vm.act(kind, minutes, text)
             },
+            status = StatusSheetModel(
+                offered = StatusPageRules.offered(shown.incident, state.partial, state.error),
+                draft = state.statusDraft,
+                state = state.statusState,
+                busy = state.statusBusy,
+                onDraftChange = vm::setStatusDraft,
+                onStateChange = vm::setStatusState,
+                onPublish = {
+                    sheetOpen = false
+                    vm.publishStatus()
+                },
+            ),
         )
     }
 }
@@ -148,6 +169,7 @@ private fun DetailBody(
     waiting: List<dev.dozor.incidents.queue.QueuedAction>,
     onOpenActions: () -> Unit,
     onDismissNotice: () -> Unit,
+    onDismissStatusNotice: () -> Unit,
 ) {
     val c = Dozor.colors
     val incident = detail.incident
@@ -179,6 +201,12 @@ private fun DetailBody(
             color = c.text,
         )
 
+        // T-398 (B2): the minutes of the root check; never for the offline stand-in (it has no fresh data).
+        val spark = state.spark
+        if (spark != null && !state.partial && spark.checkId == IncidentChartLogic.checkOf(incident)) {
+            SparklineCard(spark, resolved = incident.status == IncidentStatus.RESOLVED)
+        }
+
         if (Countdown.applies(incident)) {
             CountdownCard(incident.escalateAtMillis ?: 0L, clock)
         } else if (incident.escalated && incident.isOpen) {
@@ -186,6 +214,7 @@ private fun DetailBody(
         }
 
         state.notice?.let { NoticeBlock(it, state.noteDraft, onDismissNotice) }
+        state.statusNotice?.let { StatusNoticeBlock(it, state.statusDraft, onDismissStatusNotice) }
         waiting.forEach {
             Text(
                 stringResource(R.string.queued_for_incident, stringResource(it.kind.labelRes())),
@@ -298,8 +327,10 @@ private fun ActionsSheet(
     onNoteDraftChange: (String) -> Unit,
     onDismiss: () -> Unit,
     onAct: (IncidentAction, Int?, String?) -> Unit,
+    status: StatusSheetModel,
 ) {
     val c = Dozor.colors
+    val t = incidentT398Texts()
     var pageName by rememberSaveable { mutableStateOf(SheetPage.MENU.name) }
     val page = SheetPage.valueOf(pageName)
 
@@ -321,6 +352,13 @@ private fun ActionsSheet(
             BackHandler(enabled = page != SheetPage.MENU) { pageName = SheetPage.MENU.name }
             when (page) {
                 SheetPage.MENU -> {
+                    // T-398 (D4, first row of the mockup): a resolved incident has nothing to announce; offline it is shown disabled.
+                    if (incident.status != IncidentStatus.RESOLVED) {
+                        val enabled = status.offered && !status.busy
+                        VectorSheetItem(PhBroadcast, t.sheetItem, if (status.offered) t.sheetHint else t.sheetOffline, enabled) {
+                            pageName = SheetPage.STATUS.name
+                        }
+                    }
                     IncidentRules.available(incident).forEach { action ->
                         when (action) {
                             IncidentAction.ACK -> SheetItem(R.drawable.ph_check_circle, R.string.action_ack, null, !busy) {
@@ -375,7 +413,132 @@ private fun ActionsSheet(
                     )
                     DozorTextButton(stringResource(R.string.cancel), onClick = { pageName = SheetPage.MENU.name })
                 }
+                SheetPage.STATUS -> StatusPageForm(status, t, onCancel = { pageName = SheetPage.MENU.name })
             }
+        }
+    }
+}
+
+/** What the sheet needs for the status-page form; the draft lives in the view model. */
+private class StatusSheetModel(
+    val offered: Boolean,
+    val draft: String,
+    val state: StatusPageState,
+    val busy: Boolean,
+    val onDraftChange: (String) -> Unit,
+    val onStateChange: (StatusPageState) -> Unit,
+    val onPublish: () -> Unit,
+)
+
+/** The web dialog of the incident page, as a sheet page: the state, the message, "Опубликовать". */
+@Composable
+private fun StatusPageForm(model: StatusSheetModel, t: IncidentT398Texts, onCancel: () -> Unit) {
+    val c = Dozor.colors
+    Text(t.title, style = Dozor.type.section, color = c.text, modifier = Modifier.padding(vertical = DozorSpacing.s3))
+    Text(t.lead, style = Dozor.type.caption, color = c.textMuted)
+    Kicker(t.stateLabel)
+    Column(Modifier.selectableGroup()) {
+        StatusPageState.entries.forEach { s ->
+            val on = s == model.state
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = DozorSpacing.minTouch)
+                    .selectable(selected = on, enabled = !model.busy, role = Role.RadioButton, onClick = { model.onStateChange(s) })
+                    .padding(horizontal = DozorSpacing.s3),
+                horizontalArrangement = Arrangement.spacedBy(DozorSpacing.s4),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(18.dp).clip(CircleShape)
+                        .border(1.dp, if (on) c.accent else c.outline, CircleShape)
+                        .padding(4.dp)
+                        .background(if (on) c.accent else Color.Transparent, CircleShape),
+                )
+                Text(t.stateLabel(s), style = Dozor.type.body, color = c.text)
+            }
+        }
+    }
+    val check = StatusPageRules.check(model.draft)
+    // An empty field is not an error until something was typed; the button stays disabled meanwhile.
+    val error = when (check) {
+        StatusMessage.TooLong -> t.tooLong
+        StatusMessage.Forbidden -> t.forbidden
+        StatusMessage.Empty -> if (model.draft.isNotEmpty()) t.empty else null
+        is StatusMessage.Ok -> null
+    }
+    DozorTextField(
+        value = model.draft,
+        onValueChange = { if (it.length <= StatusPageRules.MAX_MESSAGE) model.onDraftChange(it) },
+        label = t.messageLabel,
+        error = error,
+        singleLine = false,
+        enabled = !model.busy,
+    )
+    DozorButton(
+        t.submit,
+        onClick = model.onPublish,
+        enabled = model.offered && !model.busy && check is StatusMessage.Ok,
+        busy = model.busy,
+        modifier = Modifier.padding(top = DozorSpacing.s4),
+    )
+    if (!model.offered) Text(t.sheetOffline, style = Dozor.type.caption, color = c.onProblem)
+    DozorTextButton(stringResource(R.string.cancel), onClick = onCancel)
+}
+
+/** The answer of a status-page publish. A refusal or no answer keeps the text (it is still in the sheet, and shown to copy). */
+@Composable
+private fun StatusNoticeBlock(outcome: StatusOutcome, draft: String, onDismiss: () -> Unit) {
+    val c = Dozor.colors
+    val t = incidentT398Texts()
+    if (outcome == StatusOutcome.Published) {
+        LaunchedEffect(outcome) {
+            delay(4000)
+            onDismiss()
+        }
+    }
+    val ok = outcome == StatusOutcome.Published
+    val text = when (outcome) {
+        StatusOutcome.Published -> t.published
+        is StatusOutcome.Refused -> String.format(Locale.ROOT, t.refused, stringResource(outcome.code.incidentMessageRes()))
+        is StatusOutcome.Unknown -> t.unknown
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .border(1.dp, if (ok) c.outline else c.accent, Dozor.shapes.md)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .padding(DozorSpacing.s4),
+        verticalArrangement = Arrangement.spacedBy(DozorSpacing.s1),
+    ) {
+        Text(text, style = Dozor.type.body, color = if (ok) c.textSecondary else c.onProblem)
+        if (!ok && draft.isNotBlank()) {
+            Text(t.retryHint, style = Dozor.type.caption, color = c.textMuted)
+            SelectionContainer {
+                Text(draft, style = Dozor.type.body, color = c.text)
+            }
+        }
+        DozorTextButton(stringResource(R.string.rejected_ok), onClick = onDismiss)
+    }
+}
+
+/** [SheetItem] with an in-code vector icon and plain texts (T-398 has no drawable or string resources of its own). */
+@Composable
+private fun VectorSheetItem(icon: ImageVector, label: String, hint: String?, enabled: Boolean, onClick: () -> Unit) {
+    val c = Dozor.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = DozorSpacing.s3, vertical = DozorSpacing.s3),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = if (enabled) c.text else c.textMuted, modifier = Modifier.size(22.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, style = Dozor.type.body.copy(fontSize = 15.sp), color = if (enabled) c.text else c.textMuted)
+            if (hint != null) Text(hint, style = Dozor.type.caption, color = c.textMuted)
         }
     }
 }

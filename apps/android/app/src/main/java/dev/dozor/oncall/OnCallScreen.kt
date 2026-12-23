@@ -1,5 +1,9 @@
 package dev.dozor.oncall
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.provider.CalendarContract
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,10 +22,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -34,6 +41,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -178,7 +189,29 @@ private fun OnCallBody(
                     TimeLines(R.string.oncall_until, mine.endMillis, scheduleZone, viewerZone, lang)
                 }
             }
-            if (mine != null) DozorTextButton(stringResource(R.string.oncall_swap), onClick = onSwap)
+            if (mine != null) {
+                // B3: "Поменяться" and "В календарь" side by side.
+                val context = LocalContext.current
+                val texts = CalendarTexts.of(lang)
+                var noApp by rememberSaveable(mine.startMillis) { mutableStateOf(false) }
+                val event = CalendarExport.eventOf(mine, schedule, texts)
+                Row(horizontalArrangement = Arrangement.spacedBy(DozorSpacing.s3), verticalAlignment = Alignment.CenterVertically) {
+                    DozorTextButton(stringResource(R.string.oncall_swap), onClick = onSwap)
+                    if (event != null) {
+                        TextButton(
+                            onClick = { noApp = !openCalendar(context, event, texts, now) },
+                            modifier = Modifier.heightIn(min = DozorSpacing.minTouch),
+                            colors = ButtonDefaults.textButtonColors(contentColor = c.link),
+                        ) {
+                            Icon(PhCalendarPlus, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text(texts.button, style = Dozor.type.bodyMedium, modifier = Modifier.padding(start = DozorSpacing.s2))
+                        }
+                    }
+                }
+                if (noApp) {
+                    Text(texts.noApp, style = Dozor.type.caption, color = c.onProblem, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+            }
         }
 
         for (layer in LayerKind.entries) {
@@ -196,6 +229,52 @@ private fun OnCallBody(
             color = c.textMuted,
         )
     }
+}
+
+/**
+ * T-398: hands [event] to the calendar app (`ACTION_INSERT`, the person saves it there); without one, shares it as iCalendar text.
+ * False when nothing on the phone takes either.
+ */
+private fun openCalendar(context: Context, event: CalendarEvent, texts: CalendarTexts, now: Long): Boolean {
+    val insert = Intent(Intent.ACTION_INSERT)
+        .setData(CalendarContract.Events.CONTENT_URI)
+        .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, event.beginMillis)
+        .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, event.endMillis)
+        .putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, false)
+        .putExtra(CalendarContract.Events.TITLE, event.title)
+        .putExtra(CalendarContract.Events.DESCRIPTION, event.description)
+        .putExtra(CalendarContract.Events.EVENT_TIMEZONE, event.timeZone)
+        .putExtra(CalendarContract.Events.AVAILABILITY, CalendarContract.Events.AVAILABILITY_BUSY)
+    try {
+        context.startActivity(insert)
+        return true
+    } catch (e: ActivityNotFoundException) {
+        // no calendar app: fall through to the share sheet
+    }
+    val share = Intent(Intent.ACTION_SEND)
+        .setType("text/calendar")
+        .putExtra(Intent.EXTRA_SUBJECT, event.title)
+        .putExtra(Intent.EXTRA_TEXT, CalendarExport.ics(event, now))
+    return try {
+        context.startActivity(Intent.createChooser(share, texts.shareTitle))
+        true
+    } catch (e: ActivityNotFoundException) {
+        false
+    }
+}
+
+/** Phosphor 2.1 `calendar-plus` (regular), the path of the local `@phosphor-icons/react` 2.1.10 package. */
+private val PhCalendarPlus: ImageVector by lazy {
+    ImageVector.Builder("ph_calendar_plus", 24.dp, 24.dp, 256f, 256f)
+        .addPath(
+            pathData = addPathNodes(
+                "M208,32H184V24a8,8,0,0,0-16,0v8H88V24a8,8,0,0,0-16,0v8H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48" +
+                    "A16,16,0,0,0,208,32ZM72,48v8a8,8,0,0,0,16,0V48h80v8a8,8,0,0,0,16,0V48h24V80H48V48ZM208,208H48V96H208V208Zm-48-56a8,8,0," +
+                    "0,1-8,8H136v16a8,8,0,0,1-16,0V160H104a8,8,0,0,1,0-16h16V128a8,8,0,0,1,16,0v16h16A8,8,0,0,1,160,152Z",
+            ),
+            fill = SolidColor(Color.Black),
+        )
+        .build()
 }
 
 @Composable

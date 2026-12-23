@@ -190,6 +190,25 @@
     <string name="error_not_found">Incident not found.</string>
     <string name="error_conflict">The incident has already changed. Refresh the screen.</string>
 
+    <!-- T-405: D4 "Call for help" (Q-128): escalation to the next level and a note in the timeline -->
+    <string name="action_help">Call for help</string>
+    <string name="action_help_hint">The next escalation level is paged now.</string>
+    <string name="action_help_denied">Needs the engineer role or higher with access to the incident\'s environment.</string>
+    <string name="help_title">Call for help?</string>
+    <string name="help_body">The next escalation level is paged now. This note is added to the timeline:</string>
+    <string name="help_confirm">Call</string>
+    <string name="help_note">Help requested by %1$s</string>
+    <string name="help_note_anonymous">Help requested</string>
+    <string name="help_paged">Help called: the next level has been paged.</string>
+    <string name="help_paged_note_queued">Help called. The note will be sent automatically as soon as possible.</string>
+    <string name="help_paged_note_failed">Help called, but the note was not added: %1$s</string>
+    <string name="help_note_not_saved">the queue is full or there is no space.</string>
+    <string name="help_nobody">Nobody was paged: there is no next level or escalation is not possible now. No note was added.</string>
+    <string name="help_queued">No connection. The call for help and the note will be sent automatically as soon as possible.</string>
+    <string name="help_queued_note_not_saved">No connection. The call for help will be sent automatically, but the note could not be saved.</string>
+    <string name="help_not_saved">The call for help was not saved: the queue is full or there is no space. Try again later.</string>
+    <string name="help_rejected">Help was not called: %1$s</string>
+
     <!-- T-113: services, on call, profile, widgets -->
     <string name="services_empty">There are no services in this environment yet.</string>
     <string name="services_refresh_failed">Could not refresh, showing the last data.</string>

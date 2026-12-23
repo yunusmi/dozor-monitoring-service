@@ -184,6 +184,67 @@ class IncidentsRepository(
         }
     }
 
+    /**
+     * T-405 "Позвать на помощь" ([HelpRules]): the escalation with [expectLevel] (the level the screen shows), then [note], under the
+     * same per-incident lock as [perform], so nothing of this incident runs between the two.
+     *  - Online: the escalation is sent and its answer read. A level that did not move paged nobody: no note ([HelpOutcome.NobodyPaged]).
+     *    Otherwise the note follows through [performNow] (sent, or queued with its own key when the connection drops in between).
+     *  - The escalation fails for a transient reason, an earlier action of the incident still waits, or no company is known yet: both
+     *    are queued, the escalation first (FIFO), the escalation with the same key as the attempt.
+     *  - A refusal of the escalation is returned at once; no note is written.
+     */
+    suspend fun callHelp(incidentId: String, expectLevel: Int, note: String, org: String? = null): HelpOutcome =
+        scope.async {
+            incidentLocks.getOrPut(incidentId) { Mutex() }.withLock { callHelpNow(incidentId, expectLevel, note, org) }
+        }.await()
+
+    private suspend fun callHelpNow(incidentId: String, expectLevel: Int, note: String, org: String?): HelpOutcome {
+        val text = note.trim()
+        if (text.isEmpty() || text.length > HttpIncidentsSource.MAX_NOTE_LENGTH || expectLevel < 0) {
+            return HelpOutcome.Rejected(ApiErrorCode.VALIDATION_FAILED)
+        }
+        val owner = org ?: company?.invoke()
+        val escalate = QueuedAction(
+            key = newKey(), incidentId = incidentId, kind = IncidentAction.ESCALATE, minutes = null, text = null,
+            expectLevel = expectLevel, createdAtMillis = clock(), org = owner,
+        )
+        val gen = queue.session() ?: return HelpOutcome.SessionEnded
+        if (queue.hasPending(incidentId) || (owner == null && company != null)) return enqueueHelp(escalate, text, gen)
+        val level = try {
+            source.escalate(escalate)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalArgumentException) {
+            return HelpOutcome.Rejected(ApiErrorCode.VALIDATION_FAILED) // an id that is not a plain id never reaches the URL
+        } catch (e: ApiException) {
+            when (val outcome = OfflineQueue.classify(e)) {
+                SendOutcome.Sent -> null // a 2xx whose answer could not be read: done, the level is unknown
+                is SendOutcome.Rejected -> return HelpOutcome.Rejected(outcome.code)
+                SendOutcome.Invalid -> return HelpOutcome.Rejected(ApiErrorCode.VALIDATION_FAILED)
+                is SendOutcome.Transient -> return enqueueHelp(escalate, text, gen)
+                SendOutcome.AuthEnded ->
+                    return if (queue.sessionStillActive()) HelpOutcome.Rejected(e.code) else HelpOutcome.SessionEnded
+            }
+        }
+        if (!HelpRules.paged(expectLevel, level)) return HelpOutcome.NobodyPaged
+        return HelpOutcome.Paged(noteFateOf(performNow(IncidentAction.NOTE, incidentId, null, text, null, owner)))
+    }
+
+    /** The escalation, then the note behind it. The note is not queued without its escalation. */
+    private suspend fun enqueueHelp(escalate: QueuedAction, text: String, gen: Long): HelpOutcome =
+        when (enqueue(escalate, gen)) {
+            ActionOutcome.Queued -> {
+                val note = QueuedAction(
+                    key = newKey(), incidentId = escalate.incidentId, kind = IncidentAction.NOTE, minutes = null, text = text,
+                    expectLevel = null, createdAtMillis = clock(), org = escalate.org,
+                )
+                HelpOutcome.Queued(noteSaved = enqueue(note, gen) == ActionOutcome.Queued)
+            }
+            ActionOutcome.NotSaved -> HelpOutcome.NotSaved
+            ActionOutcome.SessionEnded -> HelpOutcome.SessionEnded
+            ActionOutcome.Sent, is ActionOutcome.Rejected -> HelpOutcome.NotSaved // enqueue answers neither
+        }
+
     private suspend fun enqueue(action: QueuedAction, gen: Long): ActionOutcome =
         when (queue.enqueue(action, gen)) {
             EnqueueResult.Queued -> {

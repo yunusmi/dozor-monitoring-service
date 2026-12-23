@@ -164,6 +164,25 @@ export function confirmLink(ref: LinkRef): IssuedLink {
   return issued(payloadV2('confirm', ref), randomBytes(SECRET_BYTES));
 }
 
+const WEBHOOK_CONFIRM_DOMAIN = Buffer.from('dozor/status-link/v2/webhook-confirm\n');
+
+/**
+ * The confirmation link of a webhook subscriber (T-381): a v2 confirm token whose secret is HMAC-SHA256 under the first key of
+ * STATUS_LINK_KEYS of the domain, the payload and the issue time (ms, 8 bytes big endian), so the worker, which POSTs it to the URL,
+ * makes the same token from the ids and `confirm_issued_at` without the token ever being stored or put into the outbox. The API stores
+ * its hash like the hash of a mail's confirmation link and checks it the same way (confirmV2); a newer request (a new issue time) makes
+ * another token, so only the newest one confirms. The worker's copy is apps/worker/src/notifier/status/links.ts (links.test.ts pins both).
+ */
+export function webhookConfirmLink(keys: readonly Buffer[], ref: LinkRef, issuedAtMs: number): IssuedLink {
+  const [key] = keys;
+  if (key === undefined) throw new TypeError('a webhook confirmation link needs a key');
+  if (!Number.isSafeInteger(issuedAtMs) || issuedAtMs <= 0) throw new TypeError('a webhook confirmation link needs its issue time');
+  const payload = payloadV2('confirm', ref);
+  const at = Buffer.alloc(8);
+  at.writeBigUInt64BE(BigInt(issuedAtMs));
+  return issued(payload, createHmac('sha256', key).update(WEBHOOK_CONFIRM_DOMAIN).update(payload).update(at).digest());
+}
+
 /** The ids and the hash of a well-formed v2 token of `purpose`, else null. NOT an authentication: compare the hash. Never throws. */
 export function readLinkV2(token: unknown, purpose: LinkPurpose): LinkV2 | null {
   if (typeof token !== 'string') return null;

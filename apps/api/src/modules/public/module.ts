@@ -1,6 +1,6 @@
 // The public status API (T-090): state, components, incidents, badge, RSS, subscriptions with double opt-in, the page of a custom
 // domain (T-294). See README.md here.
-import { Inject, type MiddlewareConsumer, Module, type NestModule, RequestMethod, type Type } from '@nestjs/common';
+import { Global, Inject, type MiddlewareConsumer, Module, type NestModule, RequestMethod, type Type } from '@nestjs/common';
 import { type ApiModuleDefinition, CLOCK, type Clock, LOGGER, type Logger } from '../../app/index.ts';
 import { RateLimiter } from '../../app/rate-limit.ts';
 import { authSettingsFromEnv } from '../auth/settings.ts';
@@ -12,8 +12,9 @@ import { edgeMiddleware } from './edge.ts';
 import { FEED_PARAMS, PUBLIC_FEED, PublicFeed } from './feed.ts';
 import { SmtpSubscriptionMailer, type SubscriptionMailer } from './mail.ts';
 import { SnapshotCache } from './pages.ts';
-import { DOMAINS, EMAIL_LIMITER, PUBLIC_SETTINGS, publicController, SNAPSHOTS, SUBSCRIBER_CAP, SUBSCRIPTION_MAILER } from './public.controller.ts';
+import { DOMAINS, EMAIL_LIMITER, HOST_LIMITER, type HostLimiters, PUBLIC_SETTINGS, publicController, SNAPSHOTS, SUBSCRIBER_CAP, SUBSCRIPTION_MAILER } from './public.controller.ts';
 import { type PublicSettings, publicSettingsFromEnv, SUBSCRIBE_LIMITS, type SubscribeLimits, SUBSCRIBERS_PER_PAGE, subscriberCap } from './settings.ts';
+import { STATUS_TELEGRAM, StatusTelegram } from './telegram.ts';
 
 export interface PublicModuleOptions {
   readonly settings: PublicSettings;
@@ -58,9 +59,13 @@ export function publicModule(options: PublicModuleOptions): Type<unknown> {
       consumer.apply(edge).forRoutes(...prefixes.map((prefix) => ({ path: `${prefix.slice(1)}/{*rest}`, method: RequestMethod.ALL })));
     }
   }
+  // T-381: the telegram module's webhook reads the /start of a status subscription through STATUS_TELEGRAM (exported, the module is
+  // global for it); without this module that branch is skipped there.
+  Global()(PublicModule);
   Module({
     imports: options.mailer === undefined ? [options.mail ?? defineMailModule(options.settings.smtp)] : [],
     controllers: prefixes.map((prefix) => publicController(publicSet(prefix))),
+    exports: [STATUS_TELEGRAM],
     providers: [
       { provide: SNAPSHOTS, useValue: snapshots },
       { provide: DOMAINS, useValue: new DomainCache() },
@@ -68,6 +73,14 @@ export function publicModule(options: PublicModuleOptions): Type<unknown> {
       { provide: PUBLIC_SETTINGS, useValue: options.settings },
       { provide: ADDRESS_LIMITER, useValue: new RateLimiter(limits.address) },
       { provide: EMAIL_LIMITER, useValue: new RateLimiter(limits.email) },
+      {
+        provide: HOST_LIMITER,
+        useValue: {
+          perPage: new RateLimiter(limits.webhookHost ?? SUBSCRIBE_LIMITS.webhookHost),
+          all: new RateLimiter(limits.webhookHostAll ?? SUBSCRIBE_LIMITS.webhookHostAll),
+        } satisfies HostLimiters,
+      },
+      { provide: STATUS_TELEGRAM, useValue: new StatusTelegram(cap, new RateLimiter(limits.telegramChat ?? SUBSCRIBE_LIMITS.telegramChat)) },
       { provide: SUBSCRIBER_CAP, useValue: cap },
       options.mailer !== undefined
         ? { provide: SUBSCRIPTION_MAILER, useValue: options.mailer }

@@ -104,8 +104,17 @@ needs the bot settings).
   somebody else's link sees it; refusals name no account. The worker writes alerts to the linked account with the shared bot (T-372).
 - **Audit / logs.** Issue: `me.telegram.link` (source of the session), `after.expires_at`. Use: `telegram.link`, source `telegram`,
   `after.contact_id`, `outcome` (`added`, `replaced`, `refreshed`), `removed_contacts`, `moved_from_accounts` (a count; never which
-  accounts). Never the code, never the Telegram id; nothing is logged. Refusals (forged, expired, used, superseded) write nothing. The
-  accounts that lose the id get no entry (their audit is out of the caller's scope), like `device_claims`.
+  accounts). Never the code, never the Telegram id; nothing is logged. Refusals (forged, expired, used, superseded, `needs_company`)
+  write nothing. The accounts that lose the id get no audit entry (their audit is out of the caller's scope), like `device_claims`.
+- **Letter to the previous account** (T-425, owner answer Q-136). Each account the Telegram id moves away from gets a letter: one
+  outbox row of kind `telegram_moved_email` per account, written in the transaction of the link while the claim is held and before
+  its contacts are deleted (policy `claim_moved_mail`, migration 0004-22). The row goes under the oldest company of the linking
+  account (the outbox is per company; the worker reads only the recipient's account). Payload `{v: 1, userId, locale}` only: no
+  Telegram id, no address, and the letter neither names nor masks the account that took the Telegram (T-427).
+- **No company** (T-425 security review, fail closed). When another account holds the Telegram id and the linking account has no
+  company, no letter can be written, so the id is not moved: the bot answers `needs_company` («сначала создайте компанию или вступите
+  в неё»), nothing is written, the id stays with the account that holds it, and the link stays unused. An id nobody else holds links
+  without a company as before.
 
 ## The chat of a channel on the shared bot (T-372, owner answer to Q-114)
 
@@ -156,6 +165,26 @@ anybody who once started the bot). So the shared bot writes only to a chat in wh
   sends nothing (the API holds no token of the shared bot) and answers `chatUnconfirmed` or `sharedBot`.
 - **Migrated group.** When Telegram moves a group to a supergroup (`migrate_to_chat_id`) the update is not followed: the worker's message
   to the old id is refused as `chat_migrated` (X8 banner) and the chat has to be confirmed again with a new code.
+
+## Status page subscriptions on the shared bot (T-381)
+
+`apps/api/src/modules/public/telegram.ts` (`StatusTelegram`, exported by the global public module and injected here as optional).
+`POST /public/v1/{page}/subscribe {type: "telegram"}` answers `confirm_url` = `https://t.me/<TELEGRAM_BOT_USERNAME>?start=<code>`;
+the code is 60 characters of base64url of 45 bytes: format `0x41`, the company id, the id of a pending subscriber row, 12 random
+bytes; only `sha256("dozor/status-telegram-code/v1\0" || bytes)` is stored (the row's `confirm_hash`), INTERIM 10 min.
+
+- **Order on `/webhook/shared`.** The chat proof of a channel (`0x21`) first, then a channel post is left alone, then the status
+  subscription (`0x41`), then the account link (`0x31`). A code of another format is `ignored` by the status step and goes on to
+  the link, so neither flow takes the other's codes; the link's checks are unchanged.
+- **Checks.** Private chat only (v1, no groups): `chat.type` private, `chat.id` = `from.id`, not a bot, not forwarded, a numeric id;
+  anything else is answered with nothing and uses nothing. Per chat a limit (`SUBSCRIBE_LIMITS.telegramChat`, PLACEHOLDER 5/h). Then
+  in the company's tenant scope: the pending row FOR UPDATE, its hash compared in constant time, the expiry (refused at it), the page's
+  subscriptions switch and the cap of subscribers. The chat id written is Telegram's id of the update, never a client's.
+- **Answer.** One `sendMessage` into that private chat (RU, EN for an English Telegram, at most 200 characters): subscribed,
+  updated (the chat was already subscribed; components replaced), invalid (unknown, used or replaced code), expired, limited, page
+  full, unavailable, or changed (every component chosen was removed from the page meanwhile; components removed are dropped from
+  the choice, which is never widened to the whole page). The page name is shown without
+  control and bidi characters, at most 40 code points. Nothing is logged; no audit (public subscriptions have no actor).
 
 ## `GET /api/v1/telegram/problems` (X8 banner)
 

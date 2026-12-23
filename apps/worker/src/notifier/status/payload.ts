@@ -22,12 +22,28 @@ export const StatusUpdateNotifySchema = z.strictObject({
 });
 export type StatusUpdateNotify = z.infer<typeof StatusUpdateNotifySchema>;
 
-/** What one mail is about. A maintenance mail names the start it announced: a window moved meanwhile is announced again (sweep.ts). */
-export const StatusSubjectSchema = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('update'), updateId: uuid }),
-  z.strictObject({ type: z.literal('maintenance'), maintenanceId: uuid, startsAt: instant }),
-]);
+const UpdateSubject = z.strictObject({ type: z.literal('update'), updateId: uuid });
+const MaintenanceSubject = z.strictObject({ type: z.literal('maintenance'), maintenanceId: uuid, startsAt: instant });
+
+/**
+ * What one message of the fan-out or the sweep is about (every channel: email, telegram, webhook). A maintenance message names the
+ * start it announced: a window moved meanwhile is announced again (sweep.ts).
+ */
+export const StatusSubjectSchema = z.discriminatedUnion('type', [UpdateSubject, MaintenanceSubject]);
 export type StatusSubject = z.infer<typeof StatusSubjectSchema>;
+
+/**
+ * T-381: the POST that confirms a webhook subscriber (written by the API's subscribe, public.controller.ts webhookSubscriptionPayload):
+ * `webhook_confirm` carries the issue time the token is made from (links.ts webhookConfirmLink), `webhook_manage` (a confirmed URL
+ * asked again) carries nothing. Never written by the fan-out (children.ts takes StatusSubjectSchema only).
+ */
+export const DeliverySubjectSchema = z.discriminatedUnion('type', [
+  UpdateSubject,
+  MaintenanceSubject,
+  z.strictObject({ type: z.literal('webhook_confirm'), issuedAt: instant }),
+  z.strictObject({ type: z.literal('webhook_manage') }),
+]);
+export type DeliverySubject = z.infer<typeof DeliverySubjectSchema>;
 
 /** The group of a maintenance announcement: one per window and start, shared by all pages that show the window. */
 export function maintenanceGroup(maintenanceId: string, startsAtMs: number): string {
@@ -36,18 +52,22 @@ export function maintenanceGroup(maintenanceId: string, startsAtMs: number): str
 
 /**
  * The group of the children of one message (the `parent` of the payload), the key of the fan-out index outbox_children_idx: the outbox
- * id of the update row, or `maintenance:<window id>:<start in ms>` (there is no parent row for a maintenance announcement).
+ * id of the update row, `maintenance:<window id>:<start in ms>` (there is no parent row for a maintenance announcement), or
+ * `subscription:<subscriber id>:<request time in ms>` (T-381, the confirmation POST of a webhook subscriber).
  */
-const GROUP = /^(?:[1-9][0-9]{0,18}|maintenance:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[1-9][0-9]{0,15})$/;
+const GROUP = /^(?:[1-9][0-9]{0,18}|(?:maintenance|subscription):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[1-9][0-9]{0,15})$/;
 
-/** One mail to one subscriber; unique by (parent, subscriberId) among the rows of a company (the writers check it before they insert). */
+/**
+ * One message to one subscriber (a mail, a Telegram message or a webhook POST: the subscriber's type decides, read at send time);
+ * unique by (parent, subscriberId) among the rows of a company (the fan-out and the sweep check it before they insert).
+ */
 export const StatusDeliverySchema = z.strictObject({
   v: z.literal(1),
   source: z.literal('delivery'),
   parent: z.string().regex(GROUP),
   pageId: uuid,
   subscriberId: uuid,
-  subject: StatusSubjectSchema,
+  subject: DeliverySubjectSchema,
 });
 export type StatusDelivery = z.infer<typeof StatusDeliverySchema>;
 

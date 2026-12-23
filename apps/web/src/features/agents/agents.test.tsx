@@ -151,11 +151,24 @@ describe('T3 agents', () => {
     const notRunning = [{ id: 'c1000000-0000-4000-8000-000000000001', name: 'GET /health', serviceName: 'shop', reason: 'agent_offline' }];
     await page(createFakeAgentsSource({ notRunning, notRunningTruncated: true }));
     await screen.findByRole('table', { name: 'Проверки без агента' });
-    expect(screen.getByText('Показаны первые 1: остальные появятся в списке, когда эти снова заработают.')).toBeTruthy();
+    expect(screen.getByText('Показана 1 проверка: остальные появятся в списке, когда показанные снова заработают.')).toBeTruthy();
     cleanup();
     await page(createFakeAgentsSource({ notRunning }));
     await screen.findByRole('table', { name: 'Проверки без агента' });
-    expect(screen.queryByText(/Показаны первые/)).toBeNull();
+    expect(screen.queryByText(/Показан/)).toBeNull();
+  });
+
+  it.each([
+    ['ru', 3, 'Показаны 3 проверки: остальные появятся в списке, когда показанные снова заработают.'],
+    ['ru', 5, 'Показаны 5 проверок: остальные появятся в списке, когда показанные снова заработают.'],
+    ['ru', 21, 'Показана 21 проверка: остальные появятся в списке, когда показанные снова заработают.'],
+    ['en', 1, 'The first 1 check is shown: the rest appear in the list as it runs again.'],
+    ['en', 2, 'The first 2 checks are shown: the rest appear in the list as these run again.'],
+  ] as const)('T-167: the "first shown" note is a plural form (%s, %i)', async (locale, count, text) => {
+    const notRunning = Array.from({ length: count }, (_, i) => ({ id: `c1000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`, name: `GET /h${String(i)}`, serviceName: 'shop', reason: 'agent_offline' as const }));
+    await page(createFakeAgentsSource({ notRunning, notRunningTruncated: true }), { role: 'owner', locale });
+    await screen.findByRole('table', { name: locale === 'en' ? 'Checks without an agent' : 'Проверки без агента' });
+    expect(screen.getByText(text)).toBeTruthy();
   });
 
   it('removing an agent asks, keeps Cancel first, and the checks appear as not running', async () => {

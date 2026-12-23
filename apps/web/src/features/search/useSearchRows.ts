@@ -57,7 +57,7 @@ export function useSearchRows(source: SearchSource, query: string, debounceMs: n
   const rows = useMemo<Row[]>(() => {
     if (term === '') return [];
     const hits: readonly SearchHit[] = result.data ?? [];
-    const go = (to: string, search?: Readonly<Record<string, string>>) => () => { void navigate(search === undefined ? { to } : { to, search }); };
+    const go = (to: string, search?: Readonly<Record<string, string | number>>) => () => { void navigate(search === undefined ? { to } : { to, search }); };
     const list: Row[] = hits.map((h) => ({ id: '', group: h.kind, label: h.title, hint: shownHint(h, (s) => t(STATUS_MESSAGE[s])), go: go(hitPath(h)) }));
     if (hits.length > 0) {
       const topService = hits.find((h) => h.kind === 'service') ?? null;
@@ -82,6 +82,6 @@ export function useSearchRows(source: SearchSource, query: string, debounceMs: n
   return { term, text, envId, rows, result, settled, failed };
 }
 
-function actionRow(a: SearchAction, label: string, go: (to: string, search?: Readonly<Record<string, string>>) => () => void): Row {
+function actionRow(a: SearchAction, label: string, go: (to: string, search?: Readonly<Record<string, string | number>>) => () => void): Row {
   return { id: `action:${a.id}`, group: 'action', label, hint: null, go: go(a.target.to, a.target.search) };
 }

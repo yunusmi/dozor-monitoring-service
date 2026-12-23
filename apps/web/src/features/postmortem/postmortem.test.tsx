@@ -5,7 +5,7 @@ import { NetworkError, TimeoutError } from '../../app/api/errors';
 import { renderApp, snapshotWithRole, takeUnexpectedErrors } from '../../app/test/helpers';
 import { probeLoaders, renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { createFakeIncidentsSource, sampleIncidents, uuid } from '../incidents/fake';
-import { createFakePostmortemSource, SAMPLE_CONTEXT, SAMPLE_INCIDENT_ID, SAMPLE_POSTMORTEM, type FakeOptions } from './fake';
+import { createFakePostmortemSource, SAMPLE_CONTEXT, SAMPLE_DAYS_AGO, SAMPLE_INCIDENT_ID, SAMPLE_POSTMORTEM, sampleContext, type FakeOptions } from './fake';
 import feature from './feature';
 import { blockCacheSize, clean, exportFileName, parseBlocks, renderInline, safeHref, toMarkdown } from './markdown';
 import { PostmortemView } from './PostmortemPage';
@@ -141,6 +141,39 @@ describe('the fake save and the incident flag (T-232)', () => {
     const source = createFakePostmortemSource({ incidents, fail: (action) => (action === 'save' ? new Error('x') : null) });
     await expect(source.save(uuid(2), input)).rejects.toThrow('x');
     expect(incidents.rows().some((r) => r.has_postmortem)).toBe(false);
+  });
+});
+
+describe('the sample INC-143 moves with the calendar (T-297, T-444: fixed dates left the default 30-day list after 2026-12-24)', () => {
+  const DAY = 86_400_000;
+  // the default "30 days" of the incidents page: from the start of the UTC day 30 days ago (IncidentsPage periodStart)
+  const listFrom = (now: number): number => Math.floor((now - 30 * DAY) / DAY) * DAY;
+
+  it('on any day it lies inside the default list, in the past, at the 14:02 UTC of its summary', () => {
+    for (const iso of ['2026-12-24T00:00:00.000Z', '2026-12-25T12:00:00.000Z', '2026-12-31T23:59:59.999Z', '2027-03-01T00:00:00.001Z', '2031-07-15T14:01:00.000Z']) {
+      const now = Date.parse(iso);
+      const context = sampleContext(now);
+      expect(Date.parse(context.startedAt), iso).toBeGreaterThanOrEqual(listFrom(now));
+      expect(Math.max(...context.events.map((e) => Date.parse(e.at))), iso).toBeLessThan(now);
+      // the summary says "В 14:02": the start keeps that time of day (UTC, as the fixed sample had)
+      expect(context.startedAt.slice(11, 16), iso).toBe('14:02');
+      expect(SAMPLE_POSTMORTEM.sections.summary).toContain('14:02');
+      // the timeline keeps its order and gaps: acknowledged 72 s and resolved 22 min after the start
+      expect(Date.parse(context.ackedAt ?? '') - Date.parse(context.startedAt)).toBe(72_000);
+      expect(Date.parse(context.resolvedAt ?? '') - Date.parse(context.startedAt)).toBe(22 * 60_000);
+      expect(context.events.map((e) => e.at)).toEqual([...context.events.map((e) => e.at)].sort());
+    }
+  });
+
+  it('the loaded sample is relative to now, and the incidents fake lists it in the default window next to its postmortem', async () => {
+    const now = Date.now();
+    expect(SAMPLE_CONTEXT).toEqual(sampleContext(Date.parse(SAMPLE_CONTEXT.startedAt) + SAMPLE_DAYS_AGO * DAY));
+    expect(Date.parse(SAMPLE_CONTEXT.startedAt)).toBeGreaterThan(now - (SAMPLE_DAYS_AGO + 1) * DAY);
+    expect(Date.parse(SAMPLE_POSTMORTEM.updatedAt)).toBeGreaterThan(Date.parse(SAMPLE_CONTEXT.resolvedAt ?? ''));
+    expect(Date.parse(SAMPLE_POSTMORTEM.updatedAt)).toBeLessThan(now);
+    const incidents = createFakeIncidentsSource();
+    const page = await incidents.list({ view: 'all', envId: null, assignee: null, from: new Date(listFrom(now)).toISOString(), cursor: null, signal: new AbortController().signal });
+    expect(page.items.find((i) => i.id === SAMPLE_INCIDENT_ID)).toMatchObject({ number: 143, started_at: SAMPLE_CONTEXT.startedAt, resolved_at: SAMPLE_CONTEXT.resolvedAt, has_postmortem: true });
   });
 });
 

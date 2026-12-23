@@ -115,7 +115,7 @@ func (r *checkResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 			"timeout_ms":    optionalComputedInt("Timeout of one run in ms, 1 to 600000 (default 5000). Not for heartbeat.", 1, MaxTimeoutMs),
 			"flap_n":        optionalComputedInt("Failures within the window that open an incident, 1 to 20 (default 2). Not for heartbeat.", 1, MaxFlap),
 			"flap_m":        optionalComputedInt("Size of the flapping window, 1 to 20, not below flap_n (default 3). Not for heartbeat.", 1, MaxFlap),
-			"min_locations": optionalComputedInt("Locations that must fail together, 1 to 10 (default 2). Not for heartbeat.", 1, MaxMinLocations),
+			"min_locations": optionalComputedInt("Locations that must fail together, 1 to 10 (default 1). Not for heartbeat.", 1, MaxMinLocations),
 			"severity": schema.StringAttribute{
 				Optional:      true,
 				Computed:      true,

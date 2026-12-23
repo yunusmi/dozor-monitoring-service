@@ -21,9 +21,11 @@ export const PERSONAL_CHANNELS = ['push', 'telegram', 'email'] as const;
 export const DEVICE_PLATFORMS = ['ios', 'android', 'web'] as const;
 /**
  * `realtime` (T-310): an event for open sockets, published by the relay, never delivered to a person. `invite_email` (T-251): the letter of
- * an invite, `{v: 1, inviteId, locale, token}` with the token encrypted (migration 0004-03).
+ * an invite, `{v: 1, inviteId, locale, token}` with the token encrypted (migration 0004-03). `ownership_email` (T-427, for T-420): a letter
+ * of an ownership transfer, `{v: 1, recipient, previousOwnerId, newOwnerId, locale}`; `telegram_moved_email` (T-427, for T-425): the letter
+ * to an account whose Telegram moved to another account, `{v: 1, userId, locale}` (migration 0004-20). Both carry ids only.
  */
-export const OUTBOX_KINDS = ['notify', 'webhook', 'status_email', 'realtime', 'invite_email'] as const;
+export const OUTBOX_KINDS = ['notify', 'webhook', 'status_email', 'realtime', 'invite_email', 'ownership_email', 'telegram_moved_email'] as const;
 export const OUTBOX_STATUSES = ['pending', 'sent', 'failed', 'expired'] as const;
 export const STATUS_UPDATE_STATES = ['investigating', 'identified', 'monitoring', 'resolved', 'maintenance'] as const;
 export const SUBSCRIBER_TYPES = ['email', 'telegram', 'webhook', 'rss'] as const;

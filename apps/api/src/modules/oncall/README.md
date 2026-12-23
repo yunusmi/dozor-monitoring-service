@@ -15,6 +15,7 @@ Every endpoint is a descriptor of `@dozor/contracts` (oncall, policies); since T
 | `DELETE /schedules/{id}/overrides/{override_id}` (T-367) | schedules.manage | yes |
 | `GET /schedules/{id}/vacations` | schedules.view | yes |
 | `PATCH /schedules/{id}/layers/{kind}` (+ `expected_members`, T-367) | schedules.manage | yes |
+| `PUT /schedules/{id}/layers/{kind}/settings` (+ `expected`, T-387) | schedules.manage | yes |
 | `POST /schedules/{id}/swap-requests`, `POST /swap-requests/{id}/accept` | schedules.manage | yes |
 | `POST /swap-requests/{id}/decline`, `POST /swap-requests/{id}/cancel` (T-261, swaps.controller.ts) | schedules.manage | yes |
 | `GET /me/swap-requests` (T-261, swaps.controller.ts) | schedules.view | yes |
@@ -54,6 +55,18 @@ a client that parses `Schedule`, `Timeline` or `SimulateResponse` reads the new 
 - Version of a rotation order (T-367): `expected_members` of `PATCH .../layers/{kind}` is the order the client read. Compared under the
   schedule lock with the stored order (same people, same order); a difference is 409 `conflict` (field `body.expected_members`) and
   nothing is written. Absent: no check (clients before T-367). No version column exists, so the order itself is the version.
+- Settings of a layer (T-387): `PUT .../layers/{kind}/settings` replaces `rotation_days`, `offset_days` and `restrictions` of one layer
+  (all three; null or an empty list is no restriction, stored as null). The members are `PATCH .../layers/{kind}`; the handoff day and
+  time are columns of the schedule, shared by both layers, and have no endpoint yet. `expected` (required) is the version: the three
+  as the client read them, `restrictions` = the `restriction_list` of the answer (a stored element core skips was never shown and is
+  not part of it). Under the schedule lock, in this order: the version (409 `conflict`, field `body.expected`), core's checks of the
+  layer's settings (`validation_failed` at `body.rotation_days`, `body.offset_days`, `body.restrictions[j]`; the members are not
+  judged, a person who left may stay listed), a schedule core cannot compute (409 `invalid_state`), more than 2000 overrides in the
+  next 120 days (409 `invalid_state`), Q-40 over the next 120 days with the overrides (409 `invalid_state`); the field of the last two
+  is the setting that changed (`body.rotation_days`, else `body.offset_days`, else `body`). Q-40 is judged on every change, also of
+  the restrictions alone. Audited under the kind of the layer (`{primary: {...}}`, the diff keeps the changed keys only),
+  `schedule.changed` after the COMMIT. A change of the length or the lag recomputes the rotation from the anchor date: the person
+  on call now may change at once (as a new order does).
 - Instants: every time of a request (override and swap ranges, timeline/overrides/vacations ranges, `start_at` of simulate) must lie in
   1970..9999 UTC, the instants core computes; outside it is `validation_failed` at its field.
 - Truncation: at most 2000 overrides per schedule are read for a question (the newest). When there are more, the timeline and every

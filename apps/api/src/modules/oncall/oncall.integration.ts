@@ -386,6 +386,92 @@ describe('T-367: deleting an override, the version of a rotation order', () => {
   });
 });
 
+describe('T-387: the settings of a layer', () => {
+  const week = (n: number): number => monday + n * 7 * DAY;
+  const night = { type: 'critical_only', from: '22:00', to: '08:00' };
+  let schedule = '';
+  const path = (kind = 'primary'): string => `/api/v1/schedules/${schedule}/layers/${kind}/settings`;
+  const stored = async (): Promise<unknown> => {
+    const [row] = await db.tenant(a.orgId, (s) =>
+      s.query("SELECT rotation_days, offset_days, restrictions FROM schedule_layers WHERE org_id = $1 AND schedule_id = $2 AND kind = 'primary'", [a.orgId, schedule]),
+    );
+    return row;
+  };
+  const settingsAudits = (): Promise<{ actorId: string | null; diff: unknown }[]> =>
+    db.tenant(a.orgId, ({ models, transaction }) =>
+      models.AuditLog.findAll({ where: { objectId: schedule, action: 'schedules.layers.settings' }, transaction }).then((rows) => rows.map((r) => ({ actorId: r.actorId, diff: r.diff }))),
+    );
+
+  beforeAll(async () => {
+    const made = await call('/api/v1/schedules', e1, { method: 'POST', body: scheduleBody([e1.userId, e2.userId], { name: 'T-387' }) });
+    expect(made.status).toBe(201);
+    schedule = (made.body as { id: string }).id;
+  });
+
+  it('an engineer changes them: the row, one audit entry, the answer of the contract, and the timeline follows; others may not', async () => {
+    const body = { rotation_days: 1, offset_days: 0, restrictions: [night], expected: { rotation_days: 7, offset_days: 0, restrictions: [] } };
+    expect((await call(path(), viewer, { method: 'PUT', body })).status).toBe(403);
+    expect(errorOf(await call(path(), limited, { method: 'PUT', body }))['code']).toBe('env_scope_denied');
+    expect((await call(path(), bOwner, { method: 'PUT', body, org: b.orgId })).status).toBe(404);
+    expect(await stored()).toEqual({ rotation_days: 7, offset_days: 0, restrictions: null });
+    const saved = await call(path(), e2, { method: 'PUT', body });
+    expect(saved.status).toBe(200);
+    expect(ScheduleView.safeParse(saved.body).success).toBe(true);
+    expect(saved.body).toMatchObject({ id: schedule, layers: [{ kind: 'primary', rotation_days: 1, offset_days: 0, restrictions: night, restriction_list: [night] }] });
+    expect(await stored()).toEqual({ rotation_days: 1, offset_days: 0, restrictions: [night] });
+    expect(await settingsAudits()).toEqual([
+      { actorId: e2.userId, diff: { before: { primary: { rotation_days: 7, offset_days: 0, restrictions: null } }, after: { primary: { rotation_days: 1, offset_days: 0, restrictions: [night] } } } },
+    ]);
+    // daily shifts now: e1, e2, e1 ... from the anchor
+    const t = (await call(`/api/v1/schedules/${schedule}/timeline?from=${iso(week(0))}&to=${iso(week(0) + 3 * DAY)}`, viewer)).body as TimelineBody;
+    expect(t.layers[0]?.segments.map((s) => [s.user_id, s.starts_at])).toEqual([
+      [e1.userId, iso(week(0))],
+      [e2.userId, iso(week(0) + DAY)],
+      [e1.userId, iso(week(0) + 2 * DAY)],
+    ]);
+    const listed = (await call('/api/v1/schedules', limited)).body as { id: string; layers: unknown[] }[];
+    expect(listed.find((s) => s.id === schedule)?.layers[0]).toMatchObject({ rotation_days: 1, restriction_list: [night] });
+  });
+
+  it('a stale version is 409 conflict at body.expected and writes nothing; none is stored as null', async () => {
+    const read = { rotation_days: 1, offset_days: 0, restrictions: [night] };
+    const stale = await call(path(), e1, { method: 'PUT', body: { rotation_days: 7, offset_days: 0, restrictions: null, expected: { ...read, restrictions: [] } } });
+    expect(stale.status).toBe(409);
+    expect(errorOf(stale)).toMatchObject({ code: 'conflict', field: 'body.expected' });
+    expect(await stored()).toEqual({ rotation_days: 1, offset_days: 0, restrictions: [night] });
+    const cleared = await call(path(), e1, { method: 'PUT', body: { rotation_days: 7, offset_days: 0, restrictions: [], expected: read } });
+    expect(cleared.status).toBe(200);
+    expect(await stored()).toEqual({ rotation_days: 7, offset_days: 0, restrictions: null });
+    expect(errorOf(await call(path('secondary'), e1, { method: 'PUT', body: { rotation_days: 7, offset_days: 0, restrictions: null, expected: read } }))).toMatchObject({ code: 'not_found', field: 'params.kind' });
+  });
+
+  it('two saves of one version at once: exactly one is stored (200), the other is 409 conflict; one audit entry', async () => {
+    const read = { rotation_days: 7, offset_days: 0, restrictions: [] };
+    const before = (await settingsAudits()).length;
+    const bodies = [{ rotation_days: 3, offset_days: 0, restrictions: null, expected: read }, { rotation_days: 5, offset_days: 0, restrictions: [night], expected: read }];
+    const answers = await Promise.all(bodies.map((body, i) => call(path(), i === 0 ? e1 : e2, { method: 'PUT', body })));
+    expect(answers.map((x) => x.status).sort()).toEqual([200, 409]);
+    const loser = answers.find((x) => x.status === 409);
+    expect(loser === undefined ? null : errorOf(loser)).toMatchObject({ code: 'conflict', field: 'body.expected' });
+    const winner = bodies[answers.findIndex((x) => x.status === 200)];
+    expect(await stored()).toEqual({ rotation_days: winner?.rotation_days, offset_days: 0, restrictions: winner?.restrictions ?? null });
+    expect((await settingsAudits()).length).toBe(before + 1);
+  });
+
+  it('the settings and the rotation order are separate versions: a change of each at once, both go and both are kept', async () => {
+    const [layer] = await db.tenant(a.orgId, (s) => s.query("SELECT rotation_days, restrictions, members FROM schedule_layers WHERE org_id = $1 AND schedule_id = $2 AND kind = 'primary'", [a.orgId, schedule]));
+    const now = layer as { rotation_days: number; restrictions: unknown; members: string[] };
+    const read = { rotation_days: now.rotation_days, offset_days: 0, restrictions: Array.isArray(now.restrictions) ? now.restrictions : [] };
+    const [settings, order] = await Promise.all([
+      call(path(), e1, { method: 'PUT', body: { rotation_days: 2, offset_days: 0, restrictions: null, expected: read } }),
+      call(`/api/v1/schedules/${schedule}/layers/primary`, e2, { method: 'PATCH', body: { members: [...now.members].reverse(), expected_members: now.members } }),
+    ]);
+    expect([settings.status, order.status]).toEqual([200, 200]);
+    const [after] = await db.tenant(a.orgId, (s) => s.query("SELECT rotation_days, members FROM schedule_layers WHERE org_id = $1 AND schedule_id = $2 AND kind = 'primary'", [a.orgId, schedule]));
+    expect(after).toEqual({ rotation_days: 2, members: [...now.members].reverse() });
+  });
+});
+
 describe('swap requests', () => {
   const week = (n: number): number => monday + n * 7 * DAY;
   let swapSchedule = '';

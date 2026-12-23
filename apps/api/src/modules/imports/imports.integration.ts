@@ -110,9 +110,9 @@ const portMonitor = (name: string, hostname: string, interval = 300) => ({ name,
 async function servicesOf(company: Company): Promise<{ id: string; name: string }[]> {
   return db.tenant(company.orgId, async ({ models, transaction }) => (await models.Service.findAll({ attributes: ['id', 'name'], order: [['name', 'ASC']], transaction })).map((s) => ({ id: s.id, name: s.name })));
 }
-async function checksOf(company: Company): Promise<{ kind: string; serviceId: string; config: unknown; runFrom: string[] }[]> {
+async function checksOf(company: Company): Promise<{ kind: string; serviceId: string; config: unknown; runFrom: string[]; minLocations: number }[]> {
   return db.tenant(company.orgId, async ({ models, transaction }) =>
-    (await models.Check.findAll({ attributes: ['kind', 'serviceId', 'config', 'runFrom'], transaction })).map((x) => ({ kind: x.kind, serviceId: x.serviceId, config: x.config, runFrom: [...x.runFrom] })),
+    (await models.Check.findAll({ attributes: ['kind', 'serviceId', 'config', 'runFrom', 'minLocations'], transaction })).map((x) => ({ kind: x.kind, serviceId: x.serviceId, config: x.config, runFrom: [...x.runFrom], minLocations: x.minLocations })),
   );
 }
 async function auditOf(company: Company): Promise<{ action: string; objectType: string; diff: unknown }[]> {
@@ -227,6 +227,8 @@ describe('dry run then apply (file)', () => {
     const checks = await checksOf(a);
     expect(checks.map((x) => x.kind).sort()).toEqual(['http', 'ssl', 'tcp']);
     expect(checks.every((x) => x.runFrom.join() === 'fra,hel')).toBe(true);
+    // confirmed by one location (Q-20, T-428): v1 has one probe location, a quorum of 2 would never confirm a cloud failure
+    expect(checks.map((x) => [x.kind, x.minLocations]).sort()).toEqual([['http', 1], ['ssl', 1], ['tcp', 1]]);
     const audit = await auditOf(a);
     expect(audit.filter((r) => r.action === 'imports.apply').map((r) => r.objectType).sort()).toEqual(['check', 'check', 'import', 'service', 'service']);
     expect(audit.filter((r) => r.action === 'checks.sslAuto')).toHaveLength(1);

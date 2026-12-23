@@ -1,6 +1,7 @@
 import type { LayerKind } from '@dozor/core/oncall';
 import { ApiError } from '../../app/public';
-import type { NewScheduleInput, OnCallSource, OverrideInput, OverrideRow, PersonRow, ScheduleRow, VacationItem } from './source';
+import { sameSettings } from './layerSettings';
+import { settingsOf, type LayerSettingsInput, type NewScheduleInput, type OnCallSource, type OverrideInput, type OverrideRow, type PersonRow, type ScheduleRow, type VacationItem } from './source';
 
 export interface FakeOnCall extends OnCallSource {
   readonly calls: string[];
@@ -13,8 +14,8 @@ export interface FakeOptions {
   /** Instants for created overrides (tests inject a clock). */
   now?: () => number;
   /**
-   * An error for the call of the named action ("list", "create", "people", "window", "override", "reorder", "vacations", "overrides",
-   * "deleteOverride"); null = work.
+   * An error for the call of the named action ("list", "create", "people", "window", "override", "reorder", "settings", "vacations",
+   * "overrides", "deleteOverride"); null = work.
    */
   fail?: (action: string) => Error | null;
   overrides?: readonly OverrideRow[];
@@ -81,6 +82,25 @@ export function createFakeOnCallSource(schedules: readonly ScheduleRow[], people
         throw new ApiError({ code: 'conflict', status: 409, message: 'the rotation order was changed meanwhile', field: 'body.expected_members' });
       }
       rows = rows.map((r) => (r.id === scheduleId ? { ...r, layers: r.layers.map((l) => (l.kind === kind ? { ...l, members: [...members] } : l)) } : r));
+      const saved = rows.find((r) => r.id === scheduleId);
+      if (saved === undefined) throw new Error('fake: no such schedule');
+      return saved;
+    },
+    async updateLayerSettings(scheduleId: string, kind: LayerKind, next: LayerSettingsInput, expected: LayerSettingsInput) {
+      await enter('settings');
+      // the version of the settings, as the API checks it first (T-387); Q-40 and core's checks are not judged here (tests bring them
+      // through `fail('settings')`)
+      const layer = rows.find((r) => r.id === scheduleId)?.layers.find((l) => l.kind === kind);
+      if (layer === undefined) throw new ApiError({ code: 'not_found', status: 404, message: 'no such layer', field: 'params.kind' });
+      if (!sameSettings(settingsOf(layer), expected)) {
+        throw new ApiError({ code: 'conflict', status: 409, message: 'the settings were changed meanwhile', field: 'body.expected' });
+      }
+      const restrictions = next.restrictions.map((r) => ({ ...r }));
+      rows = rows.map((r) =>
+        r.id === scheduleId
+          ? { ...r, layers: r.layers.map((l) => (l.kind === kind ? { kind: l.kind, members: l.members, rotationDays: next.rotationDays, offsetDays: next.offsetDays, ...(restrictions.length === 0 ? {} : { restrictions }) } : l)) }
+          : r,
+      );
       const saved = rows.find((r) => r.id === scheduleId);
       if (saved === undefined) throw new Error('fake: no such schedule');
       return saved;

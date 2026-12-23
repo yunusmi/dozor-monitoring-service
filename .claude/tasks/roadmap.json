@@ -14713,7 +14713,7 @@
         "apps/android/app/src/demo/java/dev/dozor/auth/**",
         "apps/android/app/src/main/AndroidManifest.xml"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "M7 sign-in by QR from the web panel as the handoff shows",
         "no camera permission",
@@ -14722,7 +14722,9 @@
         "JVM tests",
         "from T-230: the Android pairing QR life follows expires_at (a hint only: if not ahead of the device clock use 5 min locally, cap at the server 10 min)"
       ],
-      "evidence": [],
+      "evidence": [
+        "3e85e057; Android demo+live unit tests and both APKs; PairingTest 22/22; 4/4 mutations caught; check-diff OK 15 files"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -15365,7 +15367,7 @@
         "apps/android/app/src/main/java/dev/dozor/profile/**",
         "apps/android/app/src/test/java/dev/dozor/profile/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "off writes a push-only rule",
         "on restores the previous steps if known",
@@ -15376,8 +15378,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-23T10:37:43.973Z"
     },
     {
       "id": "T-422",

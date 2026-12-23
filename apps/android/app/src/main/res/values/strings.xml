@@ -40,6 +40,23 @@
     <string name="region_ru">Россия</string>
     <string name="region_eu">Европа</string>
 
+    <!-- Sign in by the QR code of the web panel (T-403) -->
+    <string name="pair_or">или</string>
+    <string name="pair_scan_button">Сканировать QR из веб-панели</string>
+    <string name="pair_kicker">Вход по QR-коду</string>
+    <string name="pair_title">Войти на этот сервер?</string>
+    <string name="pair_lead">QR-код выдан сервером ниже. Входите, только если это ваш сервер Dozor и код показан в вашей веб-панели.</string>
+    <string name="pair_server_label">Сервер</string>
+    <string name="pair_server_local">Локальный сервер разработки</string>
+    <string name="pair_valid_until">Код действует до %1$s и работает один раз.</string>
+    <string name="pair_confirm_button">Войти</string>
+    <string name="pair_issue_not_dozor">Это не QR-код для входа в Dozor. В веб-панели откройте «Профиль → Подключить телефон».</string>
+    <string name="pair_issue_foreign">QR-код выдан другим сервером: %1$s. Приложение работает только со своим сервером, вход отменён.</string>
+    <string name="pair_issue_foreign_unknown">QR-код выдан другим сервером. Приложение работает только со своим сервером, вход отменён.</string>
+    <string name="pair_issue_expired">QR-код устарел. Покажите новый в веб-панели и отсканируйте его.</string>
+    <string name="pair_issue_rejected">Сервер не принял QR-код: он уже использован или устарел. Покажите новый в веб-панели.</string>
+    <string name="pair_issue_unavailable">Сканер QR-кодов недоступен: нужны сервисы Google Play.</string>
+
     <!-- Email code -->
     <string name="verify_kicker">Подтверждение</string>
     <string name="verify_title">Проверьте почту</string>
@@ -446,4 +463,47 @@
     <string name="offline_banner_cached">Данные на %1$s · обновляем</string>
     <string name="offline_queue_hint">Подтверждение инцидента сохранится и уйдёт, когда появится сеть.</string>
     <string name="offline_detail_partial">История инцидента загрузится, когда появится сеть.</string>
+
+    <!-- T-398: M4 chart -->
+    <string name="service_chart_title">Время ответа %1$s, 24 ч</string>
+    <string name="service_chart_p95">p95 %1$d мс</string>
+    <string name="service_chart_p95_none">p95 нет данных</string>
+    <string name="service_chart_uptime">аптайм %1$s</string>
+    <string name="service_chart_uptime_none">аптайм нет данных</string>
+    <string name="service_chart_no_data">За 24 часа нет результатов этой проверки</string>
+    <string name="service_chart_failed">Не удалось загрузить график</string>
+    <string name="service_chart_hint">Нажмите на проверку, чтобы показать её график</string>
+    <string name="service_chart_description">График за 24 часа: %1$d часов, со сбоями %2$d</string>
+
+    <!-- T-398: D4 status-page update and sparkline -->
+    <string name="status_page_item">Обновить статус-страницу</string>
+    <string name="status_page_hint">Сообщение увидят посетители публичной статус-страницы</string>
+    <string name="status_page_offline">Нужна связь: обновление статус-страницы не ставится в очередь</string>
+    <string name="status_page_title">Обновить статус-страницу</string>
+    <string name="status_page_lead">Сообщение увидят посетители публичной статус-страницы.</string>
+    <string name="status_page_state">Состояние</string>
+    <string name="status_state_investigating">Расследуем</string>
+    <string name="status_state_identified">Причина найдена</string>
+    <string name="status_state_monitoring">Наблюдаем</string>
+    <string name="status_state_resolved">Решено</string>
+    <string name="status_page_message">Сообщение для пользователей</string>
+    <string name="status_page_submit">Опубликовать</string>
+    <string name="status_page_empty">Введите сообщение</string>
+    <string name="status_page_too_long">Слишком длинное сообщение: до 4000 символов</string>
+    <string name="status_page_forbidden">В тексте есть недопустимые символы</string>
+    <string name="status_page_published">Статус-страница обновлена</string>
+    <string name="status_page_refused">Не опубликовано: %1$s</string>
+    <string name="status_page_unknown">Сервер не ответил. Обновление могло уже появиться на странице; повторная отправка того же текста не опубликует его дважды.</string>
+    <string name="status_page_retry_hint">Текст сохранён, его можно отправить ещё раз.</string>
+    <string name="spark_open">Ответ проверки, последние 30 мин</string>
+    <string name="spark_resolved">Ответ проверки, 30 мин до решения</string>
+    <string name="spark_description">Ответ проверки по минутам: %1$d минут, со сбоями %2$d</string>
+
+    <!-- T-398: shift to calendar -->
+    <string name="calendar_add">В календарь</string>
+    <string name="calendar_title_primary">Дежурство: %1$s</string>
+    <string name="calendar_title_secondary">Резервное дежурство: %1$s</string>
+    <string name="calendar_description">Смена в Dozor, расписание «%1$s», часовой пояс %2$s. Кто дежурит, решает сервер: при замене смены событие не обновится.</string>
+    <string name="calendar_no_app">Нет приложения календаря, которое примет событие</string>
+    <string name="calendar_share_title">Добавить смену в календарь</string>
 </resources>

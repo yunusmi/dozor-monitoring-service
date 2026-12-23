@@ -4,6 +4,7 @@ import { getHeapStatistics } from 'node:v8';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLogger } from '../../app/logger.ts';
 import { INTERIM_AGENT_PARAMS } from './params.ts';
+import { AGENT_TEST_WAIT_GRACE_MS, type AgentTestRequest, MAX_TESTS_WAITING } from './check-test.ts';
 import type { CommandFanout, CommandHandler } from './command-relay.ts';
 import { AgentCommands } from './commands.ts';
 import { defineAgentGateway } from './gateway.ts';
@@ -908,9 +909,11 @@ describe('check.run_now', () => {
       serve: (handler) => {
         served.handler = handler;
       },
+      serveTest: () => undefined,
       start: () => undefined,
       stop: () => Promise.resolve(),
       ask: () => Promise.resolve('not_connected'),
+      askTest: () => Promise.resolve({ outcome: 'no_reply' }),
     };
     const commands = new AgentCommands(registry, { relay: fanout });
     const serve = served.handler;
@@ -1365,5 +1368,136 @@ describe('discover.result (T-252)', () => {
     await session.idle();
     expect(socket.closedWith).toBe(AGENT_CLOSE.policy);
     expect(log).toEqual(['sync', 'discovered 0 @5000']);
+  });
+});
+
+describe('check.test of a draft (T-410)', () => {
+  const TEST: AgentTestRequest = { kind: 'tcp', config: { host: '10.0.0.5', port: 5432 }, envId: ENV, baseUrl: null, timeoutMs: 1000 };
+  const answerFrame = (requestId: string, extra: Record<string, unknown> = {}): Buffer =>
+    Buffer.from(
+      JSON.stringify({
+        type: 'test.result',
+        request_id: requestId,
+        ok: true,
+        status: null,
+        latency_ms: 4,
+        phases: { dns: null, tcp: 4, tls: null, ttfb: null },
+        body_preview: null,
+        assertions: [],
+        error: null,
+        ...extra,
+      }),
+    );
+  const sentTests = (socket: FakeSocket): { type: string; request_id: string; check: { id: string; kind: string; targets: unknown; timeout_ms: number } }[] =>
+    socket.sent.map((text) => JSON.parse(text) as { type: string; request_id: string; check: { id: string; kind: string; targets: unknown; timeout_ms: number } }).filter((m) => m.type === 'check.test');
+
+  it('sends check.test with a request id of its own and answers with the test.result of that id', async () => {
+    const { socket, session } = start(fakeStore([]));
+    await session.idle();
+    const pending = session.test(TEST);
+    const [sent] = sentTests(socket);
+    expect(sent).toMatchObject({ type: 'check.test', check: { kind: 'tcp', targets: [{ env_id: ENV, base_url: null }], timeout_ms: 1000 } });
+    expect(sent?.check.id).toBe(sent?.request_id);
+    socket.emit('message', answerFrame(sent?.request_id.toUpperCase() ?? ''), false);
+    expect(await pending).toEqual({ outcome: 'answer', answer: { ok: true, status: null, latency_ms: 4, phases: { dns: null, tcp: 4, tls: null, ttfb: null }, body_preview: null, assertions: [], error: null } });
+    expect(session.testsWaiting).toBe(0);
+    expect(socket.closedWith).toBeNull();
+  });
+
+  it('a test.result of an id it did not send, or a second one of an answered id, is dropped and the connection stays', async () => {
+    const logged: string[] = [];
+    vi.useFakeTimers();
+    let clock = 1_000_000;
+    const { socket, session } = start(fakeStore([]), () => clock, new AgentRegistry(), [], logged);
+    await vi.advanceTimersByTimeAsync(0);
+    const pending = session.test(TEST);
+    const [sent] = sentTests(socket);
+    // an answer to another connection's (or another company's) request: never matches here
+    socket.emit('message', answerFrame('0190a5b0-0000-7000-8000-00000000ffff', { ok: false }), false);
+    expect(session.testsWaiting).toBe(1);
+    socket.emit('message', answerFrame(sent?.request_id ?? ''), false);
+    expect(await pending).toMatchObject({ outcome: 'answer', answer: { ok: true } });
+    socket.emit('message', answerFrame(sent?.request_id ?? ''), false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(socket.closedWith).toBeNull();
+    // counted, logged as counts (the first at once, the rest when the connection ends)
+    clock += 1;
+    socket.terminate();
+    const drops = logged.filter((line) => line.includes('agents.results_dropped') && line.includes('test_unmatched'));
+    expect(drops).toHaveLength(2);
+    expect(logged.join('\n')).not.toContain(sent?.request_id ?? 'none');
+  });
+
+  it('no answer within the time-out and its grace: timeout; the answer after it is dropped', async () => {
+    vi.useFakeTimers();
+    const { socket, session } = start(fakeStore([]));
+    await vi.advanceTimersByTimeAsync(0);
+    const pending = session.test(TEST);
+    const [sent] = sentTests(socket);
+    await vi.advanceTimersByTimeAsync(TEST.timeoutMs + AGENT_TEST_WAIT_GRACE_MS - 1);
+    expect(session.testsWaiting).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await pending).toEqual({ outcome: 'timeout' });
+    socket.emit('message', answerFrame(sent?.request_id ?? ''), false);
+    expect(session.testsWaiting).toBe(0);
+    expect(socket.closedWith).toBeNull();
+  });
+
+  it('the signal of the caller ends the wait as timeout; an aborted signal sends nothing', async () => {
+    const { socket, session } = start(fakeStore([]));
+    await session.idle();
+    expect(await session.test(TEST, AbortSignal.abort())).toEqual({ outcome: 'not_connected' });
+    expect(sentTests(socket)).toEqual([]);
+    const deadline = new AbortController();
+    const pending = session.test(TEST, deadline.signal);
+    deadline.abort();
+    expect(await pending).toEqual({ outcome: 'timeout' });
+  });
+
+  it(`at most ${String(MAX_TESTS_WAITING)} tests wait on one connection; more are busy and are not sent`, async () => {
+    const { socket, session } = start(fakeStore([]));
+    await session.idle();
+    const waiting = Array.from({ length: MAX_TESTS_WAITING }, () => session.test(TEST));
+    expect(await session.test(TEST)).toEqual({ outcome: 'busy' });
+    expect(sentTests(socket)).toHaveLength(MAX_TESTS_WAITING);
+    for (const sent of sentTests(socket)) socket.emit('message', answerFrame(sent.request_id), false);
+    expect((await Promise.all(waiting)).map((o) => o.outcome)).toEqual(Array.from({ length: MAX_TESTS_WAITING }, () => 'answer'));
+    // room again
+    const again = session.test(TEST);
+    expect(sentTests(socket)).toHaveLength(MAX_TESTS_WAITING + 1);
+    socket.close(1000);
+    expect(await again).toEqual({ outcome: 'not_connected' });
+  });
+
+  it('a draft the protocol cannot carry is invalid and nothing is sent; a closed connection is not_connected', async () => {
+    const { socket, session } = start(fakeStore([]));
+    await session.idle();
+    expect(await session.test({ ...TEST, kind: 'heartbeat' })).toEqual({ outcome: 'invalid' });
+    expect(await session.test({ ...TEST, config: { host: 'h' } })).toEqual({ outcome: 'invalid' });
+    for (const timeoutMs of [0, 10_001, 1.5, Number.NaN]) expect(await session.test({ ...TEST, timeoutMs })).toEqual({ outcome: 'invalid' });
+    expect(sentTests(socket)).toEqual([]);
+    // exactly the longest test is sent
+    const longest = session.test({ ...TEST, timeoutMs: 10_000 });
+    expect(sentTests(socket)).toHaveLength(1);
+    socket.terminate();
+    expect(await longest).toEqual({ outcome: 'not_connected' });
+  });
+
+  it('the connection ending ends every waiting test as not_connected', async () => {
+    const { socket, session } = start(fakeStore([]));
+    await session.idle();
+    const pending = [session.test(TEST), session.test(TEST)];
+    socket.terminate();
+    expect(await Promise.all(pending)).toEqual([{ outcome: 'not_connected' }, { outcome: 'not_connected' }]);
+    expect(await session.test(TEST)).toEqual({ outcome: 'not_connected' });
+  });
+
+  it('a test.result that breaks the contract closes the connection like any refused message', async () => {
+    const { socket, session } = start(fakeStore([]));
+    await session.idle();
+    void session.test(TEST);
+    const [sent] = sentTests(socket);
+    socket.emit('message', answerFrame(sent?.request_id ?? '', { status: 1000 }), false);
+    expect(socket.closedWith).toBe(AGENT_CLOSE.policy);
   });
 });

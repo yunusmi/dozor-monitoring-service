@@ -23,6 +23,12 @@ waiting request gets `503 unavailable` at once instead of queueing behind abando
 address does the same argon2 work as a wrong password. Under a flood of logins the queue fills and honest logins get 503 too; the
 address rate limit of the foundation and the lock above keep that short. Raise `hasher` only together with the CPU of the API.
 
+## New passwords
+
+`passwords.ts` (`assertNewPassword`, used by sign-up, reset, `/me` password change and invite acceptance): not the address or its
+local part, not on the short list of common passwords, not monotonous (`password_weak`), then not on the offline list of leaked
+passwords (`password_leaked`, Q-12; no external service). The list, its source and how to rebuild it: `leaked/README.md`.
+
 ## Outstanding proofs
 
 A password reset or change, and an OAuth identity that takes over an unconfirmed account, end every reset link, email code and MFA

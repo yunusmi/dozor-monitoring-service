@@ -58,6 +58,8 @@ import type { z } from 'zod';
 import type { TestCheckRequest, TestCheckResponse } from '@dozor/contracts/checks';
 import type { Secret as Hidden } from '@dozor/crypto/redact';
 import { type Detached, detached, FoundationError, type ProbeCaps } from '../../app/index.ts';
+import type { AgentTestRequest } from '../agents/check-test.ts';
+import type { AgentCommands, TestCommandOutcome } from '../agents/commands.ts';
 import { SECRET_IN_HEADER } from '../secrets/header-rule.ts';
 import { TEST_RUN_LIMITS } from './gate.ts';
 
@@ -570,6 +572,52 @@ export const TEST_PROBE_CAPS: ProbeCaps = Object.freeze({
 /** The answer of a run the caps had to stop (it did not end by its own time-out). */
 export function timedOutAnswer(): TestAnswer {
   return { ok: false, status: null, latency_ms: null, phases: NO_PHASES, body_preview: null, assertions: [], error: 'timeout' };
+}
+
+/**
+ * A test through an agent (T-410): what is asked of AgentCommands.test (agents/commands.ts). The draft goes with the names of its
+ * secrets only; the agent uses the values it holds already, otherwise it answers `secret_missing`.
+ */
+export interface AgentTestRun {
+  readonly orgId: string;
+  readonly agentId: string;
+  readonly request: AgentTestRequest;
+}
+
+/** The part of AgentCommands a test uses. */
+export type AgentTestCommands = Pick<AgentCommands, 'test'>;
+
+/** The answer of a test through an agent that is offline: nothing was sent. */
+export function agentOfflineAnswer(): TestAnswer {
+  return { ok: false, status: null, latency_ms: null, phases: NO_PHASES, body_preview: null, assertions: [], error: 'agent_offline' };
+}
+
+/**
+ * What a test through an agent came to, as the contract answers it. The answer of the agent as it is; otherwise a code:
+ * `agent_offline` (connected to no API process that could be asked: no broker, or the connection ended meanwhile), `timeout` (no
+ * answer within the time-out and its grace: the agent did not answer, or no API process holds it), `busy` (the agent or its
+ * connection runs as many tests as it may), `unsupported` (a draft the protocol or the agent cannot carry), `agent_error` (the API
+ * process holding the agent failed before asking it).
+ */
+export function agentTestAnswer(outcome: TestCommandOutcome): TestAnswer {
+  if (outcome.outcome === 'answer') return outcome.answer;
+  const code = { unreachable: 'agent_offline', no_reply: 'timeout', timeout: 'timeout', busy: 'busy', invalid: 'unsupported', failed: 'agent_error' }[outcome.outcome];
+  return { ok: false, status: null, latency_ms: null, phases: NO_PHASES, body_preview: null, assertions: [], error: code };
+}
+
+/**
+ * A test through an agent in the steps of testProbe: no transaction or connection is held while the agent runs it. The caps of
+ * TEST_PROBE_CAPS hold as for the cloud; the wait of AgentCommands (the time-out and AGENT_TEST_WAIT_GRACE_MS) ends before the caps
+ * (TEST_CAPS_GRACE_MS) would.
+ */
+export function agentTestProbe(commands: AgentTestCommands, run: AgentTestRun): Detached {
+  const { timeoutMs } = run.request;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > TEST_MAX_TIMEOUT_MS) throw new RangeError('timeoutMs of a test run is out of range');
+  return detached<TestAnswer>({
+    caps: { ...TEST_PROBE_CAPS, timeoutMs: timeoutMs + TEST_CAPS_GRACE_MS },
+    probe: async (signal) => agentTestAnswer(await commands.test(run.orgId, run.agentId, run.request, signal)),
+    settle: { kind: 'none', run: (end) => (end.kind === 'done' ? end.value : timedOutAnswer()) },
+  });
 }
 
 /**

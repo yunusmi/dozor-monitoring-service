@@ -43,6 +43,9 @@ interface AuthSource {
     /** `POST /auth/mfa` with a backup code. */
     suspend fun mfaWithBackupCode(ticket: String, backupCode: String): AuthSession
 
+    /** `POST /auth/pairing` with the code of a checked QR payload ([PairingPayload]): single use, answers with a session. */
+    suspend fun pair(code: String): AuthSession
+
     /** Exchanges the refresh token for new tokens (assumed endpoint, see README). Never needs a Bearer token. */
     suspend fun refresh(refreshToken: String): MobileTokens
 

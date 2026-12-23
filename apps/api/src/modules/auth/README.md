@@ -104,14 +104,24 @@ Sign-up, verify-email resend and password forgot make Dozor mail an address anyb
   of every account not in it.
 - Over a limit no code or link is made and nothing is sent; the answer does not change (Q-73); `auth.mail_dropped` is logged with
   audience, reason (`budget`, `account_cap`, `busy`) and kind, at most once a minute per audience and reason with the count, never an
-  address, account or client. Mail after a proven step (the reset link after verify-email, `password_changed`) is outside these limits.
-- **Send slots per audience.** The process mailer has 8 concurrent sends (modules/mail). The mail of unconfirmed addresses takes at
-  most `AUTH_MAIL_UNCONFIRMED_SLOTS` (default 2) of them, the mail of accounts at most `AUTH_MAIL_ACCOUNT_SLOTS` (default 4), together at
-  most 8; each audience waits in a queue of its own (32), a mail beyond it is dropped and logged (`reason: busy`). What this guarantees:
-  the mail of unconfirmed addresses never holds more than its own slots, so it never takes a slot that the mail of accounts could use.
-  It does NOT reserve a slot for sign-in: the mail of status page subscriptions (modules/public) sends through the same mailer without
-  a cap of its own and can hold all 8; capping it is tracked in T-439. `/me` mail (me module) still sends straight through `AUTH_MAIL`.
-  `PROCESS_MAILER_SLOTS` (settings.ts) copies `maxConcurrentSends` of `modules/mail/mailer.ts` (another module): keep them equal.
+  address, account or client. Mail after a proven step is outside these limits but not outside the send slots below: the reset link
+  after verify-email, and `password_changed` after a reset and after the `/me` password change (me module, T-447). The `/me` letter has
+  no cap per account on purpose: only someone with a session and the current password triggers it, and a cap would let whoever holds
+  both withhold the notice of their next change.
+- **Send slots per audience.** The process mailer has `PROCESS_MAILER_SLOTS` (8) concurrent sends, its `maxConcurrentSends`, defined
+  only in `modules/mail/mailer.ts` (settings.ts re-exports it). Every sender of the API holds a share of them (T-434, T-439, T-446):
+  - sign-in mail of unconfirmed addresses: `AUTH_MAIL_UNCONFIRMED_SLOTS` (default 2);
+  - sign-in mail of accounts: `AUTH_MAIL_ACCOUNT_SLOTS` (default 4), every letter to a confirmed account, the `/me` one included;
+  - status page subscription mail (modules/public): `STATUS_MAIL_SLOTS` (default 1);
+  - test letters of alerting e-mail channels (modules/alerting): `CHANNEL_TEST_MAIL_SLOTS` (default 1).
+
+  With the defaults 2 + 4 + 1 + 1 = 8. The auth settings refuse the two sign-in shares when they exceed 8 together; the public and
+  alerting modules refuse to start when the four exceed 8 (`checkMailerShares` of mail/mailer.ts, naming the variables, never a value),
+  so raising one share needs lowering another. Sign-in mail goes only through `AuthMailGate.send` (`MAIL_GATE`), never straight through
+  `AUTH_MAIL`: each audience sends in its own slots and waits in a queue of its own (32), a mail beyond it is dropped and logged
+  (`reason: busy`). What this guarantees: no sender holds more than its share, so none can make the mailer refuse a code or a reset link
+  as `busy`, and the mail of unconfirmed addresses never takes a slot the mail of accounts could use. How the other two wait or drop:
+  `public/README.md` (subscription mail) and `alerting/channel-test.ts` (`CHANNEL_TEST_MAIL`).
 
 Defaults: `MAIL_LIMITS` (settings.ts). A process with NODE_ENV `development` or `test` (the rule of `secureCookies`) has the larger
 `MAIL_LIMITS_DEVELOPMENT`, because local stands and the e2e suite sign up many accounts from one address; explicit variables win in every

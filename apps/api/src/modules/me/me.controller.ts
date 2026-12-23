@@ -12,14 +12,14 @@ import { type UserScope, uuidv7 } from '@dozor/database/client';
 import { type ApiModels, ApiError, auditSnapshot, Ctx, KEYRING, type RequestContext, Route } from '../../app/index.ts';
 import { AttemptStore } from '../auth/attempts.ts';
 import { afterSuccess } from '../auth/http.ts';
-import { type AuthMailer } from '../auth/mail.ts';
+import type { AuthMailGate } from '../auth/mail-gate.ts';
 import { checkTotpCode, lockCredentials, markBackupUsed, matchBackupRow, op, replaceBackupCodes, storeTotpStep, useTotpCode } from '../auth/mfa.ts';
 import { assertNewPassword, hashPassword, verifyPassword } from '../auth/passwords.ts';
 import { SESSION_EVENTS, type SessionEvents } from '../auth/realtime.ts';
 import { clearSessionCookie, invalidCode, lockedError } from '../auth/respond.ts';
 import { SessionService, voidPendingProofs } from '../auth/sessions.ts';
 import { AUTH_LIMITS, type AuthSettings, TOTP } from '../auth/settings.ts';
-import { AUTH_MAIL, AUTH_SETTINGS, PASSWORD_HASHER } from '../auth/tokens.ts';
+import { AUTH_SETTINGS, MAIL_GATE, PASSWORD_HASHER } from '../auth/tokens.ts';
 import { deviceAnswer } from './devices.ts';
 import { loadCompanies } from './orgs.ts';
 
@@ -48,7 +48,7 @@ const USER_FIELDS = ['id', 'email', 'name', 'locale', 'timezone', 'createdAt'] a
 export class MeController {
   constructor(
     @Inject(AUTH_SETTINGS) private readonly settings: AuthSettings,
-    @Inject(AUTH_MAIL) private readonly mail: AuthMailer,
+    @Inject(MAIL_GATE) private readonly mail: AuthMailGate,
     @Inject(PASSWORD_HASHER) private readonly hasher: PasswordHasher,
     @Inject(KEYRING) private readonly keyring: Keyring,
     @Inject(SessionService) private readonly sessions: SessionService,
@@ -151,7 +151,11 @@ export class MeController {
     const ended = await this.sessions.revokeAll(scope, now, sessionId);
     await ctx.audit.record({ objectType: 'user', objectId: userId, after: { password_changed: true, sessions_ended: ended } });
     this.events.sessionEnded(ctx, userId);
-    afterSuccess(response, () => this.mail.send({ kind: 'password_changed', to: user.email, locale: user.locale }));
+    // T-447: through the account lane of the sign-in share of the mailer, like the notice after a reset (auth.controller.ts), never
+    // straight through AUTH_MAIL: a send outside the shares could make the mailer refuse a code or a reset link as `busy`. No cap per
+    // account (`admit`): only the owner of a session who knows the password triggers it, and a cap would let whoever holds both
+    // withhold the notice of the next change.
+    afterSuccess(response, () => this.mail.send('account', { kind: 'password_changed', to: user.email, locale: user.locale }));
     return undefined;
   }
 

@@ -46,7 +46,7 @@ export const Org = z.object({
 });
 
 export const MAX_ENVIRONMENTS_AT_CREATE = LIMITS.environments;
-/** The owner is never assigned by an invite or a role change (ownership is transferred, which API.md does not describe). */
+/** The owner is never assigned by an invite or a role change: ownership is transferred (`orgsTransferOwnership`, T-383). */
 export const AssignableRole = z.enum(['admin', 'engineer', 'viewer']);
 export const OrgEnvironmentInput = z.strictObject({ name: Name, key: EnvKey });
 /** `POST /orgs`: the region is chosen once and cannot be changed afterwards (it is absent from the update body). */
@@ -363,4 +363,30 @@ export const orgsUsage = defineEndpoint({
 /** Leave the company: any member; "not the last owner" is a rule of core, the API answers with an error */
 export const orgsLeave = defineEndpoint({ ...NONE, id: 'orgs.leave', action: 'org.leave', method: 'POST', path: '/api/v1/orgs/{org}/leave', auth: USER, params: OrgParams, response: NoContent, status: 204, summary: 'Leave the company (Q-39 16: any member)' });
 
-export const endpoints = [orgsCreate, orgsGet, orgsUpdate, orgsMembersList, orgsMembersUpdate, orgsMembersRemove, orgsInvitesCreate, orgsInvitesList, orgsInvitesResend, orgsInvitesRevoke, invitesAccept, invitesPreview, orgsApiTokensList, orgsApiTokensCreate, orgsApiTokensRevoke, orgsAudit, orgsExport, orgsUsage, orgsLeave] as const;
+/**
+ * T-383 (BUSINESS_LOGIC 1: only the owner "передать владение"; API.md names no route, so the path is ours). `user_id`: an admin of the
+ * company with every environment (core `validateOwnershipTransfer`: not the owner themselves, not limited). In ONE transaction the
+ * owner becomes an admin and the admin the owner, so the company never has none or two more; both member rows are audited.
+ * Refusals: 404 `not_found` on `body.user_id` (not a member), 409 `invalid_state` on `body.user_id` (self, limited, not an admin).
+ */
+export const TransferOwnershipRequest = z.strictObject({ user_id: Uuid });
+/** Both changed members as they are after the transfer: the former owner (now admin) and the new owner. */
+export const TransferOwnershipResponse = z.object({ previous_owner: Member, owner: Member });
+
+/** Transfer the ownership of the company to one of its admins (the owner becomes an admin) */
+export const orgsTransferOwnership = defineEndpoint({
+  ...NONE,
+  id: 'orgs.transferOwnership',
+  action: 'org.transfer_ownership',
+  minRole: 'owner',
+  method: 'POST',
+  path: '/api/v1/orgs/{org}/transfer-ownership',
+  auth: USER,
+  params: OrgParams,
+  body: TransferOwnershipRequest,
+  response: TransferOwnershipResponse,
+  status: 200,
+  summary: 'Transfer the ownership to an admin of the company; the owner becomes an admin',
+});
+
+export const endpoints = [orgsCreate, orgsGet, orgsUpdate, orgsMembersList, orgsMembersUpdate, orgsMembersRemove, orgsInvitesCreate, orgsInvitesList, orgsInvitesResend, orgsInvitesRevoke, invitesAccept, invitesPreview, orgsApiTokensList, orgsApiTokensCreate, orgsApiTokensRevoke, orgsAudit, orgsExport, orgsUsage, orgsLeave, orgsTransferOwnership] as const;

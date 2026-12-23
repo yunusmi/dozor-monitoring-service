@@ -1,4 +1,4 @@
-// Companies and their people (T-031, T-158): create, read and change a company, leave it; members, roles, environment scopes and teams;
+// Companies and their people (T-031, T-158): create, read and change a company, leave it, transfer its ownership (T-383); members, roles, environment scopes and teams;
 // invites (list, send, send again, revoke, accept). API tokens, the audit log, usage and exports are the tokens and audit modules (T-150).
 // The services of sign-in (sessions, the password hasher, the settings) come from `authCore`, the same instances. See README.md here.
 import { Module, type Provider, type Type } from '@nestjs/common';
@@ -14,8 +14,9 @@ import { MembersController } from './members.controller.ts';
 import { MFA_SWITCH, MFA_SWITCH_RULES, type MfaSwitchRule } from './mfa-policy.ts';
 import { OrgsController } from './orgs.controller.ts';
 import { PREVIEW_EMAIL_MODES, type PreviewEmail } from './preview.ts';
+import { TransferOwnershipController } from './transfer.controller.ts';
 
-export const ORGS_CONTROLLERS = [OrgsController, MembersController, InvitesController, AcceptInviteController];
+export const ORGS_CONTROLLERS = [OrgsController, MembersController, InvitesController, AcceptInviteController, TransferOwnershipController];
 
 export interface OrgsModuleOptions {
   /** Tests pass their own; default: the outbox row of the letter (kind invite_email), sent by the worker (T-251). */

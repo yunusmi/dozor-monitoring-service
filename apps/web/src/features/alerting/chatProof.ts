@@ -1,6 +1,7 @@
 // G3: the chat of a telegram channel on the shared Dozor bot (T-433; API T-372, owner answer to Q-114, source.ts point 6c).
 // Pure functions; ChatProofPanel.tsx renders them. The shared bot writes only to a chat in which a one-time code of the channel was
 // posted; the screen issues the code, shows how to post it, and reads GET /telegram/chat-proofs until the chat is confirmed.
+import type { messages } from './messages';
 import type { ChannelView, ChatProofStateView } from './source';
 
 /**
@@ -70,6 +71,29 @@ export function proofProgress(issued: IssuedProof, state: ChatProofStateView | u
 
 /** A telegram channel without its own bot token goes through the shared Dozor bot (Q-11), whose chat must be confirmed (Q-114). */
 export const usesSharedBot = (c: ChannelView): boolean => c.config.type === 'telegram' && c.config.botToken === null;
+
+/** A channel type this client knows; anything else is shown as "another channel". */
+export function knownType(type: string): 'telegram' | 'email' | 'webhook' | 'push' | 'unknown' {
+  return type === 'telegram' || type === 'email' || type === 'webhook' || type === 'push' ? type : 'unknown';
+}
+
+/**
+ * The quiet second line of a channel: its type and where it sends; never a secret value, never a full webhook URL. Shared by the
+ * settings (G3) and step 4 of the onboarding; kept here, free of React, so the onboarding does not load the settings page.
+ */
+export function channelDetail(t: ReturnType<typeof messages.useT>, c: ChannelView): string {
+  const parts: string[] = [t(`type_${knownType(c.type)}`)];
+  const cfg = c.config;
+  if (cfg.type === 'telegram') {
+    if (cfg.chatId !== '') parts.push(cfg.chatId);
+    if (cfg.topicId !== null) parts.push(t('topic', { id: cfg.topicId }));
+    parts.push(cfg.botToken === null ? t('sharedBot') : t('ownBot'));
+  } else {
+    if (c.detail !== '') parts.push(c.detail);
+    if (cfg.type === 'webhook' && cfg.hmacSecret !== null) parts.push(t('hmacSigned'));
+  }
+  return parts.join(' · ');
+}
 
 /** The states of the list by channel id (lower case). */
 export function statesById(items: readonly ChatProofStateView[]): ReadonlyMap<string, ChatProofStateView> {

@@ -12,7 +12,7 @@ export { defineMessages } from './i18n/messages';
 export { useFormat, useI18n } from './i18n/context';
 export { queryKey } from './api/keys';
 export type { QueryScope } from './api/keys';
-export { ApiError, isApiError, isAbort, isRetryable } from './api/errors';
+export { AbortedError, ApiError, isApiError, isAbort, isRetryable } from './api/errors';
 export type { RequestOptions } from './api/client';
 export { keyIsSettled, useActionKey } from './api/action-key';
 export { routeCoversEndpoint } from './api/roles';

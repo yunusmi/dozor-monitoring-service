@@ -8,7 +8,7 @@ import { allowedActions, canWriteIncidents } from './rules';
 import { createFakeIncidentsSource, MEMBER, UNLISTED, sampleIncidents, uuid, type FakeIncidents, type FakeOptions } from './fake';
 import { IncidentsView } from './IncidentsPage';
 import { createHttpIncidentsSource, type IncidentsSource } from './source';
-import { readSummary } from './present';
+import { readSummary, summaryState } from './present';
 import { ENV_ID, manualClock, mount, T0, type Who } from './harness.test-utils';
 import type { IncidentDetailRecord } from './contract';
 
@@ -77,6 +77,21 @@ describe('text helpers', () => {
     expect(readSummary(null)).toBeNull();
     expect(readSummary({ happening: 42 })).toBeNull();
     expect(readSummary({ happening: 'x', actions: ['a', 3], sources: 'nope' })).toMatchObject({ happening: 'x', actions: ['a'], sources: [] });
+    expect(readSummary({ happening: 'x', sources: ['a'] })?.sources).toEqual([{ kind: null, label: 'a' }]);
+    expect(readSummary({ happening: 'x', sources: ['a'], source_refs: [{ kind: 'deploy', label: 'v1' }, { kind: 'alien', label: 'b' }, { label: 5 }, 'x'] })?.sources).toEqual([
+      { kind: 'deploy', label: 'v1' },
+      { kind: null, label: 'b' },
+    ]);
+  });
+  it('reads the state of the AI document (T-082)', () => {
+    expect(summaryState(null)).toEqual({ kind: 'none' });
+    expect(summaryState({ state: 'unavailable', reason: 'not_configured' })).toEqual({ kind: 'unavailable' });
+    expect(summaryState({ state: 'pending' })).toEqual({ kind: 'pending' });
+    expect(summaryState({ state: 'failed' })).toEqual({ kind: 'failed' });
+    expect(summaryState({ state: 'weird', happening: 'x' })).toEqual({ kind: 'none' });
+    expect(summaryState({ state: 'ready', happening: 'x' })).toMatchObject({ kind: 'ready', summary: { happening: 'x' } });
+    expect(summaryState({ happening: 'x' })).toMatchObject({ kind: 'ready' });
+    expect(summaryState({ state: 'ready' })).toEqual({ kind: 'none' });
   });
 });
 

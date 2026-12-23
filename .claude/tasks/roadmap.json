@@ -15756,7 +15756,8 @@
       "owns": [
         "apps/api/src/modules/telegram/link.ts",
         "apps/api/src/modules/telegram/link.test.ts",
-        "apps/api/src/modules/telegram/link.integration.ts"
+        "apps/api/src/modules/telegram/link.integration.ts",
+        "packages/database/migrations/0004-22*"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

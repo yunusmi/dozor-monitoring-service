@@ -16915,19 +16915,58 @@
         "infra/prod/environment.example",
         "apps/api/.env.example"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "each listed MINORS item fixed or explained",
         "unit + targeted integration tests green",
         "contracts additive only",
         "no new dependencies"
       ],
+      "evidence": [
+        "merge 4b0fe6ad; apps/api unit 1961, contracts 467, me.integration 25, alerting+channels 62, gate GREEN in worktree; orchestrator: both T-450 regression tests fail on the old controller (2 vs 0) and pass on the new"
+      ],
+      "review": "reviewer a8a1b7e052ba13e18 APPROVED (security: default any ports no wider than check test runs; brute force still bounded)",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T19:15:50.109Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate GREEN in the T-450 worktree",
+        "review": "reviewer a8a1b7e052ba13e18 APPROVED (security: default any ports no wider than check test runs; brute force still bounded)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T20:00:37.651Z"
+      }
+    },
+    {
+      "id": "T-451",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web: recognise every channel-test webhook refusal sentence (found during T-450): with NOTIFIER_WEBHOOK_PORTS the API sentence names the allowed ports or none, the web matched only the 443 sentence",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/alerting/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "all webhookRefusal forms of apps/api/src/modules/alerting/webhook-ports.ts map to the specific ru/en text",
+        "messages no longer say port 443 only",
+        "tests",
+        "contracts-boundary test green"
+      ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": "backend",
-      "claimedAt": "2026-12-23T19:15:50.109Z"
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T20:00:38.076Z"
     }
   ]
 }

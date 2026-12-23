@@ -16395,7 +16395,7 @@
         "apps/api/src/modules/public/README.md",
         "apps/api/src/modules/public/module.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "subscription mail has its own slot share and hourly budget",
         "account mail keeps a free slot",

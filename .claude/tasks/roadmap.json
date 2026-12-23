@@ -13379,13 +13379,13 @@
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "packages/database/migrations/0004-1*",
-        "packages/database/src/models/**",
         "packages/database/src/client/integration/migrations.integration.ts",
         "apps/api/src/modules/telegram/**",
-        "apps/api/src/modules/me/**"
+        "apps/api/src/modules/me/**",
+        "packages/database/migrations/0004-18*",
+        "packages/database/src/models/ops/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reversible migration with catalog",
         "linking moves the Telegram id from the previous account in one transaction",
@@ -13396,8 +13396,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T09:43:32.849Z"
     },
     {
       "id": "T-372",

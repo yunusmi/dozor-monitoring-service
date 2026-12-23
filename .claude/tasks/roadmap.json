@@ -3184,7 +3184,8 @@
         "apps/worker/src/config.ts",
         "packages/contracts/src/common/**",
         "apps/web/src/features/postmortem/**",
-        "apps/api/src/app/errors.ts"
+        "apps/api/src/app/errors.ts",
+        "apps/worker/.env.example"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

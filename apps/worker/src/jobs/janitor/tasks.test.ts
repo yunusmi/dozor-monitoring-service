@@ -1,8 +1,43 @@
 import type { Row } from '@dozor/database/client';
 import { describe, expect, it } from 'vitest';
 import { DAY_MS } from './params.ts';
-import { ARCHIVED_ENV_VALUES_LEFT_SQL, LIFECYCLE_RULES_SQL, LOCK_ARCHIVED_ENV_SQL, ORPHANS_SQL, OVER_AGE_SQL, PRUNE_HEARTBEAT_RUNS_SQL, PURGE_SECRET_VALUES_SQL } from './statements.ts';
-import { closeOrphanPage, closeOrphans, closeOverAge, closeOverAgePage, companyLifecycle, MAX_LIFECYCLE_ENVS, MAX_ROWS_PER_STATEMENT, pruneAccountIdempotencyKeys, pruneAckTokens, pruneHeartbeatRuns, pruneIdempotencyKeys, pruneInvites, pruneRounds, purgeArchivedEnv, purgeArchivedEnvStep } from './tasks.ts';
+import {
+  ACCOUNT_TOKEN_TABLES,
+  ARCHIVED_ENV_VALUES_LEFT_SQL,
+  AUDIT_CLOSINGS_SQL,
+  AUDIT_PURGE_SQL,
+  LIFECYCLE_RULES_SQL,
+  LOCK_ARCHIVED_ENV_SQL,
+  LOCK_COMPANY_SQL,
+  ORPHANS_SQL,
+  OVER_AGE_SQL,
+  PRUNE_ACCOUNT_TOKENS_SQL,
+  PRUNE_AUDIT_LOG_SQL,
+  PRUNE_HEARTBEAT_RUNS_SQL,
+  PRUNE_OUTBOX_SQL,
+  PURGE_DEPLOYS_SQL,
+  PURGE_SECRET_VALUES_SQL,
+} from './statements.ts';
+import {
+  closeOrphanPage,
+  closeOrphans,
+  closeOverAge,
+  closeOverAgePage,
+  companyLifecycle,
+  MAX_LIFECYCLE_ENVS,
+  MAX_ROWS_PER_STATEMENT,
+  pruneAccountIdempotencyKeys,
+  pruneAccountTokens,
+  pruneAckTokens,
+  pruneAuditLog,
+  pruneHeartbeatRuns,
+  pruneIdempotencyKeys,
+  pruneInvites,
+  pruneOutbox,
+  pruneRounds,
+  purgeArchivedEnv,
+  purgeArchivedEnvStep,
+} from './tasks.ts';
 
 const ORG = '01900000-0000-7000-8000-0000000000aa';
 const INC = '01900000-0000-7000-8000-0000000000c1';
@@ -73,7 +108,22 @@ describe('closeOrphans', () => {
     expect(events?.sql).toMatch(/^INSERT INTO incident_events /);
     expect(JSON.parse(String(events?.values[5]))).toEqual({ reason: 'orphaned', mttrMs: 10 * DAY_MS });
     expect(fake.calls.some((c) => /outbox/i.test(c.sql))).toBe(false);
-    expect(fake.calls).toHaveLength(3);
+    // T-329: the company row FOR KEY SHARE, then one audit row per closing, actor and source system, in the transaction of the closing
+    expect(fake.calls.slice(3).map((c) => c.sql)).toEqual([LOCK_COMPANY_SQL, AUDIT_CLOSINGS_SQL]);
+    expect(fake.calls[3]?.values).toEqual([ORG]);
+    const audit = fake.calls[4]?.values ?? [];
+    expect(audit.slice(2)).toEqual(['orphaned', 'janitor.incident_close', 'system']);
+    expect(audit[0]).toBe(ORG);
+    expect(JSON.parse(String(audit[1]))).toEqual([
+      { id: '01900000-0000-7000-8000-0000000000ee', incident: INC, env: '01900000-0000-7000-8000-0000000000e1', before: 'triggered' },
+    ]);
+    expect(AUDIT_CLOSINGS_SQL).toMatch(/'system', NULL, \$4, 'incident'/);
+    expect(fake.calls).toHaveLength(5);
+  });
+
+  it('T-329: the step throws (rolls back) when the audit rows of the closings are not all written', async () => {
+    const fake = recorder((sql) => (sql === ORPHANS_SQL ? [incidentRow(AT - 7 * DAY_MS)] : sql === AUDIT_CLOSINGS_SQL ? [] : [{ id: INC }]));
+    await expect(closeOrphans(fake.query, ORG, input)).rejects.toThrow(/audit rows of the closings/);
   });
 
   it('T-378 with the realtime logger (as janitor.ts calls it): the incident.resolved event rides in the UPDATE, no statement more', async () => {
@@ -94,8 +144,14 @@ describe('closeOrphans', () => {
         data: { incident_id: INC, number: Number.MAX_SAFE_INTEGER, status: 'resolved', severity: 'critical' },
       },
     });
-    // no notify row: only the INSERT of the events follows
-    expect(fake.calls.map((c) => c.sql.slice(0, 30))).toEqual([ORPHANS_SQL.slice(0, 30), 'WITH ch AS (UPDATE incidents S', 'INSERT INTO incident_events (o']);
+    // no notify row: only the INSERT of the events follows, then the audit row of the closing (T-329)
+    expect(fake.calls.map((c) => c.sql.slice(0, 30))).toEqual([
+      ORPHANS_SQL.slice(0, 30),
+      'WITH ch AS (UPDATE incidents S',
+      'INSERT INTO incident_events (o',
+      LOCK_COMPANY_SQL.slice(0, 30),
+      AUDIT_CLOSINGS_SQL.slice(0, 30),
+    ]);
   });
 
   it('keeps an incident one millisecond inside the boundary open even if the statement returned it (core decides again)', async () => {
@@ -155,9 +211,20 @@ describe('the delete steps', () => {
     ['pruneInvites', (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneInvites(q, ORG, c, l)],
     ['pruneIdempotencyKeys', (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneIdempotencyKeys(q, c, l)],
     ['pruneAccountIdempotencyKeys', (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneAccountIdempotencyKeys(q, c, l)],
+    ...ACCOUNT_TOKEN_TABLES.map(
+      (t) => [`pruneAccountTokens ${t.table}`, (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneAccountTokens(q, t, c, l)] as const,
+    ),
+    ['pruneAuditLog', (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneAuditLog(q, ORG, c, l)],
+    ['pruneOutbox', (q: Parameters<typeof pruneHeartbeatRuns>[0], c: Date, l: number) => pruneOutbox(q, c, l)],
   ] as const;
   /** No UPDATE right for a row lock: these DELETEs lock their rows themselves (statements.ts). */
-  const withoutRowLock: readonly string[] = ['pruneHeartbeatRuns', 'pruneIdempotencyKeys', 'pruneAccountIdempotencyKeys'];
+  const withoutRowLock: readonly string[] = [
+    'pruneHeartbeatRuns',
+    'pruneIdempotencyKeys',
+    'pruneAccountIdempotencyKeys',
+    'pruneAuditLog',
+    ...ACCOUNT_TOKEN_TABLES.map((t) => `pruneAccountTokens ${t.table}`),
+  ];
 
   it.each(steps)('%s counts the deleted rows and passes the cutoff and the limit', async (name, step) => {
     const fake = recorder(() => [{ deleted: 1 }, { deleted: 1 }]);
@@ -167,7 +234,51 @@ describe('the delete steps', () => {
     expect(fake.calls[0]?.values.at(-1)).toBe(2);
     if (!withoutRowLock.includes(name)) expect(fake.calls[0]?.sql).toMatch(/FOR UPDATE (OF [a-z] )?SKIP LOCKED/);
     else expect(fake.calls[0]?.sql).not.toMatch(/FOR UPDATE/);
-    expect(fake.calls[0]?.sql).not.toMatch(/audit_log/);
+    if (name !== 'pruneAuditLog') expect(fake.calls[0]?.sql).not.toMatch(/audit_log/);
+  });
+
+  it('the account tokens (T-329) go by the moment they ended, the expression of their index, strictly before the cutoff, across accounts', async () => {
+    for (const t of ACCOUNT_TOKEN_TABLES) {
+      const fake = recorder(() => []);
+      expect(await pruneAccountTokens(fake.query, t, cutoff, 500)).toBe(0);
+      const sql = fake.calls[0]?.sql ?? '';
+      expect(sql).toBe(PRUNE_ACCOUNT_TOKENS_SQL[t.task]);
+      expect(fake.calls[0]?.values).toEqual([cutoff, 500]);
+      // the CTE and the DELETE both state the rule (the DELETE on the row it locked); never by user, never <=
+      expect(sql).toContain(`WHERE ${t.ended} < $1`);
+      expect(sql).toContain(`ORDER BY ${t.ended}, id`);
+      expect(sql.match(/ < \$1/g)).toHaveLength(2);
+      expect(sql).not.toMatch(/<=|user_id/);
+      // the DELETE re-checks the row it locked (d.), not the snapshot of the CTE
+      expect(sql).toMatch(/AND least\(d\.expires_at(, d\.(used_at|revoked_at|consumed_at))+\) < \$1/);
+    }
+    // the five tables of the task, refresh tokens before sessions (a session takes its tokens with it)
+    expect(ACCOUNT_TOKEN_TABLES.map((t) => t.table)).toEqual(['refresh_tokens', 'sessions', 'password_reset_tokens', 'pairing_codes', 'email_codes']);
+  });
+
+  it('the audit log (T-329) is pruned per company, strictly before the cutoff, keeping the newest agents.trafficDep entry of each pair', async () => {
+    const fake = recorder(() => []);
+    expect(await pruneAuditLog(fake.query, ORG, cutoff, 500)).toBe(0);
+    expect(fake.calls[0]?.values).toEqual([ORG, cutoff, 500]);
+    expect(PRUNE_AUDIT_LOG_SQL).toMatch(/WHERE a\.org_id = \$1 AND a\.at < \$2/);
+    expect(PRUNE_AUDIT_LOG_SQL).toMatch(/WHERE d\.org_id = \$1 AND .* AND d\.at < \$2/);
+    expect(PRUNE_AUDIT_LOG_SQL).toMatch(/a\.object_type = 'service_dep' AND a\.action = 'agents\.trafficDep'/);
+    expect(PRUNE_AUDIT_LOG_SQL).toMatch(/\(n\.at, n\.id\) > \(a\.at, a\.id\)/);
+    expect(PRUNE_AUDIT_LOG_SQL).toMatch(/ORDER BY a\.at, a\.id/);
+    // dozor_system bypasses row level security: without a company id nothing runs
+    for (const org of ['', 'not-an-id', null, undefined] as unknown as string[]) {
+      const none = recorder(() => []);
+      await expect(pruneAuditLog(none.query, org, cutoff, 500)).rejects.toThrow(RangeError);
+      expect(none.calls).toHaveLength(0);
+    }
+  });
+
+  it('the outbox (T-329) keeps pending rows, rows a pending delivery reads as its parent, and children of a pending parent', () => {
+    expect(PRUNE_OUTBOX_SQL).toMatch(/WHERE o\.status <> 'pending' AND o\.created_at < \$1/);
+    expect(PRUNE_OUTBOX_SQL).toMatch(/c\.payload->>'source' = 'delivery' AND c\.payload->>'parent' = o\.id::text\s+AND c\.status = 'pending'/);
+    expect(PRUNE_OUTBOX_SQL).toMatch(/p\.status = 'pending'\s+AND p\.id = CASE WHEN o\.payload->>'parent' ~ '\^\[0-9\]\{1,18\}\$' THEN/);
+    expect(PRUNE_OUTBOX_SQL).toMatch(/d\.status <> 'pending' AND d\.created_at < \$1/);
+    expect(PRUNE_OUTBOX_SQL).toMatch(/ORDER BY o\.created_at, o\.org_id, o\.id/);
   });
 
   it.each(steps)('%s refuses an invalid cutoff or limit before any statement', async (_, step) => {
@@ -211,26 +322,71 @@ describe('the delete steps', () => {
     expect(PRUNE_HEARTBEAT_RUNS_SQL).toMatch(/WHERE EXISTS \(SELECT 1 FROM heartbeat_runs y WHERE y\.org_id = c\.org_id AND y\.check_id = c\.id AND y\.at < \$2\)/);
   });
 
+  const AUDIT_ID = '01900000-0000-7000-8000-0000000000ad';
+  const newId = (): string => AUDIT_ID;
+
   it('purgeArchivedEnvStep calls an environment empty only when a read without a lock finds no value after a short step (T-330 review)', async () => {
     const env = '01900000-0000-7000-8000-0000000000e9';
-    const answer = (deleted: number, left: boolean) => (sql: string): Row[] => {
+    const answer = (values: number, deploys: number, left: boolean) => (sql: string): Row[] => {
       if (sql === LOCK_ARCHIVED_ENV_SQL) return [{ id: env }];
-      if (sql === PURGE_SECRET_VALUES_SQL) return Array.from({ length: deleted }, () => ({ deleted: 1 }));
-      return left ? [{ found: 1 }] : [];
+      if (sql === PURGE_SECRET_VALUES_SQL) return Array.from({ length: values }, () => ({ deleted: 1 }));
+      if (sql === PURGE_DEPLOYS_SQL) return Array.from({ length: deploys }, () => ({ deleted: 1 }));
+      if (sql === ARCHIVED_ENV_VALUES_LEFT_SQL) return left ? [{ found: 1 }] : [];
+      return [{ id: AUDIT_ID }];
     };
-    const skipped = recorder(answer(1, true));
-    expect(await purgeArchivedEnvStep(skipped.query, ORG, env, cutoff, 10)).toEqual({ deleted: 1, empty: false });
-    expect(skipped.calls.map((c) => c.sql)).toEqual([LOCK_ARCHIVED_ENV_SQL, PURGE_SECRET_VALUES_SQL, ARCHIVED_ENV_VALUES_LEFT_SQL]);
-    expect(skipped.calls[2]?.values).toEqual([ORG, env]);
-    // the check takes no lock, so a held value is seen
+    const skipped = recorder(answer(1, 0, true));
+    expect(await purgeArchivedEnvStep(skipped.query, ORG, env, cutoff, 10, newId)).toEqual({ secretValues: 1, deploys: 0, empty: false, full: false });
+    expect(skipped.calls.map((c) => c.sql)).toEqual([
+      LOCK_ARCHIVED_ENV_SQL,
+      PURGE_SECRET_VALUES_SQL,
+      PURGE_DEPLOYS_SQL,
+      LOCK_COMPANY_SQL,
+      AUDIT_PURGE_SQL,
+      ARCHIVED_ENV_VALUES_LEFT_SQL,
+    ]);
+    expect(skipped.calls[5]?.values).toEqual([ORG, env]);
+    // the check takes no lock, so a held value is seen; it looks at the deploys too (T-329)
     expect(ARCHIVED_ENV_VALUES_LEFT_SQL).not.toMatch(/FOR |SKIP/);
-    expect(await purgeArchivedEnvStep(recorder(answer(0, false)).query, ORG, env, cutoff, 10)).toEqual({ deleted: 0, empty: true });
-    const full = recorder(answer(10, false));
-    expect(await purgeArchivedEnvStep(full.query, ORG, env, cutoff, 10)).toEqual({ deleted: 10, empty: false });
-    expect(full.calls).toHaveLength(2);
+    expect(ARCHIVED_ENV_VALUES_LEFT_SQL).toMatch(/FROM deploys WHERE org_id = \$1 AND env_id = \$2/);
+    const empty = recorder(answer(0, 0, false));
+    expect(await purgeArchivedEnvStep(empty.query, ORG, env, cutoff, 10, newId)).toEqual({ secretValues: 0, deploys: 0, empty: true, full: false });
+    // nothing deleted: no audit row
+    expect(empty.calls.map((c) => c.sql)).toEqual([LOCK_ARCHIVED_ENV_SQL, PURGE_SECRET_VALUES_SQL, PURGE_DEPLOYS_SQL, ARCHIVED_ENV_VALUES_LEFT_SQL]);
+    // full in either table: go on, no read of what is left
+    for (const [values, deploys] of [[10, 0], [0, 10], [10, 10]] as const) {
+      const full = recorder(answer(values, deploys, false));
+      expect(await purgeArchivedEnvStep(full.query, ORG, env, cutoff, 10, newId)).toEqual({ secretValues: values, deploys, empty: false, full: true });
+      expect(full.calls.map((c) => c.sql)).not.toContain(ARCHIVED_ENV_VALUES_LEFT_SQL);
+    }
+    // deploys left (one the first purge is deleting is still seen by the plain read): not empty
+    expect(await purgeArchivedEnvStep(recorder(answer(0, 3, true)).query, ORG, env, cutoff, 10, newId)).toMatchObject({ empty: false, full: false });
     const gone = recorder(() => []);
-    expect(await purgeArchivedEnvStep(gone.query, ORG, env, cutoff, 10)).toBeNull();
+    expect(await purgeArchivedEnvStep(gone.query, ORG, env, cutoff, 10, newId)).toBeNull();
     expect(gone.calls).toHaveLength(1);
+  });
+
+  it('a purge step that deleted something writes one audit row: actor and source system, the environment, the counts (T-329)', async () => {
+    const env = '01900000-0000-7000-8000-0000000000e9';
+    let written = true;
+    const fake = recorder((sql) => {
+      if (sql === LOCK_ARCHIVED_ENV_SQL) return [{ id: env }];
+      if (sql === PURGE_SECRET_VALUES_SQL) return [{ deleted: 1 }, { deleted: 1 }];
+      if (sql === PURGE_DEPLOYS_SQL) return [{ deleted: 1 }, { deleted: 1 }, { deleted: 1 }];
+      if (sql === AUDIT_PURGE_SQL) return written ? [{ id: AUDIT_ID }] : [];
+      return [];
+    });
+    expect(await purgeArchivedEnv(fake.query, ORG, env, cutoff, 10, newId)).toEqual({ secretValues: 2, deploys: 3 });
+    const at = fake.calls.findIndex((c) => c.sql === AUDIT_PURGE_SQL);
+    expect(fake.calls[at]?.values).toEqual([ORG, AUDIT_ID, env, 2, 3, 'janitor.archived_env_purge', 'system']);
+    expect(fake.calls[at - 1]).toEqual({ sql: LOCK_COMPANY_SQL, values: [ORG] });
+    expect(AUDIT_PURGE_SQL).toMatch(/'system', NULL, \$6, 'environment', \$3::uuid::text, \$3::uuid,/);
+    // the deploys statement is bounded, in the order of the id, names the company and the environment, and re-checks both in the DELETE
+    expect(fake.calls.find((c) => c.sql === PURGE_DEPLOYS_SQL)?.values).toEqual([ORG, env, 10]);
+    expect(PURGE_DEPLOYS_SQL).toMatch(/WHERE org_id = \$1 AND env_id = \$2 ORDER BY id LIMIT \$3/);
+    expect(PURGE_DEPLOYS_SQL).toMatch(/WHERE d\.org_id = \$1 AND d\.id = t\.id AND d\.env_id = \$2/);
+    // an audit row that was not written rolls the step back
+    written = false;
+    await expect(purgeArchivedEnv(fake.query, ORG, env, cutoff, 10, newId)).rejects.toThrow(/audit row of the purge/);
   });
 
   it('pruneRounds refuses a keep below one', async () => {
@@ -242,11 +398,11 @@ describe('the delete steps', () => {
   it('purgeArchivedEnv deletes nothing when the environment is not archived long enough, restored, or held', async () => {
     const env = '01900000-0000-7000-8000-0000000000e9';
     const none = recorder(() => []);
-    expect(await purgeArchivedEnv(none.query, ORG, env, cutoff, 10)).toBeNull();
+    expect(await purgeArchivedEnv(none.query, ORG, env, cutoff, 10, newId)).toBeNull();
     expect(none.calls).toHaveLength(1);
     expect(none.calls[0]?.sql).toMatch(/FOR SHARE SKIP LOCKED/);
     const found = recorder((sql) => (sql.includes('FROM environments') ? [{ id: env }] : [{ deleted: 1 }]));
-    expect(await purgeArchivedEnv(found.query, ORG, env, cutoff, 10)).toBe(1);
+    expect(await purgeArchivedEnv(found.query, ORG, env, cutoff, 10, newId)).toEqual({ secretValues: 1, deploys: 1 });
     expect(found.calls[1]?.values).toEqual([ORG, env, 10]);
   });
 });
@@ -301,6 +457,8 @@ describe('closeOverAge (max_open_days, T-339)', () => {
     expect(fake.calls[1]?.values.slice(2, 4)).toEqual(['resolved', new Date(AT)]);
     expect(JSON.parse(String(fake.calls[2]?.values[5]))).toMatchObject({ reason: 'orphaned' });
     expect(fake.calls.some((c) => /outbox/i.test(c.sql))).toBe(false);
+    // T-329: the audit row says why: the age, not an orphan
+    expect(fake.calls.find((c) => c.sql === AUDIT_CLOSINGS_SQL)?.values.slice(2)).toEqual(['max_open', 'janitor.incident_close', 'system']);
   });
 
   it('reads after the cursor (T-330) and refuses a malformed one before any statement', async () => {

@@ -1,6 +1,10 @@
 // The work of the janitor in the scope of ONE company (dozor_app, RLS): each function is one bounded step in the caller's transaction.
-// Except the idempotency keys (T-358): dozor_system, across companies and accounts.
+// Except the idempotency keys (T-358), the ended account tokens and the finished outbox rows (T-329): dozor_system, across companies and
+// accounts; and the audit log (T-329): dozor_system, one company at a time, every statement naming it.
 // The caller (janitor.ts) computes every cutoff from the clock of the database and repeats a step while it comes back full.
+// Audit rows (T-329, Q-62 item 5; actor and source `system`): one per incident the janitor closes, and one per purge step of an archived
+// environment that deleted something, each in the transaction of the change. The retention deletes of technical rows (rounds, heartbeat
+// signals, ended tokens and invites, idempotency keys, outbox rows, audit entries) write none: they would be most of the audit log.
 import type { Row } from '@dozor/database/client';
 import { type AckOnResolve, type Closure, decideOrphanClosures, type OrphanCandidate } from '@dozor/core/incidents';
 import { changeStatementWithEvent } from '../../incidents/realtime.ts';
@@ -8,17 +12,28 @@ import { eventsStatement, ms, toIncident } from '../../incidents/rows.ts';
 import type { Logger } from '../../logger.ts';
 import { type AlertRules, INTERIM_ALERT_RULES, type ParsedPart, parseRulesPart, resolveRules, type RulesProblem } from '../../incidents/alert-rules.ts';
 import {
+  type AccountTokenTable,
   ARCHIVED_ENV_VALUES_LEFT_SQL,
+  AUDIT_ARCHIVED_ENV_PURGED,
+  AUDIT_CLOSINGS_SQL,
+  AUDIT_INCIDENT_CLOSED,
+  AUDIT_PURGE_SQL,
+  AUDIT_SOURCE,
   LIFECYCLE_RULES_SQL,
   LOCK_ARCHIVED_ENV_SQL,
+  LOCK_COMPANY_SQL,
   ORPHANS_SQL,
   OVER_AGE_SQL,
   PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL,
+  PRUNE_ACCOUNT_TOKENS_SQL,
   PRUNE_ACK_TOKENS_SQL,
+  PRUNE_AUDIT_LOG_SQL,
   PRUNE_HEARTBEAT_RUNS_SQL,
   PRUNE_IDEMPOTENCY_KEYS_SQL,
   PRUNE_INVITES_SQL,
+  PRUNE_OUTBOX_SQL,
   PRUNE_ROUNDS_SQL,
+  PURGE_DEPLOYS_SQL,
   PURGE_SECRET_VALUES_SQL,
 } from './statements.ts';
 import { DAY_MS } from './params.ts';
@@ -82,38 +97,85 @@ export async function pruneAccountIdempotencyKeys(query: Query, cutoff: Date, li
   return await deleted(query, PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL, [checkCutoff(cutoff), checkLimit(limit)]);
 }
 
+/** dozor_system (T-329): rows of the account token table `table` of every account that ended before `cutoff`. */
+export async function pruneAccountTokens(query: Query, table: AccountTokenTable, cutoff: Date, limit: number): Promise<number> {
+  return await deleted(query, PRUNE_ACCOUNT_TOKENS_SQL[table.task], [checkCutoff(cutoff), checkLimit(limit)]);
+}
+
+/**
+ * dozor_system (T-329): audit entries of company `orgId` older than `cutoff`, the newest memory of each traffic pair kept. dozor_system
+ * bypasses row level security, so the company is checked here before any statement: an id, never null or anything else.
+ */
+export async function pruneAuditLog(query: Query, orgId: string, cutoff: Date, limit: number): Promise<number> {
+  if (typeof orgId !== 'string' || !UUID.test(orgId)) throw new RangeError('janitor company is not an id');
+  return await deleted(query, PRUNE_AUDIT_LOG_SQL, [orgId, checkCutoff(cutoff), checkLimit(limit)]);
+}
+
+/** dozor_system (T-329): finished outbox rows of every company created before `cutoff` that no running delivery reads. */
+export async function pruneOutbox(query: Query, cutoff: Date, limit: number): Promise<number> {
+  return await deleted(query, PRUNE_OUTBOX_SQL, [checkCutoff(cutoff), checkLimit(limit)]);
+}
+
+/** What one purge step of an archived environment deleted. */
+export interface PurgeCounts {
+  readonly secretValues: number;
+  readonly deploys: number;
+}
+
 /**
  * One step of the purge of an environment archived before `cutoff`: null when it is not (any more) archived that long, or a restore
- * holds its row; otherwise the per-environment secret values deleted by this step. A second purge shares the row lock and skips the
- * values the first one holds.
+ * holds its row; otherwise what this step deleted: at most `limit` per-environment secret values and `limit` deploys (T-329). A second
+ * purge shares the row lock, skips the values the first one holds and waits for the deploys it deletes. A step that deleted something
+ * writes its audit row (actor and source `system`, id from `newId`) in the same transaction, after FOR KEY SHARE on the company row.
  */
-export async function purgeArchivedEnv(query: Query, orgId: string, envId: string, cutoff: Date, limit: number): Promise<number | null> {
+export async function purgeArchivedEnv(
+  query: Query,
+  orgId: string,
+  envId: string,
+  cutoff: Date,
+  limit: number,
+  newId: () => string,
+): Promise<PurgeCounts | null> {
   const values = [orgId, envId, checkLimit(limit)];
   const locked = await query(LOCK_ARCHIVED_ENV_SQL, [orgId, envId, checkCutoff(cutoff)]);
   if (locked.length === 0) return null;
-  return await deleted(query, PURGE_SECRET_VALUES_SQL, values);
+  const secretValues = await deleted(query, PURGE_SECRET_VALUES_SQL, values);
+  const deploys = await deleted(query, PURGE_DEPLOYS_SQL, values);
+  if (secretValues + deploys > 0) {
+    await query(LOCK_COMPANY_SQL, [orgId]);
+    const written = await query(AUDIT_PURGE_SQL, [orgId, newId(), envId, secretValues, deploys, AUDIT_ARCHIVED_ENV_PURGED, AUDIT_SOURCE]);
+    if (written.length !== 1) throw new Error('the audit row of the purge was not written');
+  }
+  return { secretValues, deploys };
 }
 
-export interface PurgeStep {
-  /** Secret values deleted by this step. */
-  readonly deleted: number;
+export interface PurgeStep extends PurgeCounts {
   /**
-   * True only after a short step whose plain read (ARCHIVED_ENV_VALUES_LEFT_SQL, no lock) found no value left: a value skipped as locked
-   * by SKIP LOCKED keeps it false, so the environment is visited again.
+   * True only after a short step whose plain read (ARCHIVED_ENV_VALUES_LEFT_SQL, no lock) found no value and no deploy left: a value
+   * skipped as locked by SKIP LOCKED keeps it false, so the environment is visited again.
    */
   readonly empty: boolean;
+  /** The step was full for one of the tables: run it again. */
+  readonly full: boolean;
 }
 
 /**
- * purgeArchivedEnv, and after a short step (fewer than `limit` deleted) in the same transaction the check without a lock whether any value
- * is left (T-330 review). Null: not archived that long any more, or a restore holds it.
+ * purgeArchivedEnv, and after a short step (fewer than `limit` deleted of each table) in the same transaction the check without a lock
+ * whether any row is left (T-330 review). Null: not archived that long any more, or a restore holds it.
  */
-export async function purgeArchivedEnvStep(query: Query, orgId: string, envId: string, cutoff: Date, limit: number): Promise<PurgeStep | null> {
-  const deleted = await purgeArchivedEnv(query, orgId, envId, cutoff, limit);
-  if (deleted === null) return null;
-  if (deleted >= limit) return { deleted, empty: false };
+export async function purgeArchivedEnvStep(
+  query: Query,
+  orgId: string,
+  envId: string,
+  cutoff: Date,
+  limit: number,
+  newId: () => string,
+): Promise<PurgeStep | null> {
+  const counts = await purgeArchivedEnv(query, orgId, envId, cutoff, limit, newId);
+  if (counts === null) return null;
+  if (counts.secretValues >= limit || counts.deploys >= limit) return { ...counts, empty: false, full: true };
   const left = await query(ARCHIVED_ENV_VALUES_LEFT_SQL, [orgId, envId]);
-  return { deleted, empty: left.length === 0 };
+  return { ...counts, empty: left.length === 0, full: false };
 }
 
 export interface OrphanStep {
@@ -157,6 +219,7 @@ export interface OrphanInput {
  * of the check), through core decideOrphanClosures: status resolved, a `resolved` event with reason `orphaned`, every timer cancelled,
  * and no notify outbox row (with `realtime`, T-378: one realtime row per closing). Each change is the one conditional UPDATE of the
  * engine (incidents/rows.ts); the rows are locked by the read, so a change that matches nothing is a defect and rolls the step back.
+ * T-329: one audit row per closing (source `system`, reason `orphaned`).
  */
 export async function closeOrphans(query: Query, orgId: string, input: OrphanInput): Promise<OrphanStep> {
   return stepOf(await closeOrphanPage(query, orgId, input));
@@ -184,14 +247,18 @@ export async function closeOrphanPage(query: Query, orgId: string, input: Orphan
     orphanedSince: ms(row['orphaned_since']),
     lastRoundAt: ms(row['last_round_at']),
   }));
-  return await closeByCore(query, orgId, input, candidates, (envId) => envDays.get(envId) ?? orphanDays);
+  return await closeByCore(query, orgId, input, candidates, (envId) => envDays.get(envId) ?? orphanDays, 'orphaned');
 }
+
+/** Why the janitor closed an incident, in the diff of its audit row (T-329): the check went away, or it was open too long. */
+export type ClosingReason = 'orphaned' | 'max_open';
 
 /**
  * The candidates closed by core decideOrphanClosures, one call per number of days (core takes one): status resolved, a `resolved` event
  * with reason `orphaned`, every timer cancelled, no notify outbox row (with `realtime`: one realtime row per closing, in its UPDATE).
  * Each change is the one conditional UPDATE of the engine; the rows are locked by the read, so a change that matches nothing is a defect
- * and rolls the step back.
+ * and rolls the step back. T-329: then one audit row per closing (AUDIT_CLOSINGS_SQL, `reason`), after FOR KEY SHARE on the company row;
+ * nothing closed, no audit statement.
  */
 async function closeByCore(
   query: Query,
@@ -199,6 +266,7 @@ async function closeByCore(
   input: Pick<OrphanInput, 'at' | 'ackOnResolve' | 'newId' | 'realtime'>,
   candidates: readonly OrphanCandidate[],
   daysOf: (envId: string) => number,
+  reason: ClosingReason,
 ): Promise<OrphanPage> {
   const groups = new Map<number, OrphanCandidate[]>();
   for (const candidate of candidates) {
@@ -221,6 +289,18 @@ async function closeByCore(
     if ((await query(update.sql, update.values)).length === 0) throw new Error('an incident changed under its lock');
     const events = eventsStatement(orgId, change.incidentId, change.events, input.newId);
     if (events !== null) await query(events.sql, events.values);
+  }
+  if (closed.length > 0) {
+    const byId = new Map(candidates.map((c) => [c.incident.id, c.incident]));
+    const entries = closed.map((change) => {
+      const incident = byId.get(change.incidentId);
+      // core closes only the candidates it was given: an id it invented would be a defect, and the step rolls back
+      if (incident === undefined) throw new Error('a closing of an incident that was not read');
+      return { id: input.newId(), incident: incident.id, env: incident.envId, before: incident.status };
+    });
+    await query(LOCK_COMPANY_SQL, [orgId]);
+    const written = await query(AUDIT_CLOSINGS_SQL, [orgId, JSON.stringify(entries), reason, AUDIT_INCIDENT_CLOSED, AUDIT_SOURCE]);
+    if (written.length !== entries.length) throw new Error('the audit rows of the closings were not all written');
   }
   // The id comes from the row as the driver gave it (core reads the rest): a primary key, never null.
   const lastId = candidates.at(-1)?.incident.id;
@@ -247,7 +327,7 @@ export interface OverAgeInput {
  * T-339: closes the open incidents of company `orgId` (any kind) that have been open at least max_open_days of their environment
  * (contract: "an incident open longer than this is closed by the janitor; null = never"). The closing is the orphan closing of core
  * (decideOrphanClosures with the start of the incident as the moment): the same `resolved` event (reason `orphaned`: core has no reason
- * of its own for the age), timers off, no recovery message, no audit row, like every closing of the janitor.
+ * of its own for the age), timers off, no recovery message; the audit row of the closing says `max_open` (T-329).
  */
 export async function closeOverAge(query: Query, orgId: string, input: OverAgeInput): Promise<OrphanStep> {
   return stepOf(await closeOverAgePage(query, orgId, input));
@@ -277,11 +357,18 @@ export async function closeOverAgePage(query: Query, orgId: string, input: OverA
     return { incident, orphanedSince: incident.startedAt, lastRoundAt: ms(row['last_round_at']) };
   });
   // A row only comes back with a limit (the statement), so daysOf is a number for every candidate; a null would be a defect.
-  return await closeByCore(query, orgId, input, candidates, (envId) => {
-    const days = daysOf(envId);
-    if (days === null) throw new Error('an incident without an age limit was read for closing');
-    return days;
-  });
+  return await closeByCore(
+    query,
+    orgId,
+    input,
+    candidates,
+    (envId) => {
+      const days = daysOf(envId);
+      if (days === null) throw new Error('an incident without an age limit was read for closing');
+      return days;
+    },
+    'max_open',
+  );
 }
 
 /** The lifecycle of an environment: orphan_close_days and max_open_days of its effective alert rules. */

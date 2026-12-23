@@ -75,7 +75,7 @@ describe('G3 add a channel', () => {
     type(url, 'https://user:pw@hooks.example.test/x');
     expect(within(d).getByText('Нужен адрес http(s) без логина и пароля')).toBeTruthy();
     expect(url.getAttribute('aria-invalid')).toBe('true');
-    expect(within(d).getByText('Тестовая отправка работает только по https на порт 443.')).toBeTruthy();
+    expect(within(d).getByText('Тестовая отправка работает только по https на публичный адрес.')).toBeTruthy();
     type(url, 'https://hooks.example.test/services/T0/B0/TOKEN');
     type(within(d).getByRole('combobox', { name: 'Секрет для подписи HMAC' }), 'hook-hmac');
     fireEvent.click(within(d).getByRole('button', { name: 'Добавить' }));
@@ -320,6 +320,49 @@ describe('G3 channel test', () => {
     expect(reasonLine()).toBe(text);
     expect(document.body.textContent).not.toContain(error.trim());
     expect(document.querySelector('.al-notice b')).toBeNull();
+  });
+
+  // the refusal of a webhook address names the ports the server allows (API webhook-ports.ts webhookRefusal, T-450, T-451)
+  const REFUSED = (where: string): string => `the address of the webhook is not allowed for a test (https ${where}to a public address only)`;
+  const RU_REFUSED_ALLOWED = 'Адрес вебхука не подходит для теста: нужен https, публичный адрес и разрешённый порт.';
+  const RU_OTHER = 'Сервер сообщил причину, которую эта версия приложения не знает. Обновите страницу.';
+  it.each([
+    // any port (the default, also in production)
+    [REFUSED(''), 'Адрес вебхука не подходит для теста: нужен https и публичный адрес.'],
+    // exactly 443: the sentence before T-450, word for word
+    ['the address of the webhook is not allowed for a test (https on port 443 to a public address only)', 'Адрес вебхука не подходит для теста: нужен https и публичный адрес, разрешённые порты: 443.'],
+    [` ${REFUSED('on ports 443, 8000-8100 ')} `, 'Адрес вебхука не подходит для теста: нужен https и публичный адрес, разрешённые порты: 443, 8000-8100.'],
+    // too long to name
+    [REFUSED('on the allowed ports '), RU_REFUSED_ALLOWED],
+    // the frame with ports this version cannot read: still the refusal, the ports not named
+    [REFUSED('on ports 0, 70000 '), RU_REFUSED_ALLOWED],
+    [REFUSED('on ports 9000-8000 '), RU_REFUSED_ALLOWED],
+    [REFUSED(`on ports ${'1, '.repeat(80)}2 `), RU_REFUSED_ALLOWED],
+    [REFUSED('on ports <b>443</b> '), RU_REFUSED_ALLOWED],
+    // not the frame: the generic text
+    ['the address of the webhook is not allowed for a test (https on port 443', RU_OTHER],
+    ['the address of the webhook is not allowed for a test (https to a public address', RU_OTHER],
+    ['The address of the webhook is not allowed for a test (https to a public address only)', RU_OTHER],
+  ])('the refusal %j is said in our words', async (error, text) => {
+    const { source } = await open();
+    vi.spyOn(source, 'testChannel').mockResolvedValueOnce({ ok: false, error });
+    fireEvent.click(within(await screen.findByRole('list', { name: 'Каналы' })).getByRole('button', { name: TEST_TG }));
+    await screen.findByText('Тестовый алерт не доставлен: Telegram alerts.');
+    expect(reasonLine()).toBe(text);
+    expect(document.body.textContent).not.toContain(error.trim());
+    expect(document.querySelector('.al-notice b')).toBeNull();
+  });
+
+  it.each([
+    [REFUSED(''), 'The webhook address is not allowed for a test: https to a public address only.'],
+    [REFUSED('on port 8443 '), 'The webhook address is not allowed for a test: https to a public address only, allowed ports: 8443.'],
+    [REFUSED('on the allowed ports '), 'The webhook address is not allowed for a test: https to a public address on an allowed port only.'],
+  ])('English: the refusal %j has its own English text', async (error, text) => {
+    const { source } = await open({ ...ADMIN, locale: 'en' });
+    vi.spyOn(source, 'testChannel').mockResolvedValueOnce({ ok: false, error });
+    fireEvent.click(within(await screen.findByRole('list', { name: 'Channels' })).getByRole('button', { name: 'Send a test alert to the channel Telegram alerts' }));
+    await screen.findByText('Test alert was not delivered: Telegram alerts.');
+    expect(reasonLine()).toBe(text);
   });
 
   it('no reason from the server: no reason line', async () => {

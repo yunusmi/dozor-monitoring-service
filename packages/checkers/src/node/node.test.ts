@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NodeOptions, NodeRules } from './node.ts';
 import { MAX_BODY_BYTES, nodeConfigProblem, runNode } from './node.ts';
 import type { OutcomeRules } from './shared/result.ts';
-import { OUTCOMES } from './shared/testing/rules.ts';
+import { OUTCOMES, QUIET_OUTCOMES, STRICT } from './shared/testing/rules.ts';
 import { clientSockets, http, listen, loopback, onRequest, timers } from './shared/testing/server.ts';
 import type { TestServer } from './shared/testing/server.ts';
 import { testCertificate } from './shared/testing/x509.ts';
@@ -80,7 +80,10 @@ describe('config', () => {
   const broken: readonly (readonly [string, object])[] = [
     ['rules', { rules: undefined }],
     ['outcomes', { rules: { ...rules, outcomes: undefined } }],
-    ...Object.keys(OUTCOMES).map((name) => [name, { rules: { ...rules, outcomes: { ...OUTCOMES, [name]: undefined } } }] as const),
+    // A denial is not a rule (T-422): it may be absent, and only 'fail' is accepted.
+    ...Object.keys(QUIET_OUTCOMES).map((name) => [name, { rules: { ...rules, outcomes: { ...OUTCOMES, [name]: undefined } } }] as const),
+    ['denied', { rules: { ...rules, outcomes: { ...OUTCOMES, denied: 'no_data' } } }],
+    ['denied', { rules: { ...rules, outcomes: { ...OUTCOMES, denied: null } } }],
     ['cpuStepBackS', { rules: { ...rules, cpuStepBackS: undefined } }],
     ['cpuStepBackS', { rules: { ...rules, cpuStepBackS: NaN } }],
     ['cpuStepBackS', { rules: { ...rules, cpuStepBackS: -1 } }],
@@ -213,11 +216,22 @@ describe('a scrape', () => {
   it.each([
     [401, 'auth_failed'],
     [403, 'forbidden'],
-  ])('%i is what the caller says it is (Q-59)', async (status, code) => {
+  ])('%i is a failure whatever the rules are (Q-59, owner 2026-12-23, T-422)', async (status, code) => {
     const port = await serve((_head, s) => s.end(http(status, '')));
-    for (const denied of ['fail', 'no_data'] as const) {
-      expect(await run(port, withOutcomes({ denied }))).toMatchObject({ outcome: denied, error: { code } });
+    for (const outcomes of [OUTCOMES, QUIET_OUTCOMES, STRICT]) {
+      const result = await run(port, { rules: { ...rules, outcomes } });
+      expect(result).toMatchObject({ outcome: 'fail', level: 'failed', error: { code, params: {} }, conditions: [] });
     }
+  });
+  it('a caller that asks for a denial to be no data is refused before anything is asked', async () => {
+    let asked = 0;
+    const port = await serve((_head, s) => {
+      asked += 1;
+      s.end(http(401, ''));
+    });
+    const outcomes = { ...QUIET_OUTCOMES, denied: 'no_data' } as unknown as OutcomeRules;
+    expect(await run(port, { rules: { ...rules, outcomes } })).toMatchObject({ outcome: 'no_data', error: { code: 'options_invalid', params: { field: 'denied' } } });
+    expect(asked).toBe(0);
   });
   it('a page over the limit and a refused address are what the caller says they are (Q-59)', async () => {
     const port = await serve((_head, s) => s.end(http(200, scrape() + '# filler\n'.repeat(Math.ceil(MAX_BODY_BYTES / 9)))));
@@ -230,7 +244,7 @@ describe('a scrape', () => {
   it('a name that does not resolve is a failure of the target, whatever the rules say', async () => {
     const approve = (): Promise<string> => Promise.reject(new Error('ENOTFOUND'));
     for (const outcome of ['fail', 'no_data'] as const) {
-      const extra = { ...withOutcomes({ addressRefused: outcome, overLimit: outcome, unsupported: outcome, denied: outcome, partlyUnreachable: outcome }), approve };
+      const extra = { ...withOutcomes({ addressRefused: outcome, overLimit: outcome, unsupported: outcome, partlyUnreachable: outcome }), approve };
       expect(await run(9100, extra)).toMatchObject({ outcome: 'fail', error: { code: 'address_unavailable' } });
     }
   });

@@ -86,7 +86,8 @@ type Meaning = (rules: KafkaRules) => Outcome | 'ignore';
 const ok: Meaning = () => 'ok';
 const fail: Meaning = () => 'fail';
 const never: Meaning = () => 'no_data';
-const denied: Meaning = (r) => r.outcomes.denied;
+/** Refused credentials always alert, whatever the rules are (Q-59, owner 2026-12-23, T-422). */
+const denied: Meaning = fail;
 const partlyDenied: Meaning = (r) => r.outcomes.partlyDenied;
 const refused: Meaning = (r) => r.outcomes.addressRefused;
 const unreachable: Meaning = (r) => r.outcomes.partlyUnreachable;

@@ -20,7 +20,7 @@ import {
   type AiParams,
   type AiProvider,
   type AiProviders,
-  aiSettingsFromEnv,
+  type AiSettings,
   attemptOf,
   createProviders,
   type FetchLike,
@@ -239,8 +239,8 @@ export interface StartAiSummaries {
   readonly system: SystemDatabase<unknown>;
   readonly app: AppDatabase<unknown>;
   readonly logger: Logger;
-  /** The environment of the process: ANTHROPIC_API_KEY, YANDEX_GPT_API_KEY, YANDEX_GPT_FOLDER_ID, ... (AI_ENV). */
-  readonly env: Readonly<Record<string, string | undefined>>;
+  /** The providers of the process, read by config.ts (aiSettingsFromEnv: ANTHROPIC_API_KEY, YANDEX_GPT_API_KEY, ... AI_ENV). */
+  readonly settings: AiSettings;
   readonly fetch?: FetchLike;
   readonly now?: () => number;
   readonly tickMs?: number;
@@ -251,7 +251,7 @@ export interface StartAiSummaries {
  * runs). Variables set wrong are named once (never a value). Stop it with `stop()` at shutdown.
  */
 export function startAiSummaries(deps: StartAiSummaries): AiSummaries | null {
-  const settings = aiSettingsFromEnv(deps.env);
+  const settings = deps.settings;
   if (settings.problems.length > 0) deps.logger.warn('ai.settings_ignored', { variables: [...settings.problems] });
   if (settings.ru === null && settings.eu === null) return null;
   const summaries = new AiSummaries({

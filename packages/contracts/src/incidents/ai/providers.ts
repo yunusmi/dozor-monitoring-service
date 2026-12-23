@@ -8,7 +8,7 @@
 
 export const AI_ENV = Object.freeze({
   anthropicKey: 'ANTHROPIC_API_KEY',
-  /** Default `claude-sonnet-5-5`. */
+  /** Default `claude-opus-5-5`. */
   anthropicModel: 'ANTHROPIC_MODEL',
   /** Default https://api.anthropic.com (an https URL only). */
   anthropicBaseUrl: 'ANTHROPIC_BASE_URL',
@@ -22,7 +22,7 @@ export const AI_ENV = Object.freeze({
   fake: 'AI_FAKE_PROVIDER',
 });
 
-export const DEFAULT_CLAUDE_MODEL = 'claude-sonnet-5-5';
+export const DEFAULT_CLAUDE_MODEL = 'claude-opus-5-5';
 export const DEFAULT_YANDEX_MODEL = 'yandexgpt/latest';
 export const ANTHROPIC_VERSION = '2026-10-21';
 /** Models that take `output_config.effort` and the server-side refusal fallback (`fallbacks: "default"`). Another model gets neither. */

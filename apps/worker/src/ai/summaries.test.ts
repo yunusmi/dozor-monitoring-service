@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AppDatabase, SystemDatabase } from '@dozor/database/client';
-import { AI_ENV } from '@dozor/contracts/incidents/ai';
+import { AI_ENV, aiSettingsFromEnv } from '@dozor/contracts/incidents/ai';
+import { loadConfig } from '../config.ts';
 import { isDue, startAiSummaries } from './summaries.ts';
 
 const NOW = Date.parse('2026-12-23T12:00:00.000Z');
@@ -32,7 +33,7 @@ describe('startAiSummaries', () => {
     system: never as SystemDatabase<unknown>,
     app: never as AppDatabase<unknown>,
     logger: { info: () => undefined, warn: (event: string, fields?: unknown) => warnings.push([event, fields]), error: () => undefined },
-    env,
+    settings: aiSettingsFromEnv(env),
   });
   it('starts nothing without keys', () => {
     const warnings: unknown[] = [];
@@ -49,5 +50,26 @@ describe('startAiSummaries', () => {
     const running = startAiSummaries({ ...deps({ [AI_ENV.anthropicKey]: 'k' }, []), tickMs: 60_000 });
     expect(running).not.toBeNull();
     await running?.stop();
+  });
+});
+
+describe('loadConfig: the AI settings (T-082)', () => {
+  const env = {
+    DATABASE_URL: 'postgresql://dozor_app:secret-app@127.0.0.1:54329/dozor',
+    DATABASE_SYSTEM_URL: 'postgresql://dozor_system:secret-system@127.0.0.1:54329/dozor',
+    AMQP_URL: 'amqp://user:secret-rabbit@127.0.0.1:56729/vhost',
+    REDIS_URL: 'redis://:secret-redis@127.0.0.1:63799',
+    WORKER_NOTIFIER: 'off',
+  };
+  it('reads the providers of the regions; none set: AI off, not a start error', () => {
+    expect(loadConfig(env).ai).toEqual({ ru: null, eu: null, problems: [] });
+    const ai = loadConfig({ ...env, [AI_ENV.anthropicKey]: 'sk-1', [AI_ENV.yandexKey]: 'yk', [AI_ENV.yandexFolder]: 'b1g' }).ai;
+    expect(ai?.eu).toMatchObject({ kind: 'claude', model: 'claude-opus-5-5' });
+    expect(ai?.ru).toMatchObject({ kind: 'yandex', folderId: 'b1g' });
+  });
+  it('a variable set wrong is ignored and named, never a start error; the fake never in production', () => {
+    const ai = loadConfig({ ...env, [AI_ENV.anthropicKey]: 'sk-1', [AI_ENV.anthropicBaseUrl]: 'http://plain.example', NODE_ENV: 'production', CLOUD_PROBE_DENY_CIDRS: '203.0.113.0/24', [AI_ENV.fake]: 'on' }).ai;
+    expect(ai?.eu).toBeNull();
+    expect(ai?.problems).toEqual(expect.arrayContaining([AI_ENV.anthropicBaseUrl, AI_ENV.fake]));
   });
 });

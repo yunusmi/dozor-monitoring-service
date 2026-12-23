@@ -4,20 +4,15 @@
 once a minute per incident. The top of the file has the steps (claim, ask with no transaction held, compare-and-set write), the grants
 and what is logged. Providers, prompts and the data of one incident: `@dozor/contracts/incidents/ai`.
 
-## Wiring (not in this directory's owns)
+## Wiring
 
-`startAiSummaries({ system, app, logger, env })` starts the sweep when at least one region has a provider and returns it (else null, nothing
-runs). In `apps/worker/src/worker.ts`, next to the escalation timer (several workers may run it at once):
-
-```ts
-import { startAiSummaries, type AiSummaries } from './ai/summaries.ts';
-// let ... = null; with the other sweeps
-let aiSummaries: AiSummaries | null = null;
-// after escalation.start():
-aiSummaries = startAiSummaries({ system: system(), app: app(), logger, env: process.env });
-// in every stop path, with the other sweeps:
-await aiSummaries?.stop().catch(() => undefined);
-```
+- `config.ts` reads the providers (`config.ai`, `aiSettingsFromEnv`; the variables are listed at its top and in the API's
+  `modules/ai/README.md`). AI is never required: a variable set wrong is ignored and named once (`ai.settings_ignored`), not a start error.
+- `worker.ts` calls `startAiSummaries({ system, app, logger, settings: config.ai })` right after the escalation timer, on the scheduler
+  instance (`WORKER_SCHEDULER=on`). No provider in any region: null, nothing runs. Several workers may run it at once.
+- It is stopped with the other producers in `close()` (`worker.ai_summaries_stop_failed` on a failure) and in the failed-start path.
+  `worker.started` says `aiSummaries: true|false`.
+- Tests: `wiring.test.ts` covers the start, the switch and every stop path; `summaries.test.ts` covers `loadConfig`.
 
 ## Limits and interim values
 

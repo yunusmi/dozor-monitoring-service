@@ -9,13 +9,29 @@ The AI providers of the API process, global (`AI_PROVIDERS`), used by the incide
 | Region | Provider | Variables (names only; values live in `.env`) |
 |---|---|---|
 | `ru` | YandexGPT, Foundation Models text completion, `Api-Key` auth | `YANDEX_GPT_API_KEY`, `YANDEX_GPT_FOLDER_ID`, optional `YANDEX_GPT_MODEL` (default `yandexgpt/latest`), `YANDEX_GPT_BASE_URL` |
-| `eu` | Claude, Anthropic Messages API (`anthropic-version: 2026-10-21`) | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_MODEL` (default `claude-sonnet-5-5`), `ANTHROPIC_BASE_URL` |
+| `eu` | Claude, Anthropic Messages API (`anthropic-version: 2026-10-21`) | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_MODEL` (default `claude-opus-5-5`), `ANTHROPIC_BASE_URL` |
 | both | fake (development only, ignored in production) | `AI_FAKE_PROVIDER=on` |
 
 Plain HTTP with the global `fetch`, no SDK, no new dependency. A region without its keys has no provider: its AI is off. A variable set
 wrong (an http base URL, a key without its folder) turns its region off and is named once at start (`ai.settings_ignored`, never a value).
 For the current Claude models the request asks for low effort and the server-side refusal fallback (`fallbacks: "default"`, beta header
 `server-side-fallback-2026-07-01`); another model gets neither.
+
+## Environment variables
+
+The API (`module.ts`) and the worker (`apps/worker/src/config.ts`) read the same names through `aiSettingsFromEnv` (`AI_ENV`). None is
+required, and both processes need the same values. Names only here; the values live in `.env` and never appear in an error or a log.
+
+| Variable | Meaning |
+|---|---|
+| `ANTHROPIC_API_KEY` | Claude key, region `eu` |
+| `ANTHROPIC_MODEL` | optional model id, default `claude-opus-5-5` |
+| `ANTHROPIC_BASE_URL` | optional, https only, default `https://api.anthropic.com` |
+| `YANDEX_GPT_API_KEY` | YandexGPT API key, region `ru` (needs `YANDEX_GPT_FOLDER_ID`) |
+| `YANDEX_GPT_FOLDER_ID` | Yandex Cloud folder id (lower-case letters and digits) |
+| `YANDEX_GPT_MODEL` | optional, default `yandexgpt/latest` |
+| `YANDEX_GPT_BASE_URL` | optional, https only, default `https://llm.api.cloud.yandex.net` |
+| `AI_FAKE_PROVIDER` | `on`: the fake provider for both regions (development, tests); ignored when `NODE_ENV=production` |
 
 ## State of a company (`providers.ts` aiState)
 

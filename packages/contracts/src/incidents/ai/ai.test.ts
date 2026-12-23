@@ -223,7 +223,7 @@ describe('aiSettingsFromEnv', () => {
   });
   it('maps ru to YandexGPT and eu to Claude with defaults', () => {
     const s = aiSettingsFromEnv({ [AI_ENV.anthropicKey]: ' sk ', [AI_ENV.yandexKey]: 'yk', [AI_ENV.yandexFolder]: 'b1g' });
-    expect(s.eu).toEqual({ kind: 'claude', apiKey: 'sk', model: 'claude-sonnet-5-5', baseUrl: 'https://api.anthropic.com' });
+    expect(s.eu).toEqual({ kind: 'claude', apiKey: 'sk', model: 'claude-opus-5-5', baseUrl: 'https://api.anthropic.com' });
     expect(s.ru).toEqual({ kind: 'yandex', apiKey: 'yk', folderId: 'b1g', model: 'yandexgpt/latest', baseUrl: 'https://llm.api.cloud.yandex.net' });
     const providers = createProviders(s, () => Promise.reject(new Error('no')));
     expect(providers.forRegion('ru')?.name).toBe('yandex');

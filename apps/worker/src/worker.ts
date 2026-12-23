@@ -9,6 +9,8 @@ import { type CloudProbeSettings, cloudDnsTransport, cloudProbeSettings, createN
 import { type AppDatabase, createAppDatabase, createSystemDatabase, type SystemDatabase } from '@dozor/database/client';
 import { createMailer, type Mailer, type MailerConfig } from '@dozor/mailer/mailer';
 import { Redis } from 'ioredis';
+import type { FetchLike } from '@dozor/contracts/incidents/ai';
+import { type AiSummaries, startAiSummaries } from './ai/summaries.ts';
 import { Broker } from './amqp/broker.ts';
 import { assertRealtimeTopology, REALTIME_CHANNEL } from './amqp/topology.ts';
 import type { NotifierConfig, WorkerConfig } from './config.ts';
@@ -113,6 +115,10 @@ export interface WorkerDeps {
   readonly domainReverifyTickMs?: number;
   /** The look-up of a domain's proof (default productionProofProbe: the public resolvers of WorkerConfig.cloudProbe, real sockets). Tests pass fakes. */
   readonly domainProofProbe?: ProofProbe;
+  /** What the AI providers are asked over (default the global fetch). Tests pass a fake provider API. */
+  readonly aiFetch?: FetchLike;
+  /** Pause between two passes of the AI summary sweep (default 15 s, ai/summaries.ts). */
+  readonly aiTickMs?: number;
 }
 
 /**
@@ -216,6 +222,11 @@ export interface RunningWorker {
    * compare-and-set). Its stop cancels the statement and the look in flight.
    */
   readonly domainReverify: ReverifySweep | null;
+  /**
+   * Recomputes the AI summary of open incidents (T-082, ai/README.md); runs with the scheduler (WORKER_SCHEDULER) when at least one
+   * region has a provider (config.ai), else null. Safe on several workers at once (compare-and-set on the stamp of the attempt).
+   */
+  readonly aiSummaries: AiSummaries | null;
   readonly consumer: RunConsumer | null;
   /**
    * Agent results handed over by the API (dozor.agent.results, T-215): stored once with the incident engine in their transaction. Every
@@ -381,6 +392,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   let janitor: Janitor | null = null;
   let scopeJanitor: ScopeJanitorTimer | null = null;
   let domainReverify: ReverifySweep | null = null;
+  let aiSummaries: AiSummaries | null = null;
   let consumer: RunConsumer | null = null;
   let agentResults: AgentResultConsumer | null = null;
   let notifier: RunningNotifier | null = null;
@@ -535,6 +547,17 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         ...(deps.escalationTickMs === undefined ? {} : { tickMs: deps.escalationTickMs }),
       });
       escalation.start();
+      // No leader: an incident is claimed by a compare-and-set of its attempt stamp (at most once a minute, ai/summaries.ts). null: no
+      // region has a provider (config.ai), nothing runs.
+      aiSummaries = startAiSummaries({
+        system: system(),
+        app: app(),
+        logger,
+        settings: config.ai ?? { ru: null, eu: null, problems: [] },
+        ...(deps.aiFetch === undefined ? {} : { fetch: deps.aiFetch }),
+        ...(deps.now === undefined ? {} : { now: deps.now }),
+        ...(deps.aiTickMs === undefined ? {} : { tickMs: deps.aiTickMs }),
+      });
       // No leader either: the request rows are locked SKIP LOCKED and written only while pending (oncall/expiry.ts).
       swapExpiry = new SwapExpirySweep({
         system: system(),
@@ -582,6 +605,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
     await heartbeat?.stop().catch(() => undefined);
     await agentSweep?.stop().catch(() => undefined);
     await escalation?.stop().catch(() => undefined);
+    await aiSummaries?.stop().catch(() => undefined);
     await swapExpiry?.stop().catch(() => undefined);
     await janitor?.stop().catch(() => undefined);
     await scopeJanitor?.stop().catch(() => undefined);
@@ -630,8 +654,25 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
     janitor: janitorInfo,
     domainReverify: reverifyInfo,
     scheduledSends: scheduledSends !== null,
+    aiSummaries: aiSummaries !== null,
   });
-  const started = { scheduler, sweeper, heartbeat, agentSweep, escalation, swapExpiry, janitor, scopeJanitor, domainReverify, consumer, agentResults, notifier, realtime, scheduledSends };
+  const started = {
+    scheduler,
+    sweeper,
+    heartbeat,
+    agentSweep,
+    escalation,
+    swapExpiry,
+    janitor,
+    scopeJanitor,
+    domainReverify,
+    aiSummaries,
+    consumer,
+    agentResults,
+    notifier,
+    realtime,
+    scheduledSends,
+  };
   let closing: Promise<void> | null = null;
   return {
     ...started,
@@ -659,6 +700,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
           step('worker.heartbeat_stop_failed', () => started.heartbeat?.stop()),
           step('worker.agent_sweep_stop_failed', () => started.agentSweep?.stop()),
           step('worker.escalation_stop_failed', () => started.escalation?.stop()),
+          step('worker.ai_summaries_stop_failed', () => started.aiSummaries?.stop()),
           step('worker.swap_expiry_stop_failed', () => started.swapExpiry?.stop()),
           step('worker.janitor_stop_failed', () => started.janitor?.stop()),
           step('worker.scope_janitor_stop_failed', () => started.scopeJanitor?.stop()),

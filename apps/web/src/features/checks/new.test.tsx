@@ -1,4 +1,5 @@
 // T-390: G1 "Новая проверка" and the A1 button "Проверка" open /checks/new: the service first, then the same K1 form a service opens.
+import { MutationObserver } from '@tanstack/react-query';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ApiError } from '../../app/public';
@@ -150,6 +151,20 @@ describe('/checks/new: the service picker', () => {
       await waitFor(() => { expect(app.app.router.state.location.pathname).toBe(ALL_CHECKS_PATH); });
       expect(form.calls.creates).toHaveLength(1);
     }
+  });
+
+  it('T-454: a save elsewhere in the app (not the form\'s) leaves the picker usable', async () => {
+    const { app } = await mount();
+    await choose('auth');
+    const select = await picker();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const other = new MutationObserver(app.app.queryClient, { mutationKey: ['other', 'save'], mutationFn: () => held });
+    const running = other.mutate();
+    await waitFor(() => { expect(app.app.queryClient.isMutating()).toBe(1); });
+    expect(select.disabled).toBe(false);
+    release();
+    await running;
   });
 
   it('from the overview, Cancel and the crumb lead back to the overview', async () => {

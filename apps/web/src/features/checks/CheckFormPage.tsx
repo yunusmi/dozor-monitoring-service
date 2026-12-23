@@ -44,6 +44,8 @@ import './checks.css';
 
 const serviceKey = (orgId: string, serviceId: string): readonly unknown[] => queryKey({ orgId, envId: null }, 'services', 'check-form', serviceId);
 const checkKey = (orgId: string, checkId: string): readonly unknown[] => queryKey({ orgId, envId: null }, 'checks', 'one', checkId);
+/** The mutation key of the save of a new check: `/checks/new` keeps its service picker still while exactly this save runs (T-454). */
+export const CREATE_CHECK_MUTATION = ['checks', 'create'] as const;
 
 /**
  * Is the outcome of an unsafe request unknown? The same rule as the Idempotency-Key of the app layer (`keyIsSettled`, not exported through
@@ -403,6 +405,7 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
     client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'dozor' && q.queryKey[1] === orgId && (q.queryKey[3] === 'checks' || q.queryKey[3] === 'services' || q.queryKey[3] === HISTORY_RESOURCE) });
 
   const create = useMutation({
+    mutationKey: CREATE_CHECK_MUTATION,
     mutationFn: () => {
       if (built.body === null) throw new TypeError('checks: nothing valid to save');
       return source.create(serviceId, built.body, action.key());

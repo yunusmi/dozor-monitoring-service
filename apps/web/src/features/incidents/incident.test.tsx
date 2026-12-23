@@ -16,7 +16,7 @@ import { probe, probeLoaders } from '../search/probe.test-utils';
 import type { IncidentDetailRecord, IncidentRecord } from './contract';
 import { loadDemoIncidents } from './useSource';
 import { loadDemoPostmortem } from '../postmortem/useSource';
-import { SAMPLE_CONTEXT, SAMPLE_INCIDENT_ID, SAMPLE_POSTMORTEM } from '../postmortem/fake';
+import { SAMPLE_INCIDENT_ID, SAMPLE_POSTMORTEM, sampleContext } from '../postmortem/fake';
 import { EMPTY_SECTIONS } from '../postmortem/source';
 
 const OWNER: Who = { role: 'owner' };
@@ -196,16 +196,19 @@ describe('who sees which actions', () => {
   });
   it('INC-143 of the postmortem sample is in the incidents sample: the same id, number, title, environment and times, with its postmortem', async () => {
     const row = sampleIncidents(T0).find((r) => r.id === SAMPLE_INCIDENT_ID);
+    // T-454: both from the fixed clock, so the test does not depend on the real date; INC-143 starts before T0
+    const sample = sampleContext(T0);
     expect(SAMPLE_POSTMORTEM.incidentId).toBe(SAMPLE_INCIDENT_ID);
     expect(row).toMatchObject({
-      number: 143, title: SAMPLE_CONTEXT.title, env_id: SAMPLE_CONTEXT.envId, status: 'resolved',
-      started_at: SAMPLE_CONTEXT.startedAt, acked_at: SAMPLE_CONTEXT.ackedAt, resolved_at: SAMPLE_CONTEXT.resolvedAt,
+      number: 143, title: sample.title, env_id: sample.envId, status: 'resolved',
+      started_at: sample.startedAt, acked_at: sample.ackedAt, resolved_at: sample.resolvedAt,
     });
+    expect(Date.parse(row?.resolved_at ?? '')).toBeLessThan(T0);
     // the postmortem fake starts with a draft of INC-143, so by default the incident says so; `postmortems: []` still means none
     expect(fakeOf().rows().find((r) => r.id === SAMPLE_INCIDENT_ID)?.has_postmortem).toBe(true);
     expect(fakeOf({ postmortems: [] }).rows().some((r) => r.has_postmortem)).toBe(false);
     await openIncident(SAMPLE_INCIDENT_ID, VIEWER);
-    await screen.findByRole('heading', { level: 1, name: SAMPLE_CONTEXT.title });
+    await screen.findByRole('heading', { level: 1, name: sample.title });
     expect(screen.getByRole('link', { name: 'Постмортем' }).getAttribute('href')).toBe(`/incidents/${SAMPLE_INCIDENT_ID}/postmortem`);
   });
   it('demo mode: the postmortem fake is given the incidents demo fake, so a saved postmortem shows the link on the incident page', async () => {

@@ -821,7 +821,9 @@ export function probeSignature(draft: Draft): string {
   const probe: Record<string, string> = { ...draft.values };
   delete probe['severity'];
   delete probe['interval'];
-  return JSON.stringify([draft.kind, probe, draft.headers, draft.runFrom, draft.envIds, draft.equalsTyped ?? null]);
+  // the environments are a set: a box unticked and ticked again moves to the end, which is no edit (T-454)
+  const envIds = [...draft.envIds].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
+  return JSON.stringify([draft.kind, probe, draft.headers, draft.runFrom, envIds, draft.equalsTyped ?? null]);
 }
 
 /** Everything the person can change in a draft (to tell "nothing changed" from an edit). */

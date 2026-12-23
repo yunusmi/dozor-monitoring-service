@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,6 +48,7 @@ internal fun SparklineCard(spark: SparkState, resolved: Boolean) {
             style = Dozor.type.caption.copy(fontSize = 11.sp),
             color = c.textMuted,
         )
-        BarChart(bars, 56.dp, stringResource(R.string.spark_description, bars.size, failing))
+        val minutes = pluralStringResource(R.plurals.spark_minutes, bars.size, bars.size)
+        BarChart(bars, 56.dp, stringResource(R.string.spark_description, minutes, failing))
     }
 }

@@ -190,7 +190,7 @@ private fun IncidentRow(
                     else -> androidx.compose.ui.graphics.Color.Transparent
                 },
             )
-            .then(if (critical || selected) Modifier.border(1.dp, c.accent, shape) else Modifier)
+            .then(IncidentRowLook.borderDp(critical = critical, selected = selected)?.let { Modifier.border(it.dp, c.accent, shape) } ?: Modifier)
             .then(if (selected) Modifier.semantics { this.selected = true } else Modifier)
             .clickable(role = Role.Button, onClick = onClick)
             .heightIn(min = 72.dp)
@@ -199,7 +199,14 @@ private fun IncidentRow(
         verticalAlignment = Alignment.Top,
     ) {
         Box(
-            Modifier.size(40.dp).clip(CircleShape).background(if (critical) c.navPill else c.fill),
+            // On the selected row (navPill) a navPill circle would vanish: it takes the surface there.
+            Modifier.size(40.dp).clip(CircleShape).background(
+                when {
+                    critical && selected -> c.surface
+                    critical -> c.navPill
+                    else -> c.fill
+                },
+            ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -220,6 +227,22 @@ private fun IncidentRow(
         }
         val age = Ages.of(if (incident.isOpen) incident.startedAtMillis else incident.resolvedAtMillis ?: incident.startedAtMillis, now)
         if (age != null) Text(age.text(), style = Dozor.type.caption, color = c.textMuted)
+    }
+}
+
+/**
+ * The outline of a row. A critical open incident has the 1 dp accent outline of D3; the incident shown next to the list (M12) has a
+ * thicker one, so a selected critical row does not look like any other critical row.
+ */
+internal object IncidentRowLook {
+    const val CRITICAL_BORDER_DP = 1
+    const val SELECTED_BORDER_DP = 2
+
+    /** The width of the accent outline in dp; null: no outline. */
+    fun borderDp(critical: Boolean, selected: Boolean): Int? = when {
+        selected -> SELECTED_BORDER_DP
+        critical -> CRITICAL_BORDER_DP
+        else -> null
     }
 }
 

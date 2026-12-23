@@ -294,6 +294,12 @@ class PairingTest {
         val camera = Regex("<uses-permission[^>]*android\\.permission\\.CAMERA[^>]*>").findAll(xml).map { it.value }.toList()
         assertEquals(1, camera.size)
         assertTrue(camera.single(), camera.single().contains("tools:node=\"remove\""))
-        assertFalse(xml.contains("uses-feature"))
+        // T-445 (lint PermissionImpliesUnsupportedChromeOsHardware): the only feature named is the camera, and it is never required,
+        // so a device without a camera can still install the app.
+        val features = Regex("<uses-feature[^>]*>").findAll(xml).map { it.value }.toList()
+        assertEquals(1, features.size)
+        assertTrue(features.single(), features.single().contains("android:name=\"android.hardware.camera\""))
+        assertTrue(features.single(), features.single().contains("android:required=\"false\""))
+        assertFalse(xml.contains("android:required=\"true\""))
     }
 }

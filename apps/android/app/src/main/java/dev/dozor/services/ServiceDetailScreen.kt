@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -191,7 +192,8 @@ private fun ChartCard(state: ServiceDetailState, onRetry: () -> Unit) {
                 if (bars.all { it.kind == BarKind.NONE }) {
                     Text(stringResource(R.string.service_chart_no_data), style = Dozor.type.caption, color = c.textSecondary)
                 } else {
-                    BarChart(bars, 60.dp, stringResource(R.string.service_chart_description, bars.size, failing))
+                    val hours = pluralStringResource(R.plurals.service_chart_hours, bars.size, bars.size)
+                    BarChart(bars, 60.dp, stringResource(R.string.service_chart_description, hours, failing))
                 }
                 if (chart.error != null) Text(stringResource(R.string.service_chart_failed), style = Dozor.type.caption, color = c.onProblem)
                 val uptime = ChartBars.uptimeBasisPoints(buckets, chart.window)

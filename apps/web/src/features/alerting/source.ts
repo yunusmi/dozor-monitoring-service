@@ -1,6 +1,9 @@
 import type { useApi } from '../../app/public';
 import {
+  chatProofCodeIsValid,
   parseChannel,
+  parseChatProof,
+  parseChatProofList,
   parseDeliveryStats,
   parseDigest,
   parseRoutes,
@@ -43,6 +46,13 @@ import {
  *   6b. A test through the shared Telegram bot (a telegram channel without `bot_token`) is answered `ok: false` and NOTHING is sent
  *       (Q-114); the screen knows such a channel from its config, not from the text of `error`. `error` is the server's sentence and is
  *       shown as data.
+ *   6c. (T-433, API T-372, owner answer to Q-114) The shared bot writes only to a chat in which a one-time code of the channel was
+ *       posted. `POST /telegram/chat-proofs {channel_id}` issues the code (`url` = t.me `?startgroup=<code>`, `start_command` =
+ *       `/start@<bot> <code>`, `expires_at`); a fresh Idempotency-Key per click, the server never replays the answer. The code is a bearer
+ *       credential: it lives only in the state of the panel that shows it (chat-proof.ts, ChatProofPanel.tsx), never in the query cache.
+ *       `GET /telegram/chat-proofs` lists every telegram channel without a bot of its own: `confirmed`, the title and type of the
+ *       confirmed chat, and the expiry of a code that still works. The API does NOT report how many wrong codes are left (Q-114 interim
+ *       CHAT_PROOF_MAX_ATTEMPTS = 5): the screen names the limit, not the remainder.
  *   7. A PUT is idempotent (replaces the whole document), so it carries no Idempotency-Key.
  *   8. Roles follow the endpoints: rules - engineer; routes, digest, templates, channels - admin (provisional, Q-54). The server decides again.
  */
@@ -118,6 +128,34 @@ export interface TestAllOutcome {
   readonly notTested: number;
 }
 
+/** A code that confirms the chat of a channel on the shared bot (POST /telegram/chat-proofs). A bearer credential until used. */
+export interface ChatProofCode {
+  /** `https://t.me/<bot>?startgroup=<code>`: Telegram offers to add the bot to a group and posts the command there. */
+  readonly url: string;
+  /** `/start@<bot> <code>`, for a chat the bot is already in (a Telegram channel has no startgroup). */
+  readonly command: string;
+  /** The expiry by the SERVER's clock (ms); null when unreadable. A hint only, see chat-proof.ts proofDeadline. */
+  readonly expiresAt: number | null;
+}
+
+export type ChatType = 'group' | 'supergroup' | 'channel';
+
+/** Whether the chat of a channel on the shared bot is confirmed (GET /telegram/chat-proofs). */
+export interface ChatProofStateView {
+  /** Lower case. */
+  readonly channelId: string;
+  /** The stored chat is the one a code was posted in: the shared bot writes to it. */
+  readonly confirmed: boolean;
+  /** Server clock, ms; null when not confirmed. */
+  readonly confirmedAt: number | null;
+  /** Chosen by whoever owns the chat: shown as text only. */
+  readonly chatTitle: string | null;
+  /** A type of a newer server reads as null. */
+  readonly chatType: ChatType | null;
+  /** The expiry of a code that can still be used (server clock, ms); null when there is none. */
+  readonly codeExpiresAt: number | null;
+}
+
 /** A secret a channel may reference (the server takes `password` and `token` secrets only). */
 export interface SecretOption {
   readonly name: string;
@@ -160,6 +198,10 @@ export interface AlertingSource {
   /** POST /channels/test: every enabled channel at once (the G3 header button). A fresh key per click, like the single test. */
   testAllChannels(): Promise<TestAllOutcome>;
   getDeliveryStats(signal: AbortSignal): Promise<DeliveryStatsView>;
+  /** POST /telegram/chat-proofs: a new code for a telegram channel on the shared bot (any older code of the channel stops working). */
+  issueChatProof(channelId: string, signal: AbortSignal): Promise<ChatProofCode>;
+  /** GET /telegram/chat-proofs: the telegram channels on the shared bot and whether their chat is confirmed. */
+  listChatProofs(signal: AbortSignal): Promise<readonly ChatProofStateView[]>;
   /** Names of the secrets a channel may reference (GET /secrets, admin). Values never travel. */
   listSecretOptions(signal: AbortSignal): Promise<readonly SecretOption[]>;
   getRoutes(signal: AbortSignal): Promise<readonly RouteEntry[]>;
@@ -261,6 +303,49 @@ export function parseTestAllOutcome(raw: unknown): TestAllOutcome {
  */
 export const TEST_ALL_TIMEOUT_MS = 60_000;
 
+/**
+ * The only forms of a chat-proof answer the screen shows (6c): the t.me link of a bot username with `startgroup` of the code, and the
+ * command of the same bot with the same code. Anything else (another host, a `javascript:` URL, extra parameters, a code that differs
+ * between the two) is refused, never rendered as a link.
+ */
+const PROOF_URL = /^https:\/\/t\.me\/([A-Za-z0-9_]{5,32})\?startgroup=([A-Za-z0-9_-]{60})$/;
+const PROOF_COMMAND = /^\/start@([A-Za-z0-9_]{5,32}) ([A-Za-z0-9_-]{60})$/;
+
+const timeOf = (v: string | null | undefined): number | null => {
+  if (typeof v !== 'string') return null;
+  const n = Date.parse(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+export function parseChatProofCode(raw: unknown): ChatProofCode {
+  const p = need(parseChatProof(raw), 'the chat confirmation code');
+  const url = PROOF_URL.exec(p.url);
+  const command = PROOF_COMMAND.exec(p.start_command);
+  if (!chatProofCodeIsValid(p.code) || url === null || command === null || url[1] !== command[1] || url[2] !== p.code || command[2] !== p.code) {
+    throw new TypeError('alerting: the chat confirmation code is not of the expected form');
+  }
+  return { url: p.url, command: p.start_command, expiresAt: timeOf(p.expires_at) };
+}
+
+const CHAT_TYPES: readonly ChatType[] = ['group', 'supergroup', 'channel'];
+/** The server cuts a title to 64 code points; a longer one (another origin) is cut here, so a title never stretches the screen. */
+const MAX_TITLE = 128;
+
+export function parseChatProofStates(raw: unknown): ChatProofStateView[] {
+  const parsed = need(parseChatProofList(raw), 'the chat confirmations');
+  return parsed.items.map((i) => {
+    const title = typeof i.chat_title === 'string' && i.chat_title !== '' ? Array.from(i.chat_title).slice(0, MAX_TITLE).join('') : null;
+    return {
+      channelId: i.channel_id.toLowerCase(),
+      confirmed: i.confirmed,
+      confirmedAt: timeOf(i.confirmed_at),
+      chatTitle: title,
+      chatType: CHAT_TYPES.find((c) => c === i.chat_type) ?? null,
+      codeExpiresAt: timeOf(i.code_expires_at),
+    };
+  });
+}
+
 /** Secrets a channel may reference: `password` and `token` (what the server takes for a bot token or an HMAC key), names sorted. */
 export function parseSecretOptions(raw: unknown): SecretOption[] {
   if (!Array.isArray(raw)) throw new TypeError('alerting: the secrets answer is not a list');
@@ -309,6 +394,9 @@ export function createHttpAlertingSource(api: ReturnType<typeof useApi>): Alerti
     testChannel: (id) => api.request({ method: 'POST', path: `/channels/${enc(id)}/test`, idempotencyKey: api.newIdempotencyKey(), parse: parseTestOutcome }),
     testAllChannels: () => api.request({ method: 'POST', path: '/channels/test', idempotencyKey: api.newIdempotencyKey(), timeoutMs: TEST_ALL_TIMEOUT_MS, parse: parseTestAllOutcome }),
     getDeliveryStats: (signal) => api.request({ path: '/channels/delivery-stats', signal, parse: parseDeliveryStatsView }),
+    issueChatProof: (channelId, signal) =>
+      api.request({ method: 'POST', path: '/telegram/chat-proofs', body: { channel_id: channelId }, idempotencyKey: api.newIdempotencyKey(), signal, parse: parseChatProofCode }),
+    listChatProofs: (signal) => api.request({ path: '/telegram/chat-proofs', signal, parse: parseChatProofStates }),
     listSecretOptions: (signal) => api.request({ path: '/secrets', signal, parse: parseSecretOptions }),
     getRoutes: (signal) => api.request({ path: '/routes', signal, parse: parseRouteList }),
     putRoutes: (routes) => api.request({ method: 'PUT', path: '/routes', body: { routes: routes.map((r) => ({ event: r.event, channel_id: r.channelId })) }, parse: parseRouteList }),

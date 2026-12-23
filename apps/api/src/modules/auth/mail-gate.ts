@@ -57,29 +57,43 @@ export class GroupedWarning {
 /**
  * The windows of mail-making requests: sign-up, resend and forgot of one client share them. Per client (`requestAddressKey`, IPv6 by
  * its /64) `perClientPerHour`; per IPv6 /48 `perIpv6BlockPerHour`, counted only for a request its /64 allowed (one subscriber that
- * spends its own window does not also spend the block of its neighbours). Both tables are `overflow` (app/rate-limit.ts `WhenFull`):
- * a flood of new keys cannot evict, and so reset, a window that has not ended; while a table is full, new clients share one overflow
- * window. Nobody known is locked out by it, and the tables empty as windows end.
+ * spends its own window does not also spend the block of its neighbours).
+ * A /48 that has spent its window is refused BEFORE its /64 is looked at (T-434 round 2): a new /64 of it never gets an entry, so one
+ * /48 adds at most `perIpv6BlockPerHour` keys to the client table, not 65 536 (filling it then takes ~1 000 /48s, not two).
+ * Both tables keep every window that has not ended when they are full (app/rate-limit.ts `WhenFull`): a flood of new keys cannot evict,
+ * and so reset, a window. While a table is full, new clients share one overflow window of `overflowPerHour`, much larger than the window
+ * of one client: a full table slows newcomers down, it does not shut them out. Known clients keep their own windows.
  */
 export class ClientMailWindows {
   readonly #clients: RateLimiter;
   readonly #blocks: RateLimiter;
 
   constructor(limits: AuthMailLimits, maxKeys: number = MAX_TRACKED_KEYS) {
-    this.#clients = new RateLimiter({ limit: limits.perClientPerHour, windowMs: HOUR_MS }, maxKeys, 'overflow');
-    this.#blocks = new RateLimiter({ limit: limits.perIpv6BlockPerHour, windowMs: HOUR_MS }, maxKeys, 'overflow');
+    const whenFull = { overflowLimit: limits.overflowPerHour };
+    this.#clients = new RateLimiter({ limit: limits.perClientPerHour, windowMs: HOUR_MS }, maxKeys, whenFull);
+    this.#blocks = new RateLimiter({ limit: limits.perIpv6BlockPerHour, windowMs: HOUR_MS }, maxKeys, whenFull);
   }
 
   /** Counts one request of the client; 429 `rate_limited` with Retry-After over a window, the same for every address. */
   check(request: AddressedRequest, now: number): void {
-    const wait = this.#clients.hit(`auth-mail:${requestAddressKey(request)}`, now) ?? this.#blockWait(request, now);
+    const block = requestIpv6BlockKey(request);
+    const blockKey = block === null ? null : `auth-mail:${block}`;
+    const wait =
+      (blockKey === null ? null : this.#blocks.peek(blockKey, now)) ??
+      this.#clients.hit(`auth-mail:${requestAddressKey(request)}`, now) ??
+      (blockKey === null ? null : this.#blocks.hit(blockKey, now));
     if (wait !== null) throw new ApiError('rate_limited', 'too many requests, try again later', { headers: { 'retry-after': String(wait) } });
   }
 
-  #blockWait(request: AddressedRequest, now: number): number | null {
-    const block = requestIpv6BlockKey(request);
-    return block === null ? null : this.#blocks.hit(`auth-mail:${block}`, now);
+  /** Keys in the client table (tests). */
+  get clientKeys(): number {
+    return this.#clients.size;
   }
+}
+
+/** The cap a mail to an account counts in: the "already have an account" notice, or a link or code (reset, confirmation). */
+function capOf(kind: AuthMail['kind']): 'notice' | 'link' {
+  return kind === 'signup_existing' ? 'notice' : 'link';
 }
 
 interface Lane {
@@ -92,7 +106,7 @@ export class AuthMailGate {
   /** Mail to unconfirmed addresses, per process: one key. */
   readonly #unconfirmed: RateLimiter;
   /**
-   * Mail to confirmed accounts, per account id. When full it evicts the oldest window (`evict-oldest`): the worst an attacker who fills it
+   * Mail to confirmed accounts, per account id and kind (`capOf`). When full it evicts the oldest window (`evict-oldest`): the worst an attacker who fills it
    * gets is a fresh cap for an account (still bounded by the pause per address). `overflow` here would let a filled table withhold the
    * resets of every account not in it, the very attack of B1.
    */
@@ -124,7 +138,9 @@ export class AuthMailGate {
    * is never made. False is logged (audience, reason, kind), never answered.
    */
   admit(audience: MailAudience, accountId: string, kind: AuthMail['kind'], now: number): boolean {
-    const allowed = audience === 'unconfirmed' ? this.#unconfirmed.hit('unconfirmed', now) === null : this.#accounts.hit(accountId, now) === null;
+    // Per account AND per kind of mail (T-434 round 2): sign-ups with the address of a victim exhaust only the cap of the notice, never
+    // the one of the reset link.
+    const allowed = audience === 'unconfirmed' ? this.#unconfirmed.hit('unconfirmed', now) === null : this.#accounts.hit(`${accountId}:${capOf(kind)}`, now) === null;
     if (allowed) return true;
     this.#dropped(audience, audience === 'unconfirmed' ? 'budget' : 'account_cap', kind);
     return false;

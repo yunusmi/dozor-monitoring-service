@@ -19,8 +19,8 @@
 //   Without TRUSTED_PROXIES the process warns once when it apparently runs behind a proxy: HOST of this machine only at the start
 //   (config.ts `proxyHint`), a forwarded header on a request at run time (`ForwardedHeaderWarning`).
 // - Sign-up, verify-email resend and password forgot have a much smaller window of their own per client (modules/auth, T-434), keyed
-//   by `requestAddressKey`, the same client as here, plus one per IPv6 /48 (`requestIpv6BlockKey`). Those tables use `overflow` when
-//   full (`WhenFull`): a flood of new keys cannot evict, and so reset, windows that have not ended.
+//   by `requestAddressKey`, the same client as here, plus one per IPv6 /48 (`requestIpv6BlockKey`). Those tables use an overflow
+//   window when full (`WhenFull`): a flood of new keys cannot evict, and so reset, windows that have not ended.
 import { isIPv4, isIPv6 } from 'node:net';
 import { ApiError } from './errors.ts';
 
@@ -53,11 +53,12 @@ interface Window {
  * What a limiter does with a NEW key while its table is full of windows that have not ended:
  * - `evict-oldest` (the foundation): the oldest window goes. Nobody is ever refused for lack of room, but a client that makes
  *   `maxKeys` new keys within one window resets the windows of the oldest keys, its own included.
- * - `overflow` (small windows of a module that someone may want to reset, T-434): no window that has not ended is ever dropped; while the
- *   table is full, every new key counts in ONE shared overflow window with the same limit. Known clients keep their own windows; only
- *   clients new during such a flood share (and may find exhausted) the overflow window until windows end and make room again.
+ * - `{ overflowLimit }` (small windows of a module that someone may want to reset, T-434): no window that has not ended is ever dropped;
+ *   while the table is full, every new key counts in ONE shared overflow window with `overflowLimit` (much larger than the limit of a key,
+ *   so a full table slows new clients down instead of shutting them out). Known clients keep their own windows; clients new during such
+ *   a flood share the overflow window until windows end and make room again.
  */
-export type WhenFull = 'evict-oldest' | 'overflow';
+export type WhenFull = 'evict-oldest' | { readonly overflowLimit: number };
 
 /** The 8 groups of an IPv6 address as numbers, or null. */
 function ipv6Groups(address: string): number[] | null {
@@ -188,18 +189,37 @@ export class RateLimiter {
       if (window !== undefined) this.#windows.delete(key);
       this.#dropExpired(now);
       if (this.#windows.size >= this.#maxKeys) {
-        if (this.#whenFull === 'overflow') return this.#count(this.#overflowAt(now), now);
+        if (this.#whenFull !== 'evict-oldest') return this.#count(this.#overflowAt(now), this.#whenFull.overflowLimit, now);
         this.#evictOldest();
       }
       window = { start: now, count: 0 };
       this.#windows.set(key, window);
     }
-    return this.#count(window, now);
+    return this.#count(window, this.#rule.limit, now);
   }
 
-  #count(window: Window, now: number): number | null {
+  /**
+   * Whether the next `hit` of the key would be refused, WITHOUT counting or storing anything: the seconds until its window ends when its
+   * window (or, for a key not in a full `overflowLimit` table, the overflow window) is already spent, else null.
+   */
+  peek(key: string, now: number): number | null {
+    const window = this.#windows.get(key);
+    if (window !== undefined && now - window.start < this.#rule.windowMs) return this.#spent(window, this.#rule.limit, now);
+    const overflow = this.#overflow;
+    if (this.#whenFull === 'evict-oldest' || window !== undefined || this.#windows.size < this.#maxKeys || overflow === null) return null;
+    // Expired windows would make room on the next hit; only a table full of live ones sends a new key to the overflow window.
+    const oldest = this.#windows.values().next();
+    if (oldest.done === true || now - oldest.value.start >= this.#rule.windowMs || now - overflow.start >= this.#rule.windowMs) return null;
+    return this.#spent(overflow, this.#whenFull.overflowLimit, now);
+  }
+
+  #spent(window: Window, limit: number, now: number): number | null {
+    return window.count < limit ? null : Math.max(1, Math.ceil((window.start + this.#rule.windowMs - now) / 1000));
+  }
+
+  #count(window: Window, limit: number, now: number): number | null {
     window.count += 1;
-    if (window.count <= this.#rule.limit) return null;
+    if (window.count <= limit) return null;
     return Math.max(1, Math.ceil((window.start + this.#rule.windowMs - now) / 1000));
   }
 

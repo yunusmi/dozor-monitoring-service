@@ -26,7 +26,7 @@ function recordingLogger(): { logger: Logger; lines: Line[] } {
   };
 }
 
-const LIMITS: AuthMailLimits = { perClientPerHour: 3, perIpv6BlockPerHour: 5, unconfirmedPerHour: 2, perAccountPerHour: 2, slots: { unconfirmed: 2, account: 4 } };
+const LIMITS: AuthMailLimits = { perClientPerHour: 3, perIpv6BlockPerHour: 5, overflowPerHour: 20, unconfirmedPerHour: 2, perAccountPerHour: 2, slots: { unconfirmed: 2, account: 4 } };
 const A = '0190a5b0-0000-7000-8000-00000000000a';
 const B = '0190a5b0-0000-7000-8000-00000000000b';
 const code = (to: string): AuthMail => ({ kind: 'verify_code', to, locale: 'ru', code: '123456' });
@@ -95,6 +95,18 @@ describe('who the mail goes to (T-434, review B1)', () => {
     expect(gate.admit('unconfirmed', A, 'verify_code', 1_000)).toBe(false);
     // The real owner still gets the reset link, twice within the hour; the third is withheld (only that account is affected).
     expect([1, 2, 3].map(() => gate.admit('account', B, 'password_reset', 2_000))).toEqual([true, true, false]);
+  });
+
+  it('the cap of an account counts each kind on its own: sign-ups with its address never use up its reset links (round 2)', () => {
+    const { logger } = recordingLogger();
+    const gate = new AuthMailGate(LIMITS, () => Promise.resolve(), logger, at0);
+    // The attacker signs up with the address of the victim until the notice is withheld.
+    expect([1, 2, 3, 4].map(() => gate.admit('account', B, 'signup_existing', 1_000))).toEqual([true, true, false, false]);
+    // The reset links of the victim are untouched.
+    expect([1, 2, 3].map(() => gate.admit('account', B, 'password_reset', 1_000))).toEqual([true, true, false]);
+    // And the other way round: spent reset links leave the notices of another account alone.
+    expect(gate.admit('account', A, 'password_reset', 1_000)).toBe(true);
+    expect(gate.admit('account', A, 'signup_existing', 1_000)).toBe(true);
   });
 
   it('the limits are per hour: one millisecond before the hour still refused, at the hour a new window', () => {
@@ -222,20 +234,58 @@ describe('the windows per client (T-434, review I4)', () => {
     expect(refusal(() => windows.check(requestOf('2001:db8:9:4::1', undefined), 0))).not.toBeNull();
   });
 
-  it('a flood of new keys cannot reset a window that has not ended (overflow, no eviction), and does not lock out known clients', () => {
-    const windows = new ClientMailWindows({ ...LIMITS, perClientPerHour: 2 }, 4);
-    // The attacker spends their window, then fills the table with new addresses.
+  it('many /64s of one /48 never grow the client table past about the /48 limit: a spent /48 is refused before its /64 is stored (round 2)', () => {
+    const windows = new ClientMailWindows(LIMITS);
+    let allowed = 0;
+    for (let i = 0; i < 5_000; i += 1) {
+      if (refusal(() => windows.check(requestOf(`2001:db8:aa:${i.toString(16)}::1`, undefined), 0)) === null) allowed += 1;
+    }
+    expect(allowed).toBe(LIMITS.perIpv6BlockPerHour);
+    expect(windows.clientKeys).toBe(LIMITS.perIpv6BlockPerHour);
+    // A /64 refused by its own window still does not count against the /48 (round 1 rule kept).
+    const other = new ClientMailWindows(LIMITS);
+    for (let i = 0; i < 10; i += 1) refusal(() => other.check(requestOf('2001:db8:bb:1::1', undefined), 0));
+    expect([2, 3, 4].map((n) => refusal(() => other.check(requestOf(`2001:db8:bb:${n}::1`, undefined), 0)) === null)).toEqual([true, true, false]);
+  });
+
+  it('a full table keeps every live window (no reset by eviction) and still lets NEW clients through, up to the overflow limit', () => {
+    const windows = new ClientMailWindows({ ...LIMITS, perClientPerHour: 2, overflowPerHour: 20 }, 4);
+    // The attacker spends their window; one known client; then the table is filled with new addresses.
     windows.check(requestOf('198.51.100.1', undefined), 0);
     windows.check(requestOf('198.51.100.1', undefined), 0);
     windows.check(requestOf('192.0.2.50', undefined), 0);
-    for (let i = 0; i < 50; i += 1) refusal(() => windows.check(requestOf(`203.0.113.${i}`, undefined), 1));
-    // Its own window is still there and still spent: no reset by eviction.
+    windows.check(requestOf('203.0.113.1', undefined), 1);
+    windows.check(requestOf('203.0.113.2', undefined), 1);
+    expect(windows.clientKeys).toBe(4);
+    // Its own window is still there and still spent.
     expect(refusal(() => windows.check(requestOf('198.51.100.1', undefined), 2))).not.toBeNull();
     // A client known before the flood keeps its own window.
     expect(refusal(() => windows.check(requestOf('192.0.2.50', undefined), 2))).toBeNull();
-    // New clients share the overflow window while the table is full (the flood used it up); once windows end, room again.
-    expect(refusal(() => windows.check(requestOf('192.0.2.99', undefined), 2))).not.toBeNull();
-    expect(refusal(() => windows.check(requestOf('192.0.2.99', undefined), HOUR_MS + 2))).toBeNull();
+    // New clients go through the shared overflow window: 20 of them in the hour (not 2, the window of one client), then 429.
+    const newcomers = Array.from({ length: 25 }, (_, i) => refusal(() => windows.check(requestOf(`192.0.2.${100 + i}`, undefined), 3)) === null);
+    expect(newcomers.filter(Boolean)).toHaveLength(20);
+    expect(newcomers.slice(20)).toEqual([false, false, false, false, false]);
+    expect(windows.clientKeys).toBe(4);
+    // Once the windows end, room again.
+    expect(refusal(() => windows.check(requestOf('192.0.2.99', undefined), HOUR_MS + 3))).toBeNull();
+  });
+
+  it('peek counts and stores nothing, and answers what the next hit would', () => {
+    const limiter = new RateLimiter({ limit: 2, windowMs: HOUR_MS }, 2, { overflowLimit: 1 });
+    expect(limiter.peek('a', 0)).toBeNull();
+    expect(limiter.size).toBe(0);
+    limiter.hit('a', 0);
+    expect(limiter.peek('a', 0)).toBeNull();
+    limiter.hit('a', 0);
+    expect(limiter.peek('a', 1_000)).toBe(HOUR_MS / 1000 - 1);
+    expect(limiter.peek('a', HOUR_MS)).toBeNull();
+    limiter.hit('b', 1);
+    // Full of live windows: a new key would go to the overflow window, unused yet.
+    expect(limiter.peek('c', 2)).toBeNull();
+    expect(limiter.hit('c', 2)).toBeNull();
+    expect(limiter.peek('d', 3)).not.toBeNull();
+    expect(limiter.hit('d', 3)).not.toBeNull();
+    expect(limiter.size).toBe(2);
   });
 
   it('the evict-oldest table of the foundation is unchanged: a full table evicts the oldest window', () => {
@@ -367,19 +417,20 @@ describe('settings of the mail limits (T-434)', () => {
   it('safe defaults outside development and test; larger ones there; explicit variables win in both', () => {
     expect(authSettingsFromEnv({}).mailLimits).toEqual(MAIL_LIMITS);
     expect(authSettingsFromEnv({ NODE_ENV: 'production' }).mailLimits).toEqual(MAIL_LIMITS);
-    expect(MAIL_LIMITS).toEqual({ perClientPerHour: 10, perIpv6BlockPerHour: 100, unconfirmedPerHour: 200, perAccountPerHour: 5, slots: { unconfirmed: 2, account: 4 } });
+    expect(MAIL_LIMITS).toEqual({ perClientPerHour: 10, perIpv6BlockPerHour: 100, overflowPerHour: 1000, unconfirmedPerHour: 200, perAccountPerHour: 5, slots: { unconfirmed: 2, account: 4 } });
     expect(authSettingsFromEnv({ NODE_ENV: 'development' }).mailLimits).toEqual(MAIL_LIMITS_DEVELOPMENT);
     expect(authSettingsFromEnv({ NODE_ENV: 'test' }).mailLimits).toEqual(MAIL_LIMITS_DEVELOPMENT);
     const env = {
       NODE_ENV: 'test',
       AUTH_MAIL_PER_CLIENT_PER_HOUR: ' 5 ',
       AUTH_MAIL_PER_IPV6_BLOCK_PER_HOUR: '40',
+      AUTH_MAIL_OVERFLOW_PER_HOUR: '400',
       AUTH_MAIL_UNCONFIRMED_PER_HOUR: '50',
       AUTH_MAIL_PER_ACCOUNT_PER_HOUR: '3',
       AUTH_MAIL_UNCONFIRMED_SLOTS: '1',
       AUTH_MAIL_ACCOUNT_SLOTS: '7',
     };
-    expect(authSettingsFromEnv(env).mailLimits).toEqual({ perClientPerHour: 5, perIpv6BlockPerHour: 40, unconfirmedPerHour: 50, perAccountPerHour: 3, slots: { unconfirmed: 1, account: 7 } });
+    expect(authSettingsFromEnv(env).mailLimits).toEqual({ perClientPerHour: 5, perIpv6BlockPerHour: 40, overflowPerHour: 400, unconfirmedPerHour: 50, perAccountPerHour: 3, slots: { unconfirmed: 1, account: 7 } });
     expect(authSettingsFromEnv({ AUTH_MAIL_PER_CLIENT_PER_HOUR: '' }).mailLimits.perClientPerHour).toBe(10);
   });
 
@@ -387,6 +438,7 @@ describe('settings of the mail limits (T-434)', () => {
     for (const value of ['0', '-1', '1.5', '1e3', 'NaN', 'ten', '1000001', '0x10']) {
       expect(() => authSettingsFromEnv({ AUTH_MAIL_PER_CLIENT_PER_HOUR: value })).toThrow(/AUTH_MAIL_PER_CLIENT_PER_HOUR/);
       expect(() => authSettingsFromEnv({ AUTH_MAIL_PER_IPV6_BLOCK_PER_HOUR: value })).toThrow(/AUTH_MAIL_PER_IPV6_BLOCK_PER_HOUR/);
+      expect(() => authSettingsFromEnv({ AUTH_MAIL_OVERFLOW_PER_HOUR: value })).toThrow(/AUTH_MAIL_OVERFLOW_PER_HOUR/);
       expect(() => authSettingsFromEnv({ AUTH_MAIL_UNCONFIRMED_PER_HOUR: value })).toThrow(AuthSettingsError);
       expect(() => authSettingsFromEnv({ AUTH_MAIL_PER_ACCOUNT_PER_HOUR: value })).toThrow(/AUTH_MAIL_PER_ACCOUNT_PER_HOUR/);
     }

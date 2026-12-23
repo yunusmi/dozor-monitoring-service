@@ -76,12 +76,18 @@ Sign-up, verify-email resend and password forgot make Dozor mail an address anyb
   also one the pause refuses; sign-up counts after the checks of the form (address the mailer accepts, password rules) and before the
   argon2 work, so one client cannot fill the hasher queue either. Over a window: 429 `rate_limited` with Retry-After, the same for every
   address, before anything about the address is read.
-  Both tables hold at most 100 000 keys and, when full, never evict a window that has not ended (`overflow` of `WhenFull` in
+  A /48 whose window is spent is refused before its /64 is looked at (`RateLimiter.peek`, nothing counted or stored), so one /48 adds at
+  most `AUTH_MAIL_PER_IPV6_BLOCK_PER_HOUR` (100) keys to the client table, never one per /64 (a /48 has 65 536 of them).
+  Both tables hold at most 100 000 keys and, when full, never evict a window that has not ended (`{ overflowLimit }` of `WhenFull` in
   `app/rate-limit.ts`; the foundation's own tables still evict the oldest). Evicting would let a client that makes 100 000 new keys reset
-  its own windows; instead, while a table is full, every NEW key counts in one shared overflow window with the same limit. Clients known
-  before the flood keep their own windows; only clients that are new during it share (and may find exhausted) the overflow window, until
-  windows end and make room (at most an hour). Filling a table takes 100 000 distinct /64s or IPv4 addresses within the hour, and
-  the /48 table the same number of /48s.
+  its own windows. Instead, while a table is full, every NEW key counts in one shared overflow window of `AUTH_MAIL_OVERFLOW_PER_HOUR`
+  (default 1000, a hundred times the window of one client): a full table slows newcomers down, it does not shut them out. Clients known
+  before the flood keep their own windows; the tables make room as windows end (at most an hour).
+  Filling the client table within the hour takes about 1 000 IPv6 /48s (100 keys each) or 100 000 IPv4 addresses.
+  **Known trade-off (Q-72):** IPv4 has no coarser window, so a residential proxy network (many real IPv4 addresses, each a client of its
+  own) can fill the table and then share the overflow window with the real newcomers: for up to an hour new clients get at most 1000
+  sign-up, resend or forgot requests together. Known clients are not affected, nothing is evicted, and each proxy address is still held
+  to 10. A /24 window for IPv4 would also hit carrier NAT and offices; that and the numbers are for Q-72.
 - **Unconfirmed addresses: one budget per process.** Every mail to an address that is not a confirmed account (codes of sign-up and
   resend; the "already have an account" notice and the reset link of an account that is not confirmed) is counted when it is decided,
   before its code or link is made: `AUTH_MAIL_UNCONFIRMED_PER_HOUR` (default 200).
@@ -89,8 +95,9 @@ Sign-up, verify-email resend and password forgot make Dozor mail an address anyb
   200 in an hour; for the rest of that hour every sign-up still answers 201 but gets no code (and resend sends none), and the only signal
   is the warning `auth.mail_dropped` (`audience: unconfirmed`, `reason: budget`, at most one line a minute with the count). Operators
   should alert on that line. The numbers are revisited with Q-72.
-- **Confirmed accounts: a cap per account** (T-434 review B1). The reset link and the "already have an account" notice to a confirmed
-  account count per account id: `AUTH_MAIL_PER_ACCOUNT_PER_HOUR` (default 5). A shared budget for accounts could be drained by a few
+- **Confirmed accounts: a cap per account and kind** (T-434 review B1, round 2). The reset link and the "already have an account" notice
+  to a confirmed account count per account id, each kind in a cap of its own: `AUTH_MAIL_PER_ACCOUNT_PER_HOUR` (default 5 reset links
+  and 5 notices). Sign-ups with the address of a victim (one a minute) therefore never use up its reset links. A shared budget for accounts could be drained by a few
   addresses of the attacker, withholding every real reset for the hour; per account, an attacker only exhausts the accounts they
   target (and can already annoy those with one mail a minute through the pause). That table evicts its oldest window when full (100 000
   accounts): the worst an eviction does is give an account a fresh cap, and `overflow` there would let a filled table withhold the resets
@@ -122,7 +129,9 @@ exception to the foundation rules "a handler never injects DATABASE" and "never 
 code or link and its audit entry commit together. The deferred work is bounded: 2 jobs at once (one pool connection each), 64 waiting,
 more are dropped and logged (`auth.deferred_dropped`, grouped per minute like dropped mail). At shutdown it drains after Nest closed the
 HTTP server (`onApplicationShutdown`; the database closes after `app.close`), for at most 10 s, then drops what is left and logs the
-count. A job that fails is logged at error level (`auth.deferred_failed`) with its label and the name and code of the error, never its
+count. The mailer of the process closes after that drain: Nest runs the shutdown hooks of the shallower module first, and the mail
+module is always imported by the auth core, so it is deeper (`mail-shutdown.test.ts` checks it, with the mail module also at the root as
+in the process). A job that fails is logged at error level (`auth.deferred_failed`) with its label and the name and code of the error, never its
 message. Sign-up keeps its work in the request: both of its paths hash the password and write an audit entry already.
 
 ## Company-required second factor (T-382)

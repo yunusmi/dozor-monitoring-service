@@ -48,7 +48,7 @@ async function codesOf(userId: string): Promise<number> {
 }
 
 describe('the window per client: sign-up, resend and forgot together (T-434)', () => {
-  const limits: AuthMailLimits = { perClientPerHour: 3, perIpv6BlockPerHour: 5, unconfirmedPerHour: 1000, perAccountPerHour: 1000, slots: { unconfirmed: 2, account: 4 } };
+  const limits: AuthMailLimits = { perClientPerHour: 3, perIpv6BlockPerHour: 5, overflowPerHour: 1000, unconfirmedPerHour: 1000, perAccountPerHour: 1000, slots: { unconfirmed: 2, account: 4 } };
 
   it('three mail-making requests per client and hour, then 429 for every address alike, before anything is made', async () => {
     await withApi(withLimits(limits), async (api) => {
@@ -100,7 +100,7 @@ describe('the window per client: sign-up, resend and forgot together (T-434)', (
 
 describe('a cap per confirmed account (T-434 review B1)', () => {
   it('an attacker who exhausts the caps of their own accounts does not stop the reset mail of another account; the answers never change', async () => {
-    const limits: AuthMailLimits = { perClientPerHour: 1000, perIpv6BlockPerHour: 1000, unconfirmedPerHour: 1000, perAccountPerHour: 2, slots: { unconfirmed: 2, account: 4 } };
+    const limits: AuthMailLimits = { perClientPerHour: 1000, perIpv6BlockPerHour: 1000, overflowPerHour: 1000, unconfirmedPerHour: 1000, perAccountPerHour: 2, slots: { unconfirmed: 2, account: 4 } };
     await withApi(withLimits(limits), async (api) => {
       const attacker = '198.51.100.40';
       const own = [await signedUp(api), await signedUp(api), await signedUp(api)];
@@ -128,7 +128,7 @@ describe('a cap per confirmed account (T-434 review B1)', () => {
 
 describe('budgets per audience (T-434)', () => {
   it('over the budget of unconfirmed addresses no code or link is made and nothing is mailed; the answers stay the same; accounts keep theirs', async () => {
-    const limits: AuthMailLimits = { perClientPerHour: 1000, perIpv6BlockPerHour: 1000, unconfirmedPerHour: 2, perAccountPerHour: 2, slots: { unconfirmed: 2, account: 4 } };
+    const limits: AuthMailLimits = { perClientPerHour: 1000, perIpv6BlockPerHour: 1000, overflowPerHour: 1000, unconfirmedPerHour: 2, perAccountPerHour: 2, slots: { unconfirmed: 2, account: 4 } };
     await withApi(withLimits(limits), async (api) => {
       const client = '198.51.100.20';
       // The first mail of the unconfirmed budget: the code of this account, which is then confirmed.

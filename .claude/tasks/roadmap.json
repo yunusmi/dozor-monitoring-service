@@ -16995,19 +16995,33 @@
         "apps/web/src/features/oncall/handoff.test.tsx",
         "apps/web/src/features/oncall/settings.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "button name contains «Настройки смены» / Shift settings and the layer",
         "dialog title unchanged",
         "oncall tests green",
         "e2e R1 on-call green in all projects"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "ec561b8e; oncall vitest 180/180 (reviewer rerun); e2e prototype2 R1 on-call 12/12 in all projects on the local stand"
+      ],
+      "review": "reviewer a8e9acaa920b89288 APPROVED (axe rule satisfied, layers distinguishable, no other dependants)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-23T20:46:39.515Z"
+      "claimedAt": "2026-12-23T20:46:39.515Z",
+      "verification": {
+        "gate": null,
+        "waived": "web-only string change; full gate after the T-449 merge",
+        "review": "reviewer a8e9acaa920b89288 APPROVED (axe rule satisfied, layers distinguishable, no other dependants)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T20:52:33.726Z"
+      }
     }
   ]
 }

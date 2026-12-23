@@ -13863,7 +13863,7 @@
         "packages/contracts/src/orgs/**",
         "apps/web/src/features/company/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "owner transfers to an admin member with confirmation",
         "exactly one owner at any time (race tested)",
@@ -13871,7 +13871,9 @@
         "web X2 action",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "15573aac; gate RED only on the missing endpoint-table row (file owned by T-367; row supplied)"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -14940,9 +14942,10 @@
         "apps/api/src/modules/agents/**",
         "apps/api/src/modules/checks/probe.ts",
         "apps/api/src/modules/checks/checks.controller.ts",
-        "apps/api/src/modules/checks/checks.test.ts"
+        "apps/api/src/modules/checks/checks.test.ts",
+        "apps/api/src/modules/checks/checks.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a test of an agent location runs on the agent and returns its result or a clear timeout or agent_offline",
         "a late result is dropped",
@@ -14951,7 +14954,9 @@
         "bounded per agent",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "441b6758 + checks.integration fix; agent 138, contracts 406, api 1661 unit; check-test.integration 7/7, run-now 7/7, checks.integration POST /checks/test 9/9 on t410 slots"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -15280,6 +15285,32 @@
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-22T01:17:57.732Z"
+    },
+    {
+      "id": "T-419",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web K1 shows the outcomes of a test through an agent (found during T-410): the agent location no longer answers 409 invalid_state; show agent_offline, timeout, busy, unsupported, agent_error, secret_missing and the run_from/env_id refusals",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-410"
+      ],
+      "owns": [
+        "apps/web/src/features/checks/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "fake and messages follow the T-410 answers",
+        "RU/EN texts",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

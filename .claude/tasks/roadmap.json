@@ -13268,7 +13268,6 @@
       "owns": [
         "apps/api/src/modules/oncall/**",
         "packages/contracts/src/oncall/**",
-        "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/contract.test.ts",
         "apps/web/src/features/oncall/**"
       ],
@@ -13873,7 +13872,8 @@
       "owns": [
         "apps/api/src/modules/orgs/**",
         "packages/contracts/src/orgs/**",
-        "apps/web/src/features/company/**"
+        "apps/web/src/features/company/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

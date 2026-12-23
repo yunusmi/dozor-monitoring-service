@@ -7410,7 +7410,6 @@
       ],
       "owns": [
         "packages/database/migrations/0004-21*",
-        "apps/worker/src/incidents/store.ts",
         "apps/worker/src/incidents/store.test.ts",
         "apps/worker/src/incidents/deploy-link.integration.ts",
         "packages/database/README.md"
@@ -10093,7 +10092,7 @@
         "apps/api/src/modules/oncall/rules.ts",
         "packages/database/migrations/0004-23*"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reversible migration",
         "worker policy copy test with a concurrent PATCH",
@@ -10104,8 +10103,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T15:12:24.693Z"
     },
     {
       "id": "T-276",

@@ -75,18 +75,30 @@ per-environment cutoffs as arrays (`envCutoff`), and core decides each group of 
 | Missing tests | env_ids exclusion, a round ahead of the cursor, two workers on `heartbeat_runs`, the newest fail kept, a resolved incident ignored (janitor.integration.ts) |
 | Integration tick over every company of the slot | the tick cases hand the janitor only their own companies (`ownCompanies`); the idempotency keys stay across companies (they delete only keys an hour past their expiry) |
 
+## Retention grants (T-329, migration 0004-19)
+
+| Rule | Role | Statement | Guard in the database |
+|---|---|---|---|
+| Sessions, refresh tokens, password reset tokens, pairing codes, email codes: 90 days after they ended (expired, revoked, used or consumed; Q-62) | dozor_system, across accounts | `pruneAccountTokensSql`, along `<table>_ended_idx` | `<table>_delete_ended_only` refuses a row that did not end 90 days ago; SELECT only of `id`, `expires_at` and the end columns. A used (rotated) refresh token has not ended: it stays until it expires or is revoked, because its reuse ends the session |
+| Audit log: 365 days (Q-62 item 3), per company; the newest `service_dep` / `agents.trafficDep` entry per object is kept (T-401) | dozor_system, company named in every statement | `PRUNE_AUDIT_LOG_SQL`, along `audit_log_at_idx` | `audit_log_delete_expired_only`; SELECT only of `org_id, id, action, object_type, object_id, at` |
+| Deploys of an environment archived 31 days ago, with its secret values | dozor_app in the company scope | `PURGE_DEPLOYS_SQL` in the purge step | `deploys_delete_archived_only` refuses dozor_app (the API too) a deploy whose environment is not archived more than 30 days ago |
+
+The outbox is never pruned: finished rows (alerts, mails, webhooks) are kept forever (Q-141, owner). dozor_system deletes realtime rows
+only, as since 0003-92 (`outbox_delete_realtime_only`, unchanged by 0004-19).
+
+Audit rows of the janitor (Q-62 item 5, source and actor `system`): one per incident it closes (`janitor.incident_close`, diff reason
+`orphaned` or `max_open`) and one per purge step that deleted something (`janitor.archived_env_purge`, counts per table). Technical
+retention (rounds, signals, tokens, keys, the audit prune itself) writes none: it removes only what ended, and an audit row per batch
+would grow the log it prunes.
+
 ## Not done (needs grants, a migration or a decision)
 
-- Sessions, refresh tokens, password reset tokens, pairing codes, email codes: no DELETE grant, and their RLS is per account (`self`),
-  so dozor_app cannot reach them without the user id. Needs DELETE (plus SELECT of `id, expires_at, revoked_at, used_at, consumed_at`)
-  for dozor_system, or a policy for a janitor role.
+- `account_audit_log`: no retention yet (no index on `at` across accounts; Q-62 does not name it separately).
 - Company deletion 7 days after `deletion_requested_at` and account deletion (Q-62): dozor_system can read only `orgs.id`; it needs
   SELECT `deletion_requested_at` and DELETE on `orgs` (every tenant table cascades from it? to be checked table by table), and for accounts
   DELETE on `users` plus the pseudonym rewrite of audit entries, which today nobody may UPDATE.
-- Archived environments: `deploys` (dozor_app has no DELETE), the 1h and daily aggregates of the results (owner only; raw results are
+- Archived environments: the 1h and daily aggregates of the results (owner only; raw results are
   dropped by the Timescale retention within 30 days anyway), maintenance windows (they have no environment column).
 - The environment row itself: deleting it cascades to `incidents` (and their events), which Q-65 does not list, and needs T-177's scope
   strip first. Not deleted.
-- Outbox: nobody has DELETE on it.
 - Digest and shift reminders: no digest settings table (T-310), no message kind in the notifier, and no table to remember a sent reminder.
-- `audit_log.source` has no `system` value (Q-62 item 5): the janitor writes no audit rows.

@@ -268,6 +268,8 @@ describe('the janitor closings with and without the realtime logger', () => {
     const query = (sql: string, values: readonly unknown[] = []) => {
       calls.push({ sql, values });
       if (sql === ORPHANS_SQL) return Promise.resolve([orphanRow]);
+      // T-329: the audit row of the closing (one per closed incident)
+      if (/^INSERT INTO audit_log/.test(sql)) return Promise.resolve([{ id: '0190a1b2-c3d4-7e5f-8a9b-000000000a01' }]);
       return Promise.resolve(/UPDATE incidents/.test(sql) ? [{ id: INCIDENT }] : []);
     };
     return { query, calls };
@@ -289,7 +291,8 @@ describe('the janitor closings with and without the realtime logger', () => {
         data: { incident_id: INCIDENT, number: NUMBER_PLACEHOLDER, status: 'resolved', severity: 'warning' },
       },
     });
-    expect(on.calls).toHaveLength(3);
+    // the three statements of the closing, then the company lock and the audit row (T-329): no statement more for the realtime event
+    expect(on.calls).toHaveLength(5);
     const off = fake();
     await closeOrphans(off.query, ORG, input);
     expect(off.calls[1]?.sql).toMatch(/^UPDATE incidents /);

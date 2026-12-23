@@ -9,8 +9,17 @@ export const DAY_MS = 86_400_000;
 export const ORPHAN_CLOSE_DAYS = 7;
 /** Q-62 (owner, 2026-12-03): raw results are kept 30 days; decided check_rounds older than that go too (T-050 review I5). */
 export const RAW_RESULTS_RETENTION_MS = 30 * DAY_MS;
-/** Q-62 (decided on the owner's request, 2026-12-03): ended sessions and used or expired tokens are kept 90 days. */
+/**
+ * Q-62 (decided on the owner's request, 2026-12-03): ended sessions and used or expired tokens are kept 90 days. The same window for ack
+ * tokens and invites (company) and, since T-329, for sessions, refresh tokens, password reset tokens, pairing codes and e-mail codes
+ * (accounts), counted from the moment the row ended (expired, revoked, used or consumed, whichever came first).
+ */
 export const ENDED_TOKENS_RETENTION_MS = 90 * DAY_MS;
+/**
+ * Q-62 item 3 (decided on the owner's request, 2026-12-03): the audit log is kept 365 days (T-329). Never shorter: trigger
+ * audit_log_delete_expired_only (migration 0004-19) refuses the janitor any entry younger than that.
+ */
+export const AUDIT_LOG_RETENTION_MS = 365 * DAY_MS;
 /**
  * Q-65: "more than 30 days" after the archive (the restore window, apps/api services/archive.ts) the janitor deletes what belonged to it.
  * 31 days, not 30: the API restore judges isRestorable(archivedAt, now) with the clock of the app taken BEFORE it waits for the lock of
@@ -52,6 +61,9 @@ export interface JanitorParams {
   readonly archivedEnvPurgeAfterMs: number;
   /** Idempotency keys (both tables) are deleted this long after their expires_at (at least a minute, at most a day). */
   readonly idempotencyKeysGraceMs: number;
+  /** Audit entries older than this are deleted (T-329), except the newest agents.trafficDep entry per pair. At least 365 days. */
+  readonly auditLogRetentionMs: number;
+  // No outbox window: finished outbox rows (alerts, mails, webhooks) are kept forever (Q-141); the janitor never deletes one.
 }
 
 /** Every answered value; the wiring adds the open ones (`heartbeatRunsRetentionMs`). */
@@ -63,6 +75,7 @@ export const ANSWERED_JANITOR_PARAMS: Omit<JanitorParams, 'heartbeatRunsRetentio
   endedTokensRetentionMs: ENDED_TOKENS_RETENTION_MS,
   archivedEnvPurgeAfterMs: ARCHIVED_ENV_PURGE_AFTER_MS,
   idempotencyKeysGraceMs: IDEMPOTENCY_KEYS_GRACE_MS,
+  auditLogRetentionMs: AUDIT_LOG_RETENTION_MS,
 });
 
 /** At most 10 years: a window longer than that is a unit mistake (seconds for milliseconds), never a choice. */
@@ -82,9 +95,11 @@ export function checkJanitorParams(params: JanitorParams): JanitorParams {
     ['roundsRetentionMs', wholeIn(params.roundsRetentionMs, DAY_MS, MAX_WINDOW_MS)],
     ['keepNewestRounds', wholeIn(params.keepNewestRounds, KEEP_NEWEST_ROUNDS, 100_000)],
     ['heartbeatRunsRetentionMs', wholeIn(params.heartbeatRunsRetentionMs, DAY_MS, MAX_WINDOW_MS)],
-    ['endedTokensRetentionMs', wholeIn(params.endedTokensRetentionMs, DAY_MS, MAX_WINDOW_MS)],
+    // never shorter than Q-62's 90 days: the triggers of 0004-19 refuse dozor_system a token that ended later, so a shorter window would only fail
+    ['endedTokensRetentionMs', wholeIn(params.endedTokensRetentionMs, ENDED_TOKENS_RETENTION_MS, MAX_WINDOW_MS)],
     ['archivedEnvPurgeAfterMs', wholeIn(params.archivedEnvPurgeAfterMs, ARCHIVED_ENV_PURGE_AFTER_MS, MAX_WINDOW_MS)],
     ['idempotencyKeysGraceMs', wholeIn(params.idempotencyKeysGraceMs, 60_000, DAY_MS)],
+    ['auditLogRetentionMs', wholeIn(params.auditLogRetentionMs, AUDIT_LOG_RETENTION_MS, MAX_WINDOW_MS)],
   ];
   const wrong = fields.find(([, ok]) => !ok);
   if (wrong !== undefined) throw new RangeError(`janitor parameter ${wrong[0]} is missing or out of range`);

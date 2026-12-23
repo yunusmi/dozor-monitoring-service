@@ -193,28 +193,38 @@ export const recorded: Recorded = {
     }
   },
   "functions": {
+    "public.audit_log_delete_expired_only()": "d654768e69c6fd51adf41abc0b831462562ab93dda06bf6a8cb8446c43252467",
     "public.check_check_refs()": "07856de27e64f7a254b471128f8aec11b90c6e429b513c6ece6aa4d532041627",
     "public.check_env_refs()": "a4537597f474a4d65e2a9671c1fd494692355599bb1e6cebc172ee03073f4b69",
     "public.check_secret_refs()": "7a46af7544a39497135efa504827ca168ed666b0290eba5578727cef7e3f77c7",
     "public.check_service_env_address()": "0bf9e5512e9bc4d6d130fe839cb07181c648fa4bca7787c37f216c19fbc9c054",
+    "public.deploys_delete_archived_only()": "8b26358ad0cf9df862aaa5ab899e61a7bc73076e92ea573d3251a344ee5d2f6b",
     "public.idempotency_delete_expired_only()": "7ed305a3a7843ba7a5d4c2568c9c0f7d4d7b11165a6f9aca56c441b3bdbd817e",
+    "public.token_delete_ended_only()": "350cde98ecb18aae09b097a09c8cc7753b31ef4e596fa1e74748de00b3e47857",
     "public.touch_updated_at()": "37fd96382d9b90058484b01ab838e8abfcb66717075a1a0d8400cac7632f06ca"
   },
   "triggers": {
     "account_idempotency_keys.account_idempotency_keys_delete_expired_only": "CREATE TRIGGER account_idempotency_keys_delete_expired_only BEFORE DELETE ON public.account_idempotency_keys FOR EACH ROW WHEN ((old.expires_at >= now())) EXECUTE FUNCTION idempotency_delete_expired_only()",
     "agents.agents_env_refs": "CREATE TRIGGER agents_env_refs BEFORE INSERT OR UPDATE OF env_ids, org_id ON public.agents FOR EACH ROW EXECUTE FUNCTION check_env_refs('env_ids')",
     "api_tokens.api_tokens_env_refs": "CREATE TRIGGER api_tokens_env_refs BEFORE INSERT OR UPDATE OF env_scope, org_id ON public.api_tokens FOR EACH ROW EXECUTE FUNCTION check_env_refs('env_scope')",
+    "audit_log.audit_log_delete_expired_only": "CREATE TRIGGER audit_log_delete_expired_only BEFORE DELETE ON public.audit_log FOR EACH ROW WHEN (((old.at >= (now() - '365 days'::interval)) OR ((old.object_type = 'service_dep'::text) AND (old.action = 'agents.trafficDep'::text)))) EXECUTE FUNCTION audit_log_delete_expired_only()",
     "checks.checks_refs": "CREATE TRIGGER checks_refs BEFORE INSERT OR UPDATE OF org_id, service_id, kind, env_ids, run_from ON public.checks FOR EACH ROW EXECUTE FUNCTION check_check_refs()",
     "checks.checks_touch": "CREATE TRIGGER checks_touch BEFORE UPDATE ON public.checks FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
+    "deploys.deploys_delete_archived_only": "CREATE TRIGGER deploys_delete_archived_only BEFORE DELETE ON public.deploys FOR EACH ROW EXECUTE FUNCTION deploys_delete_archived_only()",
+    "email_codes.email_codes_delete_ended_only": "CREATE TRIGGER email_codes_delete_ended_only BEFORE DELETE ON public.email_codes FOR EACH ROW WHEN ((LEAST(old.expires_at, old.consumed_at) >= (now() - '90 days'::interval))) EXECUTE FUNCTION token_delete_ended_only()",
     "idempotency_keys.idempotency_keys_delete_expired_only": "CREATE TRIGGER idempotency_keys_delete_expired_only BEFORE DELETE ON public.idempotency_keys FOR EACH ROW WHEN ((old.expires_at >= now())) EXECUTE FUNCTION idempotency_delete_expired_only()",
     "invites.invites_env_refs": "CREATE TRIGGER invites_env_refs BEFORE INSERT OR UPDATE OF env_scope, org_id ON public.invites FOR EACH ROW EXECUTE FUNCTION check_env_refs('env_scope')",
     "memberships.memberships_env_refs": "CREATE TRIGGER memberships_env_refs BEFORE INSERT OR UPDATE OF env_scope, org_id ON public.memberships FOR EACH ROW EXECUTE FUNCTION check_env_refs('env_scope')",
     "org_settings.org_settings_touch": "CREATE TRIGGER org_settings_touch BEFORE UPDATE ON public.org_settings FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "orgs.orgs_touch": "CREATE TRIGGER orgs_touch BEFORE UPDATE ON public.orgs FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
+    "pairing_codes.pairing_codes_delete_ended_only": "CREATE TRIGGER pairing_codes_delete_ended_only BEFORE DELETE ON public.pairing_codes FOR EACH ROW WHEN ((LEAST(old.expires_at, old.used_at) >= (now() - '90 days'::interval))) EXECUTE FUNCTION token_delete_ended_only()",
+    "password_reset_tokens.password_reset_tokens_delete_ended_only": "CREATE TRIGGER password_reset_tokens_delete_ended_only BEFORE DELETE ON public.password_reset_tokens FOR EACH ROW WHEN ((LEAST(old.expires_at, old.used_at) >= (now() - '90 days'::interval))) EXECUTE FUNCTION token_delete_ended_only()",
+    "refresh_tokens.refresh_tokens_delete_ended_only": "CREATE TRIGGER refresh_tokens_delete_ended_only BEFORE DELETE ON public.refresh_tokens FOR EACH ROW WHEN ((LEAST(old.expires_at, old.revoked_at) >= (now() - '90 days'::interval))) EXECUTE FUNCTION token_delete_ended_only()",
     "secret_values.secret_values_touch": "CREATE TRIGGER secret_values_touch BEFORE UPDATE OF value_enc ON public.secret_values FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "secrets.secrets_refs": "CREATE TRIGGER secrets_refs BEFORE INSERT OR UPDATE OF org_id, used_by ON public.secrets FOR EACH ROW EXECUTE FUNCTION check_secret_refs()",
     "secrets.secrets_touch": "CREATE TRIGGER secrets_touch BEFORE UPDATE ON public.secrets FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "service_envs.service_envs_address": "CREATE TRIGGER service_envs_address BEFORE INSERT OR UPDATE OF org_id, service_id, env_id, address_via ON public.service_envs FOR EACH ROW EXECUTE FUNCTION check_service_env_address()",
+    "sessions.sessions_delete_ended_only": "CREATE TRIGGER sessions_delete_ended_only BEFORE DELETE ON public.sessions FOR EACH ROW WHEN ((LEAST(old.expires_at, old.revoked_at) >= (now() - '90 days'::interval))) EXECUTE FUNCTION token_delete_ended_only()",
     "user_credentials.user_credentials_touch": "CREATE TRIGGER user_credentials_touch BEFORE UPDATE ON public.user_credentials FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "user_notification_settings.user_notification_settings_touch": "CREATE TRIGGER user_notification_settings_touch BEFORE UPDATE ON public.user_notification_settings FOR EACH ROW EXECUTE FUNCTION touch_updated_at()",
     "users.users_touch": "CREATE TRIGGER users_touch BEFORE UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION touch_updated_at()"
@@ -235,5 +245,6 @@ export const migrations: Readonly<Record<string, string>> = {
   "0004-11-invite-teams.cjs": "e45fbddc412bfdb8476bb2a085169603438ee68079a95b8b1e7a1e4dde390502",
   "0004-13-check-cloud-pause.cjs": "d48908079a965fd3789933272879ed379c2f81ad32072d552934d360563c5ab0",
   "0004-14-environments-own-read.cjs": "2012eb0ce5573a0372ad48d48225096b949e7b104da56beb4336c710e5d80289",
-  "0004-17-user-notification-settings.cjs": "891d6a9c6a44bf7c5962f7e4721677b0fc27a0e5f96d8fab9f6965932ea12034"
+  "0004-17-user-notification-settings.cjs": "891d6a9c6a44bf7c5962f7e4721677b0fc27a0e5f96d8fab9f6965932ea12034",
+  "0004-19-retention-grants.cjs": "780f2ec2ffb3ce923fa28cf35f0ea46ed8f74fd344e59c4fb2dcec9ee2f020ad"
 };

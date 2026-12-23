@@ -1,5 +1,7 @@
 // The limit of successful /me password changes (T-448): the windows themselves and their settings. The route (refusal before the work,
-// the change rolled back when a window is spent at the end, the letter of every change) is me.integration.ts.
+// nothing written and no password try taken when a window is spent at the count, the letter of every change) is me.integration.ts.
+// The settings (AUTH_PASSWORD_CHANGES_* of auth/settings.ts) are tested here on purpose: this route is their only reader, and the
+// tests of a limit and of the variables that set it stay together (T-450 kept them here).
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../app/errors.ts';
 import type { AddressedRequest } from '../../app/rate-limit.ts';

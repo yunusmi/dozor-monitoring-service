@@ -4,7 +4,8 @@ import { Module, type Provider, type Type } from '@nestjs/common';
 import type { ApiModuleDefinition } from '../../app/index.ts';
 import { authSettingsFromEnv } from '../auth/settings.ts';
 import { subscriptionMailLimitsFromEnv } from '../public/settings.ts';
-import { type ChannelTester, channelTestMailSlotsFromEnv, ProductionChannelTester } from './channel-test.ts';
+import { channelTestMailSlotsFromEnv } from '../mail/shares.ts';
+import { type ChannelTester, ProductionChannelTester } from './channel-test.ts';
 import { ChannelsController } from './channels.controller.ts';
 import { DocumentsController } from './documents.controller.ts';
 import { RulesController } from './rules.controller.ts';
@@ -63,7 +64,7 @@ export function alertingModule(parts: AlertingParts): Type<unknown> {
 
 /**
  * T-446: CHANNEL_TEST_MAIL_SLOTS of the process, checked with the other shares of the one mailer (STATUS_MAIL_SLOTS and the sign-in
- * slots of the same environment, mail/mailer.ts checkMailerShares): a sum over the mailer refuses to start here, whether or not the
+ * slots of the same environment, mail/shares.ts checkProcessMailerShares): a sum over the mailer refuses to start here, whether or not the
  * public module (which runs the same check) is loaded. Throws a message that names the variables, never a value.
  */
 export function processChannelTestMailSlots(env: Readonly<Record<string, string | undefined>>): number {

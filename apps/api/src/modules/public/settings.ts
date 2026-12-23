@@ -1,7 +1,7 @@
 // Settings and limits of the public status API. Everything without a product decision is a parameter here (one place, README).
 import type { RateLimit } from '../../app/rate-limit.ts';
 import type { SmtpSettings } from '../auth/settings.ts';
-import { checkMailerShares, PROCESS_MAILER_SLOTS } from '../mail/mailer.ts';
+import { checkProcessMailerShares, PROCESS_MAILER_SLOTS } from '../mail/shares.ts';
 import { type TelegramWebhookSettings, telegramSettingsFromEnv } from '../telegram/settings.ts';
 import { readLinkKeys } from './links.ts';
 
@@ -78,7 +78,7 @@ export interface SignInMailSlots {
 
 /**
  * T-446: the other shares of the process mailer besides subscription mail: sign-in, and the test letters of alerting e-mail channels
- * (`channelTest`, CHANNEL_TEST_MAIL_SLOTS of alerting/channel-test.ts). Given by the caller (module.ts `processPublicSettings`).
+ * (`channelTest`, CHANNEL_TEST_MAIL_SLOTS of mail/shares.ts). Given by the caller (module.ts `processPublicSettings`).
  */
 export interface OtherMailShares extends SignInMailSlots {
   readonly channelTest: number;
@@ -126,15 +126,11 @@ export function subscriptionMailLimitsFromEnv(env: Readonly<Record<string, strin
 
 /**
  * Throws unless the slots of subscription mail, of sign-in and of channel tests, each a whole number of at least 1, together fit in the
- * mailer (NaN or a fraction never passes; mail/mailer.ts checkMailerShares). The message names the four variables, never a value.
+ * mailer (NaN or a fraction never passes; the table of mail/shares.ts checkProcessMailerShares). The message names the four variables,
+ * never a value.
  */
 export function checkMailerShare(limits: SubscriptionMailLimits, others: OtherMailShares): void {
-  checkMailerShares([
-    { variable: 'STATUS_MAIL_SLOTS', slots: limits.slots },
-    { variable: 'AUTH_MAIL_UNCONFIRMED_SLOTS', slots: others.unconfirmed },
-    { variable: 'AUTH_MAIL_ACCOUNT_SLOTS', slots: others.account },
-    { variable: 'CHANNEL_TEST_MAIL_SLOTS', slots: others.channelTest },
-  ]);
+  checkProcessMailerShares({ status: limits.slots, unconfirmed: others.unconfirmed, account: others.account, channelTest: others.channelTest });
 }
 
 /** Throws unless `limits` are within the bounds of subscriptionMailLimitsFromEnv (NaN, 0, fractions, too many slots: never fail open). */

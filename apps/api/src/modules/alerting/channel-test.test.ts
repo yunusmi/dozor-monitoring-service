@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { readChannelTest } from '../../../../worker/src/notifier/channel-test/payload.ts';
 import { PROCESS_MAILER_SLOTS, SMTP_MAILER, type SmtpTransport } from '../mail/mailer.ts';
 import { processMail } from '../mail/module.ts';
+import { channelTestMailSlotsFromEnv } from '../mail/shares.ts';
 import { CHANNEL_TESTER } from './tokens.ts';
 import { apiModule, processChannelTestMailSlots } from './module.ts';
 import { TEST_ALL } from './channels-test-all.ts';
@@ -14,7 +15,6 @@ import type { RegisterResult } from './telegram.ts';
 import {
   CHANNEL_TEST_MAIL,
   channelAddresses,
-  channelTestMailSlotsFromEnv,
   TEST_CAPS,
   TEST_COOLDOWN,
   EMAIL_TEST_TEXT,
@@ -77,6 +77,42 @@ describe('ProductionChannelTester network', () => {
     const open = network({ 'A own.example.com': ['93.184.216.7'] });
     await new ProductionChannelTester({ env: {}, direct: open.direct, dialer: open.dialer }).test(webhook('https://own.example.com/in'), live());
     expect(open.dialled).toEqual(['93.184.216.7']);
+  });
+
+  it('T-450: reaches the ports of NOTIFIER_WEBHOOK_PORTS like the worker (any by default); refuses others naming the allowed ones', async () => {
+    const zone = { 'A hooks.example.com': ['93.184.215.14'] };
+    const dialled: string[] = [];
+    const dialer: Dialer = {
+      dial: (target) => {
+        dialled.push(`${target.address}:${target.port}`);
+        return Promise.reject(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }));
+      },
+    };
+    const tester = (env: Readonly<Record<string, string>>) => new ProductionChannelTester({ env, direct: network(zone).direct, dialer });
+
+    // The default is the worker's: a webhook on 8443 is reached (it was refused before T-450, though the worker delivers to it).
+    expect(await tester({}).test(webhook('https://hooks.example.com:8443/in'), live())).toEqual({ ok: false, error: TEST_ERRORS.unreachable });
+    expect(dialled).toEqual(['93.184.215.14:8443']);
+
+    const only443 = tester({ NOTIFIER_WEBHOOK_PORTS: '443' });
+    const refused443 = 'the address of the webhook is not allowed for a test (https on port 443 to a public address only)';
+    expect(await only443.test(webhook('https://hooks.example.com:8443/in'), live())).toEqual({ ok: false, error: refused443 });
+    expect(await only443.test(webhook('https://hooks.example.com/in'), live())).toEqual({ ok: false, error: TEST_ERRORS.unreachable });
+    expect(dialled).toEqual(['93.184.215.14:8443', '93.184.215.14:443']);
+
+    const listed = tester({ NOTIFIER_WEBHOOK_PORTS: ' 443, 8000-8100 ' });
+    expect(await listed.test(webhook('https://hooks.example.com:8100/in'), live())).toEqual({ ok: false, error: TEST_ERRORS.unreachable });
+    expect(await listed.test(webhook('https://hooks.example.com:8101/in'), live())).toEqual({
+      ok: false,
+      error: 'the address of the webhook is not allowed for a test (https on ports 443, 8000-8100 to a public address only)',
+    });
+    expect(dialled.at(-1)).toBe('93.184.215.14:8100');
+    expect(dialled).toHaveLength(3);
+  });
+
+  it('T-450: a malformed NOTIFIER_WEBHOOK_PORTS makes no tester, naming the variable, never the value', () => {
+    expect(() => new ProductionChannelTester({ env: { NOTIFIER_WEBHOOK_PORTS: 'banana-split' } })).toThrow(/^NOTIFIER_WEBHOOK_PORTS: ports are 1\.\.65535$/);
+    expect(() => new ProductionChannelTester({ env: { NOTIFIER_WEBHOOK_PORTS: '9000-8000' } })).toThrow(/NOTIFIER_WEBHOOK_PORTS/);
   });
 
   it('does not start in production without the deny list', () => {

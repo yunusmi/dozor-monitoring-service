@@ -122,7 +122,8 @@ NOTIFIER_WEBHOOK=
 NOTIFIER_TELEGRAM=
 # Схемы адресов вебхуков: https или https,http. Пусто: https.
 NOTIFIER_WEBHOOK_SCHEMES=
-# Порты вебхуков: any или список вида 443,8443,9000-9100. Пусто: any.
+# Порты вебхуков: any или список вида 443,8443,9000-9100. Пусто: any. Читают и worker (доставка), и API (тест канала, T-450):
+# тест разрешает те же порты, что и доставка. Неверное значение не даёт запуститься обоим.
 NOTIFIER_WEBHOOK_PORTS=
 # Дополнительные сети, куда вебхуки не ходят, CIDR через запятую. Пусто: только встроенный список и CLOUD_PROBE_DENY_CIDRS.
 NOTIFIER_WEBHOOK_DENY_CIDRS=

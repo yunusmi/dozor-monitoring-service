@@ -13,7 +13,7 @@
 // Without SMTP_URL no mail is sent (codes, reset links): the API logs `auth.mail_not_configured` with the kind of mail only.
 // Without the OAuth variables of a provider its sign-in answers not_found.
 import type { OAUTH_PROVIDERS } from '@dozor/contracts/auth';
-import { PROCESS_MAILER_SLOTS } from '../mail/mailer.ts';
+import { PROCESS_MAILER_SLOTS } from '../mail/shares.ts';
 
 export type OAuthProviderName = (typeof OAUTH_PROVIDERS)[number];
 
@@ -84,12 +84,12 @@ export interface AuthMailLimits {
 }
 
 /**
- * The concurrent sends of the one mailer of the process, defined once in modules/mail/mailer.ts (T-446) and re-exported here. The slots
- * of the two audiences together stay within it, so the mail of unconfirmed addresses never holds a slot the mail of accounts could use.
- * Status page subscription mail (modules/public, STATUS_MAIL_SLOTS) and alerting channel-test e-mail (CHANNEL_TEST_MAIL_SLOTS) have
+ * The concurrent sends of the one mailer of the process, defined once in modules/mail/shares.ts (T-446, T-450) and re-exported here. The
+ * slots of the two audiences together stay within it, so the mail of unconfirmed addresses never holds a slot the mail of accounts could
+ * use. Status page subscription mail (modules/public, STATUS_MAIL_SLOTS) and alerting channel-test e-mail (CHANNEL_TEST_MAIL_SLOTS) have
  * shares of their own of the same mailer; the public and alerting modules refuse to start when the four shares together exceed the
- * mailer (mail/mailer.ts checkMailerShares, T-439/T-446), so with the defaults (2 + 4 + 1 + 1 = 8) neither other sender can make the
- * mailer refuse a code or a reset link as `busy`.
+ * mailer (mail/shares.ts checkProcessMailerShares, T-439/T-446), so with the defaults (2 + 4 + 1 + 1 = 8) neither other sender can make
+ * the mailer refuse a code or a reset link as `busy`.
  */
 export { PROCESS_MAILER_SLOTS };
 

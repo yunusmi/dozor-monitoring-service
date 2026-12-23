@@ -4,7 +4,8 @@
 // text, an address or a status of the target.
 //
 // What a test does per type (INTERIM, see README.md):
-//  - webhook: one POST, SSRF-safe with the HTTP checker of @dozor/checkers (public addresses only, https on 443, no redirects, the name
+//  - webhook: one POST, SSRF-safe with the HTTP checker of @dozor/checkers (public addresses only, https on the ports of
+//    NOTIFIER_WEBHOOK_PORTS like the worker's deliveries, T-450 webhook-ports.ts; any port by default), no redirects, the name
 //    resolved through the public resolvers of the cloud, never the resolver of the API machine, and checked on every DNS answer,
 //    Dozor's own addresses refused: CLOUD_PROBE_RESOLVERS, CLOUD_PROBE_DENY_CIDRS, T-203/T-355), headers `X-Dozor-Event: test`, `X-Dozor-Delivery: dozor-test-<uuid>` and, with a secret, the
 //    signature of the worker's scheme over an EMPTY body (the checker sends no body). 2xx is ok.
@@ -35,9 +36,11 @@ import {
 } from '@dozor/checkers/cloud';
 import type { ProbeCaps } from '../../app/index.ts';
 import { cloudProbeSettings } from '../checks/probe.ts';
-import { PROCESS_MAILER_SLOTS, type SmtpTransport } from '../mail/mailer.ts';
+import type { SmtpTransport } from '../mail/mailer.ts';
+import { CHANNEL_TEST_MAIL_SHARE } from '../mail/shares.ts';
 import type { Tenant } from './store.ts';
 import { type RegisterFailure, type RegisterResult, type SendFailure, sendTelegramTest, type TelegramChat, type TelegramSendOptions } from './telegram.ts';
+import { WEBHOOK_PORTS_DEFAULT, webhookPortsFromEnv, webhookRefusal } from './webhook-ports.ts';
 
 /** A company bot and the chat of its channel (telegram.ts telegramChatOf); the token is read in step 1. */
 export interface TelegramBotTarget {
@@ -81,7 +84,11 @@ export const TEST_TIMEOUT_MS = 10_000;
 export const TEST_CAPS: ProbeCaps = Object.freeze({ name: 'channels.test', perProcess: 4, perCompany: 2, perCaller: 1, timeoutMs: TEST_TIMEOUT_MS + 1_000 });
 
 export const TEST_ERRORS = Object.freeze({
-  refused: 'the address of the webhook is not allowed for a test (https on port 443 to a public address only)',
+  /**
+   * The refusal of a webhook address with the default NOTIFIER_WEBHOOK_PORTS (any port). A tester answers `webhookRefusal` of ITS
+   * ports, which names them (exactly 443: the sentence of before T-450).
+   */
+  refused: webhookRefusal(WEBHOOK_PORTS_DEFAULT),
   unreachable: 'the webhook did not answer',
   status: 'the webhook answered with a status other than 2xx',
   unsupported: 'a test of this channel type is not available yet',
@@ -159,32 +166,16 @@ export function telegramSendError(reason: SendFailure): TestResult {
 export const TEST_COOLDOWN = Object.freeze({ cooldownMs: 60_000, maxCooldowns: 10_000 });
 
 /**
- * T-446 PLACEHOLDER (open, like the other limits; Q-72): the share of channel tests in the one mailer of the process (mail/mailer.ts
- * PROCESS_MAILER_SLOTS): at most `slots` test letters are being sent at once (CHANNEL_TEST_MAIL_SLOTS, 1..maxSlots). The letters of one
- * test go one after the other, so a test holds one send from its first letter to its last. 1 of the 8 sends: 2 unconfirmed + 4 account
- * (sign-in, T-434) + 1 status pages (T-439) + 1 here, so the mailer never refuses a code or a reset link as `busy` because of tests. A
- * test without a free send waits for one within its own TEST_TIMEOUT_MS, in a list of at most `maxWaiting` (TEST_CAPS.perProcess 4 slots
- * x the 4 channels a test-all slot tests at once, channels-test-all.ts TEST_ALL), so the e-mail channels of one test-all take turns
- * instead of failing at once; a test still without one answers TEST_ERRORS.mailBusy and has sent nothing (its cooldown is not taken).
+ * T-446 PLACEHOLDER (open, like the other limits; Q-72): the share of channel tests in the one mailer of the process (mail/shares.ts
+ * CHANNEL_TEST_MAIL_SHARE, read by `channelTestMailSlotsFromEnv` there since T-450): at most `slots` test letters are being sent at
+ * once (CHANNEL_TEST_MAIL_SLOTS, 1..maxSlots). The letters of one test go one after the other, so a test holds one send from its first
+ * letter to its last. 1 of the 8 sends: 2 unconfirmed + 4 account (sign-in, T-434) + 1 status pages (T-439) + 1 here, so the mailer
+ * never refuses a code or a reset link as `busy` because of tests. A test without a free send waits for one within its own
+ * TEST_TIMEOUT_MS, in a list of at most `maxWaiting` (TEST_CAPS.perProcess 4 slots x the 4 channels a test-all slot tests at once,
+ * channels-test-all.ts TEST_ALL), so the e-mail channels of one test-all take turns instead of failing at once; a test still without
+ * one answers TEST_ERRORS.mailBusy and has sent nothing (its cooldown is not taken).
  */
-export const CHANNEL_TEST_MAIL = Object.freeze({ slots: 1, maxSlots: PROCESS_MAILER_SLOTS / 2, maxWaiting: 16 });
-
-/**
- * CHANNEL_TEST_MAIL_SLOTS (PROVISIONAL name, Q-24, like the other mail shares): a whole number from 1 to CHANNEL_TEST_MAIL.maxSlots,
- * CHANNEL_TEST_MAIL.slots when absent or blank. Anything else (a sign, a fraction, 0, a word) refuses to start; the message names the
- * variable, never its value. The sum with the other shares of the mailer is checked by the modules (alerting/module.ts,
- * public/module.ts).
- */
-export function channelTestMailSlotsFromEnv(env: Readonly<Record<string, string | undefined>>): number {
-  const value = env['CHANNEL_TEST_MAIL_SLOTS'];
-  if (value === undefined || value.trim() === '') return CHANNEL_TEST_MAIL.slots;
-  const text = value.trim();
-  const number = /^\d{1,9}$/.test(text) ? Number(text) : Number.NaN;
-  if (!(number >= 1 && number <= CHANNEL_TEST_MAIL.maxSlots)) {
-    throw new TypeError(`CHANNEL_TEST_MAIL_SLOTS: a whole number from 1 to ${CHANNEL_TEST_MAIL.maxSlots}`);
-  }
-  return number;
-}
+export const CHANNEL_TEST_MAIL = Object.freeze({ ...CHANNEL_TEST_MAIL_SHARE, maxWaiting: 16 });
 
 interface ShareWaiter {
   readonly grant: () => void;
@@ -417,7 +408,10 @@ export function testHeaders(secret: Hidden<string> | null, nowMs: number, delive
 
 /** What a tester reaches the outside with; the running API gives none (the cloud probe settings of the process, real sockets). */
 export interface TesterNetwork {
-  /** The environment of the cloud probe settings (cloudProbeSettings of checks/probe.ts); default process.env. */
+  /**
+   * The environment of the cloud probe settings (cloudProbeSettings of checks/probe.ts) and of the webhook ports (NOTIFIER_WEBHOOK_PORTS,
+   * webhook-ports.ts, T-450); default process.env. A malformed value of either: the tester is not made.
+   */
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** What the public resolvers are asked over (default the c-ares transport of the checkers); tests give a fake. */
   readonly direct?: DnsTransport;
@@ -435,7 +429,7 @@ export interface TesterMail {
   /** The cooldown of email and Telegram tests, by channel id. Default: a TestCooldown of TEST_COOLDOWN.cooldownMs for this tester. */
   readonly cooldown?: TestCooldown;
   /**
-   * T-446: the sends of the mailer this tester's letters may hold at once (CHANNEL_TEST_MAIL_SLOTS, `channelTestMailSlotsFromEnv`);
+   * T-446: the sends of the mailer this tester's letters may hold at once (CHANNEL_TEST_MAIL_SLOTS, mail/shares.ts);
    * default CHANNEL_TEST_MAIL.slots. Not a whole number of at least 1: the tester is not made.
    */
   readonly slots?: number;
@@ -447,6 +441,8 @@ export class ProductionChannelTester implements ChannelTester {
   readonly #mail: SmtpTransport | null;
   readonly #cooldown: TestCooldown;
   readonly #share: TestMailShare;
+  /** The refusal of a webhook address, naming the ports of this tester (webhook-ports.ts webhookRefusal). */
+  readonly #refused: string;
 
   constructor(network: TesterNetwork = {}, mail: TesterMail = { transport: null }) {
     this.#telegramOptions = network.telegram ?? {};
@@ -454,13 +450,16 @@ export class ProductionChannelTester implements ChannelTester {
     this.#cooldown = mail.cooldown ?? new TestCooldown(TEST_COOLDOWN.cooldownMs);
     this.#share = new TestMailShare(mail.slots ?? CHANNEL_TEST_MAIL.slots);
     // NODE_ENV=production without CLOUD_PROBE_DENY_CIDRS does not start (as the test runs of checks/probe.ts)
-    const cloud = cloudProbeSettings(network.env ?? process.env);
+    const env = network.env ?? process.env;
+    const cloud = cloudProbeSettings(env);
+    const ports = webhookPortsFromEnv(env);
+    this.#refused = webhookRefusal(ports);
     this.#env = Object.freeze<ProbeEnv>({
       clock: systemClock,
       // names go to the public resolvers, never to the resolver of the API machine
       dns: cloudDnsTransport(cloud, network.direct ?? nodeDnsTransport),
       dialer: network.dialer ?? nodeDialer,
-      policy: createNetworkPolicy({ addresses: { kind: 'public_only' }, denyCidrs: [...cloud.denyCidrs], ports: [443] }),
+      policy: createNetworkPolicy({ addresses: { kind: 'public_only' }, denyCidrs: [...cloud.denyCidrs], ports }),
       families: [4, 6],
       hideForbiddenNames: true,
       trust: { kind: 'system' },
@@ -530,7 +529,7 @@ export class ProductionChannelTester implements ChannelTester {
 
   async #webhook(request: Extract<TestRequest, { type: 'webhook' }>, signal: AbortSignal): Promise<TestResult> {
     const split = splitUrl(request.url);
-    if (split === null) return { ok: false, error: TEST_ERRORS.refused };
+    if (split === null) return { ok: false, error: this.#refused };
     let headers;
     try {
       headers = testHeaders(request.secret, Date.now(), `dozor-test-${randomUUID()}`);
@@ -542,13 +541,16 @@ export class ProductionChannelTester implements ChannelTester {
       { ...split, method: 'POST', headers, expect: { status: '2xx' } },
       { ...WEBHOOK_OPTIONS, timeoutMs: TEST_TIMEOUT_MS, signal: AbortSignal.any([signal, AbortSignal.timeout(TEST_TIMEOUT_MS)]) },
     );
-    return webhookResult(result.kind, result.kind === 'response' ? result.status : null);
+    return webhookResult(result.kind, result.kind === 'response' ? result.status : null, this.#refused);
   }
 }
 
-/** The answer of a webhook test from what the checker gave: nothing of the target but the class of the outcome. */
-export function webhookResult(kind: string, status: number | null): TestResult {
+/**
+ * The answer of a webhook test from what the checker gave: nothing of the target but the class of the outcome. `refused`: the
+ * sentence of a refused address (the tester's, naming its ports; default TEST_ERRORS.refused).
+ */
+export function webhookResult(kind: string, status: number | null, refused: string = TEST_ERRORS.refused): TestResult {
   if (kind === 'response' && status !== null) return status >= 200 && status < 300 ? { ok: true, error: null } : { ok: false, error: TEST_ERRORS.status };
-  if (kind === 'refused') return { ok: false, error: TEST_ERRORS.refused };
+  if (kind === 'refused') return { ok: false, error: refused };
   return { ok: false, error: TEST_ERRORS.unreachable };
 }

@@ -228,3 +228,4 @@ Full texts of Q-NN are in `.claude/tasks/roadmap.json` (`questions`; 102 of 122 
 
 ## T-329 (retention)
 - Q-141: how long finished outbox rows (sent alerts, mails, webhooks; the delivery log) are kept. The spec gives no number; the janitor prunes nothing until it is set (`outboxRetentionMs`). Recommendation: 30 days (the same as raw check results, Q-62), enough to investigate a missed alert.
+  **Answered 2026-12-23: keep forever** (lists are paginated). T-329 removes outbox pruning; dozor_system gets no right to delete finished outbox rows.

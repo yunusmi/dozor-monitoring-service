@@ -282,7 +282,7 @@
 | T-434 | Mail abuse limits on public auth routes (found during T-121): a per-client window shared by signup, verify-email resend and password forgot, a global budget for mail to new addresses, and the same ti… | backend |  | 🔍 IN_REVIEW |  |  |
 | T-437 | Manual incidents read the escalation policy in one statement (found during the T-275 review): apps/api incidents/policy.ts readPolicy still reads head and steps in two statements, so a concurrent PAT… | backend |  | 🔍 IN_REVIEW |  |  |
 | T-438 | Cluster-wide mail budget in Redis for auth mail (found during T-434 review): the per-process budget becomes shared across API replicas; needs a Redis connection in apps/api (Q-146) | backend | T-434 | ⛔ BLOCKED |  | Q-146: Redis client in apps/api is a new dependency for the package |
-| T-439 | Cap status-page subscription mail (found during T-434 review): public/mail.ts has no per-process share and no global budget, so it can take all mailer slots and mail strangers at 20 per client per ho… | backend | T-435 | ⬜ TODO |  |  |
+| T-439 | Cap status-page subscription mail (found during T-434 review): public/mail.ts has no per-process share and no global budget, so it can take all mailer slots and mail strangers at 20 per client per ho… | backend | T-435 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

@@ -16347,9 +16347,12 @@
         "T-435"
       ],
       "owns": [
-        "apps/api/src/modules/public/mail.ts"
+        "apps/api/src/modules/public/mail.ts",
+        "apps/api/src/modules/public/settings.ts",
+        "apps/api/src/modules/public/mail.test.ts",
+        "apps/api/src/modules/public/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "subscription mail has its own slot share and hourly budget",
         "account mail keeps a free slot",
@@ -16359,8 +16362,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T16:25:39.834Z"
     }
   ]
 }

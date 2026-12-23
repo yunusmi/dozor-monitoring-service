@@ -15771,7 +15771,7 @@
         "packages/database/src/models/ops/recorded.ts",
         "apps/worker/src/notifier/account/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "outbox_kind_check allows ownership_email and telegram_moved_email; CHECKs pin each payload: ownership_email {v, recipient in (previous_owner,new_owner), previousOwnerId, newOwnerId, locale in (ru,en)}; telegram_moved_email {v, userId, locale} (no Telegram id, no address)",
         "OUTBOX_KINDS has both; up/down/up tested with the catalog recorded",
@@ -15842,6 +15842,34 @@
       "blockers": [
         "owner question Q-139 (how the rotation anchor moves when the handover changes)"
       ],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-430",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Wire the account mail sender into the worker (found during T-427): NotifierDeps.accountMail and the consumer handler in notifier/core/index.ts, AccountMailSender built in worker.ts senders() when e-mail is configured",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-427",
+        "T-372"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/index.ts",
+        "apps/worker/src/worker.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "ownership_email and telegram_moved_email rows are sent by a worker with e-mail configured",
+        "without e-mail they wait like invite rows",
+        "a wiring test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null

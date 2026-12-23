@@ -16558,7 +16558,9 @@
         "apps/web/src/app/public.ts",
         "apps/web/src/features/auth/VerifyEmailPage.tsx",
         "apps/web/src/features/auth/*.test.tsx",
-        "apps/web/src/features/imports/messages.ts"
+        "apps/web/src/features/imports/messages.ts",
+        "apps/web/src/features/imports/imports.test.tsx",
+        "apps/web/src/features/onboarding/DiscoveredCard.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

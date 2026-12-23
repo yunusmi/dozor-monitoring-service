@@ -148,9 +148,21 @@ describe('R1 screen', () => {
     expect((await screen.findByRole('link', { name: 'Политики эскалации' })).getAttribute('href')).toBe('/settings/escalation');
   });
 
+  it('the two tabs are a navigation of two pages: «Расписания» is marked as the current page, the policies are a link', async () => {
+    await open();
+    const nav = screen.getByRole('navigation', { name: 'Разделы дежурств' });
+    const current = within(nav).getByText('Расписания');
+    expect(current.getAttribute('aria-current')).toBe('page');
+    expect(within(nav).getByRole('link', { name: 'Политики эскалации' }).getAttribute('href')).toBe('/settings/escalation');
+    // the tab of this page is not a link to itself
+    expect(within(nav).getAllByRole('link')).toHaveLength(1);
+  });
+
   it('the policies tab in English', async () => {
     await open({ role: 'owner', locale: 'en' });
-    expect(screen.getByRole('link', { name: 'Escalation policies' })).toBeTruthy();
+    const nav = screen.getByRole('navigation', { name: 'On-call sections' });
+    expect(within(nav).getByRole('link', { name: 'Escalation policies' })).toBeTruthy();
+    expect(within(nav).getByText('Schedules').getAttribute('aria-current')).toBe('page');
   });
 
   it('shows four rows, the now line, the person on call and the schedule tags', async () => {
@@ -196,6 +208,47 @@ describe('R1 screen', () => {
     fail = false;
     fireEvent.click(retry);
     await screen.findByRole('list', { name: 'Итог' });
+  });
+
+  describe('a failed re-read keeps the data on screen and says so (T-386)', () => {
+    const primaryOnly = { ...SCHEDULE, layers: SCHEDULE.layers.filter((l) => l.kind === 'primary') };
+    /** Opens the screen, then saves a new order: the save reads the data of the screen again, and `failure` answers that re-read. */
+    async function reReadWith(action: 'list' | 'people', failure: Error) {
+      let fail: Error | null = null;
+      const source = createFakeOnCallSource([primaryOnly], SAMPLE_PEOPLE, { now: clock, fail: (a) => (a === action ? fail : null) });
+      await renderOnCall(source, OWNER, clock);
+      await screen.findByRole('list', { name: 'Итог' });
+      const regions = [...document.querySelectorAll('[role="status"]')];
+      fail = failure;
+      fireEvent.click(screen.getByRole('button', { name: 'Сдвинуть Аня Ковалёва позже' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Сохранить ротацию' }));
+      await waitFor(() => expect(source.calls.filter((c) => c === action).length).toBeGreaterThan(1));
+      return { regions, heal: () => { fail = null; } };
+    }
+
+    it('a server failure: the board stays, a quiet notice with a retry; the retry reads again and the notice goes', async () => {
+      const { regions, heal } = await reReadWith('list', new ApiError({ code: 'rate_limited', status: 429, message: 'x' }));
+      const text = await screen.findByText('Не удалось обновить данные: показаны загруженные ранее.');
+      expect(screen.getByRole('list', { name: 'Итог' })).toBeTruthy();
+      // a warning in a polite live region that was there before (empty), never an alert
+      const region = text.closest('[role="status"]');
+      expect(regions).toContain(region);
+      expect(text.closest('.dz-banner')?.className).toBe('dz-banner');
+      expect(screen.queryByRole('alert')).toBeNull();
+      heal();
+      fireEvent.click(within(region as HTMLElement).getByRole('button', { name: 'Обновить расписания ещё раз' }));
+      await waitFor(() => expect(screen.queryByText('Не удалось обновить данные: показаны загруженные ранее.')).toBeNull());
+      expect(region?.isConnected).toBe(true);
+      expect(region?.textContent).toBe('');
+      expect(screen.getByRole('list', { name: 'Итог' })).toBeTruthy();
+    });
+
+    it('rights revoked meanwhile (403 on the people): says so, with no retry that cannot help', async () => {
+      await reReadWith('people', new ApiError({ code: 'forbidden', status: 403, message: 'x' }));
+      const text = await screen.findByText('Нет доступа к дежурствам: возможно, ваши права изменились. Показаны данные, загруженные ранее.');
+      expect(within(text.closest('[role="status"]') as HTMLElement).queryByRole('button')).toBeNull();
+      expect(screen.getByRole('list', { name: 'Итог' })).toBeTruthy();
+    });
   });
 
   it('empty: no schedules', async () => {

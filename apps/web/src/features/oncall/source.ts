@@ -33,7 +33,7 @@ import { MAX_LISTED_OVERRIDES, MAX_RESTRICTIONS, OverrideItem } from './contract
  *  - `GET /schedules/{id}/overrides?from=&to=` -> OverrideItem[] (at most 2000, winning order): the list of overrides of the shown days,
  *    the only place that knows their ids. `DELETE /schedules/{id}/overrides/{override_id}` (T-367, engineer and above without an
  *    environment limit, as creating one) -> 204. Refusals: 404 `not_found` (gone, also deleted by somebody else), 409 `invalid_state`
- *    (`field` `params.override_id`: it has ended, Q-40 without it, or more than 2000 overrides in its range). See `deleteFailureOf`.
+ *    (`field` `params.override_id`: it has ended, Q-40 without it, or more than 2000 overrides in its range). See `deleteOutcomeOf` (Overrides.tsx).
  * ASSUMPTIONS and GAPS, one place to change:
  *  - The screen computes the planned rows itself with @dozor/core/oncall (rotation, overrides, vacations). The HTTP window returns
  *    `server`: the resolved segments of the timeline endpoint (overrides, vacations and the same-person rule already applied by the

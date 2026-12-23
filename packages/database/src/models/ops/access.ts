@@ -100,7 +100,8 @@ export const access: AreaAccess = {
     incident_alerts: tenant(
       siud(['org_id', 'incident_id', 'check_id', 'first_at', 'last_at', 'count', 'wake'], ['last_at', 'count', 'wake']),
     ),
-    incident_events: tenant(si(['org_id', 'id', 'incident_id', 'type', 'actor_id', 'data'])),
+    // T-196 (0004-21): `at` too, the engine writes its own clock; a writer that leaves it out gets the time of the database (the default).
+    incident_events: tenant(si(['org_id', 'id', 'incident_id', 'type', 'actor_id', 'data', 'at'])),
     postmortems: tenant(siu(['org_id', 'id', 'incident_id', 'status', 'body', 'tasks'], ['status', 'body', 'tasks'])),
     maintenance_windows: tenant(
       siud(

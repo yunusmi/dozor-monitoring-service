@@ -16160,7 +16160,7 @@
         "apps/api/src/app/rate-limit.ts",
         "apps/api/src/app/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "per-client window (IPv6 grouped by /64) shared by signup, resend and forgot",
         "process and Redis budget for mail to new addresses",
@@ -16168,12 +16168,26 @@
         "sign-in mail cannot be starved",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged ae64ee55; api auth+app unit 272 (after main merge), mail 6, typecheck/lint clean, integration 75 on dozor_t434a (mail-abuse, auth, security, me, company-mfa)"
+      ],
+      "review": "security reviewer: round 1 CHANGES_REQUESTED, round 2 CHANGES_REQUESTED (overflow lockout introduced by the fix), narrow check of that fix APPROVED; Redis half tracked as T-438 (Q-146), public mail cap as T-439",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T15:43:22.886Z"
+      "claimedAt": "2026-12-23T15:43:22.886Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate runs after the batch of night merges",
+        "review": "security reviewer: round 1 CHANGES_REQUESTED, round 2 CHANGES_REQUESTED (overflow lockout introduced by the fix), narrow check of that fix APPROVED; Redis half tracked as T-438 (Q-146), public mail cap as T-439",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T16:59:48.868Z"
+      }
     },
     {
       "id": "T-435",
@@ -16366,7 +16380,7 @@
         "apps/api/src/modules/public/mail.test.ts",
         "apps/api/src/modules/public/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "subscription mail has its own slot share and hourly budget",
         "account mail keeps a free slot",

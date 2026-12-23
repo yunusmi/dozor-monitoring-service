@@ -76,6 +76,7 @@ const policy: NotifierPolicy = {
   shiftAndQuiet: { onlyOnShiftMutesCritical: false, onlyOnShiftMutesDirectlyNamed: false, quietHoursAction: 'postpone', postponedSteps: 'spread' },
   withoutRule: 'all_verified_contacts',
   recoveryPeople: 'current_step',
+  recoveryWithoutChoice: 'deliver',
 };
 
 /** Counts every send per outbox id. */
@@ -650,6 +651,103 @@ describe('notifier and members who left (T-335)', () => {
     const { users, problems } = await fanout(c, await warningIncident(c, [{ type: 'user', userId: leaves }]));
     expect(users).toEqual([owner]);
     expect(problems).toContain('notifier.departed_targets');
+  });
+});
+
+// ---- T-416: the personal M5 Recovery switch, stored by the API (user_notification_settings), read under the grants and RLS of dozor_app ----
+
+describe('notifier and the recovery switch (T-416)', () => {
+  beforeEach(reset);
+
+  /** A member with a verified email and no personal rule (every verified contact at once). */
+  async function member(c: Company): Promise<string> {
+    const userId = uuidv7();
+    await app.tenant(c.orgId, { userId }, async ({ query }) => {
+      await query("INSERT INTO users (id, email, locale, timezone) VALUES ($1, $2, 'en', 'UTC')", [userId, `${userId}@example.invalid`]);
+      await query("INSERT INTO memberships (org_id, user_id, role, scope_kind, env_scope) VALUES ($1, $2, 'engineer', 'all', '{}')", [c.orgId, userId]);
+      await query("INSERT INTO user_contacts (user_id, id, type, value, verified_at) VALUES ($1, $2, 'email', $3, now())", [userId, uuidv7(), `r-${userId}@example.test`]);
+    });
+    return userId;
+  }
+
+  /** A resolved incident whose step 0 names the people, and the recovery route of the company to an email channel. */
+  async function resolved(c: Company, people: readonly string[]): Promise<{ incidentId: string; channelId: string }> {
+    const incidentId = uuidv7();
+    const channelId = uuidv7();
+    const snapshot = { policyId: 'p-it', version: 1, repeatTimes: 0, repeatPauseMin: 15, levels: [{ delayMin: 0, targets: people.map((userId) => ({ type: 'user', userId })) }] };
+    await app.tenant(c.orgId, async ({ query }) => {
+      await query(
+        `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, severity, status, title, started_at,
+           escalation_level, escalation_policy_snapshot, opened_round_at)
+         VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), 'check', $3, $4, $5, 'warning', 'triggered', 'gateway',
+           now(), 0, $6, now())`,
+        [c.orgId, incidentId, c.envId, c.checkIds[0], c.serviceId, JSON.stringify(snapshot)],
+      );
+      await query("INSERT INTO notification_channels (org_id, id, type, name, config) VALUES ($1, $2, 'email', 'Ops', $3::jsonb)", [
+        c.orgId,
+        channelId,
+        JSON.stringify({ addresses: ['ops@example.test'] }),
+      ]);
+      await query("INSERT INTO routes (org_id, event, channel_id) VALUES ($1, 'recovery', $2)", [c.orgId, channelId]);
+    });
+    return { incidentId, channelId };
+  }
+
+  /** The recovery notify row fanned out by the real fan-out: who the children go to (a user id or a channel id) and the problems. */
+  async function recovery(c: Company, incidentId: string, notifierPolicy: NotifierPolicy = policy): Promise<{ to: string[]; problems: unknown }> {
+    const payload = { v: 1 as const, source: 'incident' as const, incidentId, envId: c.envId, severity: 'warning' as const, reason: 'resolved', audience: 'recovery' as const };
+    const [parent] = await app.tenant(c.orgId, async ({ query }) =>
+      query("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb) RETURNING id, created_at", [c.orgId, JSON.stringify(payload)]),
+    );
+    const created = parent?.['created_at'];
+    if (!(created instanceof Date)) throw new Error('the parent row has a created_at');
+    const logger = memoryLogger();
+    const handler = new FanoutHandler({ app, logger, policy: notifierPolicy, senders: new Set(['email']), statusAuto: null });
+    const id = String(parent?.['id']);
+    const message = { kind: 'incident' as const, payload };
+    expect(await handler.handle({ orgId: c.orgId, id, kind: 'notify', message, attempts: 0, maxAttempts: 5, createdAtMs: created.getTime(), dueAtMs: null, nowMs: Date.now() })).toEqual({ kind: 'sent' });
+    const children = await app.tenant(c.orgId, async ({ query }) => query("SELECT payload FROM outbox WHERE payload->>'source' = 'delivery' AND payload->>'parent' = $1", [id]));
+    return {
+      to: children.map((row) => {
+        const target = (row['payload'] as { target: { userId?: string; channelId?: string } }).target;
+        return String(target.userId ?? target.channelId);
+      }).sort(),
+      problems: logger.lines.find((line) => line.event === 'notifier.fanout_problems')?.fields['problems'] ?? [],
+    };
+  }
+
+  it('a member who switched recovery off hears nothing of it; the company channel and the member who never chose are paged', async () => {
+    const c = await createCompany(app, 1);
+    const off = await member(c);
+    const never = await member(c);
+    await app.tenant(c.orgId, async ({ query }) => query('INSERT INTO user_notification_settings (org_id, user_id, notify_recovery) VALUES ($1, $2, false)', [c.orgId, off]));
+    const { incidentId, channelId } = await resolved(c, [off, never]);
+    const first = await recovery(c, incidentId);
+    expect(first.to).toEqual([channelId, never].sort());
+    expect(first.problems).toContain('notifier.person_recovery_off');
+    // switched on again: the next recovery reaches them too
+    await app.tenant(c.orgId, async ({ query }) => query('UPDATE user_notification_settings SET notify_recovery = true WHERE org_id = $1 AND user_id = $2', [c.orgId, off]));
+    const second = await recovery(c, incidentId);
+    expect(second.to).toEqual([channelId, never, off].sort());
+    expect(second.problems).not.toContain('notifier.person_recovery_off');
+  });
+
+  it('`skip` for those who never chose leaves them out; a member who chose on is paged; the switch of another company is never read', async () => {
+    const c = await createCompany(app, 1);
+    const other = await createCompany(app, 1);
+    const on = await member(c);
+    const never = await member(c);
+    await app.tenant(c.orgId, async ({ query }) => query('INSERT INTO user_notification_settings (org_id, user_id, notify_recovery) VALUES ($1, $2, true)', [c.orgId, on]));
+    // `never` is a member of the other company too, where they switched recovery off: that choice is not theirs in c
+    await app.tenant(other.orgId, { userId: never }, async ({ query }) => {
+      await query("INSERT INTO memberships (org_id, user_id, role, scope_kind, env_scope) VALUES ($1, $2, 'engineer', 'all', '{}')", [other.orgId, never]);
+      await query('INSERT INTO user_notification_settings (org_id, user_id, notify_recovery) VALUES ($1, $2, false)', [other.orgId, never]);
+    });
+    const { incidentId, channelId } = await resolved(c, [on, never]);
+    expect((await recovery(c, incidentId)).to).toEqual([channelId, never, on].sort());
+    const skipped = await recovery(c, incidentId, { ...policy, recoveryWithoutChoice: 'skip' });
+    expect(skipped.to).toEqual([channelId, on].sort());
+    expect(skipped.problems).toContain('notifier.person_recovery_off');
   });
 });
 

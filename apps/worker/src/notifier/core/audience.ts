@@ -25,7 +25,7 @@ import {
   type UserRule,
 } from '@dozor/core/notify';
 import type { Recipient, Target as OncallTarget } from '@dozor/core/oncall';
-import { MAX_DELIVERIES_PER_MESSAGE, MAX_WAIT_MS, PERSONAL_LIMITS } from './params.ts';
+import { MAX_DELIVERIES_PER_MESSAGE, MAX_WAIT_MS, PERSONAL_LIMITS, RECOVERY_WITHOUT_CHOICE_INTERIM } from './params.ts';
 import { channelAddress } from '../telegram/sender.ts';
 import { type Delivery, type DeliveryChannel, DELIVERY_CHANNELS, type MessageEvent, type Subject } from './payload.ts';
 
@@ -38,6 +38,19 @@ export interface NotifierPolicy {
   readonly withoutRule: 'all_verified_contacts' | 'nothing';
   /** A recovery goes along the recovery routes; `current_step` also tells the people of the last step that was sent. */
   readonly recoveryPeople: 'current_step' | 'none';
+  /**
+   * T-416 (open, T-392 report): a paged person who never chose the M5 Recovery switch (Person.recovery null) hears of a recovery
+   * (`deliver`) or not (`skip`). Absent: RECOVERY_WITHOUT_CHOICE_INTERIM of params.ts. A person's own choice always rules.
+   */
+  readonly recoveryWithoutChoice?: RecoveryWithoutChoice;
+}
+
+export type RecoveryWithoutChoice = 'deliver' | 'skip';
+
+/** Whether a paged person hears of a recovery through their contacts: their own switch, else the policy for those who never chose. */
+export function hearsRecovery(person: Pick<Person, 'recovery'>, withoutChoice: RecoveryWithoutChoice): boolean {
+  if (person.recovery === true || person.recovery === false) return person.recovery;
+  return withoutChoice === 'deliver';
 }
 
 /**
@@ -96,6 +109,11 @@ export interface Person {
   /** user_rules of the company, already in the shape of core (delay_s read as delayS). */
   readonly rules: readonly UserRule[];
   readonly contacts: readonly ContactRow[];
+  /**
+   * T-416: the M5 Recovery switch of the member in this company (user_notification_settings.notify_recovery); null or absent: never
+   * chose (NotifierPolicy.recoveryWithoutChoice decides). Read by the incident fan-out for a recovery only.
+   */
+  readonly recovery?: boolean | null;
 }
 
 export interface PlannedDelivery {
@@ -342,11 +360,19 @@ export function planIncident(input: IncidentPlanInput): Plan {
   for (const problem of step?.problems ?? []) out.problems.add(problem.code);
 
   const paged: PersonSteps[] = [];
+  const withoutChoice = input.policy.recoveryWithoutChoice ?? RECOVERY_WITHOUT_CHOICE_INTERIM;
   for (const recipient of input.recipients) {
     if (recipient.type === 'nobody') out.problems.add(`notifier.nobody.${recipient.reason}`);
     if (recipient.type !== 'user' || recipient.muted) continue;
     if (input.snoozed?.has(recipient.userId) === true) {
       out.problems.add('notifier.person_snoozed');
+      continue;
+    }
+    // T-416: a person who switched recovery messages off hears of none through their contacts; the company channels of the recovery
+    // routes are paged all the same (they never depend on the people).
+    const person = input.people.get(recipient.userId);
+    if (event === 'recovery' && person !== undefined && !hearsRecovery(person, withoutChoice)) {
+      out.problems.add('notifier.person_recovery_off');
       continue;
     }
     const steps = personSteps(input, recipient, out);

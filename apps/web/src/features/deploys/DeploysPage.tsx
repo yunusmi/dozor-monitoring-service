@@ -12,6 +12,7 @@ import { RocketLaunch } from '@phosphor-icons/react/dist/ssr/RocketLaunch';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { isAbort, isApiError, queryKey, useActionKey, useApi, useFormat, useSession } from '../../app/public';
+import { HISTORY_RESOURCE } from '../services/useServices';
 import { mayHaveBeenApplied, QueryState, retryOnce, useDemoOrHttp } from '../slo/shared';
 import { messages, type MessageKey } from './messages';
 import { ServiceFrame, useServiceId } from './ServiceFrame';
@@ -128,7 +129,11 @@ export function DeploysList({ source, serviceId, name }: { source: ServiceOpsSou
   // environments the member may mark in: the session lists only those in scope, a limited member's scope IS that list
   const scope = company === null || company.unrestrictedScope ? null : company.environments.map((e) => e.id);
   const markable = (company?.environments ?? []).filter((e) => canMarkDeploy(company?.role, scope, e.id));
-  const stale = (): void => { void client.invalidateQueries({ queryKey: key }); };
+  // the deploys of this tab and the history of the service (K6), in every environment: a marked deploy is one of its events
+  const stale = (): void => {
+    void client.invalidateQueries({ queryKey: key });
+    void client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'dozor' && q.queryKey[1] === orgId && q.queryKey[3] === HISTORY_RESOURCE && q.queryKey[4] === serviceId });
+  };
   const texts = { loading: t('loading'), errorTitle: t('errorTitle'), errorText: t('errorText'), retry: t('retry') };
   const envName = new Map((company?.environments ?? []).map((e) => [e.id, e.name]));
   const defaultEnv = markable.find((e) => e.id === envId)?.id ?? markable[0]?.id ?? '';

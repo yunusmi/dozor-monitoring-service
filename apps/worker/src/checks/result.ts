@@ -12,6 +12,7 @@ import type { HttpCheckResult, DnsCheckResult, Phases, SslCheckResult, TcpCheckR
 import type { CodeSubject, CodeSubjects, Params } from '@dozor/checkers/data-shared';
 import { type CheckRun, type FailureCode, NOT_ABOUT_TARGET } from '@dozor/checkers/node';
 import { MAX_CERT_SAN } from '@dozor/contracts/checks';
+import { type TextLocale, textLocaleOf } from '@dozor/core/notify';
 import type { RunResult } from '../runner/runner.ts';
 import type { DialReason } from './network.ts';
 import type { CloudKind } from './task.ts';
@@ -434,6 +435,54 @@ export function toRunResult(raw: RawRun, dial: DialReason | null = null): RunRes
     error: reading.outcome === 'ok' ? null : (reading.errorText ?? reading.code ?? 'failed'),
     payload,
   };
+}
+
+// ---- the error as a person reads it in a message ({{check.error}}) ----
+
+/**
+ * Kinds that log in with a user and a password (RabbitMQ's management API answers 401/403 to them too). The others, Kubernetes
+ * (bearer token) and the node exporter, answer 401/403 to a token.
+ */
+const LOGIN_KINDS: ReadonlySet<string> = new Set(['postgres', 'redis', 'rabbitmq', 'kafka']);
+
+type DenialCode = 'auth_failed' | 'forbidden';
+
+/**
+ * T-426 (Q-59, T-422: a denial alerts, an expired token must not go unnoticed): the words for `auth_failed` (401, or refused
+ * credentials) and `forbidden` (403 to everything the check asked). The same texts as the web (apps/web features/checks messages.ts,
+ * `failureAuthToken` and the rest). The stored error stays the code: the agent stores the same text (apps/agent results/map.ts), the
+ * web and the API read it as data, and the language is the reader's, not the worker's.
+ */
+const DENIAL_WORDS: Readonly<Record<TextLocale, Readonly<Record<DenialCode, { readonly token: string; readonly login: string }>>>> = {
+  ru: {
+    auth_failed: { token: 'доступ запрещён (401): проверьте или обновите токен', login: 'доступ запрещён: проверьте или обновите учётные данные' },
+    forbidden: { token: 'доступ запрещён (403): у токена нет прав', login: 'доступ запрещён: у учётной записи нет прав' },
+  },
+  en: {
+    auth_failed: { token: 'access denied (401): check or renew the token', login: 'access denied: check or renew the credentials' },
+    forbidden: { token: 'access denied (403): the token has no permission', login: 'access denied: the account has no permission' },
+  },
+};
+
+/**
+ * The stored error of a result (`check_results.error`, as toRunResult writes it) as a person reads it in `locale`: a denial
+ * (`auth_failed`, `forbidden`, alone or with its params `auth_failed (host=db.example.com)`) becomes its words, the params kept as
+ * data; anything else, a code inside a longer text included, is returned as it is. A kind this module does not know (or none) gets
+ * the words of the 401/403 kinds. `locale` is read as the notifier reads a recipient's (core textLocaleOf: not 'en' is Russian).
+ * Never longer than MAX_ERROR.
+ */
+export function personErrorText(error: string | null, kind: string | null, locale: string | null | undefined): string | null {
+  if (error === null || error.length > MAX_ERROR) return error;
+  const words = DENIAL_WORDS[textLocaleOf(locale)];
+  const family = kind !== null && LOGIN_KINDS.has(kind) ? 'login' : 'token';
+  for (const code of ['auth_failed', 'forbidden'] as const) {
+    const text = words[code][family];
+    if (error === code) return text;
+    if (error.startsWith(`${code} (`) && error.endsWith(')') && error.length > code.length + 3) {
+      return cleanText(`${text} (${error.slice(code.length + 2, -1)})`, MAX_ERROR);
+    }
+  }
+  return error;
 }
 
 /** A result of the runner itself (no checker ran, or it could not finish). */

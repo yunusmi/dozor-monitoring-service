@@ -271,7 +271,6 @@
 | T-365 | Web contracts boundary test red on main (found during T-303): features/heartbeat/fake.ts imports @dozor/contracts/checks directly since T-209; move the import behind features/heartbeat/contract.ts (o… | frontend | T-209 | ⚙️ CONFIGURED | web typecheck+lint green; web test 84 files 2222 passed incl. contracts-boundary 8/8 and heartbeat 19/19; check-diff OK 2 files |  |
 | T-369 | Swap requests and shift reminders are delivered after quiet hours instead of dropped (owner accepted the T-340 recommendation, 2026-12-20) | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT (no blockers); ead9151f worker unit 1369, IT t369a 15/15, gate GREEN; minors in docs/MINORS.md |  |
 | T-370 | Telegram bot_token secret references count as uses of the secret (owner accepted the T-177 recommendation, 2026-12-20): delete/rename/retype guarded like webhook signing secrets | backend |  | ⚙️ CONFIGURED | 1e0451bf; unit 120/120 (reviewer, merged with main), IT secrets+alerting 81/81 (executor), gate GREEN in WT |  |
-| T-371 | Telegram link: the last account owns a Telegram id and the /start reply names the account masked (owner accepted the T-302 recommendation, 2026-12-20) | backend |  | 🔍 IN_REVIEW | 8bc577a6; database 630, api 1627 unit; link.integration 21/22 (the failing test removed); migration 0004-18 up/down/up; check-diff OK 13 files |  |
 | T-372 | Shared Telegram bot with chat ownership proof (owner accepted the Q-114 proposal, 2026-12-20): a shared-bot channel is saved only after the bot is in the chat and a one-time code is confirmed inside … | backend | T-371 | ⬜ TODO |  |  |
 | T-373 | Android FCM pushes (owner approved the Q-115 dependency, 2026-12-20): firebase-messaging via firebase-bom, the Google services Gradle plugin, the messaging service behind the existing alerts interface | mobile |  | ⚙️ CONFIGURED | 70c44569; demo unit 364 / 0 fail, live tests+assemble OK (executor, this laptop); check-diff OK; gate GREEN |  |
 | T-375 | Web defects found by the E2E run (found during T-120): D5 empty-state CTAs /schedules/new and /agents/new lead to 404; D7 the SLO dialog sends limit/cursor to GET /services/{id}/checks (400); D4 Forb… | frontend |  | ⚙️ CONFIGURED | bc99cd60; web unit 2306, reviewer targeted 490/490 on the merged branch; check-diff OK; gate GREEN |  |
@@ -416,7 +415,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 62 — `tasks.mjs render --scope all`
+Closed: 63 — `tasks.mjs render --scope all`
 
 ## Open questions
 

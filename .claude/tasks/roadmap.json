@@ -13437,7 +13437,7 @@
         "packages/database/migrations/0004-18*",
         "packages/database/src/models/ops/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "reversible migration with catalog",
         "linking moves the Telegram id from the previous account in one transaction",
@@ -13445,13 +13445,26 @@
         "tests"
       ],
       "evidence": [
-        "8bc577a6; database 630, api 1627 unit; link.integration 21/22 (the failing test removed); migration 0004-18 up/down/up; check-diff OK 13 files"
+        "8bc577a6; database 630, api 1627 unit; link.integration 21/22 (the failing test removed); migration 0004-18 up/down/up; check-diff OK 13 files",
+        "merged a8a243c0; link.integration 22/22; after merging main with 0004-17: migrations.integration 0004-17|0004-18|what a migration runs 43 passed; api typecheck and lint clean"
       ],
-      "review": "reviewer opus: CHANGES_REQUESTED - crossed-swap deadlock undocumented/untested, race test not deterministic",
+      "review": "reviewer APPROVED round 2 (minors in docs/MINORS.md)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T09:43:32.849Z"
+      "claimedAt": "2026-12-23T09:43:32.849Z",
+      "verification": {
+        "gate": null,
+        "waived": "full main gate gate-main21 starts right after this merge; manual-only checks skipped on this laptop",
+        "review": "reviewer APPROVED round 2 (minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T12:06:11.905Z"
+      }
     },
     {
       "id": "T-372",

@@ -352,6 +352,9 @@ describe('T-367: deleting an override, the version of a rotation order', () => {
     const overrideId = await makeOverride(week(2) + DAY);
     const answers = await Promise.all([1, 2].map(() => call(`/api/v1/schedules/${schedule}/overrides/${overrideId}`, e1, { method: 'DELETE' })));
     expect(answers.map((x) => x.status).sort()).toEqual([204, 404]);
+    // the row lock alone gives 204 + 404 here; the schedule lock guards delete against create/accept (Q-40), see docs/MINORS.md
+    const loser = answers.find((x) => x.status === 404);
+    expect(loser === undefined ? null : errorOf(loser)).toMatchObject({ code: 'not_found' });
     expect((await auditsOf(overrideId)).filter((x) => x.action === 'schedules.overrides.delete')).toHaveLength(1);
   });
 

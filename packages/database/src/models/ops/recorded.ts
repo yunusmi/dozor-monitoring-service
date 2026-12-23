@@ -205,13 +205,13 @@ export const recorded: Recorded = {
     }
   },
   "functions": {
-    "public.check_agent_discoveries_bound()": "88be63348f210e901d3d6234f1d96c1ca9d245fff5a9a573758ac1434ee9fb42",
-    "public.check_layer_members()": "b925203d1ce6a99dbfb683c4808541ce4d940d1ea6ca2ee14bf9cc10b5eaf24b",
-    "public.check_round_verdict_once()": "b13504a13087dc20b280a1c772abd41462e12dfdd10b09759e690178b09fade7",
-    "public.check_service_ids()": "69c090ec3863483d8b7492b61ce69ab598867fe2816328e499b7e132b8026212",
-    "public.check_subscriber_components()": "026fc759f2d0ce96368c0ff7c970fde58b50911e795d5bc15b820d2d08d2b9a8",
-    "public.outbox_delete_realtime_only()": "c52dc8cbac3353c30f90e21c6f5f18dcbda9344d09b75a60c8c3dadee45d62a8",
-    "public.reset_domain_verification()": "f08de7f756c2c21a4894bbae505e2656b8ad6847b01fb34aef2ba44b26a98cdf"
+    "public.check_agent_discoveries_bound()": "964f4bdb7c3f50bb140bc725944a08e86d2131bc28f36239da6afb62d1ea9f5c",
+    "public.check_layer_members()": "3bb3a69ccfce6c32fc22457f4e597ff682415c1cff0b6c199847c0f055bea9da",
+    "public.check_round_verdict_once()": "d35294190003b398b4190bf903ac196146b40bcad27f9e10b84c4b29aafd9973",
+    "public.check_service_ids()": "704a71e58edadfd407b0d97c76b9f46102811cdc4e0fbfde6f6d2be8f3e653bc",
+    "public.check_subscriber_components()": "f62975eee52745639283d2af444e029cd1a355c5811ec9be5b6f5dd69d248ce1",
+    "public.outbox_delete_realtime_only()": "d7c78ce621bcd9bc73b679e2e12e422c684516a37a75d6d0aff8228de1dd4ffc",
+    "public.reset_domain_verification()": "0264f4570d1d9da74b73184f2876d3a6013b16d15a8600cba7282ef3a3b85997"
   },
   "triggers": {
     "agent_discoveries.agent_discoveries_bound": "CREATE TRIGGER agent_discoveries_bound AFTER INSERT ON public.agent_discoveries REFERENCING NEW TABLE AS added FOR EACH STATEMENT EXECUTE FUNCTION check_agent_discoveries_bound()",

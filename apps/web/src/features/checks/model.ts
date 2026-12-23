@@ -533,6 +533,8 @@ const AGENT_TEST_ERRORS: ReadonlyMap<string, MessageKey> = new Map<string, Messa
   ['busy', 'testAgentBusy'],
   ['unsupported', 'testAgentUnsupported'],
   ['agent_error', 'testAgentError'],
+  // the agent's own failure as it may name it (apps/agent results/test-answer.ts TestFailure)
+  ['internal_error', 'testAgentError'],
   ['secret_missing', 'testAgentSecretMissing'],
 ]);
 
@@ -552,7 +554,8 @@ export interface TestRefusal {
  * runTestOf / agentTestOf) refuses with 400 `validation_failed` on:
  * - `body.run_from` of an agent run: the agent is not of this company;
  * - `body.env_id` of an agent run: the agent is not registered in the environment of the test (or an HTTP service has no address there);
- * - `body.config.….secret`: a referenced secret that is not there or has no value for the environment;
+ * - `body.config.….secret`, cloud and agent runs alike (checks/secrets.ts, agentTestOf): no such secret, a secret of the wrong type for
+ *   the field, no value for the environment, a stored value that cannot be read, or one that cannot go into an HTTP header;
  * and with 409 `invalid_state` on `body.run_from` of a cloud run (an address only an agent may use) or `body.kind` (not from the cloud).
  * Anything else names its field (when the screen has it) with the generic text.
  */
@@ -569,7 +572,7 @@ export function testRefusal(draft: Draft, error: { readonly code: string; readon
   if (error.code === 'validation_failed' && error.field !== undefined) {
     if (agent && error.field === 'body.run_from') return at('body.run_from', { key: 'testAgentForeign' });
     if (agent && error.field === 'body.env_id' && !run.noAddress) return at('body.run_from', { key: 'testAgentEnv', params: { env: run.envName } });
-    if (/^body\.config\.[^.]+(\.\d+)?\.secret$/.test(error.field)) return at(error.field, { key: 'testSecretNoValue', params: { env: run.envName } });
+    if (/^body\.config\.[^.]+(\.\d+)?\.secret$/.test(error.field)) return at(error.field, { key: 'testSecretRefused', params: { env: run.envName } });
   }
   const id = fieldFromApi(draft, error.field);
   return { message: { key: 'testErrorRejected' }, field: id === null ? null : { id, problem: { key: 'serverRefusedField' } } };

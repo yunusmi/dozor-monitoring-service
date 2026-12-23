@@ -547,7 +547,8 @@ describe('the test request as the API serves it (T-167)', () => {
   const failedWith = (error: string) => () => ({ ok: false, status: null, latencyMs: null, phases: { dns: null, tcp: null, tls: null, ttfb: null }, bodyPreview: null, assertions: [], error });
 
   it.each([
-    ['timeout', 'Агент не прислал ответ вовремя. Проверьте связь агента с Dozor и повторите.'],
+    ['timeout', 'Агент не дождался ответа: цель отвечала слишком долго или агент потерял связь с Dozor. Повторите или увеличьте таймаут.'],
+    ['internal_error', 'Агент не смог выполнить пробный запрос. Подробности в журнале агента.'],
     ['busy', 'Агент занят другими пробными запросами. Подождите немного и повторите.'],
     ['unsupported', 'Агент не умеет выполнять такой пробный запрос: обновите агента до последней версии.'],
     ['agent_error', 'Агент не смог выполнить пробный запрос. Подробности в журнале агента.'],
@@ -580,7 +581,7 @@ describe('the test request as the API serves it (T-167)', () => {
     await field('Путь от базового URL');
     await runTest();
     expect(screen.getByText('Пробный запрос не удался: timeout')).toBeTruthy();
-    expect(screen.queryByText(/Агент не прислал ответ/)).toBeNull();
+    expect(screen.queryByText(/Агент не дождался ответа/)).toBeNull();
   });
 
   it('T-419: an unknown code of an agent run is shown as data', async () => {
@@ -631,7 +632,7 @@ describe('the test request as the API serves it (T-167)', () => {
     type(await field(/^Пароль/), 'pg-monitor-password');
     onlyTheAgent();
     fireEvent.click(testButton());
-    await waitFor(() => { expect(screen.getAllByText(/^Секрет не найден или у него нет значения для окружения «[^»]+»\.$/)).toHaveLength(2); });
+    await waitFor(() => { expect(screen.getAllByText(/^Сервер не принял секрет для окружения «[^»]+»: его нет, у него нет значения в этом окружении или он не подходит этому полю\.$/)).toHaveLength(2); });
     expect(fake.calls.tests[0]).toMatchObject({ kind: 'postgres', run_from: 'agent:00000000-0000-4000-8000-000000000b01', config: { password: { secret: 'pg-monitor-password' } } });
     expect((await field(/^Пароль/)).getAttribute('aria-invalid')).toBe('true');
   });
@@ -640,7 +641,7 @@ describe('the test request as the API serves it (T-167)', () => {
     await mount({ fail: (c) => (c === 'test' ? new ApiError({ code: 'invalid_state', status: 409, message: 'x', field: 'body.run_from' }) : null) });
     await field('Путь от базового URL');
     fireEvent.click(testButton());
-    expect(await screen.findByText('Этот адрес доступен только через агента. Выберите агента в поле «Откуда» и повторите.')).toBeTruthy();
+    expect(await screen.findByText('Этот адрес доступен только через агента. Выберите агента в поле «Откуда» и повторите; если агента там нет, сначала отметьте его в «Проверять из».')).toBeTruthy();
     expect(screen.queryByText(OLD_409_TEXT)).toBeNull();
     expect(screen.queryByText('Сервер не принял это значение.')).toBeNull();
   });

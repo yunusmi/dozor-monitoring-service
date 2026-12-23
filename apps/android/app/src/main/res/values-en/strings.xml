@@ -8,6 +8,8 @@
     <string name="tab_services">Services</string>
     <string name="tab_oncall">On-call</string>
     <string name="tab_profile">Profile</string>
+    <string name="tablet_pick_incident">Pick an incident in the list</string>
+    <string name="tablet_pick_service">Pick a service in the list</string>
 
     <string name="profile_signed_in_as">Signed in as</string>
     <string name="profile_mfa_setup">Two-factor authentication</string>

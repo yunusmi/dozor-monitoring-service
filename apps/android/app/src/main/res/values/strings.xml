@@ -10,6 +10,9 @@
     <string name="tab_services">Сервисы</string>
     <string name="tab_oncall">Дежурства</string>
     <string name="tab_profile">Профиль</string>
+    <!-- T-404: the empty detail pane of the tablet layout (M12) -->
+    <string name="tablet_pick_incident">Выберите инцидент в списке</string>
+    <string name="tablet_pick_service">Выберите сервис в списке</string>
 
     <!-- Profile -->
     <string name="profile_signed_in_as">Вы вошли как</string>

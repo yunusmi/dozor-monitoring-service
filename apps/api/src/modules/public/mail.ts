@@ -5,10 +5,13 @@
 //   manage   T-271: an address already subscribed (confirmed, not stopped) asking again gets its unsubscribe link instead, so the
 //            answer and the mail count are the same for every address and nobody learns from the API whether an address is subscribed
 // The mails of published updates and maintenance are the worker's (apps/worker/src/notifier/status).
+// T-439: both kinds share a slot share of the process mailer and an hourly budget of the process (SmtpSubscriptionMailer below).
 import { randomUUID } from 'node:crypto';
 import { MailerError } from '@dozor/mailer/mailer';
 import type { Logger } from '../../app/index.ts';
+import { RateLimiter } from '../../app/rate-limit.ts';
 import type { SmtpTransport } from '../mail/mailer.ts';
+import { checkSubscriptionMailLimits, type SubscriptionMailLimits, subscriptionMailLimitsFromEnv } from './settings.ts';
 
 export interface SubscriptionMail {
   readonly kind?: 'confirm';
@@ -82,18 +85,128 @@ export function renderSubscriptionMail(mail: AnySubscriptionMail): { subject: st
   };
 }
 
-/** Sends through the one mailer of the process (modules/mail, T-251; closed there at shutdown); a send runs in the background. */
+/** Hour of the budget of subscription mail. */
+export const HOUR_MS = 3_600_000;
+/** T-439: letters waiting for a slot of subscription mail; one more is dropped (`busy`). */
+export const MAIL_QUEUE = 16;
+/** T-439: a letter that waited longer than this for a slot is dropped when its turn comes (`stale`), never sent late. */
+export const QUEUE_WAIT_MS = 60_000;
+/** T-439: dropped letters are logged at most this often per reason, with the count since the last line. */
+export const DROP_LOG_MS = 60_000;
+
+/** Why a letter was not sent: over the budget of the hour, the queue full, or it waited too long for a slot. */
+export type DropReason = 'budget' | 'busy' | 'stale';
+
+export interface SubscriptionMailerOptions {
+  /** Default: subscriptionMailLimitsFromEnv(process.env), read when the sender is made (a wrong value refuses to start). */
+  readonly limits?: SubscriptionMailLimits;
+  /** Milliseconds of the budget window, the queue wait and the log pause; default Date.now. */
+  readonly now?: () => number;
+}
+
+interface Waiting {
+  readonly mail: AnySubscriptionMail;
+  readonly since: number;
+}
+
+/**
+ * Sends through the one mailer of the process (modules/mail, T-251; closed there at shutdown); a send runs in the background.
+ * T-439: subscription mail goes to addresses anybody can type, so it is capped in this process beside the per-requester limits of the
+ * controller:
+ *  - slots: at most `limits.slots` letters are being sent at once (2 of the 8 sends of the mailer by default), so the mail of sign-in
+ *    always finds free slots in the mailer. A letter without a slot waits in a short queue (MAIL_QUEUE, at most QUEUE_WAIT_MS): a burst
+ *    of real subscribers (a page announced during an incident) is a few letters at once, and SMTP takes seconds per letter, so dropping
+ *    at once would lose real letters, while a bounded queue with a bounded wait cannot hold memory or send a letter minutes late;
+ *  - budget: at most `limits.perHour` letters per hour (a fixed window), counted when a letter gets a slot or a queue place.
+ * A letter over either is not sent and the answer of the request does not change (it left already: 202, the same for every address).
+ * Drops are logged grouped by reason, at most once per DROP_LOG_MS, with counts only: never an address, a page or a link.
+ */
 export class SmtpSubscriptionMailer implements SubscriptionMailer {
-  constructor(
-    private readonly transport: SmtpTransport,
-    private readonly logger: Logger,
-  ) {}
+  readonly #transport: SmtpTransport;
+  readonly #logger: Logger;
+  readonly #slots: number;
+  readonly #budget: RateLimiter;
+  readonly #now: () => number;
+  readonly #waiting: Waiting[] = [];
+  readonly #drops = new Map<DropReason, { count: number; loggedAt: number | null }>();
+  #running = 0;
+
+  constructor(transport: SmtpTransport, logger: Logger, options: SubscriptionMailerOptions = {}) {
+    const limits = checkSubscriptionMailLimits(options.limits ?? subscriptionMailLimitsFromEnv(process.env));
+    this.#transport = transport;
+    this.#logger = logger;
+    this.#slots = limits.slots;
+    this.#budget = new RateLimiter({ limit: limits.perHour, windowMs: HOUR_MS });
+    this.#now = options.now ?? Date.now;
+  }
 
   send(mail: AnySubscriptionMail): void {
-    const { subject, text } = renderSubscriptionMail(mail);
-    this.transport.mailer.send({ to: mail.to, subject, text, messageId: `<status-${randomUUID()}@${this.transport.domain}>`, kind: 'notification' }).then(
-      () => undefined,
-      (error: unknown) => this.logger.warn('status.subscription_mail_failed', { code: error instanceof MailerError ? error.code : 'unknown' }),
-    );
+    const now = this.#now();
+    const free = this.#running < this.#slots;
+    if (!free && this.#waiting.length >= MAIL_QUEUE) {
+      this.#dropped('busy', now);
+      return;
+    }
+    if (this.#budget.hit('subscription', now) !== null) {
+      this.#dropped('budget', now);
+      return;
+    }
+    if (free) this.#start(mail);
+    else this.#waiting.push({ mail, since: now });
+  }
+
+  /** Letters being sent now (tests). */
+  get running(): number {
+    return this.#running;
+  }
+
+  /** Letters waiting for a slot (tests). */
+  get waiting(): number {
+    return this.#waiting.length;
+  }
+
+  #start(mail: AnySubscriptionMail): void {
+    this.#running += 1;
+    let settled: Promise<unknown>;
+    try {
+      const { subject, text } = renderSubscriptionMail(mail);
+      settled = this.#transport.mailer.send({ to: mail.to, subject, text, messageId: `<status-${randomUUID()}@${this.#transport.domain}>`, kind: 'notification' });
+    } catch (error: unknown) {
+      settled = Promise.reject(error instanceof Error ? error : new Error('the sender threw'));
+    }
+    void settled
+      .then(
+        () => undefined,
+        (error: unknown) => this.#logger.warn('status.subscription_mail_failed', { code: error instanceof MailerError ? error.code : 'unknown' }),
+      )
+      .finally(() => {
+        this.#running -= 1;
+        this.#next();
+      })
+      .catch(() => undefined);
+  }
+
+  /** The next letter that has not waited too long; the stale ones before it are dropped. */
+  #next(): void {
+    const now = this.#now();
+    for (let head = this.#waiting.shift(); head !== undefined; head = this.#waiting.shift()) {
+      // A clock that went back counts as no wait; NaN never passes as fresh.
+      if (!(now - head.since <= QUEUE_WAIT_MS)) {
+        this.#dropped('stale', now);
+        continue;
+      }
+      this.#start(head.mail);
+      return;
+    }
+  }
+
+  #dropped(reason: DropReason, now: number): void {
+    const entry = this.#drops.get(reason) ?? { count: 0, loggedAt: null };
+    entry.count += 1;
+    this.#drops.set(reason, entry);
+    if (entry.loggedAt !== null && now - entry.loggedAt < DROP_LOG_MS && now >= entry.loggedAt) return;
+    this.#logger.warn('status.subscription_mail_dropped', { reason, dropped: entry.count });
+    entry.count = 0;
+    entry.loggedAt = now;
   }
 }

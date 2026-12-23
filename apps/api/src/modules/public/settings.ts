@@ -48,6 +48,71 @@ export const SUBSCRIBE_LIMITS: Required<SubscribeLimits> = Object.freeze({
   webhookHostAll: Object.freeze({ limit: 100, windowMs: 3_600_000 }),
 });
 
+/** T-439: the share of subscription mail (confirm and manage letters) in the one mailer of the process. */
+export interface SubscriptionMailLimits {
+  /** Subscription letters being sent at once, out of the PROCESS_MAILER_SLOTS of the process mailer. */
+  readonly slots: number;
+  /** Subscription letters per hour and process (confirm and manage together), counted when a letter gets a slot or a queue place. */
+  readonly perHour: number;
+}
+
+/**
+ * The concurrent sends of the one mailer of the process (`maxConcurrentSends` of modules/mail/mailer.ts `mailerConfig`; mail.test.ts
+ * here pins the two together). A send beyond them is refused there as `busy`.
+ */
+export const PROCESS_MAILER_SLOTS = 8;
+
+/**
+ * The most slots STATUS_MAIL_SLOTS may give subscription mail: half of the mailer, so the mail of sign-in (codes, resets) always keeps
+ * at least as many free slots as subscription mail can hold, whatever the variable says.
+ */
+export const MAX_SUBSCRIPTION_MAIL_SLOTS = PROCESS_MAILER_SLOTS / 2;
+
+/**
+ * PLACEHOLDER (open, like the other limits; Q-72): 2 of the 8 sends (T-434 leaves these two to status pages: 2 for unconfirmed
+ * addresses, 4 for accounts), 300 letters per hour and process. The per-client, per-address and per-host limits (SUBSCRIBE_LIMITS) bound
+ * one requester; this bounds all of them together. The same in every NODE_ENV: SUBSCRIBE_LIMITS.address (20 per client and hour) keeps a
+ * local stand or the e2e suite far below 300, so no looser development default is needed.
+ */
+export const SUBSCRIPTION_MAIL_LIMITS: SubscriptionMailLimits = Object.freeze({ slots: 2, perHour: 300 });
+
+/** The highest STATUS_MAIL_PER_HOUR accepted. */
+export const MAX_SUBSCRIPTION_MAIL_PER_HOUR = 100_000;
+
+/** A whole number from `min` to `max` (digits only), or the fallback when the variable is absent or blank. The message names the variable only. */
+function wholeNumber(env: Readonly<Record<string, string | undefined>>, name: string, fallback: number, min: number, max: number): number {
+  const value = env[name];
+  if (value === undefined || value.trim() === '') return fallback;
+  const text = value.trim();
+  if (!/^\d{1,9}$/.test(text)) throw new TypeError(`${name}: a whole number from ${min} to ${max}`);
+  const number = Number(text);
+  if (number < min || number > max) throw new TypeError(`${name}: a whole number from ${min} to ${max}`);
+  return number;
+}
+
+/**
+ * STATUS_MAIL_SLOTS (1..MAX_SUBSCRIPTION_MAIL_SLOTS) and STATUS_MAIL_PER_HOUR (1..MAX_SUBSCRIPTION_MAIL_PER_HOUR), PROVISIONAL names
+ * (Q-24) like the rest of this file; SUBSCRIPTION_MAIL_LIMITS otherwise. Anything else (a sign, a fraction, 0, a word) refuses to start.
+ */
+export function subscriptionMailLimitsFromEnv(env: Readonly<Record<string, string | undefined>>): SubscriptionMailLimits {
+  return {
+    slots: wholeNumber(env, 'STATUS_MAIL_SLOTS', SUBSCRIPTION_MAIL_LIMITS.slots, 1, MAX_SUBSCRIPTION_MAIL_SLOTS),
+    perHour: wholeNumber(env, 'STATUS_MAIL_PER_HOUR', SUBSCRIPTION_MAIL_LIMITS.perHour, 1, MAX_SUBSCRIPTION_MAIL_PER_HOUR),
+  };
+}
+
+/** Throws unless `limits` are within the bounds of subscriptionMailLimitsFromEnv (NaN, 0, fractions, too many slots: never fail open). */
+export function checkSubscriptionMailLimits(limits: SubscriptionMailLimits): SubscriptionMailLimits {
+  const { slots, perHour } = limits;
+  if (!Number.isSafeInteger(slots) || slots < 1 || slots > MAX_SUBSCRIPTION_MAIL_SLOTS) {
+    throw new TypeError(`subscription mail slots: a whole number from 1 to ${MAX_SUBSCRIPTION_MAIL_SLOTS}`);
+  }
+  if (!Number.isSafeInteger(perHour) || perHour < 1 || perHour > MAX_SUBSCRIPTION_MAIL_PER_HOUR) {
+    throw new TypeError(`subscription mail per hour: a whole number from 1 to ${MAX_SUBSCRIPTION_MAIL_PER_HOUR}`);
+  }
+  return limits;
+}
+
 /** PLACEHOLDER (open): a confirmation link is valid this long. */
 export const CONFIRM_TTL_SECONDS = 7 * 86_400;
 

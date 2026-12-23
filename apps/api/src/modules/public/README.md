@@ -54,6 +54,20 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
   `STATUS_PUBLIC_URL` (origin of apps/status; links are `<origin>/<slug>/subscription?confirm=` / `?unsubscribe=`, the page there POSTs
   the token), SMTP of the auth settings. Without any of them an email subscription answers 503 `unavailable`. The mails leave through
   the one SMTP mailer of the process (`modules/mail`, T-251), shared with sign-in and closed at shutdown.
+- Share of the mailer (T-439, mail.ts `SmtpSubscriptionMailer`, settings.ts): the limits above bound one requester, these bound all of
+  them in one process. Confirm and manage letters together: at most `SUBSCRIPTION_MAIL_LIMITS.slots` (PLACEHOLDER 2) of the
+  `PROCESS_MAILER_SLOTS` (8, the `maxConcurrentSends` of modules/mail) are being sent at once, so sign-in mail (codes, resets) always
+  finds free sends; `STATUS_MAIL_SLOTS` may raise it to `MAX_SUBSCRIPTION_MAIL_SLOTS` (4, half of the mailer) and no further. At most
+  `SUBSCRIPTION_MAIL_LIMITS.perHour` (PLACEHOLDER 300, `STATUS_MAIL_PER_HOUR`, 1..100 000) letters per hour (a fixed window), counted
+  when a letter gets a slot or a queue place. A letter without a free slot waits in a queue of `MAIL_QUEUE` (16) for at most
+  `QUEUE_WAIT_MS` (60 s; older ones are dropped when their turn comes, never sent late): a burst of real subscribers is a few letters
+  and a send takes seconds, so dropping at once would lose real letters, while the bounds keep the memory and the delay small. A full
+  queue drops the letter (`busy`, the budget is not spent), over the budget it is dropped too (`budget`). The answer never changes
+  (202 left before the mail, the same for every address). Drops are logged as `status.subscription_mail_dropped {reason, dropped}`,
+  per reason at most once per minute with the count since the last line (a count after the last line of a quiet period is only
+  logged at the next drop); never an address, a page or a link. The variables are read when the sender is made (a wrong value refuses
+  to start: digits only, within the bounds); the same defaults in every NODE_ENV (the address limit keeps a stand far below 300).
+  Per process like every limit here: N processes send N times the budget.
 
 - Telegram (T-381, telegram.ts; private chats with the shared bot of T-372 only, no groups in v1). `value` is optional and ignored.
   The subscribe request writes a pending row (`value = 'pending:<id>'`, unconfirmed, it holds no place) with the hash of a one-time
@@ -105,7 +119,8 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
   published updates are read from the start of the first day.
 
 Open parameters (one place each): Q-68 `PUBLIC_API_PREFIXES`; Q-33 `FEED_PARAMS.severityState`; `FEED_PARAMS.environments`
-(production only), `incidentTitle`, `dayThresholds`, `maintenanceAheadDays`, `dayZone`; `SUBSCRIBE_LIMITS`; `CONFIRM_TTL_SECONDS`;
+(production only), `incidentTitle`, `dayThresholds`, `maintenanceAheadDays`, `dayZone`; `SUBSCRIBE_LIMITS`; `SUBSCRIPTION_MAIL_LIMITS`
+(T-439), `MAIL_QUEUE`, `QUEUE_WAIT_MS` (mail.ts); `CONFIRM_TTL_SECONDS`;
 `SUBSCRIBERS_PER_PAGE`; `BADGE_LOOK`; `TELEGRAM_CONFIRM_TTL_SECONDS` (telegram.ts).
 
 Known gaps: the cache and the limits are per process; unconfirmed subscriber rows stay in the table (they hold no place; only the

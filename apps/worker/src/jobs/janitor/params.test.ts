@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ANSWERED_JANITOR_PARAMS,
   ARCHIVED_ENV_PURGE_AFTER_MS,
+  AUDIT_LOG_RETENTION_MS,
   checkJanitorParams,
   DAY_MS,
   ENDED_TOKENS_RETENTION_MS,
@@ -25,6 +26,10 @@ describe('janitor parameters', () => {
     // technical (T-358): an hour past the 24 h of a key
     expect(IDEMPOTENCY_KEYS_GRACE_MS).toBe(3_600_000);
     expect('heartbeatRunsRetentionMs' in ANSWERED_JANITOR_PARAMS).toBe(false);
+    // Q-62 item 3 (T-329): the audit log a year; no outbox window at all (Q-141: finished outbox rows are kept forever)
+    expect(AUDIT_LOG_RETENTION_MS).toBe(365 * 86_400_000);
+    expect(ANSWERED_JANITOR_PARAMS.auditLogRetentionMs).toBe(AUDIT_LOG_RETENTION_MS);
+    expect(Object.keys(ANSWERED_JANITOR_PARAMS).some((key) => /outbox/i.test(key))).toBe(false);
     expect(checkJanitorParams(valid)).toEqual(valid);
   });
 
@@ -55,6 +60,7 @@ describe('janitor parameters', () => {
     ['heartbeatRunsRetentionMs', -30 * DAY_MS],
     ['heartbeatRunsRetentionMs', null],
     ['endedTokensRetentionMs', 0],
+    ['endedTokensRetentionMs', 90 * DAY_MS - 1],
     ['endedTokensRetentionMs', 3651 * DAY_MS],
     // never inside the restore window of an archived environment
     ['archivedEnvPurgeAfterMs', ARCHIVED_ENV_PURGE_AFTER_MS - 1],
@@ -65,6 +71,10 @@ describe('janitor parameters', () => {
     ['idempotencyKeysGraceMs', DAY_MS + 1],
     ['idempotencyKeysGraceMs', Number.NaN],
     ['idempotencyKeysGraceMs', undefined],
+    // the database refuses an audit entry younger than a year (0004-19): a shorter window would only fail
+    ['auditLogRetentionMs', AUDIT_LOG_RETENTION_MS - 1],
+    ['auditLogRetentionMs', Number.NaN],
+    ['auditLogRetentionMs', undefined],
   ];
   it.each(wrong)('refuses %s = %s', (field, value) => {
     expect(() => checkJanitorParams({ ...valid, [field]: value })).toThrow(new RegExp(field));

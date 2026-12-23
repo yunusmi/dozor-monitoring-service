@@ -11,6 +11,11 @@ const insert = (...settings: string[]): PolicyAccess => ({ command: 'INSERT', se
 const byHash = read(HASH);
 
 const account = (app: Grants, extra: TableAccess['policies'] = {}): TableAccess => ({ policies: { self: all(USER), ...extra }, app, system: {} });
+/**
+ * T-329 (migration 0004-19): the janitor of the worker deletes ended rows across accounts (Q-62: 90 days after they ended). It reads the key
+ * and the columns that say when the row ended, nothing else; trigger <table>_delete_ended_only refuses dozor_system a live row.
+ */
+const ended = (columns: readonly string[]): Grants => ({ select: ['id', 'expires_at', ...columns], delete: true });
 const tenant = (app: Grants, system: Grants = {}, extra: TableAccess['policies'] = {}): TableAccess => ({
   policies: { tenant: all(ORG), ...extra },
   app,
@@ -63,23 +68,37 @@ export const access: AreaAccess = {
       { select: 'all', insert: ['id', 'user_id', 'provider', 'subject'], delete: true },
       { lookup_identity: read('app.lookup_identity') },
     ),
-    sessions: account(
-      siu(
-        ['id', 'user_id', 'token_hash', 'token_expires_at', 'client', 'device', 'ip', 'user_agent', 'last_seen_at', 'expires_at', 'revoked_at'],
-        ['token_hash', 'token_expires_at', 'device', 'ip', 'user_agent', 'last_seen_at', 'expires_at', 'revoked_at'],
+    sessions: {
+      ...account(
+        siu(
+          ['id', 'user_id', 'token_hash', 'token_expires_at', 'client', 'device', 'ip', 'user_agent', 'last_seen_at', 'expires_at', 'revoked_at'],
+          ['token_hash', 'token_expires_at', 'device', 'ip', 'user_agent', 'last_seen_at', 'expires_at', 'revoked_at'],
+        ),
+        { lookup_hash: byHash },
       ),
-      { lookup_hash: byHash },
-    ),
-    refresh_tokens: account(
-      siu(['id', 'user_id', 'session_id', 'token_hash', 'expires_at', 'used_at', 'revoked_at', 'replaced_by'], ['used_at', 'revoked_at', 'replaced_by']),
-      { lookup_hash: byHash },
-    ),
-    email_codes: account(
-      siu(['id', 'user_id', 'purpose', 'email', 'code_mac', 'attempts', 'expires_at', 'consumed_at'], ['attempts', 'consumed_at']),
-    ),
-    password_reset_tokens: account(siu(['id', 'user_id', 'token_hash', 'expires_at', 'used_at'], ['used_at']), { lookup_hash: byHash }),
+      system: ended(['revoked_at']),
+    },
+    refresh_tokens: {
+      ...account(
+        siu(['id', 'user_id', 'session_id', 'token_hash', 'expires_at', 'used_at', 'revoked_at', 'replaced_by'], ['used_at', 'revoked_at', 'replaced_by']),
+        { lookup_hash: byHash },
+      ),
+      // a used (rotated) token is not ended: its reuse ends the session (T-329 security review), so it stays until expiry or revocation
+      system: ended(['revoked_at']),
+    },
+    email_codes: {
+      ...account(siu(['id', 'user_id', 'purpose', 'email', 'code_mac', 'attempts', 'expires_at', 'consumed_at'], ['attempts', 'consumed_at'])),
+      system: ended(['consumed_at']),
+    },
+    password_reset_tokens: {
+      ...account(siu(['id', 'user_id', 'token_hash', 'expires_at', 'used_at'], ['used_at']), { lookup_hash: byHash }),
+      system: ended(['used_at']),
+    },
     backup_codes: account(siud(['id', 'user_id', 'code_hash', 'used_at'], ['used_at'])),
-    pairing_codes: account(siu(['id', 'user_id', 'token_hash', 'expires_at', 'used_at'], ['used_at']), { lookup_hash: byHash }),
+    pairing_codes: {
+      ...account(siu(['id', 'user_id', 'token_hash', 'expires_at', 'used_at'], ['used_at']), { lookup_hash: byHash }),
+      system: ended(['used_at']),
+    },
     account_audit_log: {
       policies: { self_read: read(USER), self_append: insert(USER) },
       app: { select: 'all', insert: ['id', 'user_id', 'action', 'object_type', 'object_id', 'diff', 'source'] },
@@ -166,7 +185,10 @@ export const access: AreaAccess = {
         select: 'all',
         insert: ['org_id', 'id', 'actor_type', 'actor_id', 'action', 'object_type', 'object_id', 'env_id', 'diff', 'source'],
       },
-      system: {},
+      // T-329 (migration 0004-19): the janitor deletes entries older than 365 days (Q-62), one company at a time. It reads what its WHERE
+      // needs, never the actor, the diff or the environment; trigger audit_log_delete_expired_only refuses dozor_system a younger entry
+      // and the newest agents.trafficDep entry of a pair.
+      system: { select: ['org_id', 'id', 'action', 'object_type', 'object_id', 'at'], delete: true },
     },
     domain_verifications: tenant(
       siud(['org_id', 'id', 'domain', 'method', 'challenge', 'verified_at', 'last_checked_at'], ['verified_at', 'last_checked_at']),
@@ -206,11 +228,13 @@ export const access: AreaAccess = {
     orgs_slug_key: 'public address of the company',
   },
   functions: [
+    'public.audit_log_delete_expired_only()',
     'public.check_check_refs()',
     'public.check_env_refs()',
     'public.check_secret_refs()',
     'public.check_service_env_address()',
     'public.idempotency_delete_expired_only()',
+    'public.token_delete_ended_only()',
     'public.touch_updated_at()',
   ],
 };

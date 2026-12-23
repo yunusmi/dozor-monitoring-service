@@ -13867,7 +13867,8 @@
         "apps/api/src/modules/telegram/telegram.controller.ts",
         "apps/api/src/modules/telegram/README.md",
         "packages/crypto/src/keyring/**",
-        "apps/worker/src/worker.ts"
+        "apps/worker/src/worker.ts",
+        "apps/api/src/modules/status/status.integration.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

@@ -13485,7 +13485,7 @@
         "apps/worker/src/notifier/telegram/**",
         "packages/core/src/notify/audience.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "proof flow tested incl. a forged chat id",
         "shared-bot delivery switched on",
@@ -13496,8 +13496,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T12:32:59.565Z"
     },
     {
       "id": "T-373",
@@ -15726,7 +15726,7 @@
         "apps/web/src/features/checks/**",
         "apps/worker/src/checks/result.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "web shows the text for both codes",
         "alert text renders it instead of the raw code",
@@ -15737,8 +15737,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T12:32:59.754Z"
     },
     {
       "id": "T-427",
@@ -15786,7 +15786,7 @@
         "terraform/internal/provider/check_resource.go",
         "apps/worker/src/incidents/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "imports and onboarding create checks with min_locations 1",
         "the stale comments say default 1 and why the worker column default stays 2",
@@ -15796,8 +15796,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T12:32:59.939Z"
     },
     {
       "id": "T-429",

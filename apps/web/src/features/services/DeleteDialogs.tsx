@@ -37,15 +37,16 @@ function ConfirmDelete({ title, submit, maybeText, remove, reread, onClose, onDo
   const mutation = useMutation({
     mutationFn: remove,
     onSuccess: () => { onDone(); },
-    onError: async (error) => {
+    onError: (error) => {
       const next = readDeleteProblem(error);
       if (next === 'gone') {
         onDone();
         return;
       }
       setProblem(next);
-      // the delete may have gone through: the lists behind the dialog show what the server has now
-      if (next === 'unknown') await reread();
+      // the delete may have gone through: the lists behind the dialog show what the server has now. Not awaited (T-454): an awaited
+      // onError keeps the mutation pending, so the dialog would stay locked («Удаляем…», Cancel disabled) for the whole re-read.
+      if (next === 'unknown') void reread();
     },
   });
 

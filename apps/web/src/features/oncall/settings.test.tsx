@@ -388,7 +388,7 @@ describe('the dialog (fake source)', () => {
 
   it('English', async () => {
     await openFake([PRIMARY_ONLY], {}, { role: 'owner', locale: 'en' });
-    fireEvent.click(screen.getByRole('button', { name: 'Shift settings: the "Primary" layer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Shift settings: "Primary" layer' }));
     const d = await screen.findByRole('dialog', { name: 'Settings of the "Primary" layer' });
     expect(within(d).getByRole('button', { name: 'Save settings' })).toBeTruthy();
     expect(within(d).getByRole('button', { name: 'Save handoff' })).toBeTruthy();

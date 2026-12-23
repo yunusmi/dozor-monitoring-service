@@ -173,7 +173,10 @@ A member (or an API token) limited to some environments (`envScope` a list) gets
 - Public routes (no scope of their own) use `ctx.scopes` (null on every other route): `lookup(kind, value, fn)` reads at once;
   `user(userId, fn)` or `tenant(orgId, { userId }, fn)` (one per request) stays open and COMMITs only after the answer passed the
   contract and the audit count, so a 500 never leaves a change behind. Audit there with `ctx.audit.recordIn(scope, entry)`.
-  A handler never injects `DATABASE` to open scopes of its own.
+  A handler never injects `DATABASE` to open scopes of its own. The one exception (T-434, auth-deferred-mail only): verify-email resend
+  and password forgot of `modules/auth` (both `audited: false`) answer before reading anything and then, after the answer, open one
+  account scope of their own in which the code or reset link and its audit entry commit together (`auth/deferred.ts`, auth README
+  "Mail abuse"). No other handler may copy it.
 - After the change: `ctx.afterCommit(() => ...)` for effects outside the database that must follow a COMMITTED change (a realtime
   event: `this.realtime.publish(ctx, ctx.tenant!, event)` of the ws module, a cache drop). The callbacks run once, in order, after the
   scope of the request committed (tenant, account, new company, or the writing scope of `ctx.scopes`) and before the answer is sent.
@@ -182,7 +185,8 @@ A member (or an API token) limited to some environments (`envScope` a list) gets
   and changes nothing of the answer; a promise is not awaited, so keep callbacks short. A replayed Idempotency-Key answer runs no
   handler and no callback. Inside `scope.savepoint(...)`, register only after the savepoint resolved: a savepoint rolled back by itself
   leaves the request committing; `ctx.tenant.savepoint` and `ctx.account.savepoint` drop the callbacks registered while a savepoint
-  ran when it rolls back. Any thenable a callback returns counts as a promise. Never write to the database in a callback.
+  ran when it rolls back. Any thenable a callback returns counts as a promise. Never write to the database in a callback (the same
+  auth-deferred-mail exception as above: its write starts from the `finish` of the answer, in a scope and transaction of its own).
 - API tokens: the guard authenticates a token with the rights of its creator as read at that moment, in a scope of its own. When the
   `api_token` authenticator implements `reread(tenant, principal, lock)`, the pipeline reads the token again in the transaction of the
   request (`share` for a change, `none` for reading), repeats the scope check and the refusal of company-wide actions to a limited

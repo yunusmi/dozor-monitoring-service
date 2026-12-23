@@ -8,9 +8,12 @@
 // Resend and forgot answer from in-memory checks only and do their lookup, write and mail after the answer (deferred.ts, T-434), so the
 // answer also takes the same time for every address.
 //
-// Mail abuse (T-434, README "Mail abuse"): sign-up, resend and forgot of one client share a window per hour (429, the same for every
-// address); every mail anybody can trigger is counted in the budget of its audience (unconfirmed address or confirmed account) before its
-// code or link is made, and sent in the slots of that audience (mail-gate.ts).
+// Mail abuse (T-434, README "Mail abuse"): sign-up, resend and forgot of one client share windows per hour (429, the same for every
+// address); every mail anybody can trigger is counted before its code or link is made, in the budget of unconfirmed addresses or in the
+// cap of the confirmed account it goes to, and sent in the slots of its audience (mail-gate.ts).
+//
+// Exception to the foundation rules (app/README.md, T-434 review I3): resend and forgot inject DATABASE and open their own account scope
+// after the answer (deferred.ts); the code or link and its audit entry commit in that one transaction. Only for this deferred mail.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Controller, Inject, Req, Res } from '@nestjs/common';
 import { authLogin, authLogout, authMfa, authOauthCallback, authPairing, authPasswordForgot, authPasswordReset, authRefresh, authSignup, authVerifyEmail, authVerifyEmailResend } from '@dozor/contracts/auth';
@@ -27,12 +30,11 @@ import {
   findUserIdByIdentity,
 } from '@dozor/database/models/core';
 import { type ApiDatabase, type ApiModels, ApiError, CLOCK, type Clock, Ctx, DATABASE, KEYRING, type PublicScopes, readCookie, type RequestContext, Route } from '../../app/index.ts';
-import { type RateLimiter, requestAddressKey } from '../../app/rate-limit.ts';
 import { AttemptStore } from './attempts.ts';
 import type { DeferredWork } from './deferred.ts';
 import { afterSuccess, assertNotCrossSite, clientOf, oauthCookieName, serializeCookie, sessionCookieName, setCookieNow } from './http.ts';
 import { mailerAccepts } from './mail.ts';
-import { type AuthMailGate, clientMailKey } from './mail-gate.ts';
+import type { AuthMailGate, ClientMailWindows } from './mail-gate.ts';
 import { consumeTicket, findTicket, issueTicket, readTicket, useBackupCode, useTotpCode } from './mfa.ts';
 import { decodeState, type OAuthClient, redirectUriOf, safeNextPath, sameText, UsedStates } from './oauth.ts';
 import { assertNewPassword, hashPassword, verifyPassword } from './passwords.ts';
@@ -68,7 +70,7 @@ export class AuthController {
   constructor(
     @Inject(AUTH_SETTINGS) private readonly settings: AuthSettings,
     @Inject(MAIL_GATE) private readonly mail: AuthMailGate,
-    @Inject(MAIL_CLIENT_WINDOW) private readonly clientWindow: RateLimiter,
+    @Inject(MAIL_CLIENT_WINDOW) private readonly clientWindows: ClientMailWindows,
     @Inject(DEFERRED_WORK) private readonly deferred: DeferredWork,
     @Inject(DATABASE) private readonly database: ApiDatabase,
     @Inject(PASSWORD_HASHER) private readonly hasher: PasswordHasher,
@@ -104,7 +106,7 @@ export class AuthController {
       const userId = uuidv7(now.getTime());
       const locale = localeOf(request);
       // Over the budget of unconfirmed addresses no code is made either, like within the pause; the answer is the same.
-      const codeAllowed = mailAllowed && this.mail.admit('unconfirmed', 'verify_code', now.getTime());
+      const codeAllowed = mailAllowed && this.mail.admit('unconfirmed', userId, 'verify_code', now.getTime());
       const code = await scopes.user(userId, async (scope) => {
         const { models, transaction } = scope;
         await models.User.create({ id: userId, email, locale, timezone: 'Europe/Moscow' }, { transaction });
@@ -125,7 +127,7 @@ export class AuthController {
       await ctx.audit.recordIn(scope, { action: 'auth.signup', objectType: 'user', objectId: existing, after: { attempt: user.emailVerifiedAt === null ? 'unconfirmed_address' : 'taken_address' } });
       return { to: user.email, locale: user.locale, audience: audienceOf(user.emailVerifiedAt) };
     });
-    if (mailAllowed && this.mail.admit(outcome.audience, 'signup_existing', now.getTime())) {
+    if (mailAllowed && this.mail.admit(outcome.audience, existing, 'signup_existing', now.getTime())) {
       const { to, locale, audience } = outcome;
       afterSuccess(response, () => this.mail.send(audience, { kind: 'signup_existing', to, locale, resetUrl: this.#link('/forgot-password') }));
     }
@@ -538,11 +540,12 @@ export class AuthController {
   // ---- helpers ----
 
   /**
-   * T-434: sign-up, resend and forgot of one client (its address as the address limit of the foundation sees it, IPv6 by its /64) share
-   * one window per hour. Over it: 429 rate_limited with Retry-After, whatever the address, before anything about it is read.
+   * T-434: sign-up, resend and forgot of one client (its address as the address limit of the foundation sees it, IPv6 by its /64, and
+   * its IPv6 /48) share windows per hour. Over one: 429 rate_limited with Retry-After, whatever the address, before anything about it
+   * is read.
    */
   #countClient(request: IncomingMessage, now: Date): void {
-    this.clientWindow.check(clientMailKey(requestAddressKey(request)), now.getTime());
+    this.clientWindows.check(request, now.getTime());
   }
 
   /**
@@ -555,7 +558,7 @@ export class AuthController {
     const outcome = await this.database.user(userId, async (scope) => {
       const user = await scope.models.User.findOne({ where: { id: userId }, attributes: ['email', 'locale', 'emailVerifiedAt'], transaction: scope.transaction });
       if (user === null || user.emailVerifiedAt !== null) return null;
-      if (!this.mail.admit('unconfirmed', 'verify_code', now.getTime())) return null;
+      if (!this.mail.admit('unconfirmed', userId, 'verify_code', now.getTime())) return null;
       const code = await this.#newEmailCode(scope, user.email, now);
       await audit.recordIn(scope, { action: 'auth.verifyEmailResend', objectType: 'email_code', objectId: userId, after: { purpose: 'verify-email' } });
       return { to: user.email, locale: user.locale, code };
@@ -564,7 +567,7 @@ export class AuthController {
   }
 
   /**
-   * After the answer of forgot: a reset link for an account within the budget of its audience (an unconfirmed account counts with the
+   * After the answer of forgot: a reset link for an account within the cap of the account (an unconfirmed account counts with the
    * unconfirmed addresses), its audit entry in the same transaction, and the mail after the COMMIT. An unknown address: nothing.
    */
   async #forgotLater(audit: RequestContext['audit'], email: string, now: Date): Promise<void> {
@@ -575,7 +578,7 @@ export class AuthController {
       const user = await models.User.findOne({ where: { id: userId }, attributes: ['email', 'locale', 'emailVerifiedAt'], transaction });
       if (user === null) return null;
       const audience = audienceOf(user.emailVerifiedAt);
-      if (!this.mail.admit(audience, 'password_reset', now.getTime())) return null;
+      if (!this.mail.admit(audience, userId, 'password_reset', now.getTime())) return null;
       const token = issueToken('passwordReset');
       const row = await models.PasswordResetToken.create({ userId, tokenHash: token.hash, expiresAt: after(now, AUTH_LIMITS.passwordResetMs) }, { transaction });
       await audit.recordIn(scope, { action: 'auth.passwordForgot', objectType: 'password_reset', objectId: row.id, after: { expires_at: row.expiresAt } });

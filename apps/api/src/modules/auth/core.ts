@@ -9,7 +9,7 @@ import { AttemptStore } from './attempts.ts';
 import { BearerAuthenticator, SessionAuthenticator } from './authenticators.ts';
 import { DeferredWork } from './deferred.ts';
 import { type AuthMailer, createAuthMailer, deliveryOf } from './mail.ts';
-import { AuthMailGate, clientMailWindow } from './mail-gate.ts';
+import { AuthMailGate, ClientMailWindows } from './mail-gate.ts';
 import { type OAuthClient, HttpOAuthClient } from './oauth.ts';
 import { createHasher } from './passwords.ts';
 import { GatewaySessionEvents, SESSION_EVENTS, type SessionEvents } from './realtime.ts';
@@ -70,8 +70,8 @@ export function defineAuthCore(options: AuthModuleOptions): Type<unknown> {
         useFactory: (mailer: AuthMailer, logger: Logger, clock: Clock) => new AuthMailGate(options.settings.mailLimits, deliveryOf(mailer), logger, () => clock().getTime()),
         inject: [AUTH_MAIL, LOGGER, CLOCK],
       },
-      { provide: MAIL_CLIENT_WINDOW, useFactory: () => clientMailWindow(options.settings.mailLimits) },
-      { provide: DEFERRED_WORK, useFactory: (logger: Logger) => new DeferredWork(logger), inject: [LOGGER] },
+      { provide: MAIL_CLIENT_WINDOW, useFactory: () => new ClientMailWindows(options.settings.mailLimits) },
+      { provide: DEFERRED_WORK, useFactory: (logger: Logger, clock: Clock) => new DeferredWork(logger, () => clock().getTime()), inject: [LOGGER, CLOCK] },
       sessionEvents,
       SessionService,
       AttemptStore,

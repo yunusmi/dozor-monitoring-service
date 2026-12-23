@@ -48,7 +48,7 @@ async function codesOf(userId: string): Promise<number> {
 }
 
 describe('the window per client: sign-up, resend and forgot together (T-434)', () => {
-  const limits: AuthMailLimits = { perClientPerHour: 3, perHour: { unconfirmed: 1000, account: 1000 }, slots: { unconfirmed: 2, account: 4 } };
+  const limits: AuthMailLimits = { perClientPerHour: 3, perIpv6BlockPerHour: 5, unconfirmedPerHour: 1000, perAccountPerHour: 1000, slots: { unconfirmed: 2, account: 4 } };
 
   it('three mail-making requests per client and hour, then 429 for every address alike, before anything is made', async () => {
     await withApi(withLimits(limits), async (api) => {
@@ -88,14 +88,47 @@ describe('the window per client: sign-up, resend and forgot together (T-434)', (
         expect((await post(api, '/api/v1/auth/password/forgot', { email: newEmail() }, client)).status).toBe(202);
       }
       expect((await post(api, '/api/v1/auth/password/forgot', { email: newEmail() }, '2001:db8:5:6:abcd::9')).status).toBe(429);
+      // Another /64 of the same /48: its own window, but the /48 has 5 for all its /64s (3 used above).
       expect((await post(api, '/api/v1/auth/password/forgot', { email: newEmail() }, '2001:db8:5:7::1')).status).toBe(202);
+      expect((await post(api, '/api/v1/auth/password/forgot', { email: newEmail() }, '2001:db8:5:8::1')).status).toBe(202);
+      expect((await post(api, '/api/v1/auth/password/forgot', { email: newEmail() }, '2001:db8:5:9::1')).status).toBe(429);
+      // Another /48 is another site.
+      expect((await post(api, '/api/v1/auth/password/forgot', { email: newEmail() }, '2001:db8:6:1::1')).status).toBe(202);
+    });
+  });
+});
+
+describe('a cap per confirmed account (T-434 review B1)', () => {
+  it('an attacker who exhausts the caps of their own accounts does not stop the reset mail of another account; the answers never change', async () => {
+    const limits: AuthMailLimits = { perClientPerHour: 1000, perIpv6BlockPerHour: 1000, unconfirmedPerHour: 1000, perAccountPerHour: 2, slots: { unconfirmed: 2, account: 4 } };
+    await withApi(withLimits(limits), async (api) => {
+      const attacker = '198.51.100.40';
+      const own = [await signedUp(api), await signedUp(api), await signedUp(api)];
+      const victim = await signedUp(api);
+      const answers: Answer[] = [];
+      // Three forgot per own account (past the pause of one minute each time): two links each, the third withheld.
+      for (let round = 0; round < 3; round += 1) {
+        api.advance(61_000);
+        for (const account of own) answers.push(await post(api, '/api/v1/auth/password/forgot', { email: account.email }, attacker));
+      }
+      await drain(api);
+      for (const account of own) expect(api.mails.filter((m) => m.to === account.email && m.kind === 'password_reset')).toHaveLength(2);
+      // The withheld ones answered exactly like the ones that mailed.
+      for (const answer of answers) expect(seen(answer)).toEqual(seen(answers[0] as Answer));
+      expect(api.logs.filter((line) => line.includes('auth.mail_dropped') && line.includes('account_cap')).length).toBeGreaterThan(0);
+      expect(api.logs.filter((line) => line.includes('auth.mail_dropped')).join('\n')).not.toContain(own[0]?.email ?? '@');
+
+      // The real owner of another account still gets the link.
+      const sent = api.mails.length;
+      expect((await post(api, '/api/v1/auth/password/forgot', { email: victim.email }, '192.0.2.77')).status).toBe(202);
+      expect((await waitForMail(api, victim.email, 'password_reset', sent)).kind).toBe('password_reset');
     });
   });
 });
 
 describe('budgets per audience (T-434)', () => {
   it('over the budget of unconfirmed addresses no code or link is made and nothing is mailed; the answers stay the same; accounts keep theirs', async () => {
-    const limits: AuthMailLimits = { perClientPerHour: 1000, perHour: { unconfirmed: 2, account: 2 }, slots: { unconfirmed: 2, account: 4 } };
+    const limits: AuthMailLimits = { perClientPerHour: 1000, perIpv6BlockPerHour: 1000, unconfirmedPerHour: 2, perAccountPerHour: 2, slots: { unconfirmed: 2, account: 4 } };
     await withApi(withLimits(limits), async (api) => {
       const client = '198.51.100.20';
       // The first mail of the unconfirmed budget: the code of this account, which is then confirmed.
@@ -112,7 +145,7 @@ describe('budgets per audience (T-434)', () => {
       if (secondId === null) throw new Error('the account of the sign-up is made anyway');
       expect(await codesOf(secondId)).toBe(0);
 
-      // Mail to a confirmed account has a budget of its own: the flood above used none of it. (Past the pause of the sign-up mail.)
+      // Mail to a confirmed account has a cap of its own: the flood above used none of it. (Past the pause of the sign-up mail.)
       api.advance(61_000);
       const sent = api.mails.length;
       expect((await post(api, '/api/v1/auth/password/forgot', { email: owner.email }, client)).status).toBe(202);

@@ -70,36 +70,60 @@ Sign-up, verify-email resend and password forgot make Dozor mail an address anyb
 
 - **Per client.** The three routes share one window per client address and hour (`AUTH_MAIL_PER_CLIENT_PER_HOUR`, default 10). The
   client is the one the address limit of the foundation sees (`requestAddressKey`: Express `request.ip`, which follows TRUSTED_PROXIES,
-  else the socket; IPv6 by its /64). Every request counts, also one the pause refuses; sign-up counts after the checks of the form
-  (address the mailer accepts, password rules) and before the argon2 work, so one client cannot fill the hasher queue either. Over the
-  window: 429 `rate_limited` with Retry-After, the same for every address, before anything about the address is read.
-- **Budget per audience and process.** Every mail these routes can trigger is counted when it is decided, before its code or link is
-  made, in the budget of its audience (`MailAudience`): `unconfirmed` (codes of sign-up and resend; the "already have an account" notice
-  and the reset link of an account that is not confirmed) and `account` (the same two mails to a confirmed account). Per hour:
-  `AUTH_MAIL_UNCONFIRMED_PER_HOUR` (default 200) and `AUTH_MAIL_ACCOUNT_PER_HOUR` (default 1000). Over the budget no code or link is
-  made and nothing is sent; the answer does not change (Q-73); `auth.mail_dropped` is logged with audience, reason and kind (at most once
-  a minute, with the count), never the address. Mail after a proven step (the reset link after verify-email, `password_changed`) is
-  outside the budgets.
-- **Send slots per audience.** The process mailer has 8 concurrent sends (modules/mail, shared with the mail of status pages). The mail
-  of unconfirmed addresses takes at most `AUTH_MAIL_UNCONFIRMED_SLOTS` (default 2) of them, the mail of accounts at most
-  `AUTH_MAIL_ACCOUNT_SLOTS` (default 4), together at most 8; each audience waits in a queue of its own (32), a mail beyond it is dropped
-  and logged (`reason: busy`). A flood of mail to strangers therefore never takes a slot that the reset link of an account needs.
-  `/me` mail (me module) still sends straight through `AUTH_MAIL`.
+  else the socket; IPv6 by its /64). An IPv6 client also counts in the window of its /48 (`AUTH_MAIL_PER_IPV6_BLOCK_PER_HOUR`, default
+  100, about ten /64s), so rotating through the /64s of one site gives no fresh windows; the /48 counts only requests its /64 allowed (a
+  subscriber that spends its own window does not spend the block of its neighbours). IPv4 has no coarser window. Every request counts,
+  also one the pause refuses; sign-up counts after the checks of the form (address the mailer accepts, password rules) and before the
+  argon2 work, so one client cannot fill the hasher queue either. Over a window: 429 `rate_limited` with Retry-After, the same for every
+  address, before anything about the address is read.
+  Both tables hold at most 100 000 keys and, when full, never evict a window that has not ended (`overflow` of `WhenFull` in
+  `app/rate-limit.ts`; the foundation's own tables still evict the oldest). Evicting would let a client that makes 100 000 new keys reset
+  its own windows; instead, while a table is full, every NEW key counts in one shared overflow window with the same limit. Clients known
+  before the flood keep their own windows; only clients that are new during it share (and may find exhausted) the overflow window, until
+  windows end and make room (at most an hour). Filling a table takes 100 000 distinct /64s or IPv4 addresses within the hour, and
+  the /48 table the same number of /48s.
+- **Unconfirmed addresses: one budget per process.** Every mail to an address that is not a confirmed account (codes of sign-up and
+  resend; the "already have an account" notice and the reset link of an account that is not confirmed) is counted when it is decided,
+  before its code or link is made: `AUTH_MAIL_UNCONFIRMED_PER_HOUR` (default 200).
+  **Trade-off:** this budget protects the sender domain and can be exhausted on purpose. About 20 client keys at 10 sign-ups each use up
+  200 in an hour; for the rest of that hour every sign-up still answers 201 but gets no code (and resend sends none), and the only signal
+  is the warning `auth.mail_dropped` (`audience: unconfirmed`, `reason: budget`, at most one line a minute with the count). Operators
+  should alert on that line. The numbers are revisited with Q-72.
+- **Confirmed accounts: a cap per account** (T-434 review B1). The reset link and the "already have an account" notice to a confirmed
+  account count per account id: `AUTH_MAIL_PER_ACCOUNT_PER_HOUR` (default 5). A shared budget for accounts could be drained by a few
+  addresses of the attacker, withholding every real reset for the hour; per account, an attacker only exhausts the accounts they
+  target (and can already annoy those with one mail a minute through the pause). That table evicts its oldest window when full (100 000
+  accounts): the worst an eviction does is give an account a fresh cap, and `overflow` there would let a filled table withhold the resets
+  of every account not in it.
+- Over a limit no code or link is made and nothing is sent; the answer does not change (Q-73); `auth.mail_dropped` is logged with
+  audience, reason (`budget`, `account_cap`, `busy`) and kind, at most once a minute per audience and reason with the count, never an
+  address, account or client. Mail after a proven step (the reset link after verify-email, `password_changed`) is outside these limits.
+- **Send slots per audience.** The process mailer has 8 concurrent sends (modules/mail). The mail of unconfirmed addresses takes at
+  most `AUTH_MAIL_UNCONFIRMED_SLOTS` (default 2) of them, the mail of accounts at most `AUTH_MAIL_ACCOUNT_SLOTS` (default 4), together at
+  most 8; each audience waits in a queue of its own (32), a mail beyond it is dropped and logged (`reason: busy`). What this guarantees:
+  the mail of unconfirmed addresses never holds more than its own slots, so it never takes a slot that the mail of accounts could use.
+  It does NOT reserve a slot for sign-in: the mail of status page subscriptions (modules/public) sends through the same mailer without
+  a cap of its own and can hold all 8; capping it is tracked in T-439. `/me` mail (me module) still sends straight through `AUTH_MAIL`.
+  `PROCESS_MAILER_SLOTS` (settings.ts) copies `maxConcurrentSends` of `modules/mail/mailer.ts` (another module): keep them equal.
 
 Defaults: `MAIL_LIMITS` (settings.ts). A process with NODE_ENV `development` or `test` (the rule of `secureCookies`) has the larger
 `MAIL_LIMITS_DEVELOPMENT`, because local stands and the e2e suite sign up many accounts from one address; explicit variables win in every
 mode. Values: whole numbers, malformed ones stop the start naming the variable. The numbers are parameters until the owner confirms them
 (Q-72, like the other limits).
 
-All three are in the memory of ONE process: with N API processes a client gets N windows and the budgets are N times as large. The API
-has no Redis connection, so there is no cluster-wide budget yet (follow-up).
+All of them are in the memory of ONE process: with N API processes a client gets N windows and the budget and caps are N times as
+large. The API has no Redis connection, so there is no cluster-wide budget yet (follow-up).
 
-**Same time for every address.** Resend and forgot answer from the in-memory checks only (window, pause) and do the lookup, the write
+**Same time for every address.** Resend and forgot answer from the in-memory checks only (windows, pause) and do the lookup, the write
 (code or reset link, with its account audit entry in the same transaction) and the mail after the answer was sent (`deferred.ts`, on
-the `finish` of a 2xx answer). The answer no longer waits for a lookup or a transaction that only a known address has. The deferred work
-is bounded: 2 jobs at once (one pool connection each), 64 waiting, more are dropped and logged (`auth.deferred_dropped`); at shutdown the
-queue is dropped and the running jobs are awaited before the database closes. A job that fails is logged by its label and the name of
-the error only. Sign-up keeps its work in the request: both of its paths hash the password and write an audit entry already.
+the `finish` of a 2xx answer). The answer no longer waits for a lookup or a transaction that only a known address has. This is the one
+exception to the foundation rules "a handler never injects DATABASE" and "never write to the database in a callback"
+(`app/README.md`): the routes are `audited: false` (`action: null`), and the deferred job opens one account scope of its own in which the
+code or link and its audit entry commit together. The deferred work is bounded: 2 jobs at once (one pool connection each), 64 waiting,
+more are dropped and logged (`auth.deferred_dropped`, grouped per minute like dropped mail). At shutdown it drains after Nest closed the
+HTTP server (`onApplicationShutdown`; the database closes after `app.close`), for at most 10 s, then drops what is left and logs the
+count. A job that fails is logged at error level (`auth.deferred_failed`) with its label and the name and code of the error, never its
+message. Sign-up keeps its work in the request: both of its paths hash the password and write an audit entry already.
 
 ## Company-required second factor (T-382)
 

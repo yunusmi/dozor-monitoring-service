@@ -1,35 +1,85 @@
-// The mail that anybody can make sign-in send (T-434): sign-up, verify-email resend, password forgot. Three limits beside the pause of
-// one minute per address (throttle.ts):
-//  - per client: the controller counts every such request in `clientMailWindow` (the client address as the address limit of the
-//    foundation sees it, IPv6 by its /64), so one client cannot make Dozor mail thousands of addresses or fill the password hasher;
-//  - per process and audience (`AuthMailGate.admit`): a budget per hour for the mail to unconfirmed addresses and one of its own for
-//    confirmed accounts. A mail over its budget is not made at all (no code, no link), and the answer stays the same (Q-73);
+// The mail that anybody can make sign-in send (T-434): sign-up, verify-email resend, password forgot. Beside the pause of one minute
+// per address (throttle.ts):
+//  - per client (`ClientMailWindows`): the controller counts every such request per client address as the address limit of the
+//    foundation sees it (IPv6 by its /64), and per IPv6 /48 (rotating /64s of one site gives no fresh windows), so one client cannot make
+//    Dozor mail thousands of addresses or fill the password hasher;
+//  - who it goes to (`AuthMailGate.admit`): mail to unconfirmed addresses has one budget per hour and process; mail to a confirmed account
+//    a cap per account and hour (T-434 review B1: a shared budget of accounts could be drained by a few addresses of the attacker, and
+//    every real reset would then be withheld; per account, an attacker only exhausts the accounts they target). A mail over its limit is
+//    not made at all (no code, no link), and the answer stays the same (Q-73);
 //  - send slots per audience (`AuthMailGate.send`): the mail of unconfirmed addresses holds at most its own slots of the process mailer
 //    and waits in a short queue of its own, so a flood of it never takes the slots of the mail of confirmed accounts.
-// Everything here is in the memory of ONE process (README "Mail abuse": N processes give N times the budgets; the API has no Redis).
-// Nothing logged here names an address or carries a code or link: the kind of the mail, the audience and counts only.
-import type { Logger } from '../../app/index.ts';
-import { RateLimiter } from '../../app/rate-limit.ts';
+// Everything here is in the memory of ONE process (README "Mail abuse": N processes give N times the limits; the API has no Redis).
+// Nothing logged here names an address, an account or a client, or carries a code or link: kinds, reasons and counts only.
+import { ApiError, type Logger } from '../../app/index.ts';
+import { type AddressedRequest, MAX_TRACKED_KEYS, RateLimiter, requestAddressKey, requestIpv6BlockKey } from '../../app/rate-limit.ts';
 import type { AuthMail } from './mail.ts';
 import type { AuthMailLimits, MailAudience } from './settings.ts';
 
 export const HOUR_MS = 3_600_000;
 /** Mails of one audience waiting for a send slot; one more is dropped. */
 export const MAIL_QUEUE = 32;
-/** Dropped mail is logged at most this often per audience and reason, with the count since the last line. */
+/** Dropped mail (and dropped work, deferred.ts) is logged at most this often per kind of drop, with the count since the last line. */
 export const DROP_LOG_MS = 60_000;
 
 /** Sends one mail; resolves when the send has settled (sent or failed and logged), never rejects. */
 export type Deliver = (mail: AuthMail) => Promise<void>;
 
-/** The window of mail-making requests per client: sign-up, resend and forgot share it. */
-export function clientMailWindow(limits: AuthMailLimits): RateLimiter {
-  return new RateLimiter({ limit: limits.perClientPerHour, windowMs: HOUR_MS });
+/**
+ * A warning that may come thousands of times a minute under a flood: the first one is logged at once, then at most one line per
+ * `DROP_LOG_MS` and key, carrying how many happened since the last line (`dropped`).
+ */
+export class GroupedWarning {
+  readonly #entries = new Map<string, { count: number; loggedAt: number | null }>();
+  readonly #logger: Logger;
+  readonly #event: string;
+  readonly #now: () => number;
+
+  constructor(logger: Logger, event: string, now: () => number) {
+    this.#logger = logger;
+    this.#event = event;
+    this.#now = now;
+  }
+
+  /** `key` names the kind of drop (a few fixed values, so the map stays small); `fields` go into the line. */
+  note(key: string, fields: Readonly<Record<string, string | number>>): void {
+    const now = this.#now();
+    const entry = this.#entries.get(key) ?? { count: 0, loggedAt: null };
+    entry.count += 1;
+    this.#entries.set(key, entry);
+    if (entry.loggedAt !== null && now - entry.loggedAt < DROP_LOG_MS && now >= entry.loggedAt) return;
+    this.#logger.warn(this.#event, { ...fields, dropped: entry.count });
+    entry.count = 0;
+    entry.loggedAt = now;
+  }
 }
 
-/** The key of a client in `clientMailWindow`: the `requestAddressKey` of app/rate-limit.ts. */
-export function clientMailKey(addressKey: string): string {
-  return `auth-mail:${addressKey}`;
+/**
+ * The windows of mail-making requests: sign-up, resend and forgot of one client share them. Per client (`requestAddressKey`, IPv6 by
+ * its /64) `perClientPerHour`; per IPv6 /48 `perIpv6BlockPerHour`, counted only for a request its /64 allowed (one subscriber that
+ * spends its own window does not also spend the block of its neighbours). Both tables are `overflow` (app/rate-limit.ts `WhenFull`):
+ * a flood of new keys cannot evict, and so reset, a window that has not ended; while a table is full, new clients share one overflow
+ * window. Nobody known is locked out by it, and the tables empty as windows end.
+ */
+export class ClientMailWindows {
+  readonly #clients: RateLimiter;
+  readonly #blocks: RateLimiter;
+
+  constructor(limits: AuthMailLimits, maxKeys: number = MAX_TRACKED_KEYS) {
+    this.#clients = new RateLimiter({ limit: limits.perClientPerHour, windowMs: HOUR_MS }, maxKeys, 'overflow');
+    this.#blocks = new RateLimiter({ limit: limits.perIpv6BlockPerHour, windowMs: HOUR_MS }, maxKeys, 'overflow');
+  }
+
+  /** Counts one request of the client; 429 `rate_limited` with Retry-After over a window, the same for every address. */
+  check(request: AddressedRequest, now: number): void {
+    const wait = this.#clients.hit(`auth-mail:${requestAddressKey(request)}`, now) ?? this.#blockWait(request, now);
+    if (wait !== null) throw new ApiError('rate_limited', 'too many requests, try again later', { headers: { 'retry-after': String(wait) } });
+  }
+
+  #blockWait(request: AddressedRequest, now: number): number | null {
+    const block = requestIpv6BlockKey(request);
+    return block === null ? null : this.#blocks.hit(`auth-mail:${block}`, now);
+  }
 }
 
 interface Lane {
@@ -38,43 +88,45 @@ interface Lane {
   readonly waiting: AuthMail[];
 }
 
-type DropReason = 'budget' | 'busy';
-
 export class AuthMailGate {
-  readonly #budgets: Readonly<Record<MailAudience, RateLimiter>>;
+  /** Mail to unconfirmed addresses, per process: one key. */
+  readonly #unconfirmed: RateLimiter;
+  /**
+   * Mail to confirmed accounts, per account id. When full it evicts the oldest window (`evict-oldest`): the worst an attacker who fills it
+   * gets is a fresh cap for an account (still bounded by the pause per address). `overflow` here would let a filled table withhold the
+   * resets of every account not in it, the very attack of B1.
+   */
+  readonly #accounts: RateLimiter;
   readonly #lanes: Readonly<Record<MailAudience, Lane>>;
-  readonly #drops = new Map<string, { count: number; loggedAt: number | null }>();
+  readonly #drops: GroupedWarning;
   readonly #deliver: Deliver;
   readonly #logger: Logger;
-  readonly #now: () => number;
 
   constructor(limits: AuthMailLimits, deliver: Deliver, logger: Logger, now: () => number) {
-    for (const audience of ['unconfirmed', 'account'] as const) {
-      const slots = limits.slots[audience];
-      const perHour = limits.perHour[audience];
-      if (!Number.isInteger(slots) || slots < 1) throw new RangeError(`mail slots of ${audience}: a positive integer`);
-      if (!Number.isInteger(perHour) || perHour < 1) throw new RangeError(`mail budget of ${audience}: a positive integer`);
-    }
-    this.#budgets = {
-      unconfirmed: new RateLimiter({ limit: limits.perHour.unconfirmed, windowMs: HOUR_MS }),
-      account: new RateLimiter({ limit: limits.perHour.account, windowMs: HOUR_MS }),
+    const positive = (value: number, what: string): number => {
+      if (!Number.isInteger(value) || value < 1) throw new RangeError(`${what}: a positive integer`);
+      return value;
     };
+    this.#unconfirmed = new RateLimiter({ limit: positive(limits.unconfirmedPerHour, 'mail budget of unconfirmed addresses'), windowMs: HOUR_MS });
+    this.#accounts = new RateLimiter({ limit: positive(limits.perAccountPerHour, 'mail cap per account'), windowMs: HOUR_MS });
     this.#lanes = {
-      unconfirmed: { running: 0, slots: limits.slots.unconfirmed, waiting: [] },
-      account: { running: 0, slots: limits.slots.account, waiting: [] },
+      unconfirmed: { running: 0, slots: positive(limits.slots.unconfirmed, 'mail slots of unconfirmed addresses'), waiting: [] },
+      account: { running: 0, slots: positive(limits.slots.account, 'mail slots of accounts'), waiting: [] },
     };
     this.#deliver = deliver;
     this.#logger = logger;
-    this.#now = now;
+    this.#drops = new GroupedWarning(logger, 'auth.mail_dropped', now);
   }
 
   /**
-   * One mail of `audience` within the budget of this hour: true counts it. Called when the mail is decided, before its code or link is
-   * made: a mail over the budget is never made. False is logged (kind only), never answered.
+   * One mail anybody can trigger, decided now: true counts it. `unconfirmed` counts in the budget of the process, `account` in the cap of
+   * that account (`accountId`, the id of the account the mail goes to). Called before the code or link is made: a mail over its limit
+   * is never made. False is logged (audience, reason, kind), never answered.
    */
-  admit(audience: MailAudience, kind: AuthMail['kind'], now: number): boolean {
-    if (this.#budgets[audience].hit(audience, now) === null) return true;
-    this.#dropped(audience, 'budget', kind);
+  admit(audience: MailAudience, accountId: string, kind: AuthMail['kind'], now: number): boolean {
+    const allowed = audience === 'unconfirmed' ? this.#unconfirmed.hit('unconfirmed', now) === null : this.#accounts.hit(accountId, now) === null;
+    if (allowed) return true;
+    this.#dropped(audience, audience === 'unconfirmed' ? 'budget' : 'account_cap', kind);
     return false;
   }
 
@@ -120,15 +172,7 @@ export class AuthMailGate {
       .catch(() => undefined);
   }
 
-  #dropped(audience: MailAudience, reason: DropReason, kind: AuthMail['kind']): void {
-    const key = `${audience}:${reason}`;
-    const now = this.#now();
-    const entry = this.#drops.get(key) ?? { count: 0, loggedAt: null };
-    entry.count += 1;
-    this.#drops.set(key, entry);
-    if (entry.loggedAt !== null && now - entry.loggedAt < DROP_LOG_MS) return;
-    this.#logger.warn('auth.mail_dropped', { audience, reason, kind, dropped: entry.count });
-    entry.count = 0;
-    entry.loggedAt = now;
+  #dropped(audience: MailAudience, reason: 'budget' | 'account_cap' | 'busy', kind: AuthMail['kind']): void {
+    this.#drops.note(`${audience}:${reason}`, { audience, reason, kind });
   }
 }

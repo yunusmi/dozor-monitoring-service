@@ -19,7 +19,8 @@
 //   Without TRUSTED_PROXIES the process warns once when it apparently runs behind a proxy: HOST of this machine only at the start
 //   (config.ts `proxyHint`), a forwarded header on a request at run time (`ForwardedHeaderWarning`).
 // - Sign-up, verify-email resend and password forgot have a much smaller window of their own per client (modules/auth, T-434), keyed
-//   by `requestAddressKey`, the same client as here.
+//   by `requestAddressKey`, the same client as here, plus one per IPv6 /48 (`requestIpv6BlockKey`). Those tables use `overflow` when
+//   full (`WhenFull`): a flood of new keys cannot evict, and so reset, windows that have not ended.
 import { isIPv4, isIPv6 } from 'node:net';
 import { ApiError } from './errors.ts';
 
@@ -47,6 +48,16 @@ interface Window {
   readonly start: number;
   count: number;
 }
+
+/**
+ * What a limiter does with a NEW key while its table is full of windows that have not ended:
+ * - `evict-oldest` (the foundation): the oldest window goes. Nobody is ever refused for lack of room, but a client that makes
+ *   `maxKeys` new keys within one window resets the windows of the oldest keys, its own included.
+ * - `overflow` (small windows of a module that someone may want to reset, T-434): no window that has not ended is ever dropped; while the
+ *   table is full, every new key counts in ONE shared overflow window with the same limit. Known clients keep their own windows; only
+ *   clients new during such a flood share (and may find exhausted) the overflow window until windows end and make room again.
+ */
+export type WhenFull = 'evict-oldest' | 'overflow';
 
 /** The 8 groups of an IPv6 address as numbers, or null. */
 function ipv6Groups(address: string): number[] | null {
@@ -87,19 +98,45 @@ export function addressKey(remote: string | undefined): string {
   return `${groups.slice(0, 4).map((g) => g.toString(16)).join(':')}::/64`;
 }
 
+/**
+ * The /48 around an IPv6 address (`2001:db8:1::/48`), the block a site usually gets: a coarser key beside the /64 of `addressKey`, so
+ * that rotating through the /64s of one site does not give fresh windows. Null for IPv4 (also mapped into IPv6) and anything else.
+ */
+export function ipv6BlockKey(remote: string | undefined): string | null {
+  if (remote === undefined || remote === '') return null;
+  const address = remote.split('%')[0] ?? '';
+  if (!isIPv6(address)) return null;
+  const groups = ipv6Groups(address);
+  if (groups === null) return null;
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) return null;
+  return `${groups.slice(0, 3).map((g) => g.toString(16)).join(':')}::/48`;
+}
+
 /** What the address of a request is read from: Express's `ip` when the request passed Express, and the socket. */
 export interface AddressedRequest {
   readonly socket: { readonly remoteAddress?: string | undefined };
 }
 
 /**
- * The rate-limit key of the client of an HTTP request, by the rule of the address limit of the foundation (bootstrap.ts): Express's
- * `request.ip` (with TRUSTED_PROXIES the nearest address that is not a listed proxy), else the socket address; then `addressKey`
- * (IPv6 by its /64). For limits of a module on its own routes (T-434: the mail of sign-in), so that they see the same client.
+ * The client address of an HTTP request, by the rule of the address limit of the foundation (bootstrap.ts): Express's `request.ip`
+ * (with TRUSTED_PROXIES the nearest address that is not a listed proxy), else the socket address.
+ */
+function requestAddress(request: AddressedRequest): string | undefined {
+  const ip: unknown = Reflect.get(request, 'ip');
+  return typeof ip === 'string' && ip !== '' ? ip : request.socket.remoteAddress;
+}
+
+/**
+ * The rate-limit key of the client of an HTTP request: `addressKey` (IPv6 by its /64) of the address the foundation sees. For limits of
+ * a module on its own routes (T-434: the mail of sign-in), so that they see the same client.
  */
 export function requestAddressKey(request: AddressedRequest): string {
-  const ip: unknown = Reflect.get(request, 'ip');
-  return addressKey(typeof ip === 'string' && ip !== '' ? ip : request.socket.remoteAddress);
+  return addressKey(requestAddress(request));
+}
+
+/** `ipv6BlockKey` (the /48) of the same address; null for IPv4. */
+export function requestIpv6BlockKey(request: AddressedRequest): string | null {
+  return ipv6BlockKey(requestAddress(request));
 }
 
 /** The in-flight key of an anonymous caller: `anon:` and the key of its address, the same bucket for every route it calls. */
@@ -134,10 +171,14 @@ export class RateLimiter {
   readonly #windows = new Map<string, Window>();
   readonly #rule: RateLimit;
   readonly #maxKeys: number;
+  readonly #whenFull: WhenFull;
+  /** The shared window of new keys while the table is full (`overflow` only). */
+  #overflow: Window | null = null;
 
-  constructor(rule: RateLimit, maxKeys: number = MAX_TRACKED_KEYS) {
+  constructor(rule: RateLimit, maxKeys: number = MAX_TRACKED_KEYS, whenFull: WhenFull = 'evict-oldest') {
     this.#rule = rule;
     this.#maxKeys = maxKeys;
+    this.#whenFull = whenFull;
   }
 
   /** Counts one request; null when it may go on, else the seconds until the window ends. Constant time (amortised). */
@@ -146,13 +187,25 @@ export class RateLimiter {
     if (window === undefined || now - window.start >= this.#rule.windowMs) {
       if (window !== undefined) this.#windows.delete(key);
       this.#dropExpired(now);
-      if (this.#windows.size >= this.#maxKeys) this.#evictOldest();
+      if (this.#windows.size >= this.#maxKeys) {
+        if (this.#whenFull === 'overflow') return this.#count(this.#overflowAt(now), now);
+        this.#evictOldest();
+      }
       window = { start: now, count: 0 };
       this.#windows.set(key, window);
     }
+    return this.#count(window, now);
+  }
+
+  #count(window: Window, now: number): number | null {
     window.count += 1;
     if (window.count <= this.#rule.limit) return null;
     return Math.max(1, Math.ceil((window.start + this.#rule.windowMs - now) / 1000));
+  }
+
+  #overflowAt(now: number): Window {
+    if (this.#overflow === null || now - this.#overflow.start >= this.#rule.windowMs) this.#overflow = { start: now, count: 0 };
+    return this.#overflow;
   }
 
   /** Throws `rate_limited` with Retry-After. */

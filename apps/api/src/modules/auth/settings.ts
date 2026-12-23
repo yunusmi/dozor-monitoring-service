@@ -4,8 +4,9 @@
 //   PUBLIC_URL                  origin of the web app (links in mail, OAuth redirect address, QR payload); `https://` outside loopback
 //   SMTP_URL, MAIL_FROM         smtp://host:port (loopback: plain, else STARTTLS) or smtps://host:port, optional user:password
 //   OAUTH_GITHUB_CLIENT_ID / _SECRET, OAUTH_GOOGLE_CLIENT_ID / _SECRET
-//   AUTH_MAIL_PER_CLIENT_PER_HOUR, AUTH_MAIL_{UNCONFIRMED,ACCOUNT}_PER_HOUR, AUTH_MAIL_{UNCONFIRMED,ACCOUNT}_SLOTS   limits of the
-//                               mail of sign-in (T-434, `MAIL_LIMITS`; larger defaults in development and test, `MAIL_LIMITS_DEVELOPMENT`)
+//   AUTH_MAIL_PER_CLIENT_PER_HOUR, AUTH_MAIL_PER_IPV6_BLOCK_PER_HOUR, AUTH_MAIL_UNCONFIRMED_PER_HOUR, AUTH_MAIL_PER_ACCOUNT_PER_HOUR,
+//   AUTH_MAIL_{UNCONFIRMED,ACCOUNT}_SLOTS   limits of the mail of sign-in (T-434, `MAIL_LIMITS`; larger defaults in development and
+//                               test, `MAIL_LIMITS_DEVELOPMENT`)
 // Without SMTP_URL no mail is sent (codes, reset links): the API logs `auth.mail_not_configured` with the kind of mail only.
 // Without the OAuth variables of a provider its sign-in answers not_found.
 import type { OAUTH_PROVIDERS } from '@dozor/contracts/auth';
@@ -42,34 +43,42 @@ export interface AuthSettings {
 /**
  * Who a mail of sign-in goes to: `unconfirmed`, an address that is not (yet) a confirmed account (codes of sign-up and resend, the
  * notice and the reset link to an unconfirmed account), or `account`, the address of a confirmed account (its reset link, the notice of
- * a sign-up with it, the notices after a proven step). Each has a budget and send slots of its own, so a flood of the first kind
- * never uses up the second.
+ * a sign-up with it, the notices after a proven step). The first has one budget per process, the second a cap per account (T-434
+ * review B1: a shared budget of accounts could be drained by a few addresses of the attacker), and each has send slots of its own.
  */
 export type MailAudience = 'unconfirmed' | 'account';
 
 export interface AuthMailLimits {
   /** Sign-up, verify-email resend and password forgot together, per client address (IPv6 by its /64) and hour. */
   readonly perClientPerHour: number;
-  /** Mails per hour and process for each audience, counted when the mail is decided (before a code or link is made). */
-  readonly perHour: Readonly<Record<MailAudience, number>>;
+  /** The same requests per IPv6 /48 (every /64 inside it together) and hour; IPv4 has no coarser window (T-434 review I4). */
+  readonly perIpv6BlockPerHour: number;
+  /** Mails to unconfirmed addresses per hour and process, counted when the mail is decided (before a code or link is made). */
+  readonly unconfirmedPerHour: number;
+  /** Mails to one confirmed account (by its id) per hour that anybody can trigger (reset link, notice of a sign-up with its address). */
+  readonly perAccountPerHour: number;
   /** Sends of each audience at once, out of the slots of the process mailer (modules/mail): together at most PROCESS_MAILER_SLOTS. */
   readonly slots: Readonly<Record<MailAudience, number>>;
 }
 
 /**
- * The concurrent sends of the one mailer of the process (`maxConcurrentSends` of modules/mail/mailer.ts). The slots of the two audiences
- * together stay within it, so the mail of unconfirmed addresses can never hold a slot that a confirmed account needs.
+ * The concurrent sends of the one mailer of the process: a copy of `maxConcurrentSends` in modules/mail/mailer.ts (not of this module;
+ * keep the two equal). The slots of the two audiences together stay within it, so the mail of unconfirmed addresses never holds a slot
+ * the mail of accounts could use. It does not reserve a slot for sign-in: the mail of status page subscriptions (modules/public) shares
+ * the same mailer without a cap of its own and can take every slot of it (capping it: T-439).
  */
 export const PROCESS_MAILER_SLOTS = 8;
 
 /**
- * Safe defaults (Q-72 open, like the other limits: the owner confirms the numbers). About 10 mail-making requests per client per hour;
- * 200 mails per hour and process to unconfirmed addresses (the reputation of the sender domain carries on-call mail too); confirmed
- * accounts 1000 per hour. Two send slots for unconfirmed addresses, four for accounts, two left for the mail of status pages.
+ * Safe defaults (Q-72 open, like the other limits: the owner confirms the numbers). About 10 mail-making requests per client per hour,
+ * 100 per IPv6 /48; 200 mails per hour and process to unconfirmed addresses (the reputation of the sender domain carries on-call mail
+ * too); 5 mails per hour to one confirmed account. Two send slots for unconfirmed addresses, four for accounts.
  */
 export const MAIL_LIMITS: AuthMailLimits = {
   perClientPerHour: 10,
-  perHour: { unconfirmed: 200, account: 1000 },
+  perIpv6BlockPerHour: 100,
+  unconfirmedPerHour: 200,
+  perAccountPerHour: 5,
   slots: { unconfirmed: 2, account: 4 },
 };
 
@@ -79,7 +88,9 @@ export const MAIL_LIMITS: AuthMailLimits = {
  */
 export const MAIL_LIMITS_DEVELOPMENT: AuthMailLimits = {
   perClientPerHour: 10_000,
-  perHour: { unconfirmed: 100_000, account: 100_000 },
+  perIpv6BlockPerHour: 100_000,
+  unconfirmedPerHour: 100_000,
+  perAccountPerHour: 1_000,
   slots: MAIL_LIMITS.slots,
 };
 
@@ -186,8 +197,9 @@ function wholeNumber(env: Readonly<Record<string, string | undefined>>, name: st
 }
 
 /**
- * AUTH_MAIL_PER_CLIENT_PER_HOUR, AUTH_MAIL_UNCONFIRMED_PER_HOUR, AUTH_MAIL_ACCOUNT_PER_HOUR, AUTH_MAIL_UNCONFIRMED_SLOTS and
- * AUTH_MAIL_ACCOUNT_SLOTS (PROVISIONAL names like the rest of this file); the defaults of the mode otherwise.
+ * AUTH_MAIL_PER_CLIENT_PER_HOUR, AUTH_MAIL_PER_IPV6_BLOCK_PER_HOUR, AUTH_MAIL_UNCONFIRMED_PER_HOUR, AUTH_MAIL_PER_ACCOUNT_PER_HOUR,
+ * AUTH_MAIL_UNCONFIRMED_SLOTS and AUTH_MAIL_ACCOUNT_SLOTS (PROVISIONAL names like the rest of this file); the defaults of the mode
+ * otherwise.
  */
 function mailLimitsOf(env: Readonly<Record<string, string | undefined>>, development: boolean): AuthMailLimits {
   const base = development ? MAIL_LIMITS_DEVELOPMENT : MAIL_LIMITS;
@@ -200,10 +212,9 @@ function mailLimitsOf(env: Readonly<Record<string, string | undefined>>, develop
   }
   return {
     perClientPerHour: wholeNumber(env, 'AUTH_MAIL_PER_CLIENT_PER_HOUR', base.perClientPerHour, 1, 1_000_000),
-    perHour: {
-      unconfirmed: wholeNumber(env, 'AUTH_MAIL_UNCONFIRMED_PER_HOUR', base.perHour.unconfirmed, 1, 1_000_000),
-      account: wholeNumber(env, 'AUTH_MAIL_ACCOUNT_PER_HOUR', base.perHour.account, 1, 1_000_000),
-    },
+    perIpv6BlockPerHour: wholeNumber(env, 'AUTH_MAIL_PER_IPV6_BLOCK_PER_HOUR', base.perIpv6BlockPerHour, 1, 1_000_000),
+    unconfirmedPerHour: wholeNumber(env, 'AUTH_MAIL_UNCONFIRMED_PER_HOUR', base.unconfirmedPerHour, 1, 1_000_000),
+    perAccountPerHour: wholeNumber(env, 'AUTH_MAIL_PER_ACCOUNT_PER_HOUR', base.perAccountPerHour, 1, 1_000),
     slots,
   };
 }

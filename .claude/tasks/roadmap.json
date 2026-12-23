@@ -17130,7 +17130,7 @@
         "apps/web/src/features/states/notices.ts",
         "apps/web/src/app/features/registry.real.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "checks test-run freshness signature compares environments and selected locations as sets (untick and re-tick does not ask for a new test run",
         "edit signature runFrom too)",
@@ -17141,12 +17141,26 @@
         "tests for each",
         "web lint, typecheck, test green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "executor: web lint/typecheck clean, test 121 files 3080/3080, check-diff 9 files OK, gate GREEN on 2nd run (1st red only on the api bad-port flake, recorded in MINORS); reviewer: 8 files 333/333, lint+typecheck clean"
+      ],
+      "review": "reviewer APPROVED (opus, independent): location/env order verified as set semantics in worker, contracts and API; void re-read safe (invalidateQueries does not reject), retry reuses key; postmortem test deterministic; notices.ts comment true; jsdom pragma does take effect (vitest.workspace.ts docblock wins)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-23T23:05:41.110Z"
+      "claimedAt": "2026-12-23T23:05:41.110Z",
+      "verification": {
+        "gate": null,
+        "waived": "web-only change; gate GREEN in WT; full gate on main after the DB run",
+        "review": "reviewer APPROVED (opus, independent): location/env order verified as set semantics in worker, contracts and API; void re-read safe (invalidateQueries does not reject), retry reuses key; postmortem test deterministic; notices.ts comment true; jsdom pragma does take effect (vitest.workspace.ts docblock wins)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T23:56:21.126Z"
+      }
     }
   ]
 }

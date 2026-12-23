@@ -2,7 +2,8 @@
 // the databases, the broker, the senders this deployment has and the explicit policy of the open questions (Q-21, Q-30).
 // Status page mail (T-271, notifier/status): the fan-out of published updates runs in every consumer, the mail to a subscriber where
 // the composition gives `statusMail`, the maintenance sweep wherever the relay runs. The letter of an invite (T-251, notifier/invite) where
-// the composition gives `inviteMail`.
+// the composition gives `inviteMail`. The account notices ownership_email and telegram_moved_email (T-427, notifier/account) where the
+// composition gives `accountMail` (T-430).
 // Person-addressed messages (T-340): the consumer sends deliveries and notices to the sender of their channel and hands every other
 // message to the router below: incident and round_invalid messages to the fan-out, swap notices and the scheduled sends (digest,
 // shift reminder, SLO burn) to the planner of notifier/oncall, which writes the notices.
@@ -13,7 +14,15 @@ import { MaintenanceSweep } from '../status/sweep.ts';
 import type { NotifierPolicy } from './audience.ts';
 import { PersonNoticePlanner } from '../oncall/planner.ts';
 import type { PersonNoticePolicy } from '../oncall/params.ts';
-import { DeliveryConsumer, type DeliveryOutcome, type InviteHandler, type MessageHandler, type StatusHandler, type TakenRow } from './consumer.ts';
+import {
+  type AccountHandler,
+  DeliveryConsumer,
+  type DeliveryOutcome,
+  type InviteHandler,
+  type MessageHandler,
+  type StatusHandler,
+  type TakenRow,
+} from './consumer.ts';
 import { FanoutHandler } from './fanout.ts';
 import { DELIVERY_CHANNELS, type DeliveryChannel, type NoticeChannel } from './payload.ts';
 import { OutboxRelay } from './relay.ts';
@@ -39,6 +48,8 @@ export interface NotifierDeps {
   readonly statusMail?: StatusHandler | null;
   /** The letter of an invite (InviteMailSender, T-251); null: those rows wait for an instance that has it. */
   readonly inviteMail?: InviteHandler | null;
+  /** The account notices ownership_email and telegram_moved_email (AccountMailSender, T-427); null: those rows wait for an instance that has it. */
+  readonly accountMail?: AccountHandler | null;
   /** false: only the consumer runs here (the relay runs in other instances). The maintenance sweep runs with the relay. */
   readonly relay: boolean;
   readonly relayTickMs?: number;
@@ -109,6 +120,7 @@ export function startNotifier(deps: NotifierDeps): RunningNotifier {
   const deliverable: ReadonlySet<DeliveryChannel> = new Set(DELIVERY_CHANNELS);
   const statusMail = deps.statusMail ?? null;
   const inviteMail = deps.inviteMail ?? null;
+  const accountMail = deps.accountMail ?? null;
   const router = new MessageRouter({
     fanout: new FanoutHandler({ app: deps.app, logger: deps.logger, policy: deps.policy, senders: deliverable }),
     planner: new PersonNoticePlanner({ app: deps.app, logger: deps.logger, policy: deps.policy, notices: deps.notices, channels: NOTICE_SENDERS }),
@@ -122,6 +134,7 @@ export function startNotifier(deps: NotifierDeps): RunningNotifier {
       channels: deps.senders,
       status: { fanout: new StatusFanout({ app: deps.app, logger: deps.logger }), ...(statusMail === null ? {} : { mail: statusMail }) },
       ...(inviteMail === null ? {} : { invite: inviteMail }),
+      ...(accountMail === null ? {} : { account: accountMail }),
     },
     ...(deps.prefetch === undefined ? {} : { prefetch: deps.prefetch }),
   });

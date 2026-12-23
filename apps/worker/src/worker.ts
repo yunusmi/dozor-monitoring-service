@@ -31,7 +31,8 @@ import { ReverifySweep } from './domains/sweep.ts';
 import { AgentResultConsumer } from './jobs/agent-consumer.ts';
 import { prefetchWithin, RunConsumer } from './jobs/consumer.ts';
 import type { Logger } from './logger.ts';
-import type { InviteHandler, MessageHandler, StatusHandler } from './notifier/core/consumer.ts';
+import { AccountMailSender } from './notifier/account/mail.ts';
+import type { AccountHandler, InviteHandler, MessageHandler, StatusHandler } from './notifier/core/consumer.ts';
 import { type NotifierPolicy, type PersonNoticePolicy, type RunningNotifier, startNotifier } from './notifier/core/index.ts';
 import { SHARED_BOT_INTERIM_Q114, sharedBotTokenFor } from './notifier/core/audience.ts';
 import { INTERIM_NOTIFIER_POLICY, WEBHOOK_TIMEOUT_MS } from './notifier/core/params.ts';
@@ -285,7 +286,8 @@ export function webhookDnsOf(config: WorkerConfig, direct: DnsTransport = nodeDn
 
 /**
  * The senders this instance has: one per channel, the mail of status pages (T-271; only with email on and the status links set) and the
- * letters of invites (T-251; with email on). All mail of the instance goes through ONE mailer (one SMTP pool, one close at shutdown).
+ * letters of invites (T-251; with email on and the invite settings set) and the account notices (T-427, wired by T-430: ownership_email and
+ * telegram_moved_email; with email on, nothing else needed). Without email those rows wait for an instance that has it. All mail of the instance goes through ONE mailer (one SMTP pool, one close at shutdown).
  * Telegram (T-300): the sender writes the X8 banner (telegram_chat_problems, migration 0004-05) and gets the shared bot's token only when
  * SHARED_BOT_INTERIM_Q114 allows the shared bot (`all` since the answer to Q-114, T-372; `none` would leave it null). The sender writes
  * with the shared bot only to a confirmed chat (telegram.chat_unconfirmed otherwise) and to linked personal contacts.
@@ -300,10 +302,12 @@ function senders(
   readonly channels: Partial<Record<DeliveryChannel, MessageHandler>>;
   readonly statusMail: StatusHandler | null;
   readonly inviteMail: InviteHandler | null;
+  readonly accountMail: AccountHandler | null;
 } {
   const handlers: Partial<Record<DeliveryChannel, MessageHandler>> = {};
   let statusMail: StatusHandler | null = null;
   let inviteMail: InviteHandler | null = null;
+  let accountMail: AccountHandler | null = null;
   if (config.webhook !== null) {
     handlers.webhook = new WebhookSender({
       app: app(),
@@ -328,6 +332,7 @@ function senders(
     if (invites !== null) {
       inviteMail = new InviteMailSender({ app: app(), mailer, keyring: invites.keyring, publicUrl: invites.publicUrl, messageIdDomain: config.email.messageIdDomain });
     }
+    accountMail = new AccountMailSender({ app: app(), mailer, messageIdDomain: config.email.messageIdDomain });
   }
   const telegram = config.telegram ?? null;
   if (telegram !== null) {
@@ -348,7 +353,7 @@ function senders(
     keep.push(push);
     handlers.push = push.sender;
   }
-  return { channels: handlers, statusMail, inviteMail };
+  return { channels: handlers, statusMail, inviteMail, accountMail };
 }
 
 /** Stops the three jobs together (each waits for the company in flight); the first failure is thrown after all of them stopped. */
@@ -476,6 +481,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         senders: handlers.channels,
         statusMail: handlers.statusMail,
         inviteMail: handlers.inviteMail,
+        accountMail: handlers.accountMail,
         relay: true,
         ...(deps.relayTickMs === undefined ? {} : { relayTickMs: deps.relayTickMs }),
       });

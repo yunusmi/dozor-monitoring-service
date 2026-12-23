@@ -15931,7 +15931,12 @@
         "apps/worker/src/notifier/core/render.ts",
         "apps/worker/src/notifier/core/render.test.ts",
         "apps/worker/src/notifier/core/load.ts",
-        "apps/worker/src/notifier/core/load.test.ts"
+        "apps/worker/src/notifier/core/load.test.ts",
+        "apps/worker/src/notifier/email/email.ts",
+        "apps/worker/src/notifier/email/email.test.ts",
+        "apps/worker/src/notifier/push/sender.ts",
+        "apps/worker/src/notifier/push/sender.test.ts",
+        "apps/worker/src/notifier/core/notifier.integration.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

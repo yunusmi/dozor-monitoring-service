@@ -3,6 +3,7 @@
 import { Global, Inject, type MiddlewareConsumer, Module, type NestModule, RequestMethod, type Type } from '@nestjs/common';
 import { type ApiModuleDefinition, CLOCK, type Clock, LOGGER, type Logger } from '../../app/index.ts';
 import { RateLimiter } from '../../app/rate-limit.ts';
+import { channelTestMailSlotsFromEnv } from '../alerting/channel-test.ts';
 import { authSettingsFromEnv } from '../auth/settings.ts';
 import { defineMailModule, SMTP_MAILER, type SmtpTransport } from '../mail/mailer.ts';
 import { processMail } from '../mail/module.ts';
@@ -107,12 +108,13 @@ export function publicModule(options: PublicModuleOptions): Type<unknown> {
 }
 
 /**
- * The settings of the process: the auth settings of the same environment give SMTP and the mail slots of sign-in, so the share of
- * subscription mail is checked against them at start (T-439 review B1).
+ * The settings of the process: the auth settings of the same environment give SMTP and the mail slots of sign-in, and
+ * CHANNEL_TEST_MAIL_SLOTS the share of alerting channel tests, so the share of subscription mail is checked against both at start
+ * (T-439 review B1, T-446): the four shares together must fit in the mailer.
  */
 export function processPublicSettings(env: Readonly<Record<string, string | undefined>>): PublicSettings {
   const auth = authSettingsFromEnv(env);
-  return publicSettingsFromEnv(env, auth.smtp, auth.mailLimits.slots);
+  return publicSettingsFromEnv(env, auth.smtp, { ...auth.mailLimits.slots, channelTest: channelTestMailSlotsFromEnv(env) });
 }
 
 export const apiModule: ApiModuleDefinition = {

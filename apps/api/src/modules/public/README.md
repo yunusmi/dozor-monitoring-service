@@ -55,14 +55,18 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
   the token), SMTP of the auth settings. Without any of them an email subscription answers 503 `unavailable`. The mails leave through
   the one SMTP mailer of the process (`modules/mail`, T-251), shared with sign-in and closed at shutdown.
 - Share of the mailer (T-439, mail.ts `SmtpSubscriptionMailer`, settings.ts): the limits above bound one requester, these bound all of
-  them in one process. Confirm and manage letters together: at most `SUBSCRIPTION_MAIL_LIMITS.slots` (PLACEHOLDER 2) of the
-  `PROCESS_MAILER_SLOTS` (8, the `maxConcurrentSends` of modules/mail) are being sent at once; `STATUS_MAIL_SLOTS` may set 1 to
-  `MAX_SUBSCRIPTION_MAIL_SLOTS` (4). What is enforced (review B1): at start (`processPublicSettings` in module.ts, with or without
-  SMTP) STATUS_MAIL_SLOTS + AUTH_MAIL_UNCONFIRMED_SLOTS + AUTH_MAIL_ACCOUNT_SLOTS (the lanes of sign-in, T-434) must be at most 8,
-  else the process refuses to start; with the defaults 2 + 2 + 4 = 8, so raising one lane needs lowering another. Then subscription mail
-  never takes a send the lanes of sign-in (codes, resets) count on. Not counted yet: the test mails of alerting channels
-  (alerting/channel-test.ts, up to 4 at once on the same mailer, T-446); while they run, sign-in or subscription mail can still get
-  `busy` from the mailer (logged as a failure with that code). At most
+  them in one process. Confirm and manage letters together: at most `SUBSCRIPTION_MAIL_LIMITS.slots` (PLACEHOLDER 1, was 2 before
+  T-446) of the `PROCESS_MAILER_SLOTS` (8, the `maxConcurrentSends` of modules/mail, defined only in mail/mailer.ts) are being sent at
+  once; `STATUS_MAIL_SLOTS` may set 1 to `MAX_SUBSCRIPTION_MAIL_SLOTS` (4). What is enforced (review B1, T-446): at start
+  (`processPublicSettings` in module.ts, with or without SMTP, and again by the alerting module, `processChannelTestMailSlots`)
+  STATUS_MAIL_SLOTS + AUTH_MAIL_UNCONFIRMED_SLOTS + AUTH_MAIL_ACCOUNT_SLOTS (the lanes of sign-in, T-434) + CHANNEL_TEST_MAIL_SLOTS (the
+  test letters of alerting e-mail channels, alerting/channel-test.ts `CHANNEL_TEST_MAIL`, 1..4) must be at most 8, else the process
+  refuses to start naming the four variables (mail/mailer.ts `checkMailerShares`); with the defaults 1 + 2 + 4 + 1 = 8, so raising one
+  share needs lowering another (an explicit `STATUS_MAIL_SLOTS=2` with the other defaults now refuses). Then neither subscription mail
+  nor channel tests take a send the lanes of sign-in (codes, resets) count on, and the mailer never refuses a letter of any of them as
+  `busy`. Why this share went down rather than a lane of sign-in: it is the only one with a queue behind it (below), so a burst is
+  delayed, not lost. A channel test holds one send for all its letters (they go one after the other), waits for one within its own
+  10 s, and otherwise answers "other test letters are being sent right now: try again later" without taking its cooldown. At most
   `SUBSCRIPTION_MAIL_LIMITS.perHour` (PLACEHOLDER 300, `STATUS_MAIL_PER_HOUR`, 1..100 000) letters per hour (a fixed window), counted
   when a letter gets a slot or a queue place. A letter without a free slot waits in a queue of `MAIL_QUEUE` (16) for at most
   `QUEUE_WAIT_MS` (60 s; older ones are dropped when their turn comes, never sent late): a burst of real subscribers is a few letters

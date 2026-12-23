@@ -1,6 +1,7 @@
 // Settings and limits of the public status API. Everything without a product decision is a parameter here (one place, README).
 import type { RateLimit } from '../../app/rate-limit.ts';
 import type { SmtpSettings } from '../auth/settings.ts';
+import { checkMailerShares, PROCESS_MAILER_SLOTS } from '../mail/mailer.ts';
 import { type TelegramWebhookSettings, telegramSettingsFromEnv } from '../telegram/settings.ts';
 import { readLinkKeys } from './links.ts';
 
@@ -21,7 +22,8 @@ export interface PublicSettings {
    */
   readonly telegramBot?: string | null;
   /**
-   * T-439: STATUS_MAIL_SLOTS / STATUS_MAIL_PER_HOUR, checked against the slots of sign-in (`subscriptionMailLimitsFromEnv`). The
+   * T-439: STATUS_MAIL_SLOTS / STATUS_MAIL_PER_HOUR, checked against the slots of sign-in and of channel tests (T-446,
+   * `subscriptionMailLimitsFromEnv`). The
    * process always sets it (module.ts `apiModule`, also without SMTP, so a wrong value always refuses to start); absent (settings made
    * by hand, tests): SUBSCRIPTION_MAIL_LIMITS.
    */
@@ -62,13 +64,7 @@ export interface SubscriptionMailLimits {
   readonly perHour: number;
 }
 
-/**
- * The concurrent sends of the one mailer of the process (`maxConcurrentSends` of modules/mail/mailer.ts `mailerConfig`; mail.test.ts
- * here pins the two together). A send beyond them is refused there as `busy`.
- */
-export const PROCESS_MAILER_SLOTS = 8;
-
-/** The most slots STATUS_MAIL_SLOTS may give subscription mail: half of the mailer. The sum with sign-in is checked on its own. */
+/** The most slots STATUS_MAIL_SLOTS may give subscription mail: half of the mailer. The sum with the other shares is checked on its own. */
 export const MAX_SUBSCRIPTION_MAIL_SLOTS = PROCESS_MAILER_SLOTS / 2;
 
 /**
@@ -81,12 +77,22 @@ export interface SignInMailSlots {
 }
 
 /**
- * PLACEHOLDER (open, like the other limits; Q-72): 2 of the 8 sends (T-434 leaves these two to status pages: 2 for unconfirmed
- * addresses, 4 for accounts), 300 letters per hour and process. The per-client, per-address and per-host limits (SUBSCRIBE_LIMITS) bound
- * one requester; this bounds all of them together. The same in every NODE_ENV: SUBSCRIBE_LIMITS.address (20 per client and hour) keeps a
- * local stand or the e2e suite far below 300, so no looser development default is needed.
+ * T-446: the other shares of the process mailer besides subscription mail: sign-in, and the test letters of alerting e-mail channels
+ * (`channelTest`, CHANNEL_TEST_MAIL_SLOTS of alerting/channel-test.ts). Given by the caller (module.ts `processPublicSettings`).
  */
-export const SUBSCRIPTION_MAIL_LIMITS: SubscriptionMailLimits = Object.freeze({ slots: 2, perHour: 300 });
+export interface OtherMailShares extends SignInMailSlots {
+  readonly channelTest: number;
+}
+
+/**
+ * PLACEHOLDER (open, like the other limits; Q-72): 1 of the 8 sends, 300 letters per hour and process. T-446: the 8 sends are 2 for
+ * unconfirmed addresses + 4 for accounts (T-434) + 1 here + 1 for channel tests. This share went from 2 to 1 rather than a lane of
+ * sign-in, because it is the only one with a queue behind it (MAIL_QUEUE letters wait up to QUEUE_WAIT_MS for the slot), so a burst
+ * is delayed by seconds, not dropped, while a sign-up code waits for nobody. The per-client, per-address and per-host limits
+ * (SUBSCRIBE_LIMITS) bound one requester; this bounds all of them together. The same in every NODE_ENV: SUBSCRIBE_LIMITS.address (20 per
+ * client and hour) keeps a local stand or the e2e suite far below 300, so no looser development default is needed.
+ */
+export const SUBSCRIPTION_MAIL_LIMITS: SubscriptionMailLimits = Object.freeze({ slots: 1, perHour: 300 });
 
 /** The highest STATUS_MAIL_PER_HOUR accepted. */
 export const MAX_SUBSCRIPTION_MAIL_PER_HOUR = 100_000;
@@ -105,31 +111,30 @@ function wholeNumber(env: Readonly<Record<string, string | undefined>>, name: st
 /**
  * STATUS_MAIL_SLOTS (1..MAX_SUBSCRIPTION_MAIL_SLOTS) and STATUS_MAIL_PER_HOUR (1..MAX_SUBSCRIPTION_MAIL_PER_HOUR), PROVISIONAL names
  * (Q-24) like the rest of this file; SUBSCRIPTION_MAIL_LIMITS otherwise. Anything else (a sign, a fraction, 0, a word) refuses to start.
- * T-439 review B1: the slots of subscription mail and of sign-in (`signIn`) together must fit in the PROCESS_MAILER_SLOTS of the
- * mailer, else the process refuses to start: a lane over the mailer would make @dozor/mailer refuse the mail of accounts as `busy`.
- * The mail of channel tests (alerting/channel-test.ts) is not counted yet (T-446).
+ * T-439 review B1, T-446: the slots of subscription mail, of sign-in and of channel tests (`others`) together must fit in the
+ * PROCESS_MAILER_SLOTS of the mailer, else the process refuses to start: a share over the mailer would make @dozor/mailer refuse the
+ * mail of accounts as `busy`.
  */
-export function subscriptionMailLimitsFromEnv(env: Readonly<Record<string, string | undefined>>, signIn: SignInMailSlots): SubscriptionMailLimits {
+export function subscriptionMailLimitsFromEnv(env: Readonly<Record<string, string | undefined>>, others: OtherMailShares): SubscriptionMailLimits {
   const limits = {
     slots: wholeNumber(env, 'STATUS_MAIL_SLOTS', SUBSCRIPTION_MAIL_LIMITS.slots, 1, MAX_SUBSCRIPTION_MAIL_SLOTS),
     perHour: wholeNumber(env, 'STATUS_MAIL_PER_HOUR', SUBSCRIPTION_MAIL_LIMITS.perHour, 1, MAX_SUBSCRIPTION_MAIL_PER_HOUR),
   };
-  checkMailerShare(limits, signIn);
+  checkMailerShare(limits, others);
   return limits;
 }
 
 /**
- * Throws unless the slots of subscription mail and of sign-in, each a whole number of at least 1, together fit in the mailer
- * (NaN or a fraction never passes).
+ * Throws unless the slots of subscription mail, of sign-in and of channel tests, each a whole number of at least 1, together fit in the
+ * mailer (NaN or a fraction never passes; mail/mailer.ts checkMailerShares). The message names the four variables, never a value.
  */
-export function checkMailerShare(limits: SubscriptionMailLimits, signIn: SignInMailSlots): void {
-  const parts = [limits.slots, signIn.unconfirmed, signIn.account];
-  const total = parts.reduce((sum, part) => sum + part, 0);
-  if (!parts.every((part) => Number.isSafeInteger(part) && part >= 1) || !(total <= PROCESS_MAILER_SLOTS)) {
-    throw new TypeError(
-      `STATUS_MAIL_SLOTS, AUTH_MAIL_UNCONFIRMED_SLOTS and AUTH_MAIL_ACCOUNT_SLOTS: together at most ${PROCESS_MAILER_SLOTS}, the sends of the mailer`,
-    );
-  }
+export function checkMailerShare(limits: SubscriptionMailLimits, others: OtherMailShares): void {
+  checkMailerShares([
+    { variable: 'STATUS_MAIL_SLOTS', slots: limits.slots },
+    { variable: 'AUTH_MAIL_UNCONFIRMED_SLOTS', slots: others.unconfirmed },
+    { variable: 'AUTH_MAIL_ACCOUNT_SLOTS', slots: others.account },
+    { variable: 'CHANNEL_TEST_MAIL_SLOTS', slots: others.channelTest },
+  ]);
 }
 
 /** Throws unless `limits` are within the bounds of subscriptionMailLimitsFromEnv (NaN, 0, fractions, too many slots: never fail open). */
@@ -185,15 +190,15 @@ export function telegramBotOf(telegram: Pick<TelegramWebhookSettings, 'botUserna
 }
 
 /**
- * `signIn`: the mail slots of the auth settings of the same environment; with them the STATUS_MAIL_* variables are read and checked
- * whether SMTP is set or not (`mailLimits`). Without them (tests) `mailLimits` is left out.
+ * `others`: the mail slots of sign-in and of channel tests of the same environment; with them the STATUS_MAIL_* variables are read and
+ * checked whether SMTP is set or not (`mailLimits`). Without them (tests) `mailLimits` is left out.
  */
-export function publicSettingsFromEnv(env: Readonly<Record<string, string | undefined>>, smtp: SmtpSettings | null, signIn?: SignInMailSlots): PublicSettings {
+export function publicSettingsFromEnv(env: Readonly<Record<string, string | undefined>>, smtp: SmtpSettings | null, others?: OtherMailShares): PublicSettings {
   return {
     linkKeys: readLinkKeys(env['STATUS_LINK_KEYS']),
     publicUrl: origin(env['STATUS_PUBLIC_URL']),
     smtp,
     telegramBot: telegramBotOf(telegramSettingsFromEnv(env)),
-    ...(signIn === undefined ? {} : { mailLimits: subscriptionMailLimitsFromEnv(env, signIn) }),
+    ...(others === undefined ? {} : { mailLimits: subscriptionMailLimitsFromEnv(env, others) }),
   };
 }

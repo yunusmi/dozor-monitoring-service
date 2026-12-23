@@ -2,7 +2,9 @@
 // templates, personal notification rules, alert rules and the digest settings (tables of T-310, README.md).
 import { Module, type Provider, type Type } from '@nestjs/common';
 import type { ApiModuleDefinition } from '../../app/index.ts';
-import { type ChannelTester, ProductionChannelTester } from './channel-test.ts';
+import { authSettingsFromEnv } from '../auth/settings.ts';
+import { subscriptionMailLimitsFromEnv } from '../public/settings.ts';
+import { type ChannelTester, channelTestMailSlotsFromEnv, ProductionChannelTester } from './channel-test.ts';
 import { ChannelsController } from './channels.controller.ts';
 import { DocumentsController } from './documents.controller.ts';
 import { RulesController } from './rules.controller.ts';
@@ -59,8 +61,25 @@ export function alertingModule(parts: AlertingParts): Type<unknown> {
   return AlertingModule;
 }
 
+/**
+ * T-446: CHANNEL_TEST_MAIL_SLOTS of the process, checked with the other shares of the one mailer (STATUS_MAIL_SLOTS and the sign-in
+ * slots of the same environment, mail/mailer.ts checkMailerShares): a sum over the mailer refuses to start here, whether or not the
+ * public module (which runs the same check) is loaded. Throws a message that names the variables, never a value.
+ */
+export function processChannelTestMailSlots(env: Readonly<Record<string, string | undefined>>): number {
+  const slots = channelTestMailSlotsFromEnv(env);
+  subscriptionMailLimitsFromEnv(env, { ...authSettingsFromEnv(env).mailLimits.slots, channelTest: slots });
+  return slots;
+}
+
+const testMailSlots = processChannelTestMailSlots(process.env);
+
 export const apiModule: ApiModuleDefinition = {
   name: 'alerting',
   // the tester is made when the module is: NODE_ENV=production without CLOUD_PROBE_DENY_CIDRS still refuses to start (channel-test.ts)
-  module: alertingModule({ tester: (mail) => new ProductionChannelTester({}, { transport: mail }), telegram: (keyring) => telegramBotsFromEnv(process.env, keyring), mail: processMail }),
+  module: alertingModule({
+    tester: (mail) => new ProductionChannelTester({}, { transport: mail, slots: testMailSlots }),
+    telegram: (keyring) => telegramBotsFromEnv(process.env, keyring),
+    mail: processMail,
+  }),
 };

@@ -35,15 +35,33 @@ The short list of `../passwords.ts` and the other weak rules come first and stil
 To rebuild (newer commit, other limit):
 
 1. Download the file at a fixed commit (replace `<commit>` with a commit SHA of `danielmiessler/SecLists`, not a branch name):
-   `curl -fL -o top-1m.txt https://raw.githubusercontent.com/danielmiessler/SecLists/<commit>/Passwords/Common-Credentials/10-million-password-list-top-1000000.txt`
+   `curl -fL -o top-1m.txt https://raw.githubusercontent.com/danielmiessler/SecLists/<commit>/Passwords/Common-Credentials/xato-net-10-million-passwords-1000000.txt`
    Put it in a temporary folder outside the repository.
 2. From `apps/api`:
-   `pnpm exec tsx src/modules/auth/leaked/build-list.ts --input <path>/top-1m.txt --source "https://github.com/danielmiessler/SecLists/blob/<commit>/Passwords/Common-Credentials/10-million-password-list-top-1000000.txt (MIT)"`
+   `pnpm exec tsx src/modules/auth/leaked/build-list.ts --input <path>/top-1m.txt --source "https://github.com/danielmiessler/SecLists/blob/<commit>/Passwords/Common-Credentials/xato-net-10-million-passwords-1000000.txt (SecLists, MIT)"`
    (without `--placeholder`). The top 1M is taken because only entries of 12+ characters are kept; `--limit` caps the result at the
    100 000 most common of them.
 3. Update this section: source URL with commit, licence, SHA-256 and entry count (both are in `list.data.ts`), date.
 4. `pnpm --filter @dozor/api test` (the unit tests check that the bundled list decodes and is well formed), then commit
    `list.data.ts` and this README. Expected size of `list.data.ts`: a few hundred KB.
 
-Before the real list lands, check that no fixture password of the integration tests is on it (for example
+After a rebuild, check that no fixture password of the integration tests is on it (for example
 `correct horse battery staple`): such a test would start to answer `password_leaked`.
+
+### SecLists licence notice (the bundled list is a subset of a SecLists file)
+
+MIT License
+
+Copyright (c) 2018 Daniel Miessler
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files
+(the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

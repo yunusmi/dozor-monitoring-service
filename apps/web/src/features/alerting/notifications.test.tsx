@@ -131,6 +131,26 @@ describe('G3 add a channel', () => {
     await within(d).findByText('У компании уже наибольшее число каналов.');
   });
 
+  it('the server mark of a field goes with its answer: a later failure of another kind does not keep it', async () => {
+    const { source } = await open();
+    vi.spyOn(source, 'createChannel')
+      .mockRejectedValueOnce(new ApiError({ code: 'validation_failed', status: 422, message: 'no', field: 'body.config.bot_token.secret' }))
+      .mockRejectedValueOnce(new Error('network'));
+    const d = await openAdd();
+    type(within(d).getByRole('textbox', { name: 'Название' }), 'T');
+    type(within(d).getByRole('textbox', { name: 'ID чата' }), '-1');
+    const secret = within(d).getByRole('combobox', { name: 'Секрет с токеном своего бота' });
+    type(secret, 'missing-secret');
+    fireEvent.click(within(d).getByRole('button', { name: 'Добавить' }));
+    await within(d).findByText('Сервер не принял это значение');
+    expect(secret.getAttribute('aria-invalid')).toBe('true');
+    // the same form again (the field untouched): no answer this time, so nothing says the server refused the field
+    fireEvent.click(within(d).getByRole('button', { name: 'Добавить' }));
+    await within(d).findByText('Возможно, уже сохранено');
+    expect(within(d).queryByText('Сервер не принял это значение')).toBeNull();
+    expect(secret.getAttribute('aria-invalid')).not.toBe('true');
+  });
+
   it('no answer: "may be saved", the list is read again, and the retry carries the SAME key', async () => {
     const { source } = await open();
     const list = vi.spyOn(source, 'listChannels');
@@ -208,6 +228,53 @@ describe('G3 edit a channel', () => {
   });
 });
 
+describe('G3 channel dialog: keyboard and focus', () => {
+  it('edit: the focus starts on the name; Escape closes without a request and the focus returns to the edit button', async () => {
+    const { source } = await open();
+    const update = vi.spyOn(source, 'updateChannel');
+    const opener = await screen.findByRole('button', { name: 'Изменить канал Email' });
+    opener.focus();
+    fireEvent.click(opener);
+    const d = await dialog('Канал «Email»');
+    const name = within(d).getByRole('textbox', { name: 'Название' });
+    await waitFor(() => { expect(document.activeElement).toBe(name); });
+    type(name, 'Почта дежурных');
+    fireEvent.keyDown(name, { key: 'Escape' });
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(update).not.toHaveBeenCalled();
+    await waitFor(() => { expect(document.activeElement).toBe(opener); });
+    // nothing was saved: the list keeps the old name
+    expect(within(screen.getByRole('list', { name: 'Каналы' })).getByText('Email')).toBeTruthy();
+  });
+
+  it('add: the focus starts on the type; Escape closes without a request and the focus returns to the add button', async () => {
+    const { source } = await open();
+    const create = vi.spyOn(source, 'createChannel');
+    const opener = await screen.findByRole('button', { name: 'Добавить канал' });
+    opener.focus();
+    fireEvent.click(opener);
+    const d = await dialog('Новый канал');
+    await waitFor(() => { expect(document.activeElement).toBe(within(d).getByRole('combobox', { name: 'Тип' })); });
+    type(within(d).getByRole('textbox', { name: 'Название' }), 'Ночная смена');
+    fireEvent.keyDown(within(d).getByRole('textbox', { name: 'Название' }), { key: 'Escape' });
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(create).not.toHaveBeenCalled();
+    await waitFor(() => { expect(document.activeElement).toBe(opener); });
+  });
+
+  it('after a save the focus returns to the edit button of the saved channel', async () => {
+    await open();
+    const opener = await screen.findByRole('button', { name: 'Изменить канал Push' });
+    opener.focus();
+    fireEvent.click(opener);
+    const d = await dialog('Канал «Push»');
+    type(within(d).getByRole('textbox', { name: 'Название' }), 'Телефоны');
+    fireEvent.click(within(d).getByRole('button', { name: 'Сохранить' }));
+    await screen.findByText('Канал «Телефоны» сохранён.');
+    await waitFor(() => { expect(document.activeElement?.getAttribute('aria-label')).toBe('Изменить канал Телефоны'); });
+  });
+});
+
 describe('G3 channel test', () => {
   it('the shared Telegram bot sends nothing, and the screen says why (before and after the click)', async () => {
     await open();
@@ -221,18 +288,80 @@ describe('G3 channel test', () => {
     expect(screen.queryByText(/Ответ сервера/)).toBeNull();
   });
 
-  it('a failed delivery shows the server sentence as data; a success is said plainly', async () => {
+  const TEST_TG = 'Отправить тестовый алерт в канал Telegram alerts';
+  const reasonLine = (): string | null => document.querySelector('.al-notice .al-reason')?.textContent ?? null;
+
+  it('a failed delivery says the reason in our words; a success is said plainly', async () => {
     const { source } = await open();
-    const test = vi.spyOn(source, 'testChannel').mockResolvedValueOnce({ ok: false, error: '<b>the webhook did not answer</b>' });
+    const test = vi.spyOn(source, 'testChannel').mockResolvedValueOnce({ ok: false, error: 'the webhook did not answer' });
     const list = await screen.findByRole('list', { name: 'Каналы' });
-    fireEvent.click(within(list).getByRole('button', { name: 'Отправить тестовый алерт в канал Telegram alerts' }));
+    fireEvent.click(within(list).getByRole('button', { name: TEST_TG }));
     await screen.findByText('Тестовый алерт не доставлен: Telegram alerts.');
-    expect(screen.getByText('Ответ сервера: <b>the webhook did not answer</b>')).toBeTruthy();
-    expect(document.querySelector('.al-notice b')).toBeNull();
+    expect(reasonLine()).toBe('Вебхук не ответил.');
     test.mockResolvedValueOnce({ ok: true, error: null });
-    fireEvent.click(within(list).getByRole('button', { name: 'Отправить тестовый алерт в канал Telegram alerts' }));
+    fireEvent.click(within(list).getByRole('button', { name: TEST_TG }));
     await screen.findByText('Тестовый алерт отправлен: Telegram alerts.');
-    expect(screen.queryByText(/Ответ сервера/)).toBeNull();
+    expect(reasonLine()).toBeNull();
+  });
+
+  it.each([
+    ['Telegram refused the message: check the chat id and that the bot is in the chat', 'Telegram отклонил сообщение: проверьте ID чата и что бот есть в чате.'],
+    ['  a test of this channel was sent a moment ago: wait a minute before the next one ', 'Тест этого канала только что отправлен: подождите минуту.'],
+    // a sentence this version does not know (a newer server), markup included: never shown, a generic text instead
+    ['<b>the webhook exploded</b>', 'Причину сервер назвал, но эта версия приложения её не знает.'],
+    ['The webhook did not answer', 'Причину сервер назвал, но эта версия приложения её не знает.'],
+  ])('the server sentence %j is never shown in the Russian screen', async (error, text) => {
+    const { source } = await open();
+    vi.spyOn(source, 'testChannel').mockResolvedValueOnce({ ok: false, error });
+    fireEvent.click(within(await screen.findByRole('list', { name: 'Каналы' })).getByRole('button', { name: TEST_TG }));
+    await screen.findByText('Тестовый алерт не доставлен: Telegram alerts.');
+    expect(reasonLine()).toBe(text);
+    expect(document.body.textContent).not.toContain(error.trim());
+    expect(document.querySelector('.al-notice b')).toBeNull();
+  });
+
+  it('no reason from the server: no reason line', async () => {
+    const { source } = await open();
+    vi.spyOn(source, 'testChannel').mockResolvedValueOnce({ ok: false, error: null });
+    fireEvent.click(within(await screen.findByRole('list', { name: 'Каналы' })).getByRole('button', { name: TEST_TG }));
+    await screen.findByText('Тестовый алерт не доставлен: Telegram alerts.');
+    expect(reasonLine()).toBeNull();
+  });
+
+  it('English: the reason has its own English text', async () => {
+    const { source } = await open({ ...ADMIN, locale: 'en' });
+    vi.spyOn(source, 'testChannel').mockResolvedValueOnce({ ok: false, error: 'mail is not configured on this server' });
+    fireEvent.click(within(await screen.findByRole('list', { name: 'Channels' })).getByRole('button', { name: 'Send a test alert to the channel Telegram alerts' }));
+    await screen.findByText('Test alert was not delivered: Telegram alerts.');
+    expect(reasonLine()).toBe('Mail is not set up on this server.');
+  });
+
+  it('the reason line goes with its notice: a later add, edit or save notice does not keep it', async () => {
+    const { source } = await open();
+    vi.spyOn(source, 'testChannel').mockResolvedValue({ ok: false, error: 'the webhook did not answer' });
+    const list = await screen.findByRole('list', { name: 'Каналы' });
+    const failed = async (): Promise<void> => {
+      fireEvent.click(within(list).getByRole('button', { name: TEST_TG }));
+      await screen.findByText('Тестовый алерт не доставлен: Telegram alerts.');
+      expect(reasonLine()).toBe('Вебхук не ответил.');
+    };
+    // opening "add" clears the notice and its reason
+    await failed();
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить канал' }));
+    const add = await dialog('Новый канал');
+    expect(reasonLine()).toBeNull();
+    fireEvent.click(within(add).getByRole('button', { name: 'Отмена' }));
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    // the notice of a save replaces both
+    await failed();
+    fireEvent.click(within(list).getByRole('button', { name: 'Изменить канал Push' }));
+    const d = await dialog('Канал «Push»');
+    expect(reasonLine()).toBeNull();
+    type(within(d).getByRole('textbox', { name: 'Название' }), 'Телефоны');
+    fireEvent.click(within(d).getByRole('button', { name: 'Сохранить' }));
+    await screen.findByText('Канал «Телефоны» сохранён.');
+    expect(reasonLine()).toBeNull();
+    expect(screen.queryByText('Вебхук не ответил.')).toBeNull();
   });
 });
 
@@ -256,19 +385,26 @@ describe('G3 test of every channel (header button)', () => {
     expect(screen.queryByText(/Ответ сервера/)).toBeNull();
   });
 
-  it('a failed channel shows the server sentence as data; channels over the cap are counted; an unknown id is shown as it came', async () => {
+  it('a failed channel says the reason in our words; channels over the cap are counted; an unknown id is shown as it came', async () => {
     const { source } = await open();
     const [first] = await source.listChannels(new AbortController().signal);
     if (first === undefined) throw new Error('fake channels');
     const gone = '00000000-0000-4000-8000-000000000999';
     vi.spyOn(source, 'testAllChannels').mockResolvedValueOnce({
-      results: [{ channelId: first.id, ok: false, error: '<b>the webhook did not answer</b>' }, { channelId: gone, ok: true, error: null }],
+      results: [
+        { channelId: first.id, ok: false, error: 'Telegram asked to wait before the next message: try again later' },
+        { channelId: gone, ok: true, error: null },
+        // a sentence this version does not know: a generic text, never the English or its markup
+        { channelId: '00000000-0000-4000-8000-000000000998', ok: false, error: '<b>something new</b>' },
+      ],
       notTested: 3,
     });
     fireEvent.click(await screen.findByRole('button', { name: ALL }));
-    await screen.findByText('Тестовый алерт: отправлен в 1 из 2.');
+    await screen.findByText('Тестовый алерт: отправлен в 1 из 3.');
     expect(screen.getByText('«Telegram alerts»: не доставлен')).toBeTruthy();
-    expect(screen.getByText('Ответ сервера: <b>the webhook did not answer</b>')).toBeTruthy();
+    const reasons = [...document.querySelectorAll('.al-test-all .al-reason')].map((e) => e.textContent);
+    expect(reasons).toEqual(['Telegram просит подождать перед следующим сообщением: попробуйте позже.', 'Причину сервер назвал, но эта версия приложения её не знает.']);
+    expect(document.body.textContent).not.toContain('something new');
     expect(document.querySelector('.al-test-all b')).toBeNull();
     expect(screen.getByText(`«${gone}»: отправлен`)).toBeTruthy();
     expect(screen.getByText('Ещё 3 канала не проверены: за один раз проверяется ограниченное число каналов.')).toBeTruthy();
@@ -435,9 +571,16 @@ describe('G3 states', () => {
   });
 
   it('the message templates (N5, not in the settings menu) are linked from the page, for a viewer too', async () => {
-    await open(VIEWER);
+    const { app } = await open(VIEWER);
     const link = await screen.findByRole('link', { name: 'Шаблоны сообщений' });
     expect(link.getAttribute('href')).toBe('/settings/templates');
+    // the kit's ghost button look (ButtonLink), with its icon hidden from screen readers
+    expect(link.classList.contains('dz-btn')).toBe(true);
+    expect(link.classList.contains('dz-btn-ghost')).toBe(true);
+    expect(link.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    // a router link: the click stays in the app (no page load)
+    expect(fireEvent.click(link)).toBe(false);
+    await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/settings/templates'); });
   });
 
   it('a viewer reads only: no add, edit, test or delete, and the forms are disabled', async () => {

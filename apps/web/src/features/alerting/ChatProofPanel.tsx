@@ -188,7 +188,9 @@ export function ChatProofPanel({ source, channel, issueNow, onConfirmed, onStale
       ) : (
         <div className="al-proof-code">
           <span className="al-proof-actions">
-            <ButtonLink variant="primary" icon={<TelegramLogo size={16} />} href={issued.url} target="_blank" rel="noopener noreferrer">{t('proofOpen')}</ButtonLink>
+            <ButtonLink variant="primary" icon={<TelegramLogo size={16} />} href={issued.url} target="_blank" rel="noopener noreferrer">
+              {`${t('proofOpen')} `}<span className="al-sr">{t('newTab')}</span>
+            </ButtonLink>
             <Button variant="ghost" onClick={() => { setIssued(null); }}>{t('proofHide')}</Button>
           </span>
           <p className="al-quiet">{t('proofOpenHint')}</p>

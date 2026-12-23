@@ -15,12 +15,13 @@ import {
   ResultsResponse,
   CertificateReading,
   MAX_CERT_SAN,
+  DEFAULT_MIN_LOCATIONS,
 } from '@dozor/contracts/checks';
 import { Agent } from '@dozor/contracts/agents';
 import { Secret, SECRET_TYPES } from '@dozor/contracts/secrets';
 import { Service } from '@dozor/contracts/services';
 
-export { CLOUD_REGIONS, CHECK_KINDS, SECRET_TYPES, DNS_TYPES, KAFKA_SASL, HTTP_CHECK_METHODS, SENSITIVE_HEADERS, MIN_INTERVAL_S, MAX_INTERVAL_S };
+export { CLOUD_REGIONS, CHECK_KINDS, SECRET_TYPES, DNS_TYPES, KAFKA_SASL, HTTP_CHECK_METHODS, SENSITIVE_HEADERS, MIN_INTERVAL_S, MAX_INTERVAL_S, DEFAULT_MIN_LOCATIONS };
 
 const CLIENT_SERVICE = toClient(Service);
 const CLIENT_AGENTS = toClient(list(Agent, 1000));

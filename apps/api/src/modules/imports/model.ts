@@ -91,10 +91,11 @@ export function cleanName(value: string | undefined, fallback: string): string {
 
 /**
  * Where imported checks run from. PRODUCT PARAMETER (listed in the report): the two cloud locations the onboarding uses for its first
- * checks (web onboarding: `run_from: ['fra', 'hel']`), confirmed by both (`min_locations: 2`, the DATA_MODEL default).
+ * checks (web onboarding: `run_from: ['fra', 'hel']`), confirmed by one (`min_locations: 1`, the contract default since T-423: v1 has
+ * one probe location (owner answer Q-20), and a check needing 2 failing cloud locations would never confirm a failure; T-428).
  */
 export const IMPORT_RUN_FROM: readonly string[] = Object.freeze(['fra', 'hel']);
-export const IMPORT_MIN_LOCATIONS = 2;
+export const IMPORT_MIN_LOCATIONS = 1;
 
 /** The interval bounds of the checks contract. */
 const MIN_INTERVAL_S = 30;

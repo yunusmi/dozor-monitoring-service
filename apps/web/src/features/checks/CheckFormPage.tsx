@@ -37,6 +37,7 @@ import {
   type MessageKey,
   type Problem,
 } from './model';
+import { ENGINE_AGENTS_IN_QUORUM, formMinLocations, quorumShortfall, quorumWarning } from './quorum';
 import { createHttpCheckFormSource, type CheckFormSource } from './source';
 import { TestPanel, type FromOption, type TestState } from './TestPanel';
 import './checks.css';
@@ -298,6 +299,9 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
   const plan = useMemo(() => (check === null || built.body === null ? null : updateBody(built.body, check, draft.envIds)), [check, built.body, draft.envIds]);
   const foreign = plan?.kind === 'foreign';
   const mayStore = !gone && !unchanged && !foreign && (passed || probeKept);
+  // T-423 (Q-20): the quorum of the check as it is (or will be once saved) can never be met: said under its locations
+  const shortfall = quorumShortfall(draft.kind, draft.runFrom, formMinLocations(check, plan, unchanged), ENGINE_AGENTS_IN_QUORUM);
+  const quorum = shortfall === null ? null : quorumWarning(shortfall);
 
   const mark = (id: string): void => { setTouched((s) => (s.has(id) ? s : new Set(s).add(id))); };
   const shownErrors = useMemo<Errors>(() => {
@@ -606,6 +610,7 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
               errors={shownErrors}
               heartbeat={heartbeat}
               runFrom={draft.runFrom}
+              quorum={quorum}
               envIds={draft.envIds}
               envs={formEnvs}
               agents={agents}

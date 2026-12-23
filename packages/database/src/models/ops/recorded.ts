@@ -270,5 +270,6 @@ export const migrations: Readonly<Record<string, string>> = {
   "0004-10-heartbeat-runs-event-idx.cjs": "3c2329c0396dbe60c9400616667ff91e69ed60487b049de9e640373e34ea2a99",
   "0004-12-subscriber-link-hashes.cjs": "1a0c9416ac009f08713b04048bde9c6efdd278a9a6ba052e50d4cc24e439e394",
   "0004-16-incident-pages.cjs": "de126cd4f616c1d90891d3db80c29ab1b1b20f542a43303bdc7f751f100a6b32",
-  "0004-18-telegram-claims.cjs": "d6774493fdca1db6796510b09db6ba4df5fe415ae7554dad90868a5828b32937"
+  "0004-18-telegram-claims.cjs": "d6774493fdca1db6796510b09db6ba4df5fe415ae7554dad90868a5828b32937",
+  "0004-20-outbox-account-mail.cjs": "0212022158ea073227a97d5294221ebebc2cd2cb2111a706de76cb86f29c20d4"
 };

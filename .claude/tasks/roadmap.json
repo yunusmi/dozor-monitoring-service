@@ -16683,7 +16683,8 @@
         "apps/android/app/src/main/java/dev/dozor/shell/DozorApp.kt",
         "apps/android/app/src/main/res/values/strings.xml",
         "apps/android/app/src/main/res/values-en/strings.xml",
-        "apps/android/app/src/test/java/dev/dozor/**"
+        "apps/android/app/src/test/java/dev/dozor/**",
+        "apps/android/app/src/main/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
-import { POLL_MS } from './source';
-import { DENIED, OPEN_WINDOW_MARGIN_MS, orDenied, RESULTS_SPAN_MS, resultsRefresh, resultsWindow, staleUnlessDenied } from './useContextData';
+import { parseCheckKind, type ResultPoint } from './contract';
+import { createHttpIncidentsSource, POLL_MS } from './source';
+import { DENIED, lastErrorIsDenial, OPEN_WINDOW_MARGIN_MS, orDenied, RESULTS_SPAN_MS, resultsRefresh, resultsWindow, shownError, staleUnlessDenied } from './useContextData';
 
 const NOW = Date.parse('2026-12-03T03:15:00.000Z');
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -78,5 +79,50 @@ describe('orDenied', () => {
     await expect(orDenied(() => Promise.reject(other))).rejects.toBe(other);
     await expect(orDenied(() => Promise.reject(new Error('network')))).rejects.toThrow('network');
     await expect(orDenied(() => Promise.resolve(7))).resolves.toBe(7);
+  });
+});
+
+describe('T-432: the last error is a denial (only then the check is read for its kind)', () => {
+  const at = (msAgo: number, outcome: ResultPoint['outcome'], error: string | null): ResultPoint =>
+    ({ time: iso(NOW - msAgo), env_id: 'e', location: 'fra', ok: outcome === 'ok', outcome, status: null, latency_ms: null, error });
+
+  it('the newest failure decides, with or without params', () => {
+    expect(lastErrorIsDenial([at(1000, 'fail', 'auth_failed')])).toBe(true);
+    expect(lastErrorIsDenial([at(1000, 'fail', 'forbidden (ns=prod)')])).toBe(true);
+    expect(lastErrorIsDenial([at(1000, 'fail', '  forbidden  ')])).toBe(true);
+    expect(lastErrorIsDenial([at(5000, 'fail', 'auth_failed'), at(1000, 'fail', 'timeout')])).toBe(false);
+    expect(lastErrorIsDenial([at(5000, 'fail', 'timeout'), at(1000, 'fail', 'auth_failed')])).toBe(true);
+  });
+  it('no failure, another text, nothing loaded or a 403: not a denial', () => {
+    expect(lastErrorIsDenial(undefined)).toBe(false);
+    expect(lastErrorIsDenial(DENIED)).toBe(false);
+    expect(lastErrorIsDenial([])).toBe(false);
+    expect(lastErrorIsDenial([at(1000, 'ok', null), at(2000, 'no_data', 'forbidden')])).toBe(false);
+    for (const error of [null, '', 'forbidden_by_proxy', 'HTTP 401: auth_failed', `auth_failed (${'x'.repeat(1000)})`]) {
+      expect(lastErrorIsDenial([at(1000, 'fail', error)]), String(error)).toBe(false);
+    }
+  });
+  it('shownError: control characters dropped, trimmed, at most 1000 characters', () => {
+    expect(shownError({ error: null })).toBe('');
+    expect(shownError({ error: '  bad\u202egateway ' })).toBe('badgateway');
+    expect(shownError({ error: 'x'.repeat(1200) })).toHaveLength(1000);
+  });
+});
+
+describe('T-432: the kind of the check', () => {
+  it('parseCheckKind reads the kind only; an unknown kind is null, an answer that is not an object throws', () => {
+    expect(parseCheckKind({ id: 'c', kind: 'postgres', config: {} })).toBe('postgres');
+    expect(parseCheckKind({ kind: 'k8s' })).toBe('k8s');
+    expect(parseCheckKind({ kind: 'quantum' })).toBeNull();
+    expect(parseCheckKind({ kind: 7 })).toBeNull();
+    expect(parseCheckKind({})).toBeNull();
+    expect(() => parseCheckKind(null)).toThrow(TypeError);
+    expect(() => parseCheckKind([{ kind: 'http' }])).toThrow(TypeError);
+  });
+  it('the HTTP source asks GET /checks/{id} (the id encoded) and reads it with parseCheckKind', async () => {
+    const request = vi.fn((o: { path: string; parse: (raw: unknown) => unknown }) => Promise.resolve(o.parse({ kind: 'redis' })));
+    const source = createHttpIncidentsSource({ request } as unknown as Parameters<typeof createHttpIncidentsSource>[0]);
+    await expect(source.checkKind?.('a/b', new AbortController().signal)).resolves.toBe('redis');
+    expect(request.mock.calls[0]?.[0].path).toBe('/checks/a%2Fb');
   });
 });

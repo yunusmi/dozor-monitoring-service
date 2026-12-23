@@ -1,9 +1,11 @@
-// POST /me/devices on the real database of a slot (test/vitest.integration.config.ts of the API).
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+// POST /me/devices and the mail of POST /me/password on the real database of a slot (test/vitest.integration.config.ts of the API).
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { uuidv7 } from '@dozor/database/client';
 import { appDatabase } from '../../../test/support.ts';
 import type { ApiDatabase } from '../../app/index.ts';
-import { call, signedUp, startAuthApi, type TestAuthApi } from '../auth/integration-support.ts';
+import { call, PASSWORD, settle, signedUp, startAuthApi, type TestAuthApi, waitForMail } from '../auth/integration-support.ts';
+import type { AuthMailGate } from '../auth/mail-gate.ts';
+import { MAIL_GATE } from '../auth/tokens.ts';
 
 let database: ApiDatabase;
 let api: TestAuthApi;
@@ -342,5 +344,44 @@ describe('GET /me/devices and DELETE /me/devices/{id} (T-392)', () => {
     expect(second.status).toBeLessThan(300);
     expect(second.body['id']).not.toBe(first.body['id']);
     expect(itemsOf(await list(cookie)).map((d) => d['id'])).toEqual([second.body['id']]);
+  });
+});
+
+describe('POST /me/password: the password_changed letter (T-447)', () => {
+  const gate = (): AuthMailGate => api.app.get<AuthMailGate>(MAIL_GATE, { strict: false });
+  const change = (cookie: string, current: string) =>
+    call(api, '/api/v1/me/password', { method: 'POST', body: { current_password: current, password: 'a brand new long password' }, cookie });
+
+  it('goes through the account lane of the mail gate, outside the per-account caps, and arrives', async () => {
+    const { email, cookie } = await signedUp(api);
+    await settle();
+    const send = vi.spyOn(gate(), 'send');
+    const admit = vi.spyOn(gate(), 'admit');
+    try {
+      const before = api.mails.length;
+      expect((await change(cookie, PASSWORD)).status).toBe(204);
+      const letter = await waitForMail(api, email, 'password_changed', before);
+      const mine = send.mock.calls.filter(([, mail]) => mail.to === email);
+      expect(mine).toEqual([['account', letter]]);
+      expect(admit).not.toHaveBeenCalled();
+    } finally {
+      send.mockRestore();
+      admit.mockRestore();
+    }
+  });
+
+  it('a wrong current password sends nothing', async () => {
+    const { email, cookie } = await signedUp(api);
+    await settle();
+    const send = vi.spyOn(gate(), 'send');
+    try {
+      const before = api.mails.length;
+      expect((await change(cookie, 'not the current password')).body.error?.code).toBe('invalid_credentials');
+      await settle();
+      expect(send.mock.calls.filter(([, mail]) => mail.to === email)).toEqual([]);
+      expect(api.mails.slice(before).filter((mail) => mail.to === email)).toEqual([]);
+    } finally {
+      send.mockRestore();
+    }
   });
 });

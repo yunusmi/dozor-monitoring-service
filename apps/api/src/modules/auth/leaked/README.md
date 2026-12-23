@@ -1,0 +1,48 @@
+# Leaked passwords (T-424, Q-12)
+
+Owner answer 2026-12-23: a new password is checked against an **offline** list of leaked passwords; no external service (HIBP and
+the like) is called, because it is not reliably reachable from the RU region. A hit answers `400 password_leaked` on `body.password`
+for sign-up, password reset, password change (`/me`) and invite acceptance (all call `assertNewPassword`, `../passwords.ts`).
+The short list of `../passwords.ts` and the other weak rules come first and still answer `password_weak`.
+
+## Files
+
+| File | What |
+|---|---|
+| `leaked.ts` | comparison key, encode/decode, the lazily decoded Set of the process, `isLeakedPassword` |
+| `list.data.ts` | GENERATED: the list (gzip, base64) with its source, SHA-256 of the input and entry count |
+| `build-list.ts` | generator of `list.data.ts` from a local text file (no network) |
+
+## Format
+
+- Entries are comparison keys: `NFKC`, then lower case (the same as the short list). A password matches whatever its case.
+- Only entries a new password can have are kept: 12..256 code points (`PASSWORD_MIN_LENGTH`, `PASSWORD_MAX_LENGTH` of
+  `@dozor/core/config`), not blank; the first (most common) place of a duplicate wins; at most `--limit` entries (default 100 000).
+- Stored as gzip (level 9, `node:zlib`) of the entries joined with `\n`, base64 in lines of 100 characters, inside a TS module:
+  the production bundle (esbuild, `build/bundle.mjs`) has no files next to it, so a data file beside the source would be missing there.
+- Decoded once per process, on the first check, into a `Set`. A list that is not base64/gzip, or whose distinct entries differ from
+  `entries`, makes every check fail (500 on the new-password step, login unaffected): never an empty list that accepts everything.
+- Passwords are never logged; errors of the list carry counts only.
+
+## Source and licence
+
+**Current state: PLACEHOLDER.** `list.data.ts` holds 8 keyboard walks typed by hand (`placeholder: true`), because the task was
+done without network access. They are not taken from a published list. The real list has to be generated before release:
+
+Recommended source: SecLists (Daniel Miessler and contributors), licence **MIT**,
+`Passwords/Common-Credentials/10-million-password-list-top-1000000.txt`. The list itself derives from Mark Burnett's
+"10 million passwords" release (2015). Check both licences again at the commit you take and write the result here.
+
+1. Download the file at a fixed commit (replace `<commit>` with a commit SHA of `danielmiessler/SecLists`, not a branch name):
+   `curl -fL -o top-1m.txt https://raw.githubusercontent.com/danielmiessler/SecLists/<commit>/Passwords/Common-Credentials/10-million-password-list-top-1000000.txt`
+   Put it in a temporary folder outside the repository.
+2. From `apps/api`:
+   `pnpm exec tsx src/modules/auth/leaked/build-list.ts --input <path>/top-1m.txt --source "https://github.com/danielmiessler/SecLists/blob/<commit>/Passwords/Common-Credentials/10-million-password-list-top-1000000.txt (MIT)"`
+   (without `--placeholder`). The top 1M is taken because only entries of 12+ characters are kept; `--limit` caps the result at the
+   100 000 most common of them.
+3. Update this section: source URL with commit, licence, SHA-256 and entry count (both are in `list.data.ts`), date.
+4. `pnpm --filter @dozor/api test` (the unit tests check that the bundled list decodes and is well formed), then commit
+   `list.data.ts` and this README. Expected size of `list.data.ts`: a few hundred KB.
+
+Before the real list lands, check that no fixture password of the integration tests is on it (for example
+`correct horse battery staple`): such a test would start to answer `password_leaked`.

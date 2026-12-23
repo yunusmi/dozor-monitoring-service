@@ -914,7 +914,8 @@
         "CLAUDE.md",
         ".claude/agents/**",
         ".claude/rules/**",
-        "docs/**"
+        "docs/STATUS.md",
+        "docs/DECISIONS.md"
       ],
       "status": "CHANGES_REQUESTED",
       "acceptance": [
@@ -3922,7 +3923,7 @@
       "owns": [
         "docs/security/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "tenant isolation, SSRF, auth, secrets, public forms"
       ],
@@ -3930,8 +3931,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-23T15:43:02.756Z"
     },
     {
       "id": "T-122",
@@ -16147,6 +16148,94 @@
         ],
         "at": "2026-12-23T14:21:13.825Z"
       }
+    },
+    {
+      "id": "T-434",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Mail abuse limits on public auth routes (found during T-121): a per-client window shared by signup, verify-email resend and password forgot, a global budget for mail to new addresses, and the same timing for known and unknown addresses",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/auth/**",
+        "apps/api/src/app/rate-limit.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "per-client window (IPv6 grouped by /64) shared by signup, resend and forgot",
+        "process and Redis budget for mail to new addresses",
+        "forgot/resend do the same work or defer it so timing does not reveal an account",
+        "sign-in mail cannot be starved",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T15:43:22.886Z"
+    },
+    {
+      "id": "T-435",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Public surface hardening (found during T-121): public API CORS for GET/HEAD only, HSTS on Caddy and the static/status servers, strict STATUS_LINK_KEYS parsing, more credential header names forced to secret references",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/public/settings.ts",
+        "apps/api/src/modules/public/edge.ts",
+        "apps/api/src/modules/public/links.ts",
+        "infra/prod/caddy/Caddyfile",
+        "infra/prod/web/server.mjs",
+        "apps/status/src/middleware.ts",
+        "packages/contracts/src/common/check-config.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "CORS preflight refuses POST on /public",
+        "Strict-Transport-Security sent",
+        "STATUS_LINK_KEYS refuses non-canonical and weak keys like the keyring (API and worker copy)",
+        "PRIVATE-TOKEN, X-Vault-Token, Api-Key, apikey, X-Access-Token, X-Goog-Api-Key must be secret references",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T15:43:23.286Z"
+    },
+    {
+      "id": "T-436",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Encryption key rotation (found during T-121): the runbook gives the safe 4-step order from keyring.ts and a re-encryption job re-wraps every envelope under the active key with a per-key report",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/prod/README.md",
+        "infra/prod/dozor.sh",
+        "apps/worker/src/jobs/rekey/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "README section 9 rewritten (add as decrypt, switch, re-encrypt, remove)",
+        "dozor.sh rotate-key runs the job",
+        "it walks secret_values, user_credentials.totp_secret_enc, checks.heartbeat_token_enc and pending invite outbox rows with compare-and-set",
+        "report per key id",
+        "MAC-derived secrets documented as re-issue",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T15:43:23.772Z"
     }
   ]
 }

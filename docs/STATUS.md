@@ -18,7 +18,7 @@
   
   T-449 fixes all three and is in progress. After its review, one full DB run on main; if it is green, T-196, T-275, T-329 and T-425
   become VERIFIED.
-- **Full gate on main:** running after the T-445/T-257 merges (result below when done).
+- **Full gate on main: GREEN** after the T-445/T-257 merges (gate-main9, 2026-12-24 ~01:00). Android assembleDemoDebug + assembleLiveDebug: BUILD SUCCESSFUL on main (APKs in apps/android/app/build/outputs/apk/{demo,live}/debug).
 - **Then:** qa-live on the local stand → deploy (owner) → T-122. Open owner question Q-146 (Redis budget; recommendation: park T-438).
 - **New prod variables** in `infra/prod/compose.yml` and `environment.example`: AUTH_MAIL_*, STATUS_MAIL_*, CHANNEL_TEST_MAIL_SLOTS,
   AUTH_PASSWORD_CHANGES_*. The four mail shares together must not exceed 8 (default 2+4+1+1). Check STATUS_LINK_KEYS before the deploy:

@@ -16891,6 +16891,43 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-23T19:14:18.530Z"
+    },
+    {
+      "id": "T-450",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Backend review minors B7 (found during T-121/T-434/T-446/T-448 reviews): password-change refusal by count resets attempts, channel-test webhook ports follow NOTIFIER_WEBHOOK_PORTS, auth contract summaries, mail env readers into modules/mail, one client address helper",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/me/**",
+        "apps/api/src/modules/alerting/**",
+        "apps/api/src/modules/mail/**",
+        "apps/api/src/modules/public/module.ts",
+        "apps/api/src/modules/public/settings.ts",
+        "apps/api/src/modules/auth/settings.ts",
+        "apps/api/src/app/rate-limit.ts",
+        "apps/api/src/app/rate-limit.test.ts",
+        "apps/api/src/app/bootstrap.ts",
+        "packages/contracts/src/auth/index.ts",
+        "infra/prod/compose.yml",
+        "infra/prod/environment.example",
+        "apps/api/.env.example"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "each listed MINORS item fixed or explained",
+        "unit + targeted integration tests green",
+        "contracts additive only",
+        "no new dependencies"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T19:15:50.109Z"
     }
   ]
 }

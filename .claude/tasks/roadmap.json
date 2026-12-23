@@ -13483,7 +13483,8 @@
         "packages/contracts/src/alerting/**",
         "packages/contracts/src/telegram/**",
         "apps/worker/src/notifier/telegram/**",
-        "packages/core/src/notify/audience.ts"
+        "packages/core/src/notify/audience.ts",
+        "apps/worker/src/notifier/core/index.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

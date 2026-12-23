@@ -2061,6 +2061,178 @@ describe('0004-18: the last account owns a Telegram id (T-371)', () => {
   });
 });
 
+describe('0004-23: an override created later is newer, also after waiting on the schedule lock (T-275)', () => {
+  const FILE = '0004-23-override-created-clock.cjs';
+  const step = frame.migration(FILE, stepsOf(FILE));
+  const org = '00000000-0000-4000-8000-000000002750';
+  const schedule = '00000000-0000-4000-8000-000000002751';
+  const user = '00000000-0000-4000-8000-000000002752';
+  const STARTS = new Date('2027-01-04T09:00:00Z');
+  const ENDS = new Date('2027-01-05T09:00:00Z');
+  /** A transaction of dozor_app in the company of the test, on a connection of its own; finished by the caller. */
+  async function begin(client: pg.Client): Promise<void> {
+    await client.query('BEGIN');
+    await client.query(`SELECT set_config('app.org_id', $1, true)`, [org]);
+  }
+  const lockSchedule = (client: pg.Client): Promise<unknown> =>
+    client.query('SELECT 1 AS locked FROM public.schedules WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [org, schedule]);
+  const insertOverride = (client: pg.Client, id: string): Promise<unknown> =>
+    client.query(`INSERT INTO public.schedule_overrides (org_id, id, schedule_id, kind, user_id, starts_at, ends_at) VALUES ($1, $2, $3, 'manual', $4, $5, $6)`, [
+      org,
+      id,
+      schedule,
+      user,
+      STARTS,
+      ENDS,
+    ]);
+  const defaultOf = (): Promise<unknown> =>
+    withClient('dozor_owner', async (owner) => {
+      const { rows } = await owner.query<{ expr: string }>(
+        `SELECT pg_get_expr(d.adbin, d.adrelid) AS expr FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+          WHERE d.adrelid = 'public.schedule_overrides'::regclass AND a.attname = 'created_at'`,
+      );
+      return rows[0]?.expr;
+    });
+  /** Whether the backend `pid` waits for a lock (pg_locks is readable by every role). */
+  const waiting = (pid: number): Promise<boolean> =>
+    withClient('dozor_owner', async (owner) => {
+      const { rows } = await owner.query<{ n: number }>('SELECT count(*)::int AS n FROM pg_locks WHERE pid = $1 AND NOT granted', [pid]);
+      return (rows[0]?.n ?? 0) > 0;
+    });
+
+  /**
+   * Two writers of one schedule as the API runs them: `late` BEGINs first, `early` BEGINs after it, locks the schedule and inserts; `late`
+   * asks for the lock and waits; `early` commits; `late` inserts and commits. The override of `late` is made later. Returns both stamps
+   * and the override the readers take as the newest (created_at DESC, id).
+   */
+  async function race(early: string, late: string): Promise<{ early: number; late: number; newest: string }> {
+    return withClient('dozor_app', async (b) => {
+      await begin(b);
+      const pid = (await b.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]?.pid ?? -1;
+      // a gap, so that the transaction of `early` begins at a later millisecond than the one of `late`
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      let lateLocked: Promise<unknown> = Promise.resolve();
+      await withClient('dozor_app', async (a) => {
+        await begin(a);
+        try {
+          await lockSchedule(a);
+          await insertOverride(a, early);
+          lateLocked = lockSchedule(b);
+          // `late` is queued on the lock of the schedule before `early` commits
+          for (let i = 0; i < 200 && !(await waiting(pid)); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+          expect(await waiting(pid)).toBe(true);
+          // the commit of `early` lies at a later millisecond than its insert
+          await a.query('SELECT pg_sleep(0.02)');
+          await a.query('COMMIT');
+        } catch (error) {
+          await a.query('ROLLBACK');
+          throw error;
+        }
+      });
+      try {
+        await lateLocked;
+        await insertOverride(b, late);
+        await b.query('COMMIT');
+      } catch (error) {
+        await b.query('ROLLBACK');
+        throw error;
+      }
+      return withClient('dozor_app', async (r) => {
+        await begin(r);
+        const { rows } = await r.query<{ id: string; at: string }>(
+          `SELECT id, (extract(epoch FROM created_at) * 1000)::bigint::text AS at FROM public.schedule_overrides
+            WHERE org_id = $1 AND schedule_id = $2 AND id IN ($3, $4) ORDER BY created_at DESC, id`,
+          [org, schedule, early, late],
+        );
+        await r.query('COMMIT');
+        const at = (id: string): number => Number(rows.find((row) => row.id === id)?.at);
+        return { early: at(early), late: at(late), newest: rows[0]?.id ?? '' };
+      });
+    });
+  }
+  const id = (n: number): string => `00000000-0000-4000-8000-0000000275${n.toString().padStart(2, '0')}`;
+
+  async function withSchedule(work: () => Promise<void>): Promise<void> {
+    await withClient('dozor_app', async (app) => {
+      await begin(app);
+      try {
+        await app.query(`SELECT set_config('app.user_id', $1, true)`, [user]);
+        await app.query(`INSERT INTO public.orgs (id, name, slug, region, timezone) VALUES ($1, 'T-275', 'test-t275-overrides', 'ru', 'UTC')`, [org]);
+        await app.query(`INSERT INTO public.users (id, email, locale, timezone) VALUES ($1, 't275@example.invalid', 'ru', 'UTC')`, [user]);
+        await app.query(`INSERT INTO public.memberships (org_id, user_id, role, scope_kind, env_scope) VALUES ($1, $2, 'engineer', 'all', '{}')`, [org, user]);
+        await app.query(
+          `INSERT INTO public.schedules (org_id, id, name, timezone, handoff_dow, handoff_time, anchor_date) VALUES ($1, $2, 'Night', 'UTC', 1, '09:00', '2026-03-02')`,
+          [org, schedule],
+        );
+        await app.query('COMMIT');
+      } catch (error) {
+        await app.query('ROLLBACK');
+        throw error;
+      }
+    });
+    try {
+      await work();
+    } finally {
+      await asOwnerWithoutForce(['orgs', 'users'], [`DELETE FROM public.orgs WHERE id = '${org}'`, `DELETE FROM public.users WHERE id = '${user}'`]);
+    }
+  }
+
+  it('the migration names schedule_overrides only', () => {
+    const tables = [...new Set([...JSON.stringify(stepsOf(FILE)).matchAll(/public\.([a-z_]+)/g)].map((m) => m[1] ?? ''))].sort();
+    expect(tables).toEqual(['schedule_overrides']);
+  });
+
+  it('up: the writer that waited stamps after the one it waited for; down: it stamped before (the defect); up again: the same catalog', async () => {
+    await withSchedule(async () => {
+      expect(await defaultOf()).toBe(`date_trunc('milliseconds'::text, clock_timestamp())`);
+      const now = await race(id(1), id(2));
+      expect(now.late).toBeGreaterThan(now.early);
+      expect(now.newest).toBe(id(2));
+      // the default stays the only writer of the column
+      const named = await withClient('dozor_app', async (app) => {
+        await begin(app);
+        try {
+          await app.query(`INSERT INTO public.schedule_overrides (org_id, id, schedule_id, kind, user_id, starts_at, ends_at, created_at) VALUES ($1, $2, $3, 'manual', $4, $5, $6, $7)`, [
+            org,
+            id(9),
+            schedule,
+            user,
+            STARTS,
+            ENDS,
+            new Date(),
+          ]);
+          return null;
+        } catch (error) {
+          return String(Reflect.get(error as object, 'code'));
+        } finally {
+          await app.query('ROLLBACK');
+        }
+      });
+      expect(named).toBe('42501');
+
+      const up1 = await catalog();
+      const qi = queryInterface();
+      await step.down(qi);
+      try {
+        expect(await catalog()).not.toEqual(up1);
+        expect(await defaultOf()).toBe(`date_trunc('milliseconds'::text, now())`);
+        // the schema of before: the writer that waited keeps the instant it began, before the override it waited for
+        const before = await race(id(3), id(4));
+        expect(before.late).toBeLessThan(before.early);
+        expect(before.newest).toBe(id(3));
+      } finally {
+        await step.up(qi);
+      }
+      expect(await catalog()).toEqual(up1);
+      expect(await defaultOf()).toBe(`date_trunc('milliseconds'::text, clock_timestamp())`);
+      const again = await race(id(5), id(6));
+      expect(again.late).toBeGreaterThan(again.early);
+      expect(again.newest).toBe(id(6));
+    });
+    expect(await applied()).toContain(FILE);
+  });
+});
+
 describe('what a migration runs', () => {
   it.each(migrationFiles())('%s is what was recorded', (file) => {
     const recorded = AREAS.flatMap(({ area }) => area.migrations[file] ?? []);

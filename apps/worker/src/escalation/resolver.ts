@@ -9,6 +9,7 @@
 // message happens to be sent.
 import type { Severity } from '@dozor/core/incidents';
 import {
+  adminsInstead,
   isSnapshotId,
   lookupStep,
   MAX_ADMINS,
@@ -80,22 +81,11 @@ export function planBaseOf(index: number, storedBase: number, total: number): nu
 }
 
 /**
- * The admins paged in place of a step whose every target left the company, shaped as core pages them when nobody is on call
- * (fallback to the admins, reason all_on_vacation, at most MAX_ADMINS); an explicit nobody when there is no admin either.
+ * The admins paged in place of a step whose every target left the company: core/oncall adminsInstead (fallback to the admins, reason
+ * all_on_vacation, at most MAX_ADMINS; an explicit nobody when there is no admin either), the one the API simulation shows. Exported
+ * from here for the notifier fan-out (notifier/core/fanout.ts), which imports it from this module.
  */
-export function adminsInstead(admins: readonly string[]): { recipients: Recipient[]; warnings: ResolveWarning[] } {
-  const ids = [...new Set(admins.filter(isUuid))];
-  const paged = ids.slice(0, MAX_ADMINS);
-  const recipients: Recipient[] = paged.map((userId) => ({
-    type: 'user',
-    userId,
-    via: null,
-    muted: false,
-    fallback: { to: 'admins', reason: 'all_on_vacation' },
-  }));
-  if (recipients.length === 0) recipients.push({ type: 'nobody', scheduleId: null, layer: null, reason: 'no_targets' });
-  return { recipients, warnings: ids.length > MAX_ADMINS ? [{ code: 'admins_truncated' }] : [] };
-}
+export { adminsInstead };
 
 export class OnCallResolver {
   readonly #logger: Logger;

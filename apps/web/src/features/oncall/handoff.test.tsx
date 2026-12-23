@@ -82,7 +82,7 @@ async function openFake(schedules: readonly ScheduleRow[], options: FakeOptions 
 }
 const dialog = () => screen.getByRole('dialog');
 const openSettings = async () => {
-  fireEvent.click(screen.getByRole('button', { name: 'Настройки слоя «Основной»' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Настройки смены: слой «Основной»' }));
   return screen.findByRole('dialog', { name: 'Настройки слоя «Основной»' });
 };
 const day = () => within(dialog()).getByRole<HTMLSelectElement>('combobox', { name: 'День передачи смены' });
@@ -180,7 +180,7 @@ describe('the section (fake source)', () => {
 
   it('English', async () => {
     await openFake([PRIMARY_ONLY], {}, { role: 'owner', locale: 'en' });
-    fireEvent.click(screen.getByRole('button', { name: 'Settings of the "Primary" layer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Shift settings: the "Primary" layer' }));
     const d = await screen.findByRole('dialog', { name: 'Settings of the "Primary" layer' });
     expect(within(d).getByRole('group', { name: 'Handoff' })).toBeTruthy();
     expect(within(d).getByRole<HTMLSelectElement>('combobox', { name: 'Handoff day' }).value).toBe('5');

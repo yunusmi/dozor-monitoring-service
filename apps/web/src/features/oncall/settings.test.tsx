@@ -194,7 +194,7 @@ async function openFake(schedules: readonly ScheduleRow[], options: FakeOptions 
 }
 const dialog = () => screen.getByRole('dialog');
 const openSettings = async (layer: 'Основной' | 'Резервный' = 'Основной') => {
-  fireEvent.click(screen.getByRole('button', { name: `Настройки слоя «${layer}»` }));
+  fireEvent.click(screen.getByRole('button', { name: `Настройки смены: слой «${layer}»` }));
   return screen.findByRole('dialog', { name: `Настройки слоя «${layer}»` });
 };
 const save = () => { fireEvent.click(within(dialog()).getByRole('button', { name: 'Сохранить настройки' })); };
@@ -381,14 +381,14 @@ describe('the dialog (fake source)', () => {
     cleanup();
     for (const member of [{ role: 'viewer' }, { role: 'engineer', unrestrictedScope: false }]) {
       await openFake([SCHEDULE], {}, member);
-      expect(screen.queryByRole('button', { name: /^Настройки слоя/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Настройки смены: слой/ })).toBeNull();
       cleanup();
     }
   });
 
   it('English', async () => {
     await openFake([PRIMARY_ONLY], {}, { role: 'owner', locale: 'en' });
-    fireEvent.click(screen.getByRole('button', { name: 'Settings of the "Primary" layer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Shift settings: the "Primary" layer' }));
     const d = await screen.findByRole('dialog', { name: 'Settings of the "Primary" layer' });
     expect(within(d).getByRole('button', { name: 'Save settings' })).toBeTruthy();
     expect(within(d).getByRole('button', { name: 'Save handoff' })).toBeTruthy();

@@ -196,7 +196,8 @@ export const messages = defineMessages('oncall', {
     // T-387: the settings of a layer (PUT /schedules/{id}/layers/{kind}/settings)
     restrictionCriticalReserve: 'Резервный: с {from} до {to} только Critical',
     settingsOpen: 'Настройки смены',
-    settingsOpenLabel: 'Настройки слоя «{layer}»',
+    // T-452: the accessible name starts with the visible text (axe label-content-name-mismatch)
+    settingsOpenLabel: 'Настройки смены: слой «{layer}»',
     settingsTitle: 'Настройки слоя «{layer}»',
     settingsIntro: 'Длина смены и окна «только Critical» этого слоя. Новая длина или сдвиг пересчитывают ротацию от даты начала: сегодняшний дежурный может измениться.',
     // T-429: the handover of the schedule (PATCH /schedules/{id}), in the settings dialog of a layer
@@ -423,7 +424,7 @@ export const messages = defineMessages('oncall', {
     deleteFailed: 'Could not delete the override. Try again.',
     restrictionCriticalReserve: 'Reserve: only Critical from {from} to {to}',
     settingsOpen: 'Shift settings',
-    settingsOpenLabel: 'Settings of the "{layer}" layer',
+    settingsOpenLabel: 'Shift settings: the "{layer}" layer',
     settingsTitle: 'Settings of the "{layer}" layer',
     settingsIntro: 'The shift length and the "only Critical" windows of this layer. A new length or lag recomputes the rotation from the start date: the person on call today may change.',
     handoffLegend: 'Handoff',

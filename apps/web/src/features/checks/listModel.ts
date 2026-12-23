@@ -2,6 +2,7 @@
 import { certView, thresholdsOf, type CertView, type Latest } from './cert';
 import { CLOUD_REGIONS } from './contract';
 import type { AllChecksItem } from './allSource';
+import { ENGINE_AGENTS_IN_QUORUM, quorumShortfall, type QuorumShortfall } from './quorum';
 
 /** The chips of the mockup (`Все`, HTTP, SSL, `Базы и очереди`, `Серверы`, Heartbeat, K8s) and two the mockup has no rows for. */
 export const FILTERS = ['all', 'http', 'ssl', 'data', 'servers', 'heartbeat', 'k8s', 'network', 'other'] as const;
@@ -61,6 +62,8 @@ export interface Row {
   readonly sslDaysLeft: number | null;
   /** SSL: what K4 shows on the row; null for every other kind. */
   readonly cert: CertView | null;
+  /** T-423 (Q-20): the quorum of the check can never be met (quorum.ts); null when it can or there is none. */
+  readonly quorum: QuorumShortfall | null;
 }
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
@@ -159,6 +162,7 @@ export function toRows(items: readonly AllChecksItem[], latest: ReadonlyMap<stri
       state,
       sslDaysLeft,
       cert,
+      quorum: quorumShortfall(check.kind, check.runFrom, check.minLocations, ENGINE_AGENTS_IN_QUORUM),
     };
   });
 }

@@ -27,6 +27,6 @@ operation of the public document is a route of the real module tree with the sam
 
 ## Not done
 
-- `incidents.postmortem.draft` is in the contracts (token-callable) and so in the public document, but no module routes it yet
-  (T-235): the API answers 404. The test lists it exactly; building it, or a new unrouted operation, fails the test.
+- Every operation of the public document is routed (`incidents.postmortem.draft` since T-082). The test keeps an exact list of
+  unrouted operations (empty now): a new unrouted operation fails it.
 - No cache headers (`ETag`, `Cache-Control`): the pipeline sends none for a route; the document changes only with a release.

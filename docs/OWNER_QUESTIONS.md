@@ -221,3 +221,7 @@ Full texts of Q-NN are in `.claude/tasks/roadmap.json` (`questions`; 102 of 122 
 
 ## T-082 (AI)
 - Q-138: eu companies go to the global Anthropic endpoint, with no EU-only processing (inference geography). Must eu incident data be processed only in the EU? Recommendation: keep the global endpoint for now (the scrub step removes personal data and IPs); revisit before a paying EU customer.
+
+## T-387 (on-call layer settings)
+- Q-139: the schedule handover (weekday and time, e.g. "пт 10:00") can be set only when the schedule is created; changing it today means deleting the schedule (losing overrides, swaps, history). To allow editing, a rule is needed for the rotation when the weekday changes. Recommendation: the change takes effect from the next handover after now; the current shift is extended or shortened to the new handover, then the rotation continues in the same member order (past shifts are not redrawn). Task T-429 waits for this answer.
+- Q-140: changing the shift length or reserve lag recomputes the rotation from the schedule's start date, so past shifts on the timeline redraw and the person on call now may change at once (the dialog warns). Recommendation: keep it for v1 (same as the member-order change from T-367).

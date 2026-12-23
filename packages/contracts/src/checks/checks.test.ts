@@ -2,7 +2,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { z } from 'zod';
 import { CHECK_KINDS } from '../common/index.ts';
 import { heartbeatPing } from '../heartbeat/index.ts';
-import { CONFIGS, Check, CheckSpec, CreateCheckRequest, HEARTBEAT_PING_PREFIX, HeartbeatUrlResponse, HttpPath, MAX_RUN_FROM, NotRunningResponse, RUN_NOW_OUTCOMES, RunNowResponse, TestCheckRequest, UpdateCheckRequest, checksGet, checksHeartbeatUrl, checksNotRunning, checksRunNow } from './index.ts';
+import { CONFIGS, Check, CheckSpec, CreateCheckRequest, DEFAULT_MIN_LOCATIONS, HEARTBEAT_PING_PREFIX, HeartbeatUrlResponse, HttpPath, MAX_RUN_FROM, NotRunningResponse, RUN_NOW_OUTCOMES, RunNowResponse, TestCheckRequest, UpdateCheckRequest, checksGet, checksHeartbeatUrl, checksNotRunning, checksRunNow } from './index.ts';
 
 const ID = '018f3b5e-7c1a-7b2c-8d3e-4f5a6b7c8d9e';
 const common = { run_from: ['fra', 'hel'] };
@@ -42,7 +42,8 @@ describe('check config is a discriminated union over every kind of DATA_MODEL', 
         expect(parsed.timeout_ms).toBe(5000);
         expect(parsed.flap_n).toBe(2);
         expect(parsed.flap_m).toBe(3);
-        expect(parsed.min_locations).toBe(2);
+        // Q-20 (T-423): 1, not the 2 of DATA_MODEL
+        expect(parsed.min_locations).toBe(1);
       }
     });
 
@@ -303,6 +304,52 @@ describe('stored check (response)', () => {
   it('still fails on a broken known field', () => {
     expect(Check.safeParse({ ...stored, kind: 'ftp' }).success).toBe(false);
     expect(Check.safeParse({ ...stored, created_at: '2026-12-01' }).success).toBe(false);
+  });
+});
+
+describe('min_locations (Q-20, T-423)', () => {
+  const create = (extra: object): ReturnType<typeof CreateCheckRequest.safeParse> => CreateCheckRequest.safeParse(request('tcp', sample('tcp'), extra));
+  const minOf = (extra: object): unknown => {
+    const parsed = create(extra);
+    return parsed.success && parsed.data.kind !== 'heartbeat' ? parsed.data.min_locations : 'refused';
+  };
+
+  it('a new check without it gets DEFAULT_MIN_LOCATIONS = 1, whatever the number of locations', () => {
+    expect(DEFAULT_MIN_LOCATIONS).toBe(1);
+    expect(minOf({ run_from: ['fra'] })).toBe(1);
+    expect(minOf({ run_from: ['fra', 'hel', 'msk'] })).toBe(1);
+  });
+
+  it('a value that is sent is kept as sent (never replaced by the default), within 1..10 whole numbers', () => {
+    expect(minOf({ min_locations: 2 })).toBe(2);
+    expect(minOf({ min_locations: 1 })).toBe(1);
+    expect(minOf({ min_locations: 10 })).toBe(10);
+    for (const bad of [0, -1, 11, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '2', null, true]) {
+      expect(minOf({ min_locations: bad }), String(bad)).toBe('refused');
+    }
+  });
+
+  it('a change has no default: an omitted min_locations stays as stored, a sent one is kept', () => {
+    const patch = (extra: object): unknown => {
+      const parsed = UpdateCheckRequest.safeParse({ kind: 'tcp', ...extra });
+      return parsed.success && parsed.data.kind !== 'heartbeat' ? parsed.data.min_locations : 'refused';
+    };
+    expect(patch({ run_from: ['fra'] })).toBeUndefined();
+    expect(patch({ min_locations: 3 })).toBe(3);
+    expect(patch({ min_locations: 0 })).toBe('refused');
+  });
+
+  it('a stored check is read with the min_locations it was saved with (an old default 2 stays 2)', () => {
+    const row = {
+      id: ID, service_id: ID, kind: 'tcp', config: sample('tcp'), interval_s: 30, timeout_ms: 5000, severity: 'critical',
+      run_from: ['fra'], env_ids: null, flap_n: 2, flap_m: 3, min_locations: 2,
+      created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-01T10:00:00Z',
+    };
+    const parsed = Check.safeParse(row);
+    expect(parsed.success && parsed.data.kind !== 'heartbeat' ? parsed.data.min_locations : null).toBe(2);
+    // a response is never filled in: a stored row without it is broken, not "1"
+    const without = Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'min_locations'));
+    expect(Check.safeParse(without).success).toBe(false);
   });
 });
 

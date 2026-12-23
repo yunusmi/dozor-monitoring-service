@@ -78,3 +78,8 @@
 .oncall-fieldset > legend { padding: 0 4px; font-size: 13px; color: var(--color-neutral-300); }
 .dz-dialog.oncall-create { width: min(560px, 100%); }
 @media (max-width: 767px) { .oncall-create .oncall-form-row { grid-template-columns: minmax(0, 1fr); } }
+
+/* T-387: the settings of a layer (the "only Critical" windows of the dialog, the opener under each rotation) */
+.oncall-window { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: 10px; }
+.oncall-window-add { display: flex; }
+.oncall-settings-open { display: flex; justify-content: flex-start; }

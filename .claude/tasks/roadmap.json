@@ -13483,9 +13483,10 @@
         "packages/contracts/src/alerting/**",
         "packages/contracts/src/telegram/**",
         "apps/worker/src/notifier/telegram/**",
-        "packages/core/src/notify/audience.ts"
+        "packages/core/src/notify/audience.ts",
+        "apps/worker/src/notifier/core/index.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "proof flow tested incl. a forged chat id",
         "shared-bot delivery switched on",
@@ -13496,8 +13497,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T12:32:59.565Z"
     },
     {
       "id": "T-373",
@@ -14076,7 +14077,7 @@
       "id": "T-387",
       "phase": 1,
       "priority": "P2",
-      "title": "On-call: edit layer settings (rotation length, handover time, restrictions) - API endpoint and web R1 (handoff gap, coverage re-audit 2026-12-21)",
+      "title": "On-call: edit layer settings (rotation length, reserve lag, Critical-only restrictions) - API PUT /schedules/{id}/layers/{kind}/settings and web R1 (handoff gap, coverage re-audit 2026-12-21; the handover weekday/time edit moved to T-429, Q-139)",
       "agent": "backend",
       "model": "opus",
       "deps": [
@@ -14086,21 +14087,36 @@
       "owns": [
         "packages/contracts/src/oncall/**",
         "apps/api/src/modules/oncall/**",
-        "apps/web/src/features/oncall/**"
+        "apps/web/src/features/oncall/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "edit endpoint with version check",
         "web editor",
         "timeline follows",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 0ba7a1a1; contracts 413, api 1713 + oncall integration 47, web 2852, web oncall 163 after fixes; contracts suite green on main after the merge"
+      ],
+      "review": "reviewer APPROVED round 2 (handover re-scoped to T-429; minors in docs/MINORS.md)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T11:34:41.365Z"
+      "claimedAt": "2026-12-23T11:34:41.365Z",
+      "verification": {
+        "gate": null,
+        "waived": "next main gate covers this merge; manual-only checks skipped on this laptop",
+        "review": "reviewer APPROVED round 2 (handover re-scoped to T-429; minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T12:38:44.281Z"
+      }
     },
     {
       "id": "T-388",
@@ -15613,21 +15629,34 @@
       ],
       "owns": [
         "packages/contracts/src/checks/**",
-        "apps/web/src/features/checks/**",
-        "packages/contracts/src/endpoint-table.ts"
+        "apps/web/src/features/checks/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "contract default 1, existing checks unchanged",
         "K1 and the check list warn when run_from locations < min_locations",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 14b294c3; contracts 412, web checks 303, web 2855; gate-main22 GREEN on 14b294c3"
+      ],
+      "review": "reviewer APPROVED (minors in docs/MINORS.md, follow-up T-428)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T11:34:41.750Z"
+      "claimedAt": "2026-12-23T11:34:41.750Z",
+      "verification": {
+        "gate": null,
+        "waived": "manual-only checks (yaml, helm, Android, prod compose) skipped by the gate on this laptop",
+        "review": "reviewer APPROVED (minors in docs/MINORS.md, follow-up T-428)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T12:32:50.096Z"
+      }
     },
     {
       "id": "T-424",
@@ -15712,7 +15741,7 @@
         "apps/web/src/features/checks/**",
         "apps/worker/src/checks/result.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "web shows the text for both codes",
         "alert text renders it instead of the raw code",
@@ -15723,8 +15752,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T12:32:59.754Z"
     },
     {
       "id": "T-427",
@@ -15742,7 +15771,7 @@
         "packages/database/src/models/ops/recorded.ts",
         "apps/worker/src/notifier/account/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "outbox_kind_check allows ownership_email and telegram_moved_email; CHECKs pin each payload: ownership_email {v, recipient in (previous_owner,new_owner), previousOwnerId, newOwnerId, locale in (ru,en)}; telegram_moved_email {v, userId, locale} (no Telegram id, no address)",
         "OUTBOX_KINDS has both; up/down/up tested with the catalog recorded",
@@ -15755,6 +15784,95 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-23T12:06:26.667Z"
+    },
+    {
+      "id": "T-428",
+      "phase": 1,
+      "priority": "P2",
+      "title": "min_locations 1 outside the check form (found during T-423, Q-20): imports IMPORT_MIN_LOCATIONS and onboarding still create checks needing 2 of fra+hel, which never confirm with one probe location in v1; stale 'default 2' comments in worker alert-rules, onboarding contract, terraform provider and the incidents README",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-423"
+      ],
+      "owns": [
+        "apps/api/src/modules/imports/**",
+        "apps/web/src/features/onboarding/**",
+        "terraform/internal/provider/check_resource.go",
+        "apps/worker/src/incidents/README.md"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "imports and onboarding create checks with min_locations 1",
+        "the stale comments say default 1 and why the worker column default stays 2",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T12:32:59.939Z"
+    },
+    {
+      "id": "T-429",
+      "phase": 1,
+      "priority": "P2",
+      "title": "On-call: edit the schedule handover (weekday and time) without re-creating the schedule (found during T-387 review; BUSINESS_LOGIC 5 lists 'время передачи' with the layer settings; blocked by owner question Q-139 on how the rotation anchor moves)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-387"
+      ],
+      "owns": [
+        "packages/contracts/src/oncall/**",
+        "apps/api/src/modules/oncall/**",
+        "apps/web/src/features/oncall/**"
+      ],
+      "status": "BLOCKED",
+      "acceptance": [
+        "PATCH /schedules/{id} handoff_dow/handoff_time with a version check under the schedule lock",
+        "the anchor moves by the Q-139 rule",
+        "Q-40 re-checked",
+        "R1 control",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [
+        "owner question Q-139 (how the rotation anchor moves when the handover changes)"
+      ],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-430",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Wire the account mail sender into the worker (found during T-427): NotifierDeps.accountMail and the consumer handler in notifier/core/index.ts, AccountMailSender built in worker.ts senders() when e-mail is configured",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-427",
+        "T-372"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/core/index.ts",
+        "apps/worker/src/worker.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "ownership_email and telegram_moved_email rows are sent by a worker with e-mail configured",
+        "without e-mail they wait like invite rows",
+        "a wiring test"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

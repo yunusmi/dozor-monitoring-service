@@ -3,20 +3,25 @@ import { Override as OverrideContract, Schedule as ScheduleContract, Timeline } 
 import { Member } from '@dozor/contracts/orgs';
 import type { LayerKind, NobodyReason, Restriction } from '@dozor/core/oncall';
 import type { useApi } from '../../app/public';
+import { MAX_LISTED_OVERRIDES, OverrideItem } from './contract';
 
 /**
- * API of R1 = `packages/contracts/src/oncall` (GET and POST /schedules, GET /schedules/{id}/timeline, POST /schedules/{id}/overrides) and
- * `orgs` (GET /orgs/{org}/members); paths are relative to the api base. Three more endpoints are SERVED by the API through its local
- * descriptors (apps/api/src/modules/oncall/descriptors.ts, TODO-contracts there) and read here as the controller answers them
- * (schedules.controller.ts):
- *  - `PATCH /schedules/{id}/layers/{kind}` {members: uuid[] (1..100, a person may repeat)} -> 200 Schedule. schedules.manage, engineer
- *    and above without an environment limit. Refusals: 400 `validation_failed` (`field` `body.members[i]`: a person who is not a member
- *    of the company and was not in the layer before), 409 `invalid_state` (`field` `body.members`: Q-40, one person on both layers
- *    within the next 120 days), 404 `not_found` (the schedule, or `field` `params.kind`: the layer), 403. The body carries no version:
- *    the server does not detect a concurrent change of the same order, the last save wins (a GAP, see `reorderFailureKey`).
+ * API of R1 = `packages/contracts/src/oncall` (GET and POST /schedules, GET /schedules/{id}/timeline, GET, POST and DELETE
+ * /schedules/{id}/overrides, PATCH /schedules/{id}/layers/{kind}, GET /schedules/{id}/vacations) and `orgs` (GET /orgs/{org}/members);
+ * paths are relative to the api base.
+ *  - `PATCH /schedules/{id}/layers/{kind}` (LayerMembersRequest) {members: uuid[] (1..100, a person may repeat), expected_members} ->
+ *    200 Schedule. schedules.manage, engineer and above without an environment limit. `expected_members` is the version of the order
+ *    (T-367): the layer's members exactly as this screen last read them; this client always sends it. Refusals: 409 `conflict` (`field`
+ *    `body.expected_members`: somebody saved another order meanwhile, nothing written; checked first), 400 `validation_failed` (`field`
+ *    `body.members[i]`: a person who is not a member of the company and was not in the layer before), 409 `invalid_state` (`field`
+ *    `body.members`: Q-40, one person on both layers within the next 120 days), 404 `not_found` (the schedule, or `field` `params.kind`:
+ *    the layer), 403. See `reorderFailureKey`.
  *  - `GET /schedules/{id}/vacations?from=&to=` -> [{user_id, starts_at, ends_at, reason}] (at most 200). There is no vacation calendar
  *    yet: the only reason is `left_company` (a member listed in a layer who left; away for the whole asked range, as the worker reads it).
- *  - `GET /schedules/{id}/overrides` exists too; R1 does not read it yet (the Result row comes from the timeline, see below).
+ *  - `GET /schedules/{id}/overrides?from=&to=` -> OverrideItem[] (at most 2000, winning order): the list of overrides of the shown days,
+ *    the only place that knows their ids. `DELETE /schedules/{id}/overrides/{override_id}` (T-367, engineer and above without an
+ *    environment limit, as creating one) -> 204. Refusals: 404 `not_found` (gone, also deleted by somebody else), 409 `invalid_state`
+ *    (`field` `params.override_id`: it has ended, Q-40 without it, or more than 2000 overrides in its range). See `deleteFailureOf`.
  * ASSUMPTIONS and GAPS, one place to change:
  *  - The screen computes the planned rows itself with @dozor/core/oncall (rotation, overrides, vacations). The HTTP window returns
  *    `server`: the resolved segments of the timeline endpoint (overrides, vacations and the same-person rule already applied by the
@@ -26,7 +31,7 @@ import type { useApi } from '../../app/public';
  *    are rebuilt from override segments of the primary layer (newer wins already - Q-44), so `complete` stays false and the server
  *    decides on save.
  *  - A vacation reason this client does not know (a newer server) is shown as `other`; the row still counts as a vacation.
- *  - Removing an override has no endpoint in API.md or the API (a GAP, coverage R1): not offered here, and the mockup has no such action.
+ *  - Deleting an override is not in the mockup; the list of overrides with its Delete action is this client's own (T-367).
  *  - A restriction of a layer is a free-form record in the contract; only {type:"critical_only", from, to} is understood.
  *  - Schedule rules: Q-40 says one person is never primary and reserve at the same time; the screen applies that rule.
  */
@@ -165,10 +170,15 @@ export interface OnCallSource {
   /** The Idempotency-Key belongs to the user action (kept across retries of it). */
   createOverride(scheduleId: string, input: OverrideInput, idempotencyKey: string): Promise<OverrideRow>;
   /**
-   * Replaces the order of the members of one layer and answers the schedule as stored. A PATCH that sets a state: repeating it is
-   * harmless, so it needs no key.
+   * Replaces the order of the members of one layer and answers the schedule as stored. `expected` is the version: the layer's members
+   * exactly as last read; when the stored order differs the server refuses with 409 `conflict` and writes nothing. A PATCH that sets a
+   * state: repeating it is harmless, so it needs no key.
    */
-  reorderMembers(scheduleId: string, kind: LayerKind, members: readonly string[]): Promise<ScheduleRow>;
+  reorderMembers(scheduleId: string, kind: LayerKind, members: readonly string[], expected: readonly string[]): Promise<ScheduleRow>;
+  /** The overrides that touch [from, to), in the order of their start. */
+  overrides(scheduleId: string, from: number, to: number, signal: AbortSignal): Promise<readonly OverrideRow[]>;
+  /** Deletes one override (204). Deleting the same one twice is refused with 404, so a DELETE needs no key. */
+  deleteOverride(scheduleId: string, overrideId: string): Promise<void>;
   /** Vacations of the members of the schedule that touch [from, to), in time order. */
   vacations(scheduleId: string, from: number, to: number, signal: AbortSignal): Promise<readonly VacationItem[]>;
 }
@@ -176,6 +186,7 @@ export interface OnCallSource {
 const CLIENT_SCHEDULE = toClient(ScheduleContract);
 const CLIENT_TIMELINE = toClient(Timeline);
 const CLIENT_OVERRIDE = toClient(OverrideContract);
+const CLIENT_OVERRIDE_ITEM = toClient(OverrideItem);
 const CLIENT_MEMBER = toClient(Member);
 
 const NOBODY: readonly string[] = ['no_layer', 'invalid_layer', 'invalid_schedule', 'all_on_vacation', 'same_as_primary'];
@@ -285,6 +296,31 @@ function parseOverride(raw: unknown): OverrideRow {
   return { id: o.id, kind: 'manual', createdAt: Date.now(), userId: o.user_id, startsAt: Date.parse(o.starts_at), endsAt: Date.parse(o.ends_at), createdBy: o.created_by };
 }
 
+/** The API answers at most this many overrides (`list(OverrideItem, MAX_LISTED_OVERRIDES)`); a longer answer is not read. */
+export const MAX_OVERRIDES_LISTED = MAX_LISTED_OVERRIDES;
+
+/**
+ * `GET .../overrides`. Every row must be readable: one that is not makes the whole answer unreadable (never a shortened list shown as
+ * complete, never a Delete aimed at a row read wrong). Sorted by start, then id.
+ */
+export function parseOverrideList(raw: unknown): OverrideRow[] {
+  if (!Array.isArray(raw)) throw new TypeError('overrides: the answer is not a list');
+  if (raw.length > MAX_OVERRIDES_LISTED) throw new TypeError('overrides: the answer is longer than the contract allows');
+  const rows: OverrideRow[] = [];
+  for (const item of raw as unknown[]) {
+    const parsed = CLIENT_OVERRIDE_ITEM.safeParse(item);
+    if (!parsed.success) throw new TypeError('overrides: a row is unreadable');
+    const o = parsed.data;
+    const startsAt = Date.parse(o.starts_at);
+    const endsAt = Date.parse(o.ends_at);
+    const createdAt = Date.parse(o.created_at);
+    if (!Number.isFinite(startsAt) || !Number.isFinite(endsAt) || !Number.isFinite(createdAt) || endsAt <= startsAt) throw new TypeError('overrides: a row has no usable range');
+    // a kind of a newer server reads as a plain (manual) override: it is still an override, and still deletable
+    rows.push({ id: o.id, kind: o.kind === 'swap' ? 'swap' : 'manual', createdAt, userId: o.user_id, startsAt, endsAt, ...(o.created_by === null ? {} : { createdBy: o.created_by }) });
+  }
+  return rows.sort((a, b) => a.startsAt - b.startsAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 export function createHttpOnCallSource(api: ReturnType<typeof useApi>, orgId: string): OnCallSource {
@@ -296,8 +332,12 @@ export function createHttpOnCallSource(api: ReturnType<typeof useApi>, orgId: st
     window: (scheduleId, from, to, signal) => api.request({ path: `/schedules/${id(scheduleId)}/timeline`, query: { from: iso(from), to: iso(to) }, signal, parse: parseWindow }),
     createOverride: (scheduleId, input, idempotencyKey) =>
       api.request({ method: 'POST', path: `/schedules/${id(scheduleId)}/overrides`, idempotencyKey, body: { user_id: input.userId, starts_at: iso(input.startsAt), ends_at: iso(input.endsAt) }, parse: parseOverride }),
-    reorderMembers: (scheduleId, kind, members) =>
-      api.request({ method: 'PATCH', path: `/schedules/${id(scheduleId)}/layers/${id(kind)}`, body: { members: [...members] }, parse: parseReorderAnswer }),
+    reorderMembers: (scheduleId, kind, members, expected) =>
+      api.request({ method: 'PATCH', path: `/schedules/${id(scheduleId)}/layers/${id(kind)}`, body: { members: [...members], expected_members: [...expected] }, parse: parseReorderAnswer }),
+    overrides: (scheduleId, from, to, signal) =>
+      api.request({ path: `/schedules/${id(scheduleId)}/overrides`, query: { from: iso(from), to: iso(to) }, signal, parse: parseOverrideList }),
+    deleteOverride: (scheduleId, overrideId) =>
+      api.request({ method: 'DELETE', path: `/schedules/${id(scheduleId)}/overrides/${id(overrideId)}`, parse: () => undefined }),
     vacations: (scheduleId, from, to, signal) =>
       api.request({ path: `/schedules/${id(scheduleId)}/vacations`, query: { from: iso(from), to: iso(to) }, signal, parse: parseVacations }),
   };

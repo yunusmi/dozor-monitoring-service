@@ -25,11 +25,13 @@ import { Link } from '@tanstack/react-router';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ApiError, isAbort, queryKey, useLeaveGuard, useSession } from '../../app/public';
 import { ChannelDialog, type ChannelDialogMode } from './ChannelDialog';
+import { chatText, useChatProofs } from './ChatProofPanel';
+import { statesById, unconfirmedChannels, usesSharedBot } from './chatProof';
 import { clockTimeIsValid, timeZoneIsValid, type DigestRecord } from './contract';
 import { messages } from './messages';
 import { LeaveDialog, LoadFailure, Loading, PageHead, SaveBar, SaveFailure } from './parts';
 import { isForbidden, readSaveProblem, useRights, type SaveProblem } from './problems';
-import type { AlertingSource, ChannelView, DeliveryCountsView, DeliveryStatsView, RouteEntry, TestAllOutcome } from './source';
+import type { AlertingSource, ChannelView, ChatProofStateView, DeliveryCountsView, DeliveryStatsView, RouteEntry, TestAllOutcome } from './source';
 import { useAlertingSource } from './useSource';
 
 type T = ReturnType<typeof messages.useT>;
@@ -68,9 +70,6 @@ export function channelDetail(t: T, c: ChannelView): string {
   }
   return parts.join(' · ');
 }
-
-/** A telegram channel without its own bot token goes through the shared Dozor bot, whose test never sends (Q-114). */
-const usesSharedBot = (c: ChannelView): boolean => c.config.type === 'telegram' && c.config.botToken === null;
 
 /** What the header test of every channel gave (T-345). */
 type TestAllState = { readonly kind: 'done'; readonly outcome: TestAllOutcome } | { readonly kind: 'problem'; readonly problem: SaveProblem };
@@ -119,21 +118,29 @@ interface ChannelsCardProps {
   /** The delivery counters; null while they load or when they cannot be read (the rows then show none). */
   stats: DeliveryStatsView | null;
   testAll: TestAllState | null;
+  /** Whether the chats of the channels on the shared bot are confirmed (T-433); null while unknown (not read, or failed). */
+  chats: ReadonlyMap<string, ChatProofStateView> | null;
+  /** The chat states could not be read: the card says so once, and marks no row. */
+  chatsFailed: boolean;
   notice: string;
   setNotice: (text: string) => void;
   onAdd: () => void;
   onEdit: (c: ChannelView) => void;
+  /** Open the channel and issue the code of its chat at once. */
+  onConfirmChat: (c: ChannelView) => void;
   onDelete: ((c: ChannelView) => void) | null;
 }
 
-function ChannelsCard({ source, canEdit, channels, stats, testAll, notice, setNotice, onAdd, onEdit, onDelete }: ChannelsCardProps) {
+function ChannelsCard({ source, canEdit, channels, stats, testAll, chats, chatsFailed, notice, setNotice, onAdd, onEdit, onConfirmChat, onDelete }: ChannelsCardProps) {
   const t = messages.useT();
   const [reason, setReason] = useState('');
+  const chatOf = (c: ChannelView): ChatProofStateView | undefined => (usesSharedBot(c) ? chats?.get(c.id.toLowerCase()) : undefined);
   const test = useMutation({
     mutationFn: (c: ChannelView) => source.testChannel(c.id).then((r) => ({ r, c })),
     onSuccess: ({ r, c }) => {
       if (r.ok) setNotice(t('testOk', { name: c.name }));
-      else setNotice(usesSharedBot(c) ? t('testSharedBot', { name: c.name }) : t('testFailed', { name: c.name }));
+      else if (usesSharedBot(c)) setNotice(chatOf(c)?.confirmed === true ? t('testSharedBotConfirmed', { name: c.name }) : t('testSharedBot', { name: c.name }));
+      else setNotice(t('testFailed', { name: c.name }));
       // the server's own sentence, as data; the shared-bot case is already said in our words
       setReason(!r.ok && !usesSharedBot(c) && r.error !== null ? t('testReason', { reason: r.error.slice(0, 300) }) : '');
     },
@@ -158,6 +165,8 @@ function ChannelsCard({ source, canEdit, channels, stats, testAll, notice, setNo
           {channels.map((c) => {
             const Icon = TYPE_ICONS[knownType(c.type)];
             const shared = usesSharedBot(c);
+            const chat = chatOf(c);
+            const unconfirmed = chat?.confirmed === false;
             const counts = stats?.byChannel.get(c.id.toLowerCase());
             return (
               <li key={c.id} className="al-list-row al-channel">
@@ -171,11 +180,15 @@ function ChannelsCard({ source, canEdit, channels, stats, testAll, notice, setNo
                       {countersText(t, counts, stats.windowHours)}
                     </span>
                   )}
+                  {chat?.confirmed === true && <span className="al-row-hint">{t('chatConfirmedRow', { chat: chatText(t, chat.chatTitle, chat.chatType) })}</span>}
+                  {unconfirmed && <span className="al-row-hint">{t('chatUnconfirmedRow')}</span>}
                   {canEdit && shared && <span className="al-row-hint">{t('testSharedBotHint')}</span>}
                 </span>
+                {unconfirmed && <Tag variant="accent">{t('chatUnconfirmed')}</Tag>}
                 <Tag variant="neutral">{c.enabled ? t('chOn') : t('chOff')}</Tag>
                 {canEdit && (
                   <span className="al-actions">
+                    {unconfirmed && <Button variant="secondary" aria-label={t('confirmChatLabel', { name: c.name })} onClick={() => { onConfirmChat(c); }}>{t('confirmChat')}</Button>}
                     <Button variant="ghost" icon={<PaperPlaneTilt size={16} />} disabled={!c.enabled} loading={test.isPending && test.variables?.id === c.id} aria-label={t('testLabel', { name: c.name })} onClick={() => { setNotice(''); setReason(''); test.mutate(c); }}>{t('test')}</Button>
                     {c.config.type !== 'unknown' && <Button variant="ghost" icon={<PencilSimple size={16} />} aria-label={t('editLabel', { name: c.name })} onClick={() => { onEdit(c); }}>{t('edit')}</Button>}
                     {onDelete !== null && <Button variant="ghost" icon={<Trash size={16} />} aria-label={t('delLabel', { name: c.name })} onClick={() => { onDelete(c); }}>{t('del')}</Button>}
@@ -186,6 +199,7 @@ function ChannelsCard({ source, canEdit, channels, stats, testAll, notice, setNo
           })}
         </ul>
       )}
+      {chatsFailed && channels.some(usesSharedBot) && <p className="al-quiet">{t('chatsUnknown')}</p>}
       <div role="status" className="al-notice">{notice}{reason === '' ? null : <span className="al-row-hint al-reason">{reason}</span>}</div>
       {testAll !== null && <TestAllReport t={t} state={testAll} channels={channels} />}
     </Card>
@@ -262,7 +276,16 @@ function DeleteDialog({ channel, remove, onClose, onDone }: { channel: ChannelVi
 
 // ---- routes ----
 
-function RoutesCard({ source, rights, channels, report }: { source: AlertingSource; rights: boolean; channels: readonly ChannelView[]; report: DirtyReport }) {
+interface RoutesCardProps {
+  source: AlertingSource;
+  rights: boolean;
+  channels: readonly ChannelView[];
+  /** Enabled channels on the shared bot whose chat is known to be unconfirmed (T-433): the shared bot sends them nothing. */
+  unconfirmed: readonly ChannelView[];
+  report: DirtyReport;
+}
+
+function RoutesCard({ source, rights, channels, unconfirmed, report }: RoutesCardProps) {
   const t = messages.useT();
   const client = useQueryClient();
   const scope = useScope();
@@ -307,6 +330,8 @@ function RoutesCard({ source, rights, channels, report }: { source: AlertingSour
   const enabled = channels.filter((c) => c.enabled);
   // the quiet exception that matters: a critical alert that goes nowhere
   const criticalLost = channels.length > 0 && !enabled.some((c) => current.has(pairKey('critical', c.id)));
+  // Critical routed (as the matrix shows it now, edits included) to a chat the shared bot does not write to
+  const criticalUnconfirmed = unconfirmed.filter((c) => current.has(pairKey('critical', c.id)));
   const disabled = !rights || save.isPending;
 
   return (
@@ -345,6 +370,11 @@ function RoutesCard({ source, rights, channels, report }: { source: AlertingSour
       )}
       {criticalLost && (
         <Banner tone="problem" title={t('criticalLostTitle')}>{t('criticalLostText')}</Banner>
+      )}
+      {criticalUnconfirmed.length > 0 && (
+        <Banner tone="problem" title={criticalUnconfirmed.length === 1 ? t('criticalUnconfirmedOne') : t('criticalUnconfirmedMany')}>
+          {t('criticalUnconfirmedText', { names: criticalUnconfirmed.map((c) => t('quotedName', { name: c.name })).join(', ') })}
+        </Banner>
       )}
       <p className="al-quiet">{t('onCallNote')}</p>
       {problem !== null && <SaveFailure problem={problem} />}
@@ -484,7 +514,11 @@ export function NotificationsView({ source }: { source: AlertingSource }) {
   const blocker = useLeaveGuard(dirty);
   const channels = useQuery({ queryKey: queryKey(scope, 'channels'), queryFn: ({ signal }) => source.listChannels(signal), retry: readRetry });
   const stats = useQuery({ queryKey: queryKey(scope, 'channel-delivery-stats'), queryFn: ({ signal }) => source.getDeliveryStats(signal), retry: readRetry });
-  const list = channels.data ?? [];
+  const list = useMemo(() => channels.data ?? [], [channels.data]);
+  // T-433: read only when a channel goes through the shared bot (only such channels are listed)
+  const proofs = useChatProofs(source, { poll: false, enabled: list.some(usesSharedBot) });
+  const chats = useMemo(() => (proofs.data === undefined ? null : statesById(proofs.data.items)), [proofs.data]);
+  const unconfirmed = useMemo(() => unconfirmedChannels(list, chats), [list, chats]);
   const [dialog, setDialog] = useState<ChannelDialogMode | null>(null);
   const [deleting, setDeleting] = useState<ChannelView | null>(null);
   const [notice, setNotice] = useState('');
@@ -522,13 +556,16 @@ export function NotificationsView({ source }: { source: AlertingSource }) {
             channels={list}
             stats={stats.data ?? null}
             testAll={testAll}
+            chats={chats}
+            chatsFailed={proofs.isError}
             notice={notice}
             setNotice={(text) => { setTestAll(null); setNotice(text); }}
             onAdd={add}
             onEdit={(c) => { setNotice(''); setTestAll(null); setDialog({ kind: 'edit', channel: c }); }}
+            onConfirmChat={(c) => { setNotice(''); setTestAll(null); setDialog({ kind: 'edit', channel: c, confirmChat: true }); }}
             onDelete={remove === undefined ? null : (c) => { setNotice(''); setTestAll(null); setDeleting(c); }}
           />
-          <RoutesCard source={source} rights={canEdit} channels={list} report={report} />
+          <RoutesCard source={source} rights={canEdit} channels={list} unconfirmed={unconfirmed} report={report} />
         </>
       )}
       <div className="al-two">
@@ -537,10 +574,16 @@ export function NotificationsView({ source }: { source: AlertingSource }) {
       </div>
       {canEdit && dialog !== null && (
         <ChannelDialog
+          // a new dialog for every channel (and for the switch from "new" to the created channel): its form starts from that channel
+          key={dialog.kind === 'create' ? 'create' : dialog.channel.id}
           source={source}
           mode={dialog}
           onClose={() => { setDialog(null); }}
-          onSaved={(c, created) => { setDialog(null); setNotice(created ? t('created', { name: c.name }) : t('updated', { name: c.name })); }}
+          onSaved={(c, created) => {
+            setNotice(created ? t('created', { name: c.name }) : t('updated', { name: c.name }));
+            // T-433: a new channel on the shared bot sends nothing until its chat is confirmed, so the dialog goes on with the code
+            setDialog(created && usesSharedBot(c) ? { kind: 'edit', channel: c, confirmChat: true, created: true } : null);
+          }}
         />
       )}
       {canEdit && deleting !== null && remove !== undefined && (

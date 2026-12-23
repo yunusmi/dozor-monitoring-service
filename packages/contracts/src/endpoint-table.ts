@@ -114,6 +114,7 @@ export const ENDPOINT_TABLE: readonly string[] = [
   "me.swapRequests.list GET /api/v1/me/swap-requests auth=S+B resp=200:application/json role=viewer action=schedules.view flags=--- p-qaf278fbcb- rbdacf7f4",
   "schedules.overrides.delete DELETE /api/v1/schedules/{id}/overrides/{override_id} auth=S+B resp=204:application/json role=engineer action=schedules.manage flags=--A p7c275fe8q-b- r-",
   "schedules.layers.settings PUT /api/v1/schedules/{id}/layers/{kind}/settings auth=S+B resp=200:application/json role=engineer action=schedules.manage flags=--A p8a8740c0q-b293bbe44 ra1ef46b9",
+  "schedules.update PATCH /api/v1/schedules/{id} auth=S+B resp=200:application/json role=engineer action=schedules.manage flags=--A p604dbe33q-bea16c1cc ra1ef46b9",
   "policies.list GET /api/v1/escalation-policies auth=S+B resp=200:application/json role=viewer action=policies.view flags=--- p-q-b- rd35c8009",
   "policies.create POST /api/v1/escalation-policies auth=S+B resp=201:application/json role=engineer action=policies.manage flags=IRA p-q-b3b9b1f84 r9171b9b1",
   "policies.update PATCH /api/v1/escalation-policies/{id} auth=S+B resp=200:application/json role=engineer action=policies.manage flags=--A p604dbe33q-bd69711b7 r9171b9b1",

@@ -180,7 +180,7 @@
 | T-271 | Status page subscriber delivery (found during T-090): the worker notifier delivers status updates and maintenance mails (24 h ahead) to confirmed subscribers via the status_email outbox kind; manage-… | backend | T-090, T-245 | ⚙️ CONFIGURED | review ACCEPT with minors (I-1 fixed by the orchestrator with a stop test that fails without the guard); worker unit 717, tsc 0, lint 0; worker notifier+status integration green, notifier-wiring 9/9 … |  |
 | T-272 | Status verify-domain probe outside the request transaction (found during T-090): use the T-202 probe steps and share one probe gate with the domains module | backend | T-090, T-202 | ⚙️ CONFIGURED | reviewer APPROVED r1; orchestrator rerun: api typecheck ok, status+domains unit 92 ok, integration 46 ok |  |
 | T-274 | Status feed: days in the page time zone from check_results_1h and a cap on subscribers per page (found during T-090) | backend | T-090 | ⚙️ CONFIGURED | reviewer APPROVED r2 (1b5a0ca5); orchestrator rerun: api typecheck ok, public+status unit 56 ok, public+status+incidents status-page integration 46 ok, apps/status typecheck ok, 97 tests ok |  |
-| T-275 | On-call storage follow-ups (found during the T-060 review): schedule_overrides.created_at defaults to clock_timestamp() so a later override under the schedule lock is strictly newer (migration); the … | backend | T-060 | ⬜ TODO |  |  |
+| T-275 | On-call storage follow-ups (found during the T-060 review): schedule_overrides.created_at defaults to clock_timestamp() so a later override under the schedule lock is strictly newer (migration); the … | backend | T-060 | 🟡 IN_PROGRESS |  |  |
 | T-276 | Shared leave guard (found during the T-090 review): useLeaveGuard moves from apps/web/src/features/alerting to apps/web/src/app/public (T-064 has merged); the alerting pages import it from there | frontend |  | ⚙️ CONFIGURED | merge ab50766; web alerting + app tests 499/499, web tsc 0, eslint 0, check-diff OK 8 files |  |
 | T-277 | Periodic re-verification of confirmed domains (found during the T-090 review): a company that lost a domain keeps the unique verified claim forever and the new owner gets 409; re-probe verified domai… | backend | T-090, T-202 | ⚙️ CONFIGURED | review round 2 APPROVED (opus); worker lint/typecheck clean, unit 1116/1116 (orchestrator); integration on fresh t277x/y: domains + janitor + worker.integration pass; notifier-wiring end-to-end fails… |  |
 | T-278 | Worker integration test isolation (found during T-222): escalation.integration.ts leaves a triggered, due incident with an invalid policy in the slot, and the worker's escalation timer in worker.inte… | backend |  | ⚙️ CONFIGURED | reviewer APPROVED r2 (15292d1e); orchestrator after merging main: api deploys+app 208 ok, worker typecheck ok, full worker integration in one slot 28 files 190 ok |  |
@@ -280,7 +280,6 @@
 | T-401 | BL 2 / K2 traffic-found dependencies (owner answer Q-125, 2026-12-21): an unconfirmed dependency edge (source traffic) when a host:port from the agent discovery matches an address of another service … | backend |  | ⚙️ CONFIGURED | review r1 changes, r2 CONFIRMED; 425d3dee api unit 1475, agents IT 38/38 on t401a/b, gate --base main GREEN |  |
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 | T-425 | E-mail the previous account when its Telegram moves to another Dozor account (owner answer Q-136, 2026-12-23; found during T-371) | backend | T-371, T-427 | 🔍 IN_REVIEW |  |  |
-| T-429 | On-call: edit the schedule handover (weekday and time) without re-creating the schedule (found during T-387 review; BUSINESS_LOGIC 5 lists 'время передачи' with the layer settings; blocked by owner q… | backend | T-387 | 🔍 IN_REVIEW |  | Q-142: the Q-139 rule (past shifts not redrawn) needs a rotation-epoch table, an engine change and all schedule readers; without schema the past redraws (like Q-140) |
 
 ## Phase 2 — Foundation
 
@@ -410,7 +409,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 74 — `tasks.mjs render --scope all`
+Closed: 75 — `tasks.mjs render --scope all`
 
 ## Open questions
 

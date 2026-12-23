@@ -1,4 +1,4 @@
-// Schedules (R1, API.md "Дежурства"): list, create, the resolved timeline, overrides and their deletion (T-367), vacations, the rotation
+// Schedules (R1, API.md "Дежурства"): list, create, the handover of a schedule (with its version, T-429), the resolved timeline, overrides and their deletion (T-367), vacations, the rotation
 // order of a layer (with its version, T-367), the settings of a layer (with their version, T-387), swap requests and their accept. Who is on call when is always core/oncall (rotation, overrides newer-wins Q-44, vacations, Q-40).
 import { Controller, Inject, Optional } from '@nestjs/common';
 import {
@@ -27,6 +27,7 @@ import {
   schedulesOverridesList,
   schedulesSwapRequestsCreate,
   schedulesTimeline,
+  schedulesUpdate,
   schedulesVacations,
   swapRequestsAccept,
 } from '@dozor/contracts/oncall';
@@ -35,6 +36,7 @@ import type { z } from 'zod';
 import { ApiError, Ctx, FoundationError, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
 import { REALTIME, type Realtime } from '../ws/publisher.ts';
 import { memberOf, notFound, tenantOf, viewed } from './access.ts';
+import { planHandoff } from './handoff.ts';
 import {
   SAME_PERSON_CHECK_DAYS,
   capped,
@@ -105,6 +107,19 @@ function scheduleAudit(rec: ScheduleRecord): Record<string, unknown> {
   return {
     ...scheduleAnswer(rec),
     layers: rec.layers.map((l) => ({ kind: l.kind, rotation_days: l.rotationDays, members: [...l.members], offset_days: l.offsetDays, restrictions: l.restrictions ?? null })),
+  };
+}
+
+/** The handover time as answered (scheduleAnswer): whole minutes. */
+const handoffAnswer = (rec: ScheduleRecord): string => rec.handoffTime.slice(0, 5);
+
+/** What a new handover changes (T-429): the day, the time, the anchor, and the members of each layer by kind (the diff keeps the changed). */
+function handoffAudit(rec: ScheduleRecord): Record<string, unknown> {
+  return {
+    handoff_dow: rec.handoffDow,
+    handoff_time: handoffAnswer(rec),
+    anchor_date: rec.anchorDate,
+    ...Object.fromEntries(rec.layers.map((l) => [l.kind, { members: [...l.members] }])),
   };
 }
 
@@ -313,6 +328,56 @@ export class SchedulesController {
       before: { [layer.kind]: { rotation_days: layer.rotationDays, offset_days: layer.offsetDays, restrictions: layer.restrictions ?? null } },
       after: { [layer.kind]: { rotation_days: settings.rotationDays, offset_days: settings.offsetDays, restrictions: settings.restrictions } },
     });
+    this.#changed(ctx, t, before.id);
+    return scheduleAnswer(next);
+  }
+
+  /**
+   * T-429: the handover day and time of the schedule (owner answers Q-139, Q-142). Like the settings of a layer: the schedule row is
+   * locked first, the version (`expected`, the handover as the client read it) is compared under that lock, then the new handover is
+   * planned (the anchor moves, each list of members turns, handoff.ts), then Q-40 over the next SAME_PERSON_CHECK_DAYS on a whole window
+   * of overrides; nothing is written before all of them. The same handover as stored writes nothing (audited, an empty diff).
+   */
+  @Route(schedulesUpdate)
+  async update(@Ctx() ctx: RequestContext<typeof schedulesUpdate>): Promise<unknown> {
+    const t = tenantOf(ctx);
+    memberOf(ctx);
+    const now = ctx.now.getTime();
+    const body = ctx.body;
+    const before = await this.store.findSchedule(t, ctx.params.id, 'no_key_update');
+    if (before === null) throw notFound('schedule');
+    if (before.handoffDow !== body.expected.handoff_dow || handoffAnswer(before) !== body.expected.handoff_time) {
+      throw new ApiError('conflict', 'the handover of the schedule was changed meanwhile; read it again', { field: 'body.expected' });
+    }
+    if (before.handoffDow === body.handoff_dow && before.handoffTime === `${body.handoff_time}:00`) {
+      // nothing moves and nothing is written; the request is still audited (an empty diff), as every request of an audited endpoint
+      await ctx.audit.record({ objectType: 'schedule', objectId: before.id, before: handoffAudit(before), after: handoffAudit(before) });
+      return scheduleAnswer(before);
+    }
+    const plan = planHandoff(before, { dow: body.handoff_dow, time: body.handoff_time }, now);
+    if (plan === null) throw new ApiError('invalid_state', 'the schedule cannot be computed');
+    const turned = new Map(plan.layers.map((l) => [l.id, l]));
+    const next: ScheduleRecord = {
+      ...before,
+      handoffDow: body.handoff_dow,
+      handoffTime: `${body.handoff_time}:00`,
+      anchorDate: plan.anchorDate,
+      layers: before.layers.map((l) => ({ ...l, members: [...(turned.get(l.id)?.members ?? l.members)] })),
+    };
+    const field = body.handoff_dow !== before.handoffDow ? 'body.handoff_dow' : 'body.handoff_time';
+    const window = { from: now, to: now + SAME_PERSON_CHECK_DAYS * DAY_MS };
+    const members = await this.store.membersAmong(t, next.layers.flatMap((l) => l.members));
+    const read = await this.store.overridesIn(t, before.id, new Date(window.from), new Date(window.to), MAX_OVERRIDES + 1);
+    const { rows: overrides, truncated } = capped(read, MAX_OVERRIDES);
+    if (truncated) this.logger.warn('oncall.overrides_truncated', { orgId: t.orgId, scheduleId: before.id, limit: MAX_OVERRIDES });
+    // Q-40 is never judged on a cut window; the turned lists may pair the layers anew, so it is judged on every change
+    refuseTruncated(truncated, MAX_OVERRIDES, field);
+    const { schedule } = coreScheduleOf(next, overrides, departedOf(next, members), window);
+    if (scheduleConfigProblems(schedule).length > 0) throw new ApiError('invalid_state', 'the schedule cannot be computed');
+    refuseSamePerson(schedule, window.from, window.to, field);
+    await this.store.updateHandoff(t, before.id, { handoffDow: next.handoffDow, handoffTime: body.handoff_time, anchorDate: next.anchorDate });
+    for (const l of plan.layers) if (l.turn !== 0) await this.store.updateLayerMembers(t, l.id, l.members);
+    await ctx.audit.record({ objectType: 'schedule', objectId: before.id, before: handoffAudit(before), after: handoffAudit(next) });
     this.#changed(ctx, t, before.id);
     return scheduleAnswer(next);
   }

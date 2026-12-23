@@ -3,7 +3,8 @@
 // (sql-guard of @dozor/database); the tables of core (services, environments) go through their models. Every statement runs in the
 // transaction of the request with app.org_id, and says `org_id = $1` again although RLS filters as well.
 //
-// Locks: writers of one schedule (an override and its deletion, the accept of a swap, a new rotation order, new layer settings) are serialised by FOR NO KEY UPDATE on the
+// Locks: writers of one schedule (an override and its deletion, the accept of a swap, a new rotation order, new layer settings, a new
+// handover) are serialised by FOR NO KEY UPDATE on the
 // schedule row; a policy change by FOR NO KEY UPDATE on the policy row; the count of schedules or policies before a create by FOR NO KEY
 // UPDATE on the company row (as agents and incident numbers do). Never FOR UPDATE: the request's own foreign-key inserts take KEY SHARE.
 import type { TenantScope } from '@dozor/database/client';
@@ -56,6 +57,14 @@ export interface LayerSettings {
   readonly rotationDays: number;
   readonly offsetDays: number;
   readonly restrictions: readonly Readonly<Record<string, string>>[] | null;
+}
+
+/** What `PATCH /schedules/{id}` writes (T-429): the handover and the anchor moved with it (on the same weekday, the CHECK of the table). */
+export interface ScheduleHandoff {
+  readonly handoffDow: number;
+  /** "HH:MM". */
+  readonly handoffTime: string;
+  readonly anchorDate: string;
 }
 
 export interface NewSchedule {
@@ -174,6 +183,8 @@ export interface OnCallStore {
   updateLayerMembers(t: Tenant, layerId: string, members: readonly string[]): Promise<void>;
   /** The settings of one layer (T-387); restrictions null for none. */
   updateLayerSettings(t: Tenant, layerId: string, settings: LayerSettings): Promise<void>;
+  /** The handover day, time and anchor of a schedule (T-429), in one statement. */
+  updateHandoff(t: Tenant, scheduleId: string, handoff: ScheduleHandoff): Promise<void>;
   /** Overrides of the schedule that touch [from, to), newest first (created_at DESC, id: the order of the worker), at most `limit`. */
   overridesIn(t: Tenant, scheduleId: string, from: Date, to: Date, limit: number): Promise<OverrideRecord[]>;
   /** Overrides of the schedule that end after `at`. */
@@ -443,6 +454,14 @@ export function sqlOnCallStore(newId: () => string): OnCallStore {
         [t.orgId, layerId, s.rotationDays, s.offsetDays, s.restrictions === null ? null : JSON.stringify(s.restrictions)],
       );
       if (rows.length !== 1) throw new StoredDataError('schedule_layers: the layer of a locked schedule is gone');
+    },
+
+    async updateHandoff(t, scheduleId, h) {
+      const rows = await t.query(
+        'UPDATE schedules SET handoff_dow = $3, handoff_time = $4::time, anchor_date = $5::date WHERE org_id = $1 AND id = $2 RETURNING id',
+        [t.orgId, scheduleId, h.handoffDow, h.handoffTime, h.anchorDate],
+      );
+      if (rows.length !== 1) throw new StoredDataError('schedules: the locked row is gone');
     },
 
     async overridesIn(t, scheduleId, from, to, limit) {

@@ -21,8 +21,13 @@ import { MAX_LISTED_OVERRIDES, MAX_RESTRICTIONS, OverrideItem } from './contract
  *    (`restrictions` = the layer's `restriction_list`). Refusals: 409 `conflict` (`field` `body.expected`: somebody changed them
  *    meanwhile, nothing written; checked first), 400 `validation_failed` (`field` `body.rotation_days`, `body.offset_days`,
  *    `body.restrictions[j]`: a value core cannot use), 409 `invalid_state` (Q-40 within the next 120 days, more than 2000 overrides
- *    there, or a schedule core cannot compute), 404 `not_found`, 403. See `settingsFailure` (layerSettings.ts). The handoff day and time
- *    are settings of the whole schedule: no endpoint changes them yet.
+ *    there, or a schedule core cannot compute), 404 `not_found`, 403. See `settingsFailure` (layerSettings.ts).
+ *  - `PATCH /schedules/{id}` (ScheduleUpdateRequest, T-429) {handoff_dow, handoff_time, expected} -> 200 Schedule; the same rights.
+ *    The handoff day and time of the whole schedule, from the next handover after now (owner answers Q-139, Q-142): the server moves
+ *    `anchor_date` and turns each layer's `members` so that the person on call now stays on; past shifts redraw. `expected` is the
+ *    version (the day and time as read). Refusals: 409 `conflict` (`field` `body.expected`, checked first), 409 `invalid_state` (Q-40
+ *    within the next 120 days, more than 2000 overrides there, or a schedule core cannot compute), 400, 404, 403. See `handoffFailure`
+ *    (handoff.ts). This client does not pre-check Q-40 for it: the plan of the new rotation is the server's.
  *  - `GET /schedules/{id}/vacations?from=&to=` -> [{user_id, starts_at, ends_at, reason}] (at most 200). There is no vacation calendar
  *    yet: the only reason is `left_company` (a member listed in a layer who left; away for the whole asked range, as the worker reads it).
  *  - `GET /schedules/{id}/overrides?from=&to=` -> OverrideItem[] (at most 2000, winning order): the list of overrides of the shown days,
@@ -79,6 +84,26 @@ export function layerSettingsBody(next: LayerSettingsInput, expected: LayerSetti
     offset_days: next.offsetDays,
     restrictions: next.restrictions.length === 0 ? null : restrictionsBody(next.restrictions),
     expected: { rotation_days: expected.rotationDays, offset_days: expected.offsetDays, restrictions: restrictionsBody(expected.restrictions) },
+  };
+}
+
+/** The handover of a schedule (`PATCH /schedules/{id}`, T-429); also its version, as read. */
+export interface HandoffInput {
+  /** ISO weekday 1..7. */
+  readonly handoffDow: number;
+  /** `HH:MM`. */
+  readonly handoffTime: string;
+}
+
+/** The handover of a schedule as this screen read it: the version of a change of it (the answer has whole minutes). */
+export const handoffOf = (row: ScheduleRow): HandoffInput => ({ handoffDow: row.handoffDow, handoffTime: row.handoffTime.slice(0, 5) });
+
+/** The body of `PATCH /schedules/{id}` as the contract has it (snake_case). */
+export function scheduleHandoffBody(next: HandoffInput, expected: HandoffInput): Record<string, unknown> {
+  return {
+    handoff_dow: next.handoffDow,
+    handoff_time: next.handoffTime,
+    expected: { handoff_dow: expected.handoffDow, handoff_time: expected.handoffTime },
   };
 }
 
@@ -219,6 +244,12 @@ export interface OnCallSource {
    * that sets a state: repeating it is harmless (a repeat after an unknown outcome meets its own version and is refused, never doubled).
    */
   updateLayerSettings(scheduleId: string, kind: LayerKind, next: LayerSettingsInput, expected: LayerSettingsInput): Promise<ScheduleRow>;
+  /**
+   * Moves the handover of the schedule (day and time, T-429) and answers the schedule as stored: the anchor moved and the member lists
+   * turned by the server so that the person on call now stays on. `expected` is the version: the handover exactly as last read; when the
+   * stored one differs the server refuses with 409 `conflict` and writes nothing. A PATCH that sets a state, so it needs no key.
+   */
+  updateHandoff(scheduleId: string, next: HandoffInput, expected: HandoffInput): Promise<ScheduleRow>;
   /** The overrides that touch [from, to), in the order of their start. */
   overrides(scheduleId: string, from: number, to: number, signal: AbortSignal): Promise<readonly OverrideRow[]>;
   /** Deletes one override (204). Deleting the same one twice is refused with 404, so a DELETE needs no key. */
@@ -406,6 +437,8 @@ export function createHttpOnCallSource(api: ReturnType<typeof useApi>, orgId: st
       api.request({ method: 'PATCH', path: `/schedules/${id(scheduleId)}/layers/${id(kind)}`, body: { members: [...members], expected_members: [...expected] }, parse: parseReorderAnswer }),
     updateLayerSettings: (scheduleId, kind, next, expected) =>
       api.request({ method: 'PUT', path: `/schedules/${id(scheduleId)}/layers/${id(kind)}/settings`, body: layerSettingsBody(next, expected), parse: parseReorderAnswer }),
+    updateHandoff: (scheduleId, next, expected) =>
+      api.request({ method: 'PATCH', path: `/schedules/${id(scheduleId)}`, body: scheduleHandoffBody(next, expected), parse: parseReorderAnswer }),
     overrides: (scheduleId, from, to, signal) =>
       api.request({ path: `/schedules/${id(scheduleId)}/overrides`, query: { from: iso(from), to: iso(to) }, signal, parse: parseOverrideList }),
     deleteOverride: (scheduleId, overrideId) =>

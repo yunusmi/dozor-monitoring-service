@@ -20,6 +20,8 @@ import {
   OverrideItem,
   SWAP_STATUSES,
   Schedule,
+  ScheduleHandoffVersion,
+  ScheduleUpdateRequest,
   ScheduleView,
   SwapRequest,
   Timeline,
@@ -33,6 +35,7 @@ import {
   schedulesOverridesDelete,
   schedulesOverridesList,
   schedulesTimeline,
+  schedulesUpdate,
   schedulesVacations,
   swapRequestsAccept,
   swapRequestsCancel,
@@ -246,6 +249,44 @@ describe('T-387: the settings of a layer', () => {
     expect(accepts({ ...body, expected: null })).toBe(false);
     expect(LayerSettingsVersion.safeParse({ ...version, restrictions: [{ ...night, to: 'ab:cd' }] }).success).toBe(false);
     expect(LayerSettingsVersion.safeParse({ ...version, restrictions: [{ ...night, note: 'x' }] }).success).toBe(false);
+  });
+});
+
+describe('T-429: the handover of a schedule', () => {
+  const version = { handoff_dow: 5, handoff_time: '10:00' };
+  const body = { handoff_dow: 1, handoff_time: '18:30', expected: version };
+  const accepts = (value: unknown): boolean => ScheduleUpdateRequest.safeParse(value).success;
+
+  it('PATCH /schedules/{id}: an engineer or above, schedules.manage, audited, not idempotent, answers the schedule', () => {
+    expect(schedulesUpdate).toMatchObject({ method: 'PATCH', path: '/api/v1/schedules/{id}', action: 'schedules.manage', minRole: 'engineer', audited: true, idempotent: false, status: 200 });
+    expect(schedulesUpdate.body).toBe(ScheduleUpdateRequest);
+    expect(schedulesUpdate.response).toBe(ScheduleView);
+    expect(schedulesUpdate.params.safeParse({ id: ID }).success).toBe(true);
+    expect(schedulesUpdate.params.safeParse({ id: 'x' }).success).toBe(false);
+    expect(endpoints).toContain(schedulesUpdate);
+  });
+
+  it('the day, the time and the version are all required; nothing else (the anchor and the members are the server’s)', () => {
+    expect(accepts(body)).toBe(true);
+    for (const key of ['handoff_dow', 'handoff_time', 'expected'] as const) {
+      const rest: Record<string, unknown> = { ...body };
+      delete rest[key];
+      expect(accepts(rest), key).toBe(false);
+    }
+    for (const extra of [{ anchor_date: '2030-01-07' }, { name: 'B' }, { layers: [] }]) expect(accepts({ ...body, ...extra }), JSON.stringify(extra)).toBe(false);
+    expect(accepts({ ...body, expected: { ...version, anchor_date: '2030-01-07' } })).toBe(false);
+    expect(accepts({ ...body, expected: null })).toBe(false);
+  });
+
+  it('an ISO weekday 1..7 and a whole minute HH:MM, in the request and in the version alike', () => {
+    for (const [field, value, ok] of [
+      ['handoff_dow', 1, true], ['handoff_dow', 7, true], ['handoff_dow', 0, false], ['handoff_dow', 8, false], ['handoff_dow', 1.5, false], ['handoff_dow', '1', false], ['handoff_dow', Number.NaN, false],
+      ['handoff_time', '00:00', true], ['handoff_time', '23:59', true], ['handoff_time', '24:00', false], ['handoff_time', '9:00', false], ['handoff_time', '10:00:00', false], ['handoff_time', '10:60', false], ['handoff_time', null, false],
+    ] as const) {
+      expect(accepts({ ...body, [field]: value }), `${field} ${String(value)}`).toBe(ok);
+      expect(accepts({ ...body, expected: { ...version, [field]: value } }), `expected ${field} ${String(value)}`).toBe(ok);
+    }
+    expect(ScheduleHandoffVersion.safeParse(version).success).toBe(true);
   });
 });
 

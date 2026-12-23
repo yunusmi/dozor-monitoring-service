@@ -5,6 +5,15 @@
 // No account enumeration (Q-73, T-036 review): sign-up, resend and forgot answer the same for every address; login answers
 // invalid_credentials for a wrong password and for an unknown address alike, after the same argon2 work; email_not_verified only
 // after a correct password; account_locked comes from a counter that counts unknown addresses too (throttle.ts), see README.md.
+// Resend and forgot answer from in-memory checks only and do their lookup, write and mail after the answer (deferred.ts, T-434), so the
+// answer also takes the same time for every address.
+//
+// Mail abuse (T-434, README "Mail abuse"): sign-up, resend and forgot of one client share windows per hour (429, the same for every
+// address); every mail anybody can trigger is counted before its code or link is made, in the budget of unconfirmed addresses or in the
+// cap of the confirmed account it goes to, and sent in the slots of its audience (mail-gate.ts).
+//
+// Exception to the foundation rules (app/README.md, T-434 review I3): resend and forgot inject DATABASE and open their own account scope
+// after the answer (deferred.ts); the code or link and its audit entry commit in that one transaction. Only for this deferred mail.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Controller, Inject, Req, Res } from '@nestjs/common';
 import { authLogin, authLogout, authMfa, authOauthCallback, authPairing, authPasswordForgot, authPasswordReset, authRefresh, authSignup, authVerifyEmail, authVerifyEmailResend } from '@dozor/contracts/auth';
@@ -20,10 +29,12 @@ import {
   findUserIdByEmail,
   findUserIdByIdentity,
 } from '@dozor/database/models/core';
-import { type ApiModels, ApiError, CLOCK, type Clock, Ctx, KEYRING, type PublicScopes, readCookie, type RequestContext, Route } from '../../app/index.ts';
+import { type ApiDatabase, type ApiModels, ApiError, CLOCK, type Clock, Ctx, DATABASE, KEYRING, type PublicScopes, readCookie, type RequestContext, Route } from '../../app/index.ts';
 import { AttemptStore } from './attempts.ts';
+import type { DeferredWork } from './deferred.ts';
 import { afterSuccess, assertNotCrossSite, clientOf, oauthCookieName, serializeCookie, sessionCookieName, setCookieNow } from './http.ts';
-import { type AuthMailer, mailerAccepts } from './mail.ts';
+import { mailerAccepts } from './mail.ts';
+import type { AuthMailGate, ClientMailWindows } from './mail-gate.ts';
 import { consumeTicket, findTicket, issueTicket, readTicket, useBackupCode, useTotpCode } from './mfa.ts';
 import { decodeState, type OAuthClient, redirectUriOf, safeNextPath, sameText, UsedStates } from './oauth.ts';
 import { assertNewPassword, hashPassword, verifyPassword } from './passwords.ts';
@@ -38,9 +49,9 @@ import {
   sessionInput,
 } from './respond.ts';
 import { SessionService, sessionUser, voidPendingProofs } from './sessions.ts';
-import { AUTH_LIMITS, type AuthSettings } from './settings.ts';
+import { AUTH_LIMITS, type AuthSettings, type MailAudience } from './settings.ts';
 import { emailKey, type LoginThrottle, type MailCooldown } from './throttle.ts';
-import { AUTH_MAIL, AUTH_SETTINGS, LOGIN_THROTTLE, MAIL_COOLDOWN, OAUTH_CLIENT, PASSWORD_HASHER } from './tokens.ts';
+import { AUTH_SETTINGS, DEFERRED_WORK, LOGIN_THROTTLE, MAIL_CLIENT_WINDOW, MAIL_COOLDOWN, MAIL_GATE, OAUTH_CLIENT, PASSWORD_HASHER } from './tokens.ts';
 
 function scopesOf(ctx: RequestContext): PublicScopes {
   if (ctx.scopes === null) throw new ApiError('internal', 'a public route has request-owned scopes');
@@ -49,6 +60,8 @@ function scopesOf(ctx: RequestContext): PublicScopes {
 
 const tokenInvalid = (field?: string): ApiError => new ApiError('token_invalid', 'the token is not valid', field === undefined ? {} : { field });
 const after = (now: Date, ms: number): Date => new Date(now.getTime() + ms);
+/** A confirmed address is an account; anything else counts with the mail anybody can send to strangers. */
+const audienceOf = (emailVerifiedAt: Date | null): MailAudience => (emailVerifiedAt === null ? 'unconfirmed' : 'account');
 
 @Controller()
 export class AuthController {
@@ -56,7 +69,10 @@ export class AuthController {
 
   constructor(
     @Inject(AUTH_SETTINGS) private readonly settings: AuthSettings,
-    @Inject(AUTH_MAIL) private readonly mail: AuthMailer,
+    @Inject(MAIL_GATE) private readonly mail: AuthMailGate,
+    @Inject(MAIL_CLIENT_WINDOW) private readonly clientWindows: ClientMailWindows,
+    @Inject(DEFERRED_WORK) private readonly deferred: DeferredWork,
+    @Inject(DATABASE) private readonly database: ApiDatabase,
     @Inject(PASSWORD_HASHER) private readonly hasher: PasswordHasher,
     @Inject(KEYRING) private readonly keyring: Keyring,
     @Inject(CLOCK) private readonly clock: Clock,
@@ -78,24 +94,28 @@ export class AuthController {
     // Q-61: an address the mailer refuses could never be confirmed.
     if (!mailerAccepts(email)) throw new ApiError('validation_failed', 'this address cannot receive mail', { field: 'body.email' });
     assertNewPassword(password, email);
+    const now = ctx.now;
+    // After the checks of the form (a person fixing a weak password does not use the window up), before the argon2 work.
+    this.#countClient(request, now);
     // The hash is made for every address, also a taken one: the same work and time either way.
     const passwordHash = await hashPassword(this.hasher, password);
-    const now = ctx.now;
     const existing = await findUserIdByEmail(scopes, email);
     // A new code only goes with a mail: within the pause no code is made (a code nobody received would only add guesses).
     const mailAllowed = this.cooldown.take(emailKey(email), now.getTime()) === 0;
     if (existing === null) {
       const userId = uuidv7(now.getTime());
       const locale = localeOf(request);
+      // Over the budget of unconfirmed addresses no code is made either, like within the pause; the answer is the same.
+      const codeAllowed = mailAllowed && this.mail.admit('unconfirmed', userId, 'verify_code', now.getTime());
       const code = await scopes.user(userId, async (scope) => {
         const { models, transaction } = scope;
         await models.User.create({ id: userId, email, locale, timezone: 'Europe/Moscow' }, { transaction });
         await models.UserCredential.create({ userId, passwordHash, passwordChangedAt: now }, { transaction });
-        const issued = mailAllowed ? await this.#newEmailCode(scope, email, now) : null;
+        const issued = codeAllowed ? await this.#newEmailCode(scope, email, now) : null;
         await ctx.audit.recordIn(scope, { action: 'auth.signup', objectType: 'user', objectId: userId, after: { locale, email_verified: false } });
         return issued;
       });
-      if (code !== null) afterSuccess(response, () => this.mail.send({ kind: 'verify_code', to: email, locale, code }));
+      if (code !== null) afterSuccess(response, () => this.mail.send('unconfirmed', { kind: 'verify_code', to: email, locale, code }));
       return { accepted: true };
     }
     const outcome = await scopes.user(existing, async (scope) => {
@@ -105,33 +125,27 @@ export class AuthController {
       // Taken, confirmed or not: nothing of the account changes (no code, no password; T-030 security review round 2). The mailbox
       // gets the "you already have an account" mail with the reset link: a reset proves the mailbox, sets the password and confirms.
       await ctx.audit.recordIn(scope, { action: 'auth.signup', objectType: 'user', objectId: existing, after: { attempt: user.emailVerifiedAt === null ? 'unconfirmed_address' : 'taken_address' } });
-      return { to: user.email, locale: user.locale };
+      return { to: user.email, locale: user.locale, audience: audienceOf(user.emailVerifiedAt) };
     });
-    if (mailAllowed) {
-      const { to, locale } = outcome;
-      afterSuccess(response, () => this.mail.send({ kind: 'signup_existing', to, locale, resetUrl: this.#link('/forgot-password') }));
+    if (mailAllowed && this.mail.admit(outcome.audience, existing, 'signup_existing', now.getTime())) {
+      const { to, locale, audience } = outcome;
+      afterSuccess(response, () => this.mail.send(audience, { kind: 'signup_existing', to, locale, resetUrl: this.#link('/forgot-password') }));
     }
     return { accepted: true };
   }
 
   @Route(authVerifyEmailResend, { action: null })
-  async resend(@Ctx() ctx: RequestContext<typeof authVerifyEmailResend>, @Req() request: IncomingMessage, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
+  resend(@Ctx() ctx: RequestContext<typeof authVerifyEmailResend>, @Req() request: IncomingMessage, @Res({ passthrough: true }) response: ServerResponse): unknown {
     assertNotCrossSite(request.headers);
-    const scopes = scopesOf(ctx);
     const now = ctx.now;
+    this.#countClient(request, now);
     // The pause counts every address alike, so a 429 tells nothing about an account.
     const wait = this.cooldown.take(emailKey(ctx.body.email), now.getTime());
     if (wait > 0) throw new ApiError('rate_limited', 'wait before asking for another code', { headers: { 'retry-after': String(wait) } });
-    const userId = await findUserIdByEmail(scopes, ctx.body.email);
-    if (userId === null) return { accepted: true };
-    const outcome = await scopes.user(userId, async (scope) => {
-      const user = await scope.models.User.findOne({ where: { id: userId }, attributes: ['email', 'locale', 'emailVerifiedAt'], transaction: scope.transaction });
-      if (user === null || user.emailVerifiedAt !== null) return null;
-      const code = await this.#newEmailCode(scope, user.email, now);
-      await ctx.audit.recordIn(scope, { action: 'auth.verifyEmailResend', objectType: 'email_code', objectId: userId, after: { purpose: 'verify-email' } });
-      return { to: user.email, locale: user.locale, code };
-    });
-    if (outcome !== null) afterSuccess(response, () => this.mail.send({ kind: 'verify_code', ...outcome }));
+    // Nothing is read before the answer (deferred.ts): the same answer in the same time for every address.
+    const { email } = ctx.body;
+    const audit = ctx.audit;
+    afterSuccess(response, () => this.deferred.defer('resend', () => this.#resendLater(audit, email, now)));
     return { accepted: true };
   }
 
@@ -199,7 +213,8 @@ export class AuthController {
     if (reset !== null) {
       // "Set your password": the session of the mailbox owner, and the link to choose a password.
       const resetUrl = this.#link(`/reset-password#token=${encodeURIComponent(reset.token)}`);
-      afterSuccess(response, () => this.mail.send({ kind: 'password_reset', to: reset.to, locale: reset.locale, resetUrl, token: reset.token }));
+      // The code proved the mailbox: the slots of accounts, outside the budgets (nobody can make this mail without the code).
+      afterSuccess(response, () => this.mail.send('account', { kind: 'password_reset', to: reset.to, locale: reset.locale, resetUrl, token: reset.token }));
     }
     // T-205: the client is told, not left to guess, whether the password typed at sign-up still signs in. Only someone who proved
     // the code gets here, and a password that did not match is gone either way, so this reveals nothing about the stored one.
@@ -316,27 +331,16 @@ export class AuthController {
   // ---- password reset ----
 
   @Route(authPasswordForgot, { action: null })
-  async forgot(@Ctx() ctx: RequestContext<typeof authPasswordForgot>, @Req() request: IncomingMessage, @Res({ passthrough: true }) response: ServerResponse): Promise<unknown> {
+  forgot(@Ctx() ctx: RequestContext<typeof authPasswordForgot>, @Req() request: IncomingMessage, @Res({ passthrough: true }) response: ServerResponse): unknown {
     assertNotCrossSite(request.headers);
-    const scopes = scopesOf(ctx);
     const now = ctx.now;
-    const userId = await findUserIdByEmail(scopes, ctx.body.email);
-    // One mail a minute per address, for every address; the answer never changes.
-    if (this.cooldown.take(emailKey(ctx.body.email), now.getTime()) > 0 || userId === null) return { accepted: true };
-    const outcome = await scopes.user(userId, async (scope) => {
-      const { models, transaction } = scope;
-      const user = await models.User.findOne({ where: { id: userId }, attributes: ['email', 'locale'], transaction });
-      if (user === null) return null;
-      const token = issueToken('passwordReset');
-      const row = await models.PasswordResetToken.create({ userId, tokenHash: token.hash, expiresAt: after(now, AUTH_LIMITS.passwordResetMs) }, { transaction });
-      await ctx.audit.recordIn(scope, { action: 'auth.passwordForgot', objectType: 'password_reset', objectId: row.id, after: { expires_at: row.expiresAt } });
-      return { to: user.email, locale: user.locale, token: token.token.expose() };
-    });
-    if (outcome !== null) {
-      // In the fragment: never sent to a server, so not in access logs or a Referer (web follow-up T-164).
-      const resetUrl = this.#link(`/reset-password#token=${encodeURIComponent(outcome.token)}`);
-      afterSuccess(response, () => this.mail.send({ kind: 'password_reset', to: outcome.to, locale: outcome.locale, resetUrl, token: outcome.token }));
-    }
+    this.#countClient(request, now);
+    // One mail a minute per address, for every address; the answer never changes. Nothing is read before the answer (deferred.ts):
+    // the lookup, the link and the mail come after it, so it takes the same time for every address.
+    if (this.cooldown.take(emailKey(ctx.body.email), now.getTime()) > 0) return { accepted: true };
+    const { email } = ctx.body;
+    const audit = ctx.audit;
+    afterSuccess(response, () => this.deferred.defer('forgot', () => this.#forgotLater(audit, email, now)));
     return { accepted: true };
   }
 
@@ -370,7 +374,7 @@ export class AuthController {
       return { to: user.email, locale: user.locale, userId };
     });
     this.events.sessionEnded(ctx, notice.userId);
-    afterSuccess(response, () => this.mail.send({ kind: 'password_changed', to: notice.to, locale: notice.locale }));
+    afterSuccess(response, () => this.mail.send('account', { kind: 'password_changed', to: notice.to, locale: notice.locale }));
     return undefined;
   }
 
@@ -534,6 +538,57 @@ export class AuthController {
   }
 
   // ---- helpers ----
+
+  /**
+   * T-434: sign-up, resend and forgot of one client (its address as the address limit of the foundation sees it, IPv6 by its /64, and
+   * its IPv6 /48) share windows per hour. Over one: 429 rate_limited with Retry-After, whatever the address, before anything about it
+   * is read.
+   */
+  #countClient(request: IncomingMessage, now: Date): void {
+    this.clientWindows.check(request, now.getTime());
+  }
+
+  /**
+   * After the answer of resend: a new code for an unconfirmed account within the budget of unconfirmed addresses, its audit entry in the
+   * same transaction, and the mail after the COMMIT. An unknown or confirmed address: nothing.
+   */
+  async #resendLater(audit: RequestContext['audit'], email: string, now: Date): Promise<void> {
+    const userId = await findUserIdByEmail(this.database, email);
+    if (userId === null) return;
+    const outcome = await this.database.user(userId, async (scope) => {
+      const user = await scope.models.User.findOne({ where: { id: userId }, attributes: ['email', 'locale', 'emailVerifiedAt'], transaction: scope.transaction });
+      if (user === null || user.emailVerifiedAt !== null) return null;
+      if (!this.mail.admit('unconfirmed', userId, 'verify_code', now.getTime())) return null;
+      const code = await this.#newEmailCode(scope, user.email, now);
+      await audit.recordIn(scope, { action: 'auth.verifyEmailResend', objectType: 'email_code', objectId: userId, after: { purpose: 'verify-email' } });
+      return { to: user.email, locale: user.locale, code };
+    });
+    if (outcome !== null) this.mail.send('unconfirmed', { kind: 'verify_code', ...outcome });
+  }
+
+  /**
+   * After the answer of forgot: a reset link for an account within the cap of the account (an unconfirmed account counts with the
+   * unconfirmed addresses), its audit entry in the same transaction, and the mail after the COMMIT. An unknown address: nothing.
+   */
+  async #forgotLater(audit: RequestContext['audit'], email: string, now: Date): Promise<void> {
+    const userId = await findUserIdByEmail(this.database, email);
+    if (userId === null) return;
+    const outcome = await this.database.user(userId, async (scope) => {
+      const { models, transaction } = scope;
+      const user = await models.User.findOne({ where: { id: userId }, attributes: ['email', 'locale', 'emailVerifiedAt'], transaction });
+      if (user === null) return null;
+      const audience = audienceOf(user.emailVerifiedAt);
+      if (!this.mail.admit(audience, userId, 'password_reset', now.getTime())) return null;
+      const token = issueToken('passwordReset');
+      const row = await models.PasswordResetToken.create({ userId, tokenHash: token.hash, expiresAt: after(now, AUTH_LIMITS.passwordResetMs) }, { transaction });
+      await audit.recordIn(scope, { action: 'auth.passwordForgot', objectType: 'password_reset', objectId: row.id, after: { expires_at: row.expiresAt } });
+      return { audience, to: user.email, locale: user.locale, token: token.token.expose() };
+    });
+    if (outcome === null) return;
+    // In the fragment: never sent to a server, so not in access logs or a Referer (web follow-up T-164).
+    const resetUrl = this.#link(`/reset-password#token=${encodeURIComponent(outcome.token)}`);
+    this.mail.send(outcome.audience, { kind: 'password_reset', to: outcome.to, locale: outcome.locale, resetUrl, token: outcome.token });
+  }
 
   /** A new email code of purpose verify-email; the previous live one stops working. Returns the code for the mail. */
   async #newEmailCode(scope: UserScope<ApiModels>, email: string, now: Date): Promise<string> {

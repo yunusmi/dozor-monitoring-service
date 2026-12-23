@@ -9,10 +9,12 @@ import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { defineMeModule } from '../me/module.ts';
+import type { DeferredWork } from './deferred.ts';
 import type { AuthMail } from './mail.ts';
 import { defineAuthModules } from './module.ts';
 import type { OAuthClient, OAuthIdentity } from './oauth.ts';
-import type { AuthSettings } from './settings.ts';
+import { type AuthSettings, MAIL_LIMITS_DEVELOPMENT } from './settings.ts';
+import { DEFERRED_WORK } from './tokens.ts';
 
 export const SETTINGS: AuthSettings = {
   publicUrl: 'http://127.0.0.1:5173',
@@ -20,7 +22,16 @@ export const SETTINGS: AuthSettings = {
   oauth: { github: { clientId: 'client-id', clientSecret: 'client-secret' } },
   smtp: null,
   hasher: { maxConcurrent: 2, maxQueued: 8 },
+  // Every test client is 127.0.0.1: the limits of a development process (the tests of the limits set their own, T-434).
+  mailLimits: MAIL_LIMITS_DEVELOPMENT,
 };
+
+export interface StartOptions {
+  /** Default: SETTINGS. */
+  readonly settings?: AuthSettings;
+  /** TRUSTED_PROXIES of the API: with 127.0.0.1 a test names its client in X-Forwarded-For. */
+  readonly trustedProxies?: readonly string[];
+}
 
 export interface TestAuthApi {
   readonly app: INestApplication;
@@ -37,7 +48,7 @@ export interface TestAuthApi {
   close(): Promise<void>;
 }
 
-export async function startAuthApi(database: ApiDatabase): Promise<TestAuthApi> {
+export async function startAuthApi(database: ApiDatabase, options: StartOptions = {}): Promise<TestAuthApi> {
   let offset = 0;
   const clock = (): Date => new Date(Date.now() + offset);
   const mails: AuthMail[] = [];
@@ -49,7 +60,7 @@ export async function startAuthApi(database: ApiDatabase): Promise<TestAuthApi> 
     exchange: (_provider, input) => (input.code === 'good' ? Promise.resolve(state.identity) : Promise.reject(new Error('refused'))),
   };
   const modules = defineAuthModules({
-    settings: SETTINGS,
+    settings: options.settings ?? SETTINGS,
     mailer: { send: (mail) => mails.push(mail) },
     oauthClient,
     sessionEvents: { sessionEnded: (hook, userId) => hook.afterCommit(() => void ended.push(userId)) },
@@ -60,6 +71,7 @@ export async function startAuthApi(database: ApiDatabase): Promise<TestAuthApi> 
     logger: createLogger((_level, line) => logs.push(line)),
     clock,
     modules: [modules.auth, defineMeModule(modules.core)],
+    ...(options.trustedProxies === undefined ? {} : { trustedProxies: options.trustedProxies }),
   });
   await app.listen(0, '127.0.0.1');
   const base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
@@ -82,6 +94,12 @@ export async function startAuthApi(database: ApiDatabase): Promise<TestAuthApi> 
     now: () => clock().getTime(),
     close: () => app.close(),
   };
+}
+
+/** Lets the 'finish' callbacks of the last answers run, then waits for the work after the answer (resend, forgot; T-434). */
+export async function drain(api: TestAuthApi): Promise<void> {
+  await settle();
+  await api.app.get<DeferredWork>(DEFERRED_WORK, { strict: false }).idle();
 }
 
 export interface Answer {
@@ -163,10 +181,14 @@ export async function signedUp(api: TestAuthApi, email = newEmail()): Promise<{ 
   return { email, cookie, userId: String((verified.body['user'] as { id: string }).id) };
 }
 
-/** Mail leaves after the answer was sent ('finish'): the newest mail of this kind to this address, waited for briefly. */
-export async function waitForMail(api: TestAuthApi, to: string, kind: AuthMail['kind']): Promise<AuthMail> {
-  for (let i = 0; i < 100; i += 1) {
-    const mail = [...api.mails].reverse().find((m) => m.to === to && m.kind === kind);
+/**
+ * Mail leaves after the answer was sent ('finish'; resend and forgot also make their code or link only then, T-434): the newest mail of
+ * this kind to this address, waited for briefly. `after`: only mail that came after the first `after` mails (`api.mails.length` before
+ * the request), so an older mail of the same kind is not taken for the new one.
+ */
+export async function waitForMail(api: TestAuthApi, to: string, kind: AuthMail['kind'], after = 0): Promise<AuthMail> {
+  for (let i = 0; i < 300; i += 1) {
+    const mail = api.mails.slice(after).reverse().find((m) => m.to === to && m.kind === kind);
     if (mail !== undefined) return mail;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }

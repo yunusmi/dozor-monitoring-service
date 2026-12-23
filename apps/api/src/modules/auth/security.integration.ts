@@ -23,8 +23,8 @@ afterAll(async () => {
 
 const post = (path: string, body: unknown, extra: Parameters<typeof call>[2] = {}) => call(api, path, { method: 'POST', body, ...extra });
 
-async function codeOf(email: string): Promise<string> {
-  const mail = await waitForMail(api, email, 'verify_code');
+async function codeOf(email: string, after = 0): Promise<string> {
+  const mail = await waitForMail(api, email, 'verify_code', after);
   if (mail.kind !== 'verify_code') throw new Error('kind');
   return mail.code;
 }
@@ -171,9 +171,11 @@ describe('pre-registration takeover (round 2, item 1)', () => {
     // No new code went out with the second sign-up: only the "you already have an account" mail.
     expect(api.mails.slice(before).map((m) => m.kind)).toEqual(['signup_existing']);
     api.advance(61_000);
+    const sent = api.mails.length;
     expect((await post('/api/v1/auth/verify-email/resend', { email })).status).toBe(202);
-    const code = [...api.mails].reverse().find((m) => m.to === email && m.kind === 'verify_code');
-    if (code?.kind !== 'verify_code') throw new Error('no code');
+    // T-434: the code is made after the answer.
+    const code = await waitForMail(api, email, 'verify_code', sent);
+    if (code.kind !== 'verify_code') throw new Error('no code');
     const verified = await post('/api/v1/auth/verify-email', { email, code: code.code, password: victim });
     expect(verified.status).toBe(200);
     // T-205: the victim typed a password that is not the stored one; the answer says so, the web shows "set a new password".
@@ -244,8 +246,9 @@ describe('email codes', () => {
     const first = await codeOf(email);
     for (let i = 0; i < 3; i += 1) expect((await post('/api/v1/auth/verify-email', { email, code: otherThan(first) })).body.error?.code).toBe('invalid_code');
     api.advance(61_000);
+    const sent = api.mails.length;
     expect((await post('/api/v1/auth/verify-email/resend', { email })).status).toBe(202);
-    const second = await codeOf(email);
+    const second = await codeOf(email, sent);
     expect(second === first ? 'same' : 'new').toBe('new');
     for (let i = 0; i < 2; i += 1) expect((await post('/api/v1/auth/verify-email', { email, code: otherThan(second) })).body.error?.code).toBe('invalid_code');
     const locked = await post('/api/v1/auth/verify-email', { email, code: second });
@@ -419,9 +422,10 @@ describe('outstanding proofs (10)', () => {
     await post('/api/v1/auth/password/forgot', { email });
     const first = await waitForMail(api, email, 'password_reset');
     api.advance(61_000);
+    const sent = api.mails.length;
     await post('/api/v1/auth/password/forgot', { email });
-    const second = [...api.mails].reverse().find((m) => m.to === email && m.kind === 'password_reset');
-    if (first.kind !== 'password_reset' || second?.kind !== 'password_reset' || first.token === second.token) throw new Error('two links');
+    const second = await waitForMail(api, email, 'password_reset', sent);
+    if (first.kind !== 'password_reset' || second.kind !== 'password_reset' || first.token === second.token) throw new Error('two links');
     expect(second.resetUrl).toContain('#token=');
     const password = 'a brand new long password';
     expect((await post('/api/v1/auth/password/reset', { token: second.token, password })).status).toBe(204);
@@ -435,9 +439,10 @@ describe('outstanding proofs (10)', () => {
     if (session === undefined) throw new Error('no session');
     const pending = String((await post('/api/v1/auth/login', { email, password })).body['mfa_ticket']);
     api.advance(61_000);
+    const before = api.mails.length;
     await post('/api/v1/auth/password/forgot', { email });
-    const third = [...api.mails].reverse().find((m) => m.to === email && m.kind === 'password_reset');
-    if (third?.kind !== 'password_reset') throw new Error('kind');
+    const third = await waitForMail(api, email, 'password_reset', before);
+    if (third.kind !== 'password_reset') throw new Error('kind');
     expect((await post('/api/v1/me/password', { current_password: password, password: 'the newest long password' }, { cookie: session })).status).toBe(204);
     expect((await post('/api/v1/auth/password/reset', { token: third.token, password: 'yet another long password' })).body.error?.code).toBe('token_invalid');
     expect((await post('/api/v1/auth/mfa', { ticket: pending, code: totpAt(secret, api.now() + 60_000) })).body.error?.code).toBe('token_invalid');

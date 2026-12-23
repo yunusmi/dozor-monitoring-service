@@ -3923,16 +3923,30 @@
       "owns": [
         "docs/security/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "tenant isolation, SSRF, auth, secrets, public forms"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "report ac96851b; every finding tracked and closed: T-434 (ae64ee55), T-435 (fb69ff50), T-436 (08f44dcc) verified; owner questions Q-143..Q-145; follow-ups T-438 (Q-146), T-439"
+      ],
+      "review": "three independent security reviewers (secrets, SSRF, tenant isolation); report docs/security/review-2026-12-23.md, no CRITICAL/HIGH",
       "blockers": [],
       "retries": 0,
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-23T15:43:02.756Z"
+      "claimedAt": "2026-12-23T15:43:02.756Z",
+      "verification": {
+        "gate": null,
+        "waived": "report-only task; full gate runs after the batch of night merges",
+        "review": "three independent security reviewers (secrets, SSRF, tenant isolation); report docs/security/review-2026-12-23.md, no CRITICAL/HIGH",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T17:00:49.539Z"
+      }
     },
     {
       "id": "T-122",
@@ -9461,7 +9475,7 @@
         "packages/database/src/models/core/recorded.ts",
         "packages/database/src/models/ops/recorded.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each kind printed and normalised",
         "fixture per kind in the step test",
@@ -16160,7 +16174,7 @@
         "apps/api/src/app/rate-limit.ts",
         "apps/api/src/app/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "per-client window (IPv6 grouped by /64) shared by signup, resend and forgot",
         "process and Redis budget for mail to new addresses",
@@ -16168,12 +16182,26 @@
         "sign-in mail cannot be starved",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged ae64ee55; api auth+app unit 272 (after main merge), mail 6, typecheck/lint clean, integration 75 on dozor_t434a (mail-abuse, auth, security, me, company-mfa)"
+      ],
+      "review": "security reviewer: round 1 CHANGES_REQUESTED, round 2 CHANGES_REQUESTED (overflow lockout introduced by the fix), narrow check of that fix APPROVED; Redis half tracked as T-438 (Q-146), public mail cap as T-439",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T15:43:22.886Z"
+      "claimedAt": "2026-12-23T15:43:22.886Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate runs after the batch of night merges",
+        "review": "security reviewer: round 1 CHANGES_REQUESTED, round 2 CHANGES_REQUESTED (overflow lockout introduced by the fix), narrow check of that fix APPROVED; Redis half tracked as T-438 (Q-146), public mail cap as T-439",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T16:59:48.868Z"
+      }
     },
     {
       "id": "T-435",
@@ -16364,9 +16392,10 @@
         "apps/api/src/modules/public/mail.ts",
         "apps/api/src/modules/public/settings.ts",
         "apps/api/src/modules/public/mail.test.ts",
-        "apps/api/src/modules/public/README.md"
+        "apps/api/src/modules/public/README.md",
+        "apps/api/src/modules/public/module.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "subscription mail has its own slot share and hourly budget",
         "account mail keeps a free slot",
@@ -16394,7 +16423,7 @@
         "apps/web/src/features/alerting/messages.ts",
         "apps/web/src/features/alerting/*.test.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "tests",
@@ -16404,8 +16433,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T17:01:03.951Z"
     },
     {
       "id": "T-441",
@@ -16456,7 +16485,7 @@
         "apps/web/src/features/deploys/DeploysPage.tsx",
         "apps/web/src/features/checks/CheckFormPage.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "tests",
@@ -16466,8 +16495,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T17:01:04.266Z"
     },
     {
       "id": "T-443",
@@ -16530,9 +16559,13 @@
         "apps/web/src/features/states/routes.test.ts",
         "apps/web/src/features/states/messages.ts",
         "apps/web/src/features/checks/new.test.tsx",
-        "apps/web/src/features/postmortem/postmortem.test.tsx"
+        "apps/web/src/features/postmortem/postmortem.test.tsx",
+        "apps/web/src/features/search/contract.ts",
+        "apps/web/src/features/overview/present.ts",
+        "apps/web/src/features/overview/overview.test.tsx",
+        "apps/web/src/features/incidents/harness.test-utils.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CHANGES_REQUESTED",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "demo incidents dated relative to now",
@@ -16566,6 +16599,34 @@
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "Android unit tests and lint green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-446",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Channel test e-mails get their own share of the API mailer (found during the T-439 review): alerting/channel-test.ts sends up to 4 test letters at once (TEST_CAPS perProcess 4) on the same 8-send mailer, so with 2 unconfirmed + 2 status-page sends account mail (codes, resets) can find no free send",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-439"
+      ],
+      "owns": [
+        "apps/api/src/modules/alerting/channel-test.ts",
+        "apps/api/src/modules/alerting/channel-test.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "channel test e-mail holds at most its own share of mailer sends",
+        "the startup check counts it so the shares of auth, status-page and channel-test mail fit the mailer",
+        "account mail keeps its slots",
+        "tests"
       ],
       "evidence": [],
       "review": null,

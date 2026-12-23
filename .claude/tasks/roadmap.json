@@ -13867,7 +13867,8 @@
         "packages/contracts/src/public/**",
         "apps/api/src/modules/telegram/telegram.controller.ts",
         "apps/api/src/modules/telegram/README.md",
-        "packages/crypto/src/keyring/**"
+        "packages/crypto/src/keyring/**",
+        "apps/worker/src/worker.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -15755,7 +15756,9 @@
         "T-427"
       ],
       "owns": [
-        "apps/api/src/modules/telegram/**"
+        "apps/api/src/modules/telegram/link.ts",
+        "apps/api/src/modules/telegram/link*.test.ts",
+        "apps/api/src/modules/telegram/*.integration.ts"
       ],
       "status": "TODO",
       "acceptance": [

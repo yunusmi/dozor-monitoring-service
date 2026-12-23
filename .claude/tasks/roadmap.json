@@ -17161,6 +17161,41 @@
         ],
         "at": "2026-12-23T23:56:21.126Z"
       }
+    },
+    {
+      "id": "T-456",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web minors: live regions, 404 handling, small logic (found during T-244/T-367/T-375/T-389/T-433/T-441/T-455 reviews, MINORS)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/services/**",
+        "apps/web/src/features/oncall/**",
+        "apps/web/src/features/overview/**",
+        "apps/web/src/features/onboarding/**",
+        "apps/web/src/features/alerting/**",
+        "apps/web/src/features/checks/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "T-389 a delete 404 counts as deleted only with code not_found, the service is dropped from the cached list before navigating, AddressDialog text after an applied unknown PUT is accurate",
+        "T-441 first on-call load treats insufficient_scope and env_scope_denied as forbidden like isForbidden",
+        "T-367 outcome live region mounted empty and source.ts comment names deleteOutcomeOf",
+        "T-433 ChannelDialog status lines announced (live region mounted before text), ChatProofPanel new-window link has a hint",
+        "T-375 OverviewPage Link uses route params",
+        "T-244 onboarding saved rows do not each announce, test clicks both exits",
+        "T-455 default test location chosen by CLOUD_REGIONS order",
+        "tests for each",
+        "web lint, typecheck, test green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T23:56:44.816Z"
     }
   ]
 }

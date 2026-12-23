@@ -9457,9 +9457,11 @@
       ],
       "owns": [
         "packages/database/src/client/catalog.ts",
-        "packages/database/src/client/integration/migrations.integration.ts"
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "packages/database/src/models/core/recorded.ts",
+        "packages/database/src/models/ops/recorded.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each kind printed and normalised",
         "fixture per kind in the step test",
@@ -9470,8 +9472,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T16:00:30.857Z"
     },
     {
       "id": "T-258",
@@ -10087,13 +10089,10 @@
         "T-060"
       ],
       "owns": [
-        "apps/worker/src/incidents/store.ts",
         "apps/worker/src/escalation/resolver.ts",
         "packages/core/src/oncall/**",
         "apps/api/src/modules/oncall/rules.ts",
         "packages/database/migrations/0004-23*",
-        "packages/database/src/models/ops/recorded.ts",
-        "packages/database/src/client/integration/migrations.integration.ts",
         "apps/worker/src/incidents/policy-copy.integration.ts"
       ],
       "status": "IN_REVIEW",
@@ -11956,7 +11955,6 @@
         "packages/database/src/models/core/access.ts",
         "apps/worker/src/jobs/janitor/**",
         "packages/database/migrations/0004-19*",
-        "packages/database/src/models/core/recorded.ts",
         "apps/worker/src/incidents/realtime.test.ts"
       ],
       "status": "IN_REVIEW",
@@ -16236,6 +16234,35 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-23T15:43:23.772Z"
+    },
+    {
+      "id": "T-437",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Manual incidents read the escalation policy in one statement (found during the T-275 review): apps/api incidents/policy.ts readPolicy still reads head and steps in two statements, so a concurrent PATCH can give version N with the steps of N+1; one shared read in @dozor/database/incidents used by the API and the worker",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/incidents/policy.ts",
+        "apps/api/src/modules/incidents/policy.test.ts",
+        "packages/database/src/incidents/**",
+        "apps/worker/src/incidents/store.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "one shared one-statement policy read",
+        "API and worker use it",
+        "comments and policy.test.ts updated",
+        "a concurrent-PATCH test on the API path that fails with the old read",
+        "tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T16:00:31.082Z"
     }
   ]
 }

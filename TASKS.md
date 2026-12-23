@@ -281,7 +281,7 @@
 | T-425 | E-mail the previous account when its Telegram moves to another Dozor account (owner answer Q-136, 2026-12-23; found during T-371) | backend | T-371, T-427 | 🔍 IN_REVIEW |  |  |
 | T-438 | Cluster-wide mail budget in Redis for auth mail (found during T-434 review): the per-process budget becomes shared across API replicas; needs a Redis connection in apps/api (Q-146) | backend | T-434 | ⛔ BLOCKED |  | Q-146: Redis client in apps/api is a new dependency for the package |
 | T-440 | Review minors B1 (owner permission 2026-12-23): web notifications page and channel dialog polish from docs/MINORS.md (T-341, T-316, T-344, T-433) | frontend |  | 🟡 IN_PROGRESS |  |  |
-| T-441 | Review minors B2 (owner permission 2026-12-23): web on-call page polish from docs/MINORS.md (T-344, T-351, T-367, T-386, T-261) | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-441 | Review minors B2 (owner permission 2026-12-23): web on-call page polish from docs/MINORS.md (T-344, T-351, T-367, T-386, T-261) | frontend |  | 🔍 IN_REVIEW |  |  |
 | T-443 | Review minors B4 (owner permission 2026-12-23): web onboarding, verify-email and imports texts from docs/MINORS.md (T-205, T-244, T-321, T-391) | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-445 | Review minors B6 (owner permission 2026-12-23): Android incident and service polish from docs/MINORS.md (T-395, T-404, T-398, T-405) | mobile |  | ⬜ TODO |  |  |
 | T-446 | Channel test e-mails get their own share of the API mailer (found during the T-439 review): alerting/channel-test.ts sends up to 4 test letters at once (TEST_CAPS perProcess 4) on the same 8-send mai… | backend | T-439 | 🟡 IN_PROGRESS |  |  |

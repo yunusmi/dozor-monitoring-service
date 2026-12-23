@@ -15390,7 +15390,7 @@
       "owns": [
         "packages/checkers/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every infrastructure checker maps a full 401/403 to a failure with a clear reason",
         "partial 403 unchanged",
@@ -15400,8 +15400,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T10:32:37.352Z"
     },
     {
       "id": "T-423",
@@ -15442,7 +15442,7 @@
         "apps/api/src/modules/auth/**",
         "packages/core/src/config/credentials.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "offline list bundled (license checked, size reasonable), no network call",
         "password_leaked on sign-up, reset and change",
@@ -15453,8 +15453,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T10:32:37.670Z"
     }
   ]
 }

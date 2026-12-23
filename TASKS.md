@@ -294,9 +294,9 @@
 | T-419 | Web K1 shows the outcomes of a test through an agent (found during T-410): the agent location no longer answers 409 invalid_state; show agent_offline, timeout, busy, unsupported, agent_error, secret_… | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-420 | Ownership transfer hardening (owner answer Q-135, 2026-12-23; found during T-383): the transfer asks for the second factor or the password, both the old and the new owner get an e-mail through the ou… | backend | T-383 | ⬜ TODO |  |  |
 | T-421 | Android M5: switching a severity off keeps a minimal push-only personal rule instead of deleting it (owner answer Q-133, 2026-12-23; iOS parity with T-399) | mobile |  | ⬜ TODO |  |  |
-| T-422 | Infrastructure checks: a complete 401 or 403 of the target is a failure that alerts, not no data (owner answer Q-59 part, 2026-12-23) | backend |  | ⬜ TODO |  |  |
+| T-422 | Infrastructure checks: a complete 401 or 403 of the target is a failure that alerts, not no data (owner answer Q-59 part, 2026-12-23) | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-423 | Default min_locations 1 while v1 has one probe location; a check with fewer locations than its min_locations shows a warning (owner answer Q-20, 2026-12-23) | backend | T-419 | ⬜ TODO |  |  |
-| T-424 | Leaked-password check against an offline list (owner answer Q-12, 2026-12-23): password_leaked on sign-up, reset and change | backend |  | ⬜ TODO |  |  |
+| T-424 | Leaked-password check against an offline list (owner answer Q-12, 2026-12-23): password_leaked on sign-up, reset and change | backend |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

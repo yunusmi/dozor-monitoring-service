@@ -258,7 +258,7 @@ fun MainShell(
                                         val row = listed.items.firstOrNull { it.id == id }
                                         val at = listed.dataAtMillis
                                         IncidentDetailViewModel(
-                                            incidents, id, onActed = { listVm.refreshWidgets() }, scopeGeneration = deps.scopeGeneration,
+                                            incidents, id, onActed = { listVm.refreshWidgets(); listVm.refresh(silent = true) }, scopeGeneration = deps.scopeGeneration,
                                             initialPlaceholder = if (row != null && at != null) IncidentPlaceholder(row, at) else null,
                                             clock = clock,
                                         )

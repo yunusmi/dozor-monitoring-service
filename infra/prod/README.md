@@ -84,6 +84,9 @@ TLS снаружи делает reverse proxy. Варианты (выбор за
    `STATUS_TRUSTED_PROXIES` и добавьте его к `TRUSTED_PROXIES`; он проксирует `status.example.ru` на `http://status:4321` с
    **неизменённым заголовком Host** (`proxy_set_header Host $host`) и дописывает адрес клиента в `X-Forwarded-For` без порта.
    Либо используйте вариант 1 для обоих имён.
+
+   Ваш прокси должен ставить `Strict-Transport-Security: max-age=31536000` (без includeSubDomains) либо передавать
+   `X-Forwarded-Proto: https`; приложение статуса верит ему только от адреса из `STATUS_TRUSTED_PROXIES`.
 3. **Прокси на другой машине** (балансировщик хостинга, отдельный nginx) — тоже только для панели, три настройки вместе:
    - `DOZOR_BIND` — адрес **частного** интерфейса этого сервера, который видит прокси (например `10.0.0.5`); не `0.0.0.0` и не
      публичный адрес: Docker публикует порт в обход ufw, и `X-Forwarded-For` смог бы прислать кто угодно;
@@ -93,6 +96,9 @@ TLS снаружи делает reverse proxy. Варианты (выбор за
    - `"userland-proxy": false` в `/etc/docker/daemon.json` (раздел 1), чтобы `web` видел адрес прокси, а не шлюза Docker.
    Проверка: в журнале `./dozor.sh logs api` у запросов адрес клиента, а не прокси. Страницы статуса в этой схеме требуют
    прокси-контейнера на этом сервере (вариант 1 или контейнер из варианта 2).
+
+   Ваш прокси должен ставить `Strict-Transport-Security: max-age=31536000` (без includeSubDomains) либо передавать
+   `X-Forwarded-Proto: https`; приложение статуса верит ему только от адреса из `STATUS_TRUSTED_PROXIES`.
 
 Профили `admin`, `site` и `proxy` включаются только через `COMPOSE_PROFILES` в `environment`: тогда `./dozor.sh up` их и
 запускает, и обновляет вместе с остальными службами.

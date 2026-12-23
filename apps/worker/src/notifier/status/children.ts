@@ -1,6 +1,7 @@
-// The children of a status message: one `status_email` row per confirmed, not stopped email subscriber of a page whose choice of
+// The children of a status message: one `status_email` row per confirmed, not stopped subscriber of a page (email, and since T-381
+// telegram and webhook; the sender picks the channel by the subscriber's type when it sends; rss stores no subscriber) whose choice of
 // components the message touches, in ONE statement (a page may have many subscribers; the rows are built by the database, read back
-// through StatusDeliverySchema by the mail sender and pinned by the integration test).
+// through StatusDeliverySchema by the sender and pinned by the integration test).
 // A subscriber who already has a row of the same group gets none (NOT EXISTS on the fan-out index outbox_children_idx), so a fan-out
 // or a sweep that runs again writes only what is missing. Two writers of the same group must be serialised by the caller (the page row
 // for an update, the window row for maintenance, both NO KEY UPDATE), otherwise both could pass the NOT EXISTS.
@@ -26,7 +27,7 @@ export const CHILDREN_SQL = `WITH written AS (
                             'subject', $4::jsonb)
     FROM subscribers AS s
     JOIN status_pages AS p ON p.org_id = s.org_id AND p.id = s.page_id
-   WHERE s.org_id = $1 AND s.page_id = $3 AND s.type = 'email'
+   WHERE s.org_id = $1 AND s.page_id = $3 AND s.type IN ('email', 'telegram', 'webhook')
      AND s.confirmed_at IS NOT NULL AND s.unsubscribed_at IS NULL
      AND (p.options -> 'subscriptions') IS DISTINCT FROM 'false'::jsonb
      AND ($5::uuid[] IS NULL OR cardinality(s.component_ids) = 0 OR s.component_ids && $5::uuid[])

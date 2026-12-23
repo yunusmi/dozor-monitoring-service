@@ -186,12 +186,13 @@ describe('the mail to one subscriber', () => {
     expect(statements.some((s) => /unsubscribe_links/.test(s.sql))).toBe(false);
   });
 
-  it('unconfirmed, stopped, gone, not email, page off: nothing is sent, one reason, no address in it', async () => {
+  it('unconfirmed, stopped, gone, of no channel, page off: nothing is sent, one reason, no address in it', async () => {
     const message: StatusMessage = { kind: 'status_delivery', payload: delivery() };
     for (const subscriber of [
       { ...active, confirmed_at: null },
       { ...active, unsubscribed_at: new Date(NOW - 1) },
-      { ...active, type: 'telegram' },
+      { ...active, type: 'rss' },
+      { ...active, type: 'pager' },
       undefined,
     ]) {
       const { sender, sent } = senderFor({ ...(subscriber === undefined ? {} : { subscriber }), page, update });

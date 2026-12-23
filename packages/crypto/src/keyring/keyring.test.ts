@@ -199,6 +199,7 @@ describe('subkeys', () => {
       'dozor/v1/mac/telegram-callback': 'a4fba260d6623d451de936dcbe8c14dde844fe9cfac220c9a44f234622afb08c',
       'dozor/v1/mac/telegram-webhook': '720d6fbb9a89e7e3cb356a8a21c687e8b165e475da12cfec3c262202041ded90',
       'dozor/v1/mac/telegram-link': '3d3edaf2b6d3c3ea766170315057037d993ad318ba2d00e99ee5b0a64df797fe',
+      'dozor/v1/mac/status-webhook': 'c9240748099c1b8b9f9c25adb37ca2045202e2127ed083d6963728ba47d3ef29',
     };
     for (const label of KEY_LABELS) {
       const bytes = subkeyOf(fixed, 'k1', label)?.export() ?? Buffer.alloc(0);

@@ -10,11 +10,14 @@ import {
   PublicMaintenance,
   PublicPageName,
   PublicStatus,
+  SubscribeAccepted,
+  SubscribeRequest,
   SubscriptionConfirmed,
   SubscriptionStopped,
   endpoints,
   publicDomain,
   publicFeed,
+  publicSubscribe,
   publicSubscriptionConfirm,
   publicSubscriptionUnsubscribe,
 } from './index.ts';
@@ -110,5 +113,37 @@ describe('public contract (T-295, additive)', () => {
     expect(DomainAnswer.safeParse({ page: '018f0000-0000-7000-8000-000000000001' }).success).toBe(false);
     expect(DomainAnswer.safeParse({}).success).toBe(false);
     expect(DomainAnswer.safeParse(null).success).toBe(false);
+  });
+});
+
+describe('public contract (T-381, additive): Telegram and webhook subscriptions', () => {
+  const components: string[] = [];
+
+  it('a telegram request may leave out its value (it is ignored); one that has it still parses, a blank or long one does not', () => {
+    expect(SubscribeRequest.parse({ type: 'telegram', component_ids: components })).toEqual({ type: 'telegram', component_ids: [] });
+    expect(SubscribeRequest.safeParse({ type: 'telegram', value: '@someone', component_ids: components }).success).toBe(true);
+    expect(SubscribeRequest.safeParse({ type: 'telegram', value: '', component_ids: components }).success).toBe(false);
+    expect(SubscribeRequest.safeParse({ type: 'telegram', value: 'x'.repeat(201), component_ids: components }).success).toBe(false);
+    expect(SubscribeRequest.safeParse({ type: 'telegram', component_ids: components, chat_id: 1 }).success).toBe(false);
+  });
+
+  it('email and webhook still need their value; a webhook is a plain http(s) URL without credentials', () => {
+    expect(SubscribeRequest.safeParse({ type: 'email', component_ids: components }).success).toBe(false);
+    expect(SubscribeRequest.safeParse({ type: 'webhook', component_ids: components }).success).toBe(false);
+    expect(SubscribeRequest.safeParse({ type: 'webhook', value: 'https://hooks.example.com/dozor', component_ids: components }).success).toBe(true);
+    expect(SubscribeRequest.safeParse({ type: 'webhook', value: 'https://user:pw@hooks.example.com/', component_ids: components }).success).toBe(false);
+    expect(SubscribeRequest.safeParse({ type: 'webhook', value: 'ftp://hooks.example.com/', component_ids: components }).success).toBe(false);
+  });
+
+  it('the answer may carry an https confirm_url; an answer without it (every API before T-381) still parses', () => {
+    expect(SubscribeAccepted.parse({ accepted: true })).toEqual({ accepted: true });
+    expect(SubscribeAccepted.parse({ accepted: true, confirm_url: 'https://t.me/dozor_bot?start=abc' })).toEqual({ accepted: true, confirm_url: 'https://t.me/dozor_bot?start=abc' });
+    expect(SubscribeAccepted.safeParse({ accepted: true, confirm_url: 'http://t.me/dozor_bot?start=abc' }).success).toBe(false);
+    expect(SubscribeAccepted.safeParse({ accepted: true, confirm_url: '' }).success).toBe(false);
+  });
+
+  it('the subscribe answer is never stored for an Idempotency-Key replay (it may carry a code)', () => {
+    expect(publicSubscribe).toMatchObject({ id: 'public.subscribe', status: 202, storeResponse: false, audited: false });
+    expect(publicSubscribe.response).toBe(SubscribeAccepted);
   });
 });

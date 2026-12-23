@@ -1,6 +1,6 @@
 // Public status API: no token, cached by the CDN for 30 s. Every response here is shown to anonymous visitors.
 import { z } from 'zod';
-import { Email, NONE, Name, PUBLIC, Url, Slug, StatusUpdateState, Timestamp, Uuid, defineEndpoint, list, text } from '../common/index.ts';
+import { Email, HttpsUrl, NONE, Name, PUBLIC, Url, Slug, StatusUpdateState, Timestamp, Uuid, defineEndpoint, list, text } from '../common/index.ts';
 
 export const PUBLIC_CACHE_SECONDS = 30;
 export const PageParams = z.strictObject({ page: Slug });
@@ -56,15 +56,24 @@ export const PublicComponent = z.object({
 });
 
 export const SUBSCRIBER_TYPES = ['email', 'telegram', 'webhook', 'rss'] as const;
-/** Double opt-in: the subscription is confirmed by a link sent to `value`. */
+/**
+ * Double opt-in. email: a link mailed to `value`. webhook: a signed POST to the URL `value` carries the confirmation token and the
+ * signing secret of the subscription (T-381). telegram: the answer carries `confirm_url`, a link to the shared Dozor bot; pressing
+ * «Start» in the private chat with the bot confirms that chat. Its `value` is optional since T-381 (additive) and ignored: the chat
+ * is the one that pressed «Start», never a value a client typed.
+ */
 const components = z.array(Uuid).max(100);
 export const SubscribeRequest = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('email'), value: Email, component_ids: components }),
-  z.strictObject({ type: z.literal('telegram'), value: text(200, 1), component_ids: components }),
+  z.strictObject({ type: z.literal('telegram'), value: text(200, 1).optional(), component_ids: components }),
   z.strictObject({ type: z.literal('webhook'), value: Url, component_ids: components }),
   z.strictObject({ type: z.literal('rss'), component_ids: components }),
 ]);
-export const SubscribeAccepted = z.object({ accepted: z.literal(true) });
+/**
+ * `confirm_url` (T-381, additive): only for a telegram subscription, `https://t.me/<bot>?start=<code>`. The code confirms one chat, once,
+ * for a short time; it is a credential until used, so the answer is never stored for an Idempotency-Key replay.
+ */
+export const SubscribeAccepted = z.object({ accepted: z.literal(true), confirm_url: HttpsUrl.optional() });
 
 /** The token of a link of a subscription mail (`v1.<payload>.<mac>`, signed, not stored); the page of apps/status POSTs it. */
 export const LinkTokenBody = z.strictObject({ token: text(300, 1) });
@@ -93,16 +102,19 @@ export const publicIncidents = defineEndpoint({ ...NONE, id: 'public.incidents',
 /** SVG badge */
 export const publicBadge = defineEndpoint({ ...NONE, id: 'public.badge', method: 'GET', path: '/public/v1/{page}/badge.svg', auth: PUBLIC, params: PageParams, response: text(65_536), contentType: 'image/svg+xml', summary: 'SVG badge' });
 
-/** Subscribe to updates (double opt-in) */
-export const publicSubscribe = defineEndpoint({ ...NONE, id: 'public.subscribe', audited: false, method: 'POST', path: '/public/v1/{page}/subscribe', auth: PUBLIC, params: PageParams, body: SubscribeRequest, response: SubscribeAccepted, status: 202, summary: 'Subscribe to updates (double opt-in)' });
+/** Subscribe to updates (double opt-in). The answer is not stored for a replay (T-381: it may carry the code of a Telegram link). */
+export const publicSubscribe = defineEndpoint({ ...NONE, id: 'public.subscribe', audited: false, storeResponse: false, method: 'POST', path: '/public/v1/{page}/subscribe', auth: PUBLIC, params: PageParams, body: SubscribeRequest, response: SubscribeAccepted, status: 202, summary: 'Subscribe to updates (double opt-in)' });
 
 /** RSS 2.0 of the published updates */
 export const publicFeed = defineEndpoint({ ...NONE, id: 'public.feed', method: 'GET', path: '/public/v1/{page}/feed.rss', auth: PUBLIC, params: PageParams, response: text(MAX_FEED_LENGTH), contentType: 'application/rss+xml', summary: 'RSS 2.0 of the published updates' });
 
-/** Confirm an email subscription (the link of the confirmation mail; it expires) */
+/**
+ * Confirm an email or webhook subscription (the token of the confirmation mail or of the confirmation POST to the webhook; it expires).
+ * A Telegram subscription is confirmed in the chat with the bot (`confirm_url` of the subscribe answer), not here.
+ */
 export const publicSubscriptionConfirm = defineEndpoint({ ...NONE, id: 'public.subscription.confirm', audited: false, idempotent: false, method: 'POST', path: '/public/v1/{page}/subscriptions/confirm', auth: PUBLIC, params: PageParams, body: LinkTokenBody, response: SubscriptionConfirmed, status: 200, summary: 'Confirm an email subscription (the link of the confirmation mail)' });
 
-/** Stop an email subscription (the link of every mail; works any number of times) */
+/** Stop a subscription of any channel (the unsubscribe token of every mail, Telegram message and webhook POST; works any number of times) */
 export const publicSubscriptionUnsubscribe = defineEndpoint({ ...NONE, id: 'public.subscription.unsubscribe', audited: false, idempotent: false, method: 'POST', path: '/public/v1/{page}/subscriptions/unsubscribe', auth: PUBLIC, params: PageParams, body: LinkTokenBody, response: SubscriptionStopped, status: 200, summary: 'Stop an email subscription (the link of every mail)' });
 
 /**

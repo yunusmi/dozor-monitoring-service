@@ -61,6 +61,8 @@ export const KEY_LABELS = [
   'dozor/v1/mac/telegram-webhook',
   // T-302: the code of a «Подключить Telegram» link (t.me/<bot>?start=<code>), issued by the API and checked by its webhook.
   'dozor/v1/mac/telegram-link',
+  // T-381: the signing secret of a webhook subscriber of a status page, derived per subscriber (status-webhook.ts), never stored.
+  'dozor/v1/mac/status-webhook',
 ] as const;
 export type KeyLabel = (typeof KEY_LABELS)[number];
 

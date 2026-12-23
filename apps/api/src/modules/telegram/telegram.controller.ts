@@ -3,8 +3,9 @@ import type { Keyring } from '@dozor/crypto/keyring';
 import { signTelegramLinkCode } from '@dozor/crypto/hmac';
 import { meTelegramLink } from '@dozor/contracts/me';
 import { telegramChatProofIssue, telegramChatProofList, telegramProblems, telegramWebhook } from '@dozor/contracts/telegram';
-import { Controller, Inject } from '@nestjs/common';
+import { Controller, Inject, Optional } from '@nestjs/common';
 import { ApiError, Ctx, FoundationError, KEYRING, type RequestContext, Route } from '../../app/index.ts';
+import { STATUS_TELEGRAM, type StatusTelegram, startText } from '../public/telegram.ts';
 import { tenantOf } from '../services/access.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
 import { pressAck, pressText } from './ack.ts';
@@ -30,6 +31,7 @@ export class TelegramWebhookController {
     @Inject(TELEGRAM_SETTINGS) private readonly settings: TelegramWebhookSettings,
     @Inject(KEYRING) private readonly keyring: Keyring,
     @Inject(REALTIME) private readonly realtime: Realtime,
+    @Optional() @Inject(STATUS_TELEGRAM) private readonly statusTelegram: StatusTelegram | null = null,
   ) {}
 
   /** The secret header was checked by the middleware of the module (secret.ts) before this runs. */
@@ -57,8 +59,27 @@ export class TelegramWebhookController {
       );
       if (proof.result === 'refused') return {};
       if (proof.result !== 'ignored') return { method: 'sendMessage', chat_id: post.chat.id, text: chatProofText(proof, post.from?.language_code) };
-      // a channel post never links an account
+      // a channel post never links an account and never subscribes
       if (message === undefined) return {};
+      // T-381: `/start <code of a status subscription>` in the private chat of a person confirms that chat as a subscriber of a status
+      // page (public/telegram.ts); read before the account link, which would answer that code as invalid. Without the public module
+      // (tests of this module) the branch is skipped.
+      if (this.statusTelegram !== null) {
+        const status = await this.statusTelegram.confirm(
+          { scopes: ctx.scopes, now: ctx.now, botUsername: this.settings.botUsername },
+          {
+            sharedBot: bot === SHARED_BOT,
+            text: message.text,
+            fromId: message.from?.id ?? null,
+            fromBot: message.from?.is_bot === true,
+            chatId: message.chat.id,
+            chatType: message.chat.type,
+            forwarded,
+          },
+        );
+        if (status.result === 'refused') return {};
+        if (status.result !== 'ignored') return { method: 'sendMessage', chat_id: message.chat.id, text: startText(status, message.from?.language_code) };
+      }
       // T-302: `/start <code>` in a private chat of the shared bot links the sender's Telegram account (link.ts); anything else: nothing
       const linked = await linkTelegram(
         { scopes: ctx.scopes, keyring: this.keyring, now: ctx.now, botUsername: this.settings.botUsername },

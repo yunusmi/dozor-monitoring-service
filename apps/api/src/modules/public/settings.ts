@@ -1,6 +1,7 @@
 // Settings and limits of the public status API. Everything without a product decision is a parameter here (one place, README).
 import type { RateLimit } from '../../app/rate-limit.ts';
 import type { SmtpSettings } from '../auth/settings.ts';
+import { type TelegramWebhookSettings, telegramSettingsFromEnv } from '../telegram/settings.ts';
 import { readLinkKeys } from './links.ts';
 
 export interface PublicSettings {
@@ -14,6 +15,11 @@ export interface PublicSettings {
   readonly publicUrl: string | null;
   /** SMTP_URL / MAIL_FROM of the auth settings; null = email subscriptions answer 503. */
   readonly smtp: SmtpSettings | null;
+  /**
+   * T-381: TELEGRAM_BOT_USERNAME of the shared bot, set only while TELEGRAM_WEBHOOK_SECRET is set too (the `/start` of the link arrives
+   * on /webhook/shared). null or absent = telegram subscriptions answer 503.
+   */
+  readonly telegramBot?: string | null;
 }
 
 export interface SubscribeLimits {
@@ -21,12 +27,18 @@ export interface SubscribeLimits {
   readonly address: RateLimit;
   /** Subscriptions asked for one email address (any page), counted by a hash of the address. */
   readonly email: RateLimit;
+  /** T-381: codes used in one Telegram chat (any page), counted by a hash of the chat id; absent: SUBSCRIBE_LIMITS. */
+  readonly telegramChat?: RateLimit;
+  /** T-381: subscriptions asked for one webhook host (any page), counted by a hash of the host name; absent: SUBSCRIBE_LIMITS. */
+  readonly webhookHost?: RateLimit;
 }
 
-/** PLACEHOLDER (open, not in the spec): small, a person subscribes once. */
-export const SUBSCRIBE_LIMITS: SubscribeLimits = Object.freeze({
+/** PLACEHOLDER (open, not in the spec): small, a person subscribes once. Per chat and per host: T-381 (orchestrator decision 4). */
+export const SUBSCRIBE_LIMITS: Required<SubscribeLimits> = Object.freeze({
   address: Object.freeze({ limit: 20, windowMs: 3_600_000 }),
   email: Object.freeze({ limit: 3, windowMs: 3_600_000 }),
+  telegramChat: Object.freeze({ limit: 5, windowMs: 3_600_000 }),
+  webhookHost: Object.freeze({ limit: 10, windowMs: 3_600_000 }),
 });
 
 /** PLACEHOLDER (open): a confirmation link is valid this long. */
@@ -56,6 +68,16 @@ function origin(value: string | undefined): string | null {
   return url.origin;
 }
 
+/** The shared bot of telegram subscriptions (T-381): its username while its webhook is open, else null (the telegram module's rules). */
+export function telegramBotOf(telegram: Pick<TelegramWebhookSettings, 'botUsername' | 'sharedBotSecret'>): string | null {
+  return telegram.botUsername !== null && telegram.sharedBotSecret !== null ? telegram.botUsername : null;
+}
+
 export function publicSettingsFromEnv(env: Readonly<Record<string, string | undefined>>, smtp: SmtpSettings | null): PublicSettings {
-  return { linkKeys: readLinkKeys(env['STATUS_LINK_KEYS']), publicUrl: origin(env['STATUS_PUBLIC_URL']), smtp };
+  return {
+    linkKeys: readLinkKeys(env['STATUS_LINK_KEYS']),
+    publicUrl: origin(env['STATUS_PUBLIC_URL']),
+    smtp,
+    telegramBot: telegramBotOf(telegramSettingsFromEnv(env)),
+  };
 }

@@ -43,7 +43,7 @@ import { INTERIM_PERSON_NOTICE_POLICY } from './notifier/oncall/params.ts';
 import { createPushChannel, logPushStart, type PushChannel, type PushDeps, pushEnabled } from './notifier/push/index.ts';
 import { PushOffHandler } from './notifier/push/off.ts';
 import { InviteMailSender } from './notifier/invite/mail.ts';
-import { StatusMailSender } from './notifier/status/mail.ts';
+import { StatusMailSender, type StatusTelegramSender, type StatusWebhookSender } from './notifier/status/mail.ts';
 import { SQL_CHAT_PROBLEMS, type TelegramFetch, TelegramSender } from './notifier/telegram/index.ts';
 import { WebhookSender } from './notifier/webhook/webhook.ts';
 import { RealtimeRelay, realtimePublisher } from './notifier/realtime/relay.ts';
@@ -291,6 +291,8 @@ export function webhookDnsOf(config: WorkerConfig, direct: DnsTransport = nodeDn
  * Telegram (T-300): the sender writes the X8 banner (telegram_chat_problems, migration 0004-05) and gets the shared bot's token only when
  * SHARED_BOT_INTERIM_Q114 allows the shared bot (`all` since the answer to Q-114, T-372; `none` would leave it null). The sender writes
  * with the shared bot only to a confirmed chat (telegram.chat_unconfirmed otherwise) and to linked personal contacts.
+ * Status pages (T-381): the one status sender also writes Telegram subscribers (the shared bot, when allowed and set) and webhook
+ * subscribers (the webhook settings of the instance, signed with keyring secrets); it exists only with email on and the status links set.
  */
 function senders(
   config: NotifierConfig,
@@ -308,39 +310,52 @@ function senders(
   let statusMail: StatusHandler | null = null;
   let inviteMail: InviteHandler | null = null;
   let accountMail: AccountHandler | null = null;
+  // T-381: the webhook settings serve the webhook channel and the webhook subscribers of status pages alike (one SSRF policy)
+  let statusWebhook: StatusWebhookSender | null = null;
   if (config.webhook !== null) {
-    handlers.webhook = new WebhookSender({
-      app: app(),
-      logger: deps.logger,
-      keyring: config.webhook.keyring,
-      http: {
-        dns: webhookDns,
-        policy: createNetworkPolicy(config.webhook.policy),
-        families: [4, 6],
-        schemes: config.webhook.schemes,
-        timeoutMs: WEBHOOK_TIMEOUT_MS,
-      },
-    });
+    const http = {
+      dns: webhookDns,
+      policy: createNetworkPolicy(config.webhook.policy),
+      families: [4, 6] as const,
+      schemes: config.webhook.schemes,
+      timeoutMs: WEBHOOK_TIMEOUT_MS,
+    };
+    handlers.webhook = new WebhookSender({ app: app(), logger: deps.logger, keyring: config.webhook.keyring, http });
+    statusWebhook = { http, keyring: config.webhook.keyring };
   }
+  // T-381: Telegram subscribers of status pages are private chats of the shared bot (the same rule of Q-114 as the channels)
+  const telegram = config.telegram ?? null;
+  const telegramSettings = telegram === null ? null : telegram.settings.expose();
+  const sharedBotToken = telegramSettings === null ? null : sharedBotTokenFor(SHARED_BOT_INTERIM_Q114, telegramSettings.sharedBotToken);
+  const statusTelegram: StatusTelegramSender | null = sharedBotToken === null ? null : { botToken: sharedBotToken, fetch: deps.telegramFetch ?? globalThis.fetch };
   if (config.email !== null) {
     const mailer = (deps.mailer ?? createMailer)(config.email.mailer);
     keep.mailer(mailer);
     handlers.email = new EmailSender({ app: app(), logger: deps.logger, mailer, messageIdDomain: config.email.messageIdDomain });
+    // status page messages of every channel (T-271 mail; T-381 Telegram and webhook): the links are read with email on only (config.ts)
     const links = config.statusLinks ?? null;
-    if (links !== null) statusMail = new StatusMailSender({ app: app(), logger: deps.logger, mailer, links, messageIdDomain: config.email.messageIdDomain });
+    if (links !== null) {
+      statusMail = new StatusMailSender({
+        app: app(),
+        logger: deps.logger,
+        mailer,
+        links,
+        messageIdDomain: config.email.messageIdDomain,
+        telegram: statusTelegram,
+        webhook: statusWebhook,
+      });
+    }
     const invites = config.invites ?? null;
     if (invites !== null) {
       inviteMail = new InviteMailSender({ app: app(), mailer, keyring: invites.keyring, publicUrl: invites.publicUrl, messageIdDomain: config.email.messageIdDomain });
     }
     accountMail = new AccountMailSender({ app: app(), mailer, messageIdDomain: config.email.messageIdDomain });
   }
-  const telegram = config.telegram ?? null;
-  if (telegram !== null) {
-    const settings = telegram.settings.expose();
+  if (telegram !== null && telegramSettings !== null) {
     handlers.telegram = new TelegramSender({
       app: app(),
       logger: deps.logger,
-      settings: { ...settings, sharedBotToken: sharedBotTokenFor(SHARED_BOT_INTERIM_Q114, settings.sharedBotToken) },
+      settings: { ...telegramSettings, sharedBotToken },
       keyring: telegram.keyring,
       fetch: deps.telegramFetch ?? globalThis.fetch,
       chatProblems: SQL_CHAT_PROBLEMS,

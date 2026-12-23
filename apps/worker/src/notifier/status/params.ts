@@ -19,6 +19,18 @@ export const STATUS_MAIL_PARAMS: StatusMailParams = Object.freeze({
   untouchedUpdate: 'whole_page',
 });
 
+/** Telegram subscribers of status pages (T-381). */
+export interface StatusTelegramParams {
+  /**
+   * INTERIM (open, not in the spec): when the private chat of a subscriber refuses messages for good (403: the person blocked or stopped
+   * the bot; 400 chat not found), `stop` ends the subscription (unsubscribed_at, as the unsubscribe link does: «Stop bot» is how a
+   * Telegram user says stop); `keep` leaves it, and every later update fails the same way.
+   */
+  readonly refused: 'stop' | 'keep';
+}
+
+export const STATUS_TELEGRAM_PARAMS: StatusTelegramParams = Object.freeze({ refused: 'stop' });
+
 /** Maintenance sweep: one pass every tick over at most SWEEP_ORGS companies (the next pass goes on after the last one). */
 export const SWEEP_TICK_MS = 10_000;
 export const SWEEP_ORGS = 100;

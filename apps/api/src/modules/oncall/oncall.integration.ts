@@ -285,6 +285,104 @@ describe('timeline, overrides, vacations', () => {
   });
 });
 
+describe('T-367: deleting an override, the version of a rotation order', () => {
+  const week = (n: number): number => monday + n * 7 * DAY;
+  let schedule = '';
+  const auditsOf = (objectId: string): Promise<{ action: string; objectType: string; actorId: string | null }[]> =>
+    db.tenant(a.orgId, ({ models, transaction }) =>
+      models.AuditLog.findAll({ where: { objectId }, transaction }).then((rows) => rows.map((r) => ({ action: r.action, objectType: r.objectType, actorId: r.actorId }))),
+    );
+  const overrideRows = (id: string): Promise<unknown[]> => db.tenant(a.orgId, (s) => s.query('SELECT id FROM schedule_overrides WHERE org_id = $1 AND id = $2', [a.orgId, id]));
+  const makeOverride = async (from: number): Promise<string> => {
+    const made = await call(`/api/v1/schedules/${schedule}/overrides`, e1, { method: 'POST', body: { user_id: e2.userId, starts_at: iso(from), ends_at: iso(from + DAY) } });
+    expect(made.status).toBe(201);
+    return (made.body as { id: string }).id;
+  };
+
+  beforeAll(async () => {
+    const made = await call('/api/v1/schedules', e1, { method: 'POST', body: scheduleBody([e1.userId, e2.userId], { name: 'T-367' }) });
+    expect(made.status).toBe(201);
+    schedule = (made.body as { id: string }).id;
+  });
+
+  it('an engineer deletes an override: the row goes, one audit entry, the timeline is the rotation again; viewers and limited members may not', async () => {
+    const overrideId = await makeOverride(week(0) + DAY);
+    const path = `/api/v1/schedules/${schedule}/overrides/${overrideId}`;
+    expect((await call(path, viewer, { method: 'DELETE' })).status).toBe(403);
+    expect(errorOf(await call(path, limited, { method: 'DELETE' }))['code']).toBe('env_scope_denied');
+    expect(await overrideRows(overrideId)).toHaveLength(1);
+    const deleted = await call(path, e2, { method: 'DELETE' });
+    expect(deleted).toEqual({ status: 204, body: {} });
+    expect(await overrideRows(overrideId)).toEqual([]);
+    const audits = await auditsOf(overrideId);
+    expect(audits).toHaveLength(2);
+    expect(audits).toEqual(
+      expect.arrayContaining([
+        { action: 'schedules.overrides.create', objectType: 'schedule_override', actorId: e1.userId },
+        { action: 'schedules.overrides.delete', objectType: 'schedule_override', actorId: e2.userId },
+      ]),
+    );
+    const t = (await call(`/api/v1/schedules/${schedule}/timeline?from=${iso(week(0))}&to=${iso(week(1))}`, viewer)).body as TimelineBody;
+    expect(t.layers[0]?.segments.map((s) => [s.user_id, s.source])).toEqual([[e1.userId, 'layer']]);
+    // the second delete of the same override, and one of another company, find nothing
+    expect((await call(path, e2, { method: 'DELETE' })).status).toBe(404);
+    expect((await call(path, bOwner, { method: 'DELETE', org: b.orgId })).status).toBe(404);
+  });
+
+  it('an override that has ended stays (409 invalid_state); the row and the history are kept', async () => {
+    const past = uuidv7();
+    await db.tenant(a.orgId, (s) =>
+      s.query("INSERT INTO schedule_overrides (org_id, id, schedule_id, kind, user_id, starts_at, ends_at, created_by) VALUES ($1, $2, $3, 'manual', $4, $5, $6, $4)", [
+        a.orgId,
+        past,
+        schedule,
+        e2.userId,
+        new Date(Date.now() - 3 * DAY),
+        new Date(Date.now() - 2 * DAY),
+      ]),
+    );
+    const refused = await call(`/api/v1/schedules/${schedule}/overrides/${past}`, e1, { method: 'DELETE' });
+    expect(refused.status).toBe(409);
+    expect(errorOf(refused)).toMatchObject({ code: 'invalid_state', field: 'params.override_id' });
+    expect(await overrideRows(past)).toHaveLength(1);
+    expect(await auditsOf(past)).toEqual([]);
+  });
+
+  it('two deletes of one override at once: exactly one deletes (204), the other finds nothing (404); one audit entry', async () => {
+    const overrideId = await makeOverride(week(2) + DAY);
+    const answers = await Promise.all([1, 2].map(() => call(`/api/v1/schedules/${schedule}/overrides/${overrideId}`, e1, { method: 'DELETE' })));
+    expect(answers.map((x) => x.status).sort()).toEqual([204, 404]);
+    expect((await auditsOf(overrideId)).filter((x) => x.action === 'schedules.overrides.delete')).toHaveLength(1);
+  });
+
+  it('a rotation order saved with the version read is stored; a stale version is 409 conflict and writes nothing', async () => {
+    const path = `/api/v1/schedules/${schedule}/layers/primary`;
+    const saved = await call(path, e1, { method: 'PATCH', body: { members: [e2.userId, e1.userId], expected_members: [e1.userId, e2.userId] } });
+    expect(saved.status).toBe(200);
+    expect((saved.body as { layers: { members: string[] }[] }).layers[0]?.members).toEqual([e2.userId, e1.userId]);
+    const stale = await call(path, e2, { method: 'PATCH', body: { members: [e1.userId], expected_members: [e1.userId, e2.userId] } });
+    expect(stale.status).toBe(409);
+    expect(errorOf(stale)).toMatchObject({ code: 'conflict', field: 'body.expected_members' });
+    const [row] = await db.tenant(a.orgId, (s) => s.query("SELECT members FROM schedule_layers WHERE org_id = $1 AND schedule_id = $2 AND kind = 'primary'", [a.orgId, schedule]));
+    expect(row).toEqual({ members: [e2.userId, e1.userId] });
+  });
+
+  it('two saves of one version at once: exactly one is stored (200), the other is 409 conflict; one audit entry', async () => {
+    const path = `/api/v1/schedules/${schedule}/layers/primary`;
+    const read = [e2.userId, e1.userId];
+    const orders = [[e1.userId, e2.userId], [e1.userId, e2.userId, owner.userId]];
+    const before = (await auditsOf(schedule)).length;
+    const answers = await Promise.all(orders.map((members, i) => call(path, i === 0 ? e1 : e2, { method: 'PATCH', body: { members, expected_members: read } })));
+    expect(answers.map((x) => x.status).sort()).toEqual([200, 409]);
+    const loser = answers.find((x) => x.status === 409);
+    expect(loser === undefined ? null : errorOf(loser)).toMatchObject({ code: 'conflict', field: 'body.expected_members' });
+    const winner = orders[answers.findIndex((x) => x.status === 200)];
+    const [row] = await db.tenant(a.orgId, (s) => s.query("SELECT members FROM schedule_layers WHERE org_id = $1 AND schedule_id = $2 AND kind = 'primary'", [a.orgId, schedule]));
+    expect(row).toEqual({ members: winner });
+    expect((await auditsOf(schedule)).length).toBe(before + 1);
+  });
+});
+
 describe('swap requests', () => {
   const week = (n: number): number => monday + n * 7 * DAY;
   let swapSchedule = '';

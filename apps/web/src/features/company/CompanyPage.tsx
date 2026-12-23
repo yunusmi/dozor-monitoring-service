@@ -13,9 +13,9 @@ import { isAbort, isApiError, queryKey, useActionKey, useSession, useSessionActi
 import { messages, type CompanyT } from './messages';
 import {
   canEditCompany, canExport, canLeave, canRequireMfa, canTransferOwnership, canViewCompany, isValidZone, leaveVerdict, memberLabel, mustCountOwners, nameProblem,
-  NAME_MAX, transferCandidates, type Actor,
+  NAME_MAX, proofProblem, TRANSFER_FACTORS, transferCandidates, type Actor,
 } from './rules';
-import { exportHref, type CompanyInfo, type CompanyMember, type CompanySource, type CompanyUsage } from './source';
+import { exportHref, FACTOR_FIELD, type CompanyInfo, type CompanyMember, type CompanySource, type CompanyUsage, type TransferFactor, type TransferProof } from './source';
 import { useCompanySource } from './useCompanySource';
 import './company.css';
 
@@ -304,8 +304,31 @@ function LeaveRow({ source, actor }: { source: CompanySource; actor: Actor }) {
 
 // ---- transferring the ownership (T-383) -------------------------------------------------------------------------------------
 
-function transferErrorText(t: CompanyT, error: unknown): string {
+const FACTOR_ERROR_FIELDS: readonly string[] = Object.values(FACTOR_FIELD).map((name) => `body.${name}`);
+
+/** T-420: the server refused the factor itself (wrong, or malformed): shown at the field, the member list stays as it is. */
+function factorErrorText(t: CompanyT, error: unknown): string | null {
+  if (!isApiError(error)) return null;
+  if (error.code === 'invalid_credentials') return t('transferWrongPassword');
+  if (error.code === 'invalid_code') return t('transferWrongCode');
+  if (error.code === 'validation_failed' && error.field !== undefined && FACTOR_ERROR_FIELDS.includes(error.field)) {
+    return error.field === 'body.code' ? t('transferCodeFormat') : error.field === 'body.backup_code' ? t('transferBackupFormat') : t('transferFactorEmpty');
+  }
+  return null;
+}
+
+/** T-420: the server wants the other factor (2FA on: a code; off: the password). */
+const isFactorMismatch = (error: unknown): boolean =>
+  isApiError(error) && error.code === 'invalid_state' && error.field !== undefined && FACTOR_ERROR_FIELDS.includes(error.field);
+
+/** The banner of a failed transfer; null when the problem is shown at the factor field. `sent`: the factor of the failed try. */
+function transferErrorText(t: CompanyT, error: unknown, sent: TransferFactor | undefined): string | null {
+  if (factorErrorText(t, error) !== null) return null;
   if (isApiError(error)) {
+    if (error.code === 'account_locked') return t('transferLocked');
+    if (isFactorMismatch(error)) return sent === 'password' ? t('transferNeedsCode') : t('transferNeedsPassword');
+    // The company requires 2FA and the chosen admin has none (a 409, never the 403 that sends YOU to the setup).
+    if (error.code === 'mfa_required' && error.field === 'body.user_id') return t('transferTargetNoMfa');
     // Only the codes of this route decide: another 409 (idempotency) or another 404 is not "this member cannot take it".
     if (error.code === 'invalid_state' && error.field === 'body.user_id') return t('transferTargetInvalid');
     if (error.code === 'not_found' && error.field === 'body.user_id') return t('transferTargetGone');
@@ -330,6 +353,14 @@ function TransferDialog({ source, candidates, companyName, mfaRequired, onClose,
   const action = useActionKey();
   const cancel = useRef<HTMLButtonElement>(null);
   const [chosen, setChosen] = useState('');
+  // T-420: the factor follows GET /me (2FA on: a code, off: the password) unless the person switched it or the server asked for the
+  // other one. Unknown (/me failed): the person picks. The value lives only in this state; it is never stored or logged.
+  const own = useQuery({ queryKey: queryKey(scope, 'company-own-factor'), queryFn: ({ signal }) => source.ownSecondFactor(signal), retry: retryOnce });
+  const [picked, setPicked] = useState<TransferFactor | null>(null);
+  const [secret, setSecret] = useState('');
+  const [tried, setTried] = useState(false);
+  const factor: TransferFactor | null = picked ?? (own.data === undefined ? (own.isError ? 'password' : null) : own.data ? 'code' : 'password');
+  const pick = (next: TransferFactor): void => { setPicked(next); setSecret(''); setTried(false); };
   // The roles changed (or may have): the member list and the session (this person's role) are read again.
   const refresh = async (): Promise<void> => {
     await client.invalidateQueries({ queryKey: queryKey(scope, 'company-members') });
@@ -340,9 +371,9 @@ function TransferDialog({ source, candidates, companyName, mfaRequired, onClose,
     }
   };
   const mutation = useMutation({
-    mutationFn: async (userId: string) => {
+    mutationFn: async ({ userId, proof }: { userId: string; proof: TransferProof }) => {
       try {
-        const result = await source.transferOwnership(userId, action.key());
+        const result = await source.transferOwnership(userId, proof, action.key());
         action.settle();
         return result;
       } catch (error) {
@@ -354,15 +385,29 @@ function TransferDialog({ source, candidates, companyName, mfaRequired, onClose,
       onDone(memberLabel(result.owner));
       await refresh();
     },
+    // A refusal about the factor: the field says why (a wrong one is typed again; the other factor is offered at once).
     // A refusal about the member, or an unknown outcome: the list shows what holds now.
-    onError: async (error) => {
-      if (isApiError(error) && (error.code === 'invalid_state' || error.code === 'not_found' || error.status === 403)) await refresh();
+    onError: async (error, sent) => {
+      // Emptied for the next try; the local "empty" check waits for the next press, so the server's reason stays visible.
+      if (factorErrorText(t, error) !== null) { setSecret(''); setTried(false); return; }
+      if (isFactorMismatch(error)) { pick(sent.proof.factor === 'password' ? 'code' : 'password'); return; }
+      if (isApiError(error) && error.code === 'account_locked') return;
+      if (isApiError(error) && (error.code === 'invalid_state' || error.code === 'not_found' || error.code === 'mfa_required' || error.status === 403)) await refresh();
       else if (leaveOutcomeUnknown(error)) await refresh();
     },
   });
   const busy = mutation.isPending;
   // A chosen member who dropped out of the list (refreshed after a refusal) is no choice any more.
   const choice = candidates.some((m) => m.user_id === chosen) ? chosen : '';
+  const problem = factor === null ? null : proofProblem(factor, secret);
+  const localError = tried && problem !== null ? t(problem === 'codeFormat' ? 'transferCodeFormat' : problem === 'backupFormat' ? 'transferBackupFormat' : 'transferFactorEmpty') : null;
+  const fieldError = localError ?? (mutation.isError ? factorErrorText(t, mutation.error) : null);
+  const banner = mutation.isError ? transferErrorText(t, mutation.error, mutation.variables?.proof.factor) : null;
+  const submit = (): void => {
+    setTried(true);
+    if (choice === '' || factor === null || problem !== null) return;
+    mutation.mutate({ userId: choice, proof: { factor, value: factor === 'password' ? secret : secret.trim() } });
+  };
   return (
     <Dialog
       open
@@ -373,7 +418,7 @@ function TransferDialog({ source, candidates, companyName, mfaRequired, onClose,
       actions={
         <>
           <Button ref={cancel} variant="ghost" onClick={onClose} disabled={busy}>{t('cancel')}</Button>
-          <Button variant="primary" loading={busy} disabled={choice === ''} onClick={() => { if (choice !== '') mutation.mutate(choice); }}>{t('transferConfirm')}</Button>
+          <Button variant="primary" loading={busy} disabled={choice === '' || factor === null} onClick={submit}>{t('transferConfirm')}</Button>
         </>
       }
     >
@@ -387,7 +432,46 @@ function TransferDialog({ source, candidates, companyName, mfaRequired, onClose,
           </Select>
         )}
       </Field>
-      {mutation.isError && <Banner tone="problem" announce="assertive" icon={<WarningCircle size={18} />} title={transferErrorText(t, mutation.error)} />}
+      <p className="company-row-sub dz-text-muted">{t('transferFactorHint')}</p>
+      {factor === null ? (
+        <p role="status" aria-busy="true" className="company-row-sub dz-text-muted">{t('transferFactorChecking')}</p>
+      ) : (
+        <>
+          {own.isError && (
+            <Field label={t('transferFactorKind')}>
+              {(c) => (
+                <Select {...c} value={factor} disabled={busy} onChange={(e) => { const next = TRANSFER_FACTORS.find((f) => f === e.target.value); if (next !== undefined) pick(next); }}>
+                  <option value="password">{t('transferFactorPassword')}</option>
+                  <option value="code">{t('transferFactorCode')}</option>
+                  <option value="backup_code">{t('transferFactorBackup')}</option>
+                </Select>
+              )}
+            </Field>
+          )}
+          <Field label={factor === 'password' ? t('transferFactorPassword') : factor === 'code' ? t('transferFactorCode') : t('transferFactorBackup')} error={fieldError} required>
+            {(c) => (
+              <Input
+                {...c}
+                key={factor}
+                type={factor === 'password' ? 'password' : 'text'}
+                autoComplete={factor === 'password' ? 'current-password' : factor === 'code' ? 'one-time-code' : 'off'}
+                inputMode={factor === 'code' ? 'numeric' : undefined}
+                maxLength={factor === 'code' ? 6 : factor === 'backup_code' ? 32 : 256}
+                value={secret}
+                disabled={busy}
+                invalid={fieldError !== null}
+                onChange={(e) => { setSecret(e.target.value); if (mutation.isError) mutation.reset(); }}
+              />
+            )}
+          </Field>
+          {!own.isError && factor !== 'password' && (
+            <Button variant="ghost" disabled={busy} onClick={() => { pick(factor === 'code' ? 'backup_code' : 'code'); }}>
+              {factor === 'code' ? t('transferUseBackup') : t('transferUseCode')}
+            </Button>
+          )}
+        </>
+      )}
+      {banner !== null && <Banner tone="problem" announce="assertive" icon={<WarningCircle size={18} />} title={banner} />}
     </Dialog>
   );
 }

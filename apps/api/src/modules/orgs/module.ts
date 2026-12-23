@@ -13,6 +13,7 @@ import { InvitesController } from './invites.controller.ts';
 import { MembersController } from './members.controller.ts';
 import { MFA_SWITCH, MFA_SWITCH_RULES, type MfaSwitchRule } from './mfa-policy.ts';
 import { OrgsController } from './orgs.controller.ts';
+import { OWNERSHIP_MAIL, type OwnershipMail, OutboxOwnershipMail } from './ownership-mail.ts';
 import { PREVIEW_EMAIL_MODES, type PreviewEmail } from './preview.ts';
 import { TransferOwnershipController } from './transfer.controller.ts';
 
@@ -21,6 +22,8 @@ export const ORGS_CONTROLLERS = [OrgsController, MembersController, InvitesContr
 export interface OrgsModuleOptions {
   /** Tests pass their own; default: the outbox row of the letter (kind invite_email), sent by the worker (T-251). */
   readonly delivery?: InviteDelivery;
+  /** Tests pass their own; default: the outbox rows of the letters to both owners (kind ownership_email, T-420). */
+  readonly ownershipMail?: OwnershipMail;
   /** Tests pass smaller ones; default DEFAULT_INVITE_MAIL_LIMITS (INTERIM, Q-104). */
   readonly inviteLimits?: InviteMailLimits;
   /** How `GET /invites/{token}` shows the invited address: an open product point (T-250), so there is no default. */
@@ -36,6 +39,7 @@ export function orgsProviders(options: OrgsModuleOptions): Provider[] {
   if (!MFA_SWITCH_RULES.includes(options.mfaSwitch)) throw new Error('orgs: mfaSwitch is own_second_factor or none');
   return [
     options.delivery === undefined ? { provide: INVITE_DELIVERY, useClass: OutboxInviteDelivery } : { provide: INVITE_DELIVERY, useValue: options.delivery },
+    options.ownershipMail === undefined ? { provide: OWNERSHIP_MAIL, useClass: OutboxOwnershipMail } : { provide: OWNERSHIP_MAIL, useValue: options.ownershipMail },
     accessChangesProvider,
     { provide: ACCEPT_THROTTLE, useFactory: () => new LoginThrottle() },
     { provide: PREVIEW_EMAIL, useValue: options.previewEmail },

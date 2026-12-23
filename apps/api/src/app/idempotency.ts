@@ -77,6 +77,11 @@ export const sha256 = (text: string): Buffer => createHash('sha256').update(text
 const UNHASHED_BODY_FIELDS: ReadonlyMap<string, readonly string[]> = new Map([
   ['imports.apply', Object.freeze(['token'])],
   ['imports.dryRun', Object.freeze(['token'])],
+  // T-420: the factor of the owner's step-up; a password or a code never enters a stored hash (a leaked keyring would let a list of
+  // passwords be tried against it). Which factor was sent still counts.
+  ['orgs.transferOwnership', Object.freeze(['current_password', 'code', 'backup_code'])],
+  // T-420, the same problem: the current and the new password of a password change.
+  ['me.password.change', Object.freeze(['current_password', 'password'])],
 ]);
 
 /** What an unhashed field is hashed as. */

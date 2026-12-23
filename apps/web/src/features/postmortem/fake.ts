@@ -5,23 +5,47 @@ export const SAMPLE_INCIDENT_ID = '0b0a5f1e-1111-4a6e-9a11-000000000143';
 export const SAMPLE_ENV_ID = demoEnv('production');
 export const SAMPLE_OWNER_ID = '0b0a5f1e-3333-4a6e-9a11-000000000002';
 
-export const SAMPLE_CONTEXT: IncidentContext = {
-  id: SAMPLE_INCIDENT_ID,
-  number: 143,
-  title: 'postgresql: connection refused',
-  envId: SAMPLE_ENV_ID,
-  startedAt: '2026-11-24T14:02:00.000Z',
-  ackedAt: '2026-11-24T14:03:12.000Z',
-  resolvedAt: '2026-11-24T14:24:00.000Z',
-  events: [
-    { id: 'e1', at: '2026-11-24T13:58:00.000Z', type: 'note', detail: 'Деплой external 2.8' },
-    { id: 'e2', at: '2026-11-24T14:02:00.000Z', type: 'opened', detail: 'postgresql: connection refused' },
-    { id: 'e3', at: '2026-11-24T14:02:10.000Z', type: 'grouped', detail: '6 алертов' },
-    { id: 'e4', at: '2026-11-24T14:03:12.000Z', type: 'acked', detail: '' },
-    { id: 'e5', at: '2026-11-24T14:04:00.000Z', type: 'status_page', detail: 'Сбой входа' },
-    { id: 'e6', at: '2026-11-24T14:24:00.000Z', type: 'resolved', detail: '' },
-  ],
-};
+const DAY_MS = 86_400_000;
+/** How many days before today INC-143 happened: well inside the default 30-day list of the incidents page. */
+export const SAMPLE_DAYS_AGO = 6;
+
+/**
+ * The day of INC-143 for the clock `now`: midnight UTC `SAMPLE_DAYS_AGO` days before the day of `now`. The sample keeps its clock times
+ * (14:02 UTC, as its summary says) and moves with the calendar, so it never drops out of the incidents list (T-297: fixed dates did).
+ */
+export function sampleDay(now: number): number {
+  return (Math.floor(now / DAY_MS) - SAMPLE_DAYS_AGO) * DAY_MS;
+}
+
+/** The postmortem timeline of INC-143 on the day of `now` (see sampleDay). */
+export function sampleContext(now: number): IncidentContext {
+  const day = sampleDay(now);
+  const at = (hours: number, minutes: number, seconds = 0): string => new Date(day + ((hours * 60 + minutes) * 60 + seconds) * 1000).toISOString();
+  return {
+    id: SAMPLE_INCIDENT_ID,
+    number: 143,
+    title: 'postgresql: connection refused',
+    envId: SAMPLE_ENV_ID,
+    startedAt: at(14, 2),
+    ackedAt: at(14, 3, 12),
+    resolvedAt: at(14, 24),
+    events: [
+      { id: 'e1', at: at(13, 58), type: 'note', detail: 'Деплой external 2.8' },
+      { id: 'e2', at: at(14, 2), type: 'opened', detail: 'postgresql: connection refused' },
+      { id: 'e3', at: at(14, 2, 10), type: 'grouped', detail: '6 алертов' },
+      { id: 'e4', at: at(14, 3, 12), type: 'acked', detail: '' },
+      { id: 'e5', at: at(14, 4), type: 'status_page', detail: 'Сбой входа' },
+      { id: 'e6', at: at(14, 24), type: 'resolved', detail: '' },
+    ],
+  };
+}
+
+/**
+ * The clock of the sample, read ONCE when the module loads: the demo and a test run see one INC-143 (the incidents fake takes its times
+ * from SAMPLE_CONTEXT), whatever their own clocks do later.
+ */
+const LOADED_AT = Date.now();
+export const SAMPLE_CONTEXT: IncidentContext = sampleContext(LOADED_AT);
 
 export const SAMPLE_POSTMORTEM: PostmortemRecord = {
   id: '0b0a5f1e-4444-4a6e-9a11-000000000001',
@@ -38,7 +62,7 @@ export const SAMPLE_POSTMORTEM: PostmortemRecord = {
     { title: 'Вернуть пул external к 10, вынести в конфиг', ownerId: SAMPLE_OWNER_ID, done: true },
     { title: 'Добавить проверку: занято подключений Postgres > 80%', ownerId: null, done: false },
   ],
-  updatedAt: '2026-11-24T15:00:00.000Z',
+  updatedAt: new Date(sampleDay(LOADED_AT) + 15 * 3_600_000).toISOString(),
 };
 
 export const SAMPLE_PEOPLE: readonly Person[] = [{ id: SAMPLE_OWNER_ID, name: 'Марк Л.' }];

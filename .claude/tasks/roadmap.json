@@ -9475,7 +9475,7 @@
         "packages/database/src/models/core/recorded.ts",
         "packages/database/src/models/ops/recorded.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each kind printed and normalised",
         "fixture per kind in the step test",
@@ -16392,20 +16392,35 @@
         "apps/api/src/modules/public/mail.ts",
         "apps/api/src/modules/public/settings.ts",
         "apps/api/src/modules/public/mail.test.ts",
-        "apps/api/src/modules/public/README.md"
+        "apps/api/src/modules/public/README.md",
+        "apps/api/src/modules/public/module.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "subscription mail has its own slot share and hourly budget",
         "account mail keeps a free slot",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 9192c4b1; api public+mail+auth 210 on the merged tree, mail.test 50, subscriptions+subscribers integration 20 on t439a/b, typecheck/lint clean; implementer gate GREEN on cf32fe7f"
+      ],
+      "review": "security reviewer: round 1 CHANGES_REQUESTED (slot sum), round 2 APPROVED",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T16:25:39.834Z"
+      "claimedAt": "2026-12-23T16:25:39.834Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate runs after the batch of night merges",
+        "review": "security reviewer: round 1 CHANGES_REQUESTED (slot sum), round 2 APPROVED",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T17:15:51.758Z"
+      }
     },
     {
       "id": "T-440",
@@ -16422,7 +16437,7 @@
         "apps/web/src/features/alerting/messages.ts",
         "apps/web/src/features/alerting/*.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "tests",
@@ -16448,20 +16463,35 @@
         "apps/web/src/features/oncall/Overrides.tsx",
         "apps/web/src/features/oncall/source.ts",
         "apps/web/src/features/oncall/messages.ts",
-        "apps/web/src/features/oncall/*.test.tsx"
+        "apps/web/src/features/oncall/*.test.tsx",
+        "apps/web/src/features/oncall/Rotation.tsx"
       ],
-      "status": "TODO",
+      "status": "VERIFIED",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "tests",
         "web checks green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web oncall 180 + contracts-boundary 8, typecheck/lint clean, check-diff OK (8 files)"
+      ],
+      "review": "reviewer APPROVED (6 minors in docs/MINORS.md)",
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T17:13:12.019Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate runs after the batch of night merges",
+        "review": "reviewer APPROVED (6 minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T17:36:09.834Z"
+      }
     },
     {
       "id": "T-442",
@@ -16484,18 +16514,32 @@
         "apps/web/src/features/deploys/DeploysPage.tsx",
         "apps/web/src/features/checks/CheckFormPage.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "tests",
         "web checks green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web services+contracts-boundary 164, deploys+checks 342, typecheck/lint clean, check-diff OK"
+      ],
+      "review": "reviewer APPROVED (minors; cancelQueries and copy follow-ups applied in b30ca4ca, spot-checked by the orchestrator)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-23T17:01:04.266Z"
+      "claimedAt": "2026-12-23T17:01:04.266Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate runs after the batch of night merges",
+        "review": "reviewer APPROVED (minors; cancelQueries and copy follow-ups applied in b30ca4ca, spot-checked by the orchestrator)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T17:25:47.776Z"
+      }
     },
     {
       "id": "T-443",
@@ -16514,9 +16558,11 @@
         "apps/web/src/app/public.ts",
         "apps/web/src/features/auth/VerifyEmailPage.tsx",
         "apps/web/src/features/auth/*.test.tsx",
-        "apps/web/src/features/imports/messages.ts"
+        "apps/web/src/features/imports/messages.ts",
+        "apps/web/src/features/imports/imports.test.tsx",
+        "apps/web/src/features/onboarding/DiscoveredCard.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "tests",
@@ -16526,8 +16572,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T17:25:56.511Z"
     },
     {
       "id": "T-444",
@@ -16558,21 +16604,39 @@
         "apps/web/src/features/states/routes.test.ts",
         "apps/web/src/features/states/messages.ts",
         "apps/web/src/features/checks/new.test.tsx",
-        "apps/web/src/features/postmortem/postmortem.test.tsx"
+        "apps/web/src/features/postmortem/postmortem.test.tsx",
+        "apps/web/src/features/search/contract.ts",
+        "apps/web/src/features/overview/present.ts",
+        "apps/web/src/features/overview/overview.test.tsx",
+        "apps/web/src/features/incidents/harness.test-utils.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "demo incidents dated relative to now",
         "tests",
         "web checks green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged e8bf17e8; web: contracts-boundary 8, search, incidents, postmortem, overview, agents, states, checks/new, audit — 432 + 128 tests green; typecheck, lint clean; INC-143 dated from today"
+      ],
+      "review": "reviewer: round 1 CHANGES_REQUESTED (contracts boundary), round 2 APPROVED",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-23T16:38:00.474Z"
+      "claimedAt": "2026-12-23T16:38:00.474Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate runs after the batch of night merges",
+        "review": "reviewer: round 1 CHANGES_REQUESTED (contracts boundary), round 2 APPROVED",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T17:12:53.064Z"
+      }
     },
     {
       "id": "T-445",
@@ -16601,6 +16665,84 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-446",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Channel test e-mails get their own share of the API mailer (found during the T-439 review): alerting/channel-test.ts sends up to 4 test letters at once (TEST_CAPS perProcess 4) on the same 8-send mailer, so with 2 unconfirmed + 2 status-page sends account mail (codes, resets) can find no free send",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-439"
+      ],
+      "owns": [
+        "apps/api/src/modules/alerting/channel-test.ts",
+        "apps/api/src/modules/alerting/channel-test.test.ts",
+        "apps/api/src/modules/alerting/module.ts",
+        "apps/api/src/modules/mail/mailer.ts",
+        "apps/api/src/modules/mail/mail.test.ts",
+        "apps/api/src/modules/public/settings.ts",
+        "apps/api/src/modules/public/module.ts",
+        "apps/api/src/modules/public/mail.test.ts",
+        "apps/api/src/modules/public/README.md",
+        "apps/api/src/modules/auth/settings.ts"
+      ],
+      "status": "VERIFIED",
+      "acceptance": [
+        "channel test e-mail holds at most its own share of mailer sends",
+        "the startup check counts it so the shares of auth, status-page and channel-test mail fit the mailer",
+        "account mail keeps its slots",
+        "tests"
+      ],
+      "evidence": [
+        "merged 13ebf44d; api alerting+mail+public+auth 348 on the merged tree; integration alerting+channels 62, subscriptions+mail-abuse 20 on t446a/b; typecheck/lint clean"
+      ],
+      "review": "security reviewer APPROVED (env docs fixed at merge; /me password_changed follow-up T-447)",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T17:16:04.378Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate runs after the batch of night merges",
+        "review": "security reviewer APPROVED (env docs fixed at merge; /me password_changed follow-up T-447)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T17:39:50.290Z"
+      }
+    },
+    {
+      "id": "T-447",
+      "phase": 1,
+      "priority": "P2",
+      "title": "The /me password_changed letter goes through the account mail share (found during the T-446 review): me.controller.ts:154 sends it straight through AUTH_MAIL, bypassing AuthMailGate, so a signed-in user can keep sends running outside every share; auth README Mail abuse section is stale (subscription mail uncapped, PROCESS_MAILER_SLOTS a copy)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/me/me.controller.ts",
+        "apps/api/src/modules/me/*.test.ts",
+        "apps/api/src/modules/auth/README.md",
+        "apps/api/src/modules/me/*.integration.ts",
+        "apps/api/src/modules/me/module.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "password_changed is sent through MAIL_GATE.send('account', ...) like auth.controller.ts:377",
+        "auth README Mail abuse section describes the four shares as on main",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T17:39:56.259Z"
     }
   ]
 }

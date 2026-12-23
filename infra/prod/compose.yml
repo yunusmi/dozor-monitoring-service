@@ -251,6 +251,9 @@ services:
       - AUTH_MAIL_PER_ACCOUNT_PER_HOUR
       - AUTH_MAIL_UNCONFIRMED_SLOTS
       - AUTH_MAIL_ACCOUNT_SLOTS
+      - STATUS_MAIL_SLOTS
+      - STATUS_MAIL_PER_HOUR
+      - CHANNEL_TEST_MAIL_SLOTS
     healthcheck:
       # Liveness only: the API has no readiness route yet (the openapi document is answered without the database).
       test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/api/v1/openapi.json').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]

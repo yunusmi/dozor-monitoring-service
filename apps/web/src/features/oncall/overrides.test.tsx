@@ -163,13 +163,18 @@ describe('the list and Delete (fake source)', () => {
   it('already deleted by somebody else (404): a short note, a refresh, the row goes; not an error', async () => {
     const source = await openFake();
     await within(card()).findByRole('list');
+    // the live region of the note is there before any outcome: empty and visually hidden (a region mounted with its text is often not read)
+    const region = within(card()).getByRole('status');
+    expect(region.textContent).toBe('');
+    expect(region.className).toBe('dz-sr-only');
     fireEvent.click(deleteButtons()[0] as HTMLElement);
     // somebody else deletes it while the dialog is open
     await source.deleteOverride(SCHEDULE.id, 'ov-run');
     const lists = source.calls.filter((c) => c === 'overrides').length;
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Удалить подмену' }));
     const note = await within(card()).findByText('Эту подмену уже удалили. Данные обновлены.');
-    expect(note.getAttribute('role')).toBe('status');
+    expect(note).toBe(region);
+    expect(note.className).toBe('oncall-quiet');
     expect(within(card()).queryByRole('alert')).toBeNull();
     await waitFor(() => expect(source.calls.filter((c) => c === 'overrides').length).toBeGreaterThan(lists));
     await waitFor(() => expect(deleteButtons()).toHaveLength(1));
@@ -187,6 +192,8 @@ describe('the list and Delete (fake source)', () => {
     expect(source.state().overrides).toHaveLength(4);
     expect(deleteButtons()).toHaveLength(2);
     expect(within(card()).queryByText('Подмена удалена.')).toBeNull();
+    // a problem is an alert; the note region stays empty
+    expect(within(card()).getByRole('status').textContent).toBe('');
   });
 
   it('the fake refuses an override that has ended as the API does (409 invalid_state) and a missing one (404)', async () => {

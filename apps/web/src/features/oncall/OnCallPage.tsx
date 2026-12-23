@@ -13,6 +13,7 @@ import { Bell } from '@phosphor-icons/react/dist/ssr/Bell';
 import { GearSix } from '@phosphor-icons/react/dist/ssr/GearSix';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { UserSwitch } from '@phosphor-icons/react/dist/ssr/UserSwitch';
+import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -86,6 +87,9 @@ function useNow(now: () => number): number {
   return value;
 }
 
+/** A refusal of rights: the same three codes as a refused save (reorderFailureKey). */
+const isForbidden = (error: unknown): boolean => isApiError(error) && (error.code === 'forbidden' || error.code === 'insufficient_scope' || error.code === 'env_scope_denied');
+
 const retryable = (count: number, error: unknown): boolean => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1;
 
 interface VacationListProps {
@@ -107,15 +111,23 @@ interface VacationListProps {
 /** The vacations of `GET .../vacations` that touch the shown days, under the "vacations skip the shift" line of the mockup. */
 function VacationList({ rows, failed, aheadFailed, onRetry, from, to, describe }: VacationListProps) {
   const t = messages.useT();
-  const failure = (text: string) => (
-    <div className="oncall-vacations-state">
-      <span role="alert" className="oncall-problem">{text}</span>
-      <Button variant="ghost" aria-label={t('vacationsRetryLabel')} onClick={onRetry}>{t('vacationsRetry')}</Button>
-    </div>
+  const retry = <Button variant="ghost" aria-label={t('vacationsRetryLabel')} onClick={onRetry}>{t('vacationsRetry')}</Button>;
+  // The read ahead serves only the order check, which then warns instead of blocking: a warning, not an error. Its live region stays
+  // mounted (a region that appears with its text is often not read); empty, it takes no room in the card.
+  const ahead = (
+    <LiveNotice shown={aheadFailed && !failed}>
+      <Banner tone="notice" icon={<Warning size={20} />} title={t('vacationsAheadFailed', { days: ORDER_CHECK_DAYS })} action={retry} />
+    </LiveNotice>
   );
-  if (failed) return failure(t('vacationsFailed'));
   let body;
-  if (rows === undefined) body = <span role="status" className="oncall-quiet">{t('vacationsLoading')}</span>;
+  if (failed) {
+    body = (
+      <div className="oncall-vacations-state">
+        <span role="alert" className="oncall-problem">{t('vacationsFailed')}</span>
+        {retry}
+      </div>
+    );
+  } else if (rows === undefined) body = <span role="status" className="oncall-quiet">{t('vacationsLoading')}</span>;
   else {
     const shown = rows.filter((v) => v.startsAt < to && from < v.endsAt);
     body = shown.length === 0 ? <span className="oncall-quiet">{t('vacationsNone')}</span> : (
@@ -127,9 +139,17 @@ function VacationList({ rows, failed, aheadFailed, onRetry, from, to, describe }
   return (
     <>
       {body}
-      {aheadFailed && failure(t('vacationsAheadFailed'))}
+      {ahead}
     </>
   );
+}
+
+/**
+ * A polite live region that is always mounted and shows its content only when `shown`; hidden (visually only) and empty otherwise, so
+ * a flex parent gives it no gap. A region mounted together with its text is often not announced.
+ */
+function LiveNotice({ shown, children }: { readonly shown: boolean; readonly children: React.ReactNode }) {
+  return <div role="status" className={shown ? undefined : 'dz-sr-only'}>{shown ? children : null}</div>;
 }
 
 export interface OnCallViewProps {
@@ -216,6 +236,9 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
     // the key moves every hour: the read of the previous hour of the SAME schedule stands in until the new one arrives
     placeholderData: (previous, query) => (query !== undefined && aheadPrefix.every((part, i) => query.queryKey[i] === part) ? previous : undefined),
   });
+  // The vacations ahead are KNOWN only from the read of the current hour: a stand-in of an earlier hour (it may be older than the one
+  // before, when that read failed) still feeds the checks, but they then only warn.
+  const aheadKnown = checkVac.isSuccess && !checkVac.isPlaceholderData;
 
   const refresh = (): void => { void client.invalidateQueries({ queryKey: queryKey(scope, 'oncall') }); };
   const peopleList = people.data ?? [];
@@ -260,9 +283,9 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
       overrides: win.data?.overrides ?? [],
       vacations: [...(win.data?.vacations ?? []), ...(checkVac.data ?? [])],
       now: clock,
-      sure: checkVac.isSuccess && win.data?.complete === true,
+      sure: aheadKnown && win.data?.complete === true,
     }),
-    [win.data, checkVac.data, checkVac.isSuccess, clock],
+    [win.data, checkVac.data, aheadKnown, clock],
   );
 
   const reorder = async (kind: LayerRow['kind'], members: readonly string[], expected: readonly string[]): Promise<boolean> => {
@@ -300,8 +323,13 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
   const header = (
     <div className="oncall-head">
       <h1 className="oncall-title" tabIndex={-1} ref={titleRef}>{t('title')}</h1>
-      <span className="oncall-tab">{t('tabSchedules')}</span>
-      <Link to="/settings/escalation" className="dz-btn dz-btn-ghost">{t('tabPolicies')}</Link>
+      {/* The two tabs of the mockup are two pages (R1 here, R2 its own route): a navigation with the current page marked, not an ARIA
+          tablist with panels. The kit has no router link with the look of a button (ButtonLink is a plain <a href> that reloads the
+          app), so the link keeps the button classes, as the other in-app links of the web app do. */}
+      <nav aria-label={t('tabsLabel')} className="oncall-head">
+        <span className="oncall-tab" aria-current="page">{t('tabSchedules')}</span>
+        <Link to="/settings/escalation" className="dz-btn dz-btn-ghost">{t('tabPolicies')}</Link>
+      </nav>
       {canEdit && row !== undefined && (
         <span className="oncall-add">
           <Button variant="ghost" icon={<UserSwitch size={16} aria-hidden="true" />} onClick={() => { setDialog('blank'); }}>{t('override')}</Button>
@@ -311,6 +339,31 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
     </div>
   );
   const status = <p role="status" className="dz-sr-only">{notice}</p>;
+  // A failed RE-read of the schedules or the people keeps the last data on screen: the screen says that it is not fresh (T-386), and
+  // after a refusal of rights (revoked meanwhile) that a retry will not help.
+  const staleQuery = [schedules, people].find((q) => q.isError && q.data !== undefined);
+  const staleForbidden = staleQuery !== undefined && isForbidden(staleQuery.error);
+  const stale = (
+    <LiveNotice shown={staleQuery !== undefined}>
+      <Banner
+        tone="notice"
+        icon={<Warning size={20} />}
+        title={t(staleForbidden ? 'staleForbidden' : 'staleFailed')}
+        action={staleForbidden ? undefined : (
+          <Button
+            variant="ghost"
+            aria-label={t('staleRetryLabel')}
+            onClick={() => {
+              if (schedules.isError) void schedules.refetch();
+              if (people.isError) void people.refetch();
+            }}
+          >
+            {t('vacationsRetry')}
+          </Button>
+        )}
+      />
+    </LiveNotice>
+  );
   const createDialog = creating && (
     <ScheduleDialog
       source={source}
@@ -342,6 +395,7 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
     <div className="oncall-page">
       {header}
       {status}
+      {stale}
       {body}
       {createDialog}
     </div>
@@ -395,7 +449,7 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
         // a broken schedule is broken whatever the data; Q-40 blocks only when the screen saw every override and the vacations ahead,
         // otherwise it warns and the server decides (its 409 invalid_state has its own text)
         if (p === 'invalidSchedule') return { text: t('orderInvalid'), blocking: true };
-        const sure = checkVac.isSuccess && win.data?.complete === true;
+        const sure = aheadKnown && win.data?.complete === true;
         return { text: t(sure ? 'orderSamePerson' : 'orderSamePersonMaybe'), blocking: sure };
       })()}
       onDraft={(members) => { setDrafts((d) => ({ ...d, [layer.kind]: members ?? undefined })); }}

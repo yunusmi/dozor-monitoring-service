@@ -40,9 +40,13 @@ describe('outcomes of a write', () => {
     expect(outcomeUnknown(api(404, 'not_found'))).toBe(false);
   });
 
-  it('a delete: 404 is done, a refusal for rights is "forbidden", the rest is a failure', () => {
+  it('a delete: 404 not_found is done, a refusal for rights is "forbidden", the rest is a failure', () => {
     expect(readDeleteProblem(api(404, 'not_found'))).toBe('gone');
-    expect(readDeleteProblem(api(404, 'unknown_code'))).toBe('gone');
+    // a 404 the API did not name (a proxy, an unknown route, a code of a newer server) says nothing about the object
+    expect(readDeleteProblem(api(404, 'unknown_code'))).toBe('other');
+    expect(readDeleteProblem(api(404, 'invalid_response'))).toBe('other');
+    // an unreadable 404 of an unsafe request may follow an applied delete: unknown, never "deleted" and never a refusal
+    expect(readDeleteProblem(api(404, 'invalid_response', { mayHaveBeenApplied: true }))).toBe('unknown');
     expect(readDeleteProblem(api(403, 'forbidden'))).toBe('forbidden');
     expect(readDeleteProblem(api(403, 'env_scope_denied'))).toBe('forbidden');
     expect(readDeleteProblem(api(403, 'insufficient_scope'))).toBe('forbidden');

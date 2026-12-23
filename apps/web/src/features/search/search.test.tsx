@@ -235,7 +235,9 @@ describe('role-aware actions', () => {
     const option = await screen.findByRole('option', { name: /Тишина для gateway/ });
     fireEvent.click(option);
     await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/maintenance'); });
-    expect(app.app.router.state.location.search).toEqual({ service: 's-gw-prod', hours: '1' });
+    expect(app.app.router.state.location.search).toEqual({ service: 's-gw-prod', hours: 1 });
+    // T-409: the hours go into the address as a plain number, never quoted (hours=%221%22)
+    expect(app.app.router.state.location.searchStr).toBe('?service=s-gw-prod&hours=1');
   });
 
   it('offeredActions: deny by default for an unknown role, nothing without a service for the contextual ones', () => {
@@ -452,7 +454,7 @@ describe('palette actions lead to registered routes', () => {
             const opens = access === undefined || access.kind !== 'role' || (hasRole(role, access.minRole) && (access.unrestrictedScope !== true || unrestrictedScope));
             expect(opens, `${label}: ${to} is closed to this member`).toBe(true);
             if (action.id.startsWith('silence:')) {
-              expect(action.target).toEqual({ to: '/maintenance', search: { service: service.id, hours: '1' } });
+              expect(action.target).toEqual({ to: '/maintenance', search: { service: service.id, hours: 1 } });
               // the maintenance page accepts exactly this preset
               expect(readPreset(search)).toEqual({ serviceId: service.id, hours: 1 });
             } else {

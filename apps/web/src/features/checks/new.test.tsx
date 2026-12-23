@@ -122,6 +122,36 @@ describe('/checks/new: the service picker', () => {
     expect(form.calls.tests[0]).toMatchObject({ service_id: AUTH.id });
   });
 
+  it.each([['succeeds', false], ['fails', true]] as const)('T-390: the picker is disabled while the embedded form saves (the save %s)', async (_, fails) => {
+    const form = createFakeCheckFormSource({ services: ALL });
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const slow: typeof form = {
+      ...form,
+      create: async (...args) => {
+        await held;
+        if (fails) throw new ApiError({ code: 'validation_failed', status: 400, message: 'no' });
+        return form.create(...args);
+      },
+    };
+    const app = await renderProbe(<NewCheckView source={slow} services={createFakeServicePickSource(ALL.map(pickOf))} backTo={ALL_CHECKS_PATH} now={CLOCK} />, OWNER);
+    await choose('auth');
+    fireEvent.change(await pathField(), { target: { value: '/health' } });
+    const select = await picker();
+    expect(select.disabled).toBe(false);
+    await testAndSave();
+    await waitFor(() => { expect(select.disabled).toBe(true); });
+    release();
+    if (fails) {
+      // refused: the form stays with its message, and another service may be chosen again
+      await waitFor(() => { expect(select.disabled).toBe(false); });
+      expect(app.app.router.state.location.pathname).not.toBe(ALL_CHECKS_PATH);
+    } else {
+      await waitFor(() => { expect(app.app.router.state.location.pathname).toBe(ALL_CHECKS_PATH); });
+      expect(form.calls.creates).toHaveLength(1);
+    }
+  });
+
   it('from the overview, Cancel and the crumb lead back to the overview', async () => {
     const { app } = await mount({ backTo: OVERVIEW_PATH });
     const crumb = await screen.findByRole('link', { name: 'К обзору' });

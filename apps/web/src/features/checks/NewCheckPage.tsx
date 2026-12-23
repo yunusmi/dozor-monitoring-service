@@ -5,7 +5,7 @@ import { Select } from '@dozor/ui/select';
 import { ArrowLeft } from '@phosphor-icons/react/dist/ssr/ArrowLeft';
 import { SquaresFour } from '@phosphor-icons/react/dist/ssr/SquaresFour';
 import { Link, useRouterState } from '@tanstack/react-router';
-import { useQuery } from '@tanstack/react-query';
+import { useIsMutating, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useApi, useSession } from '../../app/public';
 import { isForbidden } from '../services/useServices';
@@ -53,6 +53,9 @@ export function NewCheckView({ source, services, backTo, now }: NewCheckProps) {
     retry: retryRead,
   });
   const offered = useMemo(() => pickable(company, list.data ?? []), [company, list.data]);
+  // T-390: while the embedded form saves, another service would unmount it mid-save (a new draft, a lost outcome, a second key).
+  // The form's save is the only mutation of this screen; any other running one keeps the picker still too, which is the safe side.
+  const saving = useIsMutating() > 0;
 
   if (!allowed) return <ErrorScreen kind="forbidden" />;
 
@@ -79,7 +82,7 @@ export function NewCheckView({ source, services, backTo, now }: NewCheckProps) {
         <div className="chk-pick">
           <Field label={t('pickLabel')} hint={t('pickHint')} required>
             {(c) => (
-              <Select {...c} name="service" value={serviceId} onChange={(e) => { setPick(e.target.value); }}>
+              <Select {...c} name="service" value={serviceId} disabled={saving} onChange={(e) => { setPick(e.target.value); }}>
                 <option value="" disabled>{t('pickPlaceholder')}</option>
                 {offered.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </Select>

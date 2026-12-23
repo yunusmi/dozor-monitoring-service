@@ -91,6 +91,8 @@ export function OverrideList({ source, scheduleId, rows, failed, onRetry, now, c
     if (done > 0) headingRef.current?.focus();
   }, [done]);
 
+  const note = outcome?.tone === 'note' ? outcome.key : null;
+
   let body;
   if (failed) {
     body = (
@@ -131,9 +133,9 @@ export function OverrideList({ source, scheduleId, rows, failed, onRetry, now, c
     <section className="oncall-card oncall-card-wide" aria-label={t('layerOverrides')}>
       <span className="oncall-kicker" tabIndex={-1} ref={headingRef}>{t('layerOverrides')}</span>
       {body}
-      {outcome !== null && (outcome.tone === 'note'
-        ? <p role="status" className="oncall-quiet">{t(outcome.key)}</p>
-        : <p role="alert" className="oncall-problem">{t(outcome.key)}</p>)}
+      {/* the live region of a note is always mounted (a region that appears with its text is often not read); empty, it takes no room */}
+      <p role="status" className={note === null ? 'dz-sr-only' : 'oncall-quiet'}>{note === null ? '' : t(note)}</p>
+      {outcome?.tone === 'problem' && <p role="alert" className="oncall-problem">{t(outcome.key)}</p>}
       <Dialog
         open={target !== null}
         onClose={() => { if (!busy) setTarget(null); }}

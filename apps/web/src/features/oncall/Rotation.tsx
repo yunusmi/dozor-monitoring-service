@@ -1,7 +1,9 @@
+import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
 import { ArrowLeft } from '@phosphor-icons/react/dist/ssr/ArrowLeft';
 import { ArrowRight } from '@phosphor-icons/react/dist/ssr/ArrowRight';
 import { DotsSixVertical } from '@phosphor-icons/react/dist/ssr/DotsSixVertical';
+import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { X } from '@phosphor-icons/react/dist/ssr/X';
 import { MAX_LAYER_MEMBERS } from './contract';
 import { useEffect, useId, useRef, useState, type DragEvent } from 'react';
@@ -133,6 +135,7 @@ export function Rotation({ heading, members, nameOf, hint, canEdit, problem, bus
     setOver(null);
   };
   const keys = chipKeys(draft);
+  const warning = problem !== null && dirty && !problem.blocking ? problem.text : null;
 
   return (
     <div className="oncall-rotation">
@@ -174,7 +177,12 @@ export function Rotation({ heading, members, nameOf, hint, canEdit, problem, bus
       <p role="status" className="dz-sr-only">{announce}</p>
       {replaced && canEdit && <p role="alert" className="oncall-problem">{t('orderReplaced')}</p>}
       {dirty && canEdit && <span className="oncall-quiet">{t('rotationNow')}</span>}
-      {problem !== null && dirty && <p role="alert" className="oncall-problem">{problem.text}</p>}
+      {problem !== null && dirty && problem.blocking && <p role="alert" className="oncall-problem">{problem.text}</p>}
+      {/* A problem the screen is not sure of is a warning (Save stays enabled), not an error: a quiet notice in a polite live region that
+          stays mounted (a region that appears with its text is often not read); empty, it is visually hidden and takes no gap. */}
+      <div role="status" className={warning === null ? 'dz-sr-only' : undefined}>
+        {warning !== null && <Banner tone="notice" icon={<Warning size={20} />} title={warning} />}
+      </div>
       {canEdit && dirty && (
         <div className="oncall-rotation-actions">
           <Button variant="ghost" onClick={reset} disabled={busy}>{t('resetOrder')}</Button>

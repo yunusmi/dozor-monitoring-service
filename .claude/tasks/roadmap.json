@@ -16686,7 +16686,7 @@
         "apps/api/src/modules/public/README.md",
         "apps/api/src/modules/auth/settings.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "channel test e-mail holds at most its own share of mailer sends",
         "the startup check counts it so the shares of auth, status-page and channel-test mail fit the mailer",

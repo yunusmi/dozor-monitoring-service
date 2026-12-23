@@ -16574,7 +16574,9 @@
         "apps/web/src/features/auth/*.test.tsx",
         "apps/web/src/features/imports/messages.ts",
         "apps/web/src/features/imports/imports.test.tsx",
-        "apps/web/src/features/onboarding/DiscoveredCard.tsx"
+        "apps/web/src/features/onboarding/DiscoveredCard.tsx",
+        "apps/web/src/features/alerting/chatProof.ts",
+        "apps/web/src/features/alerting/NotificationsPage.tsx"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

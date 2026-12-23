@@ -15771,19 +15771,33 @@
         "packages/database/src/models/ops/recorded.ts",
         "apps/worker/src/notifier/account/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "outbox_kind_check allows ownership_email and telegram_moved_email; CHECKs pin each payload: ownership_email {v, recipient in (previous_owner,new_owner), previousOwnerId, newOwnerId, locale in (ru,en)}; telegram_moved_email {v, userId, locale} (no Telegram id, no address)",
         "OUTBOX_KINDS has both; up/down/up tested with the catalog recorded",
         "the worker reads addresses, names and the company name at send time and sends RU/EN letters; telegram_moved_email says Telegram was unlinked from the account because it was linked to another Dozor account, with no Telegram id and no other account named",
         "deploy order migration, worker, API documented; targeted DB tests green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged eb5e06aa; worker 1515, database 634, DB integration migrations+catalog+models filtered 229, account.integration 8/8, invite.integration 4/4, up/down/up script OK, account 25/25 after fix"
+      ],
+      "review": "reviewer APPROVED (bidi/zero-width strip fixed in review; minors in docs/MINORS.md)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T12:06:26.667Z"
+      "claimedAt": "2026-12-23T12:06:26.667Z",
+      "verification": {
+        "gate": null,
+        "waived": "next main gate covers this merge; full DB batch run planned for 0004-17..0004-20",
+        "review": "reviewer APPROVED (bidi/zero-width strip fixed in review; minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T12:57:53.040Z"
+      }
     },
     {
       "id": "T-428",

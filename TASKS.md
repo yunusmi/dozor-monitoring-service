@@ -282,7 +282,6 @@
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 | T-420 | Ownership transfer hardening (owner answer Q-135, 2026-12-23; found during T-383): the transfer asks for the second factor or the password, both the old and the new owner get an e-mail through the ou… | backend | T-383 | 🔍 IN_REVIEW |  |  |
 | T-425 | E-mail the previous account when its Telegram moves to another Dozor account (owner answer Q-136, 2026-12-23; found during T-371) | backend | T-371, T-427 | ⬜ TODO |  |  |
-| T-426 | Check failure texts for auth_failed and forbidden: RU/EN user text 'доступ запрещён (401/403): проверьте или обновите токен' in the web check views and the alert template {{check.error}} (found durin… | frontend | T-419 | 🔍 IN_REVIEW |  |  |
 | T-429 | On-call: edit the schedule handover (weekday and time) without re-creating the schedule (found during T-387 review; BUSINESS_LOGIC 5 lists 'время передачи' with the layer settings; blocked by owner q… | backend | T-387 | ⛔ BLOCKED |  | owner question Q-139 (how the rotation anchor moves when the handover changes) |
 | T-430 | Wire the account mail sender into the worker (found during T-427): NotifierDeps.accountMail and the consumer handler in notifier/core/index.ts, AccountMailSender built in worker.ts senders() when e-m… | backend | T-427, T-372 | ⬜ TODO |  |  |
 | T-431 | Alert templates fill {{check.error}} (found during T-426; the handoff template variables list check.error, the notifier never sets it): load the failing check's latest error and kind with the inciden… | backend | T-426 | ⬜ TODO |  |  |
@@ -416,7 +415,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 67 — `tasks.mjs render --scope all`
+Closed: 68 — `tasks.mjs render --scope all`
 
 ## Open questions
 

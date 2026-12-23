@@ -28,11 +28,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.dozor.R
@@ -146,6 +149,9 @@ private fun ServiceRow(item: ServiceItem, selected: Boolean, onClick: () -> Unit
     val sub = listOfNotNull(ServiceTypes.label(item.type), item.ownerTeam).joinToString(" \u00b7 ")
     Row(
         Modifier
+            // Every row (selected or not) reaches s3 past the list and pads its content back by s3: the content stays where M3 has
+            // it, and the highlight of the selected row has room around it without shifting the row sideways.
+            .bleed(DozorSpacing.s3)
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             // T-404: the service shown next to the list (tablets) is marked as in M12; phones never pass a selection.
@@ -161,7 +167,7 @@ private fun ServiceRow(item: ServiceItem, selected: Boolean, onClick: () -> Unit
                 contentDescription = "${item.name}, $state"
                 if (selected) this.selected = true
             }
-            .padding(vertical = DozorSpacing.s4, horizontal = if (selected) DozorSpacing.s3 else 0.dp),
+            .padding(vertical = DozorSpacing.s4, horizontal = DozorSpacing.s3),
         horizontalArrangement = Arrangement.spacedBy(DozorSpacing.s4 + DozorSpacing.s1),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -172,4 +178,28 @@ private fun ServiceRow(item: ServiceItem, selected: Boolean, onClick: () -> Unit
         }
         Text(state, style = Dozor.type.caption.copy(fontSize = 13.sp), color = item.health.textColor())
     }
+}
+
+/** Measures the element [horizontal] wider on both sides and places it that far to the left: it overhangs its parent by as much. */
+private fun Modifier.bleed(horizontal: Dp): Modifier = layout { measurable, constraints ->
+    val extra = horizontal.roundToPx()
+    val parentMax = if (constraints.hasBoundedWidth) constraints.maxWidth else null
+    val placeable = measurable.measure(
+        constraints.copy(
+            minWidth = RowBleed.widened(constraints.minWidth, extra),
+            maxWidth = parentMax?.let { RowBleed.widened(it, extra) } ?: Constraints.Infinity,
+        ),
+    )
+    layout(RowBleed.reported(placeable.width, constraints.minWidth, parentMax, extra), placeable.height) {
+        placeable.place(-extra, 0)
+    }
+}
+
+/** The width arithmetic of [bleed], in pixels. */
+internal object RowBleed {
+    /** A bound of the parent, widened by [extra] on both sides. */
+    fun widened(bound: Int, extra: Int): Int = bound + 2 * extra
+
+    /** What the element tells its parent: its width less both overhangs, within the parent's bounds ([max] null: unbounded). */
+    fun reported(measured: Int, min: Int, max: Int?, extra: Int): Int = (measured - 2 * extra).coerceIn(min, max ?: Int.MAX_VALUE)
 }

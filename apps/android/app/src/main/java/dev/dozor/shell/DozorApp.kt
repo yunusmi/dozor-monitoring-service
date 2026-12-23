@@ -14,6 +14,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
@@ -85,6 +86,13 @@ fun DozorApp(container: AppContainer) {
             // The first read of the companies, or a quiet re-read on every entry (a lost membership or a new company is noticed).
             LaunchedEffect(s.user.id) { companies.ensureLoaded() }
             val signOut = { scope.launch { container.session.signOut() }; Unit }
+            // The shell leaves the composition while M8 (from the profile) or the 2FA setup covers it; its saved state (tab, open
+            // incident or service) is kept here, so closing them returns to the Profile tab and not to Incidents. A new company or
+            // account is a new key; the state of the one left is dropped (it would come back if the person switched back).
+            val shellStates = rememberSaveableStateHolder()
+            val shellKey = ShellStateKey.of(s.user.id, (companyState as? CompanyState.Ready)?.company?.id)
+            val shellKeys = remember { ShellStateKey.Tracker() }
+            LaunchedEffect(shellKey) { shellKeys.enter(shellKey)?.let(shellStates::removeState) }
             val lost = notice as? CompanyNotice.Lost
             if (lost != null) CompanyLostDialog(lost, onDismiss = companies::consumeNotice)
             if (mfaSetupRun > 0) {
@@ -137,28 +145,47 @@ fun DozorApp(container: AppContainer) {
                             } else {
                                 // A new company is a new shell: tabs, open screens and view models (keyed by the company too) start afresh.
                                 key(ready?.company?.id) {
-                                    MainShell(
-                                        user = s.user,
-                                        company = ready?.company,
-                                        companies = ready?.companies.orEmpty(),
-                                        onPickCompany = { id -> scope.launch { companies.select(id) } },
-                                        incidents = container.incidents,
-                                        deps = container.shellDeps,
-                                        clock = container.clock,
-                                        onOpenMfaSetup = { mfaSetupRun += 1 },
-                                        onSignOut = signOut,
-                                        serverHost = serverHost,
-                                        onOpenTestAlert = {
-                                            testAlertRun += 1
-                                            testAlertOpen = true
-                                        },
-                                    )
+                                    shellStates.SaveableStateProvider(shellKey) {
+                                        MainShell(
+                                            user = s.user,
+                                            company = ready?.company,
+                                            companies = ready?.companies.orEmpty(),
+                                            onPickCompany = { id -> scope.launch { companies.select(id) } },
+                                            incidents = container.incidents,
+                                            deps = container.shellDeps,
+                                            clock = container.clock,
+                                            onOpenMfaSetup = { mfaSetupRun += 1 },
+                                            onSignOut = signOut,
+                                            serverHost = serverHost,
+                                            onOpenTestAlert = {
+                                                testAlertRun += 1
+                                                testAlertOpen = true
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+/** Which saved state of [MainShell] is shown: one per account and company (no company: an empty id). */
+internal object ShellStateKey {
+    fun of(userId: String, companyId: String?): String = "shell|$userId|${companyId.orEmpty()}"
+
+    /** Remembers the key in use; entering another one hands back the one left, whose saved state is dropped. */
+    class Tracker {
+        private var current: String? = null
+
+        /** Enters [key]; returns the key left behind, or null (the first key, or the same one again). */
+        fun enter(key: String): String? {
+            val left = current?.takeIf { it != key }
+            current = key
+            return left
         }
     }
 }

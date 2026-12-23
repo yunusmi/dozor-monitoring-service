@@ -518,6 +518,7 @@
     <string name="status_page_forbidden">В тексте есть недопустимые символы</string>
     <string name="status_page_published">Статус-страница обновлена</string>
     <string name="status_page_refused">Не опубликовано: %1$s</string>
+    <string name="status_page_refused_state">инцидент не попадает ни на одну статус-страницу. Страницы показывают только продакшен и только добавленные на них сервисы; окружение инцидента также могло уйти в архив.</string>
     <string name="status_page_unknown">Сервер не ответил. Обновление могло уже появиться на странице; повторная отправка того же текста не опубликует его дважды.</string>
     <string name="status_page_retry_hint">Текст сохранён, его можно отправить ещё раз.</string>
     <string name="spark_open">Ответ проверки, последние 30 мин</string>

@@ -961,16 +961,36 @@ describe('the last failure of an incident (T-431)', () => {
     expect(await failureIn(c, c.orgId, incidentId)).toEqual({ checkError: 'forbidden', checkKind: 'http' });
   });
 
-  it('the lookback: a failure exactly LAST_FAILURE_LOOKBACK_S before the start is read, one a millisecond older is not', async () => {
+  it('the window ends at the resolution: a failure exactly LAST_FAILURE_LOOKBACK_S before it is read, one a millisecond older is not', async () => {
     const now = await databaseNow();
     const c = await createCompany(app, 1);
     const check = c.checkIds[0]!;
-    const started = now - 10 * MINUTE;
-    const incidentId = await openIncident(c, check, started);
-    await result(c, { checkId: check, at: started - LOOKBACK_MS - 1, outcome: 'fail', error: 'too old' });
+    // open for three days, resolved an hour ago: the window is one lookback before the resolution, not before the start
+    const incidentId = await openIncident(c, check, now - 3 * 24 * 60 * MINUTE);
+    const end = now - 60 * MINUTE;
+    await app.tenant(c.orgId, async ({ query }) =>
+      query("UPDATE incidents SET status = 'resolved', resolved_at = $3 WHERE org_id = $1 AND id = $2", [c.orgId, incidentId, new Date(end)]),
+    );
+    await result(c, { checkId: check, at: now - 3 * 24 * 60 * MINUTE - MINUTE, outcome: 'fail', error: 'the opening failure' });
+    await result(c, { checkId: check, at: end - LOOKBACK_MS - 1, outcome: 'fail', error: 'too old' });
     expect(await failureIn(c, c.orgId, incidentId)).toEqual({ checkError: null, checkKind: 'http' });
-    await result(c, { checkId: check, at: started - LOOKBACK_MS, outcome: 'fail', error: 'at the bound' });
+    await result(c, { checkId: check, at: end - LOOKBACK_MS, outcome: 'fail', error: 'at the bound' });
     expect(await failureIn(c, c.orgId, incidentId)).toEqual({ checkError: 'at the bound', checkKind: 'http' });
+  });
+
+  it('an incident open longer than the lookback: only failures within one lookback before now; none there leaves check.error empty', async () => {
+    const now = await databaseNow();
+    const c = await createCompany(app, 1);
+    const check = c.checkIds[0]!;
+    const started = now - 3 * 24 * 60 * MINUTE;
+    const incidentId = await openIncident(c, check, started);
+    // failures at the start and just outside the window (the read runs a moment after `now`, so the margins are minutes)
+    await result(c, { checkId: check, at: started - MINUTE, outcome: 'fail', error: 'the opening failure' });
+    await result(c, { checkId: check, at: started + MINUTE, outcome: 'fail', error: 'auth_failed' });
+    await result(c, { checkId: check, at: now - LOOKBACK_MS - 5 * MINUTE, outcome: 'fail', error: 'outside the window' });
+    expect(await failureIn(c, c.orgId, incidentId)).toEqual({ checkError: null, checkKind: 'http' });
+    await result(c, { checkId: check, at: now - LOOKBACK_MS + 5 * MINUTE, outcome: 'fail', error: 'within the window' });
+    expect(await failureIn(c, c.orgId, incidentId)).toEqual({ checkError: 'within the window', checkKind: 'http' });
   });
 
   it('a push of the incident carries the denial in the language of the member, read under the grants and RLS of dozor_app', async () => {

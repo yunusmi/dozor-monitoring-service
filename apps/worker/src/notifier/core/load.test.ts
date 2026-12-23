@@ -202,11 +202,16 @@ describe('loadIncident: the last failure of the check (T-431)', () => {
     expect(flat(statements[0]?.sql ?? '')).toMatch(/WHERE i\.org_id = \$1 AND i\.id = \$2$/);
   });
 
-  it('the latest failure: outcome fail only, of the root check in the incident env, the newest in [started_at - lookback, resolved_at or now]', () => {
+  it('the latest failure: outcome fail only, of the root check in the incident env, the newest in [greatest(started_at, end) - lookback, end]', () => {
     const sql = flat(LAST_FAILURE_JOINS);
     expect(sql).toContain('LEFT JOIN LATERAL ( SELECT r.error FROM check_results_of_org r');
     expect(sql).toContain("r.org_id = i.org_id AND r.check_id = i.root_check_id AND r.env_id = i.env_id AND r.outcome = 'fail'");
-    expect(sql).toContain(`r.time >= i.started_at - make_interval(secs => ${String(LAST_FAILURE_LOOKBACK_S)}) AND r.time <= coalesce(i.resolved_at, now())`);
+    // at most one lookback before the end (resolved_at or now), never before started_at - lookback; the bounds are plain values in the
+    // view (a subquery that is not folded back), so they reach the index condition
+    expect(sql).toContain(
+      `CROSS JOIN LATERAL ( SELECT greatest(i.started_at, coalesce(i.resolved_at, now())) - make_interval(secs => ${String(LAST_FAILURE_LOOKBACK_S)}) AS from_at, coalesce(i.resolved_at, now()) AS to_at OFFSET 0 ) lw`,
+    );
+    expect(sql).toContain('AND r.time >= lw.from_at AND r.time <= lw.to_at ORDER BY');
     // one sort key: the ordered index scan stops at the first row (no sort over the window)
     expect(sql).toContain('ORDER BY r.time DESC LIMIT 1 ) lf ON true');
     // the kind of the check, of the same company; a deleted check leaves the error and no kind

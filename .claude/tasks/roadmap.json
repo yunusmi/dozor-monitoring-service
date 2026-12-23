@@ -17036,7 +17036,7 @@
         "apps/web/src/features/alerting/**",
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "T-451 one allowed port reads singular in ru and en, stale comment at messages.ts:207 fixed",
         "T-433 chat-proof expiry text says 'код'",
@@ -17069,7 +17069,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "T-441 retry label names both re-reads",
         "T-442 delete dialog re-read does not lock the dialog",

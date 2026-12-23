@@ -49,17 +49,27 @@ export function renderAuthMail(mail: AuthMail): { subject: string; text: string 
   }
 }
 
+/** A sender that also tells when a send has settled: the send slots of mail-gate.ts count with it (T-434). */
+export interface TrackedAuthMailer extends AuthMailer {
+  /** Sends; resolves when the send has settled (a failure is logged here), never rejects. */
+  deliver(mail: AuthMail): Promise<void>;
+}
+
 /** Sends through the one mailer of the process (modules/mail, T-251); a send runs in the background. */
-export class SmtpAuthMailer implements AuthMailer {
+export class SmtpAuthMailer implements TrackedAuthMailer {
   constructor(
     private readonly transport: SmtpTransport,
     private readonly logger: Logger,
   ) {}
 
   send(mail: AuthMail): void {
+    void this.deliver(mail);
+  }
+
+  deliver(mail: AuthMail): Promise<void> {
     const { subject, text } = renderAuthMail(mail);
     const messageId = `<auth-${randomUUID()}@${this.transport.domain}>`;
-    this.transport.mailer.send({ to: mail.to, subject, text, messageId, kind: 'auth' }).then(
+    return this.transport.mailer.send({ to: mail.to, subject, text, messageId, kind: 'auth' }).then(
       () => undefined,
       (error: unknown) => {
         const code = error instanceof MailerError ? error.code : 'unknown';
@@ -70,17 +80,34 @@ export class SmtpAuthMailer implements AuthMailer {
 }
 
 /** No SMTP_URL: nothing is sent; the kind of the mail is logged so that a stand shows why no code arrived. */
-export class UnconfiguredAuthMailer implements AuthMailer {
+export class UnconfiguredAuthMailer implements TrackedAuthMailer {
   constructor(private readonly logger: Logger) {}
 
   send(mail: AuthMail): void {
     this.logger.warn('auth.mail_not_configured', { kind: mail.kind });
   }
+
+  deliver(mail: AuthMail): Promise<void> {
+    this.send(mail);
+    return Promise.resolve();
+  }
 }
 
 /** The sender of sign-in mail on the mailer of the process (SMTP_MAILER of modules/mail; null without SMTP_URL). */
-export function createAuthMailer(transport: SmtpTransport | null, logger: Logger): AuthMailer {
+export function createAuthMailer(transport: SmtpTransport | null, logger: Logger): TrackedAuthMailer {
   return transport === null ? new UnconfiguredAuthMailer(logger) : new SmtpAuthMailer(transport, logger);
+}
+
+/**
+ * The delivery of a sender for the gate: the tracked senders of this file report when a send settled; any other sender (tests pass
+ * their own) counts as settled once `send` returned.
+ */
+export function deliveryOf(mailer: AuthMailer): (mail: AuthMail) => Promise<void> {
+  if (mailer instanceof SmtpAuthMailer || mailer instanceof UnconfiguredAuthMailer) return (mail) => mailer.deliver(mail);
+  return (mail) => {
+    mailer.send(mail);
+    return Promise.resolve();
+  };
 }
 
 /**

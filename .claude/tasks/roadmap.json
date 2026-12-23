@@ -15293,24 +15293,23 @@
       "title": "Web K1 shows the outcomes of a test through an agent (found during T-410): the agent location no longer answers 409 invalid_state; show agent_offline, timeout, busy, unsupported, agent_error, secret_missing and the run_from/env_id refusals",
       "agent": "frontend",
       "model": "sonnet",
-      "deps": [
-        "T-410"
-      ],
+      "deps": [],
       "owns": [
         "apps/web/src/features/checks/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "fake and messages follow the T-410 answers",
         "RU/EN texts",
-        "tests"
+        "tests",
+        "branched from feat/T-410-agent-check-test; merged after T-410"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T10:25:13.662Z"
     }
   ]
 }

@@ -7409,7 +7409,10 @@
         "T-050"
       ],
       "owns": [
-        "packages/database/migrations/**"
+        "packages/database/migrations/0004-21*",
+        "packages/database/src/models/ops/recorded.ts",
+        "packages/database/src/models/ops/access.ts",
+        "apps/worker/src/incidents/store.ts"
       ],
       "status": "TODO",
       "acceptance": [
@@ -13861,9 +13864,12 @@
       "owns": [
         "apps/api/src/modules/public/**",
         "apps/worker/src/notifier/status/**",
-        "packages/contracts/src/public/**"
+        "packages/contracts/src/public/**",
+        "apps/api/src/modules/telegram/telegram.controller.ts",
+        "apps/api/src/modules/telegram/README.md",
+        "packages/crypto/src/keyring/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "subscribe, confirm and unsubscribe by Telegram (shared bot, T-372) and webhook",
         "updates delivered",
@@ -13873,8 +13879,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T13:55:42.291Z"
     },
     {
       "id": "T-382",
@@ -15543,7 +15549,8 @@
         "apps/api/src/modules/orgs/**",
         "packages/contracts/src/orgs/**",
         "apps/web/src/features/company/**",
-        "apps/api/src/app/idempotency*"
+        "apps/api/src/app/idempotency*",
+        "packages/contracts/src/endpoint-table.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -15906,7 +15913,8 @@
       "evidence": [],
       "review": null,
       "blockers": [
-        "owner question Q-139 (how the rotation anchor moves when the handover changes)"
+        "owner question Q-139 (how the rotation anchor moves when the handover changes)",
+        "Q-142: the Q-139 rule (past shifts not redrawn) needs a rotation-epoch table, an engine change and all schedule readers; without schema the past redraws (like Q-140)"
       ],
       "retries": 0,
       "claimedBy": "backend",
@@ -15925,20 +15933,36 @@
       ],
       "owns": [
         "apps/worker/src/notifier/core/index.ts",
-        "apps/worker/src/worker.ts"
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/worker.account-mail.test.ts",
+        "apps/worker/src/notifier/core/index.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "ownership_email and telegram_moved_email rows are sent by a worker with e-mail configured",
         "without e-mail they wait like invite rows",
         "a wiring test"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 97ea6706; worker notifier+worker 700/700, typecheck clean, check-diff OK"
+      ],
+      "review": "reviewer a98dfb8b9d4b0009a: APPROVED",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T13:51:12.486Z"
+      "claimedAt": "2026-12-23T13:51:12.486Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate batched after the merge wave (RAM)",
+        "review": "reviewer a98dfb8b9d4b0009a: APPROVED",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T14:19:19.886Z"
+      }
     },
     {
       "id": "T-431",
@@ -16046,7 +16070,7 @@
       "owns": [
         "apps/web/src/features/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the flow from the G3 form",
         "expiry and attempts shown",

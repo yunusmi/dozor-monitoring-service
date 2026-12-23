@@ -8,10 +8,14 @@
 //     2. decided check_rounds past the results retention (keeping the newest the engine may read);
 //     3. heartbeat_runs past their window (keeping what the heartbeat sweep reads);
 //     4. ack tokens and invites ended more than 90 days ago (Q-62);
-//   then the environments archived more than 30 days ago (Q-65): their per-environment secret values (one a read without a lock
-//   confirmed empty is remembered with its archived_at and not visited again, T-330);
+//     5. as dozor_system, naming the company in every statement (T-329, migration 0004-19): audit entries older than 365 days (Q-62),
+//        the newest agents.trafficDep entry of each pair kept;
+//   then the environments archived more than 30 days ago (Q-65): their per-environment secret values and, since T-329, their deploys
+//   (one a read without a lock confirmed empty is remembered with its archived_at and not visited again, T-330);
 //   then, as dozor_system across companies and accounts (T-358, migration 0004-06), the idempotency keys an hour past their expiry
-//   (params.ts IDEMPOTENCY_KEYS_GRACE_MS), each table at most `stepsPerTask` statements of `rowsPerStatement` keys per tick.
+//   (params.ts IDEMPOTENCY_KEYS_GRACE_MS), and (T-329, migration 0004-19) the account tokens that ended more than 90 days ago; each table
+//   at most `stepsPerTask` statements of `rowsPerStatement` per tick. The outbox is never pruned (Q-141: finished rows are kept forever).
+// Audit rows (T-329, Q-62 item 5, source `system`): one per incident closed and one per purge step that deleted something (tasks.ts).
 // Two workers at the same time walk the same companies (they do not split the work); that is safe, never doing a thing twice, because
 // every rule is evaluated again by the statement that changes the row (statements.ts). Most statements lock FOR UPDATE / FOR NO KEY UPDATE
 // SKIP LOCKED; the deletes of heartbeat_runs and of the idempotency keys cannot (their role has no UPDATE right, which a row lock needs):
@@ -22,14 +26,13 @@
 // go on past `stepsPerTask` while the budget lasts. A stop ends the tick after the step in flight; the cursor stays at the last company
 // finished (the company the stop cut is taken again, T-330), and the archived environments are not listed after a stop.
 // Wired by T-260 into worker.ts (runs with the scheduler).
-// The janitor reads audit_log times and never writes or deletes an audit row. Every cutoff comes from the clock of the database, read
-// once per tick: a slow tick only deletes less, never more.
+// Every cutoff comes from the clock of the database, read once per tick: a slow tick only deletes less, never more.
 import { performance } from 'node:perf_hooks';
 import { uuidv7, type AppDatabase, type SystemDatabase } from '@dozor/database/client';
 import { z } from 'zod';
 import type { Logger } from '../../logger.ts';
 import { checkJanitorParams, type JanitorParams } from './params.ts';
-import { ARCHIVED_ENVS_SQL, CLOCK_SQL, COMPANIES_SQL } from './statements.ts';
+import { ACCOUNT_TOKEN_TABLES, type AccountTokenTable, ARCHIVED_ENVS_SQL, CLOCK_SQL, COMPANIES_SQL } from './statements.ts';
 import {
   closeOrphanPage,
   closeOverAgePage,
@@ -38,7 +41,9 @@ import {
   MAX_ROWS_PER_STATEMENT,
   type OrphanPage,
   pruneAccountIdempotencyKeys,
+  pruneAccountTokens,
   pruneAckTokens,
+  pruneAuditLog,
   pruneHeartbeatRuns,
   pruneIdempotencyKeys,
   pruneInvites,
@@ -98,7 +103,9 @@ export type Task =
   | 'invites'
   | 'archived_env'
   | 'idempotency_keys'
-  | 'account_idempotency_keys';
+  | 'account_idempotency_keys'
+  | 'audit_log'
+  | AccountTokenTable['task'];
 
 export interface JanitorReport {
   readonly companies: number;
@@ -112,9 +119,15 @@ export interface JanitorReport {
   readonly ackTokens: number;
   readonly invites: number;
   readonly secretValues: number;
+  /** Deploys of archived environments deleted (T-329). */
+  readonly deploys: number;
   /** Expired idempotency keys of companies (idempotency_keys) and of accounts (account_idempotency_keys) deleted (T-358). */
   readonly idempotencyKeys: number;
   readonly accountIdempotencyKeys: number;
+  /** Ended sessions, refresh tokens, password reset tokens, pairing codes and e-mail codes deleted, all tables (T-329). */
+  readonly accountTokens: number;
+  /** Audit entries older than the retention deleted (T-329). */
+  readonly auditLog: number;
   /** Steps that threw (logged; tried again on a later pass). */
   readonly failed: number;
 }
@@ -228,8 +241,11 @@ export class Janitor {
       ackTokens: 0,
       invites: 0,
       secretValues: 0,
+      deploys: 0,
       idempotencyKeys: 0,
       accountIdempotencyKeys: 0,
+      accountTokens: 0,
+      auditLog: 0,
       failed: 0,
     };
     const now = await this.#db.system(async (query) => ClockRow.parse((await query(CLOCK_SQL))[0]).now_at.getTime());
@@ -239,6 +255,7 @@ export class Janitor {
     const tokensCutoff = new Date(now - p.endedTokensRetentionMs);
     const envCutoff = new Date(now - p.archivedEnvPurgeAfterMs);
     const keysCutoff = new Date(now - p.idempotencyKeysGraceMs);
+    const auditCutoff = new Date(now - p.auditLogRetentionMs);
 
     // Companies page by page after the cursor until the budget is spent, a stop is asked for, or a short page ends the pass. The cursor
     // moves to each company as it is visited: a spent budget or a stop leaves it at the last one, so the next tick goes on after it and
@@ -255,7 +272,7 @@ export class Janitor {
           visitedAll = false;
           break;
         }
-        await this.#company(c, orgId, p, { roundsCutoff, runsCutoff, tokensCutoff });
+        await this.#company(c, orgId, p, { roundsCutoff, runsCutoff, tokensCutoff, auditCutoff });
         // A stop that came while the company ran may have cut its tasks: the cursor stays before it, and the next start takes it again
         // (every step is idempotent), also when it was the last company of a short page (T-330).
         if (this.#stopRequested) {
@@ -296,15 +313,16 @@ export class Janitor {
         c,
         env.orgId,
         'archived_env',
-        (query) => purgeArchivedEnvStep(query, env.orgId, env.id, envCutoff, this.#rows),
+        (query) => purgeArchivedEnvStep(query, env.orgId, env.id, envCutoff, this.#rows, this.#newId),
         (step) => {
           // null: not archived that long any more, or a restore holds it; looked at again on the next pass
           if (step === null) return false;
-          c.secretValues += step.deleted;
+          c.secretValues += step.secretValues;
+          c.deploys += step.deploys;
           // Remembered only when a read without a lock found no value left (T-330 review): a short page of SKIP LOCKED is no proof, a
           // value held by a transaction that may roll back (the API deleting its secret) would otherwise outlive the purge.
           done = step.empty;
-          return step.deleted === this.#rows;
+          return step.full;
         },
         { envId: env.id },
       );
@@ -314,19 +332,24 @@ export class Janitor {
     await this.#system(c, 'account_idempotency_keys', 'accountIdempotencyKeys', (query) =>
       pruneAccountIdempotencyKeys(query, keysCutoff, this.#rows),
     );
-    if (c.failed > 0 || c.orphansClosed > 0 || c.overAgeClosed > 0 || c.secretValues > 0) this.#logger.info('janitor.tick', { ...c });
+    for (const table of ACCOUNT_TOKEN_TABLES) {
+      await this.#system(c, table.task, 'accountTokens', (query) => pruneAccountTokens(query, table, tokensCutoff, this.#rows));
+    }
+    if (c.failed > 0 || c.orphansClosed > 0 || c.overAgeClosed > 0 || c.secretValues > 0 || c.deploys > 0) this.#logger.info('janitor.tick', { ...c });
     return c;
   }
 
   /**
-   * A delete of dozor_system across companies (T-358), each statement its own transaction, repeated while it comes back full, at most
-   * `stepsPerTask` times and never after a stop. A throw is logged and counted and ends the task for this tick.
+   * A delete of dozor_system (T-358, T-329), each statement its own transaction, repeated while it comes back full, at most `stepsPerTask`
+   * times and never after a stop. Across companies, or (`orgId`) one company that every statement names. A throw is logged and counted
+   * and ends the task for this tick.
    */
   async #system(
     c: Counters,
     task: Task,
-    field: 'idempotencyKeys' | 'accountIdempotencyKeys',
+    field: 'idempotencyKeys' | 'accountIdempotencyKeys' | 'accountTokens' | 'auditLog',
     step: (query: Query) => Promise<number>,
+    orgId?: string,
   ): Promise<void> {
     for (let i = 0; i < this.#steps && !this.#stopRequested; i += 1) {
       let n: number;
@@ -334,7 +357,7 @@ export class Janitor {
         n = await this.#db.system(step);
       } catch (error) {
         c.failed += 1;
-        this.#logger.error('janitor.step_failed', error, { task });
+        this.#logger.error('janitor.step_failed', error, orgId === undefined ? { task } : { orgId, task });
         return;
       }
       c[field] += n;
@@ -377,9 +400,9 @@ export class Janitor {
     c: Counters,
     orgId: string,
     p: JanitorParams,
-    cutoffs: { readonly roundsCutoff: Date; readonly runsCutoff: Date; readonly tokensCutoff: Date },
+    cutoffs: { readonly roundsCutoff: Date; readonly runsCutoff: Date; readonly tokensCutoff: Date; readonly auditCutoff: Date },
   ): Promise<void> {
-    const { roundsCutoff, runsCutoff, tokensCutoff } = cutoffs;
+    const { roundsCutoff, runsCutoff, tokensCutoff, auditCutoff } = cutoffs;
     c.companies += 1;
     // The lifecycle rules of the company, read once per company and tick (in the first step that needs them, its transaction) and kept
     // for the orphans and the age steps: a change of the rules applies from the next tick.
@@ -443,6 +466,9 @@ export class Janitor {
     await this.#prune(c, orgId, 'heartbeat_runs', 'heartbeatRuns', (query) => pruneHeartbeatRuns(query, orgId, runsCutoff, this.#rows));
     await this.#prune(c, orgId, 'ack_tokens', 'ackTokens', (query) => pruneAckTokens(query, orgId, tokensCutoff, this.#rows));
     await this.#prune(c, orgId, 'invites', 'invites', (query) => pruneInvites(query, orgId, tokensCutoff, this.#rows));
+    // T-329: as dozor_system (dozor_app may not delete an audit entry), one company at a time along its index (audit_log_at_idx).
+    if (this.#stopRequested) return;
+    await this.#system(c, 'audit_log', 'auditLog', (query) => pruneAuditLog(query, orgId, auditCutoff, this.#rows), orgId);
   }
 
   /**

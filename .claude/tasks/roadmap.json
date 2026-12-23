@@ -16686,7 +16686,7 @@
         "apps/android/app/src/test/java/dev/dozor/**",
         "apps/android/app/src/main/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "Android unit tests and lint green"
@@ -16806,19 +16806,33 @@
         "apps/api/src/modules/auth/settings.ts",
         "apps/api/src/modules/auth/integration-support.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "POST /me/password answers 429 beyond N successful changes per account and per client per hour (PLACEHOLDER, Q-72)",
         "every change that happens still sends its notice (no cap on the notice)",
         "README Mail abuse notes the account-lane queue can drop letters",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged e1586bbc; me+auth unit 106 on the merged tree, me.integration 23/23 on t448a/b (+3 new, parallel race test 4/4 stable), typecheck/lint clean, check-diff OK"
+      ],
+      "review": "security reviewer APPROVED (3 minors)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T17:54:21.511Z"
+      "claimedAt": "2026-12-23T17:54:21.511Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate runs after the batch of night merges",
+        "review": "security reviewer APPROVED (3 minors)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T18:15:44.703Z"
+      }
     }
   ]
 }

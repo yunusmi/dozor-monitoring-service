@@ -16806,7 +16806,7 @@
         "apps/api/src/modules/auth/settings.ts",
         "apps/api/src/modules/auth/integration-support.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "POST /me/password answers 429 beyond N successful changes per account and per client per hour (PLACEHOLDER, Q-72)",
         "every change that happens still sends its notice (no cap on the notice)",

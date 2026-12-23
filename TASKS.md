@@ -281,7 +281,7 @@
 | T-425 | E-mail the previous account when its Telegram moves to another Dozor account (owner answer Q-136, 2026-12-23; found during T-371) | backend | T-371, T-427 | 🔍 IN_REVIEW |  |  |
 | T-438 | Cluster-wide mail budget in Redis for auth mail (found during T-434 review): the per-process budget becomes shared across API replicas; needs a Redis connection in apps/api (Q-146) | backend | T-434 | ⛔ BLOCKED |  | Q-146: Redis client in apps/api is a new dependency for the package |
 | T-445 | Review minors B6 (owner permission 2026-12-23): Android incident and service polish from docs/MINORS.md (T-395, T-404, T-398, T-405) | mobile |  | 🟡 IN_PROGRESS |  |  |
-| T-448 | Limit successful password changes so the account mail lane cannot be flooded (found during the T-447 review): a successful /me password change resets the attempt counter, so one signed-in account alt… | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-448 | Limit successful password changes so the account mail lane cannot be flooded (found during the T-447 review): a successful /me password change resets the attempt counter, so one signed-in account alt… | backend |  | 🔍 IN_REVIEW |  |  |
 
 ## Phase 2 — Foundation
 

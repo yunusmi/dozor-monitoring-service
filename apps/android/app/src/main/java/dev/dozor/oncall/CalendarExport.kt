@@ -22,38 +22,17 @@ data class CalendarEvent(
     val uid: String,
 )
 
-/** Texts of the export; Russian by default, English for `lang_code` "en" (the string files belong to another task). */
+/**
+ * The format patterns of the event, read by the screen from the string resources (`calendar_title_primary`,
+ * `calendar_title_secondary`, `calendar_description`), so the pure code stays free of Android.
+ */
 data class CalendarTexts(
-    val button: String,
     /** %1$s: schedule name. */
     val titlePrimary: String,
     val titleSecondary: String,
     /** %1$s: schedule name, %2$s: zone. */
     val description: String,
-    val noApp: String,
-    val shareTitle: String,
-) {
-    companion object {
-        val RU = CalendarTexts(
-            button = "В календарь",
-            titlePrimary = "Дежурство: %1\$s",
-            titleSecondary = "Резервное дежурство: %1\$s",
-            description = "Смена в Dozor, расписание «%1\$s», часовой пояс %2\$s. Кто дежурит, решает сервер: при замене смены событие не обновится.",
-            noApp = "Нет приложения календаря, которое примет событие",
-            shareTitle = "Добавить смену в календарь",
-        )
-        val EN = CalendarTexts(
-            button = "Add to calendar",
-            titlePrimary = "On call: %1\$s",
-            titleSecondary = "Backup on call: %1\$s",
-            description = "Dozor shift, schedule \"%1\$s\", time zone %2\$s. The server decides who is on call: the event is not updated if the shift is swapped.",
-            noApp = "No calendar app can take the event",
-            shareTitle = "Add the shift to a calendar",
-        )
-
-        fun of(lang: String): CalendarTexts = if (lang == "en") EN else RU
-    }
-}
+)
 
 object CalendarExport {
     const val MAX_TITLE = 200

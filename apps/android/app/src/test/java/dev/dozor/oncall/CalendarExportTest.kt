@@ -9,6 +9,9 @@ import java.time.Instant
 
 /** T-398: the shift event handed to the calendar (B3 "В календарь") and its iCalendar text. */
 class CalendarExportTest {
+    // The patterns of values/ and values-en/ (calendar_title_primary, calendar_title_secondary, calendar_description).
+    private val RU = CalendarTexts("Дежурство: %1\$s", "Резервное дежурство: %1\$s", "Смена в Dozor, расписание «%1\$s», часовой пояс %2\$s.")
+    private val EN = CalendarTexts("On call: %1\$s", "Backup on call: %1\$s", "Dozor shift, schedule \"%1\$s\", time zone %2\$s.")
     private val start = Instant.parse("2027-01-15T07:00:00Z").toEpochMilli()
     private val end = Instant.parse("2027-01-18T07:00:00Z").toEpochMilli()
     private val schedule = Schedule("sch-1", "Backend", null, "Europe/Moscow", 5, "10:00", listOf("u-1", "u-2"))
@@ -17,37 +20,37 @@ class CalendarExportTest {
 
     @Test
     fun theEventIsTheShiftInTheScheduleZone() {
-        val event = CalendarExport.eventOf(shift(), schedule, CalendarTexts.RU)!!
+        val event = CalendarExport.eventOf(shift(), schedule, RU)!!
         assertEquals("Дежурство: Backend", event.title)
         assertEquals(start, event.beginMillis)
         assertEquals(end, event.endMillis)
         assertEquals("Europe/Moscow", event.timeZone)
         assertTrue(event.description, event.description.contains("Backend") && event.description.contains("Europe/Moscow"))
         assertEquals("shift-sch-1-primary-${start / 1000}@dozor", event.uid)
-        assertEquals("Backup on call: Backend", CalendarExport.eventOf(shift(LayerKind.SECONDARY), schedule, CalendarTexts.EN)!!.title)
+        assertEquals("Backup on call: Backend", CalendarExport.eventOf(shift(LayerKind.SECONDARY), schedule, EN)!!.title)
     }
 
     @Test
     fun noEventForNobodyOrAnEmptyInterval() {
-        assertNull(CalendarExport.eventOf(shift(user = null), schedule, CalendarTexts.RU))
-        assertNull(CalendarExport.eventOf(shift(e = start), schedule, CalendarTexts.RU))
-        assertNull(CalendarExport.eventOf(shift(e = start - 1), schedule, CalendarTexts.RU))
+        assertNull(CalendarExport.eventOf(shift(user = null), schedule, RU))
+        assertNull(CalendarExport.eventOf(shift(e = start), schedule, RU))
+        assertNull(CalendarExport.eventOf(shift(e = start - 1), schedule, RU))
         // exactly one millisecond long is still an interval
-        assertEquals(start + 1, CalendarExport.eventOf(shift(e = start + 1), schedule, CalendarTexts.RU)!!.endMillis)
+        assertEquals(start + 1, CalendarExport.eventOf(shift(e = start + 1), schedule, RU)!!.endMillis)
     }
 
     @Test
     fun hostileOrOddScheduleNamesAreCleanedAndBounded() {
         val odd = schedule.copy(id = "a/b?c", name = " Back\u202Eend\n\tteam\u0000 ", zoneId = "Not/AZone")
-        val event = CalendarExport.eventOf(shift(), odd, CalendarTexts.RU)!!
+        val event = CalendarExport.eventOf(shift(), odd, RU)!!
         assertEquals("Дежурство: Backend team", event.title)
         assertEquals("UTC", event.timeZone) // an unknown zone falls back to UTC, never fails
         assertFalse(event.uid.contains("/") || event.uid.contains("?"))
-        val long = CalendarExport.eventOf(shift(), schedule.copy(name = "x".repeat(5000)), CalendarTexts.RU)!!
+        val long = CalendarExport.eventOf(shift(), schedule.copy(name = "x".repeat(5000)), RU)!!
         assertEquals(CalendarExport.MAX_TITLE, long.title.length)
         assertTrue(long.description.length <= CalendarExport.MAX_DESCRIPTION)
         // a name of nothing but invisible characters falls back to the id
-        assertEquals("Дежурство: sch-1", CalendarExport.eventOf(shift(), schedule.copy(name = "\u200B"), CalendarTexts.RU)!!.title)
+        assertEquals("Дежурство: sch-1", CalendarExport.eventOf(shift(), schedule.copy(name = "\u200B"), RU)!!.title)
     }
 
     @Test

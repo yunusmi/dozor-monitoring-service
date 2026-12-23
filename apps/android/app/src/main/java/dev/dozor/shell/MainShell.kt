@@ -35,7 +35,9 @@ import dev.dozor.R
 import dev.dozor.alerts.IncidentLinks
 import dev.dozor.core.api.ApiUser
 import dev.dozor.core.company.Company
+import dev.dozor.core.company.CompanyRole
 import dev.dozor.core.company.CompanyState
+import dev.dozor.core.company.EnvScope
 import dev.dozor.core.design.Dozor
 import dev.dozor.core.design.DozorSpacing
 import dev.dozor.core.design.DozorTopBar
@@ -239,7 +241,12 @@ fun MainShell(
                                     )
                                 },
                             )
-                            IncidentDetailScreen(vm, user.id, clock, onBack = { openId = null })
+                            // T-398: role and scope are passed fresh (a re-read of /me/orgs applies at once); unknown hides the status-page row.
+                            IncidentDetailScreen(
+                                vm, user.id, clock, onBack = { openId = null },
+                                role = company?.role ?: CompanyRole.UNKNOWN,
+                                scope = company?.envScope ?: EnvScope.Unknown,
+                            )
                         } else {
                             IncidentsListScreen(listVm, user.id, clock, queued.size, onOpen = {
                                 openNumber = it.number

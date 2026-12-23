@@ -2,6 +2,8 @@ package dev.dozor.incidents
 
 import dev.dozor.core.api.ApiErrorCode
 import dev.dozor.core.api.ApiException
+import dev.dozor.core.company.CompanyRole
+import dev.dozor.core.company.EnvScope
 import dev.dozor.core.offline.OfflineStatus
 import kotlinx.serialization.Serializable
 
@@ -69,6 +71,14 @@ object StatusPageRules {
         if (cp in 0x2060..0x206f) return true
         return cp == 0xfeff
     }
+
+    /**
+     * Who may publish (web `rules.ts`, `allowedActions`): engineer, admin or owner, with every environment (`env_scope` null). The
+     * page is a company-level object covering the service's other environments too, so a member limited to some environments is never
+     * offered it; an unknown role or scope offers nothing. The server decides again (`status_page.manage`).
+     */
+    fun permitted(role: CompanyRole, scope: EnvScope): Boolean =
+        (role == CompanyRole.OWNER || role == CompanyRole.ADMIN || role == CompanyRole.ENGINEER) && scope == EnvScope.All
 
     /**
      * The sheet offers it for an open incident (a resolved one is closed on the page by the incident itself, as on the web) while the

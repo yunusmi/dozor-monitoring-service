@@ -60,7 +60,6 @@ import dev.dozor.shell.generalMessageRes
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /** "10:41" in the zone of the phone. */
 private fun clockTime(millis: Long): String =
@@ -172,47 +171,46 @@ private fun ChartCard(state: ServiceDetailState, onRetry: () -> Unit) {
     val chart = state.chart ?: return
     val check = state.checks.firstOrNull { it.id == chart.checkId } ?: return
     val lang = stringResource(R.string.lang_code)
-    val t = ServiceChartTexts.of(lang)
     val label = check.target.ifEmpty { ServiceTypes.label(check.kind) }
     Column(
         Modifier.fillMaxWidth().background(c.surface, Dozor.shapes.md).padding(DozorSpacing.s4),
         verticalArrangement = Arrangement.spacedBy(DozorSpacing.s3),
     ) {
-        Text(String.format(Locale.ROOT, t.title, label), style = Dozor.type.caption.copy(fontSize = 11.sp), color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(stringResource(R.string.service_chart_title, label), style = Dozor.type.caption.copy(fontSize = 11.sp), color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         val buckets = chart.buckets
         when {
             buckets == null && chart.error == null ->
                 CircularProgressIndicator(color = c.accent, strokeWidth = 2.dp, modifier = Modifier.padding(DozorSpacing.s2).size(22.dp))
             buckets == null -> Column(verticalArrangement = Arrangement.spacedBy(DozorSpacing.s2)) {
-                Text(t.failed, style = Dozor.type.caption, color = c.onProblem)
+                Text(stringResource(R.string.service_chart_failed), style = Dozor.type.caption, color = c.onProblem)
                 DozorTextButton(stringResource(R.string.incidents_retry), onClick = onRetry)
             }
             else -> {
                 val bars = ChartBars.bars(buckets, chart.window, ChartBars::hourLatency, failFull = false)
                 val failing = bars.count { it.kind == BarKind.FAIL }
                 if (bars.all { it.kind == BarKind.NONE }) {
-                    Text(t.noData, style = Dozor.type.caption, color = c.textSecondary)
+                    Text(stringResource(R.string.service_chart_no_data), style = Dozor.type.caption, color = c.textSecondary)
                 } else {
-                    BarChart(bars, 60.dp, String.format(Locale.ROOT, t.description, bars.size, failing))
+                    BarChart(bars, 60.dp, stringResource(R.string.service_chart_description, bars.size, failing))
                 }
-                if (chart.error != null) Text(t.failed, style = Dozor.type.caption, color = c.onProblem)
+                if (chart.error != null) Text(stringResource(R.string.service_chart_failed), style = Dozor.type.caption, color = c.onProblem)
                 val uptime = ChartBars.uptimeBasisPoints(buckets, chart.window)
                 Row(Modifier.fillMaxWidth()) {
                     Text(
-                        if (check.p95Ms != null) String.format(Locale.ROOT, t.p95, check.p95Ms) else t.p95None,
+                        if (check.p95Ms != null) stringResource(R.string.service_chart_p95, check.p95Ms) else stringResource(R.string.service_chart_p95_none),
                         style = Dozor.type.caption.copy(fontSize = 11.sp),
                         color = c.textMuted,
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        if (uptime != null) String.format(Locale.ROOT, t.uptime, ChartBars.percent(uptime, lang)) else t.uptimeNone,
+                        if (uptime != null) stringResource(R.string.service_chart_uptime, ChartBars.percent(uptime, lang)) else stringResource(R.string.service_chart_uptime_none),
                         style = Dozor.type.caption.copy(fontSize = 11.sp),
                         color = c.textMuted,
                     )
                 }
             }
         }
-        if (state.checks.size > 1) Text(t.hint, style = Dozor.type.caption.copy(fontSize = 11.sp), color = c.textMuted)
+        if (state.checks.size > 1) Text(stringResource(R.string.service_chart_hint), style = Dozor.type.caption.copy(fontSize = 11.sp), color = c.textMuted)
     }
 }
 

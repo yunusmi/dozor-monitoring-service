@@ -9,7 +9,9 @@ import dev.dozor.core.api.ApiJson
 import dev.dozor.core.api.HttpResponse
 import dev.dozor.core.api.Region
 import dev.dozor.core.api.TransportException
+import dev.dozor.core.company.CompanyRole
 import dev.dozor.core.company.CompanyRoutes
+import dev.dozor.core.company.EnvScope
 import dev.dozor.core.reply
 import dev.dozor.incidents.queue.OfflineQueue
 import dev.dozor.incidents.queue.QueueOwner
@@ -66,6 +68,18 @@ class StatusPageTest {
         assertFalse(StatusPageRules.offered(incident(IncidentStatus.TRIGGERED), partial = true, lastError = ApiErrorCode.NETWORK))
         assertFalse(StatusPageRules.offered(incident(IncidentStatus.TRIGGERED), partial = false, lastError = ApiErrorCode.NETWORK))
         assertFalse(StatusPageRules.offered(incident(IncidentStatus.TRIGGERED), partial = false, lastError = ApiErrorCode.TIMEOUT))
+    }
+
+    @Test
+    fun permittedForEngineerAndAboveWithEveryEnvironmentOnly() {
+        for (role in listOf(CompanyRole.OWNER, CompanyRole.ADMIN, CompanyRole.ENGINEER)) {
+            assertTrue(role.toString(), StatusPageRules.permitted(role, EnvScope.All))
+            assertFalse(role.toString(), StatusPageRules.permitted(role, EnvScope.Only(setOf("e-1"))))
+            assertFalse(role.toString(), StatusPageRules.permitted(role, EnvScope.Only(emptySet())))
+            assertFalse(role.toString(), StatusPageRules.permitted(role, EnvScope.Unknown))
+        }
+        assertFalse(StatusPageRules.permitted(CompanyRole.VIEWER, EnvScope.All))
+        assertFalse(StatusPageRules.permitted(CompanyRole.UNKNOWN, EnvScope.All))
     }
 
     // ---- the frozen retry ----

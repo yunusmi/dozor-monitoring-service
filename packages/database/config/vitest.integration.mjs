@@ -2,6 +2,9 @@
 // slot databases of their own (src/client/integration/support.ts). The normal `test` script does not collect *.integration.ts. Without
 // the stand the run fails in the global setup, it never skips. It does not start with less than 20 GB free, and it stops when that happens or
 // when it made the server write more than 1 GB of temporary files (src/client/integration/global-setup.ts).
+// DOZOR_IT_NESTED_TIMEOUT_MS (ms) replaces the limits of the nested runs of extension.integration.ts: by default 3600000 for one nested
+// vitest run (the longest, the round trip of the migrations, takes about 25 minutes on a quiet machine), 600000 for other child runs. A run
+// next to another full run may need more; one that times out is killed with its process tree and the slots are repaired afterwards.
 import { defineConfig } from 'vitest/config';
 
 const noSkippedTests = {

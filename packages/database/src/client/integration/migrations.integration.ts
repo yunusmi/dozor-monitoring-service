@@ -2214,6 +2214,39 @@ describe('0004-18: the last account owns a Telegram id (T-371)', () => {
       await asOwnerWithoutForce(['users'], [`DELETE FROM public.users WHERE id IN ('${holder}', '${caller}', '${bystander}')`]);
     }
   }
+  /**
+   * A rollback to this migration takes the later ones back first, newest first (0004-22 has a policy that reads telegram_claims: the down
+   * of this one alone fails with 2BP01). Runs `work` with them taken back, then applies them again, oldest first, whatever happened: the
+   * slot ends migrated for the tests after it. The first error is the one thrown; with more, an AggregateError of all, the first its cause.
+   * A failed up ends the restore: the ones after it need it.
+   */
+  async function withLaterTakenBack(qi: ReturnType<typeof queryInterface>, work: () => Promise<void>): Promise<void> {
+    const files = migrationFiles();
+    const later = files.slice(files.indexOf(FILE) + 1).map((file) => ({ file, migration: frame.migration(file, stepsOf(file)) }));
+    expect(later.map(({ file }) => file)).toContain('0004-22-telegram-moved-mail.cjs');
+    const errors: unknown[] = [];
+    let taken = 0;
+    try {
+      for (const { migration } of [...later].reverse()) {
+        await migration.down(qi);
+        taken += 1;
+      }
+      await work();
+    } catch (error) {
+      errors.push(error);
+    }
+    for (const { file, migration } of later.slice(later.length - taken)) {
+      try {
+        await migration.up(qi);
+      } catch (error) {
+        errors.push(new Error(`${MAIN}: the up of ${file} after the step test of ${FILE} failed`, { cause: error }));
+        break;
+      }
+    }
+    const [first] = errors;
+    if (errors.length === 1) throw first;
+    if (errors.length > 1) throw new AggregateError(errors, `${MAIN}: ${String(errors.length)} failures, the first: ${messageOf(first)}`, { cause: first });
+  }
 
   it('the migration names telegram_claims, user_contacts (and its new index) and users only', () => {
     const tables = [...new Set([...JSON.stringify(stepsOf(FILE)).matchAll(/public\.([a-z_]+)/g)].map((m) => m[1] ?? ''))].sort();
@@ -2260,16 +2293,20 @@ describe('0004-18: the last account owns a Telegram id (T-371)', () => {
 
       const up1 = await catalog();
       const qi = queryInterface();
-      await step.down(qi);
-      try {
-        expect(await catalog()).not.toEqual(up1);
-        // the schema of before: no claims, the contacts of another account are out of reach
-        expect(await stateOf(() => asUser(caller, (app) => app.query('SELECT 1 FROM public.telegram_claims')))).toBe('42P01');
-        expect(await contactsOf(holder)).toEqual([`email ${TG}`]);
-        expect(await asUser(caller, async (app) => (await app.query('SELECT 1 FROM public.user_contacts WHERE user_id <> $1', [caller])).rowCount)).toBe(0);
-      } finally {
-        await step.up(qi);
-      }
+      await withLaterTakenBack(qi, async () => {
+        const before = await catalog();
+        await step.down(qi);
+        try {
+          expect(await catalog()).not.toEqual(before);
+          // the schema of before: no claims, the contacts of another account are out of reach
+          expect(await stateOf(() => asUser(caller, (app) => app.query('SELECT 1 FROM public.telegram_claims')))).toBe('42P01');
+          expect(await contactsOf(holder)).toEqual([`email ${TG}`]);
+          expect(await asUser(caller, async (app) => (await app.query('SELECT 1 FROM public.user_contacts WHERE user_id <> $1', [caller])).rowCount)).toBe(0);
+        } finally {
+          await step.up(qi);
+        }
+        expect(await catalog()).toEqual(before);
+      });
       expect(await catalog()).toEqual(up1);
     });
     expect(await applied()).toContain(FILE);

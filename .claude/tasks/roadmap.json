@@ -14760,7 +14760,11 @@
         "apps/android/app/src/main/java/dev/dozor/shell/**",
         "apps/android/app/src/test/java/dev/dozor/shell/**",
         "apps/android/app/src/main/java/dev/dozor/incidents/**",
-        "apps/android/app/src/test/java/dev/dozor/incidents/**"
+        "apps/android/app/src/test/java/dev/dozor/incidents/**",
+        "apps/android/app/src/main/res/values/**",
+        "apps/android/app/src/main/res/values-en/**",
+        "apps/android/app/src/main/java/dev/dozor/services/**",
+        "apps/android/app/src/main/java/dev/dozor/oncall/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

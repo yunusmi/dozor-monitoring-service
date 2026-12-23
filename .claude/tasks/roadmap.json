@@ -17083,7 +17083,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/incidents/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "T-441 retry label names both re-reads",
         "T-442 delete dialog re-read does not lock the dialog",
@@ -17095,12 +17095,26 @@
         "tests for each",
         "web lint, typecheck, test green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "executor: web lint/typecheck clean, test 121 files 3057/3057, gate GREEN in WT, check-diff 13 files OK; reviewer: 36 files 963/963, typecheck+lint clean"
+      ],
+      "review": "reviewer APPROVED (opus, independent): each change matches its minor, tests fail on old code, void reread safe (invalidateQueries swallows), no other useIsMutating consumers; T-337 empty-prefix item not applicable (no masked prefix rendering, HttpFields.tsx:125 plain input); T-205 and audit labels already on main",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-23T22:11:39.351Z"
+      "claimedAt": "2026-12-23T22:11:39.351Z",
+      "verification": {
+        "gate": null,
+        "waived": "web-only change; full gate in WT GREEN, full gate on main runs after the T-449 merge",
+        "review": "reviewer APPROVED (opus, independent): each change matches its minor, tests fail on old code, void reread safe (invalidateQueries swallows), no other useIsMutating consumers; T-337 empty-prefix item not applicable (no masked prefix rendering, HttpFields.tsx:125 plain input); T-205 and audit labels already on main",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T23:05:01.837Z"
+      }
     }
   ]
 }

@@ -7414,7 +7414,7 @@
         "packages/database/src/models/ops/access.ts",
         "apps/worker/src/incidents/store.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "reversible migration grants dozor_app INSERT on incident_events.at",
         "catalog recorded",
@@ -7425,8 +7425,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T14:21:54.686Z"
     },
     {
       "id": "T-197",
@@ -11950,7 +11950,6 @@
       ],
       "owns": [
         "packages/database/src/models/core/access.ts",
-        "packages/database/src/models/ops/access.ts",
         "apps/worker/src/jobs/janitor/**",
         "packages/database/migrations/0004-19*",
         "packages/database/src/models/core/recorded.ts",

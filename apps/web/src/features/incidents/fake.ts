@@ -195,7 +195,10 @@ export function sampleIncidents(now: number): IncidentDetailRecord[] {
   ];
 }
 
-/** INC-143 of the postmortem sample, at the fixed times of its postmortem timeline (not relative to `now`). */
+/**
+ * INC-143 of the postmortem sample, at the times of its postmortem timeline: SAMPLE_CONTEXT, a few days before the day the module was
+ * loaded (postmortem/fake.ts sampleDay), not relative to `now`, so the two fakes always show one incident.
+ */
 function postmortemSampleIncident(): IncidentDetailRecord {
   const { startedAt, ackedAt, resolvedAt } = SAMPLE_CONTEXT;
   const ms = (from: string, to: string): number => Date.parse(to) - Date.parse(from);

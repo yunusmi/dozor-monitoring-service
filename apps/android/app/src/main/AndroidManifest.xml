@@ -6,6 +6,9 @@
     <!-- QR sign-in (T-403, Q-126): the Google code scanner runs the camera inside Google Play services, so the app holds no
          camera permission; this removes one that any library could merge in. -->
     <uses-permission android:name="android.permission.CAMERA" tools:node="remove" />
+    <!-- A camera is never required (T-445, lint PermissionImpliesUnsupportedChromeOsHardware): devices without one (Chromebooks)
+         can install the app; QR sign-in is optional there. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- Critical alerts (T-112): notifications (Android 13+ runtime permission) and the D1 full-screen alert. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />

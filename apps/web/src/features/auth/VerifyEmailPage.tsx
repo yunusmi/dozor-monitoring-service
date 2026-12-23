@@ -132,6 +132,8 @@ export function VerifyEmailView({ source, resendCooldownSeconds = RESEND_COOLDOW
       return;
     }
     const cleanEmail = email.trim();
+    // A recheck left by an earlier lost answer must not outlive this attempt: its 'unknown' would overwrite the real answer below.
+    setRecheck(false);
     setSubmitting(true);
     try {
       // only with the address it was typed for

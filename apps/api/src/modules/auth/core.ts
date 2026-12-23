@@ -3,18 +3,20 @@
 // and the mailer are one per process. The mailer is the SMTP_MAILER of the mail module (modules/mail, T-251), shared with the public
 // module: the core imports that module class, so one transport serves both.
 import { Module, type Type } from '@nestjs/common';
-import { LOGGER, type Logger } from '../../app/index.ts';
+import { CLOCK, type Clock, LOGGER, type Logger } from '../../app/index.ts';
 import { defineMailModule, SMTP_MAILER, type SmtpTransport } from '../mail/mailer.ts';
 import { AttemptStore } from './attempts.ts';
 import { BearerAuthenticator, SessionAuthenticator } from './authenticators.ts';
-import { type AuthMailer, createAuthMailer } from './mail.ts';
+import { DeferredWork } from './deferred.ts';
+import { type AuthMailer, createAuthMailer, deliveryOf } from './mail.ts';
+import { AuthMailGate, ClientMailWindows } from './mail-gate.ts';
 import { type OAuthClient, HttpOAuthClient } from './oauth.ts';
 import { createHasher } from './passwords.ts';
 import { GatewaySessionEvents, SESSION_EVENTS, type SessionEvents } from './realtime.ts';
 import { SessionService } from './sessions.ts';
 import type { AuthSettings } from './settings.ts';
 import { LoginThrottle, MailCooldown } from './throttle.ts';
-import { AUTH_MAIL, AUTH_SETTINGS, LOGIN_THROTTLE, MAIL_COOLDOWN, OAUTH_CLIENT, PASSWORD_HASHER } from './tokens.ts';
+import { AUTH_MAIL, AUTH_SETTINGS, DEFERRED_WORK, LOGIN_THROTTLE, MAIL_CLIENT_WINDOW, MAIL_COOLDOWN, MAIL_GATE, OAUTH_CLIENT, PASSWORD_HASHER } from './tokens.ts';
 
 export interface AuthModuleOptions {
   readonly settings: AuthSettings;
@@ -34,7 +36,22 @@ export interface AuthModuleOptions {
 export function defineAuthCore(options: AuthModuleOptions): Type<unknown> {
   class AuthCoreModule {}
   const sessionEvents = options.sessionEvents === undefined ? { provide: SESSION_EVENTS, useClass: GatewaySessionEvents } : { provide: SESSION_EVENTS, useValue: options.sessionEvents };
-  const exported = [AUTH_SETTINGS, AUTH_MAIL, PASSWORD_HASHER, OAUTH_CLIENT, LOGIN_THROTTLE, MAIL_COOLDOWN, SESSION_EVENTS, SessionService, AttemptStore, SessionAuthenticator, BearerAuthenticator];
+  const exported = [
+    AUTH_SETTINGS,
+    AUTH_MAIL,
+    PASSWORD_HASHER,
+    OAUTH_CLIENT,
+    LOGIN_THROTTLE,
+    MAIL_COOLDOWN,
+    MAIL_GATE,
+    MAIL_CLIENT_WINDOW,
+    DEFERRED_WORK,
+    SESSION_EVENTS,
+    SessionService,
+    AttemptStore,
+    SessionAuthenticator,
+    BearerAuthenticator,
+  ];
   const mail = options.mailer === undefined ? [options.mail ?? defineMailModule(options.settings.smtp)] : [];
   Module({
     imports: mail,
@@ -47,6 +64,14 @@ export function defineAuthCore(options: AuthModuleOptions): Type<unknown> {
       { provide: OAUTH_CLIENT, useValue: options.oauthClient ?? new HttpOAuthClient() },
       { provide: LOGIN_THROTTLE, useValue: new LoginThrottle() },
       { provide: MAIL_COOLDOWN, useValue: new MailCooldown() },
+      // T-434: the limits of the mail anybody can make sign-in send (mail-gate.ts), and the work of resend and forgot after the answer.
+      {
+        provide: MAIL_GATE,
+        useFactory: (mailer: AuthMailer, logger: Logger, clock: Clock) => new AuthMailGate(options.settings.mailLimits, deliveryOf(mailer), logger, () => clock().getTime()),
+        inject: [AUTH_MAIL, LOGGER, CLOCK],
+      },
+      { provide: MAIL_CLIENT_WINDOW, useFactory: () => new ClientMailWindows(options.settings.mailLimits) },
+      { provide: DEFERRED_WORK, useFactory: (logger: Logger, clock: Clock) => new DeferredWork(logger, () => clock().getTime()), inject: [LOGGER, CLOCK] },
       sessionEvents,
       SessionService,
       AttemptStore,

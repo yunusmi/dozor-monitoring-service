@@ -10,7 +10,7 @@ import { createFakeNoticeSource } from '../states/fakeNotices';
 import type { NoticeSource } from '../states/notices';
 import { createFakeOverviewSource, EMPTY_OVERVIEW, SAMPLE_OVERVIEW } from './fake';
 import { OverviewView } from './OverviewPage';
-import { dotOf, floorPct, incidentPath, kindLabel, pairDays, primaryIncident, sortServices, whereParts } from './present';
+import { dotOf, floorPct, kindLabel, pairDays, primaryIncident, sortServices, whereParts } from './present';
 import { createHttpOverviewSource, parseOverview, type DayState, type OverviewSource } from './source';
 
 const OWNER: RoleOptions = { role: 'owner', unrestrictedScope: true };
@@ -604,21 +604,8 @@ describe('the banner opens the incident by the id the incident page resolves', (
     const link = await screen.findByRole('link', { name: 'Открыть инцидент' });
     expect(link.getAttribute('href')).toBe(`/incidents/${ID}`);
     expect(document.body.textContent).toContain('INC-1 ·');
-  });
-
-  it('the href is the route of the incident page, and its segment is what GET /incidents/{id} accepts', async () => {
-    const incidents = (await import('../incidents/feature')).default;
-    const route = (incidents.routes ?? []).find((r) => r.id === 'incidents.one');
-    expect(route?.path).toBe('/incidents/$incidentId');
-    const href = incidentPath({ id: ID });
-    const [, base, segment] = href.split('/');
-    expect(`/${base ?? ''}/$incidentId`).toBe(route?.path);
-    expect(incidentsGet.params.safeParse({ id: segment }).success).toBe(true);
-    // what the banner used to link to is refused by the same contract
+    // the segment is what GET /incidents/{id} accepts; what the banner used to link to is refused by the same contract
+    expect(incidentsGet.params.safeParse({ id: link.getAttribute('href')?.split('/')[2] }).success).toBe(true);
     expect(incidentsGet.params.safeParse({ id: 'INC-1' }).success).toBe(false);
-  });
-
-  it('an id with characters that mean something in a path stays one segment', () => {
-    expect(incidentPath({ id: 'a/b?c' })).toBe('/incidents/a%2Fb%3Fc');
   });
 });

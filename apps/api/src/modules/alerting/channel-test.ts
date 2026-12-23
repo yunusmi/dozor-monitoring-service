@@ -12,7 +12,8 @@
 //    (`telegramRegisterError`: the token refused, Telegram unreachable); then the bot sends the fixed TELEGRAM_TEST_TEXT to the saved
 //    chat (telegram.ts sendTelegramTest). The shared Dozor bot sends nothing (T-372: TEST_ERRORS.sharedBot or chatUnconfirmed).
 //  - email (T-333): only to the addresses of the channel that are the verified sign-in email of a current member (memberSignInAddresses,
-//    read in step 1), with the fixed EMAIL_TEST_TEXT through the SMTP mailer of the process, once per channel per TEST_COOLDOWN.cooldownMs.
+//    read in step 1), with the fixed EMAIL_TEST_TEXT through the SMTP mailer of the process, once per channel per TEST_COOLDOWN.cooldownMs,
+//    holding at most CHANNEL_TEST_MAIL_SLOTS sends of that mailer for all tests of the process together (T-446, CHANNEL_TEST_MAIL).
 //  - push (T-333): an outbox row of source `channel_test` written in step 1 (queuePushTest); the worker sends it to the caller's own
 //    phones (apps/worker/src/notifier/channel-test). `ok: true` means the test was queued.
 import { randomUUID } from 'node:crypto';
@@ -34,7 +35,7 @@ import {
 } from '@dozor/checkers/cloud';
 import type { ProbeCaps } from '../../app/index.ts';
 import { cloudProbeSettings } from '../checks/probe.ts';
-import type { SmtpTransport } from '../mail/mailer.ts';
+import { PROCESS_MAILER_SLOTS, type SmtpTransport } from '../mail/mailer.ts';
 import type { Tenant } from './store.ts';
 import { type RegisterFailure, type RegisterResult, type SendFailure, sendTelegramTest, type TelegramChat, type TelegramSendOptions } from './telegram.ts';
 
@@ -112,6 +113,8 @@ export const TEST_ERRORS = Object.freeze({
   cooldown: 'a test of this channel was sent a moment ago: wait a minute before the next one',
   /** The mail server refused the test or did not answer for at least one address. */
   mailFailed: 'the mail server did not accept the test',
+  /** T-446: every send of the share of channel tests (CHANNEL_TEST_MAIL_SLOTS) stayed taken by other tests for the time of this one. */
+  mailBusy: 'other test letters are being sent right now: try again later',
   /** The caller has no iOS or Android device with the Dozor app (devices of the caller). */
   pushNoDevice: 'a push test goes to your own phones: sign in to the Dozor app on a phone first',
 });
@@ -154,6 +157,105 @@ export function telegramSendError(reason: SendFailure): TestResult {
  * process mailer is shared with the sign-in mail).
  */
 export const TEST_COOLDOWN = Object.freeze({ cooldownMs: 60_000, maxCooldowns: 10_000 });
+
+/**
+ * T-446 PLACEHOLDER (open, like the other limits; Q-72): the share of channel tests in the one mailer of the process (mail/mailer.ts
+ * PROCESS_MAILER_SLOTS): at most `slots` test letters are being sent at once (CHANNEL_TEST_MAIL_SLOTS, 1..maxSlots). The letters of one
+ * test go one after the other, so a test holds one send from its first letter to its last. 1 of the 8 sends: 2 unconfirmed + 4 account
+ * (sign-in, T-434) + 1 status pages (T-439) + 1 here, so the mailer never refuses a code or a reset link as `busy` because of tests. A
+ * test without a free send waits for one within its own TEST_TIMEOUT_MS, in a list of at most `maxWaiting` (TEST_CAPS.perProcess 4 slots
+ * x the 4 channels a test-all slot tests at once, channels-test-all.ts TEST_ALL), so the e-mail channels of one test-all take turns
+ * instead of failing at once; a test still without one answers TEST_ERRORS.mailBusy and has sent nothing (its cooldown is not taken).
+ */
+export const CHANNEL_TEST_MAIL = Object.freeze({ slots: 1, maxSlots: PROCESS_MAILER_SLOTS / 2, maxWaiting: 16 });
+
+/**
+ * CHANNEL_TEST_MAIL_SLOTS (PROVISIONAL name, Q-24, like the other mail shares): a whole number from 1 to CHANNEL_TEST_MAIL.maxSlots,
+ * CHANNEL_TEST_MAIL.slots when absent or blank. Anything else (a sign, a fraction, 0, a word) refuses to start; the message names the
+ * variable, never its value. The sum with the other shares of the mailer is checked by the modules (alerting/module.ts,
+ * public/module.ts).
+ */
+export function channelTestMailSlotsFromEnv(env: Readonly<Record<string, string | undefined>>): number {
+  const value = env['CHANNEL_TEST_MAIL_SLOTS'];
+  if (value === undefined || value.trim() === '') return CHANNEL_TEST_MAIL.slots;
+  const text = value.trim();
+  const number = /^\d{1,9}$/.test(text) ? Number(text) : Number.NaN;
+  if (!(number >= 1 && number <= CHANNEL_TEST_MAIL.maxSlots)) {
+    throw new TypeError(`CHANNEL_TEST_MAIL_SLOTS: a whole number from 1 to ${CHANNEL_TEST_MAIL.maxSlots}`);
+  }
+  return number;
+}
+
+interface ShareWaiter {
+  readonly grant: () => void;
+}
+
+/**
+ * The sends of channel-test mail: at most `slots` taken at once, the rest wait in a bounded list in the order they came. A send passes
+ * from the one that releases it straight to the first waiter, so a newcomer never overtakes the list.
+ */
+export class TestMailShare {
+  readonly #slots: number;
+  readonly #maxWaiting: number;
+  readonly #waiting: ShareWaiter[] = [];
+  #taken = 0;
+
+  constructor(slots: number, maxWaiting: number = CHANNEL_TEST_MAIL.maxWaiting) {
+    if (!Number.isSafeInteger(slots) || slots < 1) throw new RangeError('channel test mail slots: a whole number of at least 1');
+    if (!Number.isSafeInteger(maxWaiting) || maxWaiting < 0) throw new RangeError('channel test mail waiting: a whole number of at least 0');
+    this.#slots = slots;
+    this.#maxWaiting = maxWaiting;
+  }
+
+  /** Sends taken now (tests). */
+  get taken(): number {
+    return this.#taken;
+  }
+
+  /** Tests waiting for a send (tests). */
+  get waiting(): number {
+    return this.#waiting.length;
+  }
+
+  /**
+   * A release (idempotent) once a send is free, or null: `signal` aborted before one was, or the list of waiters is full. A waiter
+   * whose signal aborts leaves the list at once.
+   */
+  take(signal: AbortSignal): Promise<(() => void) | null> {
+    if (signal.aborted) return Promise.resolve(null);
+    if (this.#taken < this.#slots) {
+      this.#taken += 1;
+      return Promise.resolve(this.#release());
+    }
+    if (this.#waiting.length >= this.#maxWaiting) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const waiter: ShareWaiter = {
+        grant: () => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(this.#release());
+        },
+      };
+      const onAbort = (): void => {
+        const at = this.#waiting.indexOf(waiter);
+        if (at >= 0) this.#waiting.splice(at, 1);
+        resolve(null);
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.#waiting.push(waiter);
+    });
+  }
+
+  #release(): () => void {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = this.#waiting.shift();
+      if (next === undefined) this.#taken -= 1;
+      else next.grant();
+    };
+  }
+}
 
 /** The test mail: fixed, Russian like every company channel (DECISIONS T-264), nothing of the company, the channel or the caller. */
 export const EMAIL_TEST_TEXT = Object.freeze({
@@ -324,11 +426,19 @@ export interface TesterNetwork {
   readonly telegram?: TelegramSendOptions;
 }
 
-/** What a tester sends mail with: the SMTP mailer of the process (mail/mailer.ts SMTP_MAILER; null: no SMTP_URL) and the cooldown. */
+/**
+ * What a tester sends mail with: the SMTP mailer of the process (mail/mailer.ts SMTP_MAILER; null: no SMTP_URL), its share of that
+ * mailer and the cooldown.
+ */
 export interface TesterMail {
   readonly transport: SmtpTransport | null;
   /** The cooldown of email and Telegram tests, by channel id. Default: a TestCooldown of TEST_COOLDOWN.cooldownMs for this tester. */
   readonly cooldown?: TestCooldown;
+  /**
+   * T-446: the sends of the mailer this tester's letters may hold at once (CHANNEL_TEST_MAIL_SLOTS, `channelTestMailSlotsFromEnv`);
+   * default CHANNEL_TEST_MAIL.slots. Not a whole number of at least 1: the tester is not made.
+   */
+  readonly slots?: number;
 }
 
 export class ProductionChannelTester implements ChannelTester {
@@ -336,11 +446,13 @@ export class ProductionChannelTester implements ChannelTester {
   readonly #telegramOptions: TelegramSendOptions;
   readonly #mail: SmtpTransport | null;
   readonly #cooldown: TestCooldown;
+  readonly #share: TestMailShare;
 
   constructor(network: TesterNetwork = {}, mail: TesterMail = { transport: null }) {
     this.#telegramOptions = network.telegram ?? {};
     this.#mail = mail.transport;
     this.#cooldown = mail.cooldown ?? new TestCooldown(TEST_COOLDOWN.cooldownMs);
+    this.#share = new TestMailShare(mail.slots ?? CHANNEL_TEST_MAIL.slots);
     // NODE_ENV=production without CLOUD_PROBE_DENY_CIDRS does not start (as the test runs of checks/probe.ts)
     const cloud = cloudProbeSettings(network.env ?? process.env);
     this.#env = Object.freeze<ProbeEnv>({
@@ -384,29 +496,36 @@ export class ProductionChannelTester implements ChannelTester {
   }
 
   /**
-   * The test mail to each member address, one after the other, within TEST_TIMEOUT_MS. The cooldown of the channel is claimed before
-   * the first send and kept whatever the outcome (a server that refuses is not asked again at once). Nothing of a failure is returned or
-   * logged but its class.
+   * The test mail to each member address, one after the other, within TEST_TIMEOUT_MS. T-446: first a send of the share of channel tests
+   * (CHANNEL_TEST_MAIL), held until the last letter; none within the time answers mailBusy, nothing sent and no cooldown taken. Then the
+   * cooldown of the channel is claimed and kept whatever the outcome (a server that refuses is not asked again at once). Nothing of a
+   * failure is returned or logged but its class.
    */
   async #email(channelId: string, to: readonly string[], skipped: boolean, signal: AbortSignal): Promise<TestResult> {
     if (to.length === 0) return { ok: false, error: TEST_ERRORS.emailNoMember };
     const mail = this.#mail;
     if (mail === null) return { ok: false, error: TEST_ERRORS.mailOff };
-    if (!this.#cooldown.claim(channelId.toLowerCase())) return { ok: false, error: TEST_ERRORS.cooldown };
     const stop = AbortSignal.any([signal, AbortSignal.timeout(TEST_TIMEOUT_MS)]);
-    for (const address of to) {
-      if (stop.aborted) return { ok: false, error: TEST_ERRORS.timedOut };
-      try {
-        await mail.mailer.send(
-          { to: address, subject: EMAIL_TEST_TEXT.subject, text: EMAIL_TEST_TEXT.text, messageId: `<dozor-test-${randomUUID()}@${mail.domain}>`, kind: 'notification' },
-          { signal: stop },
-        );
-      } catch {
-        // a MailerError (refused, busy, unknown) or an abort: the class of the outcome only, never the address or the answer of the server
-        return { ok: false, error: stop.aborted ? TEST_ERRORS.timedOut : TEST_ERRORS.mailFailed };
+    const release = await this.#share.take(stop);
+    if (release === null) return { ok: false, error: TEST_ERRORS.mailBusy };
+    try {
+      if (!this.#cooldown.claim(channelId.toLowerCase())) return { ok: false, error: TEST_ERRORS.cooldown };
+      for (const address of to) {
+        if (stop.aborted) return { ok: false, error: TEST_ERRORS.timedOut };
+        try {
+          await mail.mailer.send(
+            { to: address, subject: EMAIL_TEST_TEXT.subject, text: EMAIL_TEST_TEXT.text, messageId: `<dozor-test-${randomUUID()}@${mail.domain}>`, kind: 'notification' },
+            { signal: stop },
+          );
+        } catch {
+          // a MailerError (refused, busy, unknown) or an abort: the class of the outcome only, never the address or the answer of the server
+          return { ok: false, error: stop.aborted ? TEST_ERRORS.timedOut : TEST_ERRORS.mailFailed };
+        }
       }
+      return skipped ? { ok: false, error: TEST_ERRORS.emailSomeSkipped } : { ok: true, error: null };
+    } finally {
+      release();
     }
-    return skipped ? { ok: false, error: TEST_ERRORS.emailSomeSkipped } : { ok: true, error: null };
   }
 
   async #webhook(request: Extract<TestRequest, { type: 'webhook' }>, signal: AbortSignal): Promise<TestResult> {

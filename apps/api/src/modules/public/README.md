@@ -23,7 +23,9 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
 - RSS is a route of the controller (T-269; before, the edge answered it with its own in-flight cap): the foundation's gates and the
   request scopes apply as to the other reads, the edge only adds CORS and the cache header.
 - Text fields are cut by characters to the contract's UTF-16 bounds (`fit`, rows.ts): Postgres bounds text by code points. CORS: any origin,
-  no credentials, preflight answered (edge.ts). `Cross-Origin-Resource-Policy: cross-origin` on these paths only.
+  no credentials, reads only (GET, HEAD; T-435): a preflight for GET or HEAD is answered with them, a preflight for POST gets no CORS
+  header and a POST answer no allow-origin, so no other site's page can send subscribe requests through its visitors' browsers (the
+  status app posts from its server) (edge.ts). `Cross-Origin-Resource-Policy: cross-origin` on these paths only.
 - Subscriptions: the mail goes after the COMMIT (`ctx.afterCommit`). Links (links.ts, format v2 since T-270) are checked against
   hashes stored for the subscriber (migration 0004-12: `subscribers.confirm_hash` + `confirm_issued_at`, rows of `unsubscribe_links`),
   never against a key, and
@@ -46,11 +48,36 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
   the confirm: a confirm of an unconfirmed or stopped row is refused the same way when the page is full (a confirmed row confirms
   again freely). Subscribe and confirm lock the page row NO KEY UPDATE before counting (order: company KEY SHARE, page, subscriber,
   as the worker's fan-out), so parallel confirms at the cap never pass it. RSS stores nothing and takes no place.
-- Settings (PROVISIONAL names, Q-24): `STATUS_LINK_KEYS` (base64 keys >= 32 bytes, comma separated; the first makes the unsubscribe
-  links, all read v1 links; a v2 link needs no key to be checked),
+- Settings (PROVISIONAL names, Q-24): `STATUS_LINK_KEYS` (at most 4 keys, comma separated, each the canonical base64 of >= 32
+  random bytes, `openssl rand -base64 32`: a non-canonical spelling or a weak key such as a typed password is refused at start, the
+  rules of the keyring, T-435; the first makes the unsubscribe links, all read v1 links; a v2 link needs no key to be checked),
   `STATUS_PUBLIC_URL` (origin of apps/status; links are `<origin>/<slug>/subscription?confirm=` / `?unsubscribe=`, the page there POSTs
   the token), SMTP of the auth settings. Without any of them an email subscription answers 503 `unavailable`. The mails leave through
   the one SMTP mailer of the process (`modules/mail`, T-251), shared with sign-in and closed at shutdown.
+- Share of the mailer (T-439, mail.ts `SmtpSubscriptionMailer`, settings.ts): the limits above bound one requester, these bound all of
+  them in one process. Confirm and manage letters together: at most `SUBSCRIPTION_MAIL_LIMITS.slots` (PLACEHOLDER 1, was 2 before
+  T-446) of the `PROCESS_MAILER_SLOTS` (8, the `maxConcurrentSends` of modules/mail, defined only in mail/mailer.ts) are being sent at
+  once; `STATUS_MAIL_SLOTS` may set 1 to `MAX_SUBSCRIPTION_MAIL_SLOTS` (4). What is enforced (review B1, T-446): at start
+  (`processPublicSettings` in module.ts, with or without SMTP, and again by the alerting module, `processChannelTestMailSlots`)
+  STATUS_MAIL_SLOTS + AUTH_MAIL_UNCONFIRMED_SLOTS + AUTH_MAIL_ACCOUNT_SLOTS (the lanes of sign-in, T-434) + CHANNEL_TEST_MAIL_SLOTS (the
+  test letters of alerting e-mail channels, alerting/channel-test.ts `CHANNEL_TEST_MAIL`, 1..4) must be at most 8, else the process
+  refuses to start naming the four variables (mail/mailer.ts `checkMailerShares`); with the defaults 1 + 2 + 4 + 1 = 8, so raising one
+  share needs lowering another (an explicit `STATUS_MAIL_SLOTS=2` with the other defaults now refuses). Then neither subscription mail
+  nor channel tests take a send the lanes of sign-in (codes, resets) count on, and the mailer never refuses a letter of any of them as
+  `busy`. Why this share went down rather than a lane of sign-in: it is the only one with a queue behind it (below), so a burst is
+  delayed, not lost. A channel test holds one send for all its letters (they go one after the other), waits for one within its own
+  10 s, and otherwise answers "other test letters are being sent right now: try again later" without taking its cooldown. At most
+  `SUBSCRIPTION_MAIL_LIMITS.perHour` (PLACEHOLDER 300, `STATUS_MAIL_PER_HOUR`, 1..100 000) letters per hour (a fixed window), counted
+  when a letter gets a slot or a queue place. A letter without a free slot waits in a queue of `MAIL_QUEUE` (16) for at most
+  `QUEUE_WAIT_MS` (60 s; older ones are dropped when their turn comes, never sent late): a burst of real subscribers is a few letters
+  and a send takes seconds, so dropping at once would lose real letters, while the bounds keep the memory and the delay small. A full
+  queue drops the letter (`busy`, the budget is not spent), over the budget it is dropped too (`budget`). The answer never changes
+  (202 left before the mail, the same for every address). Drops are logged as `status.subscription_mail_dropped {reason, dropped}`,
+  per reason at most once per minute with the count since the last line (a count after the last line of a quiet period is only
+  logged at the next drop); never an address, a page or a link. The variables are read with the settings at start (a wrong value
+  refuses to start: digits only, within the bounds, also without SMTP); settings made by hand without `mailLimits` (tests) get
+  `SUBSCRIPTION_MAIL_LIMITS`; the same defaults in every NODE_ENV (the address limit keeps a stand far below 300).
+  Per process like every limit here: N processes send N times the budget.
 
 - Telegram (T-381, telegram.ts; private chats with the shared bot of T-372 only, no groups in v1). `value` is optional and ignored.
   The subscribe request writes a pending row (`value = 'pending:<id>'`, unconfirmed, it holds no place) with the hash of a one-time
@@ -102,7 +129,8 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
   published updates are read from the start of the first day.
 
 Open parameters (one place each): Q-68 `PUBLIC_API_PREFIXES`; Q-33 `FEED_PARAMS.severityState`; `FEED_PARAMS.environments`
-(production only), `incidentTitle`, `dayThresholds`, `maintenanceAheadDays`, `dayZone`; `SUBSCRIBE_LIMITS`; `CONFIRM_TTL_SECONDS`;
+(production only), `incidentTitle`, `dayThresholds`, `maintenanceAheadDays`, `dayZone`; `SUBSCRIBE_LIMITS`; `SUBSCRIPTION_MAIL_LIMITS`
+(T-439), `MAIL_QUEUE`, `QUEUE_WAIT_MS` (mail.ts); `CONFIRM_TTL_SECONDS`;
 `SUBSCRIBERS_PER_PAGE`; `BADGE_LOOK`; `TELEGRAM_CONFIRM_TTL_SECONDS` (telegram.ts).
 
 Known gaps: the cache and the limits are per process; unconfirmed subscriber rows stay in the table (they hold no place; only the

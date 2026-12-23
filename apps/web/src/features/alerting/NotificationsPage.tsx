@@ -1,5 +1,5 @@
 import { Banner } from '@dozor/ui/banner';
-import { Button } from '@dozor/ui/button';
+import { Button, ButtonLink } from '@dozor/ui/button';
 import { Card } from '@dozor/ui/card';
 import { Checkbox } from '@dozor/ui/checkbox';
 import { Dialog, DialogText } from '@dozor/ui/dialog';
@@ -21,12 +21,12 @@ import { Trash } from '@phosphor-icons/react/dist/ssr/Trash';
 import { WarningCircle } from '@phosphor-icons/react/dist/ssr/WarningCircle';
 import { WebhooksLogo } from '@phosphor-icons/react/dist/ssr/WebhooksLogo';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { createLink } from '@tanstack/react-router';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ApiError, isAbort, queryKey, useLeaveGuard, useSession } from '../../app/public';
 import { ChannelDialog, type ChannelDialogMode } from './ChannelDialog';
 import { chatText, useChatProofs } from './ChatProofPanel';
-import { statesById, unconfirmedChannels, usesSharedBot } from './chatProof';
+import { channelDetail, knownType, statesById, unconfirmedChannels, usesSharedBot } from './chatProof';
 import { clockTimeIsValid, timeZoneIsValid, type DigestRecord } from './contract';
 import { messages } from './messages';
 import { LeaveDialog, LoadFailure, Loading, PageHead, SaveBar, SaveFailure } from './parts';
@@ -56,20 +56,59 @@ const TYPE_ICONS = {
   unknown: Question,
 } as const;
 
-/** The quiet second line of a channel: its type and where it sends; never a secret value, never a full webhook URL. */
-export function channelDetail(t: T, c: ChannelView): string {
-  const parts: string[] = [t(`type_${knownType(c.type)}`)];
-  const cfg = c.config;
-  if (cfg.type === 'telegram') {
-    if (cfg.chatId !== '') parts.push(cfg.chatId);
-    if (cfg.topicId !== null) parts.push(t('topic', { id: cfg.topicId }));
-    parts.push(cfg.botToken === null ? t('sharedBot') : t('ownBot'));
-  } else {
-    if (c.detail !== '') parts.push(c.detail);
-    if (cfg.type === 'webhook' && cfg.hmacSecret !== null) parts.push(t('hmacSigned'));
-  }
-  return parts.join(' · ');
+/** A router link with the look of the kit's Button (the kit's ButtonLink, navigating through the router). */
+const RouterButtonLink = createLink(ButtonLink);
+
+/**
+ * The fixed sentences of a failed channel test (API alerting/channel-test.ts TEST_ERRORS, channels-test-all.ts TEST_ALL_FAILED); they
+ * live in the API, not in @dozor/contracts, so no test can compare this table with them. The answer carries no code, so the exact
+ * sentence is the stable key; each has its own text in both locales. A sentence this table does not know (a newer server) gets one
+ * generic text: the server's English is never shown inside the Russian screen.
+ */
+const TEST_ERROR_CODES: ReadonlyMap<string, TestErrorCode> = new Map<string, TestErrorCode>([
+  ['the address of the webhook is not allowed for a test (https on port 443 to a public address only)', 'refused'],
+  ['the webhook did not answer', 'unreachable'],
+  ['the webhook answered with a status other than 2xx', 'status'],
+  ['a test of this channel type is not available yet', 'unsupported'],
+  ['the shared Dozor bot sends no test message: the chat of the channel is confirmed and its alerts go there', 'sharedBot'],
+  ['the chat of the channel is not confirmed: post the confirmation code of the channel in the chat', 'chatUnconfirmed'],
+  ['the test took too long', 'timedOut'],
+  ['the secret of the channel cannot be used', 'secret'],
+  ['Telegram refused the bot token of the channel: check the token in its secret', 'botRefused'],
+  ['Telegram could not be reached to register the webhook of the bot', 'botUnreachable'],
+  ['the chat of the channel is not a Telegram chat id or @username', 'chatMalformed'],
+  ['Telegram refused the message: check the chat id and that the bot is in the chat', 'chatRefused'],
+  ['Telegram asked to wait before the next message: try again later', 'telegramBusy'],
+  ['Telegram could not be reached to send the test message', 'telegramUnreachable'],
+  ['mail is not configured on this server', 'mailOff'],
+  ['a test goes only to addresses that are the verified sign-in email of a member of the company: this channel has none', 'emailNoMember'],
+  ['the test went only to the addresses that are the verified sign-in email of a member; the other addresses got none', 'emailSomeSkipped'],
+  ['a test of this channel was sent a moment ago: wait a minute before the next one', 'cooldown'],
+  ['the mail server did not accept the test', 'mailFailed'],
+  ['other test letters are being sent right now: try again later', 'mailBusy'],
+  // the test of every channel: a test that threw on the server (channels-test-all.ts TEST_ALL_FAILED)
+  ['the test could not be run', 'notRun'],
+  ['a push test goes to your own phones: sign in to the Dozor app on a phone first', 'pushNoDevice'],
+]);
+
+type TestErrorCode =
+  | 'refused' | 'unreachable' | 'status' | 'unsupported' | 'sharedBot' | 'chatUnconfirmed' | 'timedOut' | 'secret' | 'botRefused'
+  | 'botUnreachable' | 'chatMalformed' | 'chatRefused' | 'telegramBusy' | 'telegramUnreachable' | 'mailOff' | 'emailNoMember'
+  | 'emailSomeSkipped' | 'cooldown' | 'mailFailed' | 'mailBusy' | 'notRun' | 'pushNoDevice';
+
+/** Why a channel test failed, in our words; '' when the server named no reason. */
+export function testErrorText(t: T, error: string | null): string {
+  if (error === null || error.trim() === '') return '';
+  const code = TEST_ERROR_CODES.get(error.trim());
+  return code === undefined ? t('testErrOther') : t(`testErr_${code}`);
 }
+
+/** The one-line notice of the channels card, with the reason of a failed test under it ('' when none). */
+interface Notice {
+  readonly text: string;
+  readonly reason: string;
+}
+const NO_NOTICE: Notice = { text: '', reason: '' };
 
 /** What the header test of every channel gave (T-345). */
 type TestAllState = { readonly kind: 'done'; readonly outcome: TestAllOutcome } | { readonly kind: 'problem'; readonly problem: SaveProblem };
@@ -79,7 +118,7 @@ function countersText(t: T, c: DeliveryCountsView, hours: number): string {
   return [t('cntQueued', { count: c.queued }), t('cntExpired', { hours, count: c.expired }), t('cntErrors', { count: c.errors })].join(' · ');
 }
 
-/** One line per tested channel: the name from the list (an id when the channel went meanwhile), the outcome, the server sentence as data. */
+/** One line per tested channel: the name from the list (an id when the channel went meanwhile), the outcome, the reason in our words. */
 function TestAllReport({ t, state, channels }: { t: T; state: TestAllState; channels: readonly ChannelView[] }) {
   if (state.kind === 'problem') {
     const p = state.problem;
@@ -97,10 +136,11 @@ function TestAllReport({ t, state, channels }: { t: T; state: TestAllState; chan
             const name = c?.name ?? r.channelId;
             const shared = c !== undefined && usesSharedBot(c);
             const line = r.ok ? t('testAllOkItem', { name }) : shared ? t('testAllSharedItem', { name }) : t('testAllFailedItem', { name });
+            const why = r.ok || shared ? '' : testErrorText(t, r.error);
             return (
               <li key={r.channelId}>
                 {line}
-                {!r.ok && !shared && r.error !== null && <span className="al-row-hint al-reason">{t('testReason', { reason: r.error.slice(0, 300) })}</span>}
+                {why !== '' && <span className="al-row-hint al-reason">{why}</span>}
               </li>
             );
           })}
@@ -122,8 +162,9 @@ interface ChannelsCardProps {
   chats: ReadonlyMap<string, ChatProofStateView> | null;
   /** The chat states could not be read: the card says so once, and marks no row. */
   chatsFailed: boolean;
-  notice: string;
-  setNotice: (text: string) => void;
+  notice: Notice;
+  /** A new notice; it always replaces the reason line too, so a reason never outlives the notice it belongs to. */
+  setNotice: (text: string, reason?: string) => void;
   onAdd: () => void;
   onEdit: (c: ChannelView) => void;
   /** Open the channel and issue the code of its chat at once. */
@@ -133,16 +174,14 @@ interface ChannelsCardProps {
 
 function ChannelsCard({ source, canEdit, channels, stats, testAll, chats, chatsFailed, notice, setNotice, onAdd, onEdit, onConfirmChat, onDelete }: ChannelsCardProps) {
   const t = messages.useT();
-  const [reason, setReason] = useState('');
   const chatOf = (c: ChannelView): ChatProofStateView | undefined => (usesSharedBot(c) ? chats?.get(c.id.toLowerCase()) : undefined);
   const test = useMutation({
     mutationFn: (c: ChannelView) => source.testChannel(c.id).then((r) => ({ r, c })),
     onSuccess: ({ r, c }) => {
       if (r.ok) setNotice(t('testOk', { name: c.name }));
+      // the shared-bot case is said in our words, without a reason line
       else if (usesSharedBot(c)) setNotice(chatOf(c)?.confirmed === true ? t('testSharedBotConfirmed', { name: c.name }) : t('testSharedBot', { name: c.name }));
-      else setNotice(t('testFailed', { name: c.name }));
-      // the server's own sentence, as data; the shared-bot case is already said in our words
-      setReason(!r.ok && !usesSharedBot(c) && r.error !== null ? t('testReason', { reason: r.error.slice(0, 300) }) : '');
+      else setNotice(t('testFailed', { name: c.name }), testErrorText(t, r.error));
     },
     onError: (e, c) => {
       const p = readSaveProblem(e);
@@ -189,7 +228,7 @@ function ChannelsCard({ source, canEdit, channels, stats, testAll, chats, chatsF
                 {canEdit && (
                   <span className="al-actions">
                     {unconfirmed && <Button variant="secondary" aria-label={t('confirmChatLabel', { name: c.name })} onClick={() => { onConfirmChat(c); }}>{t('confirmChat')}</Button>}
-                    <Button variant="ghost" icon={<PaperPlaneTilt size={16} />} disabled={!c.enabled} loading={test.isPending && test.variables?.id === c.id} aria-label={t('testLabel', { name: c.name })} onClick={() => { setNotice(''); setReason(''); test.mutate(c); }}>{t('test')}</Button>
+                    <Button variant="ghost" icon={<PaperPlaneTilt size={16} />} disabled={!c.enabled} loading={test.isPending && test.variables?.id === c.id} aria-label={t('testLabel', { name: c.name })} onClick={() => { setNotice(''); test.mutate(c); }}>{t('test')}</Button>
                     {c.config.type !== 'unknown' && <Button variant="ghost" icon={<PencilSimple size={16} />} aria-label={t('editLabel', { name: c.name })} onClick={() => { onEdit(c); }}>{t('edit')}</Button>}
                     {onDelete !== null && <Button variant="ghost" icon={<Trash size={16} />} aria-label={t('delLabel', { name: c.name })} onClick={() => { onDelete(c); }}>{t('del')}</Button>}
                   </span>
@@ -200,14 +239,10 @@ function ChannelsCard({ source, canEdit, channels, stats, testAll, chats, chatsF
         </ul>
       )}
       {chatsFailed && channels.some(usesSharedBot) && <p className="al-quiet">{t('chatsUnknown')}</p>}
-      <div role="status" className="al-notice">{notice}{reason === '' ? null : <span className="al-row-hint al-reason">{reason}</span>}</div>
+      <div role="status" className="al-notice">{notice.text}{notice.reason === '' ? null : <span className="al-row-hint al-reason">{notice.reason}</span>}</div>
       {testAll !== null && <TestAllReport t={t} state={testAll} channels={channels} />}
     </Card>
   );
-}
-
-function knownType(type: string): 'telegram' | 'email' | 'webhook' | 'push' | 'unknown' {
-  return type === 'telegram' || type === 'email' || type === 'webhook' || type === 'push' ? type : 'unknown';
 }
 
 // ---- delete (only when the source can: DELETE /channels/{id} of T-345, see source.ts 6a) ----
@@ -521,7 +556,9 @@ export function NotificationsView({ source }: { source: AlertingSource }) {
   const unconfirmed = useMemo(() => unconfirmedChannels(list, chats), [list, chats]);
   const [dialog, setDialog] = useState<ChannelDialogMode | null>(null);
   const [deleting, setDeleting] = useState<ChannelView | null>(null);
-  const [notice, setNotice] = useState('');
+  // the reason line lives with its notice: any later notice (an add, an edit, a delete, another test) replaces both
+  const [notice, setNoticeState] = useState<Notice>(NO_NOTICE);
+  const setNotice = (text: string, reason = ''): void => { setNoticeState(text === '' && reason === '' ? NO_NOTICE : { text, reason }); };
   const [testAll, setTestAll] = useState<TestAllState | null>(null);
   const remove = source.deleteChannel;
   const canEdit = rights.canEdit;
@@ -536,7 +573,7 @@ export function NotificationsView({ source }: { source: AlertingSource }) {
       <PageHead title={t('notifTitle')} lead={t('notifLead')}>
         <span className="al-head-actions">
           {/* N5 has no entry of the settings menu (README: G1-G4 only): the templates of these messages are reached from here */}
-          <Link to="/settings/templates" className="dz-btn dz-btn-ghost"><ChatText size={16} aria-hidden="true" />{t('tplNav')}</Link>
+          <RouterButtonLink to="/settings/templates" variant="ghost" icon={<ChatText size={16} aria-hidden="true" />}>{t('tplNav')}</RouterButtonLink>
           {canEdit && channels.isSuccess && list.length > 0 && (
             <>
               {list.some((c) => c.enabled) && (
@@ -559,7 +596,7 @@ export function NotificationsView({ source }: { source: AlertingSource }) {
             chats={chats}
             chatsFailed={proofs.isError}
             notice={notice}
-            setNotice={(text) => { setTestAll(null); setNotice(text); }}
+            setNotice={(text, reason) => { setTestAll(null); setNotice(text, reason); }}
             onAdd={add}
             onEdit={(c) => { setNotice(''); setTestAll(null); setDialog({ kind: 'edit', channel: c }); }}
             onConfirmChat={(c) => { setNotice(''); setTestAll(null); setDialog({ kind: 'edit', channel: c, confirmChat: true }); }}

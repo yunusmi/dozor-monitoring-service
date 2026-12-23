@@ -2,22 +2,27 @@
 import type { Dialer, DnsQuery, DnsTransport } from '@dozor/checkers/cloud';
 import 'reflect-metadata';
 import { Secret } from '@dozor/crypto/redact';
-import { type MailMessage, MailerError } from '@dozor/mailer/mailer';
+import { type MailMessage, MailerError, type SendResult } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
 import { readChannelTest } from '../../../../worker/src/notifier/channel-test/payload.ts';
-import { SMTP_MAILER, type SmtpTransport } from '../mail/mailer.ts';
+import { PROCESS_MAILER_SLOTS, SMTP_MAILER, type SmtpTransport } from '../mail/mailer.ts';
 import { processMail } from '../mail/module.ts';
 import { CHANNEL_TESTER } from './tokens.ts';
-import { apiModule } from './module.ts';
+import { apiModule, processChannelTestMailSlots } from './module.ts';
+import { TEST_ALL } from './channels-test-all.ts';
 import type { RegisterResult } from './telegram.ts';
 import {
+  CHANNEL_TEST_MAIL,
   channelAddresses,
+  channelTestMailSlotsFromEnv,
+  TEST_CAPS,
   TEST_COOLDOWN,
   EMAIL_TEST_TEXT,
   ProductionChannelTester,
   pushTestPayload,
   TEST_ERRORS,
   TestCooldown,
+  TestMailShare,
   type TestRequest,
   telegramSendError,
 } from './channel-test.ts';
@@ -229,6 +234,216 @@ describe('ProductionChannelTester email', () => {
     const tester = new ProductionChannelTester({ env: {} }, { transport: m.transport });
     expect(await tester.test(email(['anna@example.com', 'boris@example.com']), stop.signal)).toEqual({ ok: false, error: TEST_ERRORS.timedOut });
     expect(m.sent).toHaveLength(1);
+  });
+});
+
+/** A transport whose every send is held until the test settles it (in the order they came). */
+function heldMail(): { transport: SmtpTransport; sent: MailMessage[]; held: number; finish: (error?: Error) => void } {
+  const sent: MailMessage[] = [];
+  const pending: { resolve: () => void; reject: (error: Error) => void }[] = [];
+  return {
+    sent,
+    get held() {
+      return pending.length;
+    },
+    transport: {
+      domain: 'notify.example.test',
+      mailer: {
+        send: (message) => {
+          sent.push(message);
+          return new Promise<SendResult>((resolve, reject) => {
+            pending.push({ resolve: () => resolve({ status: 'sent', messageId: message.messageId, kind: message.kind }), reject });
+          });
+        },
+      },
+    },
+    finish: (error?: Error) => {
+      const next = pending.shift();
+      if (next === undefined) throw new Error('nothing is being sent');
+      if (error === undefined) next.resolve();
+      else next.reject(error);
+    },
+  };
+}
+
+const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+const channel = (n: number): string => `0190a5b2-0000-7000-8000-${String(n).padStart(12, '0')}`;
+
+describe('the share of channel tests in the process mailer (T-446)', () => {
+  it('defaults: 1 send of the 8, at most half of the mailer by CHANNEL_TEST_MAIL_SLOTS, 16 waiting', () => {
+    expect(CHANNEL_TEST_MAIL).toEqual({ slots: 1, maxSlots: 4, maxWaiting: 16 });
+    expect(CHANNEL_TEST_MAIL.maxSlots).toBe(PROCESS_MAILER_SLOTS / 2);
+    expect(CHANNEL_TEST_MAIL.maxWaiting).toBe(TEST_CAPS.perProcess * TEST_ALL.concurrency);
+  });
+
+  it('CHANNEL_TEST_MAIL_SLOTS: absent or blank is the default, 1..4 inclusive (spaces trimmed)', () => {
+    expect(channelTestMailSlotsFromEnv({})).toBe(1);
+    expect(channelTestMailSlotsFromEnv({ CHANNEL_TEST_MAIL_SLOTS: '  ' })).toBe(1);
+    expect(channelTestMailSlotsFromEnv({ CHANNEL_TEST_MAIL_SLOTS: '1' })).toBe(1);
+    expect(channelTestMailSlotsFromEnv({ CHANNEL_TEST_MAIL_SLOTS: ' 4 ' })).toBe(4);
+  });
+
+  it.each(['0', '5', '8', '-1', '+2', '1.5', '1e0', 'two', 'NaN', 'Infinity', '0x2', '9'.repeat(40)])(
+    'CHANNEL_TEST_MAIL_SLOTS=%s refuses to start; the message names the variable, not the value',
+    (value) => {
+      let message = '';
+      try {
+        channelTestMailSlotsFromEnv({ CHANNEL_TEST_MAIL_SLOTS: value });
+      } catch (error: unknown) {
+        message = error instanceof TypeError ? error.message : '';
+      }
+      expect(message).toBe('CHANNEL_TEST_MAIL_SLOTS: a whole number from 1 to 4');
+    },
+  );
+
+  it('the alerting module of the process refuses a sum of shares over the mailer, and takes one that fills it exactly', () => {
+    expect(processChannelTestMailSlots({ NODE_ENV: 'production' })).toBe(1);
+    expect(processChannelTestMailSlots({ CHANNEL_TEST_MAIL_SLOTS: '2', AUTH_MAIL_UNCONFIRMED_SLOTS: '1' })).toBe(2);
+    expect(() => processChannelTestMailSlots({ CHANNEL_TEST_MAIL_SLOTS: '2' })).toThrow(
+      'STATUS_MAIL_SLOTS, AUTH_MAIL_UNCONFIRMED_SLOTS, AUTH_MAIL_ACCOUNT_SLOTS and CHANNEL_TEST_MAIL_SLOTS: together at most 8, the sends of the mailer',
+    );
+    expect(() => processChannelTestMailSlots({ STATUS_MAIL_SLOTS: '2' })).toThrow(/together at most 8/);
+    expect(() => processChannelTestMailSlots({ CHANNEL_TEST_MAIL_SLOTS: 'x' })).toThrow(/^CHANNEL_TEST_MAIL_SLOTS/);
+  });
+
+  it('TestMailShare refuses slots that are not whole numbers of at least 1 (never fails open), and the tester with it', () => {
+    for (const slots of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => new TestMailShare(slots)).toThrow(RangeError);
+      expect(() => new ProductionChannelTester({ env: {} }, { transport: null, slots })).toThrow(RangeError);
+    }
+    expect(() => new TestMailShare(1, -1)).toThrow(RangeError);
+    expect(() => new TestMailShare(1, Number.NaN)).toThrow(RangeError);
+  });
+
+  it('TestMailShare: a free send at once; then waiters in order; a release passes the send to the first waiter; release is idempotent', async () => {
+    const share = new TestMailShare(1, 2);
+    const first = await share.take(live());
+    expect(first).not.toBeNull();
+    const order: string[] = [];
+    const second = share.take(live()).then((r) => (order.push('second'), r));
+    const third = share.take(live()).then((r) => (order.push('third'), r));
+    expect(await share.take(live())).toBeNull(); // the list of 2 is full
+    expect(share.waiting).toBe(2);
+    first?.();
+    first?.(); // a second release changes nothing
+    await flush();
+    expect(order).toEqual(['second']);
+    expect(share.taken).toBe(1);
+    expect(share.waiting).toBe(1);
+    (await second)?.();
+    (await third)?.();
+    expect(order).toEqual(['second', 'third']);
+    expect(share.taken).toBe(0);
+    expect(share.waiting).toBe(0);
+  });
+
+  it('TestMailShare: a waiter whose signal aborts leaves the list with null and never holds a send; an aborted signal gets none', async () => {
+    const share = new TestMailShare(1, 4);
+    expect(await share.take(AbortSignal.abort())).toBeNull();
+    const held = await share.take(live());
+    const stop = new AbortController();
+    const waiting = share.take(stop.signal);
+    const after = share.take(live());
+    stop.abort();
+    expect(await waiting).toBeNull();
+    expect(share.waiting).toBe(1);
+    held?.();
+    const next = await after;
+    expect(next).not.toBeNull();
+    expect(share.taken).toBe(1);
+    next?.();
+    expect(share.taken).toBe(0);
+  });
+
+  it('a second e-mail test while the share is taken waits, then mails when the first one is done; never more test sends than the share', async () => {
+    const m = heldMail();
+    const tester = new ProductionChannelTester({ env: {} }, { transport: m.transport });
+    const first = tester.test(email(['anna@example.com', 'boris@example.com'], false, channel(1)), live());
+    const second = tester.test(email(['vera@example.com'], false, channel(2)), live());
+    await flush();
+    expect(m.sent.map((s) => s.to)).toEqual(['anna@example.com']);
+    m.finish();
+    await flush();
+    // the first test holds the share between its own letters: the second still waits
+    expect(m.sent.map((s) => s.to)).toEqual(['anna@example.com', 'boris@example.com']);
+    m.finish();
+    expect(await first).toEqual({ ok: true, error: null });
+    await flush();
+    expect(m.sent.map((s) => s.to)).toEqual(['anna@example.com', 'boris@example.com', 'vera@example.com']);
+    m.finish();
+    expect(await second).toEqual({ ok: true, error: null });
+  });
+
+  it('a test that gets no send within its time answers mailBusy, sends nothing and keeps no cooldown: tried again later, it mails', async () => {
+    const m = heldMail();
+    const tester = new ProductionChannelTester({ env: {} }, { transport: m.transport });
+    const first = tester.test(email(['anna@example.com'], false, channel(1)), live());
+    const stop = new AbortController();
+    const second = tester.test(email(['vera@example.com'], false, channel(2)), stop.signal);
+    await flush();
+    stop.abort();
+    const result = await second;
+    expect(result).toEqual({ ok: false, error: TEST_ERRORS.mailBusy });
+    expect(JSON.stringify(result)).not.toContain('example.com');
+    expect(m.sent.map((s) => s.to)).toEqual(['anna@example.com']);
+    m.finish();
+    expect(await first).toEqual({ ok: true, error: null });
+    const again = tester.test(email(['vera@example.com'], false, channel(2)), live());
+    await flush();
+    m.finish();
+    expect(await again).toEqual({ ok: true, error: null });
+  });
+
+  it('beyond the waiting list a test answers mailBusy at once', async () => {
+    const m = heldMail();
+    const tester = new ProductionChannelTester({ env: {} }, { transport: m.transport });
+    const stop = new AbortController();
+    const running = tester.test(email(['anna@example.com'], false, channel(0)), stop.signal);
+    const waiting = Array.from({ length: CHANNEL_TEST_MAIL.maxWaiting }, (_, i) => tester.test(email(['anna@example.com'], false, channel(i + 1)), stop.signal));
+    expect(await tester.test(email(['anna@example.com'], false, channel(99)), live())).toEqual({ ok: false, error: TEST_ERRORS.mailBusy });
+    stop.abort();
+    m.finish();
+    expect(await running).toEqual({ ok: true, error: null });
+    for (const result of await Promise.all(waiting)) expect(result).toEqual({ ok: false, error: TEST_ERRORS.mailBusy });
+    expect(m.sent).toHaveLength(1);
+  });
+
+  it('CHANNEL_TEST_MAIL_SLOTS=2: two tests mail at once, the third waits', async () => {
+    const m = heldMail();
+    const tester = new ProductionChannelTester({ env: {} }, { transport: m.transport, slots: 2 });
+    const tests = [1, 2, 3].map((n) => tester.test(email([`p${n}@example.com`], false, channel(n)), live()));
+    await flush();
+    expect(m.held).toBe(2);
+    m.finish();
+    await flush();
+    expect(m.held).toBe(2);
+    m.finish();
+    m.finish();
+    for (const result of await Promise.all(tests)) expect(result).toEqual({ ok: true, error: null });
+  });
+
+  it('a failed, a stopped and a cooled-down test each give the send back', async () => {
+    const m = heldMail();
+    let now = 0;
+    const tester = new ProductionChannelTester({ env: {} }, { transport: m.transport, cooldown: new TestCooldown(TEST_COOLDOWN.cooldownMs, { now: () => now }) });
+    const failing = tester.test(email(['anna@example.com'], false, channel(1)), live());
+    await flush();
+    m.finish(new MailerError('rejected', { outcome: 'permanent', stage: 'envelope' }));
+    expect(await failing).toEqual({ ok: false, error: TEST_ERRORS.mailFailed });
+    // the same channel again: the cooldown answers and the send is given back at once
+    expect(await tester.test(email(['anna@example.com'], false, channel(1)), live())).toEqual({ ok: false, error: TEST_ERRORS.cooldown });
+    const stop = new AbortController();
+    const stopped = tester.test(email(['anna@example.com', 'boris@example.com'], false, channel(2)), stop.signal);
+    await flush();
+    stop.abort();
+    m.finish(new MailerError('aborted', { outcome: 'temporary', stage: 'connect' }));
+    expect(await stopped).toEqual({ ok: false, error: TEST_ERRORS.timedOut });
+    now = TEST_COOLDOWN.cooldownMs;
+    const last = tester.test(email(['vera@example.com'], false, channel(3)), live());
+    await flush();
+    expect(m.held).toBe(1);
+    m.finish();
+    expect(await last).toEqual({ ok: true, error: null });
   });
 });
 

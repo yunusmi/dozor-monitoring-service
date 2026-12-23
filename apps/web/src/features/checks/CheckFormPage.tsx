@@ -10,7 +10,7 @@ import { ErrorScreen, hasRole, isAbort, isApiError, queryKey, useActionKey, useA
 import { DeleteCheckDialog } from '../services/DeleteDialogs';
 import { leaveNotice } from '../services/notice';
 import { isTerraform, TerraformNote, useTerraformGuard } from '../services/Terraform';
-import { isForbidden } from '../services/useServices';
+import { HISTORY_RESOURCE, isForbidden } from '../services/useServices';
 import { daysFromTest, levelOfDays, thresholdsOf } from './cert';
 import { CertPanel } from './CertInfo';
 import { CommonFields, type AgentsState, type EnvOption } from './CommonFields';
@@ -398,8 +398,9 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
     }
   };
 
+  // the lists, and the history of the service (K6), whose timeline shows a check created, changed or deleted
   const refreshLists = (): Promise<void> =>
-    client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'dozor' && q.queryKey[1] === orgId && (q.queryKey[3] === 'checks' || q.queryKey[3] === 'services') });
+    client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'dozor' && q.queryKey[1] === orgId && (q.queryKey[3] === 'checks' || q.queryKey[3] === 'services' || q.queryKey[3] === HISTORY_RESOURCE) });
 
   const create = useMutation({
     mutationFn: () => {
@@ -417,7 +418,7 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
         // the check may be saved, so refresh what we know (the checks of the service and the service); the key stays for the retry
         setSaveProblem('saveErrorUnknown');
         await Promise.all([
-          client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'dozor' && q.queryKey[1] === orgId && q.queryKey[3] === 'checks' }),
+          client.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'dozor' && q.queryKey[1] === orgId && (q.queryKey[3] === 'checks' || q.queryKey[3] === HISTORY_RESOURCE) }),
           client.invalidateQueries({ queryKey: serviceKey(orgId, serviceId) }),
         ]);
       } else if (isForbidden(error)) setSaveProblem('saveErrorForbidden');

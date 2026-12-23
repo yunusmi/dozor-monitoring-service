@@ -10,7 +10,7 @@ import { defineMiddleware } from 'astro:middleware';
 import { t } from './i18n';
 import { apiBase, customHostPath, getDomainPage, markCustomHost, markRewritten, ownHosts, routeOfHost, wasRewritten } from './lib/api';
 import { viewStateOf } from './lib/view-state';
-import { trustedProxiesFromEnv, visitorAddressOf } from './lib/visitor';
+import { normalizeAddress, trustedProxiesFromEnv, visitorAddressOf } from './lib/visitor';
 
 // Check STATUS_API_URL when the server loads its middleware: a broken value is logged once here instead of hiding behind 503 pages.
 try {
@@ -31,8 +31,40 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'referrer-policy': 'strict-origin-when-cross-origin',
 };
 
-function withHeaders(response: Response): Response {
-  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+/** One year for exactly the host asked for: no includeSubDomains, no preload (infra/prod/caddy/Caddyfile says why). */
+export const HSTS = 'max-age=31536000';
+const MAX_PROTO_HEADER = 256;
+
+interface TransportContext {
+  readonly request: Request;
+  readonly url: URL;
+  readonly clientAddress: string;
+}
+
+/**
+ * Did the visitor reach this server over HTTPS (T-435): its own URL is https, or the request came straight from a proxy listed in
+ * STATUS_TRUSTED_PROXIES and that proxy's X-Forwarded-Proto (the right-most entry) says https. Astro never reads X-Forwarded-Proto
+ * itself (`security.allowedDomains` stays unset), and a visitor's own X-Forwarded-Proto is never believed. Strict-Transport-Security
+ * goes only to such a request: own hosts and verified custom domains alike, each for exactly its own name.
+ */
+export function viaHttps(context: TransportContext, env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  if (context.url.protocol === 'https:') return true;
+  const header = context.request.headers.get('x-forwarded-proto');
+  if (header === null || header.length > MAX_PROTO_HEADER) return false;
+  let peer: string | null;
+  try {
+    peer = normalizeAddress(context.clientAddress);
+  } catch {
+    // not known to the adapter: no proxy vouches for anything
+    return false;
+  }
+  if (peer === null || !trustedProxiesFromEnv(env).trusts(peer)) return false;
+  return header.slice(header.lastIndexOf(',') + 1).trim().toLowerCase() === 'https';
+}
+
+function withHeaders(response: Response, https: boolean): Response {
+  const headers: Readonly<Record<string, string>> = https ? { ...SECURITY_HEADERS, 'strict-transport-security': HSTS } : SECURITY_HEADERS;
+  for (const [name, value] of Object.entries(headers)) {
     // a page may set a stricter value itself (the subscription page: no referrer at all)
     if (!response.headers.has(name)) response.headers.set(name, value);
   }
@@ -80,10 +112,11 @@ async function route(context: RouteContext, next: Next): Promise<Response> {
 
 export const onRequest = defineMiddleware(async (context, next) => {
   const response = await route(context, next);
+  const https = viaHttps(context);
   try {
-    return withHeaders(response);
+    return withHeaders(response, https);
   } catch {
     // immutable headers (Response.redirect): copy the response
-    return withHeaders(new Response(response.body, response));
+    return withHeaders(new Response(response.body, response), https);
   }
 });

@@ -1,9 +1,12 @@
-// POST /me/devices on the real database of a slot (test/vitest.integration.config.ts of the API).
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+// POST /me/devices and the mail of POST /me/password on the real database of a slot (test/vitest.integration.config.ts of the API).
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { uuidv7 } from '@dozor/database/client';
 import { appDatabase } from '../../../test/support.ts';
 import type { ApiDatabase } from '../../app/index.ts';
-import { call, signedUp, startAuthApi, type TestAuthApi } from '../auth/integration-support.ts';
+import { call, PASSWORD, SETTINGS, settle, signedUp, startAuthApi, type TestAuthApi, waitForMail } from '../auth/integration-support.ts';
+import { type AuthMailGate, HOUR_MS } from '../auth/mail-gate.ts';
+import type { PasswordChangeLimits } from '../auth/settings.ts';
+import { MAIL_GATE } from '../auth/tokens.ts';
 
 let database: ApiDatabase;
 let api: TestAuthApi;
@@ -342,5 +345,136 @@ describe('GET /me/devices and DELETE /me/devices/{id} (T-392)', () => {
     expect(second.status).toBeLessThan(300);
     expect(second.body['id']).not.toBe(first.body['id']);
     expect(itemsOf(await list(cookie)).map((d) => d['id'])).toEqual([second.body['id']]);
+  });
+});
+
+describe('POST /me/password: the password_changed letter (T-447)', () => {
+  const gate = (): AuthMailGate => api.app.get<AuthMailGate>(MAIL_GATE, { strict: false });
+  const change = (cookie: string, current: string) =>
+    call(api, '/api/v1/me/password', { method: 'POST', body: { current_password: current, password: 'a brand new long password' }, cookie });
+
+  it('goes through the account lane of the mail gate, outside the per-account caps, and arrives', async () => {
+    const { email, cookie } = await signedUp(api);
+    await settle();
+    const send = vi.spyOn(gate(), 'send');
+    const admit = vi.spyOn(gate(), 'admit');
+    try {
+      const before = api.mails.length;
+      expect((await change(cookie, PASSWORD)).status).toBe(204);
+      const letter = await waitForMail(api, email, 'password_changed', before);
+      const mine = send.mock.calls.filter(([, mail]) => mail.to === email);
+      expect(mine).toEqual([['account', letter]]);
+      expect(admit).not.toHaveBeenCalled();
+    } finally {
+      send.mockRestore();
+      admit.mockRestore();
+    }
+  });
+
+  it('a wrong current password sends nothing', async () => {
+    const { email, cookie } = await signedUp(api);
+    await settle();
+    const send = vi.spyOn(gate(), 'send');
+    try {
+      const before = api.mails.length;
+      expect((await change(cookie, 'not the current password')).body.error?.code).toBe('invalid_credentials');
+      await settle();
+      expect(send.mock.calls.filter(([, mail]) => mail.to === email)).toEqual([]);
+      expect(api.mails.slice(before).filter((mail) => mail.to === email)).toEqual([]);
+    } finally {
+      send.mockRestore();
+    }
+  });
+});
+
+describe('POST /me/password: successful changes are limited per account and per client (T-448)', () => {
+  /** An API of its own with small windows; 127.0.0.1 is a trusted proxy, so a test names its client in X-Forwarded-For. */
+  async function limited(passwordChanges: PasswordChangeLimits): Promise<TestAuthApi> {
+    return startAuthApi(database, { settings: { ...SETTINGS, passwordChanges }, trustedProxies: ['127.0.0.1'] });
+  }
+  const change = (target: TestAuthApi, cookie: string, current: string, next: string, client: string) =>
+    call(target, '/api/v1/me/password', { method: 'POST', body: { current_password: current, password: next }, cookie, headers: { 'x-forwarded-for': client } });
+  const lettersTo = (target: TestAuthApi, email: string): number => target.mails.filter((mail) => mail.to === email && mail.kind === 'password_changed').length;
+  const failedTries = async (userId: string): Promise<unknown> => {
+    const [row] = await database.user(userId, (scope) => scope.query('SELECT failed_password_attempts FROM user_credentials WHERE user_id = $1', [userId]));
+    return row?.['failed_password_attempts'];
+  };
+  const changeAudits = (userId: string) =>
+    database.user(userId, ({ models, transaction }) => models.AccountAuditLog.findAll({ where: { userId, action: 'me.password.change' }, transaction }));
+  const retryAfter = (headers: Headers): number => Number(headers.get('retry-after'));
+
+  it('beyond N per account: 429 with Retry-After before the password is checked or counted; every change sent its letter', async () => {
+    const target = await limited({ perAccountPerHour: 2, perClientPerHour: 100 });
+    try {
+      const { email, cookie, userId } = await signedUp(target);
+      await settle();
+      expect((await change(target, cookie, PASSWORD, 'first new long password', '203.0.113.10')).status).toBe(204);
+      expect((await change(target, cookie, 'first new long password', 'second new long password', '203.0.113.11')).status).toBe(204);
+      await settle();
+      expect(lettersTo(target, email)).toBe(2);
+      const tries = await failedTries(userId);
+
+      const refused = await change(target, cookie, 'second new long password', 'third new long password', '203.0.113.12');
+      expect(refused.status).toBe(429);
+      expect(refused.body.error?.code).toBe('rate_limited');
+      expect(retryAfter(refused.headers)).toBeGreaterThan(3_500);
+      expect(retryAfter(refused.headers)).toBeLessThanOrEqual(3_600);
+      // A wrong current password is the same 429: nothing is checked, and the try is not counted.
+      const wrong = await change(target, cookie, 'not the current password', 'third new long password', '203.0.113.12');
+      expect(wrong.status).toBe(429);
+      expect(await failedTries(userId)).toBe(tries);
+      await settle();
+      expect(lettersTo(target, email)).toBe(2);
+      expect(await changeAudits(userId)).toHaveLength(2);
+
+      // The refused change changed nothing: after the hour the second password is still the current one, and its change is told.
+      target.advance(HOUR_MS);
+      expect((await change(target, cookie, 'second new long password', 'third new long password', '203.0.113.12')).status).toBe(204);
+      await settle();
+      expect(lettersTo(target, email)).toBe(3);
+    } finally {
+      await target.close();
+    }
+  });
+
+  it('beyond N per client across accounts: 429; another client is not affected', async () => {
+    const target = await limited({ perAccountPerHour: 100, perClientPerHour: 2 });
+    try {
+      const a = await signedUp(target);
+      const b = await signedUp(target);
+      const c = await signedUp(target);
+      expect((await change(target, a.cookie, PASSWORD, 'first new long password', '203.0.113.20')).status).toBe(204);
+      expect((await change(target, b.cookie, PASSWORD, 'first new long password', '203.0.113.20')).status).toBe(204);
+      const refused = await change(target, c.cookie, PASSWORD, 'first new long password', '203.0.113.20');
+      expect(refused.status).toBe(429);
+      expect(refused.body.error?.code).toBe('rate_limited');
+      expect(refused.headers.get('retry-after')).not.toBeNull();
+      expect((await change(target, c.cookie, PASSWORD, 'first new long password', '203.0.113.21')).status).toBe(204);
+      await settle();
+      expect([a, b, c].map(({ email }) => lettersTo(target, email))).toEqual([1, 1, 1]);
+    } finally {
+      await target.close();
+    }
+  });
+
+  it('changes running at once at the edge of the window: at most N take effect, the refused ones are rolled back and send nothing', async () => {
+    const target = await limited({ perAccountPerHour: 2, perClientPerHour: 100 });
+    try {
+      const { email, cookie, userId } = await signedUp(target);
+      await settle();
+      const answers = await Promise.all(
+        [1, 2, 3, 4].map((n) => change(target, cookie, PASSWORD, `parallel new long password ${n}`, `203.0.113.${30 + n}`)),
+      );
+      const changed = answers.filter((answer) => answer.status === 204).length;
+      // All four read the old hash long before the first commit (that waits for two argon2 runs), so all four pass the look before the
+      // work (nothing is counted yet) and are checked: a 429 here can only come from the count at the end, which rolled its change back.
+      expect(changed).toBe(2);
+      expect(answers.filter((answer) => answer.status === 429 && answer.body.error?.code === 'rate_limited')).toHaveLength(2);
+      await settle();
+      expect(lettersTo(target, email)).toBe(changed);
+      expect(await changeAudits(userId)).toHaveLength(changed);
+    } finally {
+      await target.close();
+    }
   });
 });

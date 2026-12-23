@@ -7,6 +7,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { readDeleteProblem, type DeleteProblem } from './logic';
 import { messages } from './messages';
 import { isTerraform } from './Terraform';
+import { useRefreshServices, useServiceLists } from './useServices';
 
 interface ConfirmDeleteProps {
   title: string;
@@ -14,6 +15,8 @@ interface ConfirmDeleteProps {
   /** What to say when nobody knows whether the delete went through. */
   maybeText: string;
   remove: () => Promise<void>;
+  /** Reads again what the delete may already have changed, after an unknown outcome. */
+  reread: () => Promise<void>;
   onClose: () => void;
   /** Deleted now, or gone already (404): the state that was wanted. */
   onDone: () => void;
@@ -24,20 +27,25 @@ interface ConfirmDeleteProps {
 /**
  * The confirmation of a delete (T-389). The mockups draw no delete dialog; this follows the danger dialogs of the app (environments,
  * agents, secrets): an alertdialog whose focus starts on "Cancel", the safe choice, that says what is lost, and asks for no typed name
- * (no screen of the app or the mockups does). A failure keeps it open: an unknown outcome says "may already be deleted", and a repeat is
- * safe (the API answers 204 or 404, and 404 is done).
+ * (no screen of the app or the mockups does). A failure keeps it open: an unknown outcome says "may already be deleted" and reads the
+ * data again (as the address dialog does), and a repeat is safe (the API answers 204 or 404, and 404 is done).
  */
-function ConfirmDelete({ title, submit, maybeText, remove, onClose, onDone, children }: ConfirmDeleteProps) {
+function ConfirmDelete({ title, submit, maybeText, remove, reread, onClose, onDone, children }: ConfirmDeleteProps) {
   const t = messages.useT();
   const cancel = useRef<HTMLButtonElement>(null);
   const [problem, setProblem] = useState<Exclude<DeleteProblem, 'gone'> | null>(null);
   const mutation = useMutation({
     mutationFn: remove,
     onSuccess: () => { onDone(); },
-    onError: (error) => {
+    onError: async (error) => {
       const next = readDeleteProblem(error);
-      if (next === 'gone') onDone();
-      else setProblem(next);
+      if (next === 'gone') {
+        onDone();
+        return;
+      }
+      setProblem(next);
+      // the delete may have gone through: the lists behind the dialog show what the server has now
+      if (next === 'unknown') await reread();
     },
   });
 
@@ -84,8 +92,10 @@ export interface DeleteServiceDialogProps {
 /** S3: delete a service. The list is the cascade of the database (services/source.ts, T-389). */
 export function DeleteServiceDialog({ name, managedBy, remove, onClose, onDone }: DeleteServiceDialogProps) {
   const t = messages.useT();
+  // only the lists: the service's own screen and tabs, behind the dialog, would turn into "not found" if it is gone
+  const { reread } = useServiceLists();
   return (
-    <ConfirmDelete title={t('deleteServiceTitle', { name })} submit={t('deleteServiceSubmit')} maybeText={t('deleteServiceMaybeText')} remove={remove} onClose={onClose} onDone={onDone}>
+    <ConfirmDelete title={t('deleteServiceTitle', { name })} submit={t('deleteServiceSubmit')} maybeText={t('deleteServiceMaybeText')} remove={remove} reread={reread} onClose={onClose} onDone={onDone}>
       <DialogText>{t('deleteServiceLead')}</DialogText>
       <ul className="svc-lost">
         <li>{t('deleteServiceEnvs')}</li>
@@ -114,12 +124,14 @@ export interface DeleteCheckDialogProps {
 /** S3 (a row of the endpoints) and K1 (a saved check): delete one check. */
 export function DeleteCheckDialog({ name, managedBy, remove, onClose, onDone }: DeleteCheckDialogProps) {
   const t = messages.useT();
+  const reread = useRefreshServices();
   return (
     <ConfirmDelete
       title={t('deleteCheckTitle', { name })}
       submit={t('deleteCheckSubmit')}
       maybeText={t('deleteCheckMaybeText')}
       remove={remove}
+      reread={reread}
       onClose={onClose}
       onDone={() => { onDone(t('deleteCheckDone', { name })); }}
     >

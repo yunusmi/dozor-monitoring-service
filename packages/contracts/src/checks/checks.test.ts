@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { z } from 'zod';
-import { CHECK_KINDS } from '../common/index.ts';
+import { AgentCheck } from '../agent-protocol/index.ts';
+import { CHECK_KINDS, isSensitiveHeaderName, SENSITIVE_HEADERS } from '../common/index.ts';
 import { heartbeatPing } from '../heartbeat/index.ts';
 import { CONFIGS, Check, CheckSpec, CreateCheckRequest, DEFAULT_MIN_LOCATIONS, HEARTBEAT_PING_PREFIX, HeartbeatUrlResponse, HttpPath, MAX_RUN_FROM, NotRunningResponse, RUN_NOW_OUTCOMES, RunNowResponse, TestCheckRequest, UpdateCheckRequest, checksGet, checksHeartbeatUrl, checksNotRunning, checksRunNow } from './index.ts';
 
@@ -113,6 +114,50 @@ describe('check config is a discriminated union over every kind of DATA_MODEL', 
       expect(mk([{ k: 'bad header', v: 'x' }])).toBe(false);
       expect(mk(Array.from({ length: 51 }, () => ({ k: 'X', v: 'y' })))).toBe(false);
       expect(mk([{ k: 'X', v: 'y'.repeat(4097) }])).toBe(false);
+    });
+
+    // T-435 (found during T-121): more credential headers take a secret reference where a check is written; a stored check that
+    // has one as a literal keeps loading until it is changed.
+    const LATER = ['PRIVATE-TOKEN', 'X-Vault-Token', 'Api-Key', 'apikey', 'X-Access-Token', 'X-Goog-Api-Key'];
+    const SPELLED = ['private_token', 'X_VAULT_TOKEN', 'api_key', 'X_Api_Key', 'x-goog_api-key', 'X_AUTH_TOKEN'];
+    const literal = (k: string) => ({ ...base, headers: [{ k, v: 'glpat-abc' }] });
+    const reference = (k: string) => ({ ...base, headers: [{ k, secret: 'gl-token' }] });
+    const secretIssue = (result: { success: boolean; error?: { issues: readonly { message: string }[] } }): boolean =>
+      (result.error?.issues ?? []).some((issue) => issue.message === 'use a secret reference');
+
+    it('the list and the name rule: any case, `-` and `_` alike, nothing wider than the listed names', () => {
+      expect([...SENSITIVE_HEADERS]).toEqual(['authorization', 'cookie', 'x-api-key', 'x-auth-token', 'private-token', 'x-vault-token', 'api-key', 'apikey', 'x-access-token', 'x-goog-api-key']);
+      for (const name of [...SENSITIVE_HEADERS, ...LATER, ...SPELLED]) expect(isSensitiveHeaderName(name), name).toBe(true);
+      for (const name of ['X-Env', 'X-Key', 'X-Api', 'X-Token-Id', 'apikeys', 'X-Request-Id', 'Accept', 'X-Private', 'Token']) expect(isSensitiveHeaderName(name), name).toBe(false);
+    });
+
+    it('create, change and test run refuse a literal value of the later names (and their spellings), take a reference', () => {
+      for (const k of [...LATER, ...SPELLED]) {
+        expect(mk([{ k, v: 'glpat-abc' }]), k).toBe(false);
+        expect(secretIssue(CreateCheckRequest.safeParse(request('http', literal(k)))), k).toBe(true);
+        expect(secretIssue(UpdateCheckRequest.safeParse({ kind: 'http', config: literal(k) })), k).toBe(true);
+        expect(secretIssue(TestCheckRequest.safeParse({ kind: 'http', config: literal(k), env_id: ID, run_from: 'fra' })), k).toBe(true);
+        expect(secretIssue(CheckSpec.safeParse({ kind: 'http', config: literal(k) })), k).toBe(true);
+        expect(mk([{ k, secret: 'gl-token' }]), k).toBe(true);
+        expect(UpdateCheckRequest.safeParse({ kind: 'http', config: reference(k) }).success, k).toBe(true);
+      }
+      // a change without a config keeps the stored one as it is
+      expect(UpdateCheckRequest.safeParse({ kind: 'http', interval_s: 60 }).success).toBe(true);
+    });
+
+    it('a stored check with a literal of the later names keeps loading: the worker (CONFIGS req), the read (Check), the agent sync', () => {
+      for (const k of LATER) {
+        expect(CONFIGS.http('req').safeParse(literal(k)).success, k).toBe(true);
+        expect(CONFIGS.http('res').safeParse(literal(k)).success, k).toBe(true);
+        expect(secretIssue(Check.safeParse({ kind: 'http', config: literal(k) })), k).toBe(false);
+        expect(secretIssue(AgentCheck.safeParse({ kind: 'http', config: literal(k) })), k).toBe(false);
+      }
+      // the names refused before T-435 stay refused everywhere, as before
+      for (const k of ['Authorization', 'cookie', 'X-Api-Key', 'x-auth-token']) {
+        expect(CONFIGS.http('req').safeParse(literal(k)).success, k).toBe(false);
+        expect(secretIssue(Check.safeParse({ kind: 'http', config: literal(k) })), k).toBe(true);
+        expect(secretIssue(AgentCheck.safeParse({ kind: 'http', config: literal(k) })), k).toBe(true);
+      }
     });
   });
 

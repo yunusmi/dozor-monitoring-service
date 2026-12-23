@@ -244,6 +244,18 @@ services:
       - RATE_LIMIT_CALLER_PER_MINUTE
       - CALLER_MAX_IN_FLIGHT
       - MACHINE_MAX_IN_FLIGHT
+      - AUTH_MAIL_PER_CLIENT_PER_HOUR
+      - AUTH_MAIL_PER_IPV6_BLOCK_PER_HOUR
+      - AUTH_MAIL_OVERFLOW_PER_HOUR
+      - AUTH_MAIL_UNCONFIRMED_PER_HOUR
+      - AUTH_MAIL_PER_ACCOUNT_PER_HOUR
+      - AUTH_MAIL_UNCONFIRMED_SLOTS
+      - AUTH_MAIL_ACCOUNT_SLOTS
+      - STATUS_MAIL_SLOTS
+      - STATUS_MAIL_PER_HOUR
+      - CHANNEL_TEST_MAIL_SLOTS
+      - AUTH_PASSWORD_CHANGES_PER_ACCOUNT_PER_HOUR
+      - AUTH_PASSWORD_CHANGES_PER_CLIENT_PER_HOUR
     healthcheck:
       # Liveness only: the API has no readiness route yet (the openapi document is answered without the database).
       test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/api/v1/openapi.json').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]

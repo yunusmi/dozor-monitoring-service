@@ -7,6 +7,7 @@
 // A test of the API module pins both copies (public/links.test.ts). The worker makes only unsubscribe links (they never expire);
 // confirmation links stay the API's. A token never reaches a log.
 import { createHash, createHmac } from 'node:crypto';
+import { isWeakKey } from '@dozor/crypto/keyring';
 
 const DOMAIN = Buffer.from('dozor/status-link/v2\n');
 const HASH_DOMAIN = Buffer.from('dozor/status-link/v2/hash\n');
@@ -50,14 +51,24 @@ export function publicOrigin(value: string): string | null {
   return url.origin;
 }
 
-/** The keys of STATUS_LINK_KEYS (the rules of the API); null when the variable is not set. The message never holds a value. */
+/**
+ * The keys of STATUS_LINK_KEYS, by the rules of the API (apps/api/src/modules/public/links.ts, T-435): at most MAX_KEYS, each the
+ * canonical base64 of at least MIN_KEY_BYTES random bytes (not isWeakKey). Null when the variable is not set. The message names the
+ * position of a key, never a value.
+ */
 export function readLinkKeys(value: string | undefined): Buffer[] | null {
   if (value === undefined || value.trim() === '') return null;
-  const keys = value.split(',').map((part) => Buffer.from(part.trim(), 'base64'));
-  if (keys.length > MAX_KEYS || keys.some((key) => key.length < MIN_KEY_BYTES)) {
-    throw new LinkKeyError(`STATUS_LINK_KEYS: at most ${String(MAX_KEYS)} base64 keys of at least ${String(MIN_KEY_BYTES)} bytes`);
-  }
-  return keys;
+  const parts = value.split(',');
+  if (parts.length > MAX_KEYS) throw new LinkKeyError(`STATUS_LINK_KEYS: at most ${String(MAX_KEYS)} keys`);
+  return parts.map((part, index) => {
+    const text = part.trim();
+    const key = Buffer.from(text, 'base64');
+    // Buffer.from skips what it cannot decode: only the canonical encoding is a key
+    if (text === '' || key.toString('base64') !== text) throw new LinkKeyError(`STATUS_LINK_KEYS: key ${String(index + 1)} is not canonical base64`);
+    if (key.length < MIN_KEY_BYTES) throw new LinkKeyError(`STATUS_LINK_KEYS: key ${String(index + 1)} is shorter than ${String(MIN_KEY_BYTES)} bytes`);
+    if (isWeakKey(key)) throw new LinkKeyError(`STATUS_LINK_KEYS: key ${String(index + 1)} is not random (openssl rand -base64 32)`);
+    return key;
+  });
 }
 
 /** The lasting unsubscribe link of a subscriber under the first key: the same token for every mail, and the hash the API checks. */

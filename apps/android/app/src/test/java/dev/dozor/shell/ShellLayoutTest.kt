@@ -80,12 +80,16 @@ class ShellLayoutTest {
     }
 
     @Test
-    fun tabletKeepsTheBottomBarAndTheTabTitleWhileADetailIsOpen() {
+    fun tabletKeepsTheBottomBarAndPutsTheTitleInTheListPane() {
+        // T-445 (M12): two panes have no top bar; the list pane carries the tab's title, the bottom bar stays.
+        val panes = ShellChrome(bottomBar = true, topBarBack = false, detailTitle = false, topBar = false)
         val tablet = ShellLayout.of(1180, 820)
         for (tab in listOf(MainTab.Incidents, MainTab.Services)) {
-            assertEquals(tab.name, phone, tablet.chrome(tab, detailOpen = true))
-            assertEquals(tab.name, phone, tablet.chrome(tab, detailOpen = false))
+            assertEquals(tab.name, panes, tablet.chrome(tab, detailOpen = true))
+            assertEquals(tab.name, panes, tablet.chrome(tab, detailOpen = false))
         }
+        assertTrue(phone.topBar)
+        assertTrue(phoneDetail.topBar)
         // Tabs that do not split behave as on a phone.
         assertEquals(phone, tablet.chrome(MainTab.OnCall, detailOpen = false))
         assertEquals(phone, tablet.chrome(MainTab.Profile, detailOpen = false))

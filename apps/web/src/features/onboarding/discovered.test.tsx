@@ -304,6 +304,19 @@ describe('O4 found in the agent network: «добавить»', () => {
     expect(within(pgRow()).queryByRole('button')).toBeNull();
   });
 
+  it('a 403 on the check after the service was saved: the row stays and says the service is added but the check needs a right (T-391)', async () => {
+    const source = await connected({ discovered: MOCKUP, fail: (call) => (call.startsWith('createCheck') ? apiError(403, 'forbidden') : null) });
+    await within(card()).findByText('PostgreSQL · 10.0.4.12:5432');
+    click(pgAdd());
+    expect(await within(pgRow()).findByText('сервис добавлен; нет права добавить проверку')).toBeTruthy();
+    expect(within(card()).queryByText('нет права добавлять сервисы')).toBeNull();
+    // the found item (now a saved service) is still listed; asking again would be refused again
+    expect(within(pgRow()).getByText('PostgreSQL · 10.0.4.12:5432')).toBeTruthy();
+    expect(within(pgRow()).queryByRole('button')).toBeNull();
+    expect(source.calls.filter((c) => c.startsWith('createService'))).toEqual(['createService 10.0.4.12:5432']);
+    expect(source.calls.filter((c) => c.startsWith('createCheck'))).toHaveLength(1);
+  });
+
   it('the service is saved but its check fails: the retry attaches the check to the SAME service', async () => {
     let n = 0;
     const source = await connected({ discovered: MOCKUP, fail: (call) => (call.startsWith('createCheck') && (n += 1) === 1 ? refused() : null) });

@@ -1,18 +1,25 @@
 # Optional TLS front (compose profile `proxy`, an open choice of the owner; default off). Caddy gets certificates from Let's Encrypt
 # for the two names by itself (ports 80 and 443 open, DNS A/AAAA records pointing at this server). No access log on purpose: URLs
 # carry tokens (heartbeat pings, reset links). Custom domains of status pages (Q-67) are not served here.
+#
+# HSTS (T-435): one year for exactly the two names, set with `>` (deferred), so it replaces whatever the app answered instead of
+# adding a second header. No includeSubDomains: the names may be subdomains of the owner's own domain (or the domain itself) with
+# other hosts below them that are not served over HTTPS, and the custom domains of status pages (Q-67) may live below the status name;
+# a year of refused HTTP there is not ours to decide. No preload for the same reason.
 {
 	email {$DOZOR_ACME_EMAIL}
 }
 
 {$DOZOR_APP_DOMAIN} {
 	encode zstd gzip
+	header >Strict-Transport-Security "max-age=31536000"
 	# web serves the panel and passes /api/, /public/, /ws and /agent on to the API (WebSocket included)
 	reverse_proxy web:8080
 }
 
 {$DOZOR_STATUS_DOMAIN} {
 	encode zstd gzip
+	header >Strict-Transport-Security "max-age=31536000"
 	# the status app reads the visitor's Host header; Caddy passes it through unchanged
 	reverse_proxy status:4321
 }

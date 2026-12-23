@@ -1,8 +1,10 @@
 // The escalation policy of a new incident (Q-56 = A: copied into the incident when it opens) and the wait after its step 0, which
 // core/incidents arms the timer with. The rules are the ONE copy of @dozor/database/incidents (T-240) that apps/worker opens with too;
-// its chooseBinding also matches a manual incident (a null service or check kind). The reads below are the worker's IncidentStore reads
-// (bindings, policy, admins), statement for statement.
-import { ADMINS_POLICY_ID, type BindingMatch, type BindingRow, chooseBinding, type OpeningPolicy, openingPolicy, type PolicyRows } from '@dozor/database/incidents';
+// its chooseBinding also matches a manual incident (a null service or check kind). The live policy is read by readPolicy of that
+// package, the one statement (head and steps, T-275) the worker's IncidentStore.policy reads with as well (T-437). The bindings and the
+// admins are read below by statements of the API's own; the worker reads the same rows (same filters, admins in the same order, at most
+// 100) inside its decision context. Only the policy read is shared code.
+import { ADMINS_POLICY_ID, type BindingMatch, type BindingRow, chooseBinding, type OpeningPolicy, openingPolicy, readPolicy } from '@dozor/database/incidents';
 import type { Query } from './escalate.ts';
 
 export {
@@ -15,28 +17,16 @@ export {
   type OpeningPolicy,
   openingPolicy,
   type PolicyRows,
+  readPolicy,
   toCoreTarget,
 } from '@dozor/database/incidents';
 
-// ---- the reads of the worker's IncidentStore (bindings, policy, admins), statement for statement -------------------------------
+// ---- the bindings and the admins (the rows the worker's decision context reads) ---------------------------------------------------
 
 export async function readBindings(query: Query, orgId: string): Promise<BindingRow[]> {
   const rows = await query('SELECT policy_id, service_id, check_kind, severity FROM policy_bindings WHERE org_id = $1', [orgId]);
   const orNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
   return rows.map((row) => ({ policyId: String(row['policy_id']), serviceId: orNull(row['service_id']), checkKind: orNull(row['check_kind']), severity: orNull(row['severity']) }));
-}
-
-export async function readPolicy(query: Query, orgId: string, policyId: string): Promise<PolicyRows | null> {
-  const head = (await query('SELECT id, version, repeat_times, repeat_pause_min FROM escalation_policies WHERE org_id = $1 AND id = $2', [orgId, policyId]))[0];
-  if (head === undefined) return null;
-  const steps = await query('SELECT delay_min, targets FROM policy_steps WHERE org_id = $1 AND policy_id = $2 ORDER BY position', [orgId, policyId]);
-  return {
-    id: String(head['id']),
-    version: Number(head['version']),
-    repeatTimes: Number(head['repeat_times']),
-    repeatPauseMin: Number(head['repeat_pause_min']),
-    steps: steps.map((row) => ({ delayMin: Number(row['delay_min']), targets: row['targets'] })),
-  };
 }
 
 /** Owners and admins of the company who may see the environment, owners first: the targets of the admins copy (Q-40, Q-92). */
@@ -50,7 +40,10 @@ export async function readAdmins(query: Query, orgId: string, envId: string): Pr
   return rows.map((row) => String(row['user_id']));
 }
 
-/** The engine's #openingPolicy: the bound policy, or the admins copy (the admins are read only when the incident gets their copy). */
+/**
+ * The engine's #openingPolicy: the bound policy, or the admins copy (the admins are read only when the incident gets their copy). The
+ * bound policy is one version of it, whatever a PATCH commits meanwhile (readPolicy).
+ */
 export async function policyForOpening(query: Query, orgId: string, envId: string, match: BindingMatch): Promise<OpeningPolicy> {
   const policyId = chooseBinding(await readBindings(query, orgId), match);
   const rows = policyId === null ? null : await readPolicy(query, orgId, policyId);

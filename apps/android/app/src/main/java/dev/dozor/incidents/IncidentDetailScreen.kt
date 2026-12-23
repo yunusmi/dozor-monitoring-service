@@ -142,7 +142,7 @@ fun IncidentDetailScreen(
     }
 
     val shown = detail
-    val helpNote =if (requester != null) stringResource(R.string.help_note, requester) else stringResource(R.string.help_note_anonymous)
+    val helpNote = if (requester != null) stringResource(R.string.help_note, requester) else stringResource(R.string.help_note_anonymous)
     if (sheetOpen && shown != null) {
         ActionsSheet(
             incident = shown.incident,
@@ -429,7 +429,7 @@ private fun ActionsSheet(
                     Text(stringResource(R.string.note_title), style = Dozor.type.section, color = c.text, modifier = Modifier.padding(vertical = DozorSpacing.s3))
                     DozorTextField(
                         value = text,
-                        onValueChange = { if (it.length <= NOTE_MAX) onNoteDraftChange(it) },
+                        onValueChange = { onNoteDraftChange(TextLimit.fit(text, it, NOTE_MAX)) },
                         label = stringResource(R.string.note_label),
                         singleLine = false,
                     )
@@ -571,7 +571,7 @@ private fun StatusPageForm(model: StatusSheetModel, onCancel: () -> Unit) {
     }
     DozorTextField(
         value = model.draft,
-        onValueChange = { if (it.length <= StatusPageRules.MAX_MESSAGE) model.onDraftChange(it) },
+        onValueChange = { model.onDraftChange(TextLimit.fit(model.draft, it, StatusPageRules.MAX_MESSAGE)) },
         label = stringResource(R.string.status_page_message),
         error = error,
         singleLine = false,
@@ -601,7 +601,7 @@ private fun StatusNoticeBlock(outcome: StatusOutcome, draft: String, onDismiss: 
     val ok = outcome == StatusOutcome.Published
     val text = when (outcome) {
         StatusOutcome.Published -> stringResource(R.string.status_page_published)
-        is StatusOutcome.Refused -> stringResource(R.string.status_page_refused, stringResource(outcome.code.incidentMessageRes()))
+        is StatusOutcome.Refused -> stringResource(R.string.status_page_refused, stringResource(StatusRefusal.reasonRes(outcome.code)))
         is StatusOutcome.Unknown -> stringResource(R.string.status_page_unknown)
     }
     Column(
@@ -642,6 +642,46 @@ private fun SheetItem(iconRes: Int, labelRes: Int, hintRes: Int?, enabled: Boole
             if (hintRes != null) Text(stringResource(hintRes), style = Dozor.type.caption, color = c.textMuted)
         }
     }
+}
+
+/**
+ * A text field with a length limit: an edit that goes over it keeps what was there and cuts only what was typed or pasted, so a paste
+ * of more than the limit is cut to fit instead of being dropped, and typing into a full text changes nothing (the tail is never lost).
+ * A surrogate pair is never split.
+ */
+internal object TextLimit {
+    fun fit(old: String, new: String, max: Int): String {
+        if (new.length <= max) return new
+        // The edit replaced old[head, old.length - tail) by new[head, new.length - tail).
+        val shorter = minOf(old.length, new.length)
+        var head = 0
+        while (head < shorter && old[head] == new[head]) head++
+        var tail = 0
+        while (tail < shorter - head && old[old.length - 1 - tail] == new[new.length - 1 - tail]) tail++
+        if (head > 0 && Character.isHighSurrogate(new[head - 1])) head--
+        if (tail > 0 && Character.isLowSurrogate(new[new.length - tail])) tail--
+        val room = max - head - tail
+        // Only when the old text was over the limit already (it never is): cut the whole text.
+        if (room < 0) return take(new, max)
+        return new.substring(0, head) + take(new.substring(head, new.length - tail), room) + new.substring(new.length - tail)
+    }
+
+    private fun take(s: String, n: Int): String {
+        if (s.length <= n) return s
+        val end = if (n > 0 && Character.isHighSurrogate(s[n - 1])) n - 1 else n
+        return s.substring(0, end)
+    }
+}
+
+/** Why a status-page publish was refused, in words. */
+internal object StatusRefusal {
+    /**
+     * 409 `invalid_state` of `POST /incidents/{id}/status-page` is never "the incident changed": the API refuses an incident outside
+     * production, one whose service no page shows, or one whose environment is archived or gone (apps/api incidents status-page.ts).
+     */
+    @androidx.annotation.StringRes
+    fun reasonRes(code: ApiErrorCode): Int =
+        if (code == ApiErrorCode.INVALID_STATE) R.string.status_page_refused_state else code.incidentMessageRes()
 }
 
 @Composable

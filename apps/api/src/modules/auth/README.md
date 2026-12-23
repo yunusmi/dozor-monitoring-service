@@ -63,6 +63,102 @@ which the core imports (`mail` of the core options; the shipped module passes `p
 One transport, one limit of concurrent sends, closed once at shutdown. Without SMTP_URL the kind of each mail is logged
 (`auth.mail_not_configured`). Invite letters are the worker's (outbox kind `invite_email`, `orgs/README.md`).
 
+## Mail abuse (T-434)
+
+Sign-up, verify-email resend and password forgot make Dozor mail an address anybody types. Beside the pause of one minute per address
+(`throttle.ts`) and the address limit of the foundation (1200/min, `app/rate-limit.ts`), three limits (`mail-gate.ts`):
+
+- **Per client.** The three routes share one window per client address and hour (`AUTH_MAIL_PER_CLIENT_PER_HOUR`, default 10). The
+  client is the one the address limit of the foundation sees (`requestAddressKey`: Express `request.ip`, which follows TRUSTED_PROXIES,
+  else the socket; IPv6 by its /64). An IPv6 client also counts in the window of its /48 (`AUTH_MAIL_PER_IPV6_BLOCK_PER_HOUR`, default
+  100, about ten /64s), so rotating through the /64s of one site gives no fresh windows; the /48 counts only requests its /64 allowed (a
+  subscriber that spends its own window does not spend the block of its neighbours). IPv4 has no coarser window. Every request counts,
+  also one the pause refuses; sign-up counts after the checks of the form (address the mailer accepts, password rules) and before the
+  argon2 work, so one client cannot fill the hasher queue either. Over a window: 429 `rate_limited` with Retry-After, the same for every
+  address, before anything about the address is read.
+  A /48 whose window is spent is refused before its /64 is looked at (`RateLimiter.peek`, nothing counted or stored), so one /48 adds at
+  most `AUTH_MAIL_PER_IPV6_BLOCK_PER_HOUR` (100) keys to the client table, never one per /64 (a /48 has 65 536 of them).
+  Both tables hold at most 100 000 keys and, when full, never evict a window that has not ended (`{ overflowLimit }` of `WhenFull` in
+  `app/rate-limit.ts`; the foundation's own tables still evict the oldest). Evicting would let a client that makes 100 000 new keys reset
+  its own windows. Instead, while a table is full, every NEW key counts in one shared overflow window of `AUTH_MAIL_OVERFLOW_PER_HOUR`
+  (default 1000, a hundred times the window of one client): a full table slows newcomers down, it does not shut them out. Clients known
+  before the flood keep their own windows; the tables make room as windows end (at most an hour).
+  Filling the client table within the hour takes about 1 000 IPv6 /48s (100 keys each) or 100 000 IPv4 addresses.
+  **Known trade-off (Q-72):** IPv4 has no coarser window, so a residential proxy network (many real IPv4 addresses, each a client of its
+  own) can fill the table and then share the overflow window with the real newcomers: for up to an hour new clients get at most 1000
+  sign-up, resend or forgot requests together. Known clients are not affected, nothing is evicted, and each proxy address is still held
+  to 10. A /24 window for IPv4 would also hit carrier NAT and offices; that and the numbers are for Q-72.
+- **Unconfirmed addresses: one budget per process.** Every mail to an address that is not a confirmed account (codes of sign-up and
+  resend; the "already have an account" notice and the reset link of an account that is not confirmed) is counted when it is decided,
+  before its code or link is made: `AUTH_MAIL_UNCONFIRMED_PER_HOUR` (default 200).
+  **Trade-off:** this budget protects the sender domain and can be exhausted on purpose. About 20 client keys at 10 sign-ups each use up
+  200 in an hour; for the rest of that hour every sign-up still answers 201 but gets no code (and resend sends none), and the only signal
+  is the warning `auth.mail_dropped` (`audience: unconfirmed`, `reason: budget`, at most one line a minute with the count). Operators
+  should alert on that line. The numbers are revisited with Q-72.
+- **Confirmed accounts: a cap per account and kind** (T-434 review B1, round 2). The reset link and the "already have an account" notice
+  to a confirmed account count per account id, each kind in a cap of its own: `AUTH_MAIL_PER_ACCOUNT_PER_HOUR` (default 5 reset links
+  and 5 notices). Sign-ups with the address of a victim (one a minute) therefore never use up its reset links. A shared budget for accounts could be drained by a few
+  addresses of the attacker, withholding every real reset for the hour; per account, an attacker only exhausts the accounts they
+  target (and can already annoy those with one mail a minute through the pause). That table evicts its oldest window when full (100 000
+  accounts): the worst an eviction does is give an account a fresh cap, and `overflow` there would let a filled table withhold the resets
+  of every account not in it.
+- Over a limit no code or link is made and nothing is sent; the answer does not change (Q-73); `auth.mail_dropped` is logged with
+  audience, reason (`budget`, `account_cap`, `busy`) and kind, at most once a minute per audience and reason with the count, never an
+  address, account or client. Mail after a proven step is outside these limits but not outside the send slots below: the reset link
+  after verify-email, and `password_changed` after a reset and after the `/me` password change (me module, T-447). The `/me` letter has
+  no cap per account on purpose: only someone with a session and the current password triggers it, and a cap would let whoever holds
+  both withhold the notice of their next change.
+- **Password changes of `/me` are limited instead** (T-448; `PasswordChangeWindows` of `me/me.controller.ts`). A successful change
+  resets the counter of failed tries, so before this one signed-in account alternating two passwords could make 5-10 letters a second
+  and fill the account lane below (4 sends and 32 waiting), and the reset links and notices of OTHER accounts were dropped as `busy`;
+  with a victim's password an attacker could flood first and then change it so that its notice was lost. Successful changes are counted
+  per account id (`AUTH_PASSWORD_CHANGES_PER_ACCOUNT_PER_HOUR`, default 5) and per client address, the one of the address limit of the
+  foundation (`requestAddressKey`, IPv6 by its /64; `AUTH_PASSWORD_CHANGES_PER_CLIENT_PER_HOUR`, default 20); development and test have
+  1000 and 10 000 (`PASSWORD_CHANGE_LIMITS_DEVELOPMENT`). PLACEHOLDER numbers with Q-72. A spent window answers 429 `rate_limited` with
+  Retry-After before anything else: the try is not counted, the password is not checked and argon2 does no work (so with a spent window
+  a wrong password also gets 429; only the holder of the session can spend or reach it). Only successful changes count, at the end of
+  the change in one synchronous look-and-count: changes running at once cannot together go past a window, and one refused there is
+  rolled back with its transaction and sends nothing. Every change that happens still sends its letter. The client table keeps live
+  windows when full (new clients share an overflow window of 50 times the window of one client); the account table evicts its oldest.
+- **The account lane can still drop letters under load.** Its queue (32) is per process and shared by every letter to a confirmed
+  account; enough reset links, "already have an account" notices and `password_changed` letters at once (or many attackers, each within its limits) still drop
+  the newest ones as `busy`, which is logged (`auth.mail_dropped`, `audience: account`, `reason: busy`) and should be alerted on.
+- **Send slots per audience.** The process mailer has `PROCESS_MAILER_SLOTS` (8) concurrent sends, its `maxConcurrentSends`, defined
+  only in `modules/mail/mailer.ts` (settings.ts re-exports it). Every sender of the API holds a share of them (T-434, T-439, T-446):
+  - sign-in mail of unconfirmed addresses: `AUTH_MAIL_UNCONFIRMED_SLOTS` (default 2);
+  - sign-in mail of accounts: `AUTH_MAIL_ACCOUNT_SLOTS` (default 4), every letter to a confirmed account, the `/me` one included;
+  - status page subscription mail (modules/public): `STATUS_MAIL_SLOTS` (default 1);
+  - test letters of alerting e-mail channels (modules/alerting): `CHANNEL_TEST_MAIL_SLOTS` (default 1).
+
+  With the defaults 2 + 4 + 1 + 1 = 8. The auth settings refuse the two sign-in shares when they exceed 8 together; the public and
+  alerting modules refuse to start when the four exceed 8 (`checkMailerShares` of mail/mailer.ts, naming the variables, never a value),
+  so raising one share needs lowering another. Sign-in mail goes only through `AuthMailGate.send` (`MAIL_GATE`), never straight through
+  `AUTH_MAIL`: each audience sends in its own slots and waits in a queue of its own (32), a mail beyond it is dropped and logged
+  (`reason: busy`). What this guarantees: no sender holds more than its share, so none can make the mailer refuse a code or a reset link
+  as `busy`, and the mail of unconfirmed addresses never takes a slot the mail of accounts could use. How the other two wait or drop:
+  `public/README.md` (subscription mail) and `alerting/channel-test.ts` (`CHANNEL_TEST_MAIL`).
+
+Defaults: `MAIL_LIMITS` (settings.ts). A process with NODE_ENV `development` or `test` (the rule of `secureCookies`) has the larger
+`MAIL_LIMITS_DEVELOPMENT`, because local stands and the e2e suite sign up many accounts from one address; explicit variables win in every
+mode. Values: whole numbers, malformed ones stop the start naming the variable. The numbers are parameters until the owner confirms them
+(Q-72, like the other limits).
+
+All of them are in the memory of ONE process: with N API processes a client gets N windows and the budget and caps are N times as
+large. The API has no Redis connection, so there is no cluster-wide budget yet (follow-up).
+
+**Same time for every address.** Resend and forgot answer from the in-memory checks only (windows, pause) and do the lookup, the write
+(code or reset link, with its account audit entry in the same transaction) and the mail after the answer was sent (`deferred.ts`, on
+the `finish` of a 2xx answer). The answer no longer waits for a lookup or a transaction that only a known address has. This is the one
+exception to the foundation rules "a handler never injects DATABASE" and "never write to the database in a callback"
+(`app/README.md`): the routes are `audited: false` (`action: null`), and the deferred job opens one account scope of its own in which the
+code or link and its audit entry commit together. The deferred work is bounded: 2 jobs at once (one pool connection each), 64 waiting,
+more are dropped and logged (`auth.deferred_dropped`, grouped per minute like dropped mail). At shutdown it drains after Nest closed the
+HTTP server (`onApplicationShutdown`; the database closes after `app.close`), for at most 10 s, then drops what is left and logs the
+count. The mailer of the process closes after that drain: Nest runs the shutdown hooks of the shallower module first, and the mail
+module is always imported by the auth core, so it is deeper (`mail-shutdown.test.ts` checks it, with the mail module also at the root as
+in the process). A job that fails is logged at error level (`auth.deferred_failed`) with its label and the name and code of the error, never its
+message. Sign-up keeps its work in the request: both of its paths hash the password and write an audit entry already.
+
 ## Company-required second factor (T-382)
 
 `company-mfa.ts`: the check of one request of a member to a company that requires a second factor (`org_settings.mfa_required`,
@@ -99,5 +195,5 @@ error code `mfa_required`, answered 403 (the session is valid; the company is cl
 
 ## Left (see the T-030 report)
 
-Equal work for known and unknown addresses in resend and forgot (a known address writes a code or a link; an unknown one does not),
-the breach-corpus password check, and `scopes.userNow` of the foundation to replace the scopes `attempts.ts` opens itself.
+The breach-corpus password check, and `scopes.userNow` of the foundation to replace the scopes `attempts.ts` opens itself. (Equal time
+for known and unknown addresses in resend and forgot: done by T-434, see "Mail abuse".)

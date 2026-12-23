@@ -291,7 +291,6 @@
 | T-418 | Heartbeat page schedule save asks about Terraform like K1 (found during T-402, Q-124): HeartbeatPage saves PATCH /checks/:id with no managed-by-Terraform note or confirmation | frontend | T-402 | 🔍 IN_REVIEW | e197fef9; heartbeat 32/32, web lint+typecheck OK, gate GREEN in worktree |  |
 | T-419 | Web K1 shows the outcomes of a test through an agent (found during T-410): the agent location no longer answers 409 invalid_state; show agent_offline, timeout, busy, unsupported, agent_error, secret_… | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-420 | Ownership transfer hardening (owner answer Q-135, 2026-12-23; found during T-383): the transfer asks for the second factor or the password, both the old and the new owner get an e-mail through the ou… | backend | T-383 | 🟡 IN_PROGRESS |  |  |
-| T-421 | Android M5: switching a severity off keeps a minimal push-only personal rule instead of deleting it (owner answer Q-133, 2026-12-23; iOS parity with T-399) | mobile |  | 🔍 IN_REVIEW | commit in feat/T-421-m5-push-only; NotificationRulesTest 41/41 demo+live, FakeProfileSourceTest 7/7, both APKs |  |
 | T-423 | Default min_locations 1 while v1 has one probe location; a check with fewer locations than its min_locations shows a warning (owner answer Q-20, 2026-12-23) | backend | T-419 | ⬜ TODO |  |  |
 | T-424 | Leaked-password check against an offline list (owner answer Q-12, 2026-12-23): password_leaked on sign-up, reset and change | backend |  | 🔍 IN_REVIEW | d93a5f6d + real list (SecLists c205c36a, MIT, 46146 entries); auth/orgs/me unit 125/125; api lint+typecheck by the executor |  |
 | T-425 | E-mail the previous account when its Telegram moves to another Dozor account (owner answer Q-136, 2026-12-23; found during T-371) | backend | T-371 | ⬜ TODO |  |  |
@@ -426,7 +425,7 @@
 | T-121 | Security review of the whole service | orchestrator | T-030, T-031, T-032, T-033, T-070, T-053, T-054, T-055, T-056, T-071, T-074, T-075, T-082, T-084, T-086, T-090 | ⬜ TODO |  |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 51 — `tasks.mjs render --scope all`
+Closed: 52 — `tasks.mjs render --scope all`
 
 ## Open questions
 

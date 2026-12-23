@@ -434,7 +434,7 @@ describe('anti-duplicate paths', () => {
     click(button('Проверить все'));
     await screen.findByText('отвечает · 40 мс');
     click(addBtn());
-    expect(await screen.findByText(/сервис добавлен, проверка нет/)).toBeTruthy();
+    expect(await screen.findByText('сервис добавлен; нет права добавить проверку')).toBeTruthy();
     expect(screen.getByLabelText<HTMLInputElement>('Адрес, строка 1').disabled).toBe(true);
     expect(screen.getByLabelText<HTMLInputElement>('Название сервиса, строка 1').disabled).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Убрать строку 1' }).disabled).toBe(true);
@@ -610,7 +610,7 @@ describe('follow-ups', () => {
     click(button('Проверить все'));
     await screen.findByText('отвечает · 40 мс');
     click(addBtn());
-    await screen.findByText(/сервис добавлен, проверка нет/);
+    await screen.findByText('сервис добавлен; нет права добавить проверку');
     click(button('Пропустить'));
     expect(await screen.findByText(/нет проверки или неизвестно/)).toBeTruthy();
     expect(screen.queryByRole('heading', { level: 1, name: 'Подключите агента' })).toBeNull();
@@ -620,7 +620,7 @@ describe('follow-ups', () => {
   });
 
   it('the retry button is outside the status region', async () => {
-    await services({ fail: (call) => (call.startsWith('createCheck') ? apiError(403, 'forbidden') : null) });
+    await services({ fail: (call) => (call.startsWith('createCheck') ? apiError(500, 'internal') : null) });
     fillRow(1, 'auth', 'https://auth.padelapp.club/api');
     click(button('Проверить все'));
     await screen.findByText('отвечает · 40 мс');
@@ -630,6 +630,110 @@ describe('follow-ups', () => {
     expect(region).not.toBeNull();
     expect(within(region as HTMLElement).queryByRole('button')).toBeNull();
     expect(button('Повторить для всех ожидающих')).toBeTruthy();
+    expect(screen.getByText(/Часть сервисов не сохранилась/)).toBeTruthy();
+  });
+
+  // ---- T-443 (T-391 review): a 403 on the check after the service was saved ----
+
+  it('a 403 on the check: the saved service stays and the text says the check needs a right, not "no right to add services"', async () => {
+    const source = await services({ fail: (call) => (call.startsWith('createCheck') ? apiError(403, 'forbidden') : null) });
+    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    click(button('Проверить все'));
+    await screen.findByText('отвечает · 40 мс');
+    click(addBtn());
+    expect(await screen.findByText('Сервис добавлен, но у вас нет права добавить ему проверку.')).toBeTruthy();
+    expect(screen.queryByText(/нет права добавлять сервисы/)).toBeNull();
+    expect(screen.queryByText(/Часть сервисов не сохранилась/)).toBeNull();
+    // the saved service is still shown in its row, frozen, with what is missing
+    expect(screen.getByLabelText<HTMLInputElement>('Название сервиса, строка 1').value).toBe('auth');
+    expect(screen.getByLabelText<HTMLInputElement>('Адрес, строка 1').value).toBe('https://auth.padelapp.club/api');
+    expect(screen.getByText('сервис добавлен; нет права добавить проверку')).toBeTruthy();
+    expect(source.calls.filter((c) => c.startsWith('createService'))).toEqual(['createService auth']);
+  });
+
+  it('a 403 on the checks of two saved services is said once, in the plural; a 403 on the service itself stays "no right to add services"', async () => {
+    await services({ fail: (call) => (call.startsWith('createCheck') ? apiError(403, 'forbidden') : null) });
+    fillRow(1, 'a', 'https://a.padelapp.club');
+    click(button('+ строка'));
+    fillRow(2, 'b', 'https://b.padelapp.club');
+    click(button('Проверить все'));
+    await waitFor(() => { expect(screen.getAllByText('отвечает · 40 мс')).toHaveLength(2); });
+    click(button('Добавить 2 сервиса'));
+    expect(await screen.findByText('Сервисы добавлены, но у вас нет права добавить им проверки.')).toBeTruthy();
+    expect(screen.getAllByText('сервис добавлен; нет права добавить проверку')).toHaveLength(2);
+    cleanup();
+    await services({ fail: (call) => (call.startsWith('createService') ? apiError(403, 'forbidden') : null) });
+    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    click(button('Проверить все'));
+    await screen.findByText('отвечает · 40 мс');
+    click(addBtn());
+    expect(await screen.findByText('У вас нет права добавлять сервисы.')).toBeTruthy();
+    expect(screen.getByText('не сохранён')).toBeTruthy();
+    expect(screen.queryByText(/нет права добавить/)).toBeNull();
+  });
+});
+
+// ---- T-443 (T-244 review): one live summary for the saved rows, not one region per row ----
+
+describe('O3 announcements', () => {
+  const statusTexts = (): string[] => screen.queryAllByRole('status').map((s) => s.textContent ?? '');
+
+  it('saved rows have no live region each; the one summary is held while saving, then says the save and the http answers', async () => {
+    const fake = createFakeOnboardingSource({ http: { '/b': { status: 503, latencyMs: 80 } } });
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    // the second row waits: by then the first one is saved with its check, so a summary that followed the rows would already change
+    await mountWizard({
+      ...fake,
+      createService: async (body, key) => {
+        if (body.name === 'b') await held;
+        return fake.createService(body, key);
+      },
+    }, WITH_COMPANY);
+    await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
+    fillRow(1, 'a', 'https://a.padelapp.club/a');
+    click(button('+ строка'));
+    fillRow(2, 'b', 'https://b.padelapp.club/b');
+    click(button('Проверить все'));
+    await waitFor(() => { expect(screen.getAllByText('отвечает · 40 мс')).toHaveLength(2); });
+    const before = '2 из 2 отвечают Сохраним только отвечающие адреса.';
+    expect(statusTexts()).toContain(before);
+    click(button('Добавить 2 сервиса'));
+    // while the save runs the summary keeps its text: nothing is announced per saved row
+    await waitFor(() => { expect(fake.calls.filter((c) => c.startsWith('createCheck'))).toHaveLength(1); });
+    expect(document.querySelector('section.ob-step[aria-busy="true"]')).not.toBeNull();
+    expect(statusTexts()).toContain(before);
+    expect(statusTexts().filter((s) => s.includes('Добавлено сервисов'))).toEqual([]);
+    release();
+    await screen.findByText('добавлен · 200 · 90 мс');
+    await screen.findByText('добавлен · 503 · 80 мс');
+    const summary = 'Добавлено сервисов: 2. Отвечают 2xx по HTTP: 1 из 2.';
+    await waitFor(() => { expect(statusTexts()).toContain(summary); });
+    // the row texts are outside every live region; the summary is the only status that speaks of the saved rows
+    for (const text of ['добавлен · 200 · 90 мс', 'добавлен · 503 · 80 мс']) expect(screen.getByText(text).closest('[role="status"]')).toBeNull();
+    expect(statusTexts().filter((s) => s.includes('добавлен'))).toEqual([]);
+    expect(statusTexts().filter((s) => s.includes('Добавлено сервисов'))).toEqual([summary]);
+  });
+
+  it('after the save, while the http answers are asked, the summary says so once', async () => {
+    const fake = createFakeOnboardingSource();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await mountWizard({
+      ...fake,
+      probe: async (body, signal) => {
+        if (body.kind === 'http') await held;
+        return fake.probe(body, signal);
+      },
+    }, WITH_COMPANY);
+    await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
+    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    click(button('Проверить все'));
+    await screen.findByText('отвечает · 40 мс');
+    click(button('Добавить 1 сервис'));
+    await waitFor(() => { expect(statusTexts()).toContain('Добавлено сервисов: 1. Проверяем HTTP…'); });
+    release();
+    await waitFor(() => { expect(statusTexts()).toContain('Добавлено сервисов: 1. Отвечают 2xx по HTTP: 1 из 1.'); });
   });
 });
 
@@ -850,14 +954,36 @@ describe('step 4 notifications', () => {
   });
 
   it('a refused test says so; "Открыть Dozor" and "Позже" leave the wizard', async () => {
-    const channels = createFakeAlertingSource();
-    vi.spyOn(channels, 'testChannel').mockRejectedValue(apiError(403, 'forbidden'));
-    const app = await notifyStep(channels);
-    await screen.findByRole('list', { name: 'Каналы компании' });
-    click(button('Отправить тестовый алерт в канал Telegram alerts'));
-    expect(await screen.findByText('Нет права отправлять тестовый алерт: Telegram alerts.')).toBeTruthy();
-    click(button('Открыть Dozor'));
-    await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/'); });
+    for (const leave of ['Открыть Dozor', 'Позже']) {
+      const channels = createFakeAlertingSource();
+      vi.spyOn(channels, 'testChannel').mockRejectedValue(apiError(403, 'forbidden'));
+      const app = await notifyStep(channels);
+      await screen.findByRole('list', { name: 'Каналы компании' });
+      click(button('Отправить тестовый алерт в канал Telegram alerts'));
+      expect(await screen.findByText('Нет права отправлять тестовый алерт: Telegram alerts.')).toBeTruthy();
+      expect(app.app.router.state.location.pathname).not.toBe('/');
+      click(button(leave));
+      await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/'); });
+      expect(screen.queryByRole('heading', { level: 1, name: 'Куда присылать алерты' })).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('each channel row says its type, where it sends and, for Telegram, the shared or own bot, as the settings do (G3)', async () => {
+    await notifyStep(createFakeAlertingSource());
+    const list = await screen.findByRole('list', { name: 'Каналы компании' });
+    const row = (name: string): HTMLElement => {
+      const item = within(list).getAllByText(name)[0]?.closest('li') ?? null;
+      if (item === null) throw new Error(`no row ${name}`);
+      return item;
+    };
+    expect(within(row('Telegram alerts')).getByText('Telegram · -100200300 · топик 4 · свой бот')).toBeTruthy();
+    expect(within(row('Telegram critical')).getByText('Telegram · -100200300 · топик 7 · общий бот Дозора')).toBeTruthy();
+    expect(within(row('Email')).getByText(/^Email · /)).toBeTruthy();
+    expect(within(row('Webhook')).getByText(/^Webhook · .* · подпись HMAC$/)).toBeTruthy();
+    // a push channel has nothing to show but its type
+    expect(within(row('Push')).getAllByText('Push')).toHaveLength(2);
+    expect(screen.queryByText(/token=FAKE|tg-bot|hook-hmac/)).toBeNull();
   });
 
   it('a test with an unknown outcome never says "sent"', async () => {

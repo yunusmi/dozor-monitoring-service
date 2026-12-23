@@ -83,6 +83,8 @@ export function ServicesStep({
   // rows whose createService ended unknown: the service may exist, so the row stays as it was until a retry with the same key settles it
   const [unsure, setUnsure] = useState<ReadonlySet<number>>(new Set());
   const [saving, setSaving] = useState(false);
+  // the summary shown when the running save began (null: no save runs)
+  const [heldSummary, setHeldSummary] = useState<string | null>(null);
   const [skipAsked, setSkipAsked] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
@@ -181,14 +183,25 @@ export function ServicesStep({
   const okCount = savableRows(rows, results).length;
   const checking = rows.some((r) => currentVerdict(r, results.get(r.id)).verdict === 'checking');
   const asked = rows.some((r) => currentVerdict(r, results.get(r.id)).verdict !== 'idle');
+  // The one live summary of the saved rows (they have no live region each): said when the save ends and once more when every http
+  // answer is in, never per row. While a save runs the text it had is held, so nothing is announced meanwhile.
+  const savedAnswers = rows.filter((r) => saved.get(r.id)?.checked === true).map((r) => http.get(r.id));
+  const httpPending = savedAnswers.some((a) => a === undefined || a.state === 'checking');
+  const httpOk = savedAnswers.filter((a) => a?.state === 'done' && a.ok).length;
+  let summary = asked ? `${t('checkSummary', { ok: okCount, total: pending.length + doneCount })} ${t('onlyOkSaved')}` : t('otherSources');
+  if (doneCount > 0) summary = httpPending ? t('savedSummaryChecking', { count: doneCount }) : t('savedSummary', { count: doneCount, ok: httpOk });
 
   const saveAll = async (): Promise<void> => {
     if (productionId === null || saving) return;
     setSaving(true);
+    setHeldSummary(summary);
     setError(null);
     const errors = new Map<number, string>();
     const checkedNow: { rowId: number; entry: Saved }[] = [];
     let failed = false;
+    let serviceForbidden = false;
+    // rows whose service was saved but whose check the server refused for lack of rights: the service stays, the text says so
+    let checkForbidden = 0;
     for (const row of ready) {
       const address = parseAddress(row.url);
       if (!address.ok) continue;
@@ -223,15 +236,23 @@ export function ServicesStep({
           // unknown: keep the row locked; a definite answer settles it
           setUnsure((cur) => (outcome === 'maybe' ? new Set(cur).add(row.id) : withoutId(cur, row.id)));
         }
-        errors.set(row.id, outcome === 'conflict' ? t('saveConflict') : t('saveFailedRow'));
-        if (outcome === 'forbidden') setError(t('saveForbidden'));
+        if (creating) {
+          errors.set(row.id, outcome === 'conflict' ? t('saveConflict') : t('saveFailedRow'));
+          if (outcome === 'forbidden') serviceForbidden = true;
+        } else if (outcome === 'forbidden') {
+          errors.set(row.id, t('checkForbiddenRow'));
+          checkForbidden += 1;
+        }
         // a definite refusal ends that attempt: the next one is a new action
         if (keyMayRenew(e)) for (const k of [...keys.current.keys()]) if (k.includes(`|${row.id}|`)) keys.current.delete(k);
       }
     }
     setRowErrors(errors);
     setSaving(false);
-    if (failed) setError((cur) => cur ?? t('saveFailed'));
+    setHeldSummary(null);
+    if (serviceForbidden) setError(t('saveForbidden'));
+    else if (checkForbidden > 0) setError(t(checkForbidden === 1 ? 'checkForbiddenOne' : 'checkForbiddenMany'));
+    else if (failed) setError(t('saveFailed'));
     // the step stays: the rows now show the http status and time of each saved service, and "Next" goes on
     await oneByOne(checkedNow, probeHttp);
   };
@@ -254,10 +275,11 @@ export function ServicesStep({
     if (entry?.checked === true) {
       const answer = http.get(row.id);
       const bad = answer !== undefined && (answer.state === 'unknown' || (answer.state === 'done' && !answer.ok));
+      // not a live region of its own: N saved rows would make 2N announcements; the one summary below the table speaks for them
       return (
         <span className={bad ? 'ob-res ob-res-bad' : 'ob-res'}>
           {answer?.state === 'checking' ? <CircleNotch size={16} aria-hidden="true" className="ob-spin" /> : bad ? <Warning size={16} aria-hidden="true" /> : <CheckCircle size={16} aria-hidden="true" />}
-          <span role="status">{answer === undefined ? t('savedRow') : t('savedHttp', { answer: httpText(t, answer) })}</span>
+          <span>{answer === undefined ? t('savedRow') : t('savedHttp', { answer: httpText(t, answer) })}</span>
         </span>
       );
     }
@@ -267,7 +289,7 @@ export function ServicesStep({
         <span className="ob-res" role="status"><CircleNotch size={16} aria-hidden="true" className="ob-spin" />{t('saving')}</span>
       ) : (
         <span className="ob-res ob-res-bad">
-          <span role="status"><Warning size={16} aria-hidden="true" />{t('checkNotSaved')}</span>
+          <span role="status"><Warning size={16} aria-hidden="true" />{rowErrors.get(row.id) ?? t('checkNotSaved')}</span>
           {retryButton}
         </span>
       );
@@ -356,9 +378,7 @@ export function ServicesStep({
       {error !== null && <Banner tone="problem" announce="assertive" title={error} />}
       {skipAsked && unfinished && <Banner tone="problem" announce="assertive" title={t('skipUnfinished')} />}
       <div className="ob-actions">
-        <span className="ob-hint dz-text-muted" role="status">
-          {asked ? `${t('checkSummary', { ok: okCount, total: pending.length + doneCount })} ${t('onlyOkSaved')}` : t('otherSources')}
-        </span>
+        <span className="ob-hint dz-text-muted" role="status">{heldSummary ?? summary}</span>
         <Button type="button" variant="ghost" disabled={saving} onClick={skip}>{t(skipAsked && unfinished ? 'skipAnyway' : 'skip')}</Button>
         <Button type="button" variant="secondary" disabled={saving || checking || productionId === null || rows.every((r) => rowProblem(r, rows) !== null)} onClick={() => { void checkAll(); }}>
           <Play size={14} aria-hidden="true" />{t('checkAll')}

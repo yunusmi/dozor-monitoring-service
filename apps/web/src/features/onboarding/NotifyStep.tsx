@@ -7,7 +7,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { isAbort, queryKey, useCompanyScope } from '../../app/public';
 import { ChannelDialog } from '../alerting/ChannelDialog';
+import { usesSharedBot } from '../alerting/chatProof';
 import { messages as alertingMessages } from '../alerting/messages';
+import { channelDetail } from '../alerting/NotificationsPage';
 import { isForbidden, readSaveProblem, useRights } from '../alerting/problems';
 import type { AlertingSource, ChannelView } from '../alerting/source';
 import { messages } from './messages';
@@ -20,9 +22,6 @@ import '../alerting/alerting.css';
 const REASON_MAX = 300;
 
 const readRetry = (n: number, e: unknown): boolean => !isAbort(e) && !isForbidden(e) && n < 1;
-
-/** A telegram channel without its own bot token goes through the shared Dozor bot, whose test never sends (Q-114). Same rule as G3. */
-const usesSharedBot = (c: ChannelView): boolean => c.config.type === 'telegram' && c.config.botToken === null;
 
 type RouteFailure = 'full' | 'forbidden' | 'other' | 'unknown';
 const routeFailureOf = (e: unknown): RouteFailure => (e instanceof RoutesFull ? 'full' : readSaveProblem(e).kind);
@@ -99,7 +98,8 @@ export function NotifyStep({ channels: source, onFinish }: { channels: AlertingS
           <li key={c.id} className="ob-channel">
             <span className="ob-channel-text">
               <span>{c.name}</span>
-              {c.detail !== '' && <span className="ob-note dz-text-muted ob-mono">{c.detail}</span>}
+              {/* the second line of the settings (G3): type, where it sends, shared or own bot; never a secret or a full webhook URL */}
+              <span className="ob-note dz-text-muted ob-mono">{channelDetail(ta, c)}</span>
               {canEdit && usesSharedBot(c) && <span className="ob-note dz-text-muted">{ta('testSharedBotHint')}</span>}
             </span>
             <Tag variant="neutral">{c.enabled ? t('notifyOn') : t('notifyOff')}</Tag>

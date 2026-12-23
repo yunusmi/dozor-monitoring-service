@@ -16545,7 +16545,7 @@
         "apps/web/src/features/auth/*.test.tsx",
         "apps/web/src/features/imports/messages.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "tests",
@@ -16555,8 +16555,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T17:25:56.511Z"
     },
     {
       "id": "T-444",

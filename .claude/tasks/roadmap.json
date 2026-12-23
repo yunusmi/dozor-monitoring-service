@@ -16499,7 +16499,7 @@
         "apps/web/src/features/deploys/DeploysPage.tsx",
         "apps/web/src/features/checks/CheckFormPage.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "tests",

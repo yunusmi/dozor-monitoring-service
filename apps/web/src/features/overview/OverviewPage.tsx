@@ -62,6 +62,7 @@ function IncidentBanner({ incidents, total, now, narrow }: { incidents: readonly
   ].filter((p): p is string => p !== null);
   // the server counts every open incident; the list it sends may be capped
   const more = Math.max(total, incidents.length) - 1;
+  // the action opens the incident by its uuid, the id GET /incidents/{id} reads; INC-N is only its name on screen (T-375 D13)
   return (
     <Banner
       tone="problem"

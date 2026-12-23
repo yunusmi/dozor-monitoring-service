@@ -169,8 +169,8 @@ export const messages = defineMessages('agents', {
     orphansText: 'They are not deleted and check nothing until an agent or an environment is given to them.',
     orphansLoadError: 'The checks without an agent could not be loaded.',
     orphansTruncated: {
-      one: 'The first {count} check is shown: the rest appear in the list as it runs again.',
-      other: 'The first {count} checks are shown: the rest appear in the list as these run again.',
+      one: '{count} check is shown: the rest appear in the list as it runs again.',
+      other: '{count} checks are shown: the rest appear in the list as these run again.',
     },
     colCheck: 'Check',
     colService: 'Service',

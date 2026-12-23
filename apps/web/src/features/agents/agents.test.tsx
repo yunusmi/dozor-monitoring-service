@@ -162,8 +162,8 @@ describe('T3 agents', () => {
     ['ru', 3, 'Показаны 3 проверки: остальные появятся в списке, когда показанные снова заработают.'],
     ['ru', 5, 'Показаны 5 проверок: остальные появятся в списке, когда показанные снова заработают.'],
     ['ru', 21, 'Показана 21 проверка: остальные появятся в списке, когда показанные снова заработают.'],
-    ['en', 1, 'The first 1 check is shown: the rest appear in the list as it runs again.'],
-    ['en', 2, 'The first 2 checks are shown: the rest appear in the list as these run again.'],
+    ['en', 1, '1 check is shown: the rest appear in the list as it runs again.'],
+    ['en', 2, '2 checks are shown: the rest appear in the list as these run again.'],
   ] as const)('T-167: the "first shown" note is a plural form (%s, %i)', async (locale, count, text) => {
     const notRunning = Array.from({ length: count }, (_, i) => ({ id: `c1000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`, name: `GET /h${String(i)}`, serviceName: 'shop', reason: 'agent_offline' as const }));
     await page(createFakeAgentsSource({ notRunning, notRunningTruncated: true }), { role: 'owner', locale });

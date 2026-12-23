@@ -1,4 +1,4 @@
-import { SEARCH_QUERY_MAX } from '@dozor/contracts/search';
+import { SEARCH_QUERY_MAX } from './contract';
 import type { useApi } from '../../app/public';
 import type { messages } from './messages';
 

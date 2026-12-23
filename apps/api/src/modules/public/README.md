@@ -23,7 +23,9 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
 - RSS is a route of the controller (T-269; before, the edge answered it with its own in-flight cap): the foundation's gates and the
   request scopes apply as to the other reads, the edge only adds CORS and the cache header.
 - Text fields are cut by characters to the contract's UTF-16 bounds (`fit`, rows.ts): Postgres bounds text by code points. CORS: any origin,
-  no credentials, preflight answered (edge.ts). `Cross-Origin-Resource-Policy: cross-origin` on these paths only.
+  no credentials, reads only (GET, HEAD; T-435): a preflight for GET or HEAD is answered with them, a preflight for POST gets no CORS
+  header and a POST answer no allow-origin, so no other site's page can send subscribe requests through its visitors' browsers (the
+  status app posts from its server) (edge.ts). `Cross-Origin-Resource-Policy: cross-origin` on these paths only.
 - Subscriptions: the mail goes after the COMMIT (`ctx.afterCommit`). Links (links.ts, format v2 since T-270) are checked against
   hashes stored for the subscriber (migration 0004-12: `subscribers.confirm_hash` + `confirm_issued_at`, rows of `unsubscribe_links`),
   never against a key, and
@@ -46,8 +48,9 @@ No token, no cookie. Served under every prefix of `PUBLIC_API_PREFIXES` (descrip
   the confirm: a confirm of an unconfirmed or stopped row is refused the same way when the page is full (a confirmed row confirms
   again freely). Subscribe and confirm lock the page row NO KEY UPDATE before counting (order: company KEY SHARE, page, subscriber,
   as the worker's fan-out), so parallel confirms at the cap never pass it. RSS stores nothing and takes no place.
-- Settings (PROVISIONAL names, Q-24): `STATUS_LINK_KEYS` (base64 keys >= 32 bytes, comma separated; the first makes the unsubscribe
-  links, all read v1 links; a v2 link needs no key to be checked),
+- Settings (PROVISIONAL names, Q-24): `STATUS_LINK_KEYS` (at most 4 keys, comma separated, each the canonical base64 of >= 32
+  random bytes, `openssl rand -base64 32`: a non-canonical spelling or a weak key such as a typed password is refused at start, the
+  rules of the keyring, T-435; the first makes the unsubscribe links, all read v1 links; a v2 link needs no key to be checked),
   `STATUS_PUBLIC_URL` (origin of apps/status; links are `<origin>/<slug>/subscription?confirm=` / `?unsubscribe=`, the page there POSTs
   the token), SMTP of the auth settings. Without any of them an email subscription answers 503 `unavailable`. The mails leave through
   the one SMTP mailer of the process (`modules/mail`, T-251), shared with sign-in and closed at shutdown.

@@ -18,6 +18,7 @@
 // all verify; readLinkKeys). Links of mails sent before T-270 keep working while the key that signed them is listed; they are
 // found by the slug of the path.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { isWeakKey } from '@dozor/crypto/keyring';
 
 export const LINK_PURPOSES = { confirm: 1, unsubscribe: 2 } as const;
 export type LinkPurpose = keyof typeof LINK_PURPOSES;
@@ -43,8 +44,9 @@ export class LinkKeyError extends Error {
 /**
  * The keys of STATUS_LINK_KEYS; null when the variable is not set. Each key is the canonical base64 of at least MIN_KEY_BYTES bytes
  * (padding included, as `openssl rand -base64 32` prints it): Buffer.from skips what it cannot decode, so `abc!def` or a key cut in
- * half would otherwise become a shorter key without a word (the rule of the keyring of @dozor/crypto). The message names the
- * variable and the position of the key, never a value.
+ * half would otherwise become a shorter key without a word. A key that is not random bytes (a placeholder, a padded or a typed
+ * password: isWeakKey) is refused too: the rules of the keyring of @dozor/crypto. The worker's copy has the same rules
+ * (apps/worker/src/notifier/status/links.ts). The message names the variable and the position of the key, never a value.
  */
 export function readLinkKeys(value: string | undefined): Buffer[] | null {
   if (value === undefined || value.trim() === '') return null;
@@ -55,6 +57,7 @@ export function readLinkKeys(value: string | undefined): Buffer[] | null {
     const key = Buffer.from(text, 'base64');
     if (text === '' || key.toString('base64') !== text) throw new LinkKeyError(`STATUS_LINK_KEYS: key ${String(index + 1)} is not canonical base64`);
     if (key.length < MIN_KEY_BYTES) throw new LinkKeyError(`STATUS_LINK_KEYS: key ${String(index + 1)} is shorter than ${String(MIN_KEY_BYTES)} bytes`);
+    if (isWeakKey(key)) throw new LinkKeyError(`STATUS_LINK_KEYS: key ${String(index + 1)} is not random (openssl rand -base64 32)`);
     return key;
   });
 }

@@ -34,10 +34,15 @@ import {
  *      incidents/access.ts), and the list stops at 1000 members, so the timeline says "a member or an API token" and the owner column
  *      "a member". While the list is loading, failed or is not for this member (403, a limited member) the words are "a member" too.
  *      The chain of levels (who was notified) comes only from event `data` (item 5).
- *   4. `ai_summary` is the AI task's document (Q-13, Q-22). ASSUMED object, every field optional, unknown fields ignored:
- *        { happening: string, cause: string, actions: string[], sources: string[], updated_at: ISO time }
- *      Anything else is read as "no summary" (never a crash, never raw JSON on screen). null means "none yet or the company turned AI off":
- *      the contract cannot tell the two apart, so the screen says only that there is no summary.
+ *   4. `ai_summary` is the AI document of T-082 (@dozor/contracts/incidents/ai `summaryView`), read tolerantly (present.ts summaryState):
+ *        { state: 'ready', happening, cause|null, actions: string[], sources: string[], source_refs: [{kind, id, label}], updated_at }
+ *        { state: 'pending' }   AI on, the incident is open, no summary yet (it is built by the worker, at most once a minute)
+ *        { state: 'failed' }    AI on, the last attempt failed and there is no summary yet
+ *        { state: 'unavailable', reason: 'company_off' | 'not_configured' }   AI off: the card and its controls are HIDDEN
+ *        null                   nothing to show (a resolved incident without a summary)
+ *      `source_refs` kinds (check, deploy, similar incident) are translated here; without them the plain `sources` labels are shown. A
+ *      document without `state` is read as a summary (the demo data). Anything else is "no summary" (never a crash, never raw JSON).
+ *      Only the detail and the list answers carry the state; the answers of ack, resolve, ... carry a stored summary or null.
  *   5. Event `data` (a bounded JSON object) is read tolerantly, strings and numbers only, by type:
  *        opened: { reason?, check?, severity? }   notified: { channels?: string[], recipient?: string, level?: number }
  *        acked: { source?, mtta_ms? }   escalated: { level?: number (the 1-based level that was notified), recipient? }   note: { text }   status_page: { state?, message? }

@@ -1,5 +1,5 @@
 import { type InferAttributes, type InferCreationAttributes, Model, type Sequelize } from 'sequelize';
-import { text, time, uuidPk } from './columns.ts';
+import { text, time, uuid, uuidPk } from './columns.ts';
 import type { TELEGRAM_CHAT_PROBLEMS } from './values.ts';
 
 // The X8 banner «Telegram не принимает сообщения» (T-300, migration 0004-05).
@@ -28,4 +28,24 @@ export function defineTelegramChatProblem(sequelize: Sequelize) {
     { sequelize, tableName: 'telegram_chat_problems' },
   );
   return TelegramChatProblem;
+}
+
+export function defineTelegramClaim(sequelize: Sequelize) {
+  /**
+   * The right of one Telegram /start to take a Telegram account from other Dozor accounts (T-371, migration 0004-18): the Telegram id, a
+   * row of the caller that lets its transaction read and delete the telegram contacts of exactly that id. Written and deleted again inside
+   * the transaction of the /start, so the table is empty outside one; the key is the id alone, so two links of one Telegram account wait.
+   */
+  class TelegramClaim extends Model<InferAttributes<TelegramClaim>, InferCreationAttributes<TelegramClaim>> {
+    declare userId: string;
+    declare telegramId: string;
+  }
+  TelegramClaim.init(
+    {
+      userId: uuid('user_id'),
+      telegramId: { ...text('telegram_id'), primaryKey: true },
+    },
+    { sequelize, tableName: 'telegram_claims' },
+  );
+  return TelegramClaim;
 }

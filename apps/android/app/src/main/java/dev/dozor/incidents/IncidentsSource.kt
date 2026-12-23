@@ -31,6 +31,16 @@ interface IncidentsSource {
     suspend fun send(action: QueuedAction)
 
     /**
+     * T-405: the escalation of [action] (kind ESCALATE) like [send], answering the `escalation_level` of the incident the server
+     * returned; null when the answer cannot be read. The default (a source that cannot read the answer, the demo fake) sends it and
+     * answers null: the 2xx counts as done.
+     */
+    suspend fun escalate(action: QueuedAction): Int? {
+        send(action)
+        return null
+    }
+
+    /**
      * T-398: `POST /incidents/{id}/status-page` with [body] and [idempotencyKey], in company [org] (null: the current one). A 2xx is
      * success whatever the body holds. The default (a source without the call, the demo fake) refuses locally with `unsupported`
      * (status 0, nothing sent): a write that was not implemented must never look published, nor "maybe published".
@@ -91,6 +101,21 @@ class HttpIncidentsSource(private val api: ApiClient) : IncidentsSource {
                 api.postUnit(path, NoteBody(text), NoteBody.serializer(), idempotencyKey = key)
             }
         }
+    }
+
+    override suspend fun escalate(action: QueuedAction): Int? {
+        if (action.kind != IncidentAction.ESCALATE) throw ApiException(ApiErrorCode.VALIDATION_FAILED)
+        val path = ApiPaths.incident(action.incidentId, "/" + pathOf(action.kind))
+        val api = action.org?.let { this.api.forCompany(it) } ?: this.api
+        val level = action.expectLevel
+        // The same request as [send]; only the answer (the Incident) is read. A 2xx whose body is not JSON throws a 2xx
+        // MALFORMED_RESPONSE, which the caller counts as sent (OfflineQueue.classify).
+        val answer = if (level == null) {
+            api.postEmpty(path, JsonElement.serializer(), idempotencyKey = action.key)
+        } else {
+            api.post(path, EscalateBody(level), EscalateBody.serializer(), JsonElement.serializer(), idempotencyKey = action.key)
+        }
+        return HelpRules.levelOf(answer)
     }
 
     override suspend fun statusPage(incidentId: String, body: StatusPageBody, idempotencyKey: String, org: String?) {

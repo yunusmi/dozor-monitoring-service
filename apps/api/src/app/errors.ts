@@ -36,6 +36,8 @@ export const ERROR_STATUS: Readonly<Record<ErrorCode, number>> = {
   dependency_cycle: 409,
   invalid_state: 409,
   region_mismatch: 409,
+  // a lasting state of the company or the server (the client hides its AI controls), not 503: a retry does not help
+  ai_unavailable: 409,
   unsupported: 415,
   unavailable: 503,
   internal: 500,

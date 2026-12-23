@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { signTelegramLinkCode, TELEGRAM_LINK_MAX_TTL_MS } from '@dozor/crypto/hmac';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { describe, expect, it } from 'vitest';
-import { type LinkMessage, linkTelegram, linkText, startPayload, TELEGRAM_LINK_TTL_MS } from './link.ts';
+import { type LinkMessage, linkTelegram, linkText, maskEmail, startPayload, TELEGRAM_LINK_TTL_MS } from './link.ts';
 
 const KEYRING = parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`);
 const FORGER = parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`);
@@ -51,7 +51,7 @@ describe('linkTelegram before the database', () => {
       { fromId: Number.NaN, chatId: Number.NaN },
     ] satisfies Partial<LinkMessage>[]) {
       const { scopes, opened } = noScopes();
-      expect(await linkTelegram({ scopes, keyring: KEYRING, now: NOW }, message(over), 'shared'), JSON.stringify(over)).toBe('ignored');
+      expect(await linkTelegram({ scopes, keyring: KEYRING, now: NOW }, message(over), 'shared'), JSON.stringify(over)).toEqual({ result: 'ignored' });
       expect(opened).toEqual([]);
     }
   });
@@ -66,7 +66,7 @@ describe('linkTelegram before the database', () => {
     ];
     for (const [text, now, expected] of cases) {
       const { scopes, opened } = noScopes();
-      expect(await linkTelegram({ scopes, keyring: KEYRING, now }, message({ text }), 'shared'), text.slice(0, 20)).toBe(expected);
+      expect(await linkTelegram({ scopes, keyring: KEYRING, now }, message({ text }), 'shared'), text.slice(0, 20)).toEqual({ result: expected });
       expect(opened).toEqual([]);
     }
   });
@@ -85,11 +85,68 @@ describe('the link settings', () => {
     expect(TELEGRAM_LINK_TTL_MS).toBeLessThanOrEqual(TELEGRAM_LINK_MAX_TTL_MS);
   });
 
-  it('answers in Russian, in English for an English Telegram, within the 200 characters of the contract', () => {
-    expect(linkText('linked', undefined)).toBe('Telegram подключён к вашему аккаунту Dozor');
-    expect(linkText('linked', 'en-US')).toBe('Telegram is now connected to your Dozor account');
-    for (const result of ['linked', 'already', 'invalid', 'expired', 'used', 'superseded'] as const) {
-      for (const language of ['ru', 'en', 'de']) expect(linkText(result, language).length).toBeLessThanOrEqual(200);
+  it('answers in Russian, in English for an English Telegram; a link names the account, a refusal names none', () => {
+    const account = 'i***@e***.com';
+    expect(linkText({ result: 'linked', account }, undefined)).toBe('Telegram подключён к аккаунту Dozor i***@e***.com');
+    expect(linkText({ result: 'already', account }, 'ru')).toBe('Этот Telegram уже подключён к аккаунту Dozor i***@e***.com');
+    expect(linkText({ result: 'linked', account }, 'en-US')).toBe('Telegram is now connected to the Dozor account i***@e***.com');
+    expect(linkText({ result: 'already', account }, 'EN')).toBe('This Telegram is already connected to the Dozor account i***@e***.com');
+    expect(linkText({ result: 'used' }, 'de')).toBe('Ссылка уже использована. Получите новую в профиле Dozor');
+    for (const result of ['invalid', 'expired', 'used', 'superseded'] as const) {
+      for (const language of ['ru', 'en', undefined]) expect(linkText({ result }, language)).not.toMatch(/@|\*/);
     }
+  });
+
+  it('every answer stays within the 200 characters of the contract, for the longest address users.email allows', () => {
+    // 254 characters, astral first characters (two UTF-16 units each), a top-level domain of exactly the longest shown length
+    const longest = `😀${'a'.repeat(100)}@😀${'b'.repeat(124)}.${'c'.repeat(24)}`;
+    expect(longest.length).toBeLessThanOrEqual(256);
+    const account = maskEmail(longest);
+    expect(account.length).toBeLessThanOrEqual(36);
+    for (const answer of [
+      { result: 'linked', account },
+      { result: 'already', account },
+      { result: 'invalid' },
+      { result: 'expired' },
+      { result: 'used' },
+      { result: 'superseded' },
+    ] as const) {
+      for (const language of ['ru', 'en', 'de']) expect(linkText(answer, language).length).toBeLessThanOrEqual(200);
+    }
+  });
+});
+
+describe('maskEmail', () => {
+  it('shows the first character of the local part and of the domain, and the top-level domain', () => {
+    expect(maskEmail('ivan.petrov@example.com')).toBe('i***@e***.com');
+    expect(maskEmail('a@b.ru')).toBe('a***@b***.ru');
+    expect(maskEmail('Анна@почта.рф')).toBe('А***@п***.рф');
+    expect(maskEmail('x@mail.co.uk')).toBe('x***@m***.uk');
+    expect(maskEmail('9@1.io')).toBe('9***@1***.io');
+    // the last @ splits (a quoted local part may hold one)
+    expect(maskEmail('"a@b"@corp.example')).toBe('***@c***.example');
+  });
+
+  it('never shows more than one character of each part, whatever the length', () => {
+    const masked = maskEmail(`${'q'.repeat(64)}@${'w'.repeat(180)}.org`);
+    expect(masked).toBe('q***@w***.org');
+  });
+
+  it('leaves out a top-level domain that is too long, empty or not letters and digits; exactly 24 is shown', () => {
+    expect(maskEmail(`a@b.${'c'.repeat(24)}`)).toBe(`a***@b***.${'c'.repeat(24)}`);
+    expect(maskEmail(`a@b.${'c'.repeat(25)}`)).toBe('a***@b***');
+    expect(maskEmail('a@localhost')).toBe('a***@l***');
+    expect(maskEmail('a@example.')).toBe('a***@e***');
+    expect(maskEmail('a@[10.0.0.1]')).toBe('a***@***');
+    expect(maskEmail('a@b.c\u202eom')).toBe('a***@b***');
+  });
+
+  it('shows no control, bidi or punctuation character as the first one', () => {
+    expect(maskEmail('\u202eevil@\u200bexample.com')).toBe('***@***.com');
+    expect(maskEmail('.dot@-host.net')).toBe('***@***.net');
+  });
+
+  it('a value that is no address (the CHECK of users.email refuses it) shows only the mask', () => {
+    for (const value of ['', 'plain', '@example.com', 'name@', '@']) expect(maskEmail(value), value).toBe('***');
   });
 });

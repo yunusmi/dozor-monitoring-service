@@ -117,7 +117,15 @@ export const access: AreaAccess = {
     notification_channels: tenant(siud(['org_id', 'id', 'type', 'name', 'config', 'enabled'], ['name', 'config', 'enabled'])),
     routes: tenant({ select: 'all', insert: 'all', delete: true }),
     message_templates: tenant(siud(['org_id', 'event', 'channel', 'body'], ['body'])),
-    user_contacts: account(siud(['user_id', 'id', 'type', 'value', 'verified_at'], ['value', 'verified_at'])),
+    // T-371: while the caller holds a claim of a Telegram id (telegram_claims), it reads and deletes the telegram rows of exactly that id
+    // of any account.
+    user_contacts: {
+      ...account(siud(['user_id', 'id', 'type', 'value', 'verified_at'], ['value', 'verified_at'])),
+      policies: { self: all(USER), member_read: read(ORG), claim_read: read(USER), claim_delete: { command: 'DELETE', settings: [USER] } },
+    },
+    // Written and deleted again inside the transaction of a Telegram /start (T-371, the pattern of device_claims); never changed, so no
+    // UPDATE. Its key, the Telegram id, spans accounts on purpose: two links of one Telegram account by different accounts wait.
+    telegram_claims: { policies: { self: all(USER) }, app: { select: 'all', insert: ['user_id', 'telegram_id'], delete: true }, system: {} },
     // T-314: while the caller holds a claim of a token (device_claims), it reads and deletes the rows of exactly that token of any account.
     devices: {
       ...account(siud(['user_id', 'id', 'platform', 'push_token', 'critical_allowed', 'last_seen_at'], ['push_token', 'critical_allowed', 'last_seen_at'])),

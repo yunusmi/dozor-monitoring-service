@@ -14,6 +14,7 @@ import {
   MINUTE,
   OnCallError,
   acknowledge,
+  adminsInstead,
   applyStepPatch,
   buildPlan,
   isMutedBySnooze,
@@ -586,6 +587,49 @@ test('Q-40: at most MAX_ADMINS admins are paged, and the cut is reported once pe
   assert.equal(exact.recipients.length, MAX_ADMINS);
   assert.deepEqual(exact.warnings, []);
   assert.equal(MAX_ADMINS, 2 * MAX_MEMBERS);
+});
+
+test('Q-40 adminsInstead: the admins with the all_on_vacation fallback, distinct valid ids in order, nobody without them', () => {
+  const fallback = { to: 'admins', reason: 'all_on_vacation' } as const;
+  const odd: unknown[] = ['boss', '', 7, null, 'boss', 'cto'];
+  assert.deepEqual(adminsInstead(odd as string[]), {
+    recipients: [
+      { type: 'user', userId: 'boss', via: null, muted: false, fallback },
+      { type: 'user', userId: 'cto', via: null, muted: false, fallback },
+    ],
+    warnings: [],
+  });
+  const nobody = { recipients: [{ type: 'nobody', scheduleId: null, layer: null, reason: 'no_targets' }], warnings: [] };
+  assert.deepEqual(adminsInstead([]), nobody);
+  assert.deepEqual(adminsInstead(['', '']), nobody);
+  // the same people, in the same order, as resolveTargets pages for a schedule with nobody on call
+  const viaCore = resolveTargets([{ type: 'schedule', scheduleId: 's1', layer: 'secondary' }], t0, { ...adminsCtx, admins: ['boss', 'cto', 'boss'] });
+  assert.deepEqual(
+    adminsInstead(['boss', 'cto', 'boss']).recipients.map((r) => (r.type === 'user' ? r.userId : r.type)),
+    viaCore.recipients.map((r) => (r.type === 'user' ? r.userId : r.type)),
+  );
+});
+
+test('Q-40 adminsInstead: at most `max` (MAX_ADMINS by default), the cut reported only past it; a bad max or list is a caller bug', () => {
+  const many = Array.from({ length: MAX_ADMINS + 5 }, (_, i) => `a${i}`);
+  const cut = adminsInstead(many);
+  assert.equal(cut.recipients.length, MAX_ADMINS);
+  assert.deepEqual(cut.warnings, [{ code: 'admins_truncated' }]);
+  const exact = adminsInstead(many.slice(0, MAX_ADMINS));
+  assert.equal(exact.recipients.length, MAX_ADMINS);
+  assert.deepEqual(exact.warnings, []);
+  // repeated ids are not people: two distinct ids within max 2 are no cut, a third is
+  assert.deepEqual(adminsInstead(['a', 'a', 'b', 'b'], 2).warnings, []);
+  const one = adminsInstead(['a', 'a', 'b'], 1);
+  assert.deepEqual(one.recipients.map((r) => (r.type === 'user' ? r.userId : r.type)), ['a']);
+  assert.deepEqual(one.warnings, [{ code: 'admins_truncated' }]);
+  assert.equal(adminsInstead(many, MAX_ADMINS).recipients.length, MAX_ADMINS);
+  for (const max of [0, -1, MAX_ADMINS + 1, Number.NaN, 1.5, Number.POSITIVE_INFINITY, '3' as unknown as number]) {
+    assert.throws(() => adminsInstead(['a'], max), { name: 'OnCallError', code: 'bad_option', field: 'max' });
+  }
+  for (const admins of [null, undefined, 'boss', { 0: 'boss' }]) {
+    assert.throws(() => adminsInstead(admins as unknown as string[]), { name: 'OnCallError', code: 'bad_option', field: 'admins' });
+  }
 });
 
 test('Q-40: a direct route to an admin is shown over the fallback, unless a restriction mutes it', () => {

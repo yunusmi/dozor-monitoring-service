@@ -32,7 +32,7 @@ UPDATE (it is deleted).
 | personal rules of env-limited members | live (T-311): the routes name the `self` action of core, see below |
 | `/me/shift` | live in the oncall module (T-311) |
 | `/integrations` | contract only (T-311): no table to keep the switches (a migration) and no integration exists yet (owner question) |
-| test of a shared-bot telegram channel | refused without sending (INTERIM Q-114, T-311) |
+| test of a shared-bot telegram channel | nothing is sent; the answer says whether the chat is confirmed (T-311, T-372) |
 | test of a company-bot telegram, email and push channel | live (T-333): the bot's message from the API, email from the API to members' verified sign-in emails, push through the outbox to the caller's phones (worker notifier/channel-test); integration tests |
 | default template text | live (T-334): a never-saved template answers the built-in default of core in the caller's language |
 
@@ -58,6 +58,10 @@ shown or changed); a dedicated core action for personal settings should replace 
   personal data, open). The channel routes take a person only (USER auth), so an API token gets 401; `revealsUrls(null)` would mask
   for it anyway. An Idempotency-Key replay of a create runs after the role check of the request (app/pipeline.ts): a caller who lost
   `integrations.manage` since gets 403, never the stored answer with the whole URL (integration test).
+- A telegram channel without `bot_token` uses the shared Dozor bot, which writes only to a chat confirmed with a one-time code (T-372,
+  telegram module README). The proof lives in the config (`chat_proof`, server-owned): never answered (`channelAnswer`), never accepted
+  from a request (the contract's config is strict); a PATCH with a config carries it over, the confirmed chat only while `chat_id` stays
+  (`carryChatProof` of telegram/chat-proof.ts).
 - A `bot_token` secret is refused on create and PATCH (`validation_failed`, field `body.config.bot_token.secret`) unless EVERY stored
   value has the BotFather form (`BOT_TOKEN` of telegram.ts): otherwise setWebhook would fail silently after the commit.
 - The test of a webhook uses the cloud probe settings of the checks module (`cloudProbeSettings`, checks/probe.ts, not a copy):
@@ -73,8 +77,9 @@ nothing is written but the outbox row of a push test (the contract: not audited,
 - webhook: one POST through the HTTP checker of `@dozor/checkers` (public addresses only, https on port 443, no redirects), headers
   `X-Dozor-Event: test`, `X-Dozor-Delivery: dozor-test-<uuid>`, `X-Dozor-Signature` over an EMPTY body (the checker sends no body).
   A webhook the worker may reach (other port, http allowed by NOTIFIER_WEBHOOK_SCHEMES) can fail the test.
-- telegram of the shared Dozor bot (no `bot_token`): `{ok: false, error: TEST_ERRORS.sharedBot}`, nothing is sent (INTERIM Q-114: no
-  proof that the chat belongs to the company; a test must never reach a target the caller could not rightly save).
+- telegram of the shared Dozor bot (no `bot_token`, T-372): `{ok: false, error: TEST_ERRORS.chatUnconfirmed}` until a code of the channel
+  was posted in its chat (telegram module README, "The chat of a channel on the shared bot"), then `TEST_ERRORS.sharedBot`. Nothing is
+  sent: the API holds no token of the shared bot.
 - telegram of a company bot (T-333): its webhook is registered first, then the bot sends the fixed `TELEGRAM_TEST_TEXT` (Russian, like
   every company channel, T-264) to the saved chat and topic (`sendTelegramTest`: one sendMessage to https://api.telegram.org, the
   token checked against the BotFather form first, no redirects, nothing logged). A chat not of the worker's form answers

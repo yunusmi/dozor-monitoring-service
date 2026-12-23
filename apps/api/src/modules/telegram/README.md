@@ -14,7 +14,8 @@ The descriptors live in `@dozor/contracts/telegram` (T-301; rows in the reviewed
   company bots (alerting `telegram.ts`, `channelSecret`) uses the same function.
 - **Bot bound to the company (T-301).** On `/webhook/<channel id>` the press is refused as invalid unless that id is a
   `telegram` channel of the company named in the button (`ack.ts`, step 1a, in the tenant scope of that company). Enabled or
-  not does not matter (see the rule below). The shared path binds nothing (INTERIM Q-114: the shared bot writes to nobody).
+  not does not matter (see the rule below). The shared path binds nothing: the shared bot writes only to confirmed chats and
+  linked persons (T-372, below), and the button itself is signed for its company.
 - **«Беру».** `ack.ts`: the signed callback (`@dozor/crypto/hmac` `decodeTelegramCallback` / `verifyTelegramCallback`, the same
   codec the worker signs with) is verified; the presser is the member whose verified telegram contact is `from.id`; then the
   same rules as `POST /incidents/{id}/ack` (company KEY SHARE, member share lock, incident FOR NO KEY UPDATE, `canChange`, core
@@ -72,7 +73,8 @@ needs the bot settings).
   INTERIM `TELEGRAM_LINK_TTL_MS` = 10 min (owner question of T-302).
 - **`/start <code>`** on `/webhook/shared` only, in a private chat of a person: `chat.type` private, `chat.id` = `from.id`, `from.is_bot`
   not true. A group, a bot, a company bot's path, a bare `/start` or any other text are answered with nothing (no reply into a chat whose
-  owner is unknown, Q-114) and use nothing up.
+  owner is unknown, Q-114) and use nothing up. The code of a channel (T-372, format byte `0x21`, below) is read first: in a group it
+  confirms the chat, in a private chat it gets a hint; a link code is never taken for it (format `0x31`).
 - **Before the database** the MAC (every keyring key) and the expiry (by the clock of the API; refused exactly at the expiry) are checked:
   a forged or expired code opens no scope.
 - **Single use, newest only.** In the account scope of the person of the code (RLS: only that person's rows), the users row
@@ -99,11 +101,52 @@ needs the bot settings).
 - **Answer.** One `sendMessage` in the webhook answer, into that private chat only (the person just wrote to the bot, so the chat is
   theirs); Russian, English for an English Telegram. `linked` and `already` name the account by its masked e-mail (`maskEmail`: first
   character of the local part and of the domain, the top-level domain: `i***@e***.com`, at most 36 characters), so a person who opened
-  somebody else's link sees it; refusals name no account. The bot still sends nothing on its own (Q-114 interim).
+  somebody else's link sees it; refusals name no account. The worker writes alerts to the linked account with the shared bot (T-372).
 - **Audit / logs.** Issue: `me.telegram.link` (source of the session), `after.expires_at`. Use: `telegram.link`, source `telegram`,
   `after.contact_id`, `outcome` (`added`, `replaced`, `refreshed`), `removed_contacts`, `moved_from_accounts` (a count; never which
   accounts). Never the code, never the Telegram id; nothing is logged. Refusals (forged, expired, used, superseded) write nothing. The
   accounts that lose the id get no entry (their audit is out of the caller's scope), like `device_claims`.
+
+## The chat of a channel on the shared bot (T-372, owner answer to Q-114)
+
+`chat-proof.ts`; descriptors `telegram.chatProof.issue` and `telegram.chatProof.list` of `@dozor/contracts/telegram`, controller
+`TelegramChatProofController`. A telegram channel without `bot_token` is written by the shared Dozor bot, and nothing proves that a chat
+id typed into it belongs to the company (company A could make the bot post into the group of company B, or into the private chat of
+anybody who once started the bot). So the shared bot writes only to a chat in which a one-time code of the channel was posted.
+
+- **Issue.** `POST /api/v1/telegram/chat-proofs {channel_id}` (action `integrations.manage`, admin, the whole company; a member limited to
+  some environments: `env_scope_denied`): `{code, start_command, url, expires_at}`. `start_command` = `/start@<TELEGRAM_BOT_USERNAME>
+  <code>`, `url` = `https://t.me/<bot>?startgroup=<code>` (Telegram offers to add the bot to a group and posts the command there; in a
+  Telegram channel the bot must be an administrator and the command is posted by hand). 404 for a channel the company does not have, 400
+  `validation_failed` (`body.channel_id`) for another type or a channel with a bot of its own, 503 `unavailable` unless both
+  `TELEGRAM_BOT_USERNAME` and `TELEGRAM_WEBHOOK_SECRET` are set. Never stored for an Idempotency-Key replay. A newer code replaces an
+  older one; the chat confirmed before keeps working until the new code confirms another chat. Audited (`telegram.chatProof.issue`,
+  `after.chat_proof_expires_at`), never the code.
+- **Code.** 60 characters of base64url of 45 bytes: format `0x21`, the company id, the channel id, 12 random bytes. Only
+  `sha256("dozor/telegram-chat-proof/v1\0" || bytes)` is stored, in the channel's config (`chat_proof.pending`: `hash`, `expires_at` ms,
+  `attempts`), so the code is bound to the company and the channel. INTERIM `CHAT_PROOF_TTL_MS` = 10 min (like the account link),
+  `CHAT_PROOF_MAX_ATTEMPTS` = 5. No table, no migration: the config of the channel is the row the proof belongs to.
+- **Use.** `/start <code>` or `/start@bot <code>` as a `message` (group, supergroup) or a `channel_post` (channel) on `/webhook/shared`
+  only (INTERIM `CHAT_PROOF_CHAT_TYPES`; a company bot's path ignores it). A private chat gets a hint («добавьте бота в группу») and uses
+  nothing; a post of a bot, a chat of another kind and anything that is not of the form are ignored. Then in the tenant scope of the
+  company of the code: the company FOR KEY SHARE, the channel FOR NO KEY UPDATE (two posts of one code run one after the other), the hash
+  compared in constant time, the expiry by the clock of the API (exactly at it: «Код подтверждения устарел», nothing written). A code that
+  is not the pending one counts an attempt (audited `telegram.chatProof.refuse`, `attempts`, `voided`) and is not answered; at the limit
+  the pending code is voided. The right code is used up and confirms **the chat of the update** (Telegram's id, never a client's):
+  `config.chat_id` and `chat_proof.confirmed = {chat_id, at}`; the X8 banner row of an old chat is deleted (T-363 rule). Answer: one
+  sendMessage into that chat, «Dozor: этот чат подключён к уведомлениям компании «<name>»» (the company name, at most 60 characters), so the
+  chat sees whose alerts it will get. Audit `telegram.chatProof.confirm`, actor `system`, source `telegram`, `chat_changed`, `chat_type`;
+  never the chat id, the code or the text. Nothing is logged.
+- **The rule of the worker.** A channel of the shared bot is written only while `config.chat_id` equals `chat_proof.confirmed.chat_id`
+  (worker `notifier/telegram/sender.ts` `channelAddress`, `telegram.chat_unconfirmed` otherwise). The channels API never answers
+  `chat_proof` and a request cannot carry it (the contract's config is strict); a PATCH with a config carries the proof over
+  (`carryChatProof`): the pending code always, the confirmed chat only while `chat_id` stays, so moving the chat needs a new code. A
+  channel that gets a bot of its own keeps no proof.
+- **State.** `GET /api/v1/telegram/chat-proofs` (`view`, the whole company): `{items: [{channel_id, confirmed, confirmed_at,
+  code_expires_at}]}` for every telegram channel without a bot of its own (at most 500). `POST /channels/{id}/test` of such a channel
+  sends nothing (the API holds no token of the shared bot) and answers `chatUnconfirmed` or `sharedBot`.
+- **Migrated group.** When Telegram moves a group to a supergroup (`migrate_to_chat_id`) the update is not followed: the worker's message
+  to the old id is refused as `chat_migrated` (X8 banner) and the chat has to be confirmed again with a new code.
 
 ## `GET /api/v1/telegram/problems` (X8 banner)
 

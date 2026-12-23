@@ -445,7 +445,7 @@ describe('PATCH /channels/{id}: the X8 banner row of a telegram channel (T-363)'
       { ...ADDRESS, chat_id: '-100900801' },
       { ...ADDRESS, chat_id: '-100900801', topic_id: 9 },
       { chat_id: '-100900801', topic_id: 9, bot_token: { secret: OTHER_BOT } },
-      // the shared bot (INTERIM Q-114: not delivered, but it is another address)
+      // the shared bot (delivered only to a confirmed chat, T-372; another address)
       { chat_id: '-100900801', topic_id: 9 },
     ];
     for (const config of edits) {

@@ -385,10 +385,10 @@ describe('channels', () => {
     const shared = await call('/api/v1/channels', owner, { method: 'POST', body: { type: 'telegram', name: 'Shared', config: { chat_id: '-100300' } } });
     expect(shared.status).toBe(201);
     expect(registered).toHaveLength(2);
-    // Q-114 interim (T-311): a test of a shared-bot channel sends nothing anywhere
+    // T-372: a test of a shared-bot channel sends nothing anywhere and says that its chat is not confirmed yet
     tests.length = 0;
     const sharedTest = await call(`/api/v1/channels/${shared.body['id'] as string}/test`, owner, { method: 'POST' });
-    expect(sharedTest.body).toEqual({ ok: false, error: TEST_ERRORS.sharedBot });
+    expect(sharedTest.body).toEqual({ ok: false, error: TEST_ERRORS.chatUnconfirmed });
     expect(tests).toEqual([]);
     expect(registered).toHaveLength(2);
     const lines = logs.join('\n');
@@ -637,9 +637,9 @@ describe('channel test sends (T-333)', () => {
     // a chat id the worker would not send to: nothing sent
     const odd = await create({ type: 'telegram', name: 'Odd chat', config: { chat_id: 'general', bot_token: { secret: 'bot' } } });
     expect((await test(odd)).body).toEqual({ ok: false, error: TEST_ERRORS.chatMalformed });
-    // INTERIM Q-114: the shared bot sends nothing (the test of every channel: last test below)
+    // T-372: the shared bot sends no test; an unconfirmed chat says so (the test of every channel: last test below)
     const shared = await create({ type: 'telegram', name: 'Shared chat', config: { chat_id: '-100701' } });
-    expect((await test(shared)).body).toEqual({ ok: false, error: TEST_ERRORS.sharedBot });
+    expect((await test(shared)).body).toEqual({ ok: false, error: TEST_ERRORS.chatUnconfirmed });
     expect(messages.filter((m) => m.body['chat_id'] === '-100701')).toEqual([]);
     expect(messages.filter((m) => m.body['chat_id'] === 'general')).toEqual([]);
     const lines = logs.join('\n');
@@ -713,7 +713,7 @@ describe('channel test sends (T-333)', () => {
     expect(all.status).toBe(200);
     const results = all.body['results'] as { channel_id: string }[];
     for (const channelId of [bot, mail, push]) expect(results.find((r) => r.channel_id === channelId)).toEqual({ channel_id: channelId, ok: true, error: null });
-    expect(results.find((r) => r.channel_id === shared)).toEqual({ channel_id: shared, ok: false, error: TEST_ERRORS.sharedBot });
+    expect(results.find((r) => r.channel_id === shared)).toEqual({ channel_id: shared, ok: false, error: TEST_ERRORS.chatUnconfirmed });
     expect(results.find((r) => r.channel_id === early)).toEqual({ channel_id: early, ok: false, error: TEST_ERRORS.cooldown });
     expect(messages.map((m) => m.body['chat_id'])).toEqual(['-100902', '-100900']);
     // and the test of every channel holds the cooldown of each bot it reached: a single test right after is refused

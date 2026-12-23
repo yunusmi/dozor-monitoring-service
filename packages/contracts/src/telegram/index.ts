@@ -6,8 +6,12 @@
 //    bot of the webhook, so the API never needs a bot token. T-302: a `/start <code>` message of the shared bot links a Telegram
 //    account (code from me.telegram.link) and is answered with one sendMessage into that private chat.
 //  - telegram.problems: the X8 banner «Telegram не принимает сообщения» (features/states NoticeBanner kind `channel`: queued, minutes).
+//  - telegram.chatProof.issue / telegram.chatProof.list (T-372, owner answer to Q-114): the chat of a channel on the shared Dozor bot is
+//    used only after a one-time code of the channel was posted inside that chat (`/start@<bot> <code>`, also through the
+//    `?startgroup=<code>` link); the chat id is taken from that Telegram update, never from a client. The list says which chats are
+//    confirmed.
 import { z } from 'zod';
-import { NONE, PUBLIC, Timestamp, USER, Uuid, defineEndpoint, list, text } from '../common/index.ts';
+import { NONE, PUBLIC, Timestamp, USER, Uuid, defineEndpoint, list, obj, text } from '../common/index.ts';
 
 /** Telegram ids have at most 52 significant bits (Bot API, "Integer"); chats of groups are negative. */
 const TgId = z.int().min(-(2 ** 52)).max(2 ** 52);
@@ -17,20 +21,23 @@ const TgCounter = z.int().min(0).max(2 ** 52);
 const TgUser = z.object({ id: TgId, is_bot: z.boolean().optional(), language_code: z.string().max(35).optional() });
 const TgChat = z.object({ id: TgId, type: z.string().max(20) });
 
+/** A message or a channel post as the webhook reads it. Telegram's text is at most 4096 characters; `from` is missing in some chats. */
+const TgMessage = z.object({ message_id: TgCounter, from: TgUser.optional(), chat: TgChat, text: z.string().max(4096).optional() });
+
 /** The part of an Update the webhook reads; other keys are dropped, other kinds of update are answered and ignored. */
 export const TelegramUpdate = z.object({
   update_id: TgCounter,
   /**
-   * A message to the bot (T-302): only `/start <code>` in a private chat of the shared bot is read (linking a Telegram account), every
-   * other message is answered with nothing. Telegram's text is at most 4096 characters; `from` is missing in some chats.
+   * A message to the bot: `/start <code>` in a private chat of the shared bot links a Telegram account (T-302); `/start <code>` with
+   * the code of a channel in a group or supergroup confirms that chat for the channel (T-372). Every other message is answered with
+   * nothing.
    * NEVER refuses the update (T-302 review r1): a message that is malformed or out of bounds (a long emoji text in a company bot's
    * group, a field Telegram widens one day) becomes undefined, exactly what it was before T-302. A refused update is sent by Telegram
-   * again and again and holds up the presses of that bot behind it. The link handler caps the text again and ignores what it cannot use.
+   * again and again and holds up the presses of that bot behind it. The handlers cap the text again and ignore what they cannot use.
    */
-  message: z
-    .object({ message_id: TgCounter, from: TgUser.optional(), chat: TgChat, text: z.string().max(4096).optional() })
-    .optional()
-    .catch(undefined),
+  message: TgMessage.optional().catch(undefined),
+  /** A post in a Telegram channel the bot administers (T-372): only `/start <code>` of a Dozor channel is read. Never refuses the update. */
+  channel_post: TgMessage.optional().catch(undefined),
   callback_query: z
     .object({
       id: z.string().min(1).max(100),
@@ -47,7 +54,10 @@ export const TelegramUpdate = z.object({
  */
 export const WebhookAnswer = z.union([
   z.object({ method: z.literal('answerCallbackQuery'), callback_query_id: z.string().max(100), text: text(200), show_alert: z.boolean() }),
-  /** T-302: the answer to `/start <code>`, only into the private chat of the person who sent it (chat id = that person's id). */
+  /**
+   * T-302: the answer to `/start <code>`, only into the private chat of the person who sent it (chat id = that person's id). T-372: the
+   * answer to the code of a channel, only into the chat the code was posted in.
+   */
   z.object({ method: z.literal('sendMessage'), chat_id: TgId, text: text(200) }),
   z.object({}),
 ]);
@@ -105,4 +115,62 @@ export const telegramProblems = defineEndpoint({
   summary: 'Telegram chats of the company that do not take messages (X8)',
 });
 
-export const endpoints = [telegramWebhook, telegramProblems] as const;
+// ---- the chat of a channel on the shared bot (T-372, Q-114) ----
+
+/** The code of a channel: 60 characters of base64url (Telegram allows 64 of [A-Za-z0-9_-] in a start parameter). */
+export const CHAT_PROOF_CODE = /^[A-Za-z0-9_-]{60}$/;
+
+export const ChatProofRequest = obj('req', { channel_id: Uuid });
+
+/**
+ * A one-time code for a telegram channel without a bot of its own. Post `start_command` in the chat (the bot must be in it), or open
+ * `url`: Telegram offers to add the bot to a group and posts the command there. Only the newest code of a channel works, once, until
+ * `expires_at`, and a few wrong codes for the channel void it. The answer is never stored for an Idempotency-Key replay: the code is a
+ * bearer credential until it is used.
+ */
+export const ChatProof = z.object({
+  code: z.string().max(64).regex(CHAT_PROOF_CODE),
+  start_command: text(200, 1),
+  url: text(200, 1),
+  expires_at: Timestamp,
+});
+
+/** Whether the chat of a telegram channel on the shared bot is confirmed (only such channels are listed). */
+export const ChatProofState = z.object({
+  channel_id: Uuid,
+  /** The stored chat is the one a code was posted in: the shared bot writes to it. */
+  confirmed: z.boolean(),
+  confirmed_at: Timestamp.nullable(),
+  /** The expiry of a code that can still be used; null when there is none. */
+  code_expires_at: Timestamp.nullable(),
+});
+
+/** Issue the confirmation code of a channel on the shared bot (T-372); 503 `unavailable` while the server has no shared bot configured. */
+export const telegramChatProofIssue = defineEndpoint({
+  ...NONE,
+  id: 'telegram.chatProof.issue',
+  action: 'integrations.manage',
+  minRole: 'admin',
+  storeResponse: false,
+  method: 'POST',
+  path: '/api/v1/telegram/chat-proofs',
+  auth: USER,
+  body: ChatProofRequest,
+  response: ChatProof,
+  status: 200,
+  summary: 'A one-time code that confirms the chat of a channel on the shared Telegram bot',
+});
+
+/** Company-wide like channels.list: a member limited to some environments is refused. */
+export const telegramChatProofList = defineEndpoint({
+  ...NONE,
+  id: 'telegram.chatProof.list',
+  action: 'view',
+  method: 'GET',
+  path: '/api/v1/telegram/chat-proofs',
+  auth: USER,
+  response: z.object({ items: list(ChatProofState, 500) }),
+  summary: 'Which chats of the channels on the shared Telegram bot are confirmed',
+});
+
+export const endpoints = [telegramWebhook, telegramProblems, telegramChatProofIssue, telegramChatProofList] as const;

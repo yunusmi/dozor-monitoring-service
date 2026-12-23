@@ -2,12 +2,23 @@
 import type { Keyring } from '@dozor/crypto/keyring';
 import { signTelegramLinkCode } from '@dozor/crypto/hmac';
 import { meTelegramLink } from '@dozor/contracts/me';
-import { telegramProblems, telegramWebhook } from '@dozor/contracts/telegram';
+import { telegramChatProofIssue, telegramChatProofList, telegramProblems, telegramWebhook } from '@dozor/contracts/telegram';
 import { Controller, Inject } from '@nestjs/common';
 import { ApiError, Ctx, FoundationError, KEYRING, type RequestContext, Route } from '../../app/index.ts';
 import { tenantOf } from '../services/access.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
 import { pressAck, pressText } from './ack.ts';
+import {
+  CHAT_PROOF_ISSUED,
+  chatProofState,
+  chatProofText,
+  configRecord,
+  confirmChat,
+  hasOwnBot,
+  issueChatProof,
+  readChatProof,
+  withChatProof,
+} from './chat-proof.ts';
 import { LINK_ISSUED, LINK_OBJECT, linkTelegram, linkText, TELEGRAM_LINK_TTL_MS } from './link.ts';
 import { readProblems } from './problems.ts';
 import { botOf, SHARED_BOT } from './secret.ts';
@@ -26,13 +37,24 @@ export class TelegramWebhookController {
   async webhook(@Ctx() ctx: RequestContext<typeof telegramWebhook>): Promise<unknown> {
     const press = ctx.body.callback_query;
     const message = ctx.body.message;
-    // other updates (members, edits, ...): nothing to do, answered 200 so that Telegram does not send them again
-    if (press === undefined && message === undefined) return {};
+    const post = message ?? ctx.body.channel_post;
+    // other updates (members, edits, migrations, ...): nothing to do, answered 200 so that Telegram does not send them again
+    if (press === undefined && post === undefined) return {};
     if (ctx.scopes === null) throw new FoundationError('a public route has request scopes');
     // the gate read the same path; a bot it let through is always readable here
     const bot = botOf(ctx.params.bot);
     if (bot === null) throw new FoundationError('the webhook gate let an unknown bot through');
     if (press === undefined) {
+      if (post === undefined) return {};
+      // T-372: `/start <code of a channel>` in a group, supergroup or channel of the shared bot confirms that chat (chat-proof.ts)
+      const proof = await confirmChat(
+        { scopes: ctx.scopes, now: ctx.now },
+        { bot, text: post.text, fromBot: post.from?.is_bot === true, chatId: post.chat.id, chatType: post.chat.type },
+        SHARED_BOT,
+      );
+      if (proof.result === 'refused') return {};
+      if (proof.result !== 'ignored') return { method: 'sendMessage', chat_id: post.chat.id, text: chatProofText(proof, post.from?.language_code) };
+      // a channel post never links an account
       if (message === undefined) return {};
       // T-302: `/start <code>` in a private chat of the shared bot links the sender's Telegram account (link.ts); anything else: nothing
       const linked = await linkTelegram(
@@ -104,4 +126,59 @@ export class TelegramLinkController {
     await ctx.audit.record({ action: LINK_ISSUED, objectType: LINK_OBJECT, objectId: issued.linkId, after: { expires_at: expiresAt } });
     return { url: `https://t.me/${username}?start=${issued.code.expose()}`, expires_at: expiresAt.toISOString() };
   }
+}
+
+/** The longest list of channels (contracts: `list(ChatProofState, 500)`, the cap of channels of a company). */
+const MAX_PROOF_CHANNELS = 500;
+
+/**
+ * The chat of a channel on the shared bot (T-372, chat-proof.ts): the code of a channel, and which chats are confirmed. Company-wide
+ * like the channels (T-301): a member limited to some environments is refused by the pipeline (reach `company`) and again here.
+ */
+@Controller()
+export class TelegramChatProofController {
+  constructor(@Inject(TELEGRAM_SETTINGS) private readonly settings: TelegramWebhookSettings) {}
+
+  @Route(telegramChatProofIssue)
+  async issue(@Ctx() ctx: RequestContext<typeof telegramChatProofIssue>): Promise<unknown> {
+    companyWide(ctx);
+    const username = this.settings.botUsername;
+    // the code arrives on /webhook/shared, which is closed without TELEGRAM_WEBHOOK_SECRET
+    if (username === null || this.settings.sharedBotSecret === null) throw new ApiError('unavailable', 'the shared Telegram bot is not configured on this server');
+    const tenant = tenantOf(ctx);
+    const channelId = ctx.body.channel_id.toLowerCase();
+    const [row] = await tenant.query('SELECT type, config FROM notification_channels WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE', [tenant.orgId, channelId]);
+    if (row === undefined) throw new ApiError('not_found', 'no such channel');
+    if (row['type'] !== 'telegram') throw new ApiError('validation_failed', 'not a telegram channel', { field: 'body.channel_id' });
+    const config = configRecord(row['config']);
+    if (config === null) throw new FoundationError('a stored channel config is not an object');
+    if (hasOwnBot(config)) throw new ApiError('validation_failed', 'a channel with a bot of its own needs no confirmation', { field: 'body.channel_id' });
+    const issued = issueChatProof(tenant.orgId, channelId, ctx.now.getTime());
+    // the chat confirmed before keeps working until the new code confirms another one
+    const next = withChatProof(config, { pending: issued.pending, confirmed: readChatProof(config).confirmed });
+    const updated = await tenant.query('UPDATE notification_channels SET config = $3::jsonb WHERE org_id = $1 AND id = $2 RETURNING id', [tenant.orgId, channelId, JSON.stringify(next)]);
+    if (updated.length !== 1) throw new FoundationError('a locked channel was not updated');
+    const expiresAt = new Date(issued.pending.expiresAtMs).toISOString();
+    // never the code, never its hash
+    await ctx.audit.record({ action: CHAT_PROOF_ISSUED, objectType: 'notification_channel', objectId: channelId, after: { chat_proof_expires_at: expiresAt } });
+    const code = issued.code.expose();
+    return { code, start_command: `/start@${username} ${code}`, url: `https://t.me/${username}?startgroup=${code}`, expires_at: expiresAt };
+  }
+
+  @Route(telegramChatProofList)
+  async list(@Ctx() ctx: RequestContext<typeof telegramChatProofList>): Promise<unknown> {
+    companyWide(ctx);
+    const tenant = tenantOf(ctx);
+    const rows = await tenant.query(
+      `SELECT id, config FROM notification_channels WHERE org_id = $1 AND type = 'telegram' ORDER BY id LIMIT ${MAX_PROOF_CHANNELS}`,
+      [tenant.orgId],
+    );
+    const nowMs = ctx.now.getTime();
+    return { items: rows.filter((row) => !hasOwnBot(row['config'])).map((row) => chatProofState(String(row['id']), row['config'], nowMs)) };
+  }
+}
+
+function companyWide(ctx: RequestContext): void {
+  if (ctx.member === null) throw new ApiError('forbidden', 'not a member of the company');
+  if (ctx.member.envScope !== null) throw new ApiError('env_scope_denied', 'not allowed with access limited to some environments');
 }

@@ -28,6 +28,15 @@ const KEYRING = `k1:active:${randomBytes(32).toString('base64')}`;
 const CHAT = '-1001234567890';
 const PERSON_CHAT = '555000111';
 const FROM = '01890000-0000-7000-8000-0000000000b2';
+/**
+ * A channel of the shared bot whose chat is confirmed (T-372), in the form the API writes it (apps/api telegram chat-proof.ts
+ * withChatProof): the chat a code was posted in, the time; a pending code next to it changes nothing.
+ */
+const CONFIRMED_SHARED = {
+  chat_id: CHAT,
+  topic_id: 42,
+  chat_proof: { confirmed: { chat_id: CHAT, at: NOW }, pending: { hash: 'a'.repeat(64), expires_at: NOW + 600_000, attempts: 1 } },
+};
 
 interface Setup {
   readonly config?: Record<string, unknown>;
@@ -44,7 +53,7 @@ function setup(options: Setup = {}) {
   const { query, statements } = fakeQuery(
     () => NOW,
     (sql) => {
-      if (sql.includes('FROM notification_channels')) return [{ id: CHANNEL, type: 'telegram', enabled: true, config: options.config ?? { chat_id: CHAT, topic_id: 42 } }];
+      if (sql.includes('FROM notification_channels')) return [{ id: CHANNEL, type: 'telegram', enabled: true, config: options.config ?? CONFIRMED_SHARED }];
       if (sql.includes('FROM user_contacts')) return [{ id: CONTACT, type: 'telegram', value: PERSON_CHAT, verified_at: options.contactVerified === false ? null : new Date(NOW) }];
       if (sql.includes('SELECT u.id, u.name')) return [{ id: FROM, name: 'Anna <b>' }];
       if (sql.includes('FROM users u')) return [{ locale: options.locale }];
@@ -281,6 +290,53 @@ describe('TelegramSender', () => {
     const malformed = setup({ config: { chat_id: '-100/../x' } });
     expect(await malformed.sender.handle(row(toChannel), signal)).toEqual({ kind: 'failed', reason: 'telegram.config_malformed' });
     expect(malformed.calls).toEqual([]);
+  });
+
+  it('T-372: the shared bot never writes to a chat that is not confirmed: failed before any request, nothing of the chat logged', async () => {
+    const unconfirmed: Record<string, unknown>[] = [
+      // never confirmed (a chat id a client typed, perhaps somebody else's group)
+      { chat_id: CHAT },
+      // confirmed for another chat: the stored chat id was changed past the API, or a forged proof
+      { chat_id: CHAT, chat_proof: { confirmed: { chat_id: '-1009999999999', at: NOW } } },
+      // only a pending code: nobody posted it yet
+      { chat_id: CHAT, chat_proof: { pending: { hash: 'b'.repeat(64), expires_at: NOW + 600_000, attempts: 0 } } },
+      // a proof of another form fails closed
+      { chat_id: CHAT, chat_proof: { confirmed: { chat_id: Number(CHAT), at: NOW } } },
+      { chat_id: CHAT, chat_proof: { confirmed: CHAT } },
+      { chat_id: CHAT, chat_proof: 'confirmed' },
+      // an @username is never a confirmed chat (the API confirms the numeric id of the update)
+      { chat_id: '@dozor_ops', chat_proof: { confirmed: { chat_id: '@dozor_ops', at: NOW } } },
+    ];
+    for (const config of unconfirmed) {
+      const t = setup({ config });
+      expect(await t.sender.handle(row(toChannel), signal)).toEqual({ kind: 'failed', reason: 'telegram.chat_unconfirmed' });
+      expect(t.calls).toEqual([]);
+      expect(t.marks).toEqual([]);
+      expect(JSON.stringify(t.logger.lines)).not.toContain(CHAT);
+      expect(t.logger.events()).toEqual(['notifier.telegram_unusable']);
+    }
+    // a company bot needs no proof (its token is the company's, so it reaches only chats the company added it to)
+    const own = setup({ config: { chat_id: CHAT, bot_token: { secret: 'telegram-bot-token' } } });
+    expect(await own.sender.handle(row(toChannel), signal)).toEqual({ kind: 'sent' });
+    expect(own.calls[0]?.url).toBe(`https://api.telegram.org/bot${COMPANY}/sendMessage`);
+  });
+
+  it('T-372: a confirmed chat of the shared bot and a linked personal contact are written by the shared bot', async () => {
+    const t = setup();
+    expect(await t.sender.handle(row(toChannel), signal)).toEqual({ kind: 'sent' });
+    expect(await t.sender.handle(row(toContact), signal)).toEqual({ kind: 'sent' });
+    expect(t.calls.map((call) => [call.url, call.body['chat_id']])).toEqual([
+      [`https://api.telegram.org/bot${SHARED}/sendMessage`, CHAT],
+      [`https://api.telegram.org/bot${SHARED}/sendMessage`, PERSON_CHAT],
+    ]);
+  });
+
+  it('T-372: a migrated group is not followed: the confirmed chat is refused as chat_migrated (X8 banner), nothing is sent elsewhere', async () => {
+    const migrated = { status: 400, body: { ok: false, error_code: 400, description: 'Bad Request: group chat was upgraded to a supergroup chat', parameters: { migrate_to_chat_id: -1005555555555 } } };
+    const t = setup({ answer: migrated });
+    expect(await t.sender.handle(row(toChannel), signal)).toEqual({ kind: 'retry', reason: 'telegram.chat_migrated', retryAfterMs: CHAT_REFUSED_RETRY_MS });
+    expect(t.calls.map((call) => call.body['chat_id'])).toEqual([CHAT]);
+    expect(t.marks).toEqual([{ kind: 'mark', channelId: CHANNEL, problem: 'chat_migrated' }]);
   });
 
   it('logs hold keys and codes only: no token, no chat id, no text', async () => {

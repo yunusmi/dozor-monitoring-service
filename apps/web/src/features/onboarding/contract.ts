@@ -52,11 +52,17 @@ export interface CreateServiceBody {
   readonly envs: readonly { readonly env_id: string; readonly base_url: string | null; readonly enabled: true }[];
 }
 
-/** `POST /services/{id}/checks` of O3: a GET of the path, answer 2xx, from two cloud locations (interim; min_locations is the contract default, 2). */
+/**
+ * `POST /services/{id}/checks` of O3: a GET of the path, answer 2xx, from two cloud locations (interim, see the T-037 review), confirmed
+ * by one: min_locations 1, the contract default since T-423 (owner answer Q-20: v1 has one probe location, and a check needing 2
+ * failing cloud locations would never confirm a failure). Sent explicitly (T-428), as the check form does, so the wizard does not
+ * depend on the default.
+ */
 export interface HttpCheckBody {
   readonly kind: 'http';
   readonly config: { readonly method: 'GET'; readonly path: string; readonly expect: { readonly status: '2xx' } };
   readonly run_from: readonly ['fra', 'hel'];
+  readonly min_locations: 1;
 }
 
 /** `POST /services/{id}/checks` of O4: is the found host:port reachable from the agent that found it (one location, so one confirms). */

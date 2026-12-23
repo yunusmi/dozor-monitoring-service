@@ -46,7 +46,7 @@ an uploaded export (`file`) or a running system (`url` + `token`). Admins and ow
 | Decision | Where |
 |---|---|
 | Target environment: the production environment (Q3 mockup "Перенести в production"; the contract has no environment field) | `engine.ts targetEnvironment` |
-| Imported checks run from `fra` + `hel`, confirmed by both (as the onboarding's first checks) | `model.ts IMPORT_RUN_FROM` |
+| Imported checks run from `fra` + `hel` (as the onboarding's first checks), confirmed by one location (`min_locations: 1`, the contract default since T-423, Q-20: one probe location in v1; T-428) | `model.ts IMPORT_RUN_FROM`, `IMPORT_MIN_LOCATIONS` |
 | Intervals clamped to 30 s..1 day; time-outs into the interval; probe intervals from PromQL are 60 s; thresholds of rules are not taken over | `model.ts`, `promql.ts` |
 | Uptime Kuma: one monitor = one service + one check; http/port/dns only; paused, inverted, TLS-ignoring, keyword/JSON-query, header/body/credential, push, ping, group, database and other monitors skipped; notifications and proxies skipped | `kuma.ts` |
 | Prometheus/Grafana: only blackbox probes named by an exact `instance`/`target` matcher become checks (one service per origin, one HTTP check per path; an SSL rule rides on the HTTP check of its https host); everything else stays in the source; recording rules and scrape targets are counted in one skip entry each | `promql.ts`, `prometheus.ts`, `grafana.ts` |

@@ -189,7 +189,8 @@ describe('O3 first services', () => {
     await nextAfterSave();
     expect(source.bodies).toHaveLength(2);
     expect(source.bodies[0]).toEqual({ name: 'auth', type: 'http', envs: [{ env_id: anyString, base_url: 'https://auth.padelapp.club', enabled: true }] });
-    expect(source.bodies[1]).toEqual({ kind: 'http', config: { method: 'GET', path: '/api', expect: { status: '2xx' } }, run_from: ['fra', 'hel'] });
+    // min_locations 1 (Q-20, T-428): with one probe location in v1 a check needing 2 failing locations never confirms a failure
+    expect(source.bodies[1]).toEqual({ kind: 'http', config: { method: 'GET', path: '/api', expect: { status: '2xx' } }, run_from: ['fra', 'hel'], min_locations: 1 });
     expect(source.calls.filter((c) => c.startsWith('createService'))).toEqual(['createService auth']);
   });
 

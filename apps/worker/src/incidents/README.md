@@ -84,11 +84,16 @@ the DATA_MODEL thresholds). The thresholds of the defaults replace the interim l
 - **The check's own columns** (`checks.flap_n/flap_m/min_locations`, DATA_MODEL defaults 2 / 3 / 2) against the rules is an OPEN question
   (`params.rules.checkColumns`): `rules`, `check`, or INTERIM `check_when_changed` (a column changed from its default wins; the flap
   pair is one unit, so it always comes from one validated source; min_locations on its own, so a one-location check keeps its 1).
+  Since T-423 (owner answer Q-20: one probe location in v1) the CONTRACT default of min_locations is 1: the web form, onboarding and
+  imports create checks with 1 (T-428). `CHECK_COLUMN_DEFAULTS.minLocations` here stays 2 on purpose: it is the column default
+  `check_when_changed` compares with, and stored checks were saved with 2; were it 1, every stored row at 2 would count as "changed"
+  and its 2 would win over the company's alert rules. The cost: a new check at 1 counts as changed, so its own 1 wins over a rules
+  quorum.
 - **Quorum above the locations** (INTERIM, owner question next to Q-20, `params.rules.quorumAboveLocations`): `clamp` lowers a
   min_locations that came from the RULES and is above the check's own column to max(the cloud locations the check counts, the
   column) (`countedLocations`: clouds alone next to agents under Q-41), so one company-wide setting never silences a check that its
-  own column would let open; it never goes below the column, so a one-location check at the default 2 stays
-  `incident.quorum_misconfigured` as without rules. A check without cloud locations (agent only, heartbeat) has no quorum: nothing is
+  own column would let open; it never goes below the column, so a one-location check at 2 (the column default, the contract
+  default before T-423) stays `incident.quorum_misconfigured` as without rules. A check without cloud locations (agent only, heartbeat) has no quorum: nothing is
   clamped. Logged once per check, environment and rules version as `incident.quorum_clamped`. `block` keeps it as set. A
   min_locations the check carries itself is never clamped.
   `incident.quorum_misconfigured` is also given once per check, environment and rules version (a change of the rules re-arms it).

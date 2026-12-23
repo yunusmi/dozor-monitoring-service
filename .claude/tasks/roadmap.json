@@ -3184,9 +3184,10 @@
         "apps/worker/src/config.ts",
         "packages/contracts/src/common/**",
         "apps/web/src/features/postmortem/**",
-        "apps/api/src/app/errors.ts"
+        "apps/api/src/app/errors.ts",
+        "apps/worker/.env.example"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "only data of this incident",
         "untrusted content isolated",
@@ -3194,12 +3195,26 @@
         "Q-13 answered 2026-12-23: provider interface over HTTP, ru=YandexGPT, eu=Claude, off without keys",
         "the screens of T-083 (built against a fake) work against the real endpoints"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged a5b1ad48; contracts ai 34, worker ai 15, api incidents+ai 101, web postmortem 58, draft.integration 10/10, summaries.integration 7/7 x3, typecheck api/worker/web after merging main"
+      ],
+      "review": "reviewer + security review APPROVED round 2 (redirect leak fixed; minors in docs/MINORS.md)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T09:59:26.947Z"
+      "claimedAt": "2026-12-23T09:59:26.947Z",
+      "verification": {
+        "gate": null,
+        "waived": "full main gate runs after this wave of merges (gate-main21); manual-only checks skipped on this laptop",
+        "review": "reviewer + security review APPROVED round 2 (redirect leak fixed; minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T11:44:08.121Z"
+      }
     },
     {
       "id": "T-083",
@@ -8666,7 +8681,7 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "TODO",
+      "status": "NOT_APPLICABLE",
       "acceptance": [
         "Q-13 answered 2026-12-23 (same provider as T-082); Q-99 settled by T-268",
         "draft from the incident timeline only",
@@ -13277,7 +13292,7 @@
         "apps/web/src/features/oncall/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "reviewed endpoint-table rows",
         "audit entry on delete",
@@ -13286,13 +13301,26 @@
         "tests"
       ],
       "evidence": [
-        "22663bd8 api+contracts (api 1635, oncall integration 43 incl. races, gate GREEN) + e19ced6e web (oncall 138, web 2795, typecheck, lint); check-diff OK 18 files"
+        "22663bd8 api+contracts (api 1635, oncall integration 43 incl. races, gate GREEN) + e19ced6e web (oncall 138, web 2795, typecheck, lint); check-diff OK 18 files",
+        "merged 1ed864e9; oncall.integration delete tests 2/2 after fix, contracts endpoint-table 31/31 after merging main, reviewer reran contracts 48, oncall.http 29, web 60"
       ],
-      "review": null,
+      "review": "reviewer APPROVED (concurrent-delete loser code asserted in review; minors in docs/MINORS.md)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T09:13:28.157Z"
+      "claimedAt": "2026-12-23T09:13:28.157Z",
+      "verification": {
+        "gate": null,
+        "waived": "full main gate runs after this wave of merges (gate-main21); manual-only checks (yaml, helm, prod compose) skipped on this laptop",
+        "review": "reviewer APPROVED (concurrent-delete loser code asserted in review; minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T11:33:42.233Z"
+      }
     },
     {
       "id": "T-368",
@@ -14046,7 +14074,7 @@
         "apps/api/src/modules/oncall/**",
         "apps/web/src/features/oncall/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "edit endpoint with version check",
         "web editor",
@@ -14057,8 +14085,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T11:34:41.365Z"
     },
     {
       "id": "T-388",
@@ -14786,19 +14814,33 @@
         "apps/android/app/src/main/java/dev/dozor/services/**",
         "apps/android/app/src/main/java/dev/dozor/oncall/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "list and detail side by side at width >= 600 dp as the M11 mockup shows",
         "phone layout unchanged",
         "demo and live flavors build",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged d8cf0336; worktree gate GREEN; Android testDemoDebugUnitTest assembleDemoDebug testLiveDebugUnitTest assembleLiveDebug green after the fix"
+      ],
+      "review": "reviewer APPROVED (list refresh fixed in review; minors in docs/MINORS.md)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "mobile",
-      "claimedAt": "2026-12-23T10:41:52.741Z"
+      "claimedAt": "2026-12-23T10:41:52.741Z",
+      "verification": {
+        "gate": null,
+        "waived": "full main gate runs after this wave of merges (gate-main21); manual-only checks (yaml, helm, prod compose) skipped on this laptop",
+        "review": "reviewer APPROVED (list refresh fixed in review; minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T11:33:42.706Z"
+      }
     },
     {
       "id": "T-405",
@@ -14812,9 +14854,12 @@
       ],
       "owns": [
         "apps/android/app/src/main/java/dev/dozor/incidents/**",
-        "apps/android/app/src/test/java/dev/dozor/incidents/**"
+        "apps/android/app/src/test/java/dev/dozor/incidents/**",
+        "apps/android/app/src/main/res/values/**",
+        "apps/android/app/src/main/res/values-en/**",
+        "apps/android/app/src/main/java/dev/dozor/shell/MainShell.kt"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the button on the incident screen uses the existing escalate call with the note",
         "disabled without the right to escalate",
@@ -14825,8 +14870,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-23T11:34:41.546Z"
     },
     {
       "id": "T-406",
@@ -15271,7 +15316,7 @@
         "apps/worker/src/notifier/fanout*.test.ts",
         "apps/worker/src/oncall/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "migration reversible with RLS and grants",
         "GET answers recovery and PUT stores it, audited",
@@ -15279,13 +15324,26 @@
         "tests"
       ],
       "evidence": [
-        "a91d84e1; migration up/down/up on t416a; db 629, api alerting 99, worker notifier 617 unit; alerting.integration 43, notifier.integration 12, db catalog+models+rls 1763; gate --skip-native GREEN"
+        "a91d84e1; migration up/down/up on t416a; db 629, api alerting 99, worker notifier 617 unit; alerting.integration 43, notifier.integration 12, db catalog+models+rls 1763; gate --skip-native GREEN",
+        "merged b83d2b80; worktree gate GREEN; alerting.integration 44, database catalog+rls+models 1763, migration 0004-17 up/down/up"
       ],
-      "review": "reviewer opus: CHANGES_REQUESTED - membership lock after user_rules insert, no failing-without-lock test",
+      "review": "reviewer APPROVED round 2 (minors in docs/MINORS.md)",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T09:13:27.670Z"
+      "claimedAt": "2026-12-23T09:13:27.670Z",
+      "verification": {
+        "gate": null,
+        "waived": "full main gate runs after this wave of merges (gate-main21); manual-only checks (yaml, helm, prod compose) skipped on this laptop",
+        "review": "reviewer APPROVED round 2 (minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T11:33:42.479Z"
+      }
     },
     {
       "id": "T-417",
@@ -15376,19 +15434,33 @@
       "owns": [
         "apps/web/src/features/checks/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "fake and messages follow the T-410 answers",
         "RU/EN texts",
         "tests",
         "branched from feat/T-410-agent-check-test; merged after T-410"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 72f70209; web checks 280/280, web suite 2788, typecheck and lint clean"
+      ],
+      "review": "reviewer APPROVED round 2 (minors in docs/MINORS.md)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-23T10:25:13.662Z"
+      "claimedAt": "2026-12-23T10:25:13.662Z",
+      "verification": {
+        "gate": null,
+        "waived": "full main gate runs after this wave of merges (gate-main21); manual-only checks (yaml, helm, prod compose) skipped on this laptop",
+        "review": "reviewer APPROVED round 2 (minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T11:33:42.930Z"
+      }
     },
     {
       "id": "T-420",
@@ -15406,7 +15478,7 @@
         "apps/web/src/features/company/**",
         "apps/api/src/app/idempotency*"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "step-up checked server-side",
         "e-mails through the outbox in the same transaction",
@@ -15515,7 +15587,7 @@
         "packages/contracts/src/checks/**",
         "apps/web/src/features/checks/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "contract default 1, existing checks unchanged",
         "K1 and the check list warn when run_from locations < min_locations",
@@ -15525,8 +15597,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T11:34:41.750Z"
     },
     {
       "id": "T-424",
@@ -15577,7 +15649,8 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-371"
+        "T-371",
+        "T-427"
       ],
       "owns": [
         "apps/api/src/modules/telegram/**"
@@ -15628,7 +15701,7 @@
       "id": "T-427",
       "phase": 1,
       "priority": "P2",
-      "title": "Ownership transfer e-mails (found during T-420, Q-135): outbox kind ownership_email (migration 0004-20 with a payload CHECK) and the worker sender to both owners",
+      "title": "Account notice e-mails (found during T-420 and T-371; Q-135, Q-136): outbox kinds ownership_email and telegram_moved_email (migration 0004-20 with payload CHECKs) and the worker senders",
       "agent": "backend",
       "model": "sonnet",
       "deps": [],
@@ -15641,13 +15714,10 @@
       ],
       "status": "TODO",
       "acceptance": [
-        "outbox_kind_check allows ownership_email",
-        "a CHECK pins the payload keys v, recipient in (previous_owner,new_owner), previousOwnerId, newOwnerId, locale in (ru,en)",
-        "OUTBOX_KINDS has it",
-        "up/down/up tested",
-        "the worker reads recipient address, both names and company name at send time and sends RU/EN letters",
-        "deploy order migration, worker, API documented",
-        "targeted DB tests green"
+        "outbox_kind_check allows ownership_email and telegram_moved_email; CHECKs pin each payload: ownership_email {v, recipient in (previous_owner,new_owner), previousOwnerId, newOwnerId, locale in (ru,en)}; telegram_moved_email {v, userId, locale} (no Telegram id, no address)",
+        "OUTBOX_KINDS has both; up/down/up tested with the catalog recorded",
+        "the worker reads addresses, names and the company name at send time and sends RU/EN letters; telegram_moved_email says Telegram was unlinked from the account because it was linked to another Dozor account, with no Telegram id and no other account named",
+        "deploy order migration, worker, API documented; targeted DB tests green"
       ],
       "evidence": [],
       "review": null,

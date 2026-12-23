@@ -33,6 +33,8 @@ export const ERROR_CODES = [
   'dependency_cycle',
   'invalid_state',
   'region_mismatch',
+  /** AI is off: turned off for the company (orgs.ai_enabled) or not set up for its region (T-082, Q-13). Not a transient failure. */
+  'ai_unavailable',
   'unsupported',
   'unavailable',
   'internal',

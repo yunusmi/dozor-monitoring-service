@@ -121,6 +121,24 @@ describe('X3 audit log', () => {
   });
 
   it.each([
+    ['ru', ['Очистка: закрытие инцидента', 'Очистка: данные архивного окружения', 'Ротация ключа: перешифрование', 'Агент: связь по трафику'], ['токен heartbeat C1', 'зависимость сервисов S1/S2']],
+    ['en', ['Cleanup: incident closed', 'Cleanup: archived environment data', 'Key rotation: re-encryption', 'Agent: traffic dependency'], ['heartbeat token C1', 'service dependency S1/S2']],
+  ] as const)('names the actions of the system jobs and the agent, and their objects (%s)', async (locale, actions, objects) => {
+    const system = { actor_type: 'system', actor_id: null, source: 'system' } as const;
+    const base = SAMPLE_ENTRIES[0]!;
+    const entries = [
+      { ...base, ...system, id: 'a1', action: 'janitor.incident_close', object_type: 'incident', object_id: null },
+      { ...base, ...system, id: 'a2', action: 'janitor.archived_env_purge', object_type: 'environment', object_id: null },
+      { ...base, ...system, id: 'a3', action: 'system.rekey', object_type: 'heartbeat_token', object_id: 'C1' },
+      { ...base, ...system, id: 'a4', action: 'agents.trafficDep', object_type: 'service_dep', object_id: 'S1/S2' },
+    ];
+    await page(createFakeAuditSource({ entries }), { role: 'owner', locale });
+    for (const label of actions) expect(await screen.findByText(label)).toBeTruthy();
+    for (const label of objects) expect(screen.getByText(label)).toBeTruthy();
+    expect(screen.queryByText(/janitor\.|system\.rekey|agents\.trafficDep|heartbeat_token|service_dep/)).toBeNull();
+  });
+
+  it.each([
     ['engineer', true],
     ['viewer', true],
     ['superuser', false],
@@ -158,6 +176,14 @@ describe('helpers', () => {
     expect(actionLabel(t, 'Свободный текст')).toBe('Свободный текст');
     expect(objectLabel(t, 'alert_rule')).toBe('objAlertrule');
     expect(objectLabel(t, 'weird_thing')).toBe('weird_thing');
+    // whole codes of the system jobs and the agent; a near miss or another case stays raw
+    expect(actionLabel(t, 'janitor.incident_close')).toBe('actJanitorIncidentClose');
+    expect(actionLabel(t, 'system.rekey')).toBe('actSystemRekey');
+    expect(actionLabel(t, 'agents.trafficdep')).toBe('agents.trafficdep');
+    expect(actionLabel(t, 'janitor.incident_close.x')).toBe('janitor.incident_close.x');
+    expect(actionLabel(t, 'toString')).toBe('toString');
+    expect(objectLabel(t, 'heartbeat_token')).toBe('objHeartbeattoken');
+    expect(objectLabel(t, '__proto__')).toBe('__proto__');
   });
   it('never derives a pseudonym from the id of the entry; a token without an id has a plain label', () => {
     const t = ((k: string, v?: { id?: string }) => `${k}:${v?.id ?? ''}`) as never;

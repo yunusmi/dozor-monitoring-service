@@ -9475,7 +9475,7 @@
         "packages/database/src/models/core/recorded.ts",
         "packages/database/src/models/ops/recorded.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each kind printed and normalised",
         "fixture per kind in the step test",
@@ -16451,7 +16451,7 @@
         "apps/web/src/features/oncall/messages.ts",
         "apps/web/src/features/oncall/*.test.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "tests",
@@ -16461,8 +16461,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T17:13:12.019Z"
     },
     {
       "id": "T-442",
@@ -16559,21 +16559,39 @@
         "apps/web/src/features/states/routes.test.ts",
         "apps/web/src/features/states/messages.ts",
         "apps/web/src/features/checks/new.test.tsx",
-        "apps/web/src/features/postmortem/postmortem.test.tsx"
+        "apps/web/src/features/postmortem/postmortem.test.tsx",
+        "apps/web/src/features/search/contract.ts",
+        "apps/web/src/features/overview/present.ts",
+        "apps/web/src/features/overview/overview.test.tsx",
+        "apps/web/src/features/incidents/harness.test-utils.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "demo incidents dated relative to now",
         "tests",
         "web checks green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged e8bf17e8; web: contracts-boundary 8, search, incidents, postmortem, overview, agents, states, checks/new, audit — 432 + 128 tests green; typecheck, lint clean; INC-143 dated from today"
+      ],
+      "review": "reviewer: round 1 CHANGES_REQUESTED (contracts boundary), round 2 APPROVED",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-23T16:38:00.474Z"
+      "claimedAt": "2026-12-23T16:38:00.474Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate runs after the batch of night merges",
+        "review": "reviewer: round 1 CHANGES_REQUESTED (contracts boundary), round 2 APPROVED",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T17:12:53.064Z"
+      }
     },
     {
       "id": "T-445",

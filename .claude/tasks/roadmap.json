@@ -15549,7 +15549,8 @@
         "apps/api/src/modules/orgs/**",
         "packages/contracts/src/orgs/**",
         "apps/web/src/features/company/**",
-        "apps/api/src/app/idempotency*"
+        "apps/api/src/app/idempotency*",
+        "packages/contracts/src/endpoint-table.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -15936,18 +15937,32 @@
         "apps/worker/src/worker.account-mail.test.ts",
         "apps/worker/src/notifier/core/index.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "ownership_email and telegram_moved_email rows are sent by a worker with e-mail configured",
         "without e-mail they wait like invite rows",
         "a wiring test"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged 97ea6706; worker notifier+worker 700/700, typecheck clean, check-diff OK"
+      ],
+      "review": "reviewer a98dfb8b9d4b0009a: APPROVED",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T13:51:12.486Z"
+      "claimedAt": "2026-12-23T13:51:12.486Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate batched after the merge wave (RAM)",
+        "review": "reviewer a98dfb8b9d4b0009a: APPROVED",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T14:19:19.886Z"
+      }
     },
     {
       "id": "T-431",

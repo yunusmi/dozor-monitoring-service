@@ -277,5 +277,6 @@ export const migrations: Readonly<Record<string, string>> = {
   "0004-18-telegram-claims.cjs": "d6774493fdca1db6796510b09db6ba4df5fe415ae7554dad90868a5828b32937",
   "0004-20-outbox-account-mail.cjs": "0212022158ea073227a97d5294221ebebc2cd2cb2111a706de76cb86f29c20d4",
   "0004-21-incident-events-engine-clock.cjs": "27a020df0866fa12ccfe6639b630477e9f339966bbb4f22428bcb7bfcf85c784",
-  "0004-22-telegram-moved-mail.cjs": "992e56ffa3ad540340311856a0bd101695d9c68651f59829c56b50bca3c5eaf1"
+  "0004-22-telegram-moved-mail.cjs": "992e56ffa3ad540340311856a0bd101695d9c68651f59829c56b50bca3c5eaf1",
+  "0004-23-override-created-clock.cjs": "ede37fb6bf1d1d806fa680c27c2b7ac36a1264fba25c9a4c87b4f9b7fe43be57"
 };

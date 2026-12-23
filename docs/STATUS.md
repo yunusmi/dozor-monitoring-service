@@ -1,6 +1,24 @@
 # Status
 
-## 2026-12-23 evening: where we are (read this first)
+## 2026-12-23 night: where we are (read this first)
+- **Tracker:** 395 done (332 CONFIGURED + 63 VERIFIED), 13 not applicable. Open: 4 in review, 4 in progress, 5 TODO,
+  4 BLOCKED, and the 2 harness tasks.
+- **main:** the full gate is GREEN on e4e4b491 (gate-main24). This is the first full run after the evening merges.
+- **Verified tonight:** T-372 (shared Telegram bot with chat proof), T-431, T-430, T-433, T-420, T-429 (handover edit, Q-142 rule),
+  T-381 (status-page subscriptions by Telegram and webhook).
+- **Merged, waiting only for the batch full DB run:** T-329 (retention, 0004-19), T-196 (engine clock, 0004-21), T-425
+  (Telegram-moved mail, 0004-22; fails closed without a company). T-275 (0004-23) is in review.
+- **T-121, whole-service security review: done.** Report in `docs/security/review-2026-12-23.md`. No CRITICAL or HIGH findings.
+  The fixes are in progress: T-434 (mail abuse limits), T-435 (CORS reads only, HSTS, strict link keys, secret header names) and
+  T-436 (safe key rotation and a re-encryption job). Owner questions Q-143 (backup encryption needs `age`), Q-144 (confirm before a
+  Telegram move) and Q-145 (OAuth linking by e-mail).
+- **Next:** T-275 merge → T-257 (catalog dump) → the batch full DB run for 0004-14 … 0004-23. After it, set T-329, T-196, T-425 and
+  T-275 to VERIFIED. Then merge T-434/T-435/T-436 → full gate → qa-live on the local stand → small items from `docs/MINORS.md`
+  (the owner allowed this once the main list is done).
+- **Owner answers today:** Q-137…Q-140 (recommendations accepted), Q-141 (outbox rows kept forever), Q-142 (handover edit as Q-140).
+  dozor-prodtest is stopped (owner).
+
+## 2026-12-23 evening (superseded by the night section above)
 - **Tracker:** 388 tasks done (332 CONFIGURED + 56 VERIFIED), 13 not applicable. Open: 3 in review, 1 in progress, 12 TODO, 5 BLOCKED,
   2 harness tasks (T-002, T-006). The list is in `TASKS.md`.
 - **main:** the last full gate was GREEN on fbfcb301 (gate-main23). Merged after it: T-432 and T-431 (targeted tests green). Run

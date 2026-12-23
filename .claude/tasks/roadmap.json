@@ -9457,9 +9457,11 @@
       ],
       "owns": [
         "packages/database/src/client/catalog.ts",
-        "packages/database/src/client/integration/migrations.integration.ts"
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "packages/database/src/models/core/recorded.ts",
+        "packages/database/src/models/ops/recorded.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each kind printed and normalised",
         "fixture per kind in the step test",
@@ -9470,8 +9472,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T16:00:30.857Z"
     },
     {
       "id": "T-258",
@@ -10087,16 +10089,13 @@
         "T-060"
       ],
       "owns": [
-        "apps/worker/src/incidents/store.ts",
         "apps/worker/src/escalation/resolver.ts",
         "packages/core/src/oncall/**",
         "apps/api/src/modules/oncall/rules.ts",
         "packages/database/migrations/0004-23*",
-        "packages/database/src/models/ops/recorded.ts",
-        "packages/database/src/client/integration/migrations.integration.ts",
         "apps/worker/src/incidents/policy-copy.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "reversible migration",
         "worker policy copy test with a concurrent PATCH",
@@ -11956,7 +11955,6 @@
         "packages/database/src/models/core/access.ts",
         "apps/worker/src/jobs/janitor/**",
         "packages/database/migrations/0004-19*",
-        "packages/database/src/models/core/recorded.ts",
         "apps/worker/src/incidents/realtime.test.ts"
       ],
       "status": "IN_REVIEW",
@@ -16159,9 +16157,10 @@
       "deps": [],
       "owns": [
         "apps/api/src/modules/auth/**",
-        "apps/api/src/app/rate-limit.ts"
+        "apps/api/src/app/rate-limit.ts",
+        "apps/api/src/app/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "per-client window (IPv6 grouped by /64) shared by signup, resend and forgot",
         "process and Redis budget for mail to new addresses",
@@ -16191,9 +16190,21 @@
         "infra/prod/caddy/Caddyfile",
         "infra/prod/web/server.mjs",
         "apps/status/src/middleware.ts",
-        "packages/contracts/src/common/check-config.ts"
+        "packages/contracts/src/common/check-config.ts",
+        "apps/api/src/modules/status/status.integration.ts",
+        "apps/api/src/modules/public/public.test.ts",
+        "packages/contracts/src/checks/checks.test.ts",
+        "infra/prod/web/server.test.mjs",
+        "apps/status/src/app.test.ts",
+        "apps/worker/src/notifier/status/links.ts",
+        "apps/worker/src/notifier/status/status.test.ts",
+        "packages/crypto/src/keyring/keyring.ts",
+        "packages/crypto/src/keyring/index.ts",
+        "apps/api/src/modules/public/README.md",
+        "apps/web/src/features/checks/model.ts",
+        "apps/web/src/features/checks/contract.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "CORS preflight refuses POST on /public",
         "Strict-Transport-Security sent",
@@ -16219,9 +16230,10 @@
       "owns": [
         "infra/prod/README.md",
         "infra/prod/dozor.sh",
-        "apps/worker/src/jobs/rekey/**"
+        "apps/worker/src/jobs/rekey/**",
+        "apps/worker/package.json"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "README section 9 rewritten (add as decrypt, switch, re-encrypt, remove)",
         "dozor.sh rotate-key runs the job",
@@ -16236,6 +16248,89 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-23T15:43:23.772Z"
+    },
+    {
+      "id": "T-437",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Manual incidents read the escalation policy in one statement (found during the T-275 review): apps/api incidents/policy.ts readPolicy still reads head and steps in two statements, so a concurrent PATCH can give version N with the steps of N+1; one shared read in @dozor/database/incidents used by the API and the worker",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/incidents/policy.ts",
+        "apps/api/src/modules/incidents/policy.test.ts",
+        "packages/database/src/incidents/**",
+        "apps/worker/src/incidents/store.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "one shared one-statement policy read",
+        "API and worker use it",
+        "comments and policy.test.ts updated",
+        "a concurrent-PATCH test on the API path that fails with the old read",
+        "tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T16:00:31.082Z"
+    },
+    {
+      "id": "T-438",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Cluster-wide mail budget in Redis for auth mail (found during T-434 review): the per-process budget becomes shared across API replicas; needs a Redis connection in apps/api (Q-146)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-434"
+      ],
+      "owns": [
+        "apps/api/src/modules/auth/mail-gate.ts"
+      ],
+      "status": "BLOCKED",
+      "acceptance": [
+        "budget shared by all API processes",
+        "fails closed to the process budget if Redis is down",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [
+        "Q-146: Redis client in apps/api is a new dependency for the package"
+      ],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-439",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Cap status-page subscription mail (found during T-434 review): public/mail.ts has no per-process share and no global budget, so it can take all mailer slots and mail strangers at 20 per client per hour",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-435"
+      ],
+      "owns": [
+        "apps/api/src/modules/public/mail.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "subscription mail has its own slot share and hourly budget",
+        "account mail keeps a free slot",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

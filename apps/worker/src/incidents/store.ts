@@ -309,6 +309,12 @@ const adminsSql = (env: string): string =>
     WHERE org_id = $1 AND role IN ('owner', 'admin') AND (scope_kind = 'all' OR ${env}::uuid = ANY (env_scope))
     ORDER BY role = 'owner' DESC, user_id LIMIT 100`;
 
+/** One element of the steps of IncidentStore.policy; an element that is not an object is a step without delay and targets. */
+function stepOf(row: unknown): PolicyRows['steps'][number] {
+  if (typeof row !== 'object' || row === null || Array.isArray(row)) return { delayMin: Number.NaN, targets: undefined };
+  return { delayMin: Number(Reflect.get(row, 'delay_min')), targets: Reflect.get(row, 'targets') };
+}
+
 // The one INSERT of an incident (IncidentStore.insertIncident, openIncident) is INCIDENT_INTO ... INCIDENT_ROW of @dozor/database/incidents
 // (T-240, the API's manual opening writes the same): $1 the company, then incidentValues from $2. The number is max + 1 of the company;
 // the caller holds the company row FOR NO KEY UPDATE, in an EARLIER statement than this one.
@@ -625,24 +631,34 @@ export class IncidentStore {
     return rows.map((row) => String(row['user_id']));
   }
 
+  /**
+   * The live policy an incident copies, head and steps in ONE statement (T-275). The API changes a policy in one transaction (the head
+   * with its version, then its steps deleted and inserted again, apps/api oncall store updatePolicy); read in two statements of READ
+   * COMMITTED, a change committed between them gave the copy version N with the steps of N+1. One statement reads one snapshot, so the
+   * copy is all of N or all of N+1. No row lock: a FOR SHARE on the head would hold every PATCH of the policy until the decision commits,
+   * and the copy needs a consistent read, not a frozen policy (a change after it is the next incident's copy).
+   */
   async policy(policyId: string): Promise<PolicyRows | null> {
     const head = (
-      await this.#query('SELECT id, version, repeat_times, repeat_pause_min FROM escalation_policies WHERE org_id = $1 AND id = $2', [
-        this.#orgId,
-        policyId,
-      ])
+      await this.#query(
+        `SELECT p.id, p.version, p.repeat_times, p.repeat_pause_min,
+                (SELECT COALESCE(json_agg(json_build_object('delay_min', s.delay_min, 'targets', s.targets) ORDER BY s.position), '[]'::json)
+                   FROM policy_steps s WHERE s.org_id = p.org_id AND s.policy_id = p.id) AS steps
+           FROM escalation_policies p WHERE p.org_id = $1 AND p.id = $2`,
+        [this.#orgId, policyId],
+      )
     )[0];
     if (head === undefined) return null;
-    const steps = await this.#query(
-      'SELECT delay_min, targets FROM policy_steps WHERE org_id = $1 AND policy_id = $2 ORDER BY position',
-      [this.#orgId, policyId],
-    );
+    // json_agg always gives a list of objects. Anything else becomes a step without targets, which openingPolicy refuses (the incident
+    // gets the admins' copy and the problem is reported), never a policy that silently lost its steps.
+    const listed: unknown = head['steps'];
+    const steps = Array.isArray(listed) ? listed.map((row: unknown) => stepOf(row)) : [stepOf(null)];
     return {
       id: String(head['id']),
       version: Number(head['version']),
       repeatTimes: Number(head['repeat_times']),
       repeatPauseMin: Number(head['repeat_pause_min']),
-      steps: steps.map((row) => ({ delayMin: Number(row['delay_min']), targets: row['targets'] })),
+      steps,
     };
   }
 

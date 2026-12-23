@@ -14503,7 +14503,13 @@
         "apps/android/app/src/main/java/dev/dozor/oncall/**",
         "apps/android/app/src/test/java/dev/dozor/incidents/**",
         "apps/android/app/src/test/java/dev/dozor/services/**",
-        "apps/android/app/src/test/java/dev/dozor/oncall/**"
+        "apps/android/app/src/test/java/dev/dozor/oncall/**",
+        "apps/android/app/src/main/res/values/**",
+        "apps/android/app/src/main/res/values-en/**",
+        "apps/android/app/src/main/res/drawable/**",
+        "apps/android/app/src/demo/java/dev/dozor/incidents/**",
+        "apps/android/app/src/demo/java/dev/dozor/services/**",
+        "apps/android/app/src/main/java/dev/dozor/shell/MainShell.kt"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

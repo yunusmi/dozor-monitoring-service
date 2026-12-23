@@ -1,7 +1,7 @@
 // T-351: R1 against the API of T-060. Reordering members (PATCH /schedules/{id}/layers/{kind}, with the version of the order since
 // T-367) with the API's refusals, the vacations of GET /schedules/{id}/vacations, a person repeated in a rotation, and the real HTTP
 // source behind the real page. The list and the deletion of overrides (T-367) are in overrides.test.tsx.
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
@@ -231,22 +231,23 @@ describe('reordering (fake source)', () => {
   });
 
   /** The pair schedule as the HTTP source gives it: no window vacations; `ahead` answers the 120-day read, `complete` the window. */
-  async function openPair(ahead: 'ok' | 'fail' | 'never', complete = true, options: FakeOptions = {}) {
-    const inner = createFakeOnCallSource([pair], SAMPLE_PEOPLE, { now: clock, vacations: [away], ...options });
+  async function openPair(ahead: 'ok' | 'fail' | 'never', complete = true, options: FakeOptions = {}, now: () => number = clock) {
+    const inner = createFakeOnCallSource([pair], SAMPLE_PEOPLE, { now, vacations: [away], ...options });
     let aheadFails = ahead === 'fail';
+    let stalled = ahead === 'never';
     const source = {
       ...inner,
       window: async (...a: Parameters<typeof inner.window>) => ({ ...(await inner.window(...a)), vacations: [], complete }),
       vacations: (...a: Parameters<typeof inner.vacations>) => {
         const [, from, to] = a;
         if (to - from <= 30 * DAY) return inner.vacations(...a);
-        if (ahead === 'never') return new Promise<never>(() => undefined);
+        if (stalled) return new Promise<never>(() => undefined);
         return aheadFails ? Promise.reject(new ApiError({ code: 'forbidden', status: 403, message: 'x' })) : inner.vacations(...a);
       },
     };
-    await renderOnCall(source, OWNER, clock);
+    await renderOnCall(source, OWNER, now);
     await screen.findByRole('list', { name: 'Итог' });
-    return { inner, heal: () => { aheadFails = false; } };
+    return { inner, heal: () => { aheadFails = false; }, stall: () => { stalled = true; } };
   }
   const moveGhostEarlier = async () => {
     fireEvent.click((await screen.findAllByRole('button', { name: /^Сдвинуть (Бывший|Неизвестный) участник раньше$/ }))[0] as HTMLElement);
@@ -254,7 +255,13 @@ describe('reordering (fake source)', () => {
 
   it('the 120-day read failed: the screen only warns, Save stays enabled and the server decides', async () => {
     const { inner } = await openPair('fail');
-    expect(await within(restrictionsCard()).findByText(/Не удалось загрузить отпуска на 120 дней вперёд/)).toBeTruthy();
+    const warning = await within(restrictionsCard()).findByText(/^Не удалось загрузить отпуска на 120 дн\. вперёд: /);
+    // a warning, not an error: a polite status region, the quiet notice banner, never an alert
+    const region = warning.closest('[role="status"]');
+    expect(region).not.toBeNull();
+    expect(region?.className).not.toContain('dz-sr-only');
+    expect(warning.closest('.dz-banner')?.className).toBe('dz-banner');
+    expect(within(restrictionsCard()).queryByRole('alert')).toBeNull();
     // the shown window was read: its list is still there
     expect(within(restrictionsCard()).getByRole('list', { name: 'Отпуска в эти 14 дней' })).toBeTruthy();
     await moveGhostEarlier();
@@ -268,13 +275,45 @@ describe('reordering (fake source)', () => {
 
   it('the 120-day read failed: Retry reads both again and the error goes', async () => {
     const { inner, heal } = await openPair('fail');
-    await within(restrictionsCard()).findByText(/Не удалось загрузить отпуска на 120 дней вперёд/);
+    const region = (await within(restrictionsCard()).findByText(/Не удалось загрузить отпуска на 120 дн\. вперёд/)).closest('[role="status"]');
     const before = inner.calls.filter((c) => c === 'vacations').length;
     heal();
     fireEvent.click(within(restrictionsCard()).getByRole('button', { name: 'Загрузить отпуска ещё раз' }));
-    await waitFor(() => expect(within(restrictionsCard()).queryByText(/Не удалось загрузить отпуска на 120 дней вперёд/)).toBeNull());
+    await waitFor(() => expect(within(restrictionsCard()).queryByText(/Не удалось загрузить отпуска на 120 дн\. вперёд/)).toBeNull());
+    // the live region stays (empty and visually hidden) for the next time
+    expect(region?.isConnected).toBe(true);
+    expect(region?.textContent).toBe('');
+    expect(region?.className).toBe('dz-sr-only');
     // the window read was asked again too; the ahead one went through the wrapper (not counted by the fake while it failed)
     expect(inner.calls.filter((c) => c === 'vacations').length).toBeGreaterThanOrEqual(before + 2);
+  });
+
+  it('the hour changes while the new 120-day read loads: the read of the previous hour stands in, but the check only warns', async () => {
+    // the member leaves only in 40 days: moving them earlier puts one person on both layers this week, a real Q-40 problem. Only the
+    // read ahead knows they leave, so their name ("Former member") shows which read the screen has.
+    const leavesLater: VacationItem = { ...away, startsAt: NOW + 40 * DAY };
+    let time = NOW;
+    const ticks = vi.spyOn(globalThis, 'setInterval');
+    const { inner, stall } = await openPair('ok', true, { vacations: [leavesLater] }, () => time);
+    await waitFor(() => expect(inner.calls.filter((c) => c === 'vacations')).toHaveLength(2));
+    await waitFor(() => expect(chipNames(0)).toEqual(['Вы', 'Бывший участник']));
+    await moveGhostEarlier();
+    // the read of this hour is known: Q-40 blocks
+    expect(await screen.findByText(/^С таким порядком один человек окажется/)).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить ротацию' }).disabled).toBe(true);
+    // the next hour: the screen clock ticks (once a minute), the read ahead of the new hour never answers
+    stall();
+    time = NOW + 60 * 60_000 + 60_000;
+    const tick = ticks.mock.calls.filter((c) => c[1] === 60_000).map((c) => c[0]).at(-1);
+    if (typeof tick !== 'function') throw new Error('the screen clock is not running');
+    act(() => { tick(); });
+    expect(await screen.findByText(/^Похоже, с таким порядком один человек окажется/)).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить ротацию' }).disabled).toBe(false);
+    // the read of the previous hour still stands in (the departed member keeps their name): only its weight in the check changed
+    expect(chipNames(0)).toEqual(['Бывший участник', 'Вы']);
+    expect(inner.calls.filter((c) => c === 'vacations')).toHaveLength(2);
+    // the stand-in is not taken for a failure
+    expect(within(restrictionsCard()).queryByText(/Не удалось загрузить отпуска на/)).toBeNull();
   });
 
   it('the 120-day read has not arrived yet: a warning, not a block', async () => {

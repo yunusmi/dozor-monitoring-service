@@ -31,7 +31,7 @@ import {
  *      exists. AFTER the service and its check are saved: an http probe with `service_id` (GET of the path, 2xx) shows the http status
  *      and time in the row ("200 · 92 ms"). Its result is shown, it never undoes a save.
  *   2. The probe needs the id of the production environment; it exists only after `POST /orgs` and the session reload.
- *   3. Saving the quick list is one service plus one http check per row (GET of the path of the address, 2xx, from two cloud locations: interim, see the T-037 review; min_locations stays the contract default). The SSL
+ *   3. Saving the quick list is one service plus one http check per row (GET of the path of the address, 2xx, from two cloud locations: interim, see the T-037 review; min_locations 1, sent explicitly, see HttpCheckBody). The SSL
  *      check of an https host is the server's own (checks module: one SSL check per unique https host); the wizard sends none.
  *   4. "Agent connected" is `GET /agents` with the new agent `online`; there is no push to the screen. The screen polls while it waits.
  *   5. "Found in the agent network" (T-391) reads `GET /agents/{id}/discoveries` once the agent is online and again while the agent

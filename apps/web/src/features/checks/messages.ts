@@ -201,6 +201,11 @@ export const messages = defineMessages('checks', {
     testAgentSecretMissing: 'У агента нет значения секрета для этого окружения. Дождитесь, пока агент получит настройки, и повторите.',
     testAgentForeign: 'Этого агента нет в компании: он удалён или принадлежит другой компании. Выберите другую локацию.',
     testAgentEnv: 'Агент не работает в окружении «{env}». Выберите другую локацию или другое окружение пробного запроса.',
+    failureAuthToken: 'доступ запрещён (401): проверьте или обновите токен',
+    failureForbiddenToken: 'доступ запрещён (403): у токена нет прав',
+    failureAuthLogin: 'доступ запрещён: проверьте или обновите учётные данные',
+    failureForbiddenLogin: 'доступ запрещён: у учётной записи нет прав',
+    failureWithDetail: '{text} ({detail})',
     testSecretRefused: 'Сервер не принял секрет для окружения «{env}»: его нет, у него нет значения в этом окружении или он не подходит этому полю.',
 
     required: 'Заполните поле.',
@@ -550,6 +555,11 @@ export const messages = defineMessages('checks', {
     testAgentSecretMissing: 'The agent has no value of the secret for this environment. Wait until the agent receives its settings and try again.',
     testAgentForeign: 'This agent is not in the company: it was deleted or belongs to another company. Choose another location.',
     testAgentEnv: 'The agent does not run in the environment "{env}". Choose another location or another environment of the test request.',
+    failureAuthToken: 'access denied (401): check or renew the token',
+    failureForbiddenToken: 'access denied (403): the token has no permission',
+    failureAuthLogin: 'access denied: check or renew the credentials',
+    failureForbiddenLogin: 'access denied: the account has no permission',
+    failureWithDetail: '{text} ({detail})',
     testSecretRefused: 'The server did not accept the secret for the environment "{env}": it does not exist, has no value in this environment, or does not fit this field.',
 
     required: 'Fill in this field.',

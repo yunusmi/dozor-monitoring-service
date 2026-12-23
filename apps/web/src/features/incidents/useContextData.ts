@@ -1,8 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { isApiError, queryKey, useSession } from '../../app/public';
+import { denialText } from '../checks/model';
+import { lastFailure } from './chain';
 import { useClock } from './clock';
-import type { IncidentRecord, ResultPoint, ServiceGraphData } from './contract';
+import type { CheckKindValue, IncidentRecord, ResultPoint, ServiceGraphData } from './contract';
 import { POLL_MS, type IncidentsSource } from './source';
+import { cleanForDisplay } from './text';
 import { retryOnce, useIncidentScope } from './useIncidents';
 
 // The data around an incident on A2 (source.ts, items 13-15).
@@ -134,4 +137,42 @@ export function useLastResults(
     retry: retryOnce,
   });
   return { data: query.data, isError: query.isError, refetch: query.refetch };
+}
+
+/** The error text of a result as the last-error card shows it: no control characters, at most 1000 characters, trimmed; '' for none. */
+export function shownError(point: Pick<ResultPoint, 'error'>): string {
+  return point.error === null ? '' : cleanForDisplay(point.error, 1000).trim();
+}
+
+/**
+ * T-432: is the last failure of these results a denial (`auth_failed`, `forbidden`, with or without params)? Only then its words need
+ * the check's kind. Whether a text is a denial does not depend on the kind (only its words do), so any kind answers it.
+ */
+export function lastErrorIsDenial(results: readonly ResultPoint[] | Denied | undefined): boolean {
+  if (results === undefined || results === DENIED) return false;
+  const point = lastFailure(results);
+  return point !== null && denialText(shownError(point), 'http') !== null;
+}
+
+/**
+ * T-432: the kind of the incident's check, read ONLY while the last error is a denial (no request otherwise). A check's kind never
+ * changes, so it is read once and kept. null (the card shows the raw error): not needed, not loaded yet, a 403, a failure, a kind this
+ * client does not know, or a source that cannot read it.
+ */
+export function useRootCheckKind(
+  source: IncidentsSource,
+  incident: Pick<IncidentRecord, 'root_check_id'>,
+  results: Loaded<readonly ResultPoint[] | Denied>,
+): CheckKindValue | null {
+  const scope = useIncidentScope();
+  const checkId = incident.root_check_id;
+  const needed = checkId !== null && source.checkKind !== undefined && lastErrorIsDenial(results.data);
+  const query = useQuery({
+    queryKey: queryKey(scope, 'incident-check-kind', checkId ?? 'none'),
+    queryFn: ({ signal }) => orDenied(() => (source.checkKind === undefined || checkId === null ? Promise.resolve(null) : source.checkKind(checkId, signal))),
+    enabled: needed,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: retryOnce,
+  });
+  return needed && query.data !== undefined && query.data !== DENIED ? query.data : null;
 }

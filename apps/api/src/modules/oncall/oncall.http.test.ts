@@ -6,7 +6,7 @@ import { FoundationError } from '../../app/index.ts';
 import { type Answer, call, errorCode, fakeDatabase, startApi, type TestMember } from '../../../test/http.ts';
 import { PoliciesController } from './policies.controller.ts';
 import { SchedulesController } from './schedules.controller.ts';
-import type { NewOverride, NewSwap, OnCallStore, OverrideRecord, ScheduleRecord, SwapRecord } from './store.ts';
+import type { LayerSettings, NewOverride, NewSwap, OnCallStore, OverrideRecord, ScheduleRecord, SwapRecord } from './store.ts';
 import { SwapsController } from './swaps.controller.ts';
 import { ONCALL_STORE } from './tokens.ts';
 
@@ -64,6 +64,7 @@ interface Scene {
   readonly swaps: NewSwap[];
   readonly reordered: (readonly string[])[];
   readonly deleted: string[];
+  readonly settings: (LayerSettings & { readonly layerId: string })[];
 }
 
 const scene: Scene = {
@@ -80,6 +81,7 @@ const scene: Scene = {
   swaps: [],
   reordered: [],
   deleted: [],
+  settings: [],
 };
 
 const unused = (): never => {
@@ -94,6 +96,10 @@ const store: OnCallStore = {
   insertSchedule: unused,
   updateLayerMembers: (_t, _layerId, list) => {
     scene.reordered.push([...list]);
+    return Promise.resolve();
+  },
+  updateLayerSettings: (_t, layerId, settings) => {
+    scene.settings.push({ layerId, ...settings });
     return Promise.resolve();
   },
   overridesIn: () => Promise.resolve([...scene.stored]),
@@ -182,6 +188,7 @@ describe('on-call routes with an in-memory store', () => {
     scene.outbox.length = 0;
     scene.swaps.length = 0;
     scene.reordered.length = 0;
+    scene.settings.length = 0;
     audits.length = 0;
   });
 
@@ -377,6 +384,170 @@ describe('on-call routes with an in-memory store', () => {
         expect(answer.status, JSON.stringify(bad)).toBe(400);
       }
       expect(scene.reordered).toEqual([]);
+    });
+  });
+
+  describe('the settings of a layer (T-387)', () => {
+    const night = { type: 'critical_only', from: '22:00', to: '08:00' };
+    const noon = { type: 'critical_only', from: '12:00', to: '13:00' };
+    const read = { rotation_days: 7, offset_days: 0, restrictions: [] as unknown[] };
+    const put = (kind: string, body: Record<string, unknown>, user = ENGINEER, schedule = SCHEDULE) =>
+      call(base, `/api/v1/schedules/${schedule}/layers/${kind}/settings`, { method: 'PUT', user, body });
+    const settings = (changes: Record<string, unknown> = {}, expected: Record<string, unknown> = read): Record<string, unknown> => ({ ...read, restrictions: null, ...changes, expected });
+    /** A primary [A, B] and a reserve [B, A], both weekly from the anchor: never the same person at once. */
+    const twoLayers = (secondary: Partial<ScheduleRecord['layers'][number]> = {}): ScheduleRecord => ({
+      ...rec,
+      layers: [
+        { id: id(200), kind: 'primary', rotationDays: 7, members: [A, B], offsetDays: 0, restrictions: null },
+        { id: id(201), kind: 'secondary', rotationDays: 7, members: [B, A], offsetDays: 0, restrictions: null, ...secondary },
+      ],
+    });
+    const written = () => scene.settings.map((s) => ({ ...s }));
+
+    it('an engineer replaces them: stored, audited with before and after, answered with the new restriction_list', async () => {
+      scene.schedule = twoLayers();
+      const answer = await put('primary', settings({ restrictions: [night, noon] }));
+      expect(answer.status).toBe(200);
+      expect(written()).toEqual([{ layerId: id(200), rotationDays: 7, offsetDays: 0, restrictions: [night, noon] }]);
+      expect(answer.body).toMatchObject({ id: SCHEDULE, layers: [{ kind: 'primary', restrictions: night, restriction_list: [night, noon] }, { kind: 'secondary', restriction_list: [] }] });
+      expect(audits).toHaveLength(1);
+      expect(audits[0]).toMatchObject({
+        action: 'schedules.layers.settings',
+        objectType: 'schedule',
+        objectId: SCHEDULE,
+        actorId: ENGINEER,
+      });
+      // the layer is named in the diff, which keeps only what changed
+      expect((audits[0] as { diff: unknown }).diff).toEqual({
+        before: { primary: { rotation_days: 7, offset_days: 0, restrictions: null } },
+        after: { primary: { rotation_days: 7, offset_days: 0, restrictions: [night, noon] } },
+      });
+    });
+
+    it('none is stored as null: a null and an empty list alike; the reserve layer has its own settings', async () => {
+      scene.schedule = twoLayers({ restrictions: [night] });
+      expect((await put('secondary', settings({ restrictions: [], offset_days: 14 }, { ...read, restrictions: [night] }))).status).toBe(200);
+      scene.schedule = twoLayers();
+      expect((await put('secondary', settings({ restrictions: null, offset_days: 14 }))).status).toBe(200);
+      expect(written()).toEqual([
+        { layerId: id(201), rotationDays: 7, offsetDays: 14, restrictions: null },
+        { layerId: id(201), rotationDays: 7, offsetDays: 14, restrictions: null },
+      ]);
+    });
+
+    it('a stale version is refused with 409 conflict at body.expected: any of the three differs; nothing written, nothing audited', async () => {
+      scene.schedule = twoLayers({ restrictions: [night, noon] });
+      const stored = { rotation_days: 7, offset_days: 0, restrictions: [night, noon] };
+      for (const expected of [
+        { ...stored, rotation_days: 14 },
+        { ...stored, offset_days: 7 },
+        { ...stored, restrictions: [] },
+        { ...stored, restrictions: [night] },
+        { ...stored, restrictions: [noon, night] },
+        { ...stored, restrictions: [night, { ...noon, to: '13:30' }] },
+        { ...stored, restrictions: [night, noon, night] },
+      ]) {
+        const answer = await put('secondary', settings({}, expected));
+        expect(answer.status, JSON.stringify(expected)).toBe(409);
+        expect(answer.body, JSON.stringify(expected)).toMatchObject({ error: { code: 'conflict', field: 'body.expected' } });
+      }
+      expect([written(), audits]).toEqual([[], []]);
+      expect((await put('secondary', settings({}, stored))).status).toBe(200);
+    });
+
+    it('the version is checked before anything else of the request is judged', async () => {
+      scene.schedule = twoLayers();
+      // a restriction core refuses would be validation_failed, one person on both layers invalid_state: the stale version answers first
+      const answer = await put('primary', settings({ rotation_days: 14, restrictions: [{ ...night, to: '22:00' }] }, { ...read, offset_days: 3 }));
+      expect(errorCode(answer)).toBe('conflict');
+    });
+
+    it('the version holds the restrictions core applies: a stored element it skips was never shown and is not part of it', async () => {
+      scene.schedule = twoLayers({ restrictions: [night, { type: 'quiet' }, { ...noon, from: '25:00' }] });
+      expect((await put('secondary', settings({}, { ...read, restrictions: [night] }))).status).toBe(200);
+      // a column that is not a list (written by hand): nothing applied, the version has no restrictions
+      scene.schedule = twoLayers({ restrictions: night });
+      expect((await put('secondary', settings({}, read))).status).toBe(200);
+      expect(written()).toHaveLength(2);
+    });
+
+    it('core refuses a restriction it cannot use at its index; nothing written', async () => {
+      scene.schedule = twoLayers();
+      for (const [restrictions, field] of [
+        [[night, { ...noon, to: '12:00' }], 'body.restrictions[1]'],
+        [[{ ...night, from: '25:00' }], 'body.restrictions[0]'],
+        [[{ ...night, from: '24:00' }], 'body.restrictions[0]'],
+      ] as const) {
+        const answer = await put('primary', settings({ restrictions }));
+        expect(answer.body, field).toMatchObject({ error: { code: 'validation_failed', field } });
+      }
+      expect([written(), audits]).toEqual([[], []]);
+      // 24:00 is a usable end of a window
+      expect((await put('primary', settings({ restrictions: [{ ...night, to: '24:00' }] }))).status).toBe(200);
+    });
+
+    it('the members are not judged here: a person who left stays listed and the settings change', async () => {
+      scene.schedule = { ...rec, layers: [{ id: id(200), kind: 'primary', rotationDays: 7, members: [A, id(9)], offsetDays: 0, restrictions: null }] };
+      expect((await put('primary', settings({ rotation_days: 3 }))).status).toBe(200);
+      expect(written()).toEqual([{ layerId: id(200), rotationDays: 3, offsetDays: 0, restrictions: null }]);
+    });
+
+    it('Q-40: settings that put one person on both layers at once are refused (409) at the field that changed; others go', async () => {
+      // primary every 14 days: A holds the second week, when the weekly reserve is A too
+      scene.schedule = twoLayers();
+      const longer = await put('primary', settings({ rotation_days: 14 }));
+      expect(longer.body).toMatchObject({ error: { code: 'invalid_state', field: 'body.rotation_days' } });
+      // the reserve a week behind: A in the first week, as the primary
+      const lagging = await put('secondary', settings({ offset_days: 7 }));
+      expect(lagging.body).toMatchObject({ error: { code: 'invalid_state', field: 'body.offset_days' } });
+      expect([written(), audits]).toEqual([[], []]);
+      // two weeks behind is the same order as no lag
+      expect((await put('secondary', settings({ offset_days: 14 }))).status).toBe(200);
+    });
+
+    it('Q-40 is judged on every change, also one of the restrictions alone (field body); overrides count', async () => {
+      // A is primary and reserve all the time: B's override on Monday does not cover the rest
+      scene.schedule = { ...rec, layers: [{ id: id(200), kind: 'primary', rotationDays: 7, members: [A], offsetDays: 0, restrictions: null }, { id: id(201), kind: 'secondary', rotationDays: 7, members: [A], offsetDays: 0, restrictions: null }] };
+      scene.stored = [override(B, NOW - 1_000, 300)];
+      const refused = await put('primary', settings({ restrictions: [night] }));
+      expect(refused.body).toMatchObject({ error: { code: 'invalid_state', field: 'body' } });
+      // an override that holds the next 120 days apart makes the same change acceptable
+      scene.stored = [override(B, NOW - 1_000, 300, NOW - DAY, NOW + 121 * DAY)];
+      expect((await put('primary', settings({ restrictions: [night] }))).status).toBe(200);
+    });
+
+    it('more overrides in the next 120 days than are read is refused (409) before Q-40 is judged; exactly at the limit it is judged', async () => {
+      scene.stored = manyOverrides(2001);
+      const refused = await put('primary', settings({ rotation_days: 14 }));
+      expect(refused.status).toBe(409);
+      expect(refused.body).toMatchObject({ error: { code: 'invalid_state', field: 'body.rotation_days' } });
+      expect(messageOf(refused)).toContain('more than 2000 overrides');
+      expect([written(), audits]).toEqual([[], []]);
+      scene.stored = manyOverrides(2000);
+      expect((await put('primary', settings({ rotation_days: 14 }))).status).toBe(200);
+      expect(written()).toHaveLength(1);
+    });
+
+    it('a schedule core cannot compute (its zone, handoff or anchor) is refused (409), whatever the layer', async () => {
+      scene.schedule = { ...rec, anchorDate: '2030-01-08' };
+      const answer = await put('primary', settings({ rotation_days: 14 }));
+      expect(answer.body).toMatchObject({ error: { code: 'invalid_state' } });
+      expect(written()).toEqual([]);
+    });
+
+    it('a viewer may not (403); no such layer, no such schedule (404); a malformed body (400); nothing written', async () => {
+      expect((await put('primary', settings({ rotation_days: 14 }), VIEWER)).status).toBe(403);
+      const noLayer = await put('secondary', settings());
+      expect(noLayer.body).toMatchObject({ error: { code: 'not_found', field: 'params.kind' } });
+      expect((await put('primary', settings(), ENGINEER, id(101))).status).toBe(404);
+      for (const body of [{ ...settings(), expected: undefined }, { ...settings(), rotation_days: 0 }, { ...settings(), offset_days: 366 }, { ...settings(), members: [A] }, { ...settings(), restrictions: night }]) {
+        expect((await put('primary', body)).status, JSON.stringify(body)).toBe(400);
+      }
+      expect((await put('tertiary', settings())).status).toBe(400);
+      expect([written(), audits]).toEqual([[], []]);
+      // an owner and an admin may
+      expect((await put('primary', settings({ rotation_days: 14 }), A)).status).toBe(200);
+      expect((await put('primary', settings({ rotation_days: 14 }), B)).status).toBe(200);
     });
   });
 

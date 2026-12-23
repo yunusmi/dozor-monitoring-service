@@ -168,6 +168,35 @@ export const LayerMembersRequest = z.strictObject({
   expected_members: z.array(Uuid).min(1).max(MAX_LAYER_MEMBERS).optional(),
 });
 
+/** The length of a shift of a layer in days (`schedule_layers.rotation_days`, CHECK 1..365). */
+const RotationDays = z.int().min(1).max(365);
+/** How many days a layer lags the start of the rotation (`schedule_layers.offset_days`, CHECK 0..365). */
+const OffsetDays = z.int().min(0).max(365);
+
+/**
+ * The settings of a layer as the client read them (T-387): `rotation_days`, `offset_days` and `restrictions` = the layer's
+ * `restriction_list` exactly as answered, each element `{type, from, to}` (an empty list for none). This is the version of the settings:
+ * no version column exists.
+ */
+export const LayerSettingsVersion = z.strictObject({
+  rotation_days: RotationDays,
+  offset_days: OffsetDays,
+  restrictions: z.array(LayerRestrictionInput).max(MAX_RESTRICTIONS),
+});
+
+/**
+ * The new settings of one layer (T-387), all three at once: the shift length, the lag, the restrictions (null or an empty list for
+ * none; every element exactly `{type, from, to}`, whether the times are usable is core's check). The members and their order are
+ * `LayerMembersRequest`; the handoff day and time belong to the whole schedule. `expected` is required: when the stored settings no
+ * longer equal it (somebody saved meanwhile) the change is refused with 409 `conflict` (field `body.expected`) and nothing is written.
+ */
+export const LayerSettingsRequest = z.strictObject({
+  rotation_days: RotationDays,
+  offset_days: OffsetDays,
+  restrictions: z.array(LayerRestrictionInput).max(MAX_RESTRICTIONS).nullable(),
+  expected: LayerSettingsVersion,
+});
+
 /**
  * `declined`: the person asked said no; `cancelled`: the person who asked withdrew it; `expired`: the shift started while it was pending
  * (the worker's sweep, T-260). Only `pending` can change, once.
@@ -236,6 +265,12 @@ export const schedulesVacations = defineEndpoint({ ...NONE, id: 'schedules.vacat
 /** Change the rotation order of one layer */
 export const schedulesLayersUpdate = defineEndpoint({ ...NONE, id: 'schedules.layers.update', action: 'schedules.manage', minRole: 'engineer', method: 'PATCH', path: '/api/v1/schedules/{id}/layers/{kind}', auth: USER, params: z.strictObject({ id: Uuid, kind: LayerKind }), body: LayerMembersRequest, response: ScheduleView, summary: 'Change the rotation order of one layer' });
 
+/**
+ * Replace the settings of one layer (T-387): shift length, lag and restrictions, with the version the client read (`expected`).
+ * An engineer or above, audited; the same checks as a new schedule (core) and Q-40 over the next 120 days, under the schedule lock.
+ */
+export const schedulesLayersSettings = defineEndpoint({ ...NONE, id: 'schedules.layers.settings', action: 'schedules.manage', minRole: 'engineer', method: 'PUT', path: '/api/v1/schedules/{id}/layers/{kind}/settings', auth: USER, params: z.strictObject({ id: Uuid, kind: LayerKind }), body: LayerSettingsRequest, response: ScheduleView, summary: 'Replace the settings of one layer' });
+
 /** Ask a colleague to swap a shift */
 export const schedulesSwapRequestsCreate = defineEndpoint({ ...NONE, id: 'schedules.swapRequests.create', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/schedules/{id}/swap-requests', auth: USER, params: IdParams, body: SwapRequestInput, response: SwapRequest, summary: 'Ask a colleague to swap a shift' });
 
@@ -275,4 +310,5 @@ export const endpoints = [
   swapRequestsCancel,
   meSwapRequests,
   schedulesOverridesDelete,
+  schedulesLayersSettings,
 ] as const;

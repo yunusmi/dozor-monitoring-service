@@ -210,7 +210,7 @@ export function ServicesStep({
         }
         await source.createCheck(
           entry.serviceId,
-          { kind: 'http', config: { method: 'GET', path: entry.path, expect: { status: '2xx' } }, run_from: ['fra', 'hel'] },
+          { kind: 'http', config: { method: 'GET', path: entry.path, expect: { status: '2xx' } }, run_from: ['fra', 'hel'], min_locations: 1 },
           keyFor(`check|${row.id}|${entry.serviceId}|${entry.path}`),
         );
         const done: Saved = { ...entry, checked: true };

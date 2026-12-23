@@ -25,7 +25,7 @@ import type { IncidentsSource } from './source';
 import { SummaryCard } from './Summary';
 import { cleanForDisplay } from './text';
 import { useIncidentActions, type ActionKind } from './useActions';
-import { DENIED, useIncidentGraph, useLastResults } from './useContextData';
+import { DENIED, useIncidentGraph, useLastResults, useRootCheckKind } from './useContextData';
 import { useIncidentDetail, useMoreEvents, type ServerProblem } from './useIncidents';
 import { useIncidentsSource } from './useSource';
 import './incidents.css';
@@ -53,6 +53,8 @@ export function IncidentView({ source, incidentId }: { source: IncidentsSource; 
   // the hooks run before the incident is there: a placeholder record keeps them off until it is (no service, no check)
   const graph = useIncidentGraph(source, detail ?? NO_INCIDENT);
   const results = useLastResults(source, detail ?? NO_INCIDENT);
+  // read only while the last error is a denial (T-432)
+  const checkKind = useRootCheckKind(source, detail ?? NO_INCIDENT, results);
   const graphData = graph.data === DENIED ? undefined : graph.data;
   const serviceName = useMemo(() => {
     const names = new Map((graphData?.nodes ?? []).map((n) => [n.id.toLowerCase(), cleanForDisplay(n.name, 120)] as const));
@@ -169,7 +171,7 @@ export function IncidentView({ source, incidentId }: { source: IncidentsSource; 
 
         <aside className="inc-side">
           <ChainCard incident={detail} events={more.events} graph={graph} />
-          <LastErrorCard incident={detail} results={results} />
+          <LastErrorCard incident={detail} results={results} kind={checkKind} />
           <EscalationCard
             incident={detail}
             onDue={onDue}

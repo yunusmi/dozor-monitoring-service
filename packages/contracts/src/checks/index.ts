@@ -28,6 +28,12 @@ export const Interval = z.int().min(MIN_INTERVAL_S).max(MAX_INTERVAL_S);
 export const TimeoutMs = z.int().min(1).max(600_000);
 const Flap = z.int().min(1).max(20);
 const MinLocations = z.int().min(1).max(10);
+/**
+ * min_locations of a new check when the request leaves it out: 1, not the 2 of DATA_MODEL (owner answer Q-20, 2026-12-23: v1 has one
+ * probe location). A stored check keeps whatever it was saved with; a check counting fewer locations than its min_locations is shown
+ * with a warning (T-423).
+ */
+export const DEFAULT_MIN_LOCATIONS = 1;
 export const MAX_RUN_FROM = LIMITS.checkRunFrom;
 export const MAX_CHECK_ENVS = LIMITS.environments;
 /** The environments of a check: `null` = all of the service, otherwise a NON-EMPTY list (the database refuses an empty one). */
@@ -39,7 +45,7 @@ const RunFromList = z
   .max(MAX_RUN_FROM)
   .check(z.refine((a) => new Set(a).size === a.length, { message: 'run_from must not repeat a location' }));
 
-/** Fields of a new check. The defaults are those of DATA_MODEL: 30 s, 5000 ms, critical, 2 of 3, 2 locations. */
+/** Fields of a new check. The defaults are those of DATA_MODEL (30 s, 5000 ms, critical, 2 of 3) except min_locations (Q-20: 1). */
 const createFields = {
   interval_s: Interval.default(30),
   timeout_ms: TimeoutMs.default(5000),
@@ -48,7 +54,7 @@ const createFields = {
   env_ids: CheckEnvIds.nullable().default(null),
   flap_n: Flap.default(2),
   flap_m: Flap.default(3),
-  min_locations: MinLocations.default(2),
+  min_locations: MinLocations.default(DEFAULT_MIN_LOCATIONS),
 } as const;
 /** A heartbeat runs by cron: no locations, interval or flapping window. */
 const createHeartbeatFields = {

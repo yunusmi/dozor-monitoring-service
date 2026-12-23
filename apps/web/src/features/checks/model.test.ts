@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHECK_KINDS, type CheckKind } from './contract';
+import { CHECK_KINDS, DEFAULT_MIN_LOCATIONS, type CheckKind } from './contract';
 import { FAKE_SERVICE } from './fake';
 import { agentTestError, build, fieldFromApi, initialValues, newDraft, signature, SPECS, testBody, testRefusal, type Draft } from './model';
 
@@ -101,9 +101,15 @@ describe('common settings', () => {
     expect(build(draftOf('http'), FAKE_SERVICE, ctx).body?.['env_ids']).toBeNull();
     expect(build(draftOf('http', {}, { envIds: [all[0]!] }), FAKE_SERVICE, ctx).body?.['env_ids']).toEqual([all[0]]);
   });
-  it('min_locations never exceeds the chosen locations', () => {
+  it('min_locations of a new check is the contract default 1 (Q-20, T-423), whatever the number of locations', () => {
+    expect(DEFAULT_MIN_LOCATIONS).toBe(1);
     expect(build(draftOf('http', {}, { runFrom: ['fra'] }), FAKE_SERVICE, ctx).body?.['min_locations']).toBe(1);
-    expect(build(draftOf('http'), FAKE_SERVICE, ctx).body?.['min_locations']).toBe(2);
+    expect(build(draftOf('http', {}, { runFrom: ['fra', 'hel', 'msk'] }), FAKE_SERVICE, ctx).body?.['min_locations']).toBe(1);
+    expect(build(draftOf('http', {}, { runFrom: ['fra', 'agent:00000000-0000-4000-8000-000000000b01'] }), FAKE_SERVICE, ctx).body?.['min_locations']).toBe(1);
+    // a heartbeat has no locations and sends none
+    const heartbeat = build(draftOf('heartbeat', FILLED.heartbeat, { runFrom: [] }), FAKE_SERVICE, ctx).body;
+    expect(heartbeat).not.toBeNull();
+    expect(heartbeat).not.toHaveProperty('min_locations');
   });
 });
 

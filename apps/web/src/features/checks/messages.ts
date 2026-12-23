@@ -226,6 +226,10 @@ export const messages = defineMessages('checks', {
     secretRequired: 'Выберите секрет.',
     runFromRequired: 'Выберите хотя бы одну точку.',
     envRequired: 'Выберите хотя бы одно окружение.',
+    // T-423 (Q-20): the quorum of the check can never be met (quorum.ts)
+    quorumShort: 'Точек проверки ({have}) меньше, чем нужно для подтверждения сбоя (min_locations: {need}): инцидент не откроется.',
+    quorumShortAgents: 'Облачных точек ({have}) меньше, чем нужно для подтверждения сбоя (min_locations: {need}): их сбой инцидент не откроет, откроет только сбой агента.',
+    quorumShortClouds: 'Облачных точек ({have}) меньше, чем нужно для подтверждения сбоя (min_locations: {need}): инцидент не откроется, агенты сбой не подтверждают.',
 
     // K1 for a saved check
     titleEdit: 'Изменение проверки',
@@ -571,6 +575,9 @@ export const messages = defineMessages('checks', {
     secretRequired: 'Pick a secret.',
     runFromRequired: 'Pick at least one location.',
     envRequired: 'Pick at least one environment.',
+    quorumShort: 'Fewer locations ({have}) than a failure needs to be confirmed (min_locations: {need}): no incident will open.',
+    quorumShortAgents: 'Fewer cloud locations ({have}) than a failure needs to be confirmed (min_locations: {need}): their failures open no incident, only an agent failure does.',
+    quorumShortClouds: 'Fewer cloud locations ({have}) than a failure needs to be confirmed (min_locations: {need}): no incident will open; agents do not confirm failures.',
 
     titleEdit: 'Edit check',
     headingEdit: 'Edit check',

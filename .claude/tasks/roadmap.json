@@ -16647,9 +16647,17 @@
       ],
       "owns": [
         "apps/api/src/modules/alerting/channel-test.ts",
-        "apps/api/src/modules/alerting/channel-test.test.ts"
+        "apps/api/src/modules/alerting/channel-test.test.ts",
+        "apps/api/src/modules/alerting/module.ts",
+        "apps/api/src/modules/mail/mailer.ts",
+        "apps/api/src/modules/mail/mail.test.ts",
+        "apps/api/src/modules/public/settings.ts",
+        "apps/api/src/modules/public/module.ts",
+        "apps/api/src/modules/public/mail.test.ts",
+        "apps/api/src/modules/public/README.md",
+        "apps/api/src/modules/auth/settings.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "channel test e-mail holds at most its own share of mailer sends",
         "the startup check counts it so the shares of auth, status-page and channel-test mail fit the mailer",
@@ -16660,8 +16668,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T17:16:04.378Z"
     }
   ]
 }

@@ -285,7 +285,7 @@
 | T-442 | Review minors B3 (owner permission 2026-12-23): web services history and delete fixes from docs/MINORS.md (T-343, T-389, T-352) | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-443 | Review minors B4 (owner permission 2026-12-23): web onboarding, verify-email and imports texts from docs/MINORS.md (T-205, T-244, T-321, T-391) | frontend |  | ⬜ TODO |  |  |
 | T-445 | Review minors B6 (owner permission 2026-12-23): Android incident and service polish from docs/MINORS.md (T-395, T-404, T-398, T-405) | mobile |  | ⬜ TODO |  |  |
-| T-446 | Channel test e-mails get their own share of the API mailer (found during the T-439 review): alerting/channel-test.ts sends up to 4 test letters at once (TEST_CAPS perProcess 4) on the same 8-send mai… | backend | T-439 | ⬜ TODO |  |  |
+| T-446 | Channel test e-mails get their own share of the API mailer (found during the T-439 review): alerting/channel-test.ts sends up to 4 test letters at once (TEST_CAPS perProcess 4) on the same 8-send mai… | backend | T-439 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

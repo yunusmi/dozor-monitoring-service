@@ -2,11 +2,12 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { uuidv7 } from '@dozor/database/client';
 import { appDatabase } from '../../../test/support.ts';
-import type { ApiDatabase } from '../../app/index.ts';
+import { type ApiDatabase, ApiError } from '../../app/index.ts';
 import { call, PASSWORD, SETTINGS, settle, signedUp, startAuthApi, type TestAuthApi, waitForMail } from '../auth/integration-support.ts';
 import { type AuthMailGate, HOUR_MS } from '../auth/mail-gate.ts';
 import type { PasswordChangeLimits } from '../auth/settings.ts';
 import { MAIL_GATE } from '../auth/tokens.ts';
+import { PasswordChangeWindows } from './me.controller.ts';
 
 let database: ApiDatabase;
 let api: TestAuthApi;
@@ -473,6 +474,55 @@ describe('POST /me/password: successful changes are limited per account and per 
       await settle();
       expect(lettersTo(target, email)).toBe(changed);
       expect(await changeAudits(userId)).toHaveLength(changed);
+    } finally {
+      await target.close();
+    }
+  });
+
+  it('T-450: a change refused by the count at the end costs no password try; a wrong current password still does', async () => {
+    const target = await limited({ perAccountPerHour: 5, perClientPerHour: 100 });
+    // The count refuses as when another change took the last place of the window between the look before the work and the count.
+    const count = vi.spyOn(PasswordChangeWindows.prototype, 'count').mockImplementationOnce(() => {
+      throw new ApiError('rate_limited', 'too many password changes, try again later', { headers: { 'retry-after': '60' } });
+    });
+    try {
+      const { email, cookie, userId } = await signedUp(target);
+      await settle();
+      expect((await change(target, cookie, 'not the current password', 'first new long password', '203.0.113.40')).body.error?.code).toBe('invalid_credentials');
+      expect(await failedTries(userId)).toBe(1);
+
+      const refused = await change(target, cookie, PASSWORD, 'first new long password', '203.0.113.40');
+      expect(refused.status).toBe(429);
+      expect(count).toHaveBeenCalledTimes(1);
+      // The right password gave the try back, as a change does: the counter starts again (it was 2 before T-450).
+      expect(await failedTries(userId)).toBe(0);
+      await settle();
+      expect(lettersTo(target, email)).toBe(0);
+      expect(await changeAudits(userId)).toHaveLength(0);
+
+      // Nothing changed: the old password is still the current one.
+      expect((await change(target, cookie, PASSWORD, 'first new long password', '203.0.113.40')).status).toBe(204);
+      expect(await failedTries(userId)).toBe(0);
+    } finally {
+      count.mockRestore();
+      await target.close();
+    }
+  });
+
+  it('T-450: a right current password with a refused new one (password_weak) costs no password try either', async () => {
+    const target = await limited({ perAccountPerHour: 5, perClientPerHour: 100 });
+    try {
+      const { cookie, userId } = await signedUp(target);
+      expect((await change(target, cookie, 'not the current password', 'first new long password', '203.0.113.41')).body.error?.code).toBe('invalid_credentials');
+      expect(await failedTries(userId)).toBe(1);
+      const weak = await change(target, cookie, PASSWORD, 'aaaaaaaaaaaa', '203.0.113.41');
+      expect(weak.body.error?.code).toBe('password_weak');
+      expect(await failedTries(userId)).toBe(0);
+      // A weak password is no change: the window of the account is untouched (5 changes still go through).
+      for (let n = 1; n <= 5; n += 1) {
+        const current = n === 1 ? PASSWORD : `new long password number ${n - 1}`;
+        expect((await change(target, cookie, current, `new long password number ${n}`, '203.0.113.41')).status).toBe(204);
+      }
     } finally {
       await target.close();
     }

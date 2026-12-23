@@ -18,7 +18,8 @@ import type { SubscriptionMailer } from '../public/mail.ts';
 import { apiModule as publicApiModule, publicModule } from '../public/module.ts';
 import { SUBSCRIPTION_MAILER } from '../public/public.controller.ts';
 import { publicSettingsFromEnv } from '../public/settings.ts';
-import { checkMailerShares, defineMailModule, mailDomain, type MailerShare, mailerConfig, PROCESS_MAILER_SLOTS, ProcessMailer } from './mailer.ts';
+import { defineMailModule, mailDomain, mailerConfig, PROCESS_MAILER_SLOTS as MAILER_PROCESS_MAILER_SLOTS, ProcessMailer } from './mailer.ts';
+import { checkMailerShares, checkProcessMailerShares, type MailerShare, PROCESS_MAILER_SLOTS } from './shares.ts';
 import { apiModule, processMail } from './module.ts';
 
 const PASSWORD = 'smtp-secret-pa55word';
@@ -145,6 +146,24 @@ describe('the process mailer', () => {
   it('T-446: the one number of mailer sends lives here; sign-in takes the same one, not a copy', () => {
     expect(PROCESS_MAILER_SLOTS).toBe(8);
     expect(AUTH_PROCESS_MAILER_SLOTS).toBe(PROCESS_MAILER_SLOTS);
+    expect(MAILER_PROCESS_MAILER_SLOTS).toBe(PROCESS_MAILER_SLOTS);
+  });
+
+  it('T-450 checkProcessMailerShares: the table of the four shares, the defaults fill the mailer exactly', () => {
+    expect(() => checkProcessMailerShares({ unconfirmed: 2, account: 4, status: 1, channelTest: 1 })).not.toThrow();
+    expect(() => checkProcessMailerShares({ unconfirmed: 2, account: 4, status: 1, channelTest: 2 })).toThrow(
+      /^STATUS_MAIL_SLOTS, AUTH_MAIL_UNCONFIRMED_SLOTS, AUTH_MAIL_ACCOUNT_SLOTS and CHANNEL_TEST_MAIL_SLOTS: together at most 8/,
+    );
+    expect(() => checkProcessMailerShares({ unconfirmed: 2, account: 4, status: 1, channelTest: Number.NaN })).toThrow(TypeError);
+  });
+
+  it('T-450: the shares are read without the mailer, Nest or the checkers (the settings of every sender import shares.ts)', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const source = async (path: string): Promise<string> => readFile(new URL(path, import.meta.url), 'utf8');
+    expect(await source('./shares.ts')).not.toMatch(/^import /m);
+    // The settings of sign-in and of the status pages need no mailer at run time; the public module no code of the channel tests.
+    for (const path of ['../auth/settings.ts', '../public/settings.ts']) expect(await source(path)).not.toMatch(/^import (?!type ).*mail\/mailer\.ts/m);
+    expect(await source('../public/module.ts')).not.toMatch(/alerting\/channel-test\.ts/);
   });
 
   it('T-446 checkMailerShares: shares that fill the mailer exactly pass, one send more refuses naming the variables, never a value', () => {

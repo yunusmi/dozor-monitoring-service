@@ -68,10 +68,13 @@ export const authLogin = defineEndpoint({ ...NONE, id: 'auth.login', storeRespon
 /** Second factor: TOTP code or backup code */
 export const authMfa = defineEndpoint({ ...NONE, id: 'auth.mfa', storeResponse: false, method: 'POST', path: '/api/v1/auth/mfa', auth: PUBLIC, body: MfaRequest, response: SessionResponse, status: 200, summary: 'Second factor: TOTP code or backup code' });
 
-/** Request a reset link (always 202, no account enumeration) */
+/**
+ * Request a reset link: 202 for every address (no account enumeration); 429 `rate_limited` with Retry-After when the CLIENT asked
+ * too often (T-434: the window of its address, never of the account).
+ */
 // Not audited: an unknown address has no account whose audit log could take the entry and the answer must be the same 202 (no
 // enumeration); a known address still writes account_audit_log.
-export const authPasswordForgot = defineEndpoint({ ...NONE, id: 'auth.passwordForgot', method: 'POST', path: '/api/v1/auth/password/forgot', auth: PUBLIC, body: ForgotPasswordRequest, response: Accepted, status: 202, audited: false, summary: 'Request a reset link (always 202, no account enumeration)' });
+export const authPasswordForgot = defineEndpoint({ ...NONE, id: 'auth.passwordForgot', method: 'POST', path: '/api/v1/auth/password/forgot', auth: PUBLIC, body: ForgotPasswordRequest, response: Accepted, status: 202, audited: false, summary: 'Request a reset link (202 for every address, no account enumeration; 429 when the client asks too often)' });
 
 /** Set a new password with the token from the email */
 export const authPasswordReset = defineEndpoint({ ...NONE, id: 'auth.passwordReset', method: 'POST', path: '/api/v1/auth/password/reset', auth: PUBLIC, body: ResetPasswordRequest, response: NoContent, status: 204, summary: 'Set a new password with the token from the email' });
@@ -90,7 +93,10 @@ export const authOauthCallback = defineEndpoint({
     summary: 'Finish the GitHub or Google sign-in',
   });
 
-/** A new email code for an address that is not confirmed yet (60 s apart); always 202, no account enumeration. */
+/**
+ * A new email code for an address that is not confirmed yet: 202 for every address (no account enumeration); 429 `rate_limited`
+ * with Retry-After within the 60 s pause of the address (every address alike) or when the CLIENT asked too often (T-434).
+ */
 export const authVerifyEmailResend = defineEndpoint({
   ...NONE,
   id: 'auth.verifyEmailResend',
@@ -101,7 +107,7 @@ export const authVerifyEmailResend = defineEndpoint({
   response: Accepted,
   status: 202,
   audited: false,
-  summary: 'Send the email code again (always 202, no account enumeration)',
+  summary: 'Send the email code again (202 for every address, no account enumeration; 429 within the pause or when the client asks too often)',
 });
 
 /** Rotation of the refresh token of a mobile app. */

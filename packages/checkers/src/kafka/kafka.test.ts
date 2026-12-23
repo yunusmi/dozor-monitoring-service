@@ -3,6 +3,7 @@ import { JsonPayload } from '@dozor/contracts/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CheckFailure } from '../node/shared/failure.ts';
 import type { OutcomeRules } from '../node/shared/result.ts';
+import { QUIET_OUTCOMES, STRICT } from '../node/shared/testing/rules.ts';
 import { clientSockets, listen, loopback, timers } from '../node/shared/testing/server.ts';
 import type { TestServer } from '../node/shared/testing/server.ts';
 import { testCertificate } from '../node/shared/testing/x509.ts';
@@ -273,7 +274,7 @@ describe('brokers (K1)', () => {
     ['an endless answer in pieces', (f) => (f.key === 16 ? { raw: new Writer().int32(-5).int32(f.correlationId).done() } : null)],
   ];
   it.each(broken)('%s is a broker that is down', async (_name, override) => {
-    const quiet: OutcomeRules = { denied: 'no_data', partlyDenied: 'no_data', addressRefused: 'no_data', partlyUnreachable: 'no_data', overLimit: 'no_data', unsupported: 'no_data' };
+    const quiet: OutcomeRules = { partlyDenied: 'no_data', addressRefused: 'no_data', partlyUnreachable: 'no_data', overLimit: 'no_data', unsupported: 'no_data' };
     const { result } = await run({}, withRules({ outcomes: quiet }), {}, override);
     expect(result.outcome).toBe('fail');
     expect(reasons(result)).toMatchObject({ brokers: 'too_few', lag: 'bad_response' });
@@ -345,7 +346,7 @@ describe('brokers (K1)', () => {
     const ask = (kinds: readonly Kind[], change: Partial<OutcomeRules>) =>
       runKafka(plainConfig(kinds.map((k) => brokerOf[k]), { groups: '*', max_lag: 1 }), options({ approve, ...withOutcomes(change) }));
     const orders = <T>(items: readonly T[]): T[][] => (items.length < 2 ? [[...items]] : items.flatMap((item, i) => orders(items.filter((_v, k) => k !== i)).map((rest) => [item, ...rest])));
-    const quiet = { denied: 'no_data', partlyDenied: 'no_data', addressRefused: 'no_data', partlyUnreachable: 'no_data', overLimit: 'no_data', unsupported: 'no_data' } as const;
+    const quiet = { partlyDenied: 'no_data', addressRefused: 'no_data', partlyUnreachable: 'no_data', overLimit: 'no_data', unsupported: 'no_data' } as const;
     for (const judging of ['dead', 'noise', 'unresolved', 'big'] as const) {
       for (const kinds of orders([judging, 'refused', 'unsupported'] as const)) {
         const result = await ask(kinds, quiet);
@@ -760,13 +761,18 @@ describe('SASL', () => {
     expect(results.filter((r) => r === 'hashed').length).toBeLessThanOrEqual(2);
     expect(results.at(-1)).toBe('CheckFailure: aborted');
   });
-  it.each(['plain', 'scram-sha-256', 'scram-sha-512'])('%s: wrong password', async (mechanism) => {
-    for (const denied of ['fail', 'no_data'] as const) {
-      const extra = { auth: `${user.name}:wrong-password`, ...withRules({ allowPlainWithoutTls: true, outcomes: { ...rules.outcomes, denied } }) };
+  it.each(['plain', 'scram-sha-256', 'scram-sha-512'])('%s: wrong password is a failure whatever the rules are (Q-59, T-422)', async (mechanism) => {
+    for (const outcomes of [rules.outcomes, QUIET_OUTCOMES, STRICT]) {
+      const extra = { auth: `${user.name}:wrong-password`, ...withRules({ allowPlainWithoutTls: true, outcomes }) };
       const { result } = await run({ user }, extra, sasl(mechanism));
-      expect(result).toMatchObject({ outcome: denied,error: { code: 'auth_failed', params: {} } });
+      expect(result).toMatchObject({ outcome: 'fail', level: 'failed', error: { code: 'auth_failed', params: {} } });
       expect(JSON.stringify(result)).not.toMatch(/wrong|password|mon/);
     }
+  });
+  it('a caller that asks for a denial to be no data is refused', async () => {
+    const extra = withRules({ allowPlainWithoutTls: true, outcomes: { ...QUIET_OUTCOMES, denied: 'no_data' } as unknown as OutcomeRules });
+    const { result } = await run({ user }, { auth: `${user.name}:wrong-password`, ...extra }, sasl('plain'));
+    expect(result).toMatchObject({ outcome: 'no_data', error: { code: 'options_invalid', params: { field: 'denied' } } });
   });
   it('wrong credentials are not offered to the other brokers', async () => {
     const [a, b] = [await cluster({ user }), await cluster({ user })];

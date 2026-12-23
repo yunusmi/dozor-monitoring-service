@@ -164,7 +164,6 @@
 | T-254 | Invite to an address with an unconfirmed account (found during the T-158 review): accept answers 409 sign in first even when the account was never confirmed (possibly squatted); give the invitee a wa… | backend | T-158 | ⚙️ CONFIGURED | security review round 1 APPROVED (opus) + confirm of eb16eb9b APPROVED; api lint/typecheck/unit green (agent 1086); orchestrator: orgs + auth integration 77/77 on fresh dozor_t254x,y; check-diff OK 3… |  |
 | T-255 | Tenant scope costs fewer round trips (found during T-222): the database scope sends BEGIN+context in one round trip, verify with COMMIT, DISCARD ALL without waiting; about 3 of 8-11 round trips per e… | backend | T-222 | ⚙️ CONFIGURED | DB integration scope-round-trips/scopes/rls/models/errors/constraints 1878/1878 (implementer); API integration full 42 files 678/678 and worker integration full 33 files 231/231 on dozor_t255a/b (orc… |  |
 | T-256 | Index for resolved check incidents (found during T-222): CREATE INDEX incidents_check_resolved_idx ON incidents (org_id, root_check_id, env_id, closed_round_at) WHERE kind = 'check' AND status = 'res… | backend | T-222 | ⚙️ CONFIGURED |  |  |
-| T-257 | Catalog dump covers enum labels, sequences, function attributes, comments, domains and Timescale policies (found during the T-223 review): dumpCatalog in packages/database misses them, so a migration… | backend | T-223 | 🔍 IN_REVIEW |  |  |
 | T-258 | Invite mail limits follow-ups (found during T-158 review): cooldown keyed by company+address so one company cannot block or reveal another's invites, plus a cross-company per-address cap; do not burn… | backend | T-158, T-250 | ⚙️ CONFIGURED | merged; api unit 831, tsc only the known copy.ts(131), eslint 0, orgs integration 52, check-diff OK 6 files |  |
 | T-259 | Web team screen: show the invite 429 rate_limited answer with Retry-After (found during T-158 review) | frontend | T-158 | ⚙️ CONFIGURED | merge e4fc230; web vitest features/team+auth 233/233, web tsc 0 (fixes main red at auth/fake.ts(207)), eslint 0, check-diff OK 6 files |  |
 | T-260 | On-call swap notices, swap expiry and janitor wiring (coverage map package 3; T-262 and T-327 folded in): the oncall_swap payload schema and texts (delivery in T-340), a worker sweep expires pending … | backend | T-060, T-245, T-058 | ⚙️ CONFIGURED | review ACCEPT with minors (m1 m2 m5 m6 fixed); worker unit 758, tsc 0, lint 0; oncall+janitor+notifier integration 25/25 on t260; worker.integration 6/6 on fresh t260c; check-diff ok |  |
@@ -280,7 +279,7 @@
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 | T-425 | E-mail the previous account when its Telegram moves to another Dozor account (owner answer Q-136, 2026-12-23; found during T-371) | backend | T-371, T-427 | 🔍 IN_REVIEW |  |  |
 | T-438 | Cluster-wide mail budget in Redis for auth mail (found during T-434 review): the per-process budget becomes shared across API replicas; needs a Redis connection in apps/api (Q-146) | backend | T-434 | ⛔ BLOCKED |  | Q-146: Redis client in apps/api is a new dependency for the package |
-| T-449 | DB suite red in the batch run (found during batch run of T-329/T-196/T-425/T-275): 0004-18 step test down blocked by 0004-22 (2BP01), sequelize-cli config test vs Node 26 ESM .sequelizerc, extension … | backend |  | ⬜ TODO |  |  |
+| T-449 | DB suite red in the batch run (found during batch run of T-329/T-196/T-425/T-275): 0004-18 step test down blocked by 0004-22 (2BP01), sequelize-cli config test vs Node 26 ESM .sequelizerc, extension … | backend |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 
@@ -409,7 +408,7 @@
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 91 — `tasks.mjs render --scope all`
+Closed: 92 — `tasks.mjs render --scope all`
 
 ## Open questions
 

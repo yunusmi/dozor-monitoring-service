@@ -9475,19 +9475,33 @@
         "packages/database/src/models/core/recorded.ts",
         "packages/database/src/models/ops/recorded.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "each kind printed and normalised",
         "fixture per kind in the step test",
         "existing recorded hashes updated deliberately",
         "from the T-223 review round 2: the per-step test finally keeps the first error (a failing cleanup down is reported with the slot and migration name and chained with cause) and still runs db:migrate"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "merged; catalog.integration.ts green on dozor_t257a/b (134/136 with extension); extension.integration.ts red the same way as on main in the batch run (nested integration timeout 2400s, pre-existing) - fixed and the full suite rerun under T-449"
+      ],
+      "review": "reviewer APPROVED (T-257 review minors in MINORS.md)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T16:00:30.857Z"
+      "claimedAt": "2026-12-23T16:00:30.857Z",
+      "verification": {
+        "gate": null,
+        "waived": "full DB suite under T-449",
+        "review": "reviewer APPROVED (T-257 review minors in MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T19:14:18.318Z"
+      }
     },
     {
       "id": "T-258",
@@ -16863,7 +16877,7 @@
         "packages/database/.sequelizerc",
         "packages/database/config/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "0004-18 step test green with 0004-19..23 applied (undo later dependents first, as other step tests do, or equivalent)",
         "sequelize-cli without a URL test green on Node 26 and the config still holds no connection",
@@ -16875,8 +16889,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T19:14:18.530Z"
     }
   ]
 }

@@ -57,11 +57,17 @@ describe('the form (pure)', () => {
 
   it('a window: the shape of a time, a start unlike the end, a real time of day (core); 24:00 only as an end', () => {
     const windows = (from: string, to: string) => checkSettings(draft({ windows: [{ key: 'a', from: '22:00', to: '06:00' }, { key: 'b', from, to }] }), PRIMARY_ONLY, 'primary', settingsOf(PRIMARY), ctx());
-    expect(windows('7:00', '08:00').fields.windows).toEqual([undefined, 'create_time']);
-    expect(windows('', '08:00').fields.windows).toEqual([undefined, 'create_time']);
-    expect(windows('12:00', '12:00').fields.windows).toEqual([undefined, 'create_nightSame']);
-    expect(windows('25:00', '08:00').fields.windows).toEqual([undefined, 'create_time']);
-    expect(windows('24:00', '08:00').fields.windows).toEqual([undefined, 'create_time']);
+    // each problem names the input it is about: the start, or the end
+    const atFrom = { key: 'create_time', at: 'from' };
+    const atTo = { key: 'create_time', at: 'to' };
+    expect(windows('7:00', '08:00').fields.windows).toEqual([undefined, atFrom]);
+    expect(windows('', '08:00').fields.windows).toEqual([undefined, atFrom]);
+    expect(windows('12:00', '8:00').fields.windows).toEqual([undefined, atTo]);
+    expect(windows('12:00', '12:00').fields.windows).toEqual([undefined, { key: 'create_nightSame', at: 'to' }]);
+    expect(windows('25:00', '08:00').fields.windows).toEqual([undefined, atFrom]);
+    expect(windows('24:00', '08:00').fields.windows).toEqual([undefined, atFrom]);
+    expect(windows('12:00', '25:00').fields.windows).toEqual([undefined, atTo]);
+    expect(windows('12:00', '24:30').fields.windows).toEqual([undefined, atTo]);
     expect(windows('12:00', '24:00').input?.restrictions).toEqual([{ type: 'critical_only', from: '22:00', to: '06:00' }, { type: 'critical_only', from: '12:00', to: '24:00' }]);
     expect(windows('12:00:30', '13:00').input).not.toBeNull();
     for (const w of [windows('25:00', '08:00'), windows('12:00', '12:00')]) expect(w.input).toBeNull();
@@ -79,6 +85,28 @@ describe('the form (pure)', () => {
     const reserve = (offsetDays: string) => checkSettings({ ...draftOf(RESERVE), offsetDays }, SCHEDULE, 'secondary', settingsOf(RESERVE), ctx());
     expect(reserve('0').whole).toEqual({ key: 'settingsSamePerson', blocking: true });
     expect(reserve('14')).toMatchObject({ whole: null, input: { offsetDays: 14 } });
+  });
+
+  it('Q-40 the schedule already breaks: a change of the windows alone says the members must change first', () => {
+    const lagless = { ...RESERVE, offsetDays: 0 };
+    const broken: ScheduleRow = { ...SCHEDULE, layers: [PRIMARY, lagless] };
+    const windowsOnly = (sure: boolean) => checkSettings({ ...draftOf(lagless), windows: [{ key: 'a', from: '22:00', to: '06:00' }] }, broken, 'secondary', settingsOf(lagless), ctx(sure));
+    expect(windowsOnly(true)).toMatchObject({ whole: { key: 'settingsSamePersonMembers', blocking: true }, input: null, changed: true });
+    expect(windowsOnly(false)).toMatchObject({ whole: { key: 'settingsSamePersonMembersMaybe', blocking: false }, input: { offsetDays: 0 } });
+    // the primary of the same schedule: removing its window changes nothing about who is on call either
+    const primaryWindows = checkSettings(draft({ windows: [] }), broken, 'primary', settingsOf(PRIMARY), ctx());
+    expect(primaryWindows.whole).toEqual({ key: 'settingsSamePersonMembers', blocking: true });
+    // a change of the lag is this change's own problem (and the way out of it)
+    expect(checkSettings({ ...draftOf(lagless), offsetDays: '1' }, broken, 'secondary', settingsOf(lagless), ctx()).whole).toEqual({ key: 'settingsSamePerson', blocking: true });
+    expect(checkSettings({ ...draftOf(lagless), offsetDays: '14' }, broken, 'secondary', settingsOf(lagless), ctx()).whole).toBeNull();
+  });
+
+  it('a layer with a restriction this client cannot read: nothing is sent, the form says why', () => {
+    const unread = { ...PRIMARY, restrictionsUnread: true as const };
+    const row: ScheduleRow = { ...PRIMARY_ONLY, layers: [unread] };
+    for (const d of [draftOf(unread), draft({ rotationDays: '3' }), draft({ rotationDays: '0' })]) {
+      expect(checkSettings(d, row, 'primary', settingsOf(unread), ctx())).toMatchObject({ whole: { key: 'settingsUnreadable', blocking: true }, input: null, changed: false });
+    }
   });
 
   it('a schedule core cannot compute blocks every change of a layer', () => {
@@ -101,14 +129,24 @@ describe('the form (pure)', () => {
     });
   });
 
-  it('the answer: every restriction of restriction_list, else the one record; an element of an unknown type is left out', () => {
+  it('the answer: every restriction of restriction_list, else the one record; an element it cannot read is left out and marks the layer', () => {
     const layer = { id: 'l-1', kind: 'primary', rotation_days: 7, members: ['a'], offset_days: 0, restrictions: night };
     const schedule = (l: object) => ({ id: 's-1', name: 'B', team: null, timezone: 'UTC', anchor_date: '2030-01-07', handoff_dow: 1, handoff_time: '00:00', layers: [l] });
     const noon = { type: 'critical_only', from: '12:00', to: '13:00' };
-    expect(parseSchedule(schedule({ ...layer, restriction_list: [night, noon] }))?.layers[0]?.restrictions).toEqual([night, noon]);
-    expect(parseSchedule(schedule({ ...layer, restriction_list: [night, { type: 'quiet' }, noon] }))?.layers[0]?.restrictions).toEqual([night, noon]);
-    expect(parseSchedule(schedule(layer))?.layers[0]?.restrictions).toEqual([night]);
-    expect(parseSchedule(schedule({ ...layer, restrictions: null, restriction_list: [] }))?.layers[0]?.restrictions).toBeUndefined();
+    const first = (l: object) => parseSchedule(schedule(l))?.layers[0];
+    expect(first({ ...layer, restriction_list: [night, noon] })).toMatchObject({ restrictions: [night, noon] });
+    expect(first({ ...layer, restriction_list: [night, noon] })?.restrictionsUnread).toBeUndefined();
+    expect(first({ ...layer, restriction_list: [night, { type: 'quiet' }, noon] })).toMatchObject({ restrictions: [night, noon], restrictionsUnread: true });
+    expect(first({ ...layer, restriction_list: [night, 'x'] })).toMatchObject({ restrictions: [night], restrictionsUnread: true });
+    const eleven = Array.from({ length: MAX_RESTRICTIONS + 1 }, () => night);
+    expect(first({ ...layer, restriction_list: eleven })).toMatchObject({ restrictionsUnread: true });
+    expect(first({ ...layer, restriction_list: eleven })?.restrictions).toHaveLength(MAX_RESTRICTIONS);
+    expect(first(layer)).toMatchObject({ restrictions: [night] });
+    expect(first(layer)?.restrictionsUnread).toBeUndefined();
+    expect(first({ ...layer, restrictions: { type: 'quiet' } })).toMatchObject({ restrictionsUnread: true });
+    expect(first({ ...layer, restrictions: null, restriction_list: [] })?.restrictions).toBeUndefined();
+    expect(first({ ...layer, restrictions: null, restriction_list: [] })?.restrictionsUnread).toBeUndefined();
+    expect(first({ ...layer, restrictions: null })?.restrictionsUnread).toBeUndefined();
   });
 });
 
@@ -118,6 +156,9 @@ describe('the refusals of the API', () => {
   it('each refusal has its own words; those that may come from changed data read the data again', () => {
     expect(settingsFailure(api('conflict', 409, 'body.expected'), mayHaveBeenApplied)).toEqual({ key: 'settingsConflict', field: null, refresh: true });
     expect(settingsFailure(api('invalid_state', 409, 'body.rotation_days'), mayHaveBeenApplied)).toEqual({ key: 'settingsRefused', field: null, refresh: true });
+    expect(settingsFailure(api('invalid_state', 409), mayHaveBeenApplied)).toEqual({ key: 'settingsRefused', field: null, refresh: true });
+    // the length and the lag were kept (the controller names `body`): Q-40 is the members', they change first
+    expect(settingsFailure(api('invalid_state', 409, 'body'), mayHaveBeenApplied)).toEqual({ key: 'settingsRefusedMembers', field: null, refresh: true });
     expect(settingsFailure(api('validation_failed', 400, 'body.rotation_days'), mayHaveBeenApplied)).toEqual({ key: 'settingsValidation', field: 'rotationDays', refresh: false });
     expect(settingsFailure(api('validation_failed', 400, 'body.offset_days'), mayHaveBeenApplied)).toEqual({ key: 'settingsValidation', field: 'offsetDays', refresh: false });
     expect(settingsFailure(api('validation_failed', 400, 'body.restrictions[3]'), mayHaveBeenApplied)).toEqual({ key: 'settingsValidation', field: 3, refresh: false });
@@ -236,6 +277,48 @@ describe('the dialog (fake source)', () => {
     expect(source.calls).not.toContain('settings');
   });
 
+  it('the error of a window is attached to the input it is about (aria-invalid with aria-describedby), the other is left clean', async () => {
+    await openFake([PRIMARY_ONLY]);
+    await openSettings();
+    const w = () => within(dialog()).getByRole('group', { name: 'Окно 1' });
+    const from = () => within(w()).getByLabelText<HTMLInputElement>('С');
+    const to = () => within(w()).getByLabelText<HTMLInputElement>('До');
+    const describedBy = (input: HTMLElement) => (input.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' ');
+    fireEvent.change(from(), { target: { value: '25:00' } });
+    save();
+    await waitFor(() => expect(from().getAttribute('aria-invalid')).toBe('true'));
+    expect(describedBy(from())).toContain('Укажите время в формате ЧЧ:ММ.');
+    expect(to().getAttribute('aria-invalid')).not.toBe('true');
+    await waitFor(() => expect(document.activeElement).toBe(from()));
+    // the start is fine, the end is the start: the end carries it
+    fireEvent.change(from(), { target: { value: '08:00' } });
+    fireEvent.change(to(), { target: { value: '08:00' } });
+    save();
+    await waitFor(() => expect(to().getAttribute('aria-invalid')).toBe('true'));
+    expect(describedBy(to())).toContain('Начало и конец должны различаться.');
+    expect(from().getAttribute('aria-invalid')).not.toBe('true');
+    expect(describedBy(from())).not.toContain('различаться');
+  });
+
+  it('Q-40 the schedule already breaks: a change of the windows alone says "change the members first", on the screen and from the server', async () => {
+    const broken: ScheduleRow = { ...SCHEDULE, layers: [PRIMARY, { ...RESERVE, offsetDays: 0 }] };
+    const source = await openFake([broken]);
+    await openSettings();
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Убрать окно 1' }));
+    expect(await within(dialog()).findByText(/Расписание уже ставит одного человека .* сначала измените состав слоёв/)).toBeTruthy();
+    expect(within(dialog()).getByRole('button', { name: 'Сохранить настройки' }).hasAttribute('disabled')).toBe(true);
+    expect(source.calls).not.toContain('settings');
+    cleanup();
+    // the server sees overrides the screen does not: it refuses a windows-only change with `field` `body`
+    const failure = new ApiError({ code: 'invalid_state', status: 409, message: 'x', field: 'body' });
+    const other = await openFake([PRIMARY_ONLY], { fail: (a) => (a === 'settings' ? failure : null) });
+    await openSettings();
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Убрать окно 1' }));
+    save();
+    expect(await within(dialog()).findByText(/Сервер не принял окна: расписание уже ставит одного человека .* сначала измените состав слоёв/)).toBeTruthy();
+    expect(other.state().schedules[0]?.layers[0]?.restrictions).toEqual([night]);
+  });
+
   it('Q-40: settings that put one person on both layers cannot be saved; the reason is shown at once', async () => {
     const source = await openFake([SCHEDULE]);
     await openSettings('Резервный');
@@ -322,34 +405,40 @@ const ID = {
 };
 const noon = { type: 'critical_only', from: '12:00', to: '13:00' };
 
+/** An API of one schedule with one primary layer whose `restriction_list` is `list`; a PUT of its settings stores them. */
+function httpStub(list: readonly unknown[]) {
+  const seen: { method: string; path: string; body: unknown }[] = [];
+  let layer = { rotation_days: 7, offset_days: 0, list: [...list] };
+  const stored = () => ({
+    id: ID.schedule, name: 'Backend', team: null, timezone: 'Europe/Moscow', anchor_date: '2026-11-27', handoff_dow: 5, handoff_time: '10:00',
+    layers: [{ id: ID.layer, kind: 'primary', rotation_days: layer.rotation_days, members: [ID.anna, ID.you], offset_days: layer.offset_days, restrictions: layer.list[0] ?? null, restriction_list: layer.list }],
+  });
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const fetchFn: typeof fetch = (input, init) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://dozor.test');
+    const method = init?.method ?? 'GET';
+    const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+    seen.push({ method, path: url.pathname, body });
+    const p = url.pathname;
+    if (p === '/api/v1/schedules') return Promise.resolve(json(200, [stored()]));
+    if (/^\/api\/v1\/orgs\/[^/]+\/members$/.test(p)) {
+      return Promise.resolve(json(200, [ID.anna, ID.you].map((user_id, i) => ({ user_id, email: `p${String(i)}@example.com`, name: i === 0 ? 'Аня Ковалёва' : 'Вы', role: 'engineer', env_scope: null, teams: [] }))));
+    }
+    if (p.endsWith('/timeline')) return Promise.resolve(json(200, { layers: [{ layer_id: ID.layer, kind: 'primary', segments: [{ user_id: ID.anna, starts_at: url.searchParams.get('from'), ends_at: url.searchParams.get('to'), source: 'layer' }] }], warnings: [] }));
+    if (p.endsWith('/vacations') || p.endsWith('/overrides')) return Promise.resolve(json(200, []));
+    if (p === `/api/v1/schedules/${ID.schedule}/layers/primary/settings` && method === 'PUT') {
+      const b = body as { rotation_days: number; offset_days: number; restrictions: unknown[] | null };
+      layer = { rotation_days: b.rotation_days, offset_days: b.offset_days, list: b.restrictions ?? [] };
+      return Promise.resolve(json(200, stored()));
+    }
+    return Promise.resolve(json(404, { error: { code: 'not_found', message: `no route ${method} ${p}` } }));
+  };
+  return { seen, fetchFn };
+}
+
 describe('HTTP: the real source', () => {
   it('reads every restriction of restriction_list and sends PUT .../layers/primary/settings with them as the version', async () => {
-    const seen: { method: string; path: string; body: unknown }[] = [];
-    let layer = { rotation_days: 7, offset_days: 0, list: [night, noon] as unknown[] };
-    const stored = () => ({
-      id: ID.schedule, name: 'Backend', team: null, timezone: 'Europe/Moscow', anchor_date: '2026-11-27', handoff_dow: 5, handoff_time: '10:00',
-      layers: [{ id: ID.layer, kind: 'primary', rotation_days: layer.rotation_days, members: [ID.anna, ID.you], offset_days: layer.offset_days, restrictions: layer.list[0] ?? null, restriction_list: layer.list }],
-    });
-    const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-    const fetchFn: typeof fetch = (input, init) => {
-      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://dozor.test');
-      const method = init?.method ?? 'GET';
-      const body: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
-      seen.push({ method, path: url.pathname, body });
-      const p = url.pathname;
-      if (p === '/api/v1/schedules') return Promise.resolve(json(200, [stored()]));
-      if (/^\/api\/v1\/orgs\/[^/]+\/members$/.test(p)) {
-        return Promise.resolve(json(200, [ID.anna, ID.you].map((user_id, i) => ({ user_id, email: `p${String(i)}@example.com`, name: i === 0 ? 'Аня Ковалёва' : 'Вы', role: 'engineer', env_scope: null, teams: [] }))));
-      }
-      if (p.endsWith('/timeline')) return Promise.resolve(json(200, { layers: [{ layer_id: ID.layer, kind: 'primary', segments: [{ user_id: ID.anna, starts_at: url.searchParams.get('from'), ends_at: url.searchParams.get('to'), source: 'layer' }] }], warnings: [] }));
-      if (p.endsWith('/vacations') || p.endsWith('/overrides')) return Promise.resolve(json(200, []));
-      if (p === `/api/v1/schedules/${ID.schedule}/layers/primary/settings` && method === 'PUT') {
-        const b = body as { rotation_days: number; offset_days: number; restrictions: unknown[] | null };
-        layer = { rotation_days: b.rotation_days, offset_days: b.offset_days, list: b.restrictions ?? [] };
-        return Promise.resolve(json(200, stored()));
-      }
-      return Promise.resolve(json(404, { error: { code: 'not_found', message: `no route ${method} ${p}` } }));
-    };
+    const { seen, fetchFn } = httpStub([night, noon]);
     await renderOnCallHttp(fetchFn, OWNER);
     await screen.findByRole('list', { name: 'Итог' });
     expect(within(restrictionsCard()).getByText('С 00:00 до 08:00 только Critical')).toBeTruthy();
@@ -367,5 +456,20 @@ describe('HTTP: the real source', () => {
       },
     ]);
     expect(await screen.findByText('каждые 14 дн., пт 10:00')).toBeTruthy();
+  });
+
+  it('a restriction this client cannot read: the form is locked with the reason, nothing is sent (no 409 loop)', async () => {
+    const { seen, fetchFn } = httpStub([night, { type: 'quiet_hours', days: [6, 7] }]);
+    await renderOnCallHttp(fetchFn, OWNER);
+    await screen.findByRole('list', { name: 'Итог' });
+    await openSettings();
+    expect(within(dialog()).getByText(/ограничения, которые это приложение не умеет показать/)).toBeTruthy();
+    expect(within(dialog()).getByRole('button', { name: 'Сохранить настройки' }).hasAttribute('disabled')).toBe(true);
+    expect(rotationInput().disabled).toBe(true);
+    expect(within(dialog()).getByRole('button', { name: 'Добавить окно' }).hasAttribute('disabled')).toBe(true);
+    expect(within(dialog()).queryByText('Изменений нет.')).toBeNull();
+    fireEvent.submit(within(dialog()).getByRole('form'));
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    expect(seen.filter((c) => c.method === 'PUT')).toEqual([]);
   });
 });

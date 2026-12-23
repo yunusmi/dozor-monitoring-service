@@ -38,7 +38,8 @@ export interface LayerSettingsDialogProps {
  * schedule makes it), and the "only Critical" windows (up to MAX_RESTRICTIONS). The R1 mockup only states them ("смена 7 дней ·
  * передача в пт 10:00", "Ночью 00:00–08:00 только Critical"): the form is this client's own. One PUT with the settings this form started
  * from as the version; when the stored settings change under it (a refresh, or the server's 409 conflict), the form shows the stored
- * ones and says so. The handoff day and time are shown, not edited: they belong to the whole schedule.
+ * ones and says so. The handoff day and time are shown, not edited: they belong to the whole schedule. A layer with a restriction this
+ * client cannot read (`restrictionsUnread`) is shown locked with the reason: its version cannot be sent, every save would be a 409.
  */
 export function LayerSettingsDialog({ source, row, layer, layerName, context, onClose, onStale, onDone }: LayerSettingsDialogProps) {
   const t = messages.useT();
@@ -85,11 +86,19 @@ export function LayerSettingsDialog({ source, row, layer, layerName, context, on
     setReplaced(false);
     if (serverField !== null && (field === serverField || (field === 'windows' && typeof serverField === 'number'))) setServerField(null);
   };
-  const errorOf = (field: SettingsField): string | undefined => {
+  const errorOf = (field: 'rotationDays' | 'offsetDays'): string | undefined => {
     if (serverField === field) return t('createServerField');
-    const key: MessageKey | undefined = typeof field === 'number' ? check.fields.windows[field] : check.fields[field];
+    const key: MessageKey | undefined = check.fields[field];
     return attempted && key !== undefined ? t(key) : undefined;
   };
+  // the error of a window is attached to the input it is about (the server names the window only: its start carries it)
+  const windowErrorOf = (index: number, at: 'from' | 'to'): string | undefined => {
+    if (serverField === index) return at === 'from' ? t('createServerField') : undefined;
+    const problem = check.fields.windows[index];
+    return attempted && problem?.at === at ? t(problem.key) : undefined;
+  };
+  // a restriction this client cannot read: nothing here can be saved, so nothing is editable
+  const locked = layer.restrictionsUnread === true;
   const setWindow = (index: number, patch: { from?: string; to?: string }): void => {
     change({ ...draft, windows: draft.windows.map((w, i) => (i === index ? { ...w, ...patch } : w)) }, index);
   };
@@ -158,11 +167,11 @@ export function LayerSettingsDialog({ source, row, layer, layerName, context, on
         {replaced && failure?.key !== 'settingsConflict' && <p role="alert" className="oncall-problem">{t('settingsReplaced')}</p>}
         <div className="oncall-form-row">
           <Field label={t('fieldRotation')} required error={errorOf('rotationDays')}>
-            {(c) => <Input {...c} inputMode="numeric" value={draft.rotationDays} maxLength={3} disabled={busy} onChange={(e) => { change({ ...draft, rotationDays: e.target.value }, 'rotationDays'); }} />}
+            {(c) => <Input {...c} inputMode="numeric" value={draft.rotationDays} maxLength={3} disabled={busy || locked} onChange={(e) => { change({ ...draft, rotationDays: e.target.value }, 'rotationDays'); }} />}
           </Field>
           {layer.kind === 'secondary' && (
             <Field label={t('fieldOffset')} required error={errorOf('offsetDays')}>
-              {(c) => <Input {...c} inputMode="numeric" value={draft.offsetDays} maxLength={3} disabled={busy} onChange={(e) => { change({ ...draft, offsetDays: e.target.value }, 'offsetDays'); }} />}
+              {(c) => <Input {...c} inputMode="numeric" value={draft.offsetDays} maxLength={3} disabled={busy || locked} onChange={(e) => { change({ ...draft, offsetDays: e.target.value }, 'offsetDays'); }} />}
             </Field>
           )}
         </div>
@@ -175,23 +184,23 @@ export function LayerSettingsDialog({ source, row, layer, layerName, context, on
             const n = i + 1;
             return (
               <div key={w.key} className="oncall-window" role="group" aria-label={t('settingsWindow', { n })}>
-                <Field label={t('fieldNightFrom')}>
-                  {(c) => <Input {...c} type={inputType(w.from)} value={w.from} disabled={busy} aria-invalid={errorOf(i) === undefined ? undefined : true} onChange={(e) => { setWindow(i, { from: e.target.value }); }} />}
+                <Field label={t('fieldNightFrom')} error={windowErrorOf(i, 'from')}>
+                  {(c) => <Input {...c} type={inputType(w.from)} value={w.from} disabled={busy || locked} onChange={(e) => { setWindow(i, { from: e.target.value }); }} />}
                 </Field>
-                <Field label={t('fieldNightTo')} error={errorOf(i)}>
-                  {(c) => <Input {...c} type={inputType(w.to)} value={w.to} disabled={busy} onChange={(e) => { setWindow(i, { to: e.target.value }); }} />}
+                <Field label={t('fieldNightTo')} error={windowErrorOf(i, 'to')}>
+                  {(c) => <Input {...c} type={inputType(w.to)} value={w.to} disabled={busy || locked} onChange={(e) => { setWindow(i, { to: e.target.value }); }} />}
                 </Field>
-                <Button variant="ghost" className="oncall-window-remove" icon={<X size={16} aria-hidden="true" />} aria-label={t('settingsRemoveWindow', { n })} disabled={busy} onClick={() => { removeWindow(i); }} />
+                <Button variant="ghost" className="oncall-window-remove" icon={<X size={16} aria-hidden="true" />} aria-label={t('settingsRemoveWindow', { n })} disabled={busy || locked} onClick={() => { removeWindow(i); }} />
               </div>
             );
           })}
           <span className="oncall-window-add">
-            <Button variant="ghost" icon={<Plus size={16} aria-hidden="true" />} disabled={busy || full} onClick={addWindow}>{t('settingsAddWindow')}</Button>
+            <Button variant="ghost" icon={<Plus size={16} aria-hidden="true" />} disabled={busy || full || locked} onClick={addWindow}>{t('settingsAddWindow')}</Button>
           </span>
           {full && <p className="oncall-quiet">{t('settingsWindowsFull', { max: MAX_RESTRICTIONS })}</p>}
         </fieldset>
         {whole !== null && <p role="alert" className="oncall-problem">{t(whole.key)}</p>}
-        {!check.changed && <p className="oncall-quiet">{t('settingsUnchanged')}</p>}
+        {!check.changed && !locked && <p className="oncall-quiet">{t('settingsUnchanged')}</p>}
         <p role="status" className="dz-sr-only">{announce}</p>
       </form>
     </Dialog>

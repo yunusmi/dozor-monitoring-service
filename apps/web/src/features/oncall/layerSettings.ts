@@ -54,6 +54,14 @@ export function draftOf(layer: LayerRow): SettingsDraft {
 
 /** The shape of a time the contract takes (`HH:MM` or `HH:MM:SS`); whether it is a real time of day is core's check. */
 const CLOCK_SHAPE = /^\d{2}:\d{2}(?::\d{2})?$/;
+/** A start core takes (a time of day; `24:00` is an end only): when it is fine, a window core refuses is refused for its end. */
+const START_OK = /^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
+
+/** What is wrong with one window, and at which of its two inputs (the error text is attached to that input). */
+export interface WindowProblem {
+  readonly key: MessageKey;
+  readonly at: 'from' | 'to';
+}
 
 export interface SettingsContext {
   readonly overrides: readonly OverrideRow[];
@@ -64,7 +72,7 @@ export interface SettingsContext {
 }
 
 export interface SettingsCheck {
-  readonly fields: { readonly rotationDays?: MessageKey; readonly offsetDays?: MessageKey; readonly windows: readonly (MessageKey | undefined)[] };
+  readonly fields: { readonly rotationDays?: MessageKey; readonly offsetDays?: MessageKey; readonly windows: readonly (WindowProblem | undefined)[] };
   /** A problem of the whole draft, checked only when every field is fine; `blocking` disables Save. */
   readonly whole: { readonly key: MessageKey; readonly blocking: boolean } | null;
   /** What to send when no field problem and no blocking problem is left; null otherwise. */
@@ -79,9 +87,16 @@ export interface SettingsCheck {
  * and Q-40 over the next ORDER_CHECK_DAYS with the overrides and vacations the screen knows (blocking only when `sure`).
  */
 export function checkSettings(d: SettingsDraft, row: ScheduleRow, kind: LayerKind, base: LayerSettingsInput, ctx: SettingsContext): SettingsCheck {
+  // a stored restriction this client cannot read cannot be sent back as the version (nor kept): the form saves nothing
+  if (row.layers.find((l) => l.kind === kind)?.restrictionsUnread === true) {
+    return { fields: { windows: d.windows.map(() => undefined) }, whole: { key: 'settingsUnreadable', blocking: true }, input: null, changed: false };
+  }
   const rotation = wholeDays(d.rotationDays, 1, ROTATION_MAX);
   const offset = wholeDays(d.offsetDays, 0, OFFSET_MAX);
-  const windows: (MessageKey | undefined)[] = d.windows.map((w) => (CLOCK_SHAPE.test(w.from) && CLOCK_SHAPE.test(w.to) ? undefined : 'create_time'));
+  const windows: (WindowProblem | undefined)[] = d.windows.map((w) => {
+    if (!CLOCK_SHAPE.test(w.from)) return { key: 'create_time', at: 'from' };
+    return CLOCK_SHAPE.test(w.to) ? undefined : { key: 'create_time', at: 'to' };
+  });
   const fields = {
     ...(rotation === null ? { rotationDays: 'create_rotation' as const } : {}),
     ...(offset === null ? { offsetDays: 'create_offset' as const } : {}),
@@ -103,7 +118,9 @@ export function checkSettings(d: SettingsDraft, row: ScheduleRow, kind: LayerKin
     if (!issue.path.startsWith(prefix) || !issue.path.endsWith(']')) continue;
     const j = Number(issue.path.slice(prefix.length, -1));
     const w = Number.isInteger(j) ? d.windows[j] : undefined;
-    if (w !== undefined) marked[j] = w.from === w.to ? 'create_nightSame' : 'create_time';
+    if (w === undefined) continue;
+    if (w.from === w.to) marked[j] = { key: 'create_nightSame', at: 'to' };
+    else marked[j] = { key: 'create_time', at: START_OK.test(w.from) ? 'to' : 'from' };
   }
   if (marked.some((m) => m !== undefined)) return { fields: { ...fields, windows: marked }, whole: null, input: null, changed: true };
   if (scheduleConfigProblems(draft).length > 0) return none({ key: 'settingsInvalidSchedule', blocking: true });
@@ -117,8 +134,12 @@ export function checkSettings(d: SettingsDraft, row: ScheduleRow, kind: LayerKin
   }
   if (problem === 'invalidSchedule') return { fields, whole: { key: 'settingsInvalidSchedule', blocking: true }, input: null, changed };
   if (problem === 'samePerson') {
-    const whole = { key: ctx.sure ? ('settingsSamePerson' as const) : ('settingsSamePersonMaybe' as const), blocking: ctx.sure };
-    return { fields, whole, input: ctx.sure ? null : input, changed };
+    // the length and the lag as stored: the windows do not move anybody, the schedule already puts one person on both layers
+    const asStored = rotation === base.rotationDays && offset === base.offsetDays;
+    let key: MessageKey;
+    if (asStored) key = ctx.sure ? 'settingsSamePersonMembers' : 'settingsSamePersonMembersMaybe';
+    else key = ctx.sure ? 'settingsSamePerson' : 'settingsSamePersonMaybe';
+    return { fields, whole: { key, blocking: ctx.sure }, input: ctx.sure ? null : input, changed };
   }
   return { fields, whole: null, input, changed };
 }
@@ -156,9 +177,10 @@ export function settingsFailure(error: unknown, mayHaveBeenApplied: (e: unknown)
       // somebody changed the settings since this form read them: the refresh brings theirs, the form shows them (and says so)
       case 'conflict':
         return { key: 'settingsConflict', field: null, refresh: true };
-      // Q-40 with overrides the screen did not see, too many overrides ahead, a schedule that cannot be computed: data may have changed
+      // Q-40 with overrides the screen did not see, too many overrides ahead, a schedule that cannot be computed: data may have changed.
+      // `field` `body`: the length and the lag were kept, so Q-40 is the members' (or too many overrides), not this change's
       case 'invalid_state':
-        return { key: 'settingsRefused', field: null, refresh: true };
+        return { key: error.field === 'body' ? 'settingsRefusedMembers' : 'settingsRefused', field: null, refresh: true };
       case 'validation_failed': {
         const field = settingsFieldOf(error.field);
         return { key: field === null ? 'settingsValidationGeneric' : 'settingsValidation', field, refresh: false };

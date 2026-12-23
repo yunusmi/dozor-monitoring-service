@@ -41,6 +41,7 @@ import { MAX_LISTED_OVERRIDES, MAX_RESTRICTIONS, OverrideItem } from './contract
  *  - Deleting an override is not in the mockup; the list of overrides with its Delete action is this client's own (T-367).
  *  - A restriction of a layer is a free-form record in the contract; only {type:"critical_only", from, to} is understood. The layer's
  *    `restriction_list` (every restriction the engine applies, T-261) is read when the answer has it, else the one `restrictions` record.
+ *    A layer with a restriction this client cannot read is marked `restrictionsUnread`: its settings are not editable here.
  *  - Schedule rules: Q-40 says one person is never primary and reserve at the same time; the screen applies that rule.
  */
 export interface LayerRow {
@@ -51,6 +52,11 @@ export interface LayerRow {
   readonly offsetDays: number;
   /** Every restriction the engine applies, in stored order; absent for none. */
   readonly restrictions?: readonly Restriction[];
+  /**
+   * The answer has a restriction this client cannot read (a type of a newer server, or more than MAX_RESTRICTIONS): `restrictions`
+   * lacks it, so they are not the stored version and the settings of the layer cannot be changed from this client.
+   */
+  readonly restrictionsUnread?: true;
 }
 
 /** The settings of one layer (`PUT .../layers/{kind}/settings`, T-387); also their version, as read. */
@@ -239,16 +245,18 @@ function restrictionOf(raw: unknown): Restriction | null {
 
 /**
  * The restrictions of a layer of the answer: its `restriction_list` (T-261, every one the engine applies, in stored order) when it has
- * one, else the one `restrictions` record of before. An element this client cannot read (a type of a newer server) is left out.
+ * one, else the one `restrictions` record of before. An element this client cannot read (a type of a newer server) is left out of
+ * the drawing and `unread` says so (the settings form then saves nothing: the list it would send as the version is not the stored one).
  */
-function restrictionsOf(rawLayer: unknown, record: unknown): Restriction[] {
-  const list: unknown = isRecord(rawLayer) ? rawLayer['restriction_list'] : undefined;
-  if (Array.isArray(list)) {
-    const items: readonly unknown[] = list;
-    return items.slice(0, MAX_RESTRICTIONS).map(restrictionOf).filter((r): r is Restriction => r !== null);
+function restrictionsOf(rawLayer: unknown, record: unknown): { readonly list: Restriction[]; readonly unread: boolean } {
+  const listed: unknown = isRecord(rawLayer) ? rawLayer['restriction_list'] : undefined;
+  if (Array.isArray(listed)) {
+    const items: readonly unknown[] = listed;
+    const list = items.slice(0, MAX_RESTRICTIONS).map(restrictionOf).filter((r): r is Restriction => r !== null);
+    return { list, unread: list.length !== items.length };
   }
   const one = restrictionOf(record);
-  return one === null ? [] : [one];
+  return { list: one === null ? [] : [one], unread: one === null && record !== null && record !== undefined };
 }
 
 export function parseSchedule(raw: unknown): ScheduleRow | null {
@@ -261,8 +269,15 @@ export function parseSchedule(raw: unknown): ScheduleRow | null {
   const layers: LayerRow[] = [];
   for (const [i, l] of s.layers.entries()) {
     if (l.kind !== 'primary' && l.kind !== 'secondary') continue; // a kind of a newer server: not drawn
-    const restrictions = restrictionsOf(rawLayers[i], l.restrictions);
-    layers.push({ kind: l.kind, rotationDays: l.rotation_days, members: [...l.members], offsetDays: l.offset_days, ...(restrictions.length === 0 ? {} : { restrictions }) });
+    const { list: restrictions, unread } = restrictionsOf(rawLayers[i], l.restrictions);
+    layers.push({
+      kind: l.kind,
+      rotationDays: l.rotation_days,
+      members: [...l.members],
+      offsetDays: l.offset_days,
+      ...(restrictions.length === 0 ? {} : { restrictions }),
+      ...(unread ? { restrictionsUnread: true as const } : {}),
+    });
   }
   return { id: s.id, name: s.name, team: s.team, timezone: s.timezone, anchorDate: s.anchor_date, handoffDow: s.handoff_dow, handoffTime: s.handoff_time, layers };
 }

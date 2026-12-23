@@ -19,6 +19,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ErrorScreen, ListEmpty, isAbort, isApiError, queryKey, useApi, useFormat, useI18n, useSession } from '../../app/public';
 import { Avatar } from './Avatar';
 import { LayerSettingsDialog } from './LayerSettingsDialog';
+import type { SettingsContext } from './layerSettings';
 import { OverrideDialog, mayHaveBeenApplied } from './OverrideDialog';
 import { OverrideList } from './Overrides';
 import { Rotation } from './Rotation';
@@ -251,6 +252,19 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
     retry: retryable,
   });
 
+  // What the Q-40 check of the settings of a layer sees (T-387), the same knowledge as the check of a new order: blocking only when the
+  // screen saw every override and the vacations ahead. One object per change of the data or of the clock (once a minute): the check
+  // of the dialog looks ORDER_CHECK_DAYS ahead and runs again only when this changes.
+  const settingsContext = useMemo<SettingsContext>(
+    () => ({
+      overrides: win.data?.overrides ?? [],
+      vacations: [...(win.data?.vacations ?? []), ...(checkVac.data ?? [])],
+      now: clock,
+      sure: checkVac.isSuccess && win.data?.complete === true,
+    }),
+    [win.data, checkVac.data, checkVac.isSuccess, clock],
+  );
+
   const reorder = async (kind: LayerRow['kind'], members: readonly string[], expected: readonly string[]): Promise<boolean> => {
     if (row === undefined) return false;
     setReorderBusy(kind);
@@ -397,13 +411,6 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
     </span>
   );
   const settingsLayer = settingsFor === null ? undefined : row.layers.find((l) => l.kind === settingsFor);
-  // the same knowledge as the check of a new order: blocking only when the screen saw every override and the vacations ahead
-  const settingsContext = {
-    overrides: win.data?.overrides ?? [],
-    vacations: [...(win.data?.vacations ?? []), ...(checkVac.data ?? [])],
-    now: clock,
-    sure: checkVac.isSuccess && win.data?.complete === true,
-  };
 
   let board;
   if (win.isError) board = <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void win.refetch(); }} />;

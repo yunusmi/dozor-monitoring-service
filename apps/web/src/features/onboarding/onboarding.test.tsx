@@ -627,9 +627,46 @@ describe('follow-ups', () => {
     click(addBtn());
     const note = await screen.findByText(/сервис добавлен, проверка нет/);
     expect(note.closest('[role="status"]')).toBeNull();
-    expect(within(screen.getByRole('alert')).getByText(/Часть сервисов не сохранилась/)).toBeTruthy();
+    // the service IS saved: the banner says the check is missing, not that services were not saved (T-453)
+    expect(within(screen.getByRole('alert')).getByText('Сервис добавлен, но его проверка не сохранилась. Нажмите ещё раз, чтобы повторить.')).toBeTruthy();
+    expect(screen.queryByText(/Часть сервисов не сохранилась/)).toBeNull();
     expect(button('Повторить для всех ожидающих')).toBeTruthy();
     expect(screen.getAllByRole('status').filter((s) => (s.textContent ?? '').includes('сервис добавлен'))).toEqual([]);
+  });
+
+  it('checks of two saved services failed: the banner says so in the plural; with a service not saved it says services are missing', async () => {
+    await services({ fail: (call) => (call.startsWith('createCheck') ? apiError(500, 'internal') : null) });
+    fillRow(1, 'a', 'https://a.padelapp.club');
+    click(button('+ строка'));
+    fillRow(2, 'b', 'https://b.padelapp.club');
+    click(button('Проверить все'));
+    await waitFor(() => { expect(screen.getAllByText('отвечает · 40 мс')).toHaveLength(2); });
+    click(button('Добавить 2 сервиса'));
+    expect(within(await screen.findByRole('alert')).getByText('Сервисы добавлены, но не все проверки сохранились. Нажмите ещё раз, чтобы повторить только недостающие.')).toBeTruthy();
+    cleanup();
+    await services({ fail: (call) => (call === 'createService b' ? apiError(500, 'internal') : call.startsWith('createCheck') ? apiError(500, 'internal') : null) });
+    fillRow(1, 'a', 'https://a.padelapp.club');
+    click(button('+ строка'));
+    fillRow(2, 'b', 'https://b.padelapp.club');
+    click(button('Проверить все'));
+    await waitFor(() => { expect(screen.getAllByText('отвечает · 40 мс')).toHaveLength(2); });
+    click(button('Добавить 2 сервиса'));
+    expect(within(await screen.findByRole('alert')).getByText(/Часть сервисов не сохранилась/)).toBeTruthy();
+  });
+
+  it('rows whose service failed to save have no live region each: the one banner speaks for them', async () => {
+    await services({ fail: (call) => (call.startsWith('createService') ? apiError(500, 'internal') : null) });
+    fillRow(1, 'a', 'https://a.padelapp.club');
+    click(button('+ строка'));
+    fillRow(2, 'b', 'https://b.padelapp.club');
+    click(button('Проверить все'));
+    await waitFor(() => { expect(screen.getAllByText('отвечает · 40 мс')).toHaveLength(2); });
+    click(button('Добавить 2 сервиса'));
+    const rows = await screen.findAllByText('не сохранён');
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row.closest('[role="status"]')).toBeNull();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(within(screen.getByRole('alert')).getByText(/Часть сервисов не сохранилась/)).toBeTruthy();
   });
 
   // ---- T-443 (T-391 review): a 403 on the check after the service was saved ----
@@ -788,11 +825,11 @@ describe('step 4 notifications', () => {
     return channels;
   }
 
-  it('lists the company channels from the API and sends a test; a failed delivery says the server reason as data', async () => {
+  it('lists the company channels from the API and sends a test; a failed delivery says the reason in the words of the settings', async () => {
     const channels = createFakeAlertingSource();
     const real = channels.testChannel.bind(channels);
     const email = FAKE_CHANNELS[3]?.id;
-    const test = vi.spyOn(channels, 'testChannel').mockImplementation((id) => (id === email ? Promise.resolve({ ok: false, error: 'smtp refused' }) : real(id)));
+    const test = vi.spyOn(channels, 'testChannel').mockImplementation((id) => (id === email ? Promise.resolve({ ok: false, error: 'the mail server did not accept the test' }) : real(id)));
     await notifyStep(channels);
     const list = await screen.findByRole('list', { name: 'Каналы компании' });
     expect(within(list).getByText('Telegram alerts')).toBeTruthy();
@@ -803,10 +840,26 @@ describe('step 4 notifications', () => {
     expect(await screen.findByText('Тестовый алерт отправлен: Telegram alerts.')).toBeTruthy();
     click(button('Отправить тестовый алерт в канал Email'));
     expect(await screen.findByText('Тестовый алерт не доставлен: Email.')).toBeTruthy();
-    expect(screen.getByText(/Ответ сервера: smtp refused/)).toBeTruthy();
+    expect(screen.getByText('Почтовый сервер не принял тест.')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('the mail server did not accept the test');
     expect(test.mock.calls.map((c) => c[0])).toEqual([FAKE_CHANNELS[0]?.id, email]);
     // a disabled channel cannot be tested
     expect((button('Отправить тестовый алерт в канал Webhook') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it.each([
+    ['<b>smtp refused</b>', 'Сервер сообщил причину, которую эта версия приложения не знает. Обновите страницу.'],
+    ['the address of the webhook is not allowed for a test (https on port 443 to a public address only)', 'Адрес вебхука не подходит для теста: нужен https и публичный адрес, разрешённый порт: 443.'],
+  ])('the test reason %j is never shown as the server sent it', async (error, text) => {
+    const channels = createFakeAlertingSource();
+    vi.spyOn(channels, 'testChannel').mockResolvedValue({ ok: false, error });
+    await notifyStep(channels);
+    await screen.findByRole('list', { name: 'Каналы компании' });
+    click(button('Отправить тестовый алерт в канал Telegram alerts'));
+    expect(await screen.findByText('Тестовый алерт не доставлен: Telegram alerts.')).toBeTruthy();
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(document.body.textContent).not.toContain(error);
+    expect(document.querySelector('b')).toBeNull();
   });
 
   it('a channel on the shared Dozor bot: the hint is shown, its test says why nothing was sent and hides the raw reason (Q-114)', async () => {

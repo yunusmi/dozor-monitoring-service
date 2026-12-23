@@ -17036,7 +17036,7 @@
         "apps/web/src/features/alerting/**",
         "apps/web/src/features/onboarding/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "T-451 one allowed port reads singular in ru and en, stale comment at messages.ts:207 fixed",
         "T-433 chat-proof expiry text says 'код'",
@@ -17046,12 +17046,26 @@
         "tests for each",
         "web lint, typecheck, test green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "executor: web lint/typecheck clean, test 121 files 3071/3071, gate GREEN in WT; reviewer: targeted 170/170, typecheck+lint clean; merged 96f0cf1a"
+      ],
+      "review": "reviewer APPROVED (opus, independent): parsed sentences match API webhook-ports.ts and channels-store.ts, no ReDoS, names as text, i18n ru+en, a11y one alert banner; minors to MINORS",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-23T22:11:39.198Z"
+      "claimedAt": "2026-12-23T22:11:39.198Z",
+      "verification": {
+        "gate": null,
+        "waived": "web-only change; full gate in WT GREEN, full gate on main runs after the T-449 merge",
+        "review": "reviewer APPROVED (opus, independent): parsed sentences match API webhook-ports.ts and channels-store.ts, no ReDoS, names as text, i18n ru+en, a11y one alert banner; minors to MINORS",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T23:03:16.240Z"
+      }
     },
     {
       "id": "T-454",
@@ -17069,7 +17083,7 @@
         "apps/web/src/features/checks/**",
         "apps/web/src/features/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "T-441 retry label names both re-reads",
         "T-442 delete dialog re-read does not lock the dialog",

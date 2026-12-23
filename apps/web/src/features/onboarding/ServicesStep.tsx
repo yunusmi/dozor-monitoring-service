@@ -207,7 +207,9 @@ export function ServicesStep({
     setError(null);
     const errors = new Map<number, string>();
     const checkedNow: { rowId: number; entry: Saved }[] = [];
-    let failed = false;
+    // a service itself was not saved: the banner says that services are missing; otherwise it counts the saved services without a check
+    let serviceFailed = false;
+    let checksFailed = 0;
     let serviceForbidden = false;
     // rows whose service was saved but whose check the server refused for lack of rights: the service stays, the text says so
     const refusedNow: number[] = [];
@@ -239,15 +241,17 @@ export function ServicesStep({
         setSaved((cur) => new Map(cur).set(row.id, done));
         checkedNow.push({ rowId: row.id, entry: done });
       } catch (e) {
-        failed = true;
         const outcome = outcomeOf(e);
         if (creating) {
+          serviceFailed = true;
           // unknown: keep the row locked; a definite answer settles it
           setUnsure((cur) => (outcome === 'maybe' ? new Set(cur).add(row.id) : withoutId(cur, row.id)));
           errors.set(row.id, outcome === 'conflict' ? t('saveConflict') : t('saveFailedRow'));
           if (outcome === 'forbidden') serviceForbidden = true;
         } else if (outcome === 'forbidden') {
           refusedNow.push(row.id);
+        } else {
+          checksFailed += 1;
         }
         // a definite refusal ends that attempt: the next one is a new action
         if (keyMayRenew(e)) for (const k of [...keys.current.keys()]) if (k.includes(`|${row.id}|`)) keys.current.delete(k);
@@ -259,7 +263,9 @@ export function ServicesStep({
     setHeldSummary(null);
     if (serviceForbidden) setError(t('saveForbidden'));
     else if (refusedNow.length > 0) setError(t(refusedNow.length === 1 ? 'checkForbiddenOne' : 'checkForbiddenMany'));
-    else if (failed) setError(t('saveFailed'));
+    else if (serviceFailed) setError(t('saveFailed'));
+    // every service is saved and only checks are missing: "part of the services was not saved" would not be true
+    else if (checksFailed > 0) setError(t(checksFailed === 1 ? 'saveCheckFailedOne' : 'saveCheckFailedMany'));
     // the step stays: the rows now show the http status and time of each saved service, and "Next" goes on
     await oneByOne(checkedNow, probeHttp);
   };
@@ -314,9 +320,10 @@ export function ServicesStep({
     }
     const failedSave = rowErrors.get(row.id);
     if (failedSave !== undefined) {
+      // no live region of its own: the banner of the failed save speaks for these rows (one announcement, not one per row)
       return (
         <span className="ob-res ob-res-bad">
-          <span role="status"><Warning size={16} aria-hidden="true" />{failedSave}</span>
+          <span><Warning size={16} aria-hidden="true" />{failedSave}</span>
           {unsure.has(row.id) && !saving && retryButton}
         </span>
       );

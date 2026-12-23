@@ -16437,18 +16437,32 @@
         "apps/web/src/features/alerting/messages.ts",
         "apps/web/src/features/alerting/*.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "tests",
         "web checks green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "scoped gate GREEN on c5a88500 (web 3006 tests); alerting + contracts-boundary 206 after follow-ups; typecheck/lint clean; check-diff OK"
+      ],
+      "review": "reviewer APPROVED (minors in docs/MINORS.md; test-all and mailBusy phrases plus copy follow-ups applied in 41dad980)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-23T17:01:03.951Z"
+      "claimedAt": "2026-12-23T17:01:03.951Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate runs after the batch of night merges",
+        "review": "reviewer APPROVED (minors in docs/MINORS.md; test-all and mailBusy phrases plus copy follow-ups applied in 41dad980)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T17:46:25.003Z"
+      }
     },
     {
       "id": "T-441",

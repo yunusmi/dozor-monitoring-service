@@ -3923,16 +3923,30 @@
       "owns": [
         "docs/security/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "tenant isolation, SSRF, auth, secrets, public forms"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "report ac96851b; every finding tracked and closed: T-434 (ae64ee55), T-435 (fb69ff50), T-436 (08f44dcc) verified; owner questions Q-143..Q-145; follow-ups T-438 (Q-146), T-439"
+      ],
+      "review": "three independent security reviewers (secrets, SSRF, tenant isolation); report docs/security/review-2026-12-23.md, no CRITICAL/HIGH",
       "blockers": [],
       "retries": 0,
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-23T15:43:02.756Z"
+      "claimedAt": "2026-12-23T15:43:02.756Z",
+      "verification": {
+        "gate": null,
+        "waived": "report-only task; full gate runs after the batch of night merges",
+        "review": "three independent security reviewers (secrets, SSRF, tenant isolation); report docs/security/review-2026-12-23.md, no CRITICAL/HIGH",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-23T17:00:49.539Z"
+      }
     },
     {
       "id": "T-122",

@@ -282,7 +282,7 @@
 | T-438 | Cluster-wide mail budget in Redis for auth mail (found during T-434 review): the per-process budget becomes shared across API replicas; needs a Redis connection in apps/api (Q-146) | backend | T-434 | ⛔ BLOCKED |  | Q-146: Redis client in apps/api is a new dependency for the package |
 | T-443 | Review minors B4 (owner permission 2026-12-23): web onboarding, verify-email and imports texts from docs/MINORS.md (T-205, T-244, T-321, T-391) | frontend |  | 🔍 IN_REVIEW |  |  |
 | T-445 | Review minors B6 (owner permission 2026-12-23): Android incident and service polish from docs/MINORS.md (T-395, T-404, T-398, T-405) | mobile |  | 🟡 IN_PROGRESS |  |  |
-| T-448 | Limit successful password changes so the account mail lane cannot be flooded (found during the T-447 review): a successful /me password change resets the attempt counter, so one signed-in account alt… | backend |  | ⬜ TODO |  |  |
+| T-448 | Limit successful password changes so the account mail lane cannot be flooded (found during the T-447 review): a successful /me password change resets the attempt counter, so one signed-in account alt… | backend |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

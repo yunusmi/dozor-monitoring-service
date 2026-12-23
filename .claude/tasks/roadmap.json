@@ -16789,7 +16789,7 @@
         "apps/api/src/modules/me/*.integration.ts",
         "apps/api/src/modules/auth/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "POST /me/password answers 429 beyond N successful changes per account and per client per hour (PLACEHOLDER, Q-72)",
         "every change that happens still sends its notice (no cap on the notice)",
@@ -16800,8 +16800,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-23T17:54:21.511Z"
     }
   ]
 }

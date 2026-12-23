@@ -472,6 +472,110 @@ describe('T-387: the settings of a layer', () => {
   });
 });
 
+describe('T-429: the handover of a schedule', () => {
+  let schedule = '';
+  const path = (): string => `/api/v1/schedules/${schedule}`;
+  const stored = async (): Promise<unknown> => {
+    const [row] = await db.tenant(a.orgId, (s) =>
+      s.query('SELECT handoff_dow, handoff_time::text AS handoff_time, extract(isodow FROM anchor_date)::int AS anchor_dow FROM schedules WHERE org_id = $1 AND id = $2', [a.orgId, schedule]),
+    );
+    return row;
+  };
+  const members = async (): Promise<string[]> => {
+    const [row] = await db.tenant(a.orgId, (s) => s.query("SELECT members FROM schedule_layers WHERE org_id = $1 AND schedule_id = $2 AND kind = 'primary'", [a.orgId, schedule]));
+    return (row as { members: string[] }).members;
+  };
+  const handoffAudits = (): Promise<{ actorId: string | null; diff: unknown }[]> =>
+    db.tenant(a.orgId, ({ models, transaction }) =>
+      models.AuditLog.findAll({ where: { objectId: schedule, action: 'schedules.update' }, transaction }).then((rows) => rows.map((r) => ({ actorId: r.actorId, diff: r.diff }))),
+    );
+  /** Who the timeline puts on call over the next two weeks: the first stretch (now) and where it ends. */
+  const ahead = async (): Promise<Seg[]> => {
+    const from = Date.now();
+    const t = (await call(`/api/v1/schedules/${schedule}/timeline?from=${iso(from)}&to=${iso(from + 14 * DAY)}`, viewer)).body as TimelineBody;
+    return t.layers[0]?.segments ?? [];
+  };
+  const isTurnOf = (turned: readonly string[], list: readonly string[]): boolean =>
+    turned.length === list.length && list.some((_, k) => list.every((_m, j) => turned[j] === list[(j + k) % list.length]));
+
+  beforeAll(async () => {
+    // three people weekly from a Monday 00:00 UTC (that lies ahead: the rotation counts back from it)
+    const made = await call('/api/v1/schedules', e1, { method: 'POST', body: scheduleBody([e1.userId, e2.userId, owner.userId], { name: 'T-429' }) });
+    expect(made.status).toBe(201);
+    schedule = (made.body as { id: string }).id;
+  });
+
+  it('an engineer moves it: the day, the time and an anchor on the new weekday are stored; the person on call now stays; audited; others may not', async () => {
+    const body = { handoff_dow: 5, handoff_time: '10:00', expected: { handoff_dow: 1, handoff_time: '00:00' } };
+    expect((await call(path(), viewer, { method: 'PATCH', body })).status).toBe(403);
+    expect(errorOf(await call(path(), limited, { method: 'PATCH', body }))['code']).toBe('env_scope_denied');
+    expect((await call(path(), bOwner, { method: 'PATCH', body, org: b.orgId })).status).toBe(404);
+    const list = await members();
+    const [now] = await ahead();
+    const saved = await call(path(), e2, { method: 'PATCH', body });
+    expect(saved.status).toBe(200);
+    expect(ScheduleView.safeParse(saved.body).success).toBe(true);
+    expect(saved.body).toMatchObject({ id: schedule, handoff_dow: 5, handoff_time: '10:00' });
+    expect(await stored()).toEqual({ handoff_dow: 5, handoff_time: '10:00:00', anchor_dow: 5 });
+    const turned = await members();
+    expect(isTurnOf(turned, list)).toBe(true);
+    expect((saved.body as { layers: { members: string[] }[] }).layers[0]?.members).toEqual(turned);
+    // the same person is on call now; the stretch ends at the first Friday 10:00 UTC after now, and the next one is the following person
+    const [current, following] = await ahead();
+    expect(current?.user_id).toBe(now?.user_id);
+    const end = Date.parse(current?.ends_at ?? '');
+    expect([new Date(end).getUTCDay(), new Date(end).getUTCHours(), end - Date.now() <= 7 * DAY]).toEqual([5, 10, true]);
+    expect(following?.user_id).toBe(list[(list.indexOf(current?.user_id ?? '') + 1) % list.length]);
+    const audits = await handoffAudits();
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ actorId: e2.userId, diff: { before: { handoff_dow: 1, handoff_time: '00:00' }, after: { handoff_dow: 5, handoff_time: '10:00' } } });
+  });
+
+  it('a stale version is 409 conflict at body.expected and writes nothing', async () => {
+    const before = await stored();
+    const list = await members();
+    const stale = await call(path(), e1, { method: 'PATCH', body: { handoff_dow: 3, handoff_time: '09:00', expected: { handoff_dow: 1, handoff_time: '00:00' } } });
+    expect(stale.status).toBe(409);
+    expect(errorOf(stale)).toMatchObject({ code: 'conflict', field: 'body.expected' });
+    expect([await stored(), await members()]).toEqual([before, list]);
+  });
+
+  it('two changes of one version at once: exactly one is stored (200), the other is 409 conflict; one audit entry', async () => {
+    const read = { handoff_dow: 5, handoff_time: '10:00' };
+    const before = (await handoffAudits()).length;
+    const bodies = [{ handoff_dow: 3, handoff_time: '09:00', expected: read }, { handoff_dow: 7, handoff_time: '18:30', expected: read }];
+    const answers = await Promise.all(bodies.map((body, i) => call(path(), i === 0 ? e1 : e2, { method: 'PATCH', body })));
+    // without the schedule lock both would read the same version and both would write (200, 200)
+    expect(answers.map((x) => x.status).sort()).toEqual([200, 409]);
+    const loser = answers.find((x) => x.status === 409);
+    expect(loser === undefined ? null : errorOf(loser)).toMatchObject({ code: 'conflict', field: 'body.expected' });
+    const winner = bodies[answers.findIndex((x) => x.status === 200)];
+    expect(await stored()).toEqual({ handoff_dow: winner?.handoff_dow, handoff_time: `${winner?.handoff_time ?? ''}:00`, anchor_dow: winner?.handoff_dow });
+    expect((await handoffAudits()).length).toBe(before + 1);
+  });
+
+  it('a handover and a rotation order at once: the turned list is a turn of the order that won, never a lost order', async () => {
+    const list = await members();
+    const [row] = await db.tenant(a.orgId, (s) => s.query('SELECT handoff_dow, handoff_time::text AS handoff_time FROM schedules WHERE org_id = $1 AND id = $2', [a.orgId, schedule]));
+    const read = row as { handoff_dow: number; handoff_time: string };
+    const reversed = [...list].reverse();
+    const [moved, order] = await Promise.all([
+      call(path(), e1, { method: 'PATCH', body: { handoff_dow: 2, handoff_time: '06:00', expected: { handoff_dow: read.handoff_dow, handoff_time: read.handoff_time.slice(0, 5) } } }),
+      call(`/api/v1/schedules/${schedule}/layers/primary`, e2, { method: 'PATCH', body: { members: reversed, expected_members: list } }),
+    ]);
+    expect(moved.status).toBe(200);
+    const after = await members();
+    if (order.status === 200) {
+      // the order came first (the handover turned it), or the handover turned nothing and the order came second
+      expect(isTurnOf(after, reversed)).toBe(true);
+    } else {
+      // the handover came first and turned the list: the order was edited on a version that is gone
+      expect(errorOf(order)).toMatchObject({ code: 'conflict', field: 'body.expected_members' });
+      expect(isTurnOf(after, list)).toBe(true);
+    }
+  });
+});
+
 describe('swap requests', () => {
   const week = (n: number): number => monday + n * 7 * DAY;
   let swapSchedule = '';

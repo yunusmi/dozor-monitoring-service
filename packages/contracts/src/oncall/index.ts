@@ -69,6 +69,8 @@ export const Layer = z.object({ id: Uuid, ...layerShape });
 /** A layer as the server answers since T-261: `restriction_list` holds every restriction the engine applies, in stored order. */
 export const LayerView = Layer.extend({ restriction_list: list(LayerRestriction, MAX_RESTRICTIONS) });
 
+/** Day of the week of the handover, ISO: 1 = Monday ... 7 = Sunday. */
+const HandoffDow = z.int().min(1).max(7);
 const scheduleShape = {
   name: Name,
   team: text(80).nullable(),
@@ -76,7 +78,7 @@ const scheduleShape = {
   /** Local date the rotation counts from (Q-32): the first day of the first shift. */
   anchor_date: LocalDate,
   /** Day of the week of the handover, ISO: 1 = Monday ... 7 = Sunday. */
-  handoff_dow: z.int().min(1).max(7),
+  handoff_dow: HandoffDow,
   handoff_time: ClockTime,
 } as const;
 export const Schedule = z.object({ id: Uuid, ...scheduleShape, layers: list(Layer, MAX_LAYERS) });
@@ -198,6 +200,24 @@ export const LayerSettingsRequest = z.strictObject({
 });
 
 /**
+ * The handover of a schedule as the client read it (T-429): `handoff_dow` and `handoff_time` exactly as answered. This is the version of
+ * the handover: no version column exists.
+ */
+export const ScheduleHandoffVersion = z.strictObject({ handoff_dow: HandoffDow, handoff_time: ClockTime });
+
+/**
+ * A new handover of a schedule (T-429, owner answers Q-139 and Q-142), shared by every layer. The rotation is not drawn again from the
+ * start: the change takes effect from the next handover after now. The shift that holds now stretches or shrinks to the first new
+ * handover (of the primary layer; the other layers keep their lag), and the person on call now in each layer stays on until then. The
+ * server moves `anchor_date` to the new weekday and turns each layer's `members` round (the same cyclic order, another first person),
+ * so the rotation goes on in the same order after the new handover; `members` therefore changes too (its version, `expected_members`,
+ * with it). Past shifts are computed from the moved anchor, so they redraw on the timeline (as for a new shift length, Q-140).
+ * `expected` is required: when the stored handover no longer equals it the change is refused with 409 `conflict` (field
+ * `body.expected`) and nothing is written. The same handover as stored changes nothing.
+ */
+export const ScheduleUpdateRequest = z.strictObject({ handoff_dow: HandoffDow, handoff_time: ClockTime, expected: ScheduleHandoffVersion });
+
+/**
  * `declined`: the person asked said no; `cancelled`: the person who asked withdrew it; `expired`: the shift started while it was pending
  * (the worker's sweep, T-260). Only `pending` can change, once.
  */
@@ -271,6 +291,13 @@ export const schedulesLayersUpdate = defineEndpoint({ ...NONE, id: 'schedules.la
  */
 export const schedulesLayersSettings = defineEndpoint({ ...NONE, id: 'schedules.layers.settings', action: 'schedules.manage', minRole: 'engineer', method: 'PUT', path: '/api/v1/schedules/{id}/layers/{kind}/settings', auth: USER, params: z.strictObject({ id: Uuid, kind: LayerKind }), body: LayerSettingsRequest, response: ScheduleView, summary: 'Replace the settings of one layer' });
 
+/**
+ * Change the handover day and time of a schedule (T-429, ScheduleUpdateRequest): an engineer or above, audited, under the schedule
+ * lock with the version the client read (`expected`); Q-40 over the next 120 days. Answers the schedule as stored (the moved anchor and
+ * the turned member lists).
+ */
+export const schedulesUpdate = defineEndpoint({ ...NONE, id: 'schedules.update', action: 'schedules.manage', minRole: 'engineer', method: 'PATCH', path: '/api/v1/schedules/{id}', auth: USER, params: IdParams, body: ScheduleUpdateRequest, response: ScheduleView, summary: 'Change the handover of a schedule' });
+
 /** Ask a colleague to swap a shift */
 export const schedulesSwapRequestsCreate = defineEndpoint({ ...NONE, id: 'schedules.swapRequests.create', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/schedules/{id}/swap-requests', auth: USER, params: IdParams, body: SwapRequestInput, response: SwapRequest, summary: 'Ask a colleague to swap a shift' });
 
@@ -311,4 +338,5 @@ export const endpoints = [
   meSwapRequests,
   schedulesOverridesDelete,
   schedulesLayersSettings,
+  schedulesUpdate,
 ] as const;

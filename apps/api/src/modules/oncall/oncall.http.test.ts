@@ -6,7 +6,7 @@ import { FoundationError } from '../../app/index.ts';
 import { type Answer, call, errorCode, fakeDatabase, startApi, type TestMember } from '../../../test/http.ts';
 import { PoliciesController } from './policies.controller.ts';
 import { SchedulesController } from './schedules.controller.ts';
-import type { LayerSettings, NewOverride, NewSwap, OnCallStore, OverrideRecord, ScheduleRecord, SwapRecord } from './store.ts';
+import type { LayerSettings, NewOverride, NewSwap, OnCallStore, OverrideRecord, ScheduleHandoff, ScheduleRecord, SwapRecord } from './store.ts';
 import { SwapsController } from './swaps.controller.ts';
 import { ONCALL_STORE } from './tokens.ts';
 
@@ -65,6 +65,7 @@ interface Scene {
   readonly reordered: (readonly string[])[];
   readonly deleted: string[];
   readonly settings: (LayerSettings & { readonly layerId: string })[];
+  readonly handoffs: (ScheduleHandoff & { readonly scheduleId: string })[];
 }
 
 const scene: Scene = {
@@ -82,6 +83,7 @@ const scene: Scene = {
   reordered: [],
   deleted: [],
   settings: [],
+  handoffs: [],
 };
 
 const unused = (): never => {
@@ -100,6 +102,10 @@ const store: OnCallStore = {
   },
   updateLayerSettings: (_t, layerId, settings) => {
     scene.settings.push({ layerId, ...settings });
+    return Promise.resolve();
+  },
+  updateHandoff: (_t, scheduleId, handoff) => {
+    scene.handoffs.push({ scheduleId, ...handoff });
     return Promise.resolve();
   },
   overridesIn: () => Promise.resolve([...scene.stored]),
@@ -189,6 +195,7 @@ describe('on-call routes with an in-memory store', () => {
     scene.swaps.length = 0;
     scene.reordered.length = 0;
     scene.settings.length = 0;
+    scene.handoffs.length = 0;
     audits.length = 0;
   });
 
@@ -548,6 +555,129 @@ describe('on-call routes with an in-memory store', () => {
       // an owner and an admin may
       expect((await put('primary', settings({ rotation_days: 14 }), A)).status).toBe(200);
       expect((await put('primary', settings({ rotation_days: 14 }), B)).status).toBe(200);
+    });
+  });
+
+  describe('the handover of a schedule (T-429)', () => {
+    // the default schedule: weekly from Monday 7 Jan 2030 00:00 UTC, A, B, C; now is Friday 4 Jan 00:00, C's shift (until Monday)
+    const read = { handoff_dow: 1, handoff_time: '00:00' };
+    const patch = (body: Record<string, unknown>, user = ENGINEER, schedule = SCHEDULE) => call(base, `/api/v1/schedules/${schedule}`, { method: 'PATCH', user, body });
+    const handoff = (dow: number, time: string, expected: Record<string, unknown> = read): Record<string, unknown> => ({ handoff_dow: dow, handoff_time: time, expected });
+    /** A primary [A, B] and a reserve [B, A], both weekly from the anchor: never the same person at once. */
+    const twoLayers = (): ScheduleRecord => ({
+      ...rec,
+      layers: [
+        { id: id(200), kind: 'primary', rotationDays: 7, members: [A, B], offsetDays: 0, restrictions: null },
+        { id: id(201), kind: 'secondary', rotationDays: 7, members: [B, A], offsetDays: 0, restrictions: null },
+      ],
+    });
+    const nothingWritten = () => expect([scene.handoffs, scene.reordered, audits]).toEqual([[], [], []]);
+
+    it('an engineer moves it: the day, the time and the anchor are written, audited, answered; C stays on until the new handover', async () => {
+      const answer = await patch(handoff(5, '10:00'));
+      expect(answer.status).toBe(200);
+      // Friday 10:00 is the first new handover after now: the anchor moves to Friday 4 Jan, the rotation keeps its places (no turn)
+      expect(scene.handoffs).toEqual([{ scheduleId: SCHEDULE, handoffDow: 5, handoffTime: '10:00', anchorDate: '2030-01-04' }]);
+      expect(scene.reordered).toEqual([]);
+      expect(answer.body).toMatchObject({ id: SCHEDULE, handoff_dow: 5, handoff_time: '10:00', anchor_date: '2030-01-04', layers: [{ kind: 'primary', members: [A, B, C] }] });
+      expect(audits).toHaveLength(1);
+      expect(audits[0]).toMatchObject({ action: 'schedules.update', objectType: 'schedule', objectId: SCHEDULE, actorId: ENGINEER });
+      // the members did not change: the diff keeps the handover and the anchor only
+      expect((audits[0] as { diff: unknown }).diff).toEqual({
+        before: { handoff_dow: 1, handoff_time: '00:00', anchor_date: '2030-01-07' },
+        after: { handoff_dow: 5, handoff_time: '10:00', anchor_date: '2030-01-04' },
+      });
+    });
+
+    it('the lists turn so that the people on call now stay on: both layers written, the diff names them', async () => {
+      scene.schedule = twoLayers();
+      // Friday 00:00 is now: the new shift starts now, and B (primary) and A (reserve) keep it until next Friday
+      const answer = await patch(handoff(5, '00:00'));
+      expect(answer.status).toBe(200);
+      expect(scene.handoffs).toEqual([{ scheduleId: SCHEDULE, handoffDow: 5, handoffTime: '00:00', anchorDate: '2030-01-04' }]);
+      expect(scene.reordered).toEqual([[B, A], [A, B]]);
+      expect(answer.body).toMatchObject({ layers: [{ kind: 'primary', members: [B, A] }, { kind: 'secondary', members: [A, B] }] });
+      expect((audits[0] as { diff: unknown }).diff).toEqual({
+        before: { handoff_dow: 1, anchor_date: '2030-01-07', primary: { members: [A, B] }, secondary: { members: [B, A] } },
+        after: { handoff_dow: 5, anchor_date: '2030-01-04', primary: { members: [B, A] }, secondary: { members: [A, B] } },
+      });
+    });
+
+    it('the same handover as stored writes nothing; the request is audited with an empty diff', async () => {
+      const answer = await patch(handoff(1, '00:00'));
+      expect(answer.status).toBe(200);
+      expect(answer.body).toMatchObject({ handoff_dow: 1, handoff_time: '00:00', anchor_date: '2030-01-07' });
+      expect([scene.handoffs, scene.reordered]).toEqual([[], []]);
+      expect(audits).toHaveLength(1);
+      expect((audits[0] as { diff: unknown }).diff).toEqual({ before: {}, after: {} });
+    });
+
+    it('a stale version is refused with 409 conflict at body.expected: the day or the time differs; nothing written', async () => {
+      for (const expected of [{ ...read, handoff_dow: 2 }, { ...read, handoff_time: '00:01' }, { handoff_dow: 5, handoff_time: '10:00' }]) {
+        const answer = await patch(handoff(5, '10:00', expected));
+        expect(answer.body, JSON.stringify(expected)).toMatchObject({ error: { code: 'conflict', field: 'body.expected' } });
+        expect(answer.status).toBe(409);
+      }
+      // the same handover as stored, sent with a stale version, is a conflict too (never a silent success)
+      expect(errorCode(await patch(handoff(1, '00:00', { ...read, handoff_dow: 5 })))).toBe('conflict');
+      nothingWritten();
+    });
+
+    it('the version is checked before anything else of the request is judged', async () => {
+      // a schedule core cannot compute would be invalid_state: the stale version answers first
+      scene.schedule = { ...rec, anchorDate: '2030-01-08' };
+      expect(errorCode(await patch(handoff(5, '10:00', { ...read, handoff_dow: 3 })))).toBe('conflict');
+    });
+
+    it('Q-40 is judged on every change (field: the day, else the time); overrides count; nothing written when refused', async () => {
+      // A is primary and reserve all the time: B's override on Monday does not cover the rest
+      scene.schedule = { ...rec, layers: [{ id: id(200), kind: 'primary', rotationDays: 7, members: [A], offsetDays: 0, restrictions: null }, { id: id(201), kind: 'secondary', rotationDays: 7, members: [A], offsetDays: 0, restrictions: null }] };
+      scene.stored = [override(B, NOW - 1_000, 300)];
+      expect((await patch(handoff(5, '10:00'))).body).toMatchObject({ error: { code: 'invalid_state', field: 'body.handoff_dow' } });
+      expect((await patch(handoff(1, '10:00'))).body).toMatchObject({ error: { code: 'invalid_state', field: 'body.handoff_time' } });
+      nothingWritten();
+      // an override that holds the next 120 days apart makes the same change acceptable
+      scene.stored = [override(B, NOW - 1_000, 300, NOW - DAY, NOW + 121 * DAY)];
+      expect((await patch(handoff(5, '10:00'))).status).toBe(200);
+    });
+
+    it('more overrides in the next 120 days than are read is refused (409) before Q-40 is judged; exactly at the limit it is judged', async () => {
+      scene.stored = manyOverrides(2001);
+      const refused = await patch(handoff(5, '10:00'));
+      expect(refused.body).toMatchObject({ error: { code: 'invalid_state', field: 'body.handoff_dow' } });
+      expect(messageOf(refused)).toContain('more than 2000 overrides');
+      nothingWritten();
+      scene.stored = manyOverrides(2000);
+      expect((await patch(handoff(5, '10:00'))).status).toBe(200);
+      expect(scene.handoffs).toHaveLength(1);
+    });
+
+    it('a schedule core cannot compute (its anchor or zone as stored) is refused (409 invalid_state); nothing written', async () => {
+      for (const broken of [{ ...rec, anchorDate: '2030-01-08' }, { ...rec, timezone: 'Mars/Olympus' }]) {
+        scene.schedule = broken;
+        const answer = await patch(handoff(5, '10:00'));
+        expect(answer.body, broken.timezone).toMatchObject({ error: { code: 'invalid_state' } });
+      }
+      nothingWritten();
+    });
+
+    it('a viewer may not (403); no such schedule (404); a malformed body (400); an owner and an admin may', async () => {
+      expect((await patch(handoff(5, '10:00'), VIEWER)).status).toBe(403);
+      expect((await patch(handoff(5, '10:00'), ENGINEER, id(101))).status).toBe(404);
+      for (const body of [
+        { ...handoff(5, '10:00'), expected: undefined },
+        handoff(0, '10:00'),
+        handoff(8, '10:00'),
+        handoff(5, '24:00'),
+        handoff(5, '10:00:00'),
+        { ...handoff(5, '10:00'), anchor_date: '2030-01-04' },
+        { ...handoff(5, '10:00'), expected: { ...read, handoff_time: '0:00' } },
+      ]) {
+        expect((await patch(body)).status, JSON.stringify(body)).toBe(400);
+      }
+      nothingWritten();
+      expect((await patch(handoff(5, '10:00'), A)).status).toBe(200);
+      expect((await patch(handoff(5, '10:00'), B)).status).toBe(200);
     });
   });
 

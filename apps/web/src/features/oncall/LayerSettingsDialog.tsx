@@ -6,11 +6,11 @@ import { Input } from '@dozor/ui/input';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { X } from '@phosphor-icons/react/dist/ssr/X';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
-import { isAbort, useI18n } from '../../app/public';
+import { isAbort } from '../../app/public';
 import { checkSettings, draftOf, MAX_RESTRICTIONS, sameSettings, settingsFailure, type SettingsContext, type SettingsDraft, type SettingsFailure, type SettingsField } from './layerSettings';
 import { messages, type MessageKey } from './messages';
 import { mayHaveBeenApplied } from './OverrideDialog';
-import { clockShort, weekdayName } from './present';
+import { HandoffSection } from './HandoffSection';
 import { FORM_DEFAULTS } from './ScheduleDialog';
 import { settingsOf, type LayerRow, type OnCallSource, type ScheduleRow } from './source';
 
@@ -31,6 +31,8 @@ export interface LayerSettingsDialogProps {
   /** The data must be read again (a refusal from changed data, or an unknown outcome). */
   readonly onStale: () => void;
   readonly onDone: (row: ScheduleRow) => void;
+  /** The handover of the schedule was saved (T-429): the dialog stays open, the page shows the stored schedule. */
+  readonly onHandoffSaved: (row: ScheduleRow) => void;
 }
 
 /**
@@ -38,12 +40,13 @@ export interface LayerSettingsDialogProps {
  * schedule makes it), and the "only Critical" windows (up to MAX_RESTRICTIONS). The R1 mockup only states them ("смена 7 дней ·
  * передача в пт 10:00", "Ночью 00:00–08:00 только Critical"): the form is this client's own. One PUT with the settings this form started
  * from as the version; when the stored settings change under it (a refresh, or the server's 409 conflict), the form shows the stored
- * ones and says so. The handoff day and time are shown, not edited: they belong to the whole schedule. A layer with a restriction this
+ * ones and says so. The handoff day and time belong to the whole schedule: their section (HandoffSection, T-429) has its own Save and
+ * keeps the dialog open; a save of either waits for the other. A layer with a restriction this
  * client cannot read (`restrictionsUnread`) is shown locked with the reason: its version cannot be sent, every save would be a 409.
  */
-export function LayerSettingsDialog({ source, row, layer, layerName, context, onClose, onStale, onDone }: LayerSettingsDialogProps) {
+export function LayerSettingsDialog({ source, row, layer, layerName, context, onClose, onStale, onDone, onHandoffSaved }: LayerSettingsDialogProps) {
   const t = messages.useT();
-  const { locale } = useI18n();
+  const [handoffBusy, setHandoffBusy] = useState(false);
   const formId = useId();
   const form = useRef<HTMLFormElement>(null);
   const mounted = useRef(true);
@@ -115,7 +118,7 @@ export function LayerSettingsDialog({ source, row, layer, layerName, context, on
 
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || handoffBusy) return;
     if (check.input === null) {
       setAttempted(true);
       setFocusTick((n) => n + 1);
@@ -157,7 +160,7 @@ export function LayerSettingsDialog({ source, row, layer, layerName, context, on
       actions={
         <>
           <Button variant="ghost" onClick={onClose}>{t('cancel')}</Button>
-          <Button variant="primary" type="submit" form={formId} loading={busy} disabled={!check.changed || whole?.blocking === true}>{t('settingsSave')}</Button>
+          <Button variant="primary" type="submit" form={formId} loading={busy} disabled={handoffBusy || !check.changed || whole?.blocking === true}>{t('settingsSave')}</Button>
         </>
       }
     >
@@ -175,7 +178,7 @@ export function LayerSettingsDialog({ source, row, layer, layerName, context, on
             </Field>
           )}
         </div>
-        <p className="oncall-quiet">{t('settingsHandoff', { day: weekdayName(locale, row.handoffDow, 'long'), time: clockShort(row.handoffTime) })}</p>
+        <HandoffSection source={source} row={row} disabled={busy} onBusy={setHandoffBusy} onStale={onStale} onSaved={onHandoffSaved} />
         <fieldset className="oncall-fieldset">
           <legend>{t('settingsWindows')}</legend>
           <p className="oncall-quiet">{t('settingsWindowsHint')}</p>

@@ -209,9 +209,9 @@ describe('the dialog (fake source)', () => {
     const weekly = blocks('Основной').length;
     await openSettings();
     expect(rotationInput().value).toBe('7');
-    // the reserve's lag is not a field of the primary layer; the handoff is shown, not edited
+    // the reserve's lag is not a field of the primary layer; the handoff of the whole schedule has its own section (T-429)
     expect(within(dialog()).queryByRole('textbox', { name: 'Сдвиг резерва, дней' })).toBeNull();
-    expect(within(dialog()).getByText(/Передача смены: пятница 10:00\. Это настройка всего расписания/)).toBeTruthy();
+    expect(within(dialog()).getByRole<HTMLSelectElement>('combobox', { name: 'День передачи смены' }).value).toBe('5');
     expect(within(dialog()).getByRole('button', { name: 'Сохранить настройки' }).hasAttribute('disabled')).toBe(true);
     expect(within(dialog()).getByText('Изменений нет.')).toBeTruthy();
     fireEvent.change(rotationInput(), { target: { value: '1' } });
@@ -391,7 +391,7 @@ describe('the dialog (fake source)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Settings of the "Primary" layer' }));
     const d = await screen.findByRole('dialog', { name: 'Settings of the "Primary" layer' });
     expect(within(d).getByRole('button', { name: 'Save settings' })).toBeTruthy();
-    expect(within(d).getByText(/Handoff: Friday 10:00/)).toBeTruthy();
+    expect(within(d).getByRole('button', { name: 'Save handoff' })).toBeTruthy();
   });
 });
 

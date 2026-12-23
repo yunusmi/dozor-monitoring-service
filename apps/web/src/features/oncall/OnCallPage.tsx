@@ -600,6 +600,12 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
             setNotice(t('settingsSaved'));
             refresh();
           }}
+          onHandoffSaved={(saved) => {
+            // T-429: the moved anchor and the turned lists are shown at once; the dialog stays open for the settings of the layer
+            client.setQueryData<readonly ScheduleRow[]>(schedulesKey, (old) => old?.map((s) => (s.id === saved.id ? saved : s)));
+            setNotice(t('handoffSaved'));
+            refresh();
+          }}
         />
       )}
     </>,

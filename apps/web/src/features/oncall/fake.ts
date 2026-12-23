@@ -1,7 +1,8 @@
-import type { LayerKind } from '@dozor/core/oncall';
+import { DAY, type LayerKind } from '@dozor/core/oncall';
 import { ApiError } from '../../app/public';
+import { sameHandoff } from './handoff';
 import { sameSettings } from './layerSettings';
-import { settingsOf, type LayerSettingsInput, type NewScheduleInput, type OnCallSource, type OverrideInput, type OverrideRow, type PersonRow, type ScheduleRow, type VacationItem } from './source';
+import { handoffOf, settingsOf, type HandoffInput, type LayerSettingsInput, type NewScheduleInput, type OnCallSource, type OverrideInput, type OverrideRow, type PersonRow, type ScheduleRow, type VacationItem } from './source';
 
 export interface FakeOnCall extends OnCallSource {
   readonly calls: string[];
@@ -14,8 +15,8 @@ export interface FakeOptions {
   /** Instants for created overrides (tests inject a clock). */
   now?: () => number;
   /**
-   * An error for the call of the named action ("list", "create", "people", "window", "override", "reorder", "settings", "vacations",
-   * "overrides", "deleteOverride"); null = work.
+   * An error for the call of the named action ("list", "create", "people", "window", "override", "reorder", "settings", "handoff",
+   * "vacations", "overrides", "deleteOverride"); null = work.
    */
   fail?: (action: string) => Error | null;
   overrides?: readonly OverrideRow[];
@@ -101,6 +102,24 @@ export function createFakeOnCallSource(schedules: readonly ScheduleRow[], people
           ? { ...r, layers: r.layers.map((l) => (l.kind === kind ? { kind: l.kind, members: l.members, rotationDays: next.rotationDays, offsetDays: next.offsetDays, ...(restrictions.length === 0 ? {} : { restrictions }) } : l)) }
           : r,
       );
+      const saved = rows.find((r) => r.id === scheduleId);
+      if (saved === undefined) throw new Error('fake: no such schedule');
+      return saved;
+    },
+    async updateHandoff(scheduleId: string, next: HandoffInput, expected: HandoffInput) {
+      await enter('handoff');
+      // the version of the handover, as the API checks it first (T-429). The plan of the server (an anchor whose first new handover keeps
+      // the shift that holds now, turned member lists, Q-40) is not made here: the anchor moves to the nearest day of the new weekday and
+      // the lists stay; tests bring the server's refusals through `fail('handoff')`
+      const row = rows.find((r) => r.id === scheduleId);
+      if (row === undefined) throw new ApiError({ code: 'not_found', status: 404, message: 'no such schedule' });
+      if (!sameHandoff(handoffOf(row), expected)) {
+        throw new ApiError({ code: 'conflict', status: 409, message: 'the handover was changed meanwhile', field: 'body.expected' });
+      }
+      const anchor = Date.parse(`${row.anchorDate}T00:00:00Z`) / DAY;
+      const shift = ((((next.handoffDow - row.handoffDow + 3) % 7) + 7) % 7) - 3;
+      const anchorDate = new Date((anchor + shift) * DAY).toISOString().slice(0, 10);
+      rows = rows.map((r) => (r.id === scheduleId ? { ...r, handoffDow: next.handoffDow, handoffTime: next.handoffTime, anchorDate } : r));
       const saved = rows.find((r) => r.id === scheduleId);
       if (saved === undefined) throw new Error('fake: no such schedule');
       return saved;

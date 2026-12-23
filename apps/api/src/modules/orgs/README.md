@@ -7,7 +7,7 @@ The action of every route is the one of its descriptor (T-144); no route names i
 | `POST /orgs` | none, `newOrg` | company, settings, environments (core `validateEnvironmentSet`, on-call on for production only), creator as owner; slug found by savepoint retries (`slug.ts`) |
 | `GET /orgs/{org}` | `view` | company-wide: a member limited to some environments is refused (Q-57 open) |
 | `PATCH /orgs/{org}` | `org.settings`, `ai_enabled` also `org.ai`, `mfa_required` also `org.mfa_policy` (owner) | before/after audited (the company row and `mfaRequired` of org_settings); `accountRows` (the owner's own credentials for the switch-on rule) |
-| `POST /orgs/{org}/transfer-ownership` | `org.transfer_ownership` (owner) | T-383, `transfer.controller.ts`: to an admin of every environment; the owner becomes an admin in the same transaction; both member rows audited (before/after) |
+| `POST /orgs/{org}/transfer-ownership` | `org.transfer_ownership` (owner) | T-383, `transfer.controller.ts`: to an admin of every environment; the owner becomes an admin in the same transaction; both member rows audited (before/after); T-420: step-up of the owner, 2FA of the target in a 2FA company, letters to both owners through the outbox; `accountRows` |
 | `POST /orgs/{org}/leave` | `org.leave` (reach `self`) | any member, limited too (Q-39 16); company row, then own row, owners locked before counting; the last owner gets 409 `conflict` |
 | `GET /orgs/{org}/members` | `view` | at most 1000, oldest first; Q-57 open, so a limited member is refused |
 | `PATCH /orgs/{org}/members/{user}` | `roles.manage` | core `validateMemberUpdate`; owner rows `FOR NO KEY UPDATE` when the target is an owner |
@@ -101,9 +101,29 @@ Ownership transfer (T-383, BUSINESS_LOGIC 1; API.md names no route, the path is 
   pipeline, Postgres ends one with a deadlock (409 `conflict`) or the later one finds an admin (403). No company row lock (no invites
   are touched). `transfer.integration.ts` races transfers against each other, a demotion, a removal and a leaving.
 - A repeat with the same Idempotency-Key after a success is 403: the pipeline checks the rights (now an admin) before a stored answer.
-- Company-required 2FA (T-382): NOT checked for the target. The target's TOTP lives in `user_credentials` (account scope only, no
-  app.user_id in a tenant scope, no second connection), so the route cannot see it. A new owner without TOTP is refused the company
-  (403 `mfa_required`) until they switch it on, which the account routes allow; the web warns in the confirmation. Open point.
+- Hardening (T-420, owner answer Q-135; `step-up.ts`, `ownership-mail.ts`). Order in the handler: the refusals about the target
+  (above), then the 2FA rule of the company, then the step-up, then the writes, the audit and the letters. Refusals about the target
+  therefore cost the owner no try of a factor.
+  - Step-up: the body carries exactly ONE factor (contract refine): with the second factor on `code` or `backup_code` (a
+    `current_password` is 409 `invalid_state` on `body.code`), with it off `current_password` (a code is 409 `invalid_state` on its own
+    field). The route has `accountRows` (app.user_id of the owner beside app.org_id), so the owner's credentials and backup codes are
+    read and the code USED (compare-and-set) in the transaction of the transfer: a transfer that fails later rolls the use back. Tries
+    are counted by `AttemptStore` of auth (its own short transaction, committed whatever the answer), the same counters as sign-in and
+    /me: 5 failures within 15 minutes lock the factor 15 minutes (423 `account_locked`, Retry-After), for sign-in too. Wrong password:
+    403 `invalid_credentials` on `body.current_password` (not the 401 of /me/password: the session is valid); wrong code: 400
+    `invalid_code` on `body.code` / `body.backup_code` with the tries left. An account without a password (OAuth only) and without
+    2FA cannot confirm (403): it switches 2FA on first (open point in the T-420 report).
+  - Company-required 2FA: the target must have TOTP on, else 409 `mfa_required` on `body.user_id` (409, not the 403 of the pipeline,
+    which tells the CALLER to set up their own). The target's `user_credentials` row is visible only in its own account scope (RLS
+    `self`), so it is read by `hasSecondFactor` in a short `database.user(target)` transaction while the tenant one is held (a second
+    connection, as the AttemptStore reservation also takes). Not locked: the target switching it off right after gives an owner the
+    company refuses until they switch it on again (enforcement of T-382).
+  - Letters: `OWNERSHIP_MAIL` (module option `ownershipMail`, default `OutboxOwnershipMail`) writes two outbox rows of kind
+    `ownership_email` in the transaction of the transfer, payload `{v: 1, recipient: previous_owner|new_owner, previousOwnerId,
+    newOwnerId, locale}` (locale of the recipient's account; no address, no name). A failed insert fails the transfer (rolls back).
+    NOT YET DEPLOYABLE: the kind needs a migration of packages/database (outbox_kind_check, a payload CHECK, OUTBOX_KINDS) and a
+    sender in apps/worker/src/notifier; deploy order: migration, worker, API. Until the migration the shipped default makes every
+    transfer fail (500) on the CHECK.
 
 Tests: `pnpm --filter @dozor/api exec vitest run src/modules/orgs` (unit) and, with two slots,
 `DOZOR_IT_DATABASES=dozor_tNNN,dozor_tNNNb pnpm exec vitest run --config test/vitest.integration.config.ts src/modules/orgs` in `apps/api`.

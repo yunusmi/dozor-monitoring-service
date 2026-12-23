@@ -6,7 +6,7 @@ import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { CompanyView } from './CompanyPage';
 import { ME, SAMPLE_INFO, SAMPLE_MEMBERS, createFakeCompanySource, type FakeCompany } from './fake';
 import { mount, type Who } from './harness.test-utils';
-import { canEditCompany, canExport, canLeave, canRequireMfa, canTransferOwnership, canViewCompany, isValidZone, leaveVerdict, memberLabel, nameProblem, transferCandidates } from './rules';
+import { canEditCompany, canExport, canLeave, canRequireMfa, canTransferOwnership, canViewCompany, isValidZone, leaveVerdict, memberLabel, nameProblem, proofProblem, transferCandidates } from './rules';
 import { createHttpCompanySource, parseUsage } from './source';
 
 afterEach(() => {
@@ -281,6 +281,13 @@ describe('transferring the ownership (T-383)', () => {
     return screen.findByRole('alertdialog');
   }
 
+  /** T-420: the factor field once GET /me answered (2FA off: the password). */
+  async function typeFactor(dialog: HTMLElement, value = 'pw secret 1', label: RegExp = /Текущий пароль/): Promise<HTMLElement> {
+    const field = await within(dialog).findByLabelText(label);
+    fireEvent.change(field, { target: { value } });
+    return field;
+  }
+
   it('the owner picks an admin in a confirmation that focuses Cancel; confirm waits for a choice; done: said, session reloaded', async () => {
     const source = createFakeCompanySource();
     const app = await page(source);
@@ -296,8 +303,16 @@ describe('transferring the ownership (T-383)', () => {
     click(confirm);
     expect(source.transfers).toEqual([]);
     fireEvent.change(select, { target: { value: ADMIN.user_id } });
+    // T-420: not without the factor; the password is sent as typed (spaces kept)
+    click(confirm);
+    expect(await within(dialog).findByText('Введите пароль или код.')).toBeTruthy();
+    expect(source.transfers).toEqual([]);
+    const field = await typeFactor(dialog, ' pw secret 1 ');
+    expect(field.getAttribute('type')).toBe('password');
+    expect(field.getAttribute('autocomplete')).toBe('current-password');
     click(confirm);
     await waitFor(() => { expect(source.transfers.map((x) => x.userId)).toEqual([ADMIN.user_id]); });
+    expect(source.transfers[0]!.proof).toEqual({ factor: 'password', value: ' pw secret 1 ' });
     expect(await screen.findByText(`Владение передано: ${ADMIN_LABEL}. Теперь вы админ.`)).toBeTruthy();
     await waitFor(() => { expect(app.fake.loads).toBeGreaterThan(loads); });
     expect(screen.queryByRole('alertdialog')).toBeNull();
@@ -344,6 +359,7 @@ describe('transferring the ownership (T-383)', () => {
     const dialog = await openDialog();
     const before = source.calls.filter((c) => c === 'members').length;
     fireEvent.change(within(dialog).getByRole('combobox', { name: /Новый владелец/ }), { target: { value: ADMIN.user_id } });
+    await typeFactor(dialog);
     click(within(dialog).getByRole('button', { name: 'Передать владение' }));
     expect(await screen.findByText(/больше не может стать владельцем/)).toBeTruthy();
     await waitFor(() => { expect(source.calls.filter((c) => c === 'members').length).toBeGreaterThan(before); });
@@ -362,6 +378,7 @@ describe('transferring the ownership (T-383)', () => {
     await page(source);
     const dialog = await openDialog();
     fireEvent.change(within(dialog).getByRole('combobox', { name: /Новый владелец/ }), { target: { value: ADMIN.user_id } });
+    await typeFactor(dialog);
     click(within(dialog).getByRole('button', { name: 'Передать владение' }));
     expect(await screen.findByText(/возможно, владение уже передано/)).toBeTruthy();
     click(within(dialog).getByRole('button', { name: 'Передать владение' }));
@@ -401,9 +418,150 @@ describe('transferring the ownership (T-383)', () => {
     const answer = { previous_owner: { ...SAMPLE_MEMBERS[0]!, role: 'admin' }, owner: { ...ADMIN, role: 'owner' } };
     const api = { request: (options: { method?: string; path: string; body?: unknown; idempotencyKey?: string; parse: (raw: unknown) => unknown }) => { sent.push([options.method, options.path, options.body, options.idempotencyKey]); return Promise.resolve(options.parse(answer)); } };
     const http = createHttpCompanySource(api as unknown as Parameters<typeof createHttpCompanySource>[0], SAMPLE_INFO.id);
-    const result = await http.transferOwnership(ADMIN.user_id, 'k-1');
+    const result = await http.transferOwnership(ADMIN.user_id, { factor: 'password', value: 'pw' }, 'k-1');
     expect(result.owner.user_id).toBe(ADMIN.user_id);
-    expect(sent).toEqual([['POST', `/orgs/${SAMPLE_INFO.id}/transfer-ownership`, { user_id: ADMIN.user_id }, 'k-1']]);
+    await http.transferOwnership(ADMIN.user_id, { factor: 'code', value: '123456' }, 'k-2');
+    await http.transferOwnership(ADMIN.user_id, { factor: 'backup_code', value: 'abcd-efgh' }, 'k-3');
+    const path = `/orgs/${SAMPLE_INFO.id}/transfer-ownership`;
+    expect(sent).toEqual([
+      ['POST', path, { user_id: ADMIN.user_id, current_password: 'pw' }, 'k-1'],
+      ['POST', path, { user_id: ADMIN.user_id, code: '123456' }, 'k-2'],
+      ['POST', path, { user_id: ADMIN.user_id, backup_code: 'abcd-efgh' }, 'k-3'],
+    ]);
+  });
+});
+
+describe('step-up of the transfer (T-420)', () => {
+  const ADMIN = SAMPLE_MEMBERS[1]!;
+  const failing = (error: ApiError) => (c: string) => (c === 'transfer' ? error : null);
+
+  async function dialogFor(source: FakeCompany, who: Who = OWNER): Promise<HTMLElement> {
+    await page(source, who);
+    const button = await screen.findByRole('button', { name: who.locale === 'en' ? 'Transfer' : 'Передать' });
+    await waitFor(() => { expect(button.hasAttribute('disabled')).toBe(false); });
+    click(button);
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.change(within(dialog).getByRole('combobox', { name: who.locale === 'en' ? /New owner/ : /Новый владелец/ }), { target: { value: ADMIN.user_id } });
+    return dialog;
+  }
+  const confirm = (dialog: HTMLElement) => { click(within(dialog).getByRole('button', { name: 'Передать владение' })); };
+
+  it('2FA on: asks for the app code (6 digits, checked before sending), a backup code on request; never the password', async () => {
+    const source = createFakeCompanySource({ ownSecondFactor: true });
+    const dialog = await dialogFor(source);
+    const code = await within(dialog).findByLabelText(/Код из приложения/);
+    expect(within(dialog).queryByLabelText(/Текущий пароль/)).toBeNull();
+    expect(code.getAttribute('autocomplete')).toBe('one-time-code');
+    expect(code.getAttribute('inputmode')).toBe('numeric');
+    fireEvent.change(code, { target: { value: '12a456' } });
+    confirm(dialog);
+    expect(await within(dialog).findByText('Код — 6 цифр.')).toBeTruthy();
+    expect(source.transfers).toEqual([]);
+    fireEvent.change(code, { target: { value: ' 123456 ' } });
+    confirm(dialog);
+    await waitFor(() => { expect(source.transfers.map((x) => x.proof)).toEqual([{ factor: 'code', value: '123456' }]); });
+  });
+
+  it('2FA on: the backup code instead, trimmed; a short one is refused here', async () => {
+    const source = createFakeCompanySource({ ownSecondFactor: true });
+    const dialog = await dialogFor(source);
+    await within(dialog).findByLabelText(/Код из приложения/);
+    click(within(dialog).getByRole('button', { name: 'Использовать резервный код' }));
+    const backup = await within(dialog).findByLabelText(/Резервный код/);
+    fireEvent.change(backup, { target: { value: 'abc' } });
+    confirm(dialog);
+    expect(await within(dialog).findByText('Резервный код — от 6 до 32 символов.')).toBeTruthy();
+    fireEvent.change(backup, { target: { value: ' abcd-efgh ' } });
+    confirm(dialog);
+    await waitFor(() => { expect(source.transfers.map((x) => x.proof)).toEqual([{ factor: 'backup_code', value: 'abcd-efgh' }]); });
+  });
+
+  it('a wrong password: said at the field, the field emptied, no "not the owner" and no reload of the members', async () => {
+    const source = createFakeCompanySource({ fail: failing(new ApiError({ code: 'invalid_credentials', status: 403, message: 'x', field: 'body.current_password' })) });
+    const dialog = await dialogFor(source);
+    const field = await within(dialog).findByLabelText(/Текущий пароль/);
+    fireEvent.change(field, { target: { value: 'nope nope' } });
+    const members = source.calls.filter((c) => c === 'members').length;
+    confirm(dialog);
+    expect(await within(dialog).findByText('Неверный пароль.')).toBeTruthy();
+    expect((field as HTMLInputElement).value).toBe('');
+    expect(screen.queryByText(/больше не владелец/)).toBeNull();
+    expect(source.calls.filter((c) => c === 'members').length).toBe(members);
+  });
+
+  it('a wrong code, a lock, and a refused new owner without 2FA are each explained', async () => {
+    const cases: [ApiError, string][] = [
+      [new ApiError({ code: 'invalid_code', status: 400, message: 'x', field: 'body.code' }), 'Неверный код.'],
+      [new ApiError({ code: 'account_locked', status: 423, message: 'x' }), 'Слишком много неверных попыток. Попробуйте снова через 15 минут.'],
+      [new ApiError({ code: 'mfa_required', status: 409, message: 'x', field: 'body.user_id' }), 'В компании обязательна 2FA, а у этого админа она не включена. Попросите его включить 2FA в профиле.'],
+    ];
+    for (const [error, text] of cases) {
+      const source = createFakeCompanySource({ ownSecondFactor: true, fail: failing(error) });
+      const dialog = await dialogFor(source);
+      fireEvent.change(await within(dialog).findByLabelText(/Код из приложения/), { target: { value: '123456' } });
+      confirm(dialog);
+      expect(await within(dialog).findByText(text), error.code).toBeTruthy();
+      expect(screen.queryByText(/больше не владелец/), error.code).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('the server wants the other factor (GET /me was old): said, and the dialog switches to it', async () => {
+    // GET /me says 2FA off, the server (2FA on by now) refuses the password with invalid_state on body.code.
+    const source = createFakeCompanySource({ fail: failing(new ApiError({ code: 'invalid_state', status: 409, message: 'x', field: 'body.code' })) });
+    const dialog = await dialogFor(source);
+    await typeAndConfirm(dialog);
+    expect(await within(dialog).findByText('У вас включена 2FA: подтвердите кодом из приложения или резервным кодом.')).toBeTruthy();
+    expect(await within(dialog).findByLabelText(/Код из приложения/)).toBeTruthy();
+    // a refusal about the factor is not one about the member
+    expect(screen.queryByText(/больше не может стать владельцем/)).toBeNull();
+  });
+
+  async function typeAndConfirm(dialog: HTMLElement): Promise<void> {
+    fireEvent.change(await within(dialog).findByLabelText(/Текущий пароль/), { target: { value: 'pw secret 1' } });
+    confirm(dialog);
+  }
+
+  it('GET /me failed: the person picks the factor', async () => {
+    const source = createFakeCompanySource({ fail: (c) => (c === 'me' ? new ApiError({ code: 'internal', status: 500, message: 'x' }) : null) });
+    const dialog = await dialogFor(source);
+    const kind = await within(dialog).findByRole('combobox', { name: /Чем подтвердить/ });
+    expect(within(kind).getAllByRole('option').map((o) => o.textContent)).toEqual(['Текущий пароль', 'Код из приложения', 'Резервный код']);
+    fireEvent.change(kind, { target: { value: 'code' } });
+    fireEvent.change(await within(dialog).findByLabelText(/^Код из приложения/), { target: { value: '654321' } });
+    confirm(dialog);
+    await waitFor(() => { expect(source.transfers.map((x) => x.proof)).toEqual([{ factor: 'code', value: '654321' }]); });
+  });
+
+  it('speaks English', async () => {
+    const dialog = await dialogFor(createFakeCompanySource({ ownSecondFactor: true }), { role: 'owner', locale: 'en' });
+    expect(await within(dialog).findByLabelText(/Code from the app/)).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'Use a backup code' })).toBeTruthy();
+  });
+
+  it('rules: the bounds of the contract, the password never trimmed', () => {
+    expect(proofProblem('password', '')).toBe('empty');
+    expect(proofProblem('password', ' ')).toBeNull();
+    expect(proofProblem('password', 'x'.repeat(256))).toBeNull();
+    expect(proofProblem('password', 'x'.repeat(257))).toBe('empty');
+    expect(proofProblem('code', '  ')).toBe('empty');
+    expect(proofProblem('code', '12345')).toBe('codeFormat');
+    expect(proofProblem('code', '1234567')).toBe('codeFormat');
+    expect(proofProblem('code', '١٢٣٤٥٦')).toBe('codeFormat');
+    expect(proofProblem('code', ' 123456 ')).toBeNull();
+    expect(proofProblem('backup_code', 'abcde')).toBe('backupFormat');
+    expect(proofProblem('backup_code', 'abcdef')).toBeNull();
+    expect(proofProblem('backup_code', 'a'.repeat(32))).toBeNull();
+    expect(proofProblem('backup_code', 'a'.repeat(33))).toBe('backupFormat');
+  });
+
+  it('the HTTP source reads the own second factor from GET /me', async () => {
+    const paths: string[] = [];
+    const me = { id: ME, email: 'me@padelapp.club', name: null, locale: 'ru', timezone: 'Europe/Moscow', mfa_enabled: true, created_at: '2026-06-01T10:00:00.000Z' };
+    const api = { request: (options: { path: string; parse: (raw: unknown) => unknown }) => { paths.push(options.path); return Promise.resolve(options.parse(me)); } };
+    const http = createHttpCompanySource(api as unknown as Parameters<typeof createHttpCompanySource>[0], SAMPLE_INFO.id);
+    expect(await http.ownSecondFactor(new AbortController().signal)).toBe(true);
+    expect(paths).toEqual(['/me']);
   });
 });
 

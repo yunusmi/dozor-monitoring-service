@@ -1,5 +1,5 @@
 import { ApiError } from '../../app/public';
-import type { CompanyInfo, CompanyMember, CompanyPatch, CompanySource, CompanyUsage } from './source';
+import { FACTOR_FIELD, type CompanyInfo, type CompanyMember, type CompanyPatch, type CompanySource, type CompanyUsage, type TransferProof } from './source';
 import { FAKE_SNAPSHOT } from '../../app/session/fake';
 
 export interface FakeCompany extends CompanySource {
@@ -9,7 +9,7 @@ export interface FakeCompany extends CompanySource {
   /** The Idempotency-Key of every attempt to leave, failed ones too. */
   readonly leaves: string[];
   /** Every attempt to transfer the ownership (T-383), failed ones too. */
-  readonly transfers: { readonly userId: string; readonly key: string }[];
+  readonly transfers: { readonly userId: string; readonly key: string; readonly proof: TransferProof }[];
   readonly info: () => CompanyInfo;
   /** The members as the fake holds them now (a transfer swaps two roles). */
   readonly members: () => readonly CompanyMember[];
@@ -21,6 +21,8 @@ export interface FakeCompanyOptions {
   usage?: CompanyUsage | null;
   /** Called before every call (name of the call); returning an error makes the call fail with it. */
   fail?: (call: string) => Error | null;
+  /** T-420: whether "you" have the second factor on (default off): the fake refuses the other factor like the server. */
+  ownSecondFactor?: boolean;
 }
 
 const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -52,7 +54,8 @@ export function createFakeCompanySource(options: FakeCompanyOptions = {}): FakeC
   const calls: string[] = [];
   const patches: CompanyPatch[] = [];
   const leaves: string[] = [];
-  const transfers: { userId: string; key: string }[] = [];
+  const transfers: { userId: string; key: string; proof: TransferProof }[] = [];
+  const secondFactor = options.ownSecondFactor ?? false;
   const enter = (call: string): Promise<void> => {
     calls.push(call);
     const failure = options.fail?.(call) ?? null;
@@ -79,9 +82,14 @@ export function createFakeCompanySource(options: FakeCompanyOptions = {}): FakeC
     },
     async listMembers() { await enter('members'); return members; },
     async leave(key) { leaves.push(key); await enter('leave'); },
-    async transferOwnership(userId, key) {
-      transfers.push({ userId, key });
+    async ownSecondFactor() { await enter('me'); return secondFactor; },
+    async transferOwnership(userId, proof, key) {
+      transfers.push({ userId, key, proof });
       await enter('transfer');
+      // T-420: the strongest factor the owner has; any value of it is accepted here (wrong ones come through `fail`).
+      if (secondFactor === (proof.factor === 'password')) {
+        throw new ApiError({ code: 'invalid_state', status: 409, message: 'the other factor', field: secondFactor ? 'body.code' : `body.${FACTOR_FIELD[proof.factor]}` });
+      }
       // The rule of the server: the caller ("you") is the owner, the target an admin of every environment.
       const me = members.find((m) => m.user_id === ME);
       const target = members.find((m) => m.user_id === userId);

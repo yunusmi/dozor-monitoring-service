@@ -15233,13 +15233,15 @@
       "owns": [
         "apps/web/src/features/heartbeat/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "note and confirmation as in T-402 when the check's service is managed_by terraform",
         "no hard refusal",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "e197fef9; heartbeat 32/32, web lint+typecheck OK, gate GREEN in worktree"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

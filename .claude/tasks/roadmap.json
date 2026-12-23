@@ -16422,7 +16422,7 @@
         "apps/web/src/features/alerting/messages.ts",
         "apps/web/src/features/alerting/*.test.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "tests",
@@ -16432,8 +16432,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T17:01:03.951Z"
     },
     {
       "id": "T-441",
@@ -16484,7 +16484,7 @@
         "apps/web/src/features/deploys/DeploysPage.tsx",
         "apps/web/src/features/checks/CheckFormPage.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "each listed minor fixed or reported as already fixed",
         "tests",
@@ -16494,8 +16494,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-23T17:01:04.266Z"
     },
     {
       "id": "T-443",

@@ -15925,7 +15925,9 @@
       ],
       "owns": [
         "apps/worker/src/notifier/core/index.ts",
-        "apps/worker/src/worker.ts"
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/worker.account-mail.test.ts",
+        "apps/worker/src/notifier/core/index.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

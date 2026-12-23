@@ -16847,6 +16847,36 @@
         ],
         "at": "2026-12-23T18:15:44.703Z"
       }
+    },
+    {
+      "id": "T-449",
+      "phase": 1,
+      "priority": "P2",
+      "title": "DB suite red in the batch run (found during batch run of T-329/T-196/T-425/T-275): 0004-18 step test down blocked by 0004-22 (2BP01), sequelize-cli config test vs Node 26 ESM .sequelizerc, extension nested integration timeout 2400s",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "packages/database/src/client/integration/extension.integration.ts",
+        "packages/database/src/client/integration/support.ts",
+        "packages/database/.sequelizerc",
+        "packages/database/config/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "0004-18 step test green with 0004-19..23 applied (undo later dependents first, as other step tests do, or equivalent)",
+        "sequelize-cli without a URL test green on Node 26 and the config still holds no connection",
+        "extension.integration.ts green on a quiet machine within its timeout",
+        "no change to migration files",
+        "full DB suite green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

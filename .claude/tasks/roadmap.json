@@ -18380,19 +18380,28 @@
         "apps/api/src/modules/auth/core.ts",
         "apps/api/src/modules/public/module.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "codes, invites, password reset, alerts, digest and status mails carry an HTML part with the header and footer by absolute https URL (no base64, no CID)",
         "tenant alert templates stay sanitised and are wrapped, not changed",
         "text part unchanged",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worktree gate GREEN (mailer 807, worker 1672, api 2036); reviewer reran mailer 21, worker notifier+config 175, api mail 70"
+      ],
+      "review": "reviewer opus APPROVE 2026-12-24: escaping, link and image URL checks, tenant HTML only after the sanitiser, text parts unchanged, PUBLIC_URL wiring",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T11:38:54.622Z"
+      "claimedAt": "2026-12-24T11:38:54.622Z",
+      "verification": {
+        "gate": null,
+        "waived": "worktree gate GREEN; main gate red only from the owner's temporary ssh unblock",
+        "review": "reviewer opus APPROVE 2026-12-24: escaping, link and image URL checks, tenant HTML only after the sanitiser, text parts unchanged, PUBLIC_URL wiring",
+        "skipped": [],
+        "at": "2026-12-24T12:14:52.064Z"
+      }
     },
     {
       "id": "T-486",
@@ -18547,6 +18556,29 @@
       "acceptance": [
         "widgets and Live Activity show the new mark",
         "build on a Mac"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-492",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Channel test mail is still text-only (found during T-485): apps/api/src/modules/alerting/channel-test.ts:516 should use the branded layout like real alert mails, so the preview matches",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/alerting/channel-test.ts",
+        "apps/api/src/modules/alerting/channel-test.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the test mail has the same branded HTML as a real alert (tenant template wrapped), text part unchanged, tests"
       ],
       "evidence": [],
       "review": null,

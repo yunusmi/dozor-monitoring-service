@@ -17225,7 +17225,7 @@
         "apps/web/src/features/overview/**",
         "apps/web/src/features/maintenance/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "first on-call load: a people read refused with forbidden/insufficient_scope/env_scope_denied shows the access screen, not the server screen",
         "service links in OverviewPage, DepsTab and ServicesPage use the typed route with params",
@@ -17234,12 +17234,26 @@
         "tests for each",
         "web lint, typecheck, test green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "executor: web lint/typecheck clean, test 121 files 3093/3093, check-diff 14 files OK, gate GREEN on 6b200f2a in WT; fail-on-old shown for on-call, address and typed-route tests; reviewer r1 5 files 244/244, r2 97/97"
+      ],
+      "review": "reviewer APPROVED r1 (opus, independent) with one change-introduced minor (late refetch could close the address dialog and lose typed input) fixed in 95cb1265; round 2 APPROVED: sent reset on every edit/save attempt, counter for edits during the re-read, confirmed-save close and focus return intact",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-24T00:38:52.890Z"
+      "claimedAt": "2026-12-24T00:38:52.890Z",
+      "verification": {
+        "gate": null,
+        "waived": "web-only change; gate GREEN in WT on 6b200f2a, the r2 fix is one component plus tests; full gate on main after the DB run",
+        "review": "reviewer APPROVED r1 (opus, independent) with one change-introduced minor (late refetch could close the address dialog and lose typed input) fixed in 95cb1265; round 2 APPROVED: sent reset on every edit/save attempt, counter for edits during the re-read, confirmed-save close and focus return intact",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T01:54:06.562Z"
+      }
     }
   ]
 }

@@ -17492,7 +17492,7 @@
         "infra/prod/compose.yml",
         "infra/prod/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no dozor.dev host left outside design_handoffs and history docs (git grep)",
         "one production API host: app.dozor.run (panel, /api, /ws, /agent); no ru./eu. hosts in clients or configs; the region model in code stays for self-hosting",
@@ -17505,8 +17505,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "Codex",
+      "claimedAt": "2026-12-24T15:13:01.041Z"
     },
     {
       "id": "T-460",
@@ -17808,7 +17808,7 @@
         "apps/api/src/modules/alerting/**",
         "apps/web/src/features/alerting/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a member limited to some environments reads the alert rules that apply to their environments (API and web)",
         "rules of other environments stay hidden",
@@ -17819,8 +17819,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "Codex",
+      "claimedAt": "2026-12-24T15:13:01.141Z"
     },
     {
       "id": "T-469",
@@ -17876,7 +17876,7 @@
         "apps/api/src/modules/services/dependents.ts",
         "apps/web/src/features/graph/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "for a member limited to some environments, dependents and graph edges keep the link but show a hidden service without its name, id slug or status details",
         "full members see everything as before",
@@ -17886,8 +17886,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "Codex",
+      "claimedAt": "2026-12-24T15:13:00.941Z"
     },
     {
       "id": "T-471",
@@ -18244,7 +18244,7 @@
       "owns": [
         "infra/prod/shared/Caddyfile"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "only infra-nginx is trusted for X-Forwarded-For",
         "server-infra change agreed with the owner",
@@ -18254,8 +18254,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "Codex",
+      "claimedAt": "2026-12-24T15:13:01.266Z"
     },
     {
       "id": "T-481",

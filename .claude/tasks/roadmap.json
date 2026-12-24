@@ -17850,7 +17850,7 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a member limited to some environments who was alerted for the incident (escalation step or on-call target) reads and acknowledges it",
         "other limited members still cannot",
@@ -18035,6 +18035,32 @@
       "acceptance": [
         "every dz_<kind>_ credential of the project (base62 and base64url) is fully masked in logs, including the Bearer form",
         "tests with - and _ in the first characters and in the middle"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-478",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Realtime: a paged on-call member outside the incident's environments gets live updates of that incident (found during T-471): ws events are still filtered by environment only",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-471"
+      ],
+      "owns": [
+        "apps/api/src/modules/ws/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a member who may read an incident through a page row (T-471 sightOf) receives its realtime events",
+        "other limited members still do not",
+        "tests"
       ],
       "evidence": [],
       "review": null,

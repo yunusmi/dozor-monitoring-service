@@ -17178,7 +17178,7 @@
         "apps/web/src/features/alerting/**",
         "apps/web/src/features/checks/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "T-389 a delete 404 counts as deleted only with code not_found, the service is dropped from the cached list before navigating, AddressDialog text after an applied unknown PUT is accurate",
         "T-441 first on-call load treats insufficient_scope and env_scope_denied as forbidden like isForbidden",

@@ -261,7 +261,7 @@ export const EMAIL_TEST_TEXT = Object.freeze({
 /** Render the event on the same fictitious incident as the editor. A missing default (digest) cannot be previewed. */
 export function renderTestPreview(source: string): string | null {
   const result = renderTemplate(source, SAMPLE_CONTEXT, { channel: 'email', timeZone: 'UTC', limit: 20_000, maxValueLength: 300 });
-  return result.ok && result.text.trim() !== '' ? result.text : null;
+  return result.ok && result.problems.length === 0 && result.text.trim() !== '' ? result.text : null;
 }
 
 /** The body limit of the process mailer (mail/mailer.ts maxBodyBytes), as for the HTML of sign-in and subscription mail. */

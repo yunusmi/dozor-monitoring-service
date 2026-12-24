@@ -298,7 +298,7 @@ describe('the HTML part of the test mail (T-492)', () => {
   });
 
   it('rejects empty or invalid previews and never passes through tenant scripts', () => {
-    for (const source of ['', '  ', '{{not.known}}', '<script>alert(1)</script>']) expect(renderTestPreview(source)).toBeNull();
+    for (const source of ['', '  ', '{{not.known}}', 'legacy\u0000text', '<script>alert(1)</script>']) expect(renderTestPreview(source)).toBeNull();
   });
 
   it('with PUBLIC_URL: the Dozor layout with absolute brand image URLs around the escaped text; the text part is unchanged', async () => {

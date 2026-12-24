@@ -17469,19 +17469,33 @@
         "apps/web/src/features/services/**",
         "apps/web/src/features/alerting/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "each listed MINORS item fixed or shown already fixed/not applicable with file:line",
         "a test per fix that fails without it",
         "web lint, typecheck, test green",
         "MINORS line added by the orchestrator"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web typecheck+lint clean, web tests 121 files / 3099 passed (implementer); reviewer reran actions 33/33, settings.page 27/27, oncall r1 38/38, auth 109/109; check-diff OK 11 files; merged 50f137ef"
+      ],
+      "review": "reviewer APPROVED (no blockers; minors in docs/MINORS.md)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-24T07:36:50.237Z"
+      "claimedAt": "2026-12-24T07:36:50.237Z",
+      "verification": {
+        "gate": null,
+        "waived": "web-only change, package checks green; full gate on main runs after the T-197 merge",
+        "review": "reviewer APPROVED (no blockers; minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T08:11:21.865Z"
+      }
     },
     {
       "id": "T-461",

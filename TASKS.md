@@ -274,7 +274,6 @@
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 | T-438 | Cluster-wide mail budget in Redis for auth mail (found during T-434 review): the per-process budget becomes shared across API replicas; needs a Redis connection in apps/api (Q-146) | backend | T-434 | ⛔ BLOCKED |  | Q-146: Redis client in apps/api is a new dependency for the package |
 | T-459 | Production domain dozor.run instead of dozor.dev (owner decision 2026-12-24): app., ru./eu. API, status., pages. CNAME target, mail sender, landing links, Android release regions, iOS, Terraform defa… | implementer | T-197 | ⬜ TODO |  |  |
-| T-460 | Web minors B13 (found during T-205/T-389/T-390/T-392/T-441/T-442/T-451 reviews, MINORS): verify-email recheck reset, delete dialog lock during re-read, rules editor after an unknown outcome, service … | frontend |  | 🔍 IN_REVIEW |  |  |
 | T-461 | Operator data wiring (found during T-197): record the sign-up address (recordSignup) when a company is created, and the worker janitor calls deleteExpiredSignups (90 days) | backend | T-197 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
@@ -404,7 +403,7 @@
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 108 — `tasks.mjs render --scope all`
+Closed: 109 — `tasks.mjs render --scope all`
 
 ## Open questions
 

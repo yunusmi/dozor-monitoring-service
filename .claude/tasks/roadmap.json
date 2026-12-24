@@ -17469,7 +17469,7 @@
         "apps/web/src/features/services/**",
         "apps/web/src/features/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each listed MINORS item fixed or shown already fixed/not applicable with file:line",
         "a test per fix that fails without it",

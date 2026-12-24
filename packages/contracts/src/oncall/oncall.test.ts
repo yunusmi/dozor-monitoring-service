@@ -300,9 +300,11 @@ describe('T-261: swap requests: every status, decline, cancel, my requests', () 
     expect(SwapRequest.safeParse({ ...swap, decided_at: undefined }).success).toBe(false);
   });
 
-  it('decline and cancel: bodiless POSTs of the same action and role as accept, idempotent and audited', () => {
-    for (const [e, verb] of [[swapRequestsDecline, 'decline'], [swapRequestsCancel, 'cancel'], [swapRequestsAccept, 'accept']] as const) {
-      expect([e.method, e.path, e.action, e.minRole, e.idempotent, e.audited, e.responses[0]?.status], verb).toEqual(['POST', `/api/v1/swap-requests/{id}/${verb}`, 'schedules.manage', 'engineer', true, true, 200]);
+  it('accept, decline and cancel: bodiless POSTs of an engineer, idempotent and audited; the person asked answers with swaps.accept (T-469)', () => {
+    // Accept and decline are the answer of the person asked (Q-58: also a limited one); cancelling stays with asking (schedules.manage).
+    const cases = [[swapRequestsDecline, 'decline', 'swaps.accept'], [swapRequestsCancel, 'cancel', 'schedules.manage'], [swapRequestsAccept, 'accept', 'swaps.accept']] as const;
+    for (const [e, verb, action] of cases) {
+      expect([e.method, e.path, e.action, e.minRole, e.idempotent, e.audited, e.responses[0]?.status], verb).toEqual(['POST', `/api/v1/swap-requests/{id}/${verb}`, action, 'engineer', true, true, 200]);
       expect(z.safeParse(e.body, undefined).success).toBe(true);
       expect(z.safeParse(e.body, { reason: 'busy' }).success).toBe(false);
       expect(e.response).toBe(SwapRequest);

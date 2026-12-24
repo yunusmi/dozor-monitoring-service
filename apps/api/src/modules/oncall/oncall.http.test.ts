@@ -35,6 +35,12 @@ const rec: ScheduleRecord = {
 
 const ENGINEER = id(4);
 const VIEWER = id(5);
+/** Engineers limited to some environments (T-469): one whose environment exists, one whose environment is gone. */
+const LIMITED = id(6);
+const LIMITED_GONE = id(7);
+const LIMITED_OTHER = id(8);
+/** A viewer limited to some environments. */
+const LIMITED_VIEWER = id(9);
 
 const members: Record<string, TestMember> = {
   [A]: { role: 'owner', envScope: null },
@@ -42,6 +48,10 @@ const members: Record<string, TestMember> = {
   [C]: { role: 'admin', envScope: null },
   [ENGINEER]: { role: 'engineer', envScope: null },
   [VIEWER]: { role: 'viewer', envScope: null },
+  [LIMITED]: { role: 'engineer', envScope: [id(900)] },
+  [LIMITED_GONE]: { role: 'engineer', envScope: [id(901)] },
+  [LIMITED_OTHER]: { role: 'engineer', envScope: [id(900)] },
+  [LIMITED_VIEWER]: { role: 'viewer', envScope: [id(900)] },
 };
 
 /**
@@ -856,6 +866,101 @@ describe('on-call routes with an in-memory store', () => {
       expect([raced.status, errorCode(raced)]).toEqual([409, 'invalid_state']);
       expect(messageOf(raced)).toMatch(/^oncall\.swap\.already_handled/);
       expect([scene.outbox, audits]).toEqual([[], []]);
+    });
+  });
+
+  describe('the person asked answers, also when limited to some environments (Q-58, T-469)', () => {
+    // The limited engineers are in the rotation (A is on call all week); the request asks one of them to take Wednesday.
+    const rotation = (): ScheduleRecord => ({ ...rec, layers: rec.layers.map((l) => ({ ...l, members: [A, B, C, LIMITED, LIMITED_GONE] })) });
+    const askedOf = (to: string): SwapRecord => ({ id: SWAP, scheduleId: SCHEDULE, fromUserId: A, toUserId: to, startsAt: new Date(MONDAY + 2 * DAY), endsAt: new Date(MONDAY + 3 * DAY), status: 'pending', createdAt: new Date(NOW - DAY), decidedAt: null });
+    const act = (verb: 'accept' | 'decline' | 'cancel', user: string, swapId = SWAP) => call(base, `/api/v1/swap-requests/${swapId}/${verb}`, { method: 'POST', user });
+    const nothingWritten = (): void => expect([scene.inserted, scene.closed, scene.outbox, audits]).toEqual([[], [], [], []]);
+
+    it('a limited person asked accepts: the override is theirs, both are told, audited', async () => {
+      scene.schedule = rotation();
+      scene.swap = askedOf(LIMITED);
+      const answer = await act('accept', LIMITED);
+      expect(answer.status).toBe(200);
+      expect(answer.body).toMatchObject({ id: SWAP, status: 'accepted', to_user_id: LIMITED });
+      expect(scene.inserted).toEqual([expect.objectContaining({ kind: 'swap', userId: LIMITED, swapId: SWAP, createdBy: LIMITED, startsAt: new Date(MONDAY + 2 * DAY), endsAt: new Date(MONDAY + 3 * DAY) })]);
+      expect(scene.outbox).toEqual([
+        expect.objectContaining({ event: 'oncall.swap.accepted', userId: A, requestId: SWAP }),
+        expect.objectContaining({ event: 'oncall.swap.accepted', userId: LIMITED, requestId: SWAP }),
+      ]);
+      expect(audits).toHaveLength(1);
+    });
+
+    it('a limited person asked declines, also one whose environments are gone: declined, no override, the person who asked is told', async () => {
+      scene.schedule = rotation();
+      for (const person of [LIMITED, LIMITED_GONE]) {
+        scene.swap = askedOf(person);
+        const answer = await act('decline', person);
+        expect(answer.status, person).toBe(200);
+        expect(answer.body).toMatchObject({ id: SWAP, status: 'declined', decided_at: iso(NOW) });
+        expect(scene.outbox.at(-1)).toEqual(expect.objectContaining({ event: 'oncall.swap.declined', userId: A }));
+      }
+      expect(scene.closed).toEqual(['declined', 'declined']);
+      expect(scene.inserted).toEqual([]);
+      expect(audits).toHaveLength(2);
+    });
+
+    it('any other limited member is refused as before (403 env_scope_denied), for a missing request alike: no oracle, nothing written', async () => {
+      scene.schedule = rotation();
+      scene.swap = askedOf(LIMITED);
+      const accepted = await act('accept', LIMITED_OTHER);
+      const declined = await act('decline', LIMITED_OTHER);
+      const missingAccept = await act('accept', LIMITED_OTHER, id(401));
+      const missingDecline = await act('decline', LIMITED_OTHER, id(401));
+      for (const answer of [accepted, declined, await act('accept', LIMITED_GONE), missingAccept, missingDecline]) {
+        expect([answer.status, errorCode(answer)]).toEqual([403, 'env_scope_denied']);
+      }
+      // the answer for a request addressed to another and for none at all is the same
+      expect(missingAccept.body).toEqual(accepted.body);
+      expect(missingDecline.body).toEqual(declined.body);
+      // the person asked of another request, too: their own request ids only
+      expect((await act('accept', LIMITED, id(401))).status).toBe(403);
+      nothingWritten();
+    });
+
+    it('asking and cancelling stay schedules.manage: a limited member may not, the person asked neither; a limited viewer may not answer', async () => {
+      scene.schedule = rotation();
+      scene.swap = askedOf(LIMITED);
+      const ask = await call(base, `/api/v1/schedules/${SCHEDULE}/swap-requests`, { method: 'POST', user: LIMITED, body: { to_user_id: B, starts_at: iso(MONDAY + 7 * DAY), ends_at: iso(MONDAY + 8 * DAY) } });
+      expect([ask.status, errorCode(ask)]).toEqual([403, 'env_scope_denied']);
+      const cancel = await act('cancel', LIMITED);
+      expect([cancel.status, errorCode(cancel)]).toEqual([403, 'env_scope_denied']);
+      scene.swap = askedOf(LIMITED_VIEWER);
+      for (const verb of ['accept', 'decline'] as const) {
+        const refused = await act(verb, LIMITED_VIEWER);
+        expect([refused.status, errorCode(refused)], verb).toEqual([403, 'forbidden']);
+      }
+      expect(scene.swaps).toEqual([]);
+      nothingWritten();
+    });
+
+    it('a member of every environment who is not the person asked gets what they got before: not_recipient, and 404 for none', async () => {
+      scene.schedule = rotation();
+      scene.swap = askedOf(LIMITED);
+      for (const [verb, user] of [['accept', ENGINEER], ['decline', ENGINEER], ['accept', A], ['decline', A]] as const) {
+        const refused = await act(verb, user);
+        expect([refused.status, errorCode(refused)], `${verb} ${user}`).toEqual([403, 'forbidden']);
+        expect(messageOf(refused)).toMatch(/^oncall\.swap\.not_recipient/);
+      }
+      for (const verb of ['accept', 'decline'] as const) expect((await act(verb, ENGINEER, id(401))).status, verb).toBe(404);
+      nothingWritten();
+    });
+
+    it('a request that is final already is 409 already_handled for the limited person asked; nothing written', async () => {
+      scene.schedule = rotation();
+      for (const status of ['accepted', 'declined', 'cancelled', 'expired'] as const) {
+        scene.swap = { ...askedOf(LIMITED), status, decidedAt: new Date(NOW - 1_000) };
+        for (const verb of ['accept', 'decline'] as const) {
+          const handled = await act(verb, LIMITED);
+          expect([handled.status, errorCode(handled)], `${status} ${verb}`).toEqual([409, 'invalid_state']);
+          expect(messageOf(handled)).toMatch(/^oncall\.swap\.already_handled/);
+        }
+      }
+      nothingWritten();
     });
   });
 });

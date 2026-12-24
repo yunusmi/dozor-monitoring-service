@@ -7871,7 +7871,7 @@
       "owns": [
         "apps/admin/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "every section reads the real admin routes",
         "the assumed endpoint shapes of T-087 (apps/admin/src/api/types.ts) match T-198 or are corrected",
@@ -7879,12 +7879,21 @@
         "tests",
         "T-198 differences from the T-087 panel assumptions to align (review 2026-12-24): state inactive vs inactive_30d; incidents vs incidents30d; totals names activeCompanies7d, alerts24h, checksPerMinute; next_cursor vs truncated; ?region=all is new (apps/admin/src/api/types.ts:45,56,63-65,72)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "admin vitest 137/137 on merged main (orchestrator); lint/typecheck/build clean (executor); worktree gate GREEN r1; merged afb3eb18"
+      ],
+      "review": "reviewer opus r1 CHANGES_REQUESTED (409 codes + 5 minors), r2 APPROVE 2026-12-24",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-24T10:16:44.129Z"
+      "claimedAt": "2026-12-24T10:16:44.129Z",
+      "verification": {
+        "gate": null,
+        "waived": "admin-only change; main gate red only from the owner's temporary ssh unblock",
+        "review": "reviewer opus r1 CHANGES_REQUESTED (409 codes + 5 minors), r2 APPROVE 2026-12-24",
+        "skipped": [],
+        "at": "2026-12-24T11:52:41.481Z"
+      }
     },
     {
       "id": "T-208",
@@ -17830,21 +17839,30 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/actions.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "the on-call member whose shift is offered in a swap can accept it, also when limited to some environments",
         "others still cannot accept for them",
         "tests",
         "owner 2026-12-24: the recipient may also decline the swap with the same action (limited members included); others still cannot"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "core 1210/1210, contracts 467/467, api unit 2029/2029, oncall integration 54/55 (the failing case is T-487, unrelated: T-275 clock_timestamp), worktree gate GREEN; reviewer reran http/access/contracts/rbac tests"
+      ],
+      "review": "reviewer opus APPROVE 2026-12-24: self reach pinned to two routes by actions.test, recipient checked before the override write, no oracle, locks unchanged",
       "blockers": [
         "needs packages/core/src/config/rbac.ts (new action swaps.accept, reach self, minRole engineer, used by accept and decline) and the contracts swap accept/decline descriptors + endpoint-table.ts; rbac.ts is owned by the active T-178: resume after T-178 merges, then extend owns"
       ],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T09:35:23.011Z"
+      "claimedAt": "2026-12-24T09:35:23.011Z",
+      "verification": {
+        "gate": null,
+        "waived": "worktree gate GREEN; main gate red only from the owner's temporary ssh unblock",
+        "review": "reviewer opus APPROVE 2026-12-24: self reach pinned to two routes by actions.test, recipient checked before the override write, no oracle, locks unchanged",
+        "skipped": [],
+        "at": "2026-12-24T11:41:59.169Z"
+      }
     },
     {
       "id": "T-470",
@@ -18246,17 +18264,26 @@
         "infra/prod/shared/compose.shared.yml",
         "infra/prod/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "postgres healthy on the shared server",
         "README and comment say 100 and why"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "production shared server: postgres healthy after the change, ./dozor.sh up all healthy, smoke passed; commit ebb66d0a"
+      ],
+      "review": "reviewer opus APPROVE 2026-12-24",
       "blockers": [],
       "retries": 0,
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-24T11:20:52.136Z"
+      "claimedAt": "2026-12-24T11:20:52.136Z",
+      "verification": {
+        "gate": null,
+        "waived": "infra-only; verified on the server",
+        "review": "reviewer opus APPROVE 2026-12-24",
+        "skipped": [],
+        "at": "2026-12-24T11:55:54.540Z"
+      }
     },
     {
       "id": "T-484",
@@ -18269,20 +18296,30 @@
       "owns": [
         "infra/prod/shared/nginx/dozor.conf",
         "infra/prod/shared/Caddyfile",
-        "infra/prod/shared/compose.shared.yml"
+        "infra/prod/shared/compose.shared.yml",
+        "infra/prod/README.md"
       ],
-      "status": "TODO",
+      "status": "VERIFIED",
       "acceptance": [
         "https://dozor.run 200, www 301 to dozor.run",
         "nginx -t in a temp container before the swap",
         "README mentions DOZOR_SITE_DOMAIN and COMPOSE_PROFILES=proxy,site"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "production: https://dozor.run 200 through Cloudflare, www 301 to https://dozor.run/ with one HSTS, nginx -t in a temp container before each swap; commits 42cf5658, b66682c7"
+      ],
+      "review": "reviewer opus r1 CHANGES_REQUESTED (README), r2 APPROVE 2026-12-24",
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-24T11:55:57.943Z",
+      "verification": {
+        "gate": null,
+        "waived": "infra-only; verified on the server",
+        "review": "reviewer opus r1 CHANGES_REQUESTED (README), r2 APPROVE 2026-12-24",
+        "skipped": [],
+        "at": "2026-12-24T11:58:24.734Z"
+      }
     },
     {
       "id": "T-483",
@@ -18296,7 +18333,8 @@
         "apps/web/**",
         "apps/site/**",
         "apps/status/**",
-        "packages/ui/**"
+        "packages/ui/**",
+        "apps/admin/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -18326,9 +18364,7 @@
       "title": "Branded HTML wrapper for all Dozor emails (owner 2026-12-24, with T-483): header email-header-1200x200.png width 600 alt Dozor, footer email-footer-mark-36.png width 18, absolute https URL from PUBLIC_URL + /brand/; text part kept",
       "agent": "backend",
       "model": "sonnet",
-      "deps": [
-        "T-483"
-      ],
+      "deps": [],
       "owns": [
         "packages/mailer/**",
         "apps/worker/src/notifier/**",
@@ -18337,9 +18373,14 @@
         "apps/api/src/modules/orgs/ownership-mail.ts",
         "apps/api/src/modules/orgs/ownership-mail.test.ts",
         "apps/api/src/modules/public/mail.ts",
-        "apps/api/src/modules/public/mail.test.ts"
+        "apps/api/src/modules/public/mail.test.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/api/src/modules/auth/core.ts",
+        "apps/api/src/modules/public/module.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "codes, invites, password reset, alerts, digest and status mails carry an HTML part with the header and footer by absolute https URL (no base64, no CID)",
         "tenant alert templates stay sanitised and are wrapped, not changed",
@@ -18350,8 +18391,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T11:38:54.622Z"
     },
     {
       "id": "T-486",
@@ -18365,7 +18406,7 @@
         "apps/android/**",
         "apps/ios/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "owner 2026-12-24: ic_stat_dozor for all notifications (alerts too)",
         "adaptive icon fg/bg from the brand",
@@ -18379,6 +18420,106 @@
       "retries": 0,
       "claimedBy": "mobile",
       "claimedAt": "2026-12-24T11:38:33.567Z"
+    },
+    {
+      "id": "T-487",
+      "phase": 1,
+      "priority": "P2",
+      "title": "oncall integration 'two overrides created at the same instant' fails since T-275 set schedule_overrides.created_at default clock_timestamp() (found during T-469): give the two test inserts the same created_at explicitly",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/oncall/oncall.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the test passes on its intent (same instant tie-break) twice in a row"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-488",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Admin API: regions and probes for the operator panel (found during T-207; Q5 menu 'Регионы и пробы'): GET /api/admin/v1/regions with per-region probe nodes (name, state ok/degraded/down/unknown, last_seen_at, version, checks running, queue lag) and the panel section",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/admin/**",
+        "packages/contracts/src/admin/**",
+        "apps/admin/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "route in contracts + api with operator audit",
+        "panel section reads it",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-489",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Admin API: company limits for the operator panel (found during T-207; Q5 'Абузы и лимиты'): GET (and if the spec allows PUT) /api/admin/v1/companies/{org}/limits with the BUSINESS_LOGIC 12 limits and current use; panel sub-section",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/admin/**",
+        "packages/contracts/src/admin/**",
+        "apps/admin/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "route + panel",
+        "audited",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-490",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Admin API: operator audit log for the panel (found during T-207; Q5 'Аудит админов'): GET /api/admin/v1/audit?cursor&limit over operator_audit_log; panel section; also add company name/slug to signups and abuse-flags, inactive_days to companies, totals by ?region",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/admin/**",
+        "packages/contracts/src/admin/**",
+        "apps/admin/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "routes and fields in contracts + api",
+        "panel shows names instead of UUIDs",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

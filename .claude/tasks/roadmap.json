@@ -18406,7 +18406,7 @@
         "apps/android/**",
         "apps/ios/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "owner 2026-12-24: ic_stat_dozor for all notifications (alerts too)",
         "adaptive icon fg/bg from the brand",
@@ -18414,12 +18414,21 @@
         "Android build and unit tests green",
         "iOS files added, build left for a Mac"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "Android assembleDemo/LiveDebug, unit tests demo 784 + live 704, lint 0 errors (executor, Gradle 8.13 matching the wrapper checksum); worktree gate GREEN; iOS not built (no Mac)"
+      ],
+      "review": "reviewer opus APPROVE 2026-12-24: vector geometry checked against the brand SVGs, safe zone, white-only status icon, valid asset catalogs",
       "blockers": [],
       "retries": 0,
       "claimedBy": "mobile",
-      "claimedAt": "2026-12-24T11:38:33.567Z"
+      "claimedAt": "2026-12-24T11:38:33.567Z",
+      "verification": {
+        "gate": null,
+        "waived": "native builds are outside the gate; Android built by the executor",
+        "review": "reviewer opus APPROVE 2026-12-24: vector geometry checked against the brand SVGs, safe zone, white-only status icon, valid asset catalogs",
+        "skipped": [],
+        "at": "2026-12-24T12:03:51.830Z"
+      }
     },
     {
       "id": "T-487",
@@ -18513,6 +18522,31 @@
         "routes and fields in contracts + api",
         "panel shows names instead of UUIDs",
         "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-491",
+      "phase": 1,
+      "priority": "P2",
+      "title": "iOS widgets and Live Activity still show the old eye.fill brand (found during T-486): WidgetViews.swift:16,109 and IncidentLiveActivityWidget.swift:158 LiveMark; the extensions need their own asset catalog (or shared resource) with the Signal D mark",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/ios/Widgets/**",
+        "apps/ios/LiveActivity/**",
+        "apps/ios/project.yml"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "widgets and Live Activity show the new mark",
+        "build on a Mac"
       ],
       "evidence": [],
       "review": null,

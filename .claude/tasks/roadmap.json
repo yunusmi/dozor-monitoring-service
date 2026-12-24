@@ -7468,10 +7468,14 @@
         "T-086"
       ],
       "owns": [
-        "packages/database/migrations/0003-1*",
-        "packages/database/src/models/admin/**"
+        "packages/database/**",
+        "infra/dev/**",
+        "infra/prod/postgres/**",
+        "infra/prod/compose.yml",
+        "infra/prod/environment.example",
+        "infra/prod/README.md"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every admin action has a table to be audited into",
         "cross-company reads return aggregates only and are reviewed SECURITY DEFINER functions with search_path",
@@ -7479,12 +7483,10 @@
       ],
       "evidence": [],
       "review": null,
-      "blockers": [
-        "Q-98 and Q-24: needs a new DB role (dozor_operator), a definer role for FORCE-RLS tables, and catalog/area/infra changes outside its owns before any migration; no code written (implementer report 2026-12-05)"
-      ],
+      "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-04T21:29:55.691Z"
+      "claimedAt": "2026-12-24T06:14:27.073Z"
     },
     {
       "id": "T-198",

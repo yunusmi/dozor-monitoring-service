@@ -22,6 +22,7 @@ import {
   TEST_COOLDOWN,
   EMAIL_TEST_TEXT,
   ProductionChannelTester,
+  renderTestPreview,
   pushTestPayload,
   TEST_ERRORS,
   TestCooldown,
@@ -279,6 +280,26 @@ describe('ProductionChannelTester email', () => {
 
 describe('the HTML part of the test mail (T-492)', () => {
   const ORIGIN = 'https://dozor.example.test';
+
+  it('renders the selected template with safe examples inside a labelled test, preserving the plain part', async () => {
+    const preview = renderTestPreview('<p>{{service.name}}: {{check.error}}</p>');
+    if (!preview) throw new Error('expected a preview');
+    expect(preview).toContain('gateway: HTTP 503 &lt;upstream timeout&gt;');
+    const m = mail();
+    const tester = new ProductionChannelTester({ env: { PUBLIC_URL: ORIGIN } }, { transport: m.transport });
+    const request = { type: 'email', channelId: CHANNEL, to: ['anna@example.com'], skipped: false, preview } as const;
+    expect(await tester.test(request, live())).toEqual({ ok: true, error: null });
+    const bodyHtml = textToHtml(EMAIL_TEST_TEXT.text) + preview;
+    expect(m.sent[0]?.message).toMatchObject({
+      ...EMAIL_TEST_TEXT,
+      html: brandedHtml({ origin: ORIGIN, lang: 'ru', title: EMAIL_TEST_TEXT.subject, bodyHtml }),
+    });
+    expect(testMailHtml(null, preview)).toBe(bodyHtml);
+  });
+
+  it('rejects empty or invalid previews and never passes through tenant scripts', () => {
+    for (const source of ['', '  ', '{{not.known}}', '<script>alert(1)</script>']) expect(renderTestPreview(source)).toBeNull();
+  });
 
   it('with PUBLIC_URL: the Dozor layout with absolute brand image URLs around the escaped text; the text part is unchanged', async () => {
     const m = mail();

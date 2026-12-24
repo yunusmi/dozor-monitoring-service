@@ -647,6 +647,35 @@ describe('channel test sends (T-333)', () => {
     expect(lines).not.toContain('-100700');
   });
 
+  it('an event test reads the tenant email template or the editor default; rejected requests never send', async () => {
+    const recipient = await createPerson(db);
+    await addMember(db, a, recipient, 'engineer');
+    await verified(recipient);
+    const channel = (name: string) => create({ type: 'email', name, config: { addresses: [recipient.email] } });
+    const preview = (id: string, event: string, who: Person = owner) => call(`/api/v1/channels/${id}/test?event=${event}`, who, { method: 'POST' });
+    const id = await channel('Event test');
+    const push = await pushChannel(a);
+    mailed.length = 0;
+    expect((await preview(id, 'unknown')).status).toBe(400);
+    expect((await preview(id, 'critical', viewer)).status).toBe(403);
+    expect((await preview(id, 'digest')).status).toBe(400);
+    expect((await preview(push, 'critical')).status).toBe(400);
+    expect(await testRows(push)).toEqual([]);
+    expect(mailed).toHaveLength(0);
+
+    const save = (org: Company, body: string) => db.tenant(org.orgId, (t) =>
+      t.query("INSERT INTO message_templates (org_id, event, channel, body) VALUES ($1, 'escalation', 'email', $2)", [org.orgId, body]),
+    );
+    await save(b, 'other-company');
+    expect((await preview(id, 'escalation')).body).toEqual({ ok: true, error: null });
+    expect(mailed[0]?.html).toContain('gateway');
+    expect(mailed[0]?.html).not.toContain('other-company');
+    await save(a, '<p>our-company {{check.error}}</p>');
+    expect((await preview(await channel('Saved event'), 'escalation')).body).toEqual({ ok: true, error: null });
+    expect(mailed[1]?.html).toContain('<p>our-company HTTP 503 &lt;upstream timeout&gt;</p>');
+    expect(mailed[1]?.text).toBe(mailed[0]?.text);
+  });
+
   it('email through the API: only the verified sign-in email of a member gets the test, a stranger never; the cooldown per channel; no address in the logs', async () => {
     const [vera, unverified, stranger] = await Promise.all([createPerson(db), createPerson(db), createPerson(db)]);
     await addMember(db, a, vera, 'engineer');

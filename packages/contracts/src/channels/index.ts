@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Email, NONE, Name, NoContent, SecretRef, Timestamp, USER, Uuid, defineEndpoint, list, obj, text, Url, type Mode } from '../common/index.ts';
+import { Email, NONE, Name, NotificationEvent, NoContent, SecretRef, Timestamp, USER, Uuid, defineEndpoint, list, obj, text, Url, type Mode } from '../common/index.ts';
 
 // Channel config per type. Secrets (bot token, HMAC key) are references, never values.
 const secretRef = (m: Mode) => obj(m, { secret: SecretRef.shape.secret });
@@ -78,7 +78,7 @@ export const channelsCreate = defineEndpoint({ ...NONE, id: 'channels.create', a
 export const channelsUpdate = defineEndpoint({ ...NONE, id: 'channels.update', action: 'integrations.manage', minRole: 'admin', method: 'PATCH', path: '/api/v1/channels/{id}', auth: USER, params: IdParams, body: UpdateChannelRequest, response: Channel, summary: 'Change a channel' });
 
 /** Send a test message */
-export const channelsTest = defineEndpoint({ ...NONE, id: 'channels.test', action: 'integrations.manage', minRole: 'admin', audited: false, idempotent: false, method: 'POST', path: '/api/v1/channels/{id}/test', auth: USER, params: IdParams, response: ChannelTestResult, status: 200, summary: 'Send a test message' });
+export const channelsTest = defineEndpoint({ ...NONE, id: 'channels.test', action: 'integrations.manage', minRole: 'admin', audited: false, idempotent: false, method: 'POST', path: '/api/v1/channels/{id}/test', auth: USER, params: IdParams, query: z.strictObject({ event: NotificationEvent.optional() }), response: ChannelTestResult, status: 200, summary: 'Send a test message' });
 
 /** Delivery counters of the last 24 hours, per channel and in total (T-345) */
 export const channelsDeliveryStats = defineEndpoint({ ...NONE, id: 'channels.deliveryStats', action: 'view', method: 'GET', path: '/api/v1/channels/delivery-stats', auth: USER, response: ChannelDeliveryStats, summary: 'Delivery counters of the channels' });

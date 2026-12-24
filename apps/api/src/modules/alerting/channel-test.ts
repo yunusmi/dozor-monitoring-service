@@ -13,14 +13,14 @@
 //    (`telegramRegisterError`: the token refused, Telegram unreachable); then the bot sends the fixed TELEGRAM_TEST_TEXT to the saved
 //    chat (telegram.ts sendTelegramTest). The shared Dozor bot sends nothing (T-372: TEST_ERRORS.sharedBot or chatUnconfirmed).
 //  - email (T-333): only to the addresses of the channel that are the verified sign-in email of a current member (memberSignInAddresses,
-//    read in step 1), with the fixed EMAIL_TEST_TEXT through the SMTP mailer of the process, once per channel per TEST_COOLDOWN.cooldownMs,
+//    read in step 1), with EMAIL_TEST_TEXT and an optional event preview through the SMTP mailer of the process, once per channel per TEST_COOLDOWN.cooldownMs,
 //    holding at most CHANNEL_TEST_MAIL_SLOTS sends of that mailer for all tests of the process together (T-446, CHANNEL_TEST_MAIL).
 //    T-492: with PUBLIC_URL the mail has the HTML part of a real alert mail of a built-in text (the Dozor layout, T-485,
 //    testMailHtml); without it, plain text only, as before.
 //  - push (T-333): an outbox row of source `channel_test` written in step 1 (queuePushTest); the worker sends it to the caller's own
 //    phones (apps/worker/src/notifier/channel-test). `ok: true` means the test was queued.
 import { randomUUID } from 'node:crypto';
-import { webhookCanonicalString } from '@dozor/core/notify';
+import { renderTemplate, SAMPLE_CONTEXT, webhookCanonicalString } from '@dozor/core/notify';
 import { signWebhook } from '@dozor/crypto/hmac';
 import type { Secret as Hidden } from '@dozor/crypto/redact';
 import {
@@ -36,7 +36,7 @@ import {
   runHttpCheck,
   systemClock,
 } from '@dozor/checkers/cloud';
-import { brandedTextHtml } from '@dozor/mailer/layout';
+import { brandedHtml, brandedTextHtml, textToHtml } from '@dozor/mailer/layout';
 import type { ProbeCaps } from '../../app/index.ts';
 import { authSettingsFromEnv } from '../auth/settings.ts';
 import { cloudProbeSettings } from '../checks/probe.ts';
@@ -69,7 +69,7 @@ export type TestRequest =
    * `to`: the addresses of the channel that are the verified sign-in email of a current member (memberSignInAddresses, step 1);
    * `skipped`: the channel has other addresses, which get no test.
    */
-  | { readonly type: 'email'; readonly channelId: string; readonly to: readonly string[]; readonly skipped: boolean }
+  | { readonly type: 'email'; readonly channelId: string; readonly to: readonly string[]; readonly skipped: boolean; readonly preview?: string }
   /** A push test is an outbox row written in step 1 (queuePushTest); the tester itself sends none. */
   | { readonly type: 'push'; readonly channelId: string };
 
@@ -252,11 +252,17 @@ export class TestMailShare {
   }
 }
 
-/** The test mail: fixed, Russian like every company channel (DECISIONS T-264), nothing of the company, the channel or the caller. */
+/** The plain text and subject: fixed, Russian like every company channel (DECISIONS T-264), nothing of the company, the channel or the caller. */
 export const EMAIL_TEST_TEXT = Object.freeze({
   subject: 'Dozor: тестовое письмо',
   text: 'Это тестовое письмо канала уведомлений Dozor. Если вы его получили, канал работает.\n\nВаш адрес указан в канале уведомлений компании, в которой вы состоите.\n',
 });
+
+/** Render the event on the same fictitious incident as the editor. A missing default (digest) cannot be previewed. */
+export function renderTestPreview(source: string): string | null {
+  const result = renderTemplate(source, SAMPLE_CONTEXT, { channel: 'email', timeZone: 'UTC', limit: 20_000, maxValueLength: 300 });
+  return result.ok && result.text.trim() !== '' ? result.text : null;
+}
 
 /** The body limit of the process mailer (mail/mailer.ts maxBodyBytes), as for the HTML of sign-in and subscription mail. */
 const MAX_HTML_BYTES = 100_000;
@@ -264,10 +270,15 @@ const MAX_HTML_BYTES = 100_000;
 /**
  * T-492: the HTML part of the test mail, the way the worker builds a real alert mail whose channel has no tenant template (worker
  * notifier/email alertHtml: the text as escaped paragraphs inside the Dozor layout of @dozor/mailer, T-485), so the test shows what an
- * alert looks like. The test mail is fixed and has no tenant template, so no tenant HTML (and no sanitiser) is involved. undefined
+ * alert looks like. Without an event, undefined
  * without a usable origin: the mail is plain text only.
  */
-export function testMailHtml(brandOrigin: string | null): string | undefined {
+export function testMailHtml(brandOrigin: string | null, preview?: string): string | undefined {
+  if (preview !== undefined) {
+    // The test notice stays visible even if the branding is unavailable. Only core-rendered HTML may follow it.
+    const bodyHtml = textToHtml(EMAIL_TEST_TEXT.text) + preview;
+    return brandedHtml({ origin: brandOrigin, lang: 'ru', title: EMAIL_TEST_TEXT.subject, bodyHtml, maxBytes: MAX_HTML_BYTES }) ?? bodyHtml;
+  }
   return brandedTextHtml({ origin: brandOrigin, lang: 'ru', title: EMAIL_TEST_TEXT.subject, text: EMAIL_TEST_TEXT.text, maxBytes: MAX_HTML_BYTES });
 }
 
@@ -463,8 +474,7 @@ export class ProductionChannelTester implements ChannelTester {
   readonly #mail: SmtpTransport | null;
   readonly #cooldown: TestCooldown;
   readonly #share: TestMailShare;
-  /** The HTML part of the test mail (testMailHtml), the same for every letter; undefined: plain text only. */
-  readonly #html: string | undefined;
+  readonly #brandOrigin: string | null;
   /** The refusal of a webhook address, naming the ports of this tester (webhook-ports.ts webhookRefusal). */
   readonly #refused: string;
 
@@ -476,7 +486,7 @@ export class ProductionChannelTester implements ChannelTester {
     // NODE_ENV=production without CLOUD_PROBE_DENY_CIDRS does not start (as the test runs of checks/probe.ts)
     const env = network.env ?? process.env;
     // only PUBLIC_URL is passed on: the other variables of the auth settings are the auth module's to judge
-    this.#html = testMailHtml(mail.brandOrigin !== undefined ? mail.brandOrigin : authSettingsFromEnv({ PUBLIC_URL: env['PUBLIC_URL'] }).publicUrl);
+    this.#brandOrigin = mail.brandOrigin !== undefined ? mail.brandOrigin : authSettingsFromEnv({ PUBLIC_URL: env['PUBLIC_URL'] }).publicUrl;
     const cloud = cloudProbeSettings(env);
     const ports = webhookPortsFromEnv(env);
     this.#refused = webhookRefusal(ports);
@@ -499,7 +509,7 @@ export class ProductionChannelTester implements ChannelTester {
       case 'telegram':
         return this.#telegram(request, signal);
       case 'email':
-        return this.#email(request.channelId, request.to, request.skipped, signal);
+        return this.#email(request, signal);
       default:
         // push: the row of the worker is written in step 1 (queuePushTest), nothing is sent from here
         return { ok: false, error: TEST_ERRORS.unsupported };
@@ -526,7 +536,7 @@ export class ProductionChannelTester implements ChannelTester {
    * cooldown of the channel is claimed and kept whatever the outcome (a server that refuses is not asked again at once). Nothing of a
    * failure is returned or logged but its class.
    */
-  async #email(channelId: string, to: readonly string[], skipped: boolean, signal: AbortSignal): Promise<TestResult> {
+  async #email({ channelId, to, skipped, preview }: Extract<TestRequest, { type: 'email' }>, signal: AbortSignal): Promise<TestResult> {
     if (to.length === 0) return { ok: false, error: TEST_ERRORS.emailNoMember };
     const mail = this.#mail;
     if (mail === null) return { ok: false, error: TEST_ERRORS.mailOff };
@@ -535,6 +545,7 @@ export class ProductionChannelTester implements ChannelTester {
     if (release === null) return { ok: false, error: TEST_ERRORS.mailBusy };
     try {
       if (!this.#cooldown.claim(channelId.toLowerCase())) return { ok: false, error: TEST_ERRORS.cooldown };
+      const html = testMailHtml(this.#brandOrigin, preview);
       for (const address of to) {
         if (stop.aborted) return { ok: false, error: TEST_ERRORS.timedOut };
         try {
@@ -543,7 +554,7 @@ export class ProductionChannelTester implements ChannelTester {
               to: address,
               subject: EMAIL_TEST_TEXT.subject,
               text: EMAIL_TEST_TEXT.text,
-              ...(this.#html === undefined ? {} : { html: this.#html }),
+              ...(html === undefined ? {} : { html }),
               messageId: `<dozor-test-${randomUUID()}@${mail.domain}>`,
               kind: 'notification',
             },

@@ -97,6 +97,10 @@ nothing is written but the outbox row of a push test (the contract: not audited,
   first send and kept whatever the outcome. Answers: `emailNoMember` (nothing sent, no cooldown taken), `mailOff` (no SMTP_URL),
   `cooldown`, `mailFailed` (refused or no answer), `emailSomeSkipped` (the members got it, the other addresses did not: `ok: false`,
   so the web shows why), `mailBusy` (no send of the share free within the 10 s: nothing sent, no cooldown taken), else `ok: true`.
+  The single email test accepts an optional `?event=critical` (any NotificationEvent). The API reads the saved template or the
+  caller's default as in templates.get inside step 1 and renders the editor's sample incident in UTC. The HTML follows the fixed
+  test notice. The subject and plain text stay fixed. A missing or invalid template (including an unsaved digest) or an event for
+  another channel type returns 400 before dispatch. Without an event, the single and bulk tests still use the fixed notice alone.
   The share (T-446): all channel tests of the process together hold at most `CHANNEL_TEST_MAIL_SLOTS` sends of the mailer (default 1
   of its 8, mail/shares.ts), a test holds one from its first letter to its last. So the e-mail channels of one test of every channel
   (`POST /channels/test`, up to 4 at once) take turns on that one send: each waits in a list of at most 16 within its own 10 s, and

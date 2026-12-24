@@ -9,6 +9,7 @@ import { uuidv7 } from '@dozor/database/client';
 import { ApiError, Ctx, callerOf, detached, LOGGER, type Logger, PROBE_SLOTS, type ProbeSlots, type RequestContext, Route } from '../../app/index.ts';
 import {
   type ChannelTester,
+  renderTestPreview,
   memberSignInAddresses,
   queuePushTest,
   TEST_CAPS,
@@ -32,6 +33,7 @@ import {
   routesRefusal,
 } from './channels-store.ts';
 import { type ChannelProbe, runChannelTests, TEST_ALL, TEST_ALL_CAPS, testAllAnswer } from './channels-test-all.ts';
+import { callerLocale, templateAnswer } from './templates.ts';
 import { tenantOf } from './access.ts';
 import { carryChatProof, chatConfirmed } from '../telegram/chat-proof.ts';
 import type { AlertingStore, ChannelRecord, ReferencedSecret, Tenant } from './store.ts';
@@ -144,10 +146,12 @@ export class ChannelsController {
     const t = tenantOf(ctx);
     const row = await this.store.findChannel(t, ctx.params.id, 'none');
     if (row === null) throw notFound();
+    const { event } = ctx.query;
+    if (event !== undefined && row.type !== 'email') throw new ApiError('validation_failed', 'only email tests take an event', { field: 'query.event' });
     this.slots.check(TEST_CAPS, t.orgId, callerOf(ctx.principal));
     const refs = secretRefsOf(plain(row.config));
     const secrets = refs.length === 0 ? new Map<string, ReferencedSecret>() : await this.store.lockSecrets(t, refs.map((r) => r.name));
-    const probe = await this.#probeOf(t, row, secrets, userOf(ctx));
+    const probe = await this.#probeOf(t, row, secrets, userOf(ctx), event);
     if (probe === null) throw notFound();
     return detached<TestResult>({
       caps: TEST_CAPS,
@@ -202,6 +206,7 @@ export class ChannelsController {
     row: ChannelRecord,
     secrets: ReadonlyMap<string, ReferencedSecret>,
     userId: string | null,
+    event?: RequestContext<typeof channelsTest>['query']['event'],
   ): Promise<((signal: AbortSignal) => Promise<TestResult>) | null> {
     const config = plain(row.config);
     const refs = secretRefsOf(config);
@@ -239,7 +244,16 @@ export class ChannelsController {
       case 'email': {
         const plan = await memberSignInAddresses(t, config);
         if (plan === null) return fixed({ ok: false, error: TEST_ERRORS.emailNoMember });
-        const request: TestRequest = { type: 'email', channelId: row.id, to: plan.to, skipped: plan.skipped };
+        // Read the same template as templates.get before the tenant transaction ends. The detached probe only gets safe HTML.
+        let preview: string | undefined;
+        if (event !== undefined) {
+          const stored = await this.store.findTemplate(t, event, 'email');
+          const locale = stored !== null || userId === null ? 'ru' : await callerLocale(t, userId);
+          const rendered = renderTestPreview(templateAnswer(event, 'email', stored, locale).body);
+          if (rendered === null) throw new ApiError('validation_failed', 'no usable email template for this event', { field: 'query.event' });
+          preview = rendered;
+        }
+        const request: TestRequest = { type: 'email', channelId: row.id, to: plan.to, skipped: plan.skipped, ...(preview === undefined ? {} : { preview }) };
         return (signal) => this.tester.test(request, signal);
       }
       case 'push': {

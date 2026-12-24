@@ -1,0 +1,70 @@
+# Caddy of the shared server (T-476, compose.shared.yml): the bridge between infra-nginx of server-infra and Dozor's web and status.
+# infra-nginx terminates TLS (Cloudflare Origin certificate) and proxies both names over plain HTTP to this container, `dozor-proxy`
+# on the external network infra-edge (nginx/dozor.conf). No certificates here, no published port, port 80 only.
+#
+# The client address, hop by hop (README.md, «Общий сервер (server-infra)»):
+#   - infra-nginx writes X-Forwarded-For with exactly ONE entry, its $remote_addr: the visitor after Cloudflare's real-IP, or the
+#     peer of a direct connection. Whatever the visitor or Cloudflare wrote is dropped there.
+#   - Here: X-Forwarded-For is believed only from a peer in DOZOR_EDGE_TRUSTED_CIDR (the infra-edge subnet; compose.shared.yml sets
+#     it, default 172.21.0.0/16). {client_ip} is that entry from such a peer, the socket address of anybody else. Caddy passes on
+#     exactly that one address: an appended chain would end in the address of infra-nginx, which web, the API and status do not trust.
+#   - web (trusts nothing, appends this container's .20 for the API, whose TRUSTED_PROXIES name .20) and status (STATUS_TRUSTED_PROXIES
+#     = .20) both find the visitor as the nearest entry that is not a trusted proxy.
+#
+# HSTS (T-435) as in ../caddy/Caddyfile: one year for exactly the two names, no includeSubDomains, no preload; `>` replaces what the
+# app answered. infra-nginx replaces it again with the same value, so the visitor gets exactly one header.
+# X-Forwarded-Proto is https: the only way in from outside is HTTPS at infra-nginx. web and status set HSTS by it (status believes it
+# only from .20, this container).
+#
+# Upstreams by their fixed front addresses (compose.yml: .10 web, .11 status), never by service name: this container is also on
+# infra-edge, where other projects may have a `web` or `status` of their own, and Docker's DNS gives no order between networks. The
+# panel's cookies must never reach a foreign container. DOZOR_FRONT_PREFIX comes from compose.shared.yml with compose.yml's default.
+# (Compose also gives this container its service name `proxy` as an alias on infra-edge; it cannot be switched off there, and
+# infra-nginx reaches it only as dozor-proxy.)
+#
+# Logs: no access log (URLs carry tokens: heartbeat pings, reset links, subscription links). The error log of a failed request names
+# its request; the URI and the headers are cut out of every log entry below, so no token reaches `docker logs` either.
+{
+	auto_https off
+	servers {
+		trusted_proxies static {$DOZOR_EDGE_TRUSTED_CIDR}
+		# the right-most entry that is not a trusted proxy (infra-nginx sends one entry; this never takes a visitor-written one)
+		trusted_proxies_strict
+		client_ip_headers X-Forwarded-For
+	}
+	log default {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+			}
+		}
+	}
+}
+
+http://{$DOZOR_APP_DOMAIN} {
+	encode zstd gzip
+	header >Strict-Transport-Security "max-age=31536000"
+	# web serves the panel and passes /api/, /public/, /ws and /agent on to the API (WebSocket included); the Host stays as sent
+	reverse_proxy {$DOZOR_FRONT_PREFIX}.10:8080 {
+		header_up X-Forwarded-For {client_ip}
+		header_up X-Forwarded-Proto https
+	}
+}
+
+http://{$DOZOR_STATUS_DOMAIN} {
+	encode zstd gzip
+	header >Strict-Transport-Security "max-age=31536000"
+	# the status app reads the visitor's Host header (never X-Forwarded-Host); Caddy passes it through unchanged
+	reverse_proxy {$DOZOR_FRONT_PREFIX}.11:4321 {
+		header_up X-Forwarded-For {client_ip}
+		header_up X-Forwarded-Proto https
+	}
+}
+
+# any other name (infra-nginx sends only the two above)
+:80 {
+	respond 421
+}

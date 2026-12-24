@@ -1,0 +1,227 @@
+# Dozor on the shared server of server-infra (T-476): an override applied on top of compose.yml. dozor.sh adds it when the
+# environment file says
+#   DOZOR_COMPOSE_OVERRIDE=shared/compose.shared.yml
+# README.md, «Общий сервер (server-infra)», is the runbook. Relative paths below are relative to infra/prod, the directory of
+# compose.yml (the first -f). Needs Docker Compose 2.24+ for !reset / !override (the server has 5.x).
+#
+# What changes against compose.yml:
+# - a memory limit on every service, one-shot jobs included, and small-RAM settings of postgres, rabbitmq, redis and the Node apps;
+# - proxy (Caddy) is the bridge to infra-nginx of server-infra: always on (the profile is reset, COMPOSE_PROFILES does not matter for
+#   it), container name dozor-proxy on the external network infra-edge, still at .20 in front, plain HTTP for both names
+#   (shared/Caddyfile), no published port. infra-nginx terminates TLS and reaches it by name (shared/nginx/dozor.conf);
+# - no service publishes a port on anything but 127.0.0.1: web (for ./dozor.sh smoke from the server), admin and site when enabled.
+#   DOZOR_BIND is ignored here: 0.0.0.0 would open them to the internet past ufw;
+# - the healthchecks of api, web and status are a bash /dev/tcp probe instead of a second Node process (`node -e fetch` every 15 s
+#   took about 22 MiB more in the same memory cgroup; the probe about 2 MiB, measured on the images).
+#
+# Memory budget (limits; a small server with 1 vCPU and about 1.7 GB free for Dozor):
+#   service    limit  what fits inside
+#   postgres    448M  shared_buffers 128MB, effective_cache_size 256MB, work_mem 4MB, maintenance_work_mem 32MB, 60 connections
+#                     (API 10+10, worker 10+10, migrate, backup, health, rotate-key), 4 TimescaleDB background workers, no parallel
+#                     query, no JIT
+#   rabbitmq    320M  vm_memory_high_watermark.absolute 192MiB (publishers block above it); idle RSS about 135MB
+#   redis        64M  maxmemory 32mb (DOZOR_REDIS_MAXMEMORY, noeviction) plus room for the AOF rewrite fork
+#   api         256M  V8 old space 160MB
+#   worker      256M  V8 old space 144MB; WORKER_PREFETCH 4 (a check body is up to 10 MiB, outside the V8 heap)
+#   web          96M  V8 old space 32MB (about 22MB in use; `./dozor.sh smoke` runs one more Node here, about +23MB at peak)
+#   status      128M  V8 old space 64MB (about 37MB in use)
+#   backup       64M  pg_dump / pg_restore client
+#   proxy        48M  Caddy
+#   total      1680M  (about 1.64 GiB) of the services that keep running
+#   one-shot jobs at every `up`: certs 64M, rabbitmq-init 160M, migrate 320M. On an update they run while the OLD api and worker
+#   still run, so the limits add up to about 2.1 GiB for that minute; they use well below their limits, but update in a quiet hour.
+#   optional profiles: admin 96M, site 96M
+# Swap: a limit caps RAM only; Docker lets a container swap up to the same amount again. A container above its limit is killed by
+# the kernel and restarted by Docker (restart: unless-stopped); `docker inspect --format '{{.State.OOMKilled}}' dozor-<service>-1`
+# shows it, the peak of each container is /sys/fs/cgroup/memory.peak inside it (README.md: measure after a day). Raise a limit here,
+# not in compose.yml, and keep the heap flags below it.
+
+x-mem: &mem
+  deploy:
+    resources:
+      limits:
+        memory: 64M
+
+services:
+  certs:
+    <<: *mem
+
+  postgres:
+    deploy:
+      resources:
+        limits:
+          memory: 448M
+    # The command of compose.yml (the first block, keep it equal) and the small-RAM settings. A list in an override replaces the
+    # list of compose.yml, so all of it is repeated here.
+    command:
+      - postgres
+      - -c
+      - max_connections=60
+      - -c
+      - listen_addresses=*
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/certs/server/server.crt
+      - -c
+      - ssl_key_file=/certs/server/server.key
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - hba_file=/etc/dozor/postgres/pg_hba.conf
+      # ---- small RAM (T-476) ----
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=256MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - autovacuum_max_workers=2
+      - -c
+      - max_worker_processes=8
+      - -c
+      - timescaledb.max_background_workers=4
+      - -c
+      - max_parallel_workers=1
+      - -c
+      - max_parallel_workers_per_gather=0
+      - -c
+      - max_parallel_maintenance_workers=0
+      - -c
+      - jit=off
+    shm_size: 192m
+
+  redis:
+    <<: *mem
+    environment:
+      REDIS_MAXMEMORY: ${DOZOR_REDIS_MAXMEMORY:-32mb}
+
+  rabbitmq:
+    deploy:
+      resources:
+        limits:
+          memory: 320M
+    volumes:
+      # loaded after 90-dozor.conf: its absolute watermark replaces the relative one there
+      - ./shared/rabbitmq-memory.conf:/etc/rabbitmq/conf.d/95-shared-memory.conf:ro
+
+  rabbitmq-init:
+    deploy:
+      resources:
+        limits:
+          memory: 160M
+
+  migrate:
+    deploy:
+      resources:
+        limits:
+          memory: 320M
+    environment:
+      NODE_OPTIONS: --max-old-space-size=192
+
+  api:
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    environment:
+      - NODE_OPTIONS=--max-old-space-size=160
+    # compose.yml's probe as a bash /dev/tcp request (no second Node in this cgroup): the status line of the openapi document is 200
+    healthcheck:
+      test: ['CMD', 'bash', '-c', 'exec 3<>/dev/tcp/127.0.0.1/3000 && printf ''GET /api/v1/openapi.json HTTP/1.0\r\nHost: localhost\r\n\r\n'' >&3 && read -r -t 4 _ code _ <&3 && [ "$$code" = 200 ]']
+
+  worker:
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    environment:
+      - NODE_OPTIONS=--max-old-space-size=144
+      # check runs in flight per location (1..256; compose.yml default 16): each holds up to 10 MiB of response body
+      - WORKER_PREFETCH=${WORKER_PREFETCH:-4}
+
+  web:
+    deploy:
+      resources:
+        limits:
+          memory: 96M
+    environment:
+      NODE_OPTIONS: --max-old-space-size=32
+    # loopback only, whatever DOZOR_BIND says: ./dozor.sh smoke checks the panel here; visitors come through dozor-proxy
+    ports: !override
+      - '127.0.0.1:${DOZOR_WEB_PORT:-8080}:8080'
+    # compose.yml's probe (GET / is 200) as a bash /dev/tcp request
+    healthcheck:
+      test: ['CMD', 'bash', '-c', 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf ''GET / HTTP/1.0\r\nHost: localhost\r\n\r\n'' >&3 && read -r -t 4 _ code _ <&3 && [ "$$code" = 200 ]']
+
+  status:
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+    environment:
+      - NODE_OPTIONS=--max-old-space-size=64
+    # compose.yml's probe (GET / is the app's own 404 page: any status below 500) as a bash /dev/tcp request
+    healthcheck:
+      test: ['CMD', 'bash', '-c', 'exec 3<>/dev/tcp/127.0.0.1/4321 && printf ''GET / HTTP/1.0\r\nHost: localhost\r\n\r\n'' >&3 && read -r -t 4 _ code _ <&3 && [ "$$code" -lt 500 ]']
+
+  admin:
+    deploy:
+      resources:
+        limits:
+          memory: 96M
+    environment:
+      NODE_OPTIONS: --max-old-space-size=32
+    ports: !override
+      - '127.0.0.1:${DOZOR_ADMIN_PORT:-8082}:8080'
+
+  site:
+    deploy:
+      resources:
+        limits:
+          memory: 96M
+    environment:
+      NODE_OPTIONS: --max-old-space-size=32
+    ports: !override
+      - '127.0.0.1:${DOZOR_SITE_PORT:-8083}:8080'
+
+  backup:
+    <<: *mem
+
+  proxy:
+    # always on in this mode: the only way in for both names
+    profiles: !reset []
+    container_name: dozor-proxy
+    deploy:
+      resources:
+        limits:
+          memory: 48M
+    environment:
+      DOZOR_APP_DOMAIN: ${DOZOR_APP_DOMAIN:?set DOZOR_APP_DOMAIN (app.dozor.run) in the environment file}
+      DOZOR_STATUS_DOMAIN: ${DOZOR_STATUS_DOMAIN:?set DOZOR_STATUS_DOMAIN (status.dozor.run) in the environment file}
+      # the peers whose X-Forwarded-For Caddy believes: infra-edge, where infra-nginx lives (its address there is not fixed)
+      DOZOR_EDGE_TRUSTED_CIDR: ${DOZOR_EDGE_TRUSTED_CIDR:-172.21.0.0/16}
+      # Caddy reaches web and status by their fixed front addresses (.10, .11), never by service name (shared/Caddyfile)
+      DOZOR_FRONT_PREFIX: ${DOZOR_FRONT_PREFIX:-172.29.73}
+      DOZOR_ACME_EMAIL: ''
+    # infra-nginx terminates TLS: nothing is published here (80 and 443 of the server belong to infra-nginx)
+    ports: !reset []
+    volumes: !override
+      - ./shared/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    networks:
+      front:
+        ipv4_address: ${DOZOR_FRONT_PREFIX:-172.29.73}.20
+      edge: {}
+
+networks:
+  # the network of infra-nginx, made by server-infra (docker-compose.yml there: infra-edge)
+  edge:
+    external: true
+    name: infra-edge

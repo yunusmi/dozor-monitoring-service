@@ -3,12 +3,15 @@
 # environment file, so no command can forget them.
 #   DOZOR_PROJECT   compose project name (default dozor)
 #   DOZOR_ENV_FILE  environment file (default infra/prod/environment next to this script)
+#   DOZOR_COMPOSE_OVERRIDE (in the environment file) one more compose file on top of compose.yml, a path inside this directory,
+#                   e.g. shared/compose.shared.yml (the shared server of server-infra, README.md); empty: compose.yml alone
 #
 #   build                     build all images with the tag of the current commit; prints the DOZOR_VERSION to set
 #                             (local names dozor/<target>: DOZOR_IMAGE_PREFIX stays empty)
 #   pull                      pull the images of CI (DOZOR_IMAGE_PREFIX, e.g. ghcr.io/<owner>/dozor-) of DOZOR_VERSION; needs
 #                             `docker login ghcr.io` once (README.md, "Образы из CI")
-#   check                     the environment file: present, private, every secret set, passwords hex, image prefix
+#   check                     the environment file: present, private, every secret set, passwords hex, image prefix; with
+#                             DOZOR_COMPOSE_OVERRIDE also that the override is a file here and merges with compose.yml
 #   up                        start or update everything (certs, migrations, apps); waits until healthy
 #   down                      stop and remove the containers (volumes and data stay)
 #   ps | logs [service...]    state and logs (logs -f --tail 200)
@@ -32,12 +35,47 @@ project=${DOZOR_PROJECT:-dozor}
 envfile=${DOZOR_ENV_FILE:-$here/environment}
 
 dc() {
-  docker compose -p "$project" -f "$here/compose.yml" --env-file "$envfile" "$@"
+  # an invalid DOZOR_COMPOSE_OVERRIDE stops every command: never run without the override the file asks for
+  extra=$(override) || exit 1
+  if [ -n "$extra" ]; then
+    docker compose -p "$project" -f "$here/compose.yml" -f "$extra" --env-file "$envfile" "$@"
+  else
+    docker compose -p "$project" -f "$here/compose.yml" --env-file "$envfile" "$@"
+  fi
 }
 
 value() {
-  # the value of one variable of the environment file (last assignment wins, quotes removed); never printed by the callers
-  sed -n "s/^$1=//p" "$envfile" | tail -n 1 | sed "s/^'\(.*\)'$/\1/; s/^\"\(.*\)\"$/\1/"
+  # the value of one variable of the environment file (last assignment wins, quotes removed); never printed by the callers.
+  # `export NAME=value` counts too: docker compose reads that form of the line, so this script must not miss it.
+  sed -n "s/^\(export[[:space:]][[:space:]]*\)\{0,1\}$1=//p" "$envfile" | tail -n 1 | sed "s/^'\(.*\)'$/\1/; s/^\"\(.*\)\"$/\1/"
+}
+
+# The absolute path of the override file of DOZOR_COMPOSE_OVERRIDE, or nothing when it is empty (or there is no environment file).
+# Only a regular file inside this directory: a relative path of plain names (no leading /, no segment starting with a dot, so no ..),
+# ending in .yml or .yaml, not compose.yml itself, and no symbolic link on the way out of the directory.
+override() {
+  [ -f "$envfile" ] || return 0
+  rel=$(value DOZOR_COMPOSE_OVERRIDE)
+  [ -n "$rel" ] || return 0
+  if ! printf '%s\n' "$rel" | grep -Eqx '([A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.ya?ml' || [ "$rel" = compose.yml ]; then
+    echo "DOZOR_COMPOSE_OVERRIDE: a compose file inside $here, given relative to it, e.g. shared/compose.shared.yml" >&2
+    return 1
+  fi
+  file="$here/$rel"
+  if [ ! -f "$file" ] || [ -L "$file" ]; then
+    echo "DOZOR_COMPOSE_OVERRIDE: no regular file $file" >&2
+    return 1
+  fi
+  base=$(cd "$here" && pwd -P)
+  dir=$(cd "$(dirname "$file")" && pwd -P)
+  case "$dir/" in
+    "$base"/*) ;;
+    *)
+      echo "DOZOR_COMPOSE_OVERRIDE: $rel leads out of $here" >&2
+      return 1
+      ;;
+  esac
+  printf '%s\n' "$dir/$(basename "$file")"
 }
 
 check() {
@@ -69,6 +107,13 @@ check() {
   if ! valid_prefix "$(value DOZOR_IMAGE_PREFIX)"; then
     echo "DOZOR_IMAGE_PREFIX: empty (local images of ./dozor.sh build) or a registry and a path ending in / or -, lowercase," \
       "e.g. ghcr.io/<owner>/dozor-" >&2
+    bad=1
+  fi
+  if ! extra=$(override); then
+    bad=1
+  elif [ -n "$extra" ] && [ "$bad" = 0 ] && ! dc config --quiet; then
+    # the files must merge, and the variables the override requires must be set (compose names the missing one)
+    echo "DOZOR_COMPOSE_OVERRIDE: compose.yml with $extra does not make a valid configuration (message above)" >&2
     bad=1
   fi
   [ "$bad" = 0 ] || exit 1
@@ -270,7 +315,7 @@ SQL
     dc "$@"
     ;;
   *)
-    sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

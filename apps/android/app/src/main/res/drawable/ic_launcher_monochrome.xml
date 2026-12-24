@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed (monochrome) launcher icon, Android 13+: the foreground mark without colour and glow; the system reads alpha only. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Same placement as ic_launcher_foreground: translate(54 54) scale(1.1) translate(-33 -32) -->
+    <group
+        android:pivotX="33"
+        android:pivotY="32"
+        android:scaleX="1.1"
+        android:scaleY="1.1"
+        android:translateX="21"
+        android:translateY="22">
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="4.5"
+            android:strokeLineJoin="round"
+            android:pathData="M20,14H30A18,18 0,0 1,30 50H20Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M24.5,32a5.5,5.5 0,1 0,11 0a5.5,5.5 0,1 0,-11 0" />
+    </group>
+</vector>

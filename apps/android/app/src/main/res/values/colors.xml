@@ -2,7 +2,6 @@
 <resources>
     <color name="dozor_window_bg">#FF161826</color>
     <color name="dozor_icon_bg">#FF161826</color>
-    <color name="dozor_icon_fg">#FF9184D9</color>
     <color name="dozor_widget_surface">#FF232532</color>
     <color name="dozor_widget_text">#FFE9E9ED</color>
     <color name="dozor_widget_muted">#FF9397AB</color>

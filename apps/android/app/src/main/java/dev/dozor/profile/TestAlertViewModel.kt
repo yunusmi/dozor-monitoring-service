@@ -60,7 +60,7 @@ class TestAlertDevice(context: Context) {
         val launch = app.packageManager.getLaunchIntentForPackage(app.packageName)
             ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val notification = NotificationCompat.Builder(app, AlertChannel.CRITICAL.id)
-            .setSmallIcon(R.drawable.ph_bell_ringing)
+            .setSmallIcon(R.drawable.ic_stat_dozor)
             .setContentTitle(app.getString(R.string.test_notification_title))
             .setContentText(app.getString(R.string.test_notification_body))
             .setCategory(NotificationCompat.CATEGORY_ALARM)

@@ -126,7 +126,7 @@ export const ENDPOINT_TABLE: readonly string[] = [
   "channels.list GET /api/v1/channels auth=S+B resp=200:application/json role=viewer action=view flags=--- p-q-b- r341d79cc",
   "channels.create POST /api/v1/channels auth=S+B resp=201:application/json role=admin action=integrations.manage flags=IRA p-q-bf25f830e rb979d2c8",
   "channels.update PATCH /api/v1/channels/{id} auth=S+B resp=200:application/json role=admin action=integrations.manage flags=--A p604dbe33q-b17e888ee rb979d2c8",
-  "channels.test POST /api/v1/channels/{id}/test auth=S+B resp=200:application/json role=admin action=integrations.manage flags=--- p604dbe33q-b- rf4b4afa7",
+  "channels.test POST /api/v1/channels/{id}/test auth=S+B resp=200:application/json role=admin action=integrations.manage flags=--- p604dbe33q5f9f0026b- rf4b4afa7",
   "channels.deliveryStats GET /api/v1/channels/delivery-stats auth=S+B resp=200:application/json role=viewer action=view flags=--- p-q-b- rc6d591f5",
   "channels.delete DELETE /api/v1/channels/{id} auth=S+B resp=204:application/json role=admin action=integrations.manage flags=--A p604dbe33q-b- r-",
   "channels.testAll POST /api/v1/channels/test auth=S+B resp=200:application/json role=admin action=integrations.manage flags=--- p-q-b- r9ca76e61",

@@ -18605,7 +18605,8 @@
         "apps/web/src/features/alerting/**",
         "packages/core/src/notify/sample.ts",
         "packages/core/src/notify/index.ts",
-        "packages/contracts/src/channels/**"
+        "packages/contracts/src/channels/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

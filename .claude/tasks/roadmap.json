@@ -17869,7 +17869,8 @@
       "deps": [],
       "owns": [
         ".github/workflows/harness.yml",
-        ".github/workflows/ci.yml"
+        ".github/workflows/ci.yml",
+        "packages/checkers/src/node/shared/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

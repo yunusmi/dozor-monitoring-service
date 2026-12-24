@@ -7,7 +7,7 @@
 # What changes against compose.yml:
 # - a memory limit on every service, one-shot jobs included, and small-RAM settings of postgres, rabbitmq, redis and the Node apps;
 # - proxy (Caddy) is the bridge to infra-nginx of server-infra: always on (the profile is reset, COMPOSE_PROFILES does not matter for
-#   it), container name dozor-proxy on the external network infra-edge, still at .20 in front, plain HTTP for both names
+#   it), container name dozor-proxy on the external network infra-dozor, still at .20 in front, plain HTTP for both names
 #   (shared/Caddyfile), no published port. infra-nginx terminates TLS and reaches it by name (shared/nginx/dozor.conf);
 # - no service publishes a port on anything but 127.0.0.1: web (for ./dozor.sh smoke from the server), admin and site when enabled.
 #   DOZOR_BIND is ignored here: 0.0.0.0 would open them to the internet past ufw;
@@ -210,8 +210,7 @@ services:
       DOZOR_STATUS_DOMAIN: ${DOZOR_STATUS_DOMAIN:?set DOZOR_STATUS_DOMAIN (status.dozor.run) in the environment file}
       # the landing (profile site); the default never matches a real name, so without it the block is inert
       DOZOR_SITE_DOMAIN: ${DOZOR_SITE_DOMAIN:-site.invalid}
-      # the peers whose X-Forwarded-For Caddy believes: infra-edge, where infra-nginx lives (its address there is not fixed)
-      DOZOR_EDGE_TRUSTED_CIDR: ${DOZOR_EDGE_TRUSTED_CIDR:-172.21.0.0/16}
+      # Caddy trusts only the pinned nginx address on infra-dozor (shared/Caddyfile).
       # Caddy reaches web and status by their fixed front addresses (.10, .11), never by service name (shared/Caddyfile)
       DOZOR_FRONT_PREFIX: ${DOZOR_FRONT_PREFIX:-172.29.73}
       DOZOR_ACME_EMAIL: ''
@@ -227,7 +226,7 @@ services:
       edge: {}
 
 networks:
-  # the network of infra-nginx, made by server-infra (docker-compose.yml there: infra-edge)
+  # the network of infra-nginx, made by server-infra (docker-compose.yml there: infra-dozor)
   edge:
     external: true
-    name: infra-edge
+    name: infra-dozor

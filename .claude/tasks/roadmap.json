@@ -18314,7 +18314,8 @@
         "apps/web/**",
         "apps/site/**",
         "apps/status/**",
-        "packages/ui/**"
+        "packages/ui/**",
+        "apps/admin/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

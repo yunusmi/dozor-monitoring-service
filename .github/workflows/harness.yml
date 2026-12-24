@@ -26,5 +26,7 @@ jobs:
         with:
           # the Node of the repository (.nvmrc, the minimum of "engines" in package.json)
           node-version-file: .nvmrc
+          # the harness tests need no packages; without this, setup-node v5 reads packageManager and looks for pnpm
+          package-manager-cache: false
       - name: Harness tests
         run: node --test .claude/hooks/tests/*.test.mjs scripts/harness/tests/*.test.mjs

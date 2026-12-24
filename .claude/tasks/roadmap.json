@@ -7509,7 +7509,7 @@
         ".github/workflows/ci.yml",
         "infra/prod/dozor.sh"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every admin action has a table to be audited into",
         "cross-company reads return aggregates only and are reviewed SECURITY DEFINER functions with search_path",

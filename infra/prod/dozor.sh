@@ -374,6 +374,22 @@ SQL
     ;;
   compose)
     shift
+    # CLI pull flags take precedence over the per-service policy. Keep it even for the compose pass-through.
+    if ! valid_prefix "${DOZOR_IMAGE_PREFIX:-}"; then
+      echo "invalid DOZOR_IMAGE_PREFIX: see ./dozor.sh check" >&2
+      exit 1
+    fi
+    if [ -n "$pullnever" ]; then
+      for arg do
+        case "$arg" in
+          --) break ;;
+          --pull | --pull=* | --policy | --policy=*)
+            echo "build mode: compose pull policy cannot be overridden; use ./dozor.sh build" >&2
+            exit 1
+            ;;
+        esac
+      done
+    fi
     dc "$@"
     ;;
   *)

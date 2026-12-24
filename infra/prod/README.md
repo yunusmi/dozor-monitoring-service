@@ -511,7 +511,7 @@ cd infra/prod
 (12 символов коммита) после открытия исходников известен всем: владелец пространства `dozor` на Docker Hub мог бы подсунуть образ,
 которого нет на сервере. Поэтому при пустом `DOZOR_IMAGE_PREFIX` (или `dozor/`) `dozor.sh` добавляет к каждой команде compose
 (`up`, `run`, разовые `migrate`, зависимости `run`, `./dozor.sh compose ...`) ещё один файл, последним после `DOZOR_COMPOSE_OVERRIDE`:
-временный, с `pull_policy: never` для семи служб Dozor (`compose pull` их пропускает). Перед `up`, `migrate`, `db-roles`,
+временный, с `pull_policy: never` для семи служб Dozor (`compose pull` их пропускает). В этом режиме `./dozor.sh compose` отклоняет параметры `--pull` и `--policy`, чтобы сохранить запрет скачивания. Перед `up`, `migrate`, `db-roles`,
 `renew-certs`, `rotate-key` и `restore` в базу `dozor` скрипт проверяет, что все образы Dozor включённых профилей есть на сервере;
 если нет — останавливается с ошибкой до любых изменений и называет образ и `./dozor.sh build`. Сторонние образы (TimescaleDB, Redis,
 RabbitMQ, Caddy) скачиваются, как раньше, при отсутствии: они закреплены по digest, и в обоих режимах скрипт отказывается запускать

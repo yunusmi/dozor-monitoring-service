@@ -110,13 +110,15 @@ export function PolicyEditor({ source, row, canEdit, companyData, now, onBack }:
       setNotice(t('saved', { name: result.name }));
       await client.invalidateQueries({ queryKey: listKey });
     },
-    onError: async (error) => {
+    onError: (error) => {
       action.settle(error);
       const next = readServerProblem(error);
       setProblem(next);
       setRefused(next === 'binding' ? refusedBinding(error) : null);
-      // an unknown outcome: it may be saved already, so refresh the list instead of guessing
-      if (next === 'unknown') await client.invalidateQueries({ queryKey: listKey });
+      // an unknown outcome: it may be saved already, so refresh the list instead of guessing (the draft is the editor's own state, the
+      // list read does not touch it). Not awaited (T-462): an awaited onError keeps the mutation pending, so the save would stay busy
+      // («Сохраняем…») and refuse a retry for the whole re-read.
+      if (next === 'unknown') void client.invalidateQueries({ queryKey: listKey });
     },
   });
 

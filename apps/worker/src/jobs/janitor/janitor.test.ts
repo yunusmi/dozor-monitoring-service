@@ -58,11 +58,15 @@ function fake(answer: Answer): { db: JanitorDatabases; calls: Call[] } {
   return { calls, db: { system: (fn) => run('system', fn), tenant: (orgId, fn) => run(orgId, fn) } };
 }
 
+/** The delete of deleteExpiredSignups (T-461): one statement that answers the count it deleted, never rows. */
+const isSignupsDelete = (sql: string): boolean => /DELETE FROM org_signups/.test(sql);
+
 /** Clock, the given companies and environments, the audit rows written as asked; every other statement deletes nothing. */
 const base =
   (companies: readonly string[], envs: readonly Row[] = []): Answer =>
   (call) => {
     if (call.sql === CLOCK_SQL) return [{ now_at: new Date(NOW) }];
+    if (isSignupsDelete(call.sql)) return [{ n: 0 }];
     if (call.sql === COMPANIES_SQL) return companies.map((id) => ({ id }));
     if (call.sql === ARCHIVED_ENVS_SQL) return [...envs];
     if (call.sql === AUDIT_PURGE_SQL) return [{ id: call.values[1] }];
@@ -124,10 +128,13 @@ describe('Janitor', () => {
     expect(callsOf(f.calls, PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL)).toEqual([
       { scope: 'system', sql: PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL, values: [keysCutoff, 500] },
     ]);
-    // T-329: then the account tokens as dozor_system, 90 days after they ended, refresh tokens before sessions; they are the last step
-    // (no outbox step, Q-141)
+    // T-329: then the account tokens as dozor_system, 90 days after they ended, refresh tokens before sessions; T-461: the sign-up
+    // addresses as dozor_system are the last step (no outbox step, Q-141)
     const tokens = ACCOUNT_TOKEN_TABLES.map((t) => PRUNE_ACCOUNT_TOKENS_SQL[t.task]);
-    expect(f.calls.slice(-7).map((c) => c.sql)).toEqual([PRUNE_IDEMPOTENCY_KEYS_SQL, PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL, ...tokens]);
+    expect(f.calls.slice(-8, -1).map((c) => c.sql)).toEqual([PRUNE_IDEMPOTENCY_KEYS_SQL, PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL, ...tokens]);
+    const last = f.calls.at(-1);
+    expect(last !== undefined && isSignupsDelete(last.sql)).toBe(true);
+    expect(last).toMatchObject({ scope: 'system', values: [90, 500] });
     for (const sql of tokens) expect(callsOf(f.calls, sql)).toEqual([{ scope: 'system', sql, values: [new Date(NOW - 90 * DAY_MS), 500] }]);
     // the audit log: read by the orphan statement, and pruned per company as dozor_system after its other tasks, 365 days back
     expect(f.calls.filter((c) => /audit_log/.test(c.sql)).map((c) => c.sql)).toEqual([ORPHANS_SQL, PRUNE_AUDIT_LOG_SQL]);
@@ -289,6 +296,74 @@ describe('Janitor', () => {
       expect(await j.tick()).toMatchObject({ idempotencyKeys: 2 });
       expect(callsOf(f.calls, PRUNE_IDEMPOTENCY_KEYS_SQL)).toHaveLength(1);
       expect(callsOf(f.calls, PRUNE_ACCOUNT_IDEMPOTENCY_KEYS_SQL)).toHaveLength(0);
+    });
+  });
+
+  describe('sign-up addresses (T-461)', () => {
+    const signups = (calls: readonly Call[]): Call[] => calls.filter((c) => isSignupsDelete(c.sql));
+
+    it('deletes them as dozor_system in batches of rowsPerStatement while a batch comes back full, at most stepsPerTask times', async () => {
+      const answers = [2, 2, 2, 2];
+      const f = fake((call) => (isSignupsDelete(call.sql) ? [{ n: answers.shift() ?? 0 }] : base([ORG1])(call)));
+      const report = await janitor(f.db, { rowsPerStatement: 2, stepsPerTask: 3 }).tick();
+      expect(signups(f.calls).map((c) => [c.scope, c.values])).toEqual([
+        ['system', [90, 2]],
+        ['system', [90, 2]],
+        ['system', [90, 2]],
+      ]);
+      expect(report).toMatchObject({ orgSignups: 6, failed: 0 });
+    });
+
+    it('stops at the first short batch and counts what it deleted', async () => {
+      const answers = [3, 1];
+      const f = fake((call) => (isSignupsDelete(call.sql) ? [{ n: answers.shift() ?? 0 }] : base([])(call)));
+      expect(await janitor(f.db, { rowsPerStatement: 3 }).tick()).toMatchObject({ orgSignups: 4, failed: 0 });
+      expect(signups(f.calls)).toHaveLength(2);
+      // nothing to delete: one statement, nothing counted
+      const empty = fake(base([]));
+      expect(await janitor(empty.db).tick()).toMatchObject({ orgSignups: 0, failed: 0 });
+      expect(signups(empty.calls)).toHaveLength(1);
+    });
+
+    it('logs and counts a failing delete, or an answer without a count, and starts no further batch of that tick', async () => {
+      for (const broken of [
+        (): Row[] => {
+          throw new Error('42501');
+        },
+        (): Row[] => [],
+        (): Row[] => [{ n: 'many' }],
+      ]) {
+        const log = logger();
+        const f = fake((call) => (isSignupsDelete(call.sql) ? broken() : base([])(call)));
+        const report = await new Janitor({ db: f.db, logger: log, params: PARAMS }).tick();
+        expect(report).toMatchObject({ orgSignups: 0, failed: 1 });
+        expect(signups(f.calls)).toHaveLength(1);
+        expect(log.lines.filter((l) => l.level === 'error')).toEqual([{ level: 'error', event: 'janitor.step_failed', fields: { task: 'org_signups' } }]);
+      }
+    });
+
+    it('a failing step before it does not keep it from running', async () => {
+      const f = fake((call) => {
+        if (call.sql === PRUNE_IDEMPOTENCY_KEYS_SQL) throw new Error('42501');
+        if (isSignupsDelete(call.sql)) return [{ n: 1 }];
+        return base([])(call);
+      });
+      expect(await janitor(f.db).tick()).toMatchObject({ idempotencyKeys: 0, orgSignups: 1, failed: 1 });
+    });
+
+    it('a stop asked for during a batch starts no further one', async () => {
+      const held: { j: Janitor | null } = { j: null };
+      const f = fake((call) => {
+        if (isSignupsDelete(call.sql)) {
+          void held.j?.stop();
+          return [{ n: 2 }];
+        }
+        return base([])(call);
+      });
+      const j = janitor(f.db, { rowsPerStatement: 2, tickMs: 1_000_000 });
+      held.j = j;
+      expect(await j.tick()).toMatchObject({ orgSignups: 2 });
+      expect(signups(f.calls)).toHaveLength(1);
     });
   });
 

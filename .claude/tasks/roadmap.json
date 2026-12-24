@@ -17787,12 +17787,13 @@
       "acceptance": [
         "the on-call member whose shift is offered in a swap can accept it, also when limited to some environments",
         "others still cannot accept for them",
-        "tests"
+        "tests",
+        "owner 2026-12-24: the recipient may also decline the swap with the same action (limited members included); others still cannot"
       ],
       "evidence": [],
       "review": null,
       "blockers": [
-        "needs packages/core/src/config/rbac.ts (new action swaps.accept, reach self, minRole engineer) and the contracts swap-accept descriptor + endpoint-table.ts:107; rbac.ts is owned by the active T-178: resume after T-178 merges, then extend owns. Owner question: should declining a swap get the same action?"
+        "needs packages/core/src/config/rbac.ts (new action swaps.accept, reach self, minRole engineer, used by accept and decline) and the contracts swap accept/decline descriptors + endpoint-table.ts; rbac.ts is owned by the active T-178: resume after T-178 merges, then extend owns"
       ],
       "retries": 0,
       "claimedBy": "backend",

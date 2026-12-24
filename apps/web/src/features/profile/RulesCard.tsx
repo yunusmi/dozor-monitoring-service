@@ -123,6 +123,21 @@ export function writeOf(draft: Draft): { readonly write: RulesWrite } | { readon
   return { write: { rules, ...(draft.recovery === null ? {} : { recovery: draft.recovery }) } };
 }
 
+/** The same rules as read (the order of the server kept): a read that brings nothing new is no change. */
+export function sameRules(a: PersonalRules, b: PersonalRules): boolean {
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
+}
+
+/**
+ * The rules as read hold exactly what a PUT sent (both through the same draft, so the order and the optional keys are alike). A stored
+ * set the editor would refuse to send, or rules it could not read, never hold it.
+ */
+export function holdsWrite(current: PersonalRules, sent: RulesWrite): boolean {
+  if (current.unreadable > 0) return false;
+  const stored = writeOf(draftOf(current, () => 0));
+  return 'write' in stored && JSON.stringify(stored.write) === JSON.stringify(sent);
+}
+
 // ---- view ----
 
 function RuleRow({ rule }: { rule: PersonalRule }) {
@@ -163,8 +178,9 @@ export function RulesCard({ source }: { source: ProfileSource }) {
   let body;
   if (company === undefined || company === null) body = <p className="profile-meta">{t('rulesNoCompany')}</p>;
   else if (rules.isPending) body = <p role="status" className="profile-meta">{t('loading')}</p>;
-  else if (rules.isError) body = <p className="profile-meta">{t('rulesError')} <Button variant="ghost" onClick={() => { void rules.refetch(); }}>{t('rulesRetry')}</Button></p>;
-  else if (editing) {
+  // T-460: a failed re-read while editing (the one after a lost answer comes exactly when the network is down) keeps the draft open on
+  // the rules read last, instead of replacing the editor with the error
+  else if (editing && rules.data !== undefined) {
     body = (
       <RulesEditor
         current={rules.data}
@@ -174,7 +190,8 @@ export function RulesCard({ source }: { source: ProfileSource }) {
         onCancel={() => { setEditing(false); }}
       />
     );
-  } else {
+  } else if (rules.isError) body = <p className="profile-meta">{t('rulesError')} <Button variant="ghost" onClick={() => { void rules.refetch(); }}>{t('rulesRetry')}</Button></p>;
+  else {
     const data = rules.data;
     const editable = data.unreadable === 0;
     body = (
@@ -215,15 +232,34 @@ function RulesEditor({ current, source, onSaved, onStale, onCancel }: EditorProp
   const counter = useRef(0);
   const nextKey = (): number => { counter.current += 1; return counter.current; };
   const [draft, setDraft] = useState<Draft>(() => draftOf(current, nextKey));
+  // T-460: the rules the draft was opened on. A read that brings other rules (a background refetch, the re-read after a lost answer)
+  // is said above the form instead of passing unseen under the draft.
+  const [base] = useState(current);
   const [errors, setErrors] = useState<DraftErrors | null>(null);
   const [failure, setFailure] = useState<MessageKey | null>(null);
   const [busy, setBusy] = useState(false);
+  // What the last save with an unknown outcome sent, until the person touches the draft or saves again: a read that holds exactly it
+  // proves the save landed, and the editor ends as a save does (as the address dialog of a service, T-457).
+  const [sent, setSent] = useState<RulesWrite | null>(null);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
+  const landed = sent !== null && holdsWrite(current, sent);
+  const finished = useRef(false);
+  useEffect(() => {
+    if (!landed || finished.current) return;
+    finished.current = true;
+    onSaved(current);
+  }, [landed, current, onSaved]);
+  const changed = !landed && !sameRules(base, current);
+
+  const touch = (): void => {
+    setErrors(null);
+    setSent(null);
+  };
   const change = (severity: RuleSeverity, patch: (rule: DraftRule) => DraftRule): void => {
     setDraft((d) => ({ ...d, rules: { ...d.rules, [severity]: patch(d.rules[severity]) } }));
-    setErrors(null);
+    touch();
   };
   const changeStep = (severity: RuleSeverity, stepKey: number, patch: Partial<Pick<DraftStep, 'channel' | 'delayText'>>): void => {
     change(severity, (r) => ({ ...r, steps: r.steps.map((s) => (s.key === stepKey ? { ...s, ...patch } : s)) }));
@@ -240,6 +276,7 @@ function RulesEditor({ current, source, onSaved, onStale, onCancel }: EditorProp
     }
     setBusy(true);
     setFailure(null);
+    setSent(null);
     try {
       const next = await source.saveRules(result.write);
       onSaved(next);
@@ -248,8 +285,10 @@ function RulesEditor({ current, source, onSaved, onStale, onCancel }: EditorProp
         const maybe = mayHaveBeenApplied(error);
         if (maybe) onStale();
         if (mounted.current) {
-          if (maybe) setFailure('rulesFailMaybe');
-          else if (isApiError(error, 'forbidden') || isApiError(error, 'env_scope_denied')) setFailure('rulesFailForbidden');
+          if (maybe) {
+            setSent(result.write);
+            setFailure('rulesFailMaybe');
+          } else if (isApiError(error, 'forbidden') || isApiError(error, 'env_scope_denied')) setFailure('rulesFailForbidden');
           else if (isApiError(error, 'validation_failed')) setFailure('rulesFailValidation');
           else setFailure('rulesFailGeneric');
         }
@@ -261,7 +300,17 @@ function RulesEditor({ current, source, onSaved, onStale, onCancel }: EditorProp
 
   return (
     <form className="profile-rules-form" onSubmit={(e) => { void submit(e); }} noValidate>
-      {failure !== null && <Banner tone="problem" announce="assertive" title={t(failure)} />}
+      {failure !== null && !landed && <Banner tone="problem" announce="assertive" title={t(failure)} />}
+      {changed && (
+        <Banner
+          tone="notice"
+          announce="polite"
+          title={t('rulesChangedTitle')}
+          action={<Button variant="ghost" disabled={busy} onClick={onCancel}>{t('rulesChangedShow')}</Button>}
+        >
+          {t('rulesChangedText')}
+        </Banner>
+      )}
       {RULE_SEVERITIES.map((severity) => {
         const rule = draft.rules[severity];
         const quietErrors = errors?.quiet[severity];
@@ -332,7 +381,7 @@ function RulesEditor({ current, source, onSaved, onStale, onCancel }: EditorProp
           checked={draft.recovery}
           disabled={busy}
           label={<>{t('recoveryToggle')} <span className="profile-meta">{t('recoveryHint')}</span></>}
-          onChange={(recovery) => { setDraft((d) => ({ ...d, recovery })); }}
+          onChange={(recovery) => { setDraft((d) => ({ ...d, recovery })); touch(); }}
         />
       )}
       <div className="profile-row">

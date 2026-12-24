@@ -225,25 +225,29 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
     retry: retryable,
   });
   const checkFrom = Math.floor(clock / HOUR) * HOUR;
-  // one hour more: the check runs from the clock itself, which is up to an hour past checkFrom
-  const checkTo = checkFrom + ORDER_CHECK_DAYS * DAY + HOUR;
+  // Two hours more: the check runs from the clock itself, which is up to an hour past checkFrom, and the read of this hour still covers
+  // the whole check of the next hour while the read of that one loads (T-460).
+  const checkTo = checkFrom + ORDER_CHECK_DAYS * DAY + 2 * HOUR;
   const aheadPrefix = queryKey(scope, 'oncall', 'vacations', rowId);
   const checkVac = useQuery({
     queryKey: [...aheadPrefix, String(checkFrom), String(checkTo)],
-    queryFn: ({ signal }) => source.vacations(rowId, checkFrom, checkTo, signal),
+    // the read carries its own range: a stand-in of another hour says what it covers
+    queryFn: async ({ signal }) => ({ from: checkFrom, to: checkTo, items: await source.vacations(rowId, checkFrom, checkTo, signal) }),
     enabled: row !== undefined && canEdit,
     retry: retryable,
     // the key moves every hour: the read of the previous hour of the SAME schedule stands in until the new one arrives
     placeholderData: (previous, query) => (query !== undefined && aheadPrefix.every((part, i) => query.queryKey[i] === part) ? previous : undefined),
   });
-  // The vacations ahead are KNOWN only from the read of the current hour: a stand-in of an earlier hour (it may be older than the one
-  // before, when that read failed) still feeds the checks, but they then only warn.
-  const aheadKnown = checkVac.isSuccess && !checkVac.isPlaceholderData;
+  const ahead = checkVac.data?.items;
+  // The vacations ahead are KNOWN when the read covers the whole check, from the clock ORDER_CHECK_DAYS on: the read of this hour always
+  // does, the stand-in of the previous hour does too (T-460: a blocking order does not turn into a warning on each change of the hour
+  // and back). An older stand-in (the read of the hour before failed) still feeds the checks, but they then only warn.
+  const aheadKnown = checkVac.isSuccess && checkVac.data.from <= clock && checkVac.data.to >= clock + ORDER_CHECK_DAYS * DAY;
 
   const refresh = (): void => { void client.invalidateQueries({ queryKey: queryKey(scope, 'oncall') }); };
   const peopleList = people.data ?? [];
   // A person who left the company is no longer in the member list; the vacations of the API say who they are.
-  const departed = new Set([...(vac.data ?? []), ...(checkVac.data ?? [])].filter((v) => v.reason === 'left_company').map((v) => v.userId));
+  const departed = new Set([...(vac.data ?? []), ...(ahead ?? [])].filter((v) => v.reason === 'left_company').map((v) => v.userId));
   const nameOf = (id: string | null): string => {
     if (id === null) return '';
     const found = peopleList.find((p) => p.id === id)?.name;
@@ -281,11 +285,11 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
   const settingsContext = useMemo<SettingsContext>(
     () => ({
       overrides: win.data?.overrides ?? [],
-      vacations: [...(win.data?.vacations ?? []), ...(checkVac.data ?? [])],
+      vacations: [...(win.data?.vacations ?? []), ...(ahead ?? [])],
       now: clock,
       sure: aheadKnown && win.data?.complete === true,
     }),
-    [win.data, checkVac.data, aheadKnown, clock],
+    [win.data, ahead, aheadKnown, clock],
   );
 
   const reorder = async (kind: LayerRow['kind'], members: readonly string[], expected: readonly string[]): Promise<boolean> => {
@@ -444,7 +448,7 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
       problem={(() => {
         const draft = drafts[layer.kind];
         if (draft === undefined) return null;
-        const p = orderProblem(row, win.data?.overrides ?? [], [...(win.data?.vacations ?? []), ...(checkVac.data ?? [])], layer.kind, draft, clock);
+        const p = orderProblem(row, win.data?.overrides ?? [], [...(win.data?.vacations ?? []), ...(ahead ?? [])], layer.kind, draft, clock);
         if (p === null) return null;
         // a broken schedule is broken whatever the data; Q-40 blocks only when the screen saw every override and the vacations ahead,
         // otherwise it warns and the server decides (its 409 invalid_state has its own text)

@@ -1062,7 +1062,8 @@ describe('unknown outcome of invitation and email code (round 3)', () => {
     await waitFor(() => { expect(app.fake.loads).toBeGreaterThan(loadsBefore); });
     await waitFor(() => { expect(screen.getByRole('button', { name: 'Продолжить' })).toBeTruthy(); });
     expect(screen.queryByText(/Если на почту пришло письмо со ссылкой/)).toBeNull();
-    expect(screen.getByText(/не совпал с сохранённым/)).toBeTruthy();
+    // T-460: the same person signing up twice with different passwords gets the same answer, so the text names both causes
+    expect(screen.getByText(/не совпал с сохранённым/).textContent).toContain('вы сами с другим паролем или кто-то другой');
   });
 
   it('email code: a lost answer without a password sent is the plain "set a new password" notice', async () => {

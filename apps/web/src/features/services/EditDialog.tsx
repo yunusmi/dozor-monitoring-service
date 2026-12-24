@@ -44,11 +44,12 @@ export function EditDialog({ source, target, existing, onClose, onDone }: EditDi
       await refresh();
       onDone(service);
     },
-    onError: async (error) => {
+    onError: (error) => {
       const problem = readServerProblem(error);
       setServer(problem);
-      // an unknown outcome: the change may be saved, so look at the server's data instead of guessing
-      if (problem.kind === 'unknown') await refresh();
+      // an unknown outcome: the change may be saved, so look at the server's data instead of guessing. Not awaited (T-460): an awaited
+      // onError keeps the mutation pending, so the dialog would stay locked (a busy submit, Cancel disabled) for the whole re-read.
+      if (problem.kind === 'unknown') void refresh();
     },
   });
 

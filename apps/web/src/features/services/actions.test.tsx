@@ -5,7 +5,7 @@ import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
 import { createFakeServicesSource, FAKE_ENVS, sampleChecks, sampleServices, type FakeCall, type FakeOptions } from './fake';
 import { renderServices, type Member } from './harness.test-utils';
-import type { ServiceRow } from './source';
+import type { ServiceRow, ServicesSource } from './source';
 
 afterEach(() => {
   cleanup();
@@ -41,6 +41,21 @@ async function openGateway(member: Member = OWNER, options: FakeOptions = {}, ro
 }
 
 const dialog = (name: string | RegExp) => screen.findByRole('alertdialog', { name });
+
+/**
+ * From now on every read of the services (the lists and one service) answers only when let go: the re-read after an unknown outcome
+ * hangs. `asked` counts the reads started since.
+ */
+function holdReads(source: Pick<ServicesSource, 'list' | 'get'>) {
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let asked = 0;
+  const list = source.list.bind(source);
+  const get = source.get.bind(source);
+  vi.spyOn(source, 'list').mockImplementation(async (...args) => { asked += 1; const answer = await list(...args); await held; return answer; });
+  vi.spyOn(source, 'get').mockImplementation(async (...args) => { asked += 1; const answer = await get(...args); await held; return answer; });
+  return { asked: () => asked, release: () => act(async () => { release(); await Promise.resolve(); }) };
+}
 
 describe('role gating', () => {
   it('an owner may edit, delete and change the address; a viewer sees none of it', async () => {
@@ -444,6 +459,29 @@ describe('S3: the address per environment (PUT /services/{id}/envs/{env})', () =
     expect(fake.calls.setEnvs).toHaveLength(1);
   });
 
+  it('T-460: the re-read after an unknown outcome does not lock the dialog; when it lands with what was sent, the dialog ends as a save', async () => {
+    const fake = createFakeServicesSource(ROWS, {});
+    // the PUT is applied and its answer is lost
+    const source = { ...fake, setEnv: async (...args: Parameters<typeof fake.setEnv>) => { await fake.setEnv(...args); throw serverError(504, 'unavailable'); } };
+    await renderServices(source, OWNER, `/probe/${GATEWAY.id}`);
+    await screen.findByRole('heading', { name: /gateway/, level: 1 });
+    fireEvent.click(screen.getByRole('button', { name: /^(Изменить адрес|Задать адрес)$/ }));
+    const box = await screen.findByRole('dialog', { name: /^Адрес сервиса/ });
+    type(field(box, 'production'), 'https://api.padelapp.club');
+    const reads = holdReads(source);
+    fireEvent.click(save(box));
+    expect((await within(box).findByRole('alert')).textContent).toContain('адрес мог уже сохраниться');
+    await waitFor(() => { expect(reads.asked()).toBeGreaterThan(0); });
+    // the read is still under way: nothing in the dialog is busy or disabled
+    expect(within(box).getByRole('button', { name: 'Отмена' }).hasAttribute('disabled')).toBe(false);
+    expect(within(box).queryByRole('button', { name: 'Сохраняем…' })).toBeNull();
+    expect(within(box).getByRole<HTMLSelectElement>('combobox', { name: 'Окружение' }).disabled).toBe(false);
+    expect(screen.getByRole('dialog', { name: /^Адрес сервиса/ })).toBe(box);
+    await reads.release();
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: /^Адрес сервиса/ })).toBeNull(); });
+    expect(screen.getByText('Адрес в окружении production сохранён').getAttribute('role')).toBe('status');
+  });
+
   it('T-457: an unknown outcome that did NOT land is judged by what was sent, not by the form: typing the stored address back is not "saved"', async () => {
     const { box } = await openAddress(OWNER, failing('setEnv', serverError(504, 'unavailable')));
     const input = field(box, 'production');
@@ -532,5 +570,45 @@ describe('S3: the address per environment (PUT /services/{id}/envs/{env})', () =
   it('a Terraform service warns that the next apply may overwrite the change', async () => {
     const { box } = await openAddress(OWNER, {}, ROWS.map((r) => (r.id === GATEWAY?.id ? { ...r, managed_by: 'terraform' } : r)));
     expect(box.textContent).toContain('управляется Terraform');
+  });
+});
+
+describe('T-460: the re-read after an unknown outcome never keeps a form busy', () => {
+  it('the edit dialog: Cancel works and the submit is not busy while the data is read again', async () => {
+    const { source } = await openGateway(OWNER, failing('update', new TypeError('Failed to fetch')));
+    fireEvent.click(screen.getByRole('button', { name: 'Изменить' }));
+    const box = await screen.findByRole('dialog', { name: 'Изменить сервис' });
+    type(within(box).getByRole('textbox', { name: /Название/ }), 'edge-gateway');
+    const reads = holdReads(source);
+    fireEvent.click(within(box).getByRole('button', { name: 'Сохранить' }));
+    expect(await within(box).findByText('Результат неизвестен')).toBeTruthy();
+    await waitFor(() => { expect(reads.asked()).toBeGreaterThan(0); });
+    const cancel = within(box).getByRole('button', { name: 'Отмена' });
+    expect(cancel.hasAttribute('disabled')).toBe(false);
+    expect(within(box).getByRole('button', { name: 'Сохранить' }).hasAttribute('disabled')).toBe(false);
+    fireEvent.click(cancel);
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: 'Изменить сервис' })).toBeNull(); });
+    await reads.release();
+    expect(source.calls.updates).toHaveLength(1);
+  });
+
+  it('the new service: the submit is not busy while the list is read again, and the retry goes out', async () => {
+    let fail = true;
+    const source = createFakeServicesSource(ROWS, { fail: (c) => (c === 'create' && fail ? serverError(503, 'internal') : null) });
+    await renderServices(source, OWNER, '/probe/new');
+    await screen.findByRole('heading', { name: 'Что это за сервис?', level: 1 });
+    type(screen.getByRole('textbox', { name: /Название/ }), 'push');
+    type(screen.getByRole('textbox', { name: 'Адрес в окружении production' }), 'push.example');
+    const reads = holdReads(source);
+    fireEvent.click(screen.getByRole('button', { name: 'Дальше: эндпоинты' }));
+    expect(await screen.findByText('Результат неизвестен')).toBeTruthy();
+    await waitFor(() => { expect(reads.asked()).toBeGreaterThan(0); });
+    const submit = screen.getByRole('button', { name: 'Дальше: эндпоинты' });
+    expect(submit.hasAttribute('disabled')).toBe(false);
+    fail = false;
+    fireEvent.click(submit);
+    await waitFor(() => { expect(source.calls.creates).toHaveLength(2); });
+    expect(source.calls.creates[1]?.key).toBe(source.calls.creates[0]?.key);
+    await reads.release();
   });
 });

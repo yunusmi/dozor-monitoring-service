@@ -56,12 +56,13 @@ export function NewServiceView({ source }: { source: ServicesSource }) {
       await refresh();
       void navigate({ to: `/services/${encodeURIComponent(service.id)}` });
     },
-    onError: async (error) => {
+    onError: (error) => {
       action.settle(error);
       const problem = readServerProblem(error);
       setServer(problem);
-      // an unknown outcome: the service may be saved, so look at the server's list instead of guessing
-      if (problem.kind === 'unknown') await refresh();
+      // an unknown outcome: the service may be saved, so look at the server's list instead of guessing. Not awaited (T-460): an
+      // awaited onError keeps the mutation pending, so the submit would stay busy for the whole re-read.
+      if (problem.kind === 'unknown') void refresh();
     },
   });
 

@@ -1,5 +1,5 @@
 // T-392 on the page: the rules editor with the M5 recovery switch, the connected devices, the Telegram link.
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
@@ -157,13 +157,71 @@ describe('X1 / M5 personal rules: editing', () => {
     expect(source.calls).not.toContain('saveRules');
   });
 
+  // CHANGED (T-460): the message no longer says the rules were reloaded into the form; a change is made first, so the save that did not
+  // land is not mistaken for one that did (an unchanged draft is what the server holds either way)
   it('an unknown outcome says the rules may be saved and reloads them; the draft stays', async () => {
     const { source } = await mount({ fail: (a) => (a === 'saveRules' ? fail('internal', 503) : null) });
     const section = await openEditor();
+    const delay = within(within(severity(section, 'Критичные алерты')).getByRole('group', { name: 'Шаг 2' })).getByLabelText<HTMLInputElement>('Через, мин');
+    fireEvent.change(delay, { target: { value: '1' } });
     fireEvent.click(within(section).getByRole('button', { name: 'Сохранить правила' }));
-    expect(await within(section).findByText(/правила могли уже сохраниться/)).toBeTruthy();
+    expect((await within(section).findByText(/правила могли уже сохраниться/)).textContent).toContain('Ваши изменения остались в форме, сохранить их ещё раз безопасно');
     await waitFor(() => { expect(source.calls.filter((c) => c === 'rules')).toHaveLength(2); });
     expect(within(section).getByRole('button', { name: 'Сохранить правила' })).toBeTruthy();
+    expect(delay.value).toBe('1');
+    // the re-read brought the same rules: nothing changed on the server, nothing to say about it
+    expect(within(section).queryByText('Сохранённые правила изменились')).toBeNull();
+  });
+
+  it('T-460: an unknown outcome whose save did land ends the editor as a save does', async () => {
+    const { source } = await mount();
+    const save = source.saveRules.bind(source);
+    // the PUT is applied and its answer is lost
+    vi.spyOn(source, 'saveRules').mockImplementationOnce(async (write) => { await save(write); throw fail('internal', 503); });
+    const section = await openEditor();
+    fireEvent.change(within(within(severity(section, 'Критичные алерты')).getByRole('group', { name: 'Шаг 2' })).getByLabelText('Через, мин'), { target: { value: '1' } });
+    fireEvent.click(within(section).getByRole('button', { name: 'Сохранить правила' }));
+    expect(await within(section).findByText('Telegram через 1 мин')).toBeTruthy();
+    expect(within(section).queryByRole('button', { name: 'Сохранить правила' })).toBeNull();
+    expect(within(section).getByRole('status').textContent).toBe('Правила сохранены.');
+    expect(within(section).queryByText(/могли уже сохраниться/)).toBeNull();
+    expect(source.savedRules).toHaveLength(1);
+  });
+
+  it('T-460: the rules changed on the server while editing: said above the draft, which stays; "show the saved rules" closes it', async () => {
+    const { source, app } = await mount();
+    const section = await openEditor();
+    const warning = severity(section, 'Предупреждения');
+    fireEvent.click(within(warning).getByRole('switch', { name: 'Свои шаги оповещения' }));
+    // another device saves other rules, and a background read brings them
+    await source.saveRules({ rules: [{ severity: 'critical', steps: [{ channel: 'email', delaySeconds: 0 }], quietHours: null, onlyOnShift: false }], recovery: true });
+    await act(async () => { await app.app.queryClient.invalidateQueries(); });
+    const notice = await within(section).findByText('Сохранённые правила изменились');
+    expect(notice.closest('[role="status"]')).not.toBeNull();
+    // the draft is the person's: still as they left it
+    expect(within(severity(section, 'Предупреждения')).getByRole('switch', { name: 'Свои шаги оповещения' }).getAttribute('aria-checked')).toBe('false');
+    expect(within(section).getByRole('button', { name: 'Сохранить правила' })).toBeTruthy();
+    fireEvent.click(within(section).getByRole('button', { name: 'Показать сохранённые' }));
+    expect(await within(section).findByText('Почта сразу')).toBeTruthy();
+    expect(within(section).queryByRole('button', { name: 'Сохранить правила' })).toBeNull();
+  });
+
+  it('T-460: a failed re-read while editing keeps the draft open, not the error of the list', async () => {
+    let down = false;
+    const { source } = await mount({ fail: (a) => (down && (a === 'saveRules' || a === 'rules') ? fail('internal', 503) : null) });
+    const section = await openEditor();
+    const delay = within(within(severity(section, 'Критичные алерты')).getByRole('group', { name: 'Шаг 2' })).getByLabelText<HTMLInputElement>('Через, мин');
+    fireEvent.change(delay, { target: { value: '1' } });
+    down = true;
+    const reads = source.calls.filter((c) => c === 'rules').length;
+    fireEvent.click(within(section).getByRole('button', { name: 'Сохранить правила' }));
+    expect(await within(section).findByText(/правила могли уже сохраниться/)).toBeTruthy();
+    // the re-read and its one retry fail too: the editor and its draft stay
+    await waitFor(() => { expect(source.calls.filter((c) => c === 'rules').length).toBe(reads + 2); }, { timeout: 4_000 });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(within(section).queryByText('Правила не загрузились.')).toBeNull();
+    expect(within(section).getByRole('button', { name: 'Сохранить правила' })).toBeTruthy();
+    expect(delay.value).toBe('1');
   });
 
   it('a refusal of the server is explained; a forbidden change too', async () => {

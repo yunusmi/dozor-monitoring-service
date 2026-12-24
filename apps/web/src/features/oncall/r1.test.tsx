@@ -235,19 +235,22 @@ describe('reordering (fake source)', () => {
     const inner = createFakeOnCallSource([pair], SAMPLE_PEOPLE, { now, vacations: [away], ...options });
     let aheadFails = ahead === 'fail';
     let stalled = ahead === 'never';
+    let asked = 0;
     const source = {
       ...inner,
       window: async (...a: Parameters<typeof inner.window>) => ({ ...(await inner.window(...a)), vacations: [], complete }),
       vacations: (...a: Parameters<typeof inner.vacations>) => {
         const [, from, to] = a;
         if (to - from <= 30 * DAY) return inner.vacations(...a);
+        asked += 1;
         if (stalled) return new Promise<never>(() => undefined);
         return aheadFails ? Promise.reject(new ApiError({ code: 'forbidden', status: 403, message: 'x' })) : inner.vacations(...a);
       },
     };
     await renderOnCall(source, OWNER, now);
     await screen.findByRole('list', { name: 'Итог' });
-    return { inner, heal: () => { aheadFails = false; }, stall: () => { stalled = true; } };
+    /** `aheadAsked`: the 120-day reads asked so far, also those that never answer. */
+    return { inner, heal: () => { aheadFails = false; }, stall: () => { stalled = true; }, aheadAsked: () => asked };
   }
   const moveGhostEarlier = async () => {
     fireEvent.click((await screen.findAllByRole('button', { name: /^Сдвинуть (Бывший|Неизвестный) участник раньше$/ }))[0] as HTMLElement);
@@ -288,13 +291,15 @@ describe('reordering (fake source)', () => {
     expect(inner.calls.filter((c) => c === 'vacations').length).toBeGreaterThanOrEqual(before + 2);
   });
 
-  it('the hour changes while the new 120-day read loads: the read of the previous hour stands in, but the check only warns', async () => {
+  // CHANGED (T-460): the read of the previous hour covers the check of the next one, so a blocking order stays blocking (it used to turn
+  // into a warning with Save enabled on every change of the hour, and the alert came back with the new read); only an older stand-in warns
+  it('the hour changes while the new 120-day read loads: the read of the previous hour stands in and still blocks; an older one only warns', async () => {
     // the member leaves only in 40 days: moving them earlier puts one person on both layers this week, a real Q-40 problem. Only the
     // read ahead knows they leave, so their name ("Former member") shows which read the screen has.
     const leavesLater: VacationItem = { ...away, startsAt: NOW + 40 * DAY };
     let time = NOW;
     const ticks = vi.spyOn(globalThis, 'setInterval');
-    const { inner, stall } = await openPair('ok', true, { vacations: [leavesLater] }, () => time);
+    const { inner, stall, aheadAsked } = await openPair('ok', true, { vacations: [leavesLater] }, () => time);
     await waitFor(() => expect(inner.calls.filter((c) => c === 'vacations')).toHaveLength(2));
     await waitFor(() => expect(chipNames(0)).toEqual(['Вы', 'Бывший участник']));
     await moveGhostEarlier();
@@ -309,10 +314,24 @@ describe('reordering (fake source)', () => {
     expect(region?.className).toBe('dz-sr-only');
     // the next hour: the screen clock ticks (once a minute), the read ahead of the new hour never answers
     stall();
-    time = NOW + 60 * 60_000 + 60_000;
-    const tick = ticks.mock.calls.filter((c) => c[1] === 60_000).map((c) => c[0]).at(-1);
-    if (typeof tick !== 'function') throw new Error('the screen clock is not running');
-    act(() => { tick(); });
+    const tickTo = (at: number): void => {
+      time = at;
+      const tick = ticks.mock.calls.filter((c) => c[1] === 60_000).map((c) => c[0]).at(-1);
+      if (typeof tick !== 'function') throw new Error('the screen clock is not running');
+      act(() => { tick(); });
+    };
+    const asked = aheadAsked();
+    tickTo(NOW + 60 * 60_000 + 60_000);
+    // the read of the new hour was asked (it hangs); the read of the previous hour covers the whole check: the same alert, still blocking
+    await waitFor(() => expect(aheadAsked()).toBe(asked + 1));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(screen.getByText(/^С таким порядком один человек окажется/)).toBe(blocking);
+    expect(blocking.getAttribute('role')).toBe('alert');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить ротацию' }).disabled).toBe(true);
+    expect(screen.queryByText(/^Похоже, с таким порядком/)).toBeNull();
+    expect(region?.textContent).toBe('');
+    // an hour later still nothing new arrived: the stand-in no longer covers the check from the clock on, which only warns
+    tickTo(NOW + 2 * 60 * 60_000 + 60_000);
     const warning = await screen.findByText(/^Похоже, с таким порядком один человек окажется/);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Сохранить ротацию' }).disabled).toBe(false);
     // a warning, not an error: the quiet notice in the same live region, no alert left
@@ -321,7 +340,7 @@ describe('reordering (fake source)', () => {
     expect(warning.closest('.dz-banner')?.className).toBe('dz-banner');
     expect(screen.queryByText(/^С таким порядком один человек окажется/)).toBeNull();
     expect(document.querySelector('.oncall-rotation [role="alert"]')).toBeNull();
-    // the read of the previous hour still stands in (the departed member keeps their name): only its weight in the check changed
+    // the read of two hours ago still stands in (the departed member keeps their name): only its weight in the check changed
     expect(chipNames(0)).toEqual(['Бывший участник', 'Вы']);
     expect(inner.calls.filter((c) => c === 'vacations')).toHaveLength(2);
     // the stand-in is not taken for a failure
@@ -511,12 +530,13 @@ describe('HTTP: the real source', () => {
     const timeline = seen.find((c) => c.path.endsWith('/timeline'));
     const vacs = seen.filter((c) => c.path.endsWith('/vacations'));
     expect(vacs).toHaveLength(2);
-    // one read covers exactly the timeline window, the other starts at a full hour and spans 120 days and one hour
+    // one read covers exactly the timeline window, the other starts at a full hour and spans 120 days and two hours (T-460: the read of
+    // an hour still covers the check of the next one)
     expect(vacs.some((v) => v.query.get('from') === timeline?.query.get('from') && v.query.get('to') === timeline?.query.get('to'))).toBe(true);
     const ahead = vacs.find((v) => v.query.get('from') !== timeline?.query.get('from'));
     const from = Date.parse(ahead?.query.get('from') ?? '');
     expect(from % 3_600_000).toBe(0);
-    expect(Date.parse(ahead?.query.get('to') ?? '') - from).toBe(120 * DAY + 3_600_000);
+    expect(Date.parse(ahead?.query.get('to') ?? '') - from).toBe(120 * DAY + 2 * 3_600_000);
     expect(screen.getByText('Сейчас дежурит Игорь Савин.')).toBeTruthy();
   });
 

@@ -7509,7 +7509,7 @@
         ".github/workflows/ci.yml",
         "infra/prod/dozor.sh"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every admin action has a table to be audited into",
         "cross-company reads return aggregates only and are reviewed SECURITY DEFINER functions with search_path",
@@ -17469,19 +17469,89 @@
         "apps/web/src/features/services/**",
         "apps/web/src/features/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "each listed MINORS item fixed or shown already fixed/not applicable with file:line",
         "a test per fix that fails without it",
         "web lint, typecheck, test green",
         "MINORS line added by the orchestrator"
       ],
+      "evidence": [
+        "web typecheck+lint clean, web tests 121 files / 3099 passed (implementer); reviewer reran actions 33/33, settings.page 27/27, oncall r1 38/38, auth 109/109; check-diff OK 11 files; merged 50f137ef"
+      ],
+      "review": "reviewer APPROVED (no blockers; minors in docs/MINORS.md)",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-24T07:36:50.237Z",
+      "verification": {
+        "gate": null,
+        "waived": "web-only change, package checks green; full gate on main runs after the T-197 merge",
+        "review": "reviewer APPROVED (no blockers; minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T08:11:21.865Z"
+      }
+    },
+    {
+      "id": "T-461",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Operator data wiring (found during T-197): record the sign-up address (recordSignup) when a company is created, and the worker janitor calls deleteExpiredSignups (90 days)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-197"
+      ],
+      "owns": [
+        "apps/api/src/modules/auth/**",
+        "apps/worker/src/janitor/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a company created by sign-up records its client address through recordSignup in the same transaction (the full address; T-197 groups IPv6 by /64 only when reading)",
+        "the worker janitor deletes org_signups rows older than 90 days through deleteExpiredSignups as dozor_system",
+        "tests for both",
+        "api and worker tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-462",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web minors B14 (found during T-460 review, MINORS): forms not locked by an awaited re-read in alerting rules/channels/templates, environment name and policy editor; RulesCard banner and discard wording",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/alerting/**",
+        "apps/web/src/features/environments/**",
+        "apps/web/src/features/policies/**",
+        "apps/web/src/features/profile/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "alerting/RulesPage, alerting/ChannelDialog, alerting/TemplatesPage, environments/NameDialog, policies/PolicyEditor: the re-read after an unknown outcome is not awaited in onError, the form stays usable, a late re-read cannot overwrite newer edits",
+        "RulesCard: the member's own landed save is not shown as 'saved rules changed' after an edit, 'Показать сохранённые' says the draft will be dropped",
+        "a test per fix",
+        "web lint, typecheck, test green"
+      ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-24T07:36:50.237Z"
+      "claimedAt": "2026-12-24T08:15:11.941Z"
     }
   ]
 }

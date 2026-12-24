@@ -14,7 +14,7 @@ import { HISTORY_RESOURCE, isForbidden } from '../services/useServices';
 import { daysFromTest, levelOfDays, thresholdsOf } from './cert';
 import { CertPanel } from './CertInfo';
 import { CommonFields, type AgentsState, type EnvOption } from './CommonFields';
-import { CHECK_KINDS, isKnownKind, type CheckKind, type StoredCheck, type TestOutcome } from './contract';
+import { CHECK_KINDS, CLOUD_REGIONS, isKnownKind, type CheckKind, type StoredCheck, type TestOutcome } from './contract';
 import { KindFields, type SecretsState } from './Fields';
 import { HttpFields } from './HttpFields';
 import { KIND_ICON, KIND_LABEL, REGION_LABEL } from './kinds';
@@ -288,8 +288,9 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
   const testEnv = testEnvs.some((e) => e.id === testEnvPick) ? testEnvPick : (testEnvs[0]?.id ?? '');
   const fromList = draft.runFrom;
   // a test runs from the cloud or through an agent (T-410); a cloud location of the check is the default one, since it needs no agent
-  // online, and the person picks an agent in "From"
-  const testFrom = fromList.includes(testFromPick) ? testFromPick : (fromList.find((f) => REGION_LABEL[f] !== undefined) ?? fromList[0] ?? '');
+  // online, and the person picks an agent in "From"; the first one in CLOUD_REGIONS order, not in the order of ticking, so unticking and
+  // ticking a location again keeps the default (and the test run that was done from it)
+  const testFrom = fromList.includes(testFromPick) ? testFromPick : (CLOUD_REGIONS.find((r) => fromList.includes(r)) ?? fromList[0] ?? '');
   const built = useMemo(() => build(draft, service, ctx), [draft, service, ctx]);
   const sig = signature(draft, testEnv, testFrom, service);
   const baseUrl = service.envs.find((e) => e.envId === testEnv)?.baseUrl ?? null;

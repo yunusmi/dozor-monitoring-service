@@ -115,7 +115,12 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
   let addressError: string | null = null;
   if (problem === 'field') addressError = t('addressRefused');
   else if (local !== null && (submitted || (touched && local !== 'addressRequired'))) addressError = t(local);
-  const banner = problem === null ? null : problemBanner(t, problem);
+  // the re-read after an unknown outcome shows the server already holds what the form says: the save did land, so neither "saving
+  // again is safe" (Save is off) nor "nothing changed" is true; the same alert region says it is saved
+  const applied = problem === 'unknown' && unchanged;
+  const banner = applied
+    ? { title: t('addressSaved', { env: nameOf(envId) }), text: undefined, tone: 'notice' as const }
+    : problem === null ? null : problemBanner(t, problem);
 
   return (
     <>
@@ -133,7 +138,7 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
         }
       >
         <form id={formId} className="svc-form" onSubmit={submit} noValidate>
-          {banner !== null && <Banner tone={banner.tone} icon={<Warning size={20} />} title={banner.title} announce="assertive">{banner.text}</Banner>}
+          {banner !== null && <Banner tone={banner.tone} icon={applied ? undefined : <Warning size={20} />} title={banner.title} announce="assertive">{banner.text}</Banner>}
           <Field label={t('addressEnvLabel')} hint={t('addressEnvHint')}>
             {(control) => (
               <Select {...control} value={envId} disabled={mutation.isPending} onChange={(e) => { pickEnv(e.target.value); }}>
@@ -162,7 +167,7 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
           </div>
           {withAddress && <p className="svc-quiet">{t('addressSslNote')}</p>}
           {managed && <p className="svc-quiet">{t('terraformChange')}</p>}
-          {unchanged && <p className="svc-quiet">{t('addressUnchanged')}</p>}
+          {unchanged && !applied && <p className="svc-quiet">{t('addressUnchanged')}</p>}
         </form>
       </Dialog>
       {/* a sibling, not a child: no event of the question bubbles through the form of the dialog under it */}

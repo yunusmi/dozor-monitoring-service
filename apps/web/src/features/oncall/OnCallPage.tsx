@@ -314,7 +314,7 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
 
   // A failed RE-read keeps the data shown (and an open new-schedule dialog with its key and draft, see `frame` below): only a first read
   // that failed is an error screen.
-  if (schedules.isError && schedules.data === undefined) return isApiError(schedules.error, 'forbidden') ? <ErrorScreen kind="forbidden" /> : <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void schedules.refetch(); }} />;
+  if (schedules.isError && schedules.data === undefined) return isForbidden(schedules.error) ? <ErrorScreen kind="forbidden" /> : <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void schedules.refetch(); }} />;
   if (schedules.isPending || people.isPending) return <p role="status" className="oncall-quiet oncall-pad">{t('loading')}</p>;
   if (people.isError && people.data === undefined) return <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void people.refetch(); }} />;
 

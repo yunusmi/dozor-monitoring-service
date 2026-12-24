@@ -13,6 +13,7 @@ import { insertResults } from '@dozor/database/models/ops';
 import { uuidv7 } from '@dozor/database/client';
 import { writeValue } from '../secrets/store.ts';
 import { apiModule as tokens } from '../tokens/module.ts';
+import { apiModule as checks } from '../checks/module.ts';
 import { apiModule as ws } from '../ws/module.ts';
 import { apiModule as overview } from '../overview/module.ts';
 import { apiModule as services } from './module.ts';
@@ -85,7 +86,8 @@ beforeAll(async () => {
     keyring: parseKeyring(KEY),
     logger: createLogger(() => undefined),
     clock: () => new Date(Date.now() + skewMs),
-    modules: [services, overview, tokens, ws, { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] }],
+    // The checks module for the routes that name a service (T-178: a checks:write token keeps them).
+    modules: [services, overview, tokens, ws, checks, { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] }],
   });
   await app.listen(0, '127.0.0.1');
   base = (await app.getUrl()).replace('[::1]', '127.0.0.1');
@@ -418,6 +420,91 @@ describe('API token with services:write', () => {
     expect(ids).not.toContain(prod);
     expect((await call(`/services/${prod}`, { token })).body.error?.code).toBe('not_found');
     expect((await call(`/services/${String(created.body['id'])}`, { method: 'PATCH', token, body: { owner_team: 'infra' } })).body).toMatchObject({ owner_team: 'infra' });
+  });
+});
+
+// T-178 (Q-58, owner 2026-12-24): services:write reads the services it may write, within the environments of the token, through core
+// tokenObjectView over the token and the CURRENT membership of its creator; checks:write keeps the routes of the checks module only.
+describe('API token reads of services (T-178)', () => {
+  const issue = async (scopes: string[], envScope: string[] | null, by: Person = owner, expiresAt: string | null = null): Promise<string> => {
+    const made = await call(`/orgs/${a.orgId}/api-tokens`, { method: 'POST', user: by, body: { name: `t178-${randomUUID().slice(0, 6)}`, scopes, env_scope: envScope, expires_at: expiresAt } });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    return made.body['token'] as string;
+  };
+  const envsOf = (answer: Answer): string[] => (answer.body['envs'] as { env_id: string }[]).map((env) => env.env_id).sort();
+  const setCreator = (person: Person, values: { role?: 'admin' | 'engineer' | 'viewer'; scopeKind?: 'all' | 'list'; envScope?: string[] }) =>
+    db.tenant(a.orgId, ({ models, transaction }) => models.Membership.update(values, { where: { userId: person.userId }, transaction }));
+
+  it('a services:write token reads a service only within its environment scope; an unlimited one reads every environment', async () => {
+    const both = await newService('t178-both', [inDev('t178-b1.example.com'), inProd('t178-b2.example.com')]);
+    const prodOnly = await newService('t178-prod', [inProd('t178-p.example.com')]);
+    const devToken = await issue(['services:write'], [devEnv]);
+    const seen = await call(`/services/${both}`, { token: devToken });
+    expect(seen.status, JSON.stringify(seen.body)).toBe(200);
+    expect(envsOf(seen)).toEqual([devEnv]);
+    // A token gets no summary (T-413), whatever it may read.
+    expect(seen.body['summary']).toBeUndefined();
+    expect((await call(`/services/${prodOnly}`, { token: devToken })).body.error?.code).toBe('not_found');
+    expect((await call(`/services/${prodOnly}`, { method: 'PATCH', token: devToken, body: { owner_team: 'x' } })).body.error?.code).toBe('not_found');
+    // Reading does not widen writing: a service also in production is not changed by a dev token.
+    expect((await call(`/services/${both}`, { method: 'PATCH', token: devToken, body: { owner_team: 'platform' } })).body.error?.code).toBe('env_scope_denied');
+    const devOnlySvc = await newService('t178-dev', [inDev('t178-d.example.com')]);
+    const patched = await call(`/services/${devOnlySvc}`, { method: 'PATCH', token: devToken, body: { owner_team: 'platform' } });
+    expect(patched.body, JSON.stringify(patched.body)).toMatchObject({ owner_team: 'platform' });
+    expect(envsOf(patched)).toEqual([devEnv]);
+    const all = await issue(['services:write'], null);
+    expect(envsOf(await call(`/services/${both}`, { token: all }))).toEqual([devEnv, a.envId].sort());
+    expect((await call(`/services/${prodOnly}`, { token: all })).status).toBe(200);
+  });
+
+  it('an expired token is refused', async () => {
+    const svc = await newService('t178-exp', [inDev('t178-e.example.com')]);
+    const token = await issue(['services:write'], [devEnv], owner, new Date(Date.now() + DAY_MS).toISOString());
+    expect((await call(`/services/${svc}`, { token })).status).toBe(200);
+    try {
+      skewMs = 2 * DAY_MS;
+      const refused = await call(`/services/${svc}`, { token });
+      expect([refused.status, refused.body.error?.code]).toEqual([401, 'token_expired']);
+    } finally {
+      skewMs = 0;
+    }
+  });
+
+  it('a token whose creator lost the role or the environment is refused; it reads again when the creator has them back', async () => {
+    const admin = await createPerson(db);
+    await addMember(db, a, admin, 'admin');
+    const svc = await newService('t178-creator', [inDev('t178-c.example.com')]);
+    const token = await issue(['services:write'], [devEnv], admin);
+    expect((await call(`/services/${svc}`, { token })).status).toBe(200);
+    // The role: a viewer may not hold services:write.
+    await setCreator(admin, { role: 'viewer' });
+    const demoted = await call(`/services/${svc}`, { token });
+    expect([demoted.status, demoted.body.error?.code]).toEqual([403, 'insufficient_scope']);
+    // The environment: the creator is limited to production, the token to dev: together nothing.
+    await setCreator(admin, { role: 'engineer', scopeKind: 'list', envScope: [a.envId] });
+    const narrowed = await call(`/services/${svc}`, { token });
+    expect([narrowed.status, narrowed.body.error?.code]).toEqual([403, 'env_scope_denied']);
+    // A change route asks no list scope: the service itself is not seen (tokenObjectView), a 404 as if it did not exist.
+    expect((await call(`/services/${svc}`, { method: 'PATCH', token, body: { owner_team: 'x' } })).body.error?.code).toBe('not_found');
+    await setCreator(admin, { envScope: [a.envId, devEnv] });
+    expect(envsOf(await call(`/services/${svc}`, { token }))).toEqual([devEnv]);
+  });
+
+  it('a checks:write-only token keeps the checks of a service but does not see services through the services routes', async () => {
+    const svc = await newService('t178-checks', [inDev('t178-k.example.com')]);
+    const prodOnly = await newService('t178-checks-prod', [inProd('t178-kp.example.com')]);
+    const token = await issue(['checks:write'], [devEnv]);
+    for (const path of [`/services/${svc}`, '/services?limit=10']) {
+      const refused = await call(path, { token });
+      expect([path, refused.status, refused.body.error?.code]).toEqual([path, 403, 'insufficient_scope']);
+    }
+    const created = await call(`/services/${svc}/checks`, { method: 'POST', token, body: { kind: 'heartbeat', config: { cron: '0 4 * * *', tz: 'UTC' } } });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const listed = await call(`/services/${svc}/checks`, { token });
+    expect(listed.status).toBe(200);
+    expect((listed.body as unknown as { id: string }[]).map((c) => c.id)).toContain(created.body['id']);
+    // Its environment scope still holds on the checks routes.
+    expect((await call(`/services/${prodOnly}/checks`, { token })).body.error?.code).toBe('not_found');
   });
 });
 

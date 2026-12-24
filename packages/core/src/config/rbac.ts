@@ -497,8 +497,9 @@ const SCOPE_MIN_ROLE: Readonly<Record<TokenScope, Exclude<Role, 'owner'>>> = {
   'metrics:read': 'viewer',
 };
 
-// What a scope is about: a scope that is missing on a side gives nothing there. Q-58 is open: there is no reading scope
-// for services and checks, so a token that manages them does not see them.
+// What a scope is about: a scope that is missing on a side gives nothing there. Writes do not imply reads, with one
+// exception (Q-58, owner 2026-12-24): `services:write` also reads the services it may write, within the environments of
+// the token (Terraform reads what it manages). `checks:write` still sees no check and no service.
 const SCOPE_CHANGES: Readonly<Record<TokenScope, ObjectKind | null>> = {
   'deploys:write': 'deploy',
   'incidents:read': null,
@@ -513,7 +514,7 @@ const SCOPE_SHOWS: Readonly<Record<TokenScope, readonly ViewedObject['kind'][]>>
   'deploys:write': [],
   'incidents:read': ['incident'],
   'incidents:write': [],
-  'services:write': [],
+  'services:write': ['service'],
   'checks:write': [],
   'heartbeat:write': [],
   'metrics:read': ['service', 'check'],
@@ -557,7 +558,7 @@ export function tokenRights(token: TokenSubject, creator: MemberRecord | null): 
   };
 }
 
-/** The rights a token has at `now`, or null when it does not carry the scope (writes do not imply reads) or has expired. */
+/** The rights a token has at `now`, or null when it does not carry the scope or has expired. */
 function activeRights(token: TokenSubject, scope: string, now: number, creator: MemberRecord | null): TokenRights | null {
   if (!isTokenScope(scope) || !Number.isFinite(now)) return null;
   const exp: unknown = token.expiresAt;

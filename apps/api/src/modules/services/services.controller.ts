@@ -14,7 +14,7 @@ import {
   servicesUpdate,
 } from '@dozor/contracts/services';
 import { ApiError, Ctx, decodeCursor, FoundationError, keysetQuery, type RequestContext, Route, toPage } from '../../app/index.ts';
-import { assertMayChange, assertSees, changedService, envIdsOf, listScope, serviceView as seeService, tenantOf } from './access.ts';
+import { assertMayChange, assertSees, changedService, envIdsOf, listScope, seeService, tenantOf } from './access.ts';
 import { servicesUpdateDep } from './descriptors.ts';
 import { checkAddress } from './addresses.ts';
 import { COUNT_SCAN_LIMIT } from '../checks/unverified.ts';
@@ -43,11 +43,6 @@ async function reload(tenant: Tenant, id: string): Promise<StoredService> {
 }
 
 const cycleError = (field: string): ApiError => new ApiError('dependency_cycle', 'the dependency would close a cycle', { field });
-
-/** The visible part of a service for the caller of this request. */
-function shown(ctx: RequestContext, service: StoredService, envIds: readonly string[]): ReturnType<typeof serviceView> {
-  return serviceView(service, seeService(ctx, service, envIds).envIds);
-}
 
 /** A row of a read with its summary (T-413); a service the summary did not cover has none, never a made-up one. */
 const withSummary = <T extends object>(view: T, summary: ServiceSummary | undefined): T | (T & { summary: ServiceSummary }) =>
@@ -97,11 +92,11 @@ export class ServicesController {
     const tenant = tenantOf(ctx);
     const envIds = await companyEnvIds(tenant);
     const scope = listScope(ctx, envIds);
-    const service = assertSees(ctx, await loadService(tenant, ctx.params.id), envIds);
+    const { service, view } = await seeService(ctx, tenant, await loadService(tenant, ctx.params.id), envIds, 'services:write');
     // T-413: the same summary as its row of the list without `env` (every environment in scope); a token gets none (Q-58).
     const subject = subjectOf(ctx);
     const summaries = subject === null ? new Map<string, ServiceSummary>() : await serviceSummaries(tenant, subject, [service], scope ?? envIds, envIds, ctx.now);
-    return withSummary(shown(ctx, service, envIds), summaries.get(service.id));
+    return withSummary(serviceView(service, view.envIds), summaries.get(service.id));
   }
 
   @Route(servicesCreate)
@@ -143,7 +138,7 @@ export class ServicesController {
     const tenant = tenantOf(ctx);
     const { models, transaction } = tenant;
     const envIds = await companyEnvIds(tenant);
-    const stored = assertSees(ctx, await loadService(tenant, ctx.params.id, 'change'), envIds);
+    const { service: stored, view } = await seeService(ctx, tenant, await loadService(tenant, ctx.params.id, 'change'), envIds, 'services:write');
     const checks = (await checkEnvIdsOf(tenant, [stored.id])).get(stored.id) ?? [];
     const side = changedService(envIdsOf(stored), checks, envIds);
     await assertMayChange(ctx, tenant, { before: side, after: side }, envIds);
@@ -156,7 +151,8 @@ export class ServicesController {
     await models.Service.update({ name, ownerTeam, managedBy: managedBy as 'terraform' | null }, { where: { id: stored.id }, transaction });
     const after = await reload(tenant, stored.id);
     await ctx.audit.record({ objectType: 'service', objectId: stored.id, before: serviceAudit(stored), after: serviceAudit(after) });
-    return shown(ctx, after, envIds);
+    // PATCH changes no environment of the service: what the caller saw of the stored row is what it sees of the changed one.
+    return serviceView(after, view.envIds);
   }
 
   @Route(servicesDelete)
@@ -165,7 +161,7 @@ export class ServicesController {
     const { models, transaction } = tenant;
     const envIds = await companyEnvIds(tenant);
     // FOR UPDATE: the row is deleted; its environments, dependencies and checks go with it (cascade).
-    const stored = assertSees(ctx, await loadService(tenant, ctx.params.id, 'delete'), envIds);
+    const stored = await assertSees(ctx, tenant, await loadService(tenant, ctx.params.id, 'delete'), envIds, 'services:write');
     const checks = (await checkEnvIdsOf(tenant, [stored.id])).get(stored.id) ?? [];
     await assertMayChange(ctx, tenant, { before: changedService(envIdsOf(stored), checks, envIds), after: 'deleted' }, envIds);
     await models.Service.destroy({ where: { id: stored.id }, transaction });
@@ -183,7 +179,7 @@ export class ServicesController {
     await serialiseCompany(tenant);
     // KEY SHARE on the environments: the one named stays until the row that names it is written.
     const envIds = await companyEnvIds(tenant, true);
-    const stored = assertSees(ctx, await loadService(tenant, ctx.params.id, 'change'), envIds);
+    const stored = await assertSees(ctx, tenant, await loadService(tenant, ctx.params.id, 'change'), envIds, 'services:write');
     if (!envIds.includes(envId)) throw new ApiError('not_found', 'no such environment');
     checkAddress(ctx.body.base_url, 'body.base_url');
     const checks = (await checkEnvIdsOf(tenant, [stored.id])).get(stored.id) ?? [];
@@ -223,7 +219,7 @@ export class ServicesController {
     // The graph of the whole company is decided here: writers of dependencies run one after the other (a cycle across two requests).
     await serialiseCompany(tenant);
     const envIds = await companyEnvIds(tenant);
-    const stored = assertSees(ctx, await loadService(tenant, ctx.params.id, 'change'), envIds);
+    const stored = await assertSees(ctx, tenant, await loadService(tenant, ctx.params.id, 'change'), envIds, 'services:write');
     const checks = (await checkEnvIdsOf(tenant, [stored.id])).get(stored.id) ?? [];
     const side = changedService(envIdsOf(stored), checks, envIds);
     await assertMayChange(ctx, tenant, { before: side, after: side }, envIds);
@@ -280,7 +276,7 @@ export class ServicesController {
     const { models, transaction } = tenant;
     await serialiseCompany(tenant);
     const envIds = await companyEnvIds(tenant);
-    const stored = assertSees(ctx, await loadService(tenant, ctx.params.id, 'change'), envIds);
+    const stored = await assertSees(ctx, tenant, await loadService(tenant, ctx.params.id, 'change'), envIds, 'services:write');
     const checks = (await checkEnvIdsOf(tenant, [stored.id])).get(stored.id) ?? [];
     const side = changedService(envIdsOf(stored), checks, envIds);
     await assertMayChange(ctx, tenant, { before: side, after: side }, envIds);

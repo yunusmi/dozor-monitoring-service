@@ -18133,6 +18133,32 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-24T10:21:50.852Z"
+    },
+    {
+      "id": "T-480",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Dozor proxy trusts all of infra-edge for the client address (found during T-476 review): a neighbour container on the shared server can set X-Forwarded-For for rate limits and audit; give Dozor its own edge network or a pinned infra-nginx address (server-infra change, owner)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-476"
+      ],
+      "owns": [
+        "infra/prod/shared/Caddyfile"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "only infra-nginx is trusted for X-Forwarded-For",
+        "server-infra change agreed with the owner",
+        "README updated"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

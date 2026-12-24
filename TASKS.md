@@ -286,6 +286,7 @@
 | T-477 | Log redaction misses operator credentials (found during T-198 review): packages/crypto redact pattern assumes base62 but dz_op_ credentials are base64url, so a credential with - or _ is not fully mas… | backend |  | ⬜ TODO |  |  |
 | T-478 | Realtime: a paged on-call member outside the incident's environments gets live updates of that incident (found during T-471): ws events are still filtered by environment only | backend | T-471 | ⬜ TODO |  |  |
 | T-479 | Weekly CI on the latest Node 26 (owner 2026-12-24, after T-473): an early warning before the pinned 26.15.1 images are moved | backend |  | 🔍 IN_REVIEW |  |  |
+| T-480 | Dozor proxy trusts all of infra-edge for the client address (found during T-476 review): a neighbour container on the shared server can set X-Forwarded-For for rate limits and audit; give Dozor its o… | backend | T-476 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

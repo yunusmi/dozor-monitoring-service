@@ -1201,9 +1201,11 @@ const TOKEN_CHANGES: Record<TokenScope, ObjectKind | null> = {
   'heartbeat:write': null, 'metrics:read': null,
 };
 const TOKEN_SHOWS: Record<TokenScope, readonly string[]> = {
-  'deploys:write': [], 'incidents:read': ['incident'], 'incidents:write': [], 'services:write': [], 'checks:write': [], 'heartbeat:write': [],
+  'deploys:write': [], 'incidents:read': ['incident'], 'incidents:write': [], 'services:write': ['service'], 'checks:write': [], 'heartbeat:write': [],
   'metrics:read': ['service', 'check'],
 };
+// The scopes a viewer may hold in person: a token whose creator is a viewer keeps only these.
+const VIEWER_SCOPES: readonly TokenScope[] = ['incidents:read', 'metrics:read'];
 const make: Record<ObjectKind, (ids: readonly string[]) => ChangedObject> = {
   service, rule, incident, check: (ids) => check(ids, COMPANY), deploy: (ids) => deploy(ids, COMPANY),
 };
@@ -1247,7 +1249,8 @@ test('Q-51: a token sees and changes by the same rules, within the intersection 
       assert.deepEqual(see(['dev', 'stage', 'prod'], creator), shown('dev'), scope);
       assert.deepEqual(see(['stage', 'prod'], creator), HIDDEN, scope);
       assert.deepEqual(see(COMPANY, all('owner'), { ...t, envScope: null }), shown('dev', 'stage', 'prod'), scope);
-      assert.deepEqual(see(['dev'], all('viewer')), shown('dev'), scope);
+      assert.deepEqual(see(['dev'], all('viewer')), VIEWER_SCOPES.includes(scope) ? shown('dev') : HIDDEN, scope);
+      assert.deepEqual(see(['dev'], all('engineer')), shown('dev'), scope);
       for (const who of [null, undefined as unknown as null, all('ghost'), limited('owner', ['dev']), limited('engineer', []), limited('engineer', ['prod'])]) assert.deepEqual(see(['dev'], who), HIDDEN, scope);
       for (const now of [1000, NaN, Infinity]) assert.deepEqual(see(['dev'], all('admin'), t, now), HIDDEN, scope);
       assert.deepEqual(see(['dev'], all('admin'), others), HIDDEN, scope);
@@ -1291,6 +1294,50 @@ test('Q-51: a token sees and changes by the same rules, within the intersection 
     assert.deepEqual(tokenObjectView({ ...t, scopes: [scope] }, scope, 0, service(['dev']), COMPANY, all('admin')), HIDDEN);
     assert.equal(tokenCanChange({ ...t, scopes: [scope] }, scope, 'services.manage', 0, { before: 'new', after: service(['dev']) }, all('admin')), false);
   }
+});
+
+test('Q-58, T-178: services:write reads the services it may write, within the environments of the token, and nothing else', () => {
+  const t: TokenSubject = { scopes: ['services:write'], envScope: ['dev', 'stage'], expiresAt: 1000 };
+  const see = (object: ViewedObject, who: Creator = all('admin'), token: TokenSubject = t, now = 999, scope = 'services:write') =>
+    tokenObjectView(token, scope, now, object, COMPANY, who);
+  // Within the env scope: only the environments of the token (and of its creator) come back.
+  assert.deepEqual(see(service(COMPANY)), shown('dev', 'stage'));
+  assert.deepEqual(see(service(['stage', 'prod'])), shown('stage'));
+  assert.deepEqual(see(service(['prod'])), HIDDEN);
+  assert.deepEqual(see(service([])), HIDDEN);
+  assert.deepEqual(see(service(['dev', 'foreign'])), shown('dev'));
+  assert.deepEqual(see(service(COMPANY), all('admin'), { ...t, envScope: null }), shown('dev', 'stage', 'prod'));
+  // Without a limit a service in no environment yet is seen, as for a person.
+  assert.deepEqual(see(service([]), all('admin'), { ...t, envScope: null }), { visible: true, envIds: [] });
+  // Expiry: exactly at `expiresAt` it has expired; a malformed time or expiry gives nothing.
+  assert.deepEqual(see(service(['dev']), all('admin'), t, 1000), HIDDEN);
+  assert.deepEqual(see(service(['dev']), all('admin'), t, 1001), HIDDEN);
+  for (const now of [NaN, Infinity, -Infinity]) assert.deepEqual(see(service(['dev']), all('admin'), t, now), HIDDEN, String(now));
+  for (const expiresAt of [NaN, '2000' as unknown as number, undefined as unknown as null]) {
+    assert.deepEqual(see(service(['dev']), all('admin'), { ...t, expiresAt }), HIDDEN, String(expiresAt));
+  }
+  // The creator lost the role, the environment or the membership.
+  for (const who of [all('viewer'), limited('viewer', ['dev']), null, all('ghost'), limited('owner', ['dev'])]) {
+    assert.deepEqual(see(service(['dev']), who), HIDDEN, String(JSON.stringify(who)));
+  }
+  // Not through `see`: an undefined argument would take its default.
+  assert.deepEqual(tokenObjectView(t, 'services:write', 999, service(['dev']), COMPANY, undefined as unknown as null), HIDDEN);
+  assert.deepEqual(see(service(['dev', 'stage']), limited('engineer', ['prod'])), HIDDEN);
+  assert.deepEqual(see(service(['dev', 'stage']), limited('engineer', [])), HIDDEN);
+  assert.deepEqual(see(service(['dev', 'stage']), limited('engineer', ['stage'])), shown('stage'));
+  assert.deepEqual(see(service(['dev', 'stage']), all('engineer')), shown('dev', 'stage'));
+  // A services:write token sees no check and no incident; a checks:write token sees no service and no check.
+  assert.deepEqual(see(check(['dev'], ['dev'])), HIDDEN);
+  assert.deepEqual(see(incidentOf(['dev'], ['dev'])), HIDDEN);
+  const checksOnly: TokenSubject = { ...t, scopes: ['checks:write'] };
+  for (const scope of ['checks:write', 'services:write']) {
+    assert.deepEqual(see(service(['dev']), all('admin'), checksOnly, 999, scope), HIDDEN, scope);
+    assert.deepEqual(see(check(['dev'], ['dev']), all('admin'), checksOnly, 999, scope), HIDDEN, scope);
+  }
+  // Reading does not widen writing: the same token changes only what lies wholly in its environments.
+  const change = (before: ObjectChange['before'], after: ObjectChange['after']) => tokenCanChange(t, 'services:write', 'services.manage', 999, { before, after }, all('admin'));
+  assert.equal(change(service(['stage', 'prod']), service(['stage', 'prod'])), false);
+  assert.equal(change(service(['stage']), service(['stage'])), true);
 });
 
 test('T-129: a token makes only the transitions of the action it is used for, as a person does', () => {

@@ -1,0 +1,21 @@
+# Weekly early warning (T-479): the steps of ci.yml on the newest Node 26, not on the exact Node of .nvmrc.
+# ci.yml is reused through workflow_call, so the steps exist once. setup-node runs with check-latest: a cached older 26.x
+# of the runner is not taken, and ci.yml fails the run if the resolved Node is below .nvmrc. The resolved version is in the
+# run summary. A red run here, with ci.yml green, means a newer Node 26 breaks something before .nvmrc is raised to it.
+# No actions are used here directly; those of ci.yml are pinned to major-version tags, as in the other workflows.
+name: CI latest Node
+
+on:
+  schedule:
+    # Mondays 03:00 UTC, a quiet hour. Scheduled runs start on the default branch only.
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+    with:
+      node-version: '26'

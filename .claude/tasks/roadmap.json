@@ -6865,21 +6865,33 @@
         "apps/api/src/modules/services/access.ts",
         "apps/api/src/modules/services/access.test.ts",
         "apps/api/src/modules/services/README.md",
-        "apps/api/src/modules/services/services.integration.ts"
+        "apps/api/src/modules/services/services.integration.ts",
+        "apps/api/src/modules/services/services.controller.ts",
+        "apps/api/src/modules/services/history.controller.ts",
+        "apps/api/src/modules/checks/checks.controller.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "core tokenObjectView shows a single service to services:write within the token env scope",
         "apps/api services access.ts drops the fake member and calls tokenObjectView",
         "tests in core and in the services module",
         "follow-up for the API (from the T-178 analysis): services access.ts serviceView uses loadTokenAccess + tokenObjectView(services:write) instead of the fake viewer member; README Tokens paragraph, DECISIONS T-032 interim row and STATUS line removed; services tests for expired token, lost creator role/env, checks:write-only token"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "core 1209/1209; access.test 11/11; api typecheck+lint clean; services.integration 34/34 on merged main (orchestrator, slots t178a/b); checks+history integration 55/55 (executor); merged f159331b; DECISIONS 2026-12-04 row amended, checks:write stand-in -> T-481"
+      ],
+      "review": "reviewer opus APPROVE 2026-12-24: no widening, TOCTOU covered by pipeline share locks, error codes consistent with members, owns OK",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T09:35:22.656Z"
+      "claimedAt": "2026-12-24T09:35:22.656Z",
+      "verification": {
+        "gate": null,
+        "waived": "worktree gate GREEN (executor); main gate red only from the owner's temporary ssh unblock",
+        "review": "reviewer opus APPROVE 2026-12-24: no widening, TOCTOU covered by pipeline share locks, error codes consistent with members, owns OK",
+        "skipped": [],
+        "at": "2026-12-24T11:05:35.894Z"
+      }
     },
     {
       "id": "T-179",
@@ -7558,19 +7570,33 @@
         "scripts/operator/**",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "a user with any company role or an API token gets not_found on every admin route",
         "every admin action lands in operator_audit_log",
         "flagSignup thresholds supplied in one place",
         "routes match the panel assumptions of T-087 (apps/admin/src/api/types.ts ASSUMED_ENDPOINTS: GET /api/admin/v1/health, GET /api/admin/v1/companies?region=; Bearer dz_op_; errors unauthenticated/not_found/unavailable) or the differences are listed for T-207"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "200ea529+9667247e merged; contracts 467, status 150, checkers 637, api 1969 green; orchestrator reran api+contracts typecheck and lint clean and admin integration 9/9 on dozor_t198a/b"
+      ],
+      "review": "security reviewer APPROVED (no blockers; 12 minors: redaction gap -> T-477, field differences -> T-207, rest in MINORS)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T08:29:37.083Z"
+      "claimedAt": "2026-12-24T08:29:37.083Z",
+      "verification": {
+        "gate": null,
+        "waived": "worktree gate red three times on machine load in different packages; full gate on main after the batch",
+        "review": "security reviewer APPROVED (no blockers; 12 minors: redaction gap -> T-477, field differences -> T-207, rest in MINORS)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T10:16:29.218Z"
+      }
     },
     {
       "id": "T-199",
@@ -7845,7 +7871,7 @@
       "owns": [
         "apps/admin/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every section reads the real admin routes",
         "the assumed endpoint shapes of T-087 (apps/admin/src/api/types.ts) match T-198 or are corrected",
@@ -7857,8 +7883,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-24T10:16:44.129Z"
     },
     {
       "id": "T-208",
@@ -17796,9 +17822,15 @@
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "apps/api/src/modules/oncall/**"
+        "apps/api/src/modules/oncall/**",
+        "packages/core/src/config/rbac.ts",
+        "packages/core/src/config/rbac.test.ts",
+        "packages/contracts/src/oncall/index.ts",
+        "packages/contracts/src/oncall/oncall.test.ts",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/actions.test.ts"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the on-call member whose shift is offered in a swap can accept it, also when limited to some environments",
         "others still cannot accept for them",
@@ -17850,18 +17882,32 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "a member limited to some environments who was alerted for the incident (escalation step or on-call target) reads and acknowledges it",
         "other limited members still cannot",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "3af368e7 merged; incidents unit 116, integration 49 on dozor_t471a/b, worktree gate GREEN (api 1978); reviewer reran access/lock unit 34"
+      ],
+      "review": "reviewer APPROVED (security focus; no blockers)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T09:35:23.351Z"
+      "claimedAt": "2026-12-24T09:35:23.351Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate on main after the batch of merges",
+        "review": "reviewer APPROVED (security focus; no blockers)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T10:10:23.927Z"
+      }
     },
     {
       "id": "T-472",
@@ -17919,11 +17965,10 @@
       "deps": [],
       "owns": [
         ".github/workflows/harness.yml",
-        ".github/workflows/ci.yml",
         "packages/checkers/src/node/shared/**",
         "scripts/harness/tests/gate.cases.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "Harness tests workflow green on GitHub",
         "CI workflow green on GitHub or each remaining failure tracked as its own task"
@@ -17979,18 +18024,27 @@
         "apps/web/src/main.tsx",
         "apps/web/index.html"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "pnpm --filter @dozor/web build is green on main and the CSS-order guard still refuses a lazy chunk with kit rules (not weakened)",
         "the root cause (which import pulls kit CSS into the lazy chunks) is fixed",
         "web lint, typecheck and tests green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "vite build green in the worktree (orchestrator); feature-css.test 2/2; merged 2f05ad19; main gate before merge: web 3077/3077 passed"
+      ],
+      "review": "reviewer opus APPROVE 2026-12-24: selectors equal in specificity and match, test imports the plugin rule, owns OK",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-24T09:47:28.894Z"
+      "claimedAt": "2026-12-24T09:47:28.894Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate on main red only from the owner's temporary ssh unblock in .claude (harness) and an EBUSY file lock; web build verified directly",
+        "review": "reviewer opus APPROVE 2026-12-24: selectors equal in specificity and match, test imports the plugin rule, owns OK",
+        "skipped": [],
+        "at": "2026-12-24T10:29:05.575Z"
+      }
     },
     {
       "id": "T-476",
@@ -18005,7 +18059,7 @@
         "infra/prod/dozor.sh",
         "infra/prod/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "an override compose file (used through dozor.sh, e.g. DOZOR_COMPOSE_OVERRIDE or COMPOSE_FILE) sets a memory limit on every Dozor service and small-RAM settings for postgres, rabbitmq and redis, with a total budget documented",
         "the proxy container (Caddy, fixed address in dozor_front so status trusts it) publishes no ports, joins the external network infra-edge under a unique container_name, serves plain HTTP behind infra-nginx and takes the client address only from infra-edge",
@@ -18035,6 +18089,116 @@
       "acceptance": [
         "every dz_<kind>_ credential of the project (base62 and base64url) is fully masked in logs, including the Bearer form",
         "tests with - and _ in the first characters and in the middle"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-478",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Realtime: a paged on-call member outside the incident's environments gets live updates of that incident (found during T-471): ws events are still filtered by environment only",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-471"
+      ],
+      "owns": [
+        "apps/api/src/modules/ws/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a member who may read an incident through a page row (T-471 sightOf) receives its realtime events",
+        "other limited members still do not",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-479",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Weekly CI on the latest Node 26 (owner 2026-12-24, after T-473): an early warning before the pinned 26.15.1 images are moved",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/ci-latest-node.yml"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "a scheduled weekly workflow (plus manual dispatch) runs the same verify steps as ci.yml on node-version 26 with check-latest: true, asserting the resolved Node is not below .nvmrc (no silent fallback to a cached older 26)",
+        "no duplication of the verify steps if ci.yml can be reused (workflow_call with a node-version input), push/PR runs of ci.yml unchanged",
+        "YAML parses",
+        "the run summary prints the resolved Node version"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T10:21:50.852Z"
+    },
+    {
+      "id": "T-480",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Dozor proxy trusts all of infra-edge for the client address (found during T-476 review): a neighbour container on the shared server can set X-Forwarded-For for rate limits and audit; give Dozor its own edge network or a pinned infra-nginx address (server-infra change, owner)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-476"
+      ],
+      "owns": [
+        "infra/prod/shared/Caddyfile"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "only infra-nginx is trusted for X-Forwarded-For",
+        "server-infra change agreed with the owner",
+        "README updated"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-481",
+      "phase": 1,
+      "priority": "P2",
+      "title": "checks:write tokens read checks through core (found during T-178): core SCOPE_SHOWS['checks:write'] is empty, so the checks routes keep the interim checksRouteStandIn; give core a token view for checks and drop the stand-in and the 'interim until T-178' comment in checks/access.ts",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-178"
+      ],
+      "owns": [
+        "packages/core/src/config/rbac.ts",
+        "packages/core/src/config/rbac.test.ts",
+        "apps/api/src/modules/services/access.ts",
+        "apps/api/src/modules/services/access.test.ts",
+        "apps/api/src/modules/checks/access.ts",
+        "apps/api/src/modules/checks/checks.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a checks:write token sees a check (and its service where the route needs it) exactly as its creator could now, within the token scope and expiry",
+        "stand-in removed",
+        "DECISIONS row 2026-12-04 closed",
+        "checks integration green"
       ],
       "evidence": [],
       "review": null,

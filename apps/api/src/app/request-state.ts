@@ -1,16 +1,19 @@
 // What the foundation knows about one request while it runs. Kept beside the request object, never on it (a handler that spreads
 // the request cannot copy it, and nothing of it is serialised).
 import { randomUUID } from 'node:crypto';
-import type { Principal } from './auth.ts';
-import type { RequestContext } from './context.ts';
+import type { Caller } from './auth.ts';
+import type { OperatorContext, RequestContext } from './context.ts';
 import type { RouteDefinition } from './route.ts';
 
 export interface RequestState {
   readonly requestId: string;
   readonly startedAt: number;
   route?: RouteDefinition;
-  principal?: Principal;
+  /** A principal of the company routes, or the operator on a route of the operator API (T-198). */
+  principal?: Caller;
   context?: RequestContext;
+  /** Only on a route of the operator API (T-198); `context` stays unset there. */
+  operatorContext?: OperatorContext;
 }
 
 const states = new WeakMap<object, RequestState>();

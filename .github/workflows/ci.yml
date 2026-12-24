@@ -8,26 +8,39 @@ on:
   pull_request:
   push:
     branches: [main, development]
+  # Reused by ci-latest-node.yml (T-479): the same steps on the newest release of a Node line. Push and pull request runs
+  # have no inputs and keep the Node of .nvmrc with the exact-equality check.
+  workflow_call:
+    inputs:
+      node-version:
+        description: >-
+          Node line for setup-node with check-latest (e.g. "26"). Empty: the exact Node of .nvmrc. Set: the resolved Node
+          must not be below .nvmrc, so a cached older release of the line fails the run.
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # A called run gets the caller's github context: without the input in the group, the weekly run on main would share
+  # the group of the push runs on main and wait for or displace them. Push and pull request runs keep "ci-<ref>".
+  group: ci-${{ inputs.node-version && format('node{0}-', inputs.node-version) || '' }}${{ github.ref }}
   # Runs on main and development are never cancelled by a newer push.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/development' }}
 
 jobs:
   verify:
-    name: verify (node ${{ matrix.node }})
+    # One job on the Node of the repository (owner decision 2026-12-21, T-366: Node 26; T-473): .nvmrc, the minimum of
+    # "engines" in package.json and the images of infra/. A second entry "26" gave no newer Node: setup-node takes a cached
+    # 26.x of the runner without check-latest, in run 51552734432 26.13.1, below the minimum, where the tests of a newer
+    # node:http fail. Node 22 is below the minimum and is no longer tested.
+    name: verify
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        # Node 26 only (owner decision 2026-12-21, T-366): the minimum of "engines" in package.json (= .nvmrc and the
-        # images of infra/), and the current Node 26. Node 22 is below the minimum and is no longer tested.
-        node: ['26.15.1', '26']
+    # Measured on 26.15.1: steps before the tests 6-8 min, the tests 12 min (apps/web alone 6), then the build. 20 minutes
+    # cancelled one job in both runs 51552734432 and 51558355909 while it was still working; 30 leave room for a slower runner.
+    timeout-minutes: 30
     services:
       # Same images as dev.compose.yml; for integration tests added later.
       postgres:
@@ -79,12 +92,43 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      # pnpm/action-setup@v4 itself runs on Node 20, which GitHub has deprecated (a warning in run 51552734432); a newer
+      # major is taken only pinned and verified, not here.
       - uses: pnpm/action-setup@v4
         # the version comes from "packageManager" in package.json
+      # Without the input (push, pull request): .nvmrc, no check-latest, as before T-479. With it: that line, newest release.
       - uses: actions/setup-node@v5
         with:
-          node-version: ${{ matrix.node }}
+          node-version: ${{ inputs.node-version }}
+          node-version-file: ${{ !inputs.node-version && '.nvmrc' || '' }}
+          check-latest: ${{ inputs.node-version && 'true' || 'false' }}
           cache: pnpm
+      # Without the input the Node must equal .nvmrc. With it the Node must not be below .nvmrc (a cached 26.13.1 fails);
+      # a higher major passes, since the input chooses the line. Versions other than X.Y.Z fail, never pass.
+      - name: The Node of the job is that of .nvmrc (with a node-version input, not below it)
+        env:
+          NODE_LINE: ${{ inputs.node-version }}
+        run: |
+          set -eu
+          want="$(cat .nvmrc)"
+          have="$(node --version)"
+          have="${have#v}"
+          echo "Node of the job: \`$have\` (.nvmrc \`$want\`, requested line: \`${NODE_LINE:-.nvmrc}\`)" >> "$GITHUB_STEP_SUMMARY"
+          for v in "$want" "$have"; do
+            if ! printf '%s\n' "$v" | grep -Eqx '[0-9]+[.][0-9]+[.][0-9]+'; then
+              echo "::error::not an X.Y.Z version: $v"
+              exit 1
+            fi
+          done
+          if [ -z "$NODE_LINE" ]; then
+            if [ "$have" != "$want" ]; then
+              echo "::error::Node $have is not the $want of .nvmrc"
+              exit 1
+            fi
+          elif ! printf '%s\n%s\n' "$want" "$have" | sort -V -C; then
+            echo "::error::Node $have is below the $want of .nvmrc"
+            exit 1
+          fi
       - name: Provision database roles and extensions (the SQL of dev.compose.yml, the same as the dev stand)
         # The superuser URL is used here and only here; tests connect as dozor_app, dozor_owner and dozor_system.
         # pg_roles also makes dozor_operator, dozor_stats and the one membership dozor_owner -> dozor_stats (T-197): the

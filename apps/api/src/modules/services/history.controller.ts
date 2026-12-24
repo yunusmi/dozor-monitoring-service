@@ -4,7 +4,7 @@
 import { Controller } from '@nestjs/common';
 import { servicesHistory } from '@dozor/contracts/services';
 import { ApiError, Ctx, type RequestContext, Route } from '../../app/index.ts';
-import { assertSees, listScope, serviceView, tenantOf } from './access.ts';
+import { listScope, seeService, tenantOf } from './access.ts';
 import { decodeHistoryCursor, encodeHistoryCursor, historyDays, historyWindow, readDayCounts, readTimeline } from './history.ts';
 import { DAY_PARAMS } from './read-params.ts';
 import { companyEnvIds, loadService } from './store.ts';
@@ -19,8 +19,8 @@ export class HistoryController {
     listScope(ctx, envIds);
     const member = ctx.member;
     if (member === null) throw new ApiError('forbidden', 'not a member of the company');
-    const service = assertSees(ctx, await loadService(tenant, ctx.params.id), envIds);
-    const seen = serviceView(ctx, service, envIds).envIds;
+    const { service, view } = await seeService(ctx, tenant, await loadService(tenant, ctx.params.id), envIds, 'services:write');
+    const seen = view.envIds;
     const env = ctx.query.env?.toLowerCase();
     // An environment the caller does not see of this service is answered like one that does not exist.
     if (env !== undefined && !seen.includes(env)) throw new ApiError('not_found', 'no such environment of the service', { field: 'query.env' });

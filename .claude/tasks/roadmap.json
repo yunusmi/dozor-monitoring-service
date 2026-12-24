@@ -17385,6 +17385,51 @@
         ],
         "at": "2026-12-24T04:44:06.801Z"
       }
+    },
+    {
+      "id": "T-459",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Production domain dozor.run instead of dozor.dev (owner decision 2026-12-24): app., ru./eu. API, status., pages. CNAME target, mail sender, landing links, Android release regions, iOS, Terraform default, OpenAPI servers",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-197"
+      ],
+      "owns": [
+        "apps/agent/src/**",
+        "apps/android/**",
+        "apps/api/src/modules/auth/**",
+        "apps/api/src/modules/mail/**",
+        "apps/api/src/modules/openapi/**",
+        "apps/api/src/modules/ws/**",
+        "apps/ios/**",
+        "apps/site/src/**",
+        "apps/status/**",
+        "apps/web/src/app/assumptions.ts",
+        "apps/web/src/features/company/**",
+        "apps/web/src/features/onboarding/**",
+        "apps/web/src/features/status/**",
+        "infra/prod/environment.example",
+        "packages/contracts/src/**",
+        "packages/openapi/src/**",
+        "terraform/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no dozor.dev host left outside design_handoffs and history docs (git grep)",
+        "same subdomain scheme on dozor.run (app, ru, eu, status, pages, mail sender)",
+        "Android release accepts exactly https://ru.dozor.run and https://eu.dozor.run (QR pairing rule of T-403 unchanged otherwise)",
+        "Android applicationId and Kotlin/Swift package names dev.dozor stay (identifiers, not hosts)",
+        "tests updated and green per package",
+        "check-diff clean"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

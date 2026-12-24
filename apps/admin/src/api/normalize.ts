@@ -1,26 +1,39 @@
-// Defensive reading of the operator API answers. A malformed or unknown value fails towards "unknown" or an error, never towards
-// "healthy" or "0" (checked by normalize.test.ts).
+// Defensive reading of the operator API answers (`@dozor/contracts/admin`). A malformed or unknown value fails towards "unknown" or an
+// error, never towards "healthy", "clean" or "0" (checked by normalize.test.ts). Only the fields named here are copied: anything else an
+// answer carries (check details, addresses) never reaches the screen.
 import {
   AdminApiError,
   COMPANY_STATES,
   HEALTH_STATES,
+  MAX_OPEN_FLAGS,
+  MAX_PAGE,
   MAX_PROBES,
   PROBE_KEY,
   REGIONS,
   SIGNUP_FLAGS,
-  type CompaniesOverview,
+  type CompaniesPage,
   type CompanyState,
   type CompanySummary,
   type ComponentHealth,
+  type DeliveryCount,
   type HealthSnapshot,
   type HealthState,
+  type OpenFlags,
   type PlatformTotals,
   type Region,
+  type RegionLoad,
   type SignupFlag,
+  type SignupSignal,
+  type SignupsPage,
+  type SignupThresholds,
+  type StoredFlag,
 } from './types';
 
-export const MAX_COMPANY_ROWS = 1000;
 const MAX_TEXT = 200;
+/** Bounds of the lists inside the totals (the contract's own: 200 delivery rows, 50 regions). */
+const MAX_DELIVERY_ROWS = 200;
+const MAX_LOAD_ROWS = 50;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const RANK: Readonly<Record<HealthState, number>> = { ok: 0, degraded: 1, unknown: 2, down: 3 };
 
@@ -28,8 +41,37 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 const field = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined);
 const oneOf = <T extends string>(list: readonly T[], value: unknown): T | null => list.find((item) => item === value) ?? null;
 const count = (value: unknown): number | null => (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null);
+const positive = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null);
+const days = (value: unknown): number | null => {
+  const n = count(value);
+  return n === null || n < 1 ? null : n;
+};
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' && value.length <= MAX_TEXT ? value : null);
+const flag = (value: unknown): boolean | null => (typeof value === 'boolean' ? value : null);
+const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
 
+function time(value: unknown): Date | null {
+  if (typeof value !== 'string' || value.length > 40) return null;
+  const at = new Date(value);
+  return Number.isNaN(at.getTime()) ? null : at;
+}
+
+/** A list field the contract requires: not a list, or longer than its bound, makes the whole answer untrustworthy. */
+function requiredList(raw: unknown, key: string, max: number): readonly unknown[] {
+  const list = field(raw, key);
+  if (!Array.isArray(list) || list.length > max) throw new AdminApiError('invalid_response');
+  return list as readonly unknown[];
+}
+
+/** `next_cursor` is a uuid or null. Anything else (missing too) is not read as "the last page": the answer is refused. */
+function cursorOf(raw: unknown): string | null {
+  const next = field(raw, 'next_cursor');
+  if (next === null) return null;
+  if (!isUuid(next)) throw new AdminApiError('invalid_response');
+  return next;
+}
+
+// ---- health ------------------------------------------------------------------------------------------------------------------
 function component(raw: unknown): ComponentHealth | null {
   const name = field(raw, 'name');
   if (typeof name !== 'string' || !PROBE_KEY.test(name)) return null;
@@ -46,39 +88,77 @@ export function worstState(states: readonly HealthState[]): HealthState {
 }
 
 export function normalizeHealth(raw: unknown): HealthSnapshot {
-  const list = field(raw, 'components');
-  if (!Array.isArray(list) || list.length > MAX_PROBES) throw new AdminApiError('invalid_response');
+  const list = requiredList(raw, 'components', MAX_PROBES);
   const seen = new Set<string>();
   const components: ComponentHealth[] = [];
-  for (const item of list as readonly unknown[]) {
+  for (const item of list) {
     const parsed = component(item);
     // A part we cannot even name or that is listed twice means the answer cannot be trusted as a whole.
     if (parsed === null || seen.has(parsed.name)) throw new AdminApiError('invalid_response');
     seen.add(parsed.name);
     components.push(parsed);
   }
+  const unmonitored: string[] = [];
+  for (const item of requiredList(raw, 'unmonitored', MAX_PROBES)) {
+    if (typeof item !== 'string' || !PROBE_KEY.test(item)) throw new AdminApiError('invalid_response');
+    if (!unmonitored.includes(item)) unmonitored.push(item);
+  }
   // The reported overall state may only make the picture worse, never better than what the parts say.
   const reported = oneOf(HEALTH_STATES, field(raw, 'state')) ?? 'unknown';
   const state = worstState([reported, worstState(components.map((c) => c.state))]);
-  return { state, components };
+  return { state, components, unmonitored, checkedAt: time(field(raw, 'checked_at')) };
 }
 
-function totals(raw: unknown): PlatformTotals {
+// ---- companies ---------------------------------------------------------------------------------------------------------------
+function deliveries(raw: unknown): readonly DeliveryCount[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_DELIVERY_ROWS) return null;
+  const rows: DeliveryCount[] = [];
+  for (const item of raw as readonly unknown[]) {
+    const channel = text(field(item, 'channel'));
+    const status = text(field(item, 'status'));
+    const n = count(field(item, 'deliveries'));
+    // One unreadable row makes the whole list unknown: a sum without it would understate.
+    if (channel === null || status === null || n === null) return null;
+    rows.push({ channel, status, deliveries: n });
+  }
+  return rows;
+}
+
+function load(raw: unknown): readonly RegionLoad[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_LOAD_ROWS) return null;
+  const rows: RegionLoad[] = [];
+  for (const item of raw as readonly unknown[]) {
+    const region = text(field(item, 'region'));
+    const checks = count(field(item, 'checks'));
+    const rpm = field(item, 'runs_per_minute');
+    if (region === null || checks === null || typeof rpm !== 'number' || !Number.isFinite(rpm) || rpm < 0) return null;
+    rows.push({ region, checks, runsPerMinute: rpm });
+  }
+  return rows;
+}
+
+export function normalizeTotals(raw: unknown): PlatformTotals {
   return {
     companies: count(field(raw, 'companies')),
-    activeCompanies7d: count(field(raw, 'activeCompanies7d')),
-    alerts24h: count(field(raw, 'alerts24h')),
-    checksPerMinute: count(field(raw, 'checksPerMinute')),
+    companiesNew: count(field(raw, 'companies_new')),
+    newDays: days(field(raw, 'new_days')),
+    companiesDeleting: count(field(raw, 'companies_deleting')),
+    activeBySessions: count(field(raw, 'active_by_sessions')),
+    activeByChanges: count(field(raw, 'active_by_changes')),
+    activeDays: days(field(raw, 'active_days')),
+    deliveries: deliveries(field(raw, 'deliveries')),
+    deliveriesHours: days(field(raw, 'deliveries_hours')),
+    load: load(field(raw, 'load')),
   };
 }
 
 function flagsOf(raw: unknown): readonly SignupFlag[] {
-  // No `flags` at all is not "clean": an unknown is shown to the operator (fail closed, like abuse.ts `signals_invalid`).
-  if (raw === undefined || raw === null) return ['signals_invalid'];
+  // No `flags` at all is not "clean": an unknown is shown to the operator (fail closed, like the server's `signals_invalid`).
   if (!Array.isArray(raw)) return ['signals_invalid'];
   const flags = new Set<SignupFlag>();
   // A flag this panel does not know is shown as the generic one: an unknown mark is never read as "clean".
-  for (const item of raw as readonly unknown[]) flags.add(oneOf(SIGNUP_FLAGS, item) ?? 'signals_invalid');
+  for (const item of (raw as readonly unknown[]).slice(0, SIGNUP_FLAGS.length + 1)) flags.add(oneOf(SIGNUP_FLAGS, item) ?? 'signals_invalid');
+  if (raw.length > SIGNUP_FLAGS.length) flags.add('signals_invalid');
   return [...flags];
 }
 
@@ -88,30 +168,89 @@ function company(raw: unknown): CompanySummary | null {
   if (id === null || name === null) return null;
   const region: Region | null = oneOf(REGIONS, field(raw, 'region'));
   const state: CompanyState = oneOf(COMPANY_STATES, field(raw, 'state')) ?? 'unknown';
-  // Only the known aggregate fields are copied: anything else in the answer (check details, addresses) never reaches the screen.
   return {
     id,
     name,
     slug: text(field(raw, 'slug')) ?? '',
-    members: count(field(raw, 'members')),
     region,
+    deleting: flag(field(raw, 'deleting')),
+    members: count(field(raw, 'members')),
     checks: count(field(raw, 'checks')),
-    incidents30d: count(field(raw, 'incidents30d')),
+    incidents: count(field(raw, 'incidents')),
+    alerts: count(field(raw, 'alerts')),
     state,
     flags: flagsOf(field(raw, 'flags')),
   };
 }
 
-export function normalizeCompanies(raw: unknown): CompaniesOverview {
-  const list = field(raw, 'companies');
-  if (!Array.isArray(list)) throw new AdminApiError('invalid_response');
+export function normalizeCompanies(raw: unknown): CompaniesPage {
+  const list = requiredList(raw, 'companies', MAX_PAGE);
   const rows: CompanySummary[] = [];
   const ids = new Set<string>();
-  for (const item of (list as readonly unknown[]).slice(0, MAX_COMPANY_ROWS)) {
+  for (const item of list) {
     const parsed = company(item);
     if (parsed === null || ids.has(parsed.id)) throw new AdminApiError('invalid_response');
     ids.add(parsed.id);
     rows.push(parsed);
   }
-  return { totals: totals(field(raw, 'totals')), companies: rows, truncated: list.length > MAX_COMPANY_ROWS };
+  return { totals: normalizeTotals(field(raw, 'totals')), companies: rows, nextCursor: cursorOf(raw), windowDays: days(field(raw, 'window_days')) };
+}
+
+// ---- sign-ups and abuse flags ------------------------------------------------------------------------------------------------
+function signup(raw: unknown): SignupSignal | null {
+  const orgId = field(raw, 'org_id');
+  // The id is what the operator acts on (it goes into a path): without a valid one the row cannot be trusted.
+  if (!isUuid(orgId)) return null;
+  return {
+    orgId: orgId.toLowerCase(),
+    createdAt: time(field(raw, 'created_at')),
+    addressKnown: flag(field(raw, 'address_known')),
+    companiesFromAddress: count(field(raw, 'companies_from_address')),
+    checksInFirstWindow: count(field(raw, 'checks_in_first_window')),
+    refusedTargets: count(field(raw, 'refused_targets')),
+    flags: flagsOf(field(raw, 'flags')),
+  };
+}
+
+function thresholds(raw: unknown): SignupThresholds {
+  return {
+    companiesPerAddress: days(field(raw, 'companies_per_address')),
+    checksInFirstWindow: days(field(raw, 'checks_in_first_window')),
+    refusedTargets: days(field(raw, 'refused_targets')),
+    firstWindowHours: positive(field(raw, 'first_window_hours')),
+    lookbackDays: days(field(raw, 'lookback_days')),
+  };
+}
+
+export function normalizeSignups(raw: unknown): SignupsPage {
+  const rows: SignupSignal[] = [];
+  const ids = new Set<string>();
+  for (const item of requiredList(raw, 'items', MAX_PAGE)) {
+    const parsed = signup(item);
+    if (parsed === null || ids.has(parsed.orgId)) throw new AdminApiError('invalid_response');
+    ids.add(parsed.orgId);
+    rows.push(parsed);
+  }
+  return { items: rows, nextCursor: cursorOf(raw), thresholds: thresholds(field(raw, 'thresholds')) };
+}
+
+export function normalizeOpenFlags(raw: unknown): OpenFlags {
+  const truncated = field(raw, 'truncated');
+  // "Are there more?" unreadable is not "no": the answer is refused.
+  if (typeof truncated !== 'boolean') throw new AdminApiError('invalid_response');
+  const items: StoredFlag[] = [];
+  const seen = new Set<string>();
+  for (const item of requiredList(raw, 'items', MAX_OPEN_FLAGS)) {
+    const orgId = field(item, 'org_id');
+    const name = oneOf(SIGNUP_FLAGS, field(item, 'flag'));
+    // An open flag the panel cannot name or act on is not dropped quietly: the list as a whole is refused.
+    if (!isUuid(orgId) || name === null) throw new AdminApiError('invalid_response');
+    // The route lists open flags only; a cleared one in it is a fault of the answer.
+    if (field(item, 'cleared_at') !== null) throw new AdminApiError('invalid_response');
+    const key = `${orgId.toLowerCase()}/${name}`;
+    if (seen.has(key)) throw new AdminApiError('invalid_response');
+    seen.add(key);
+    items.push({ orgId: orgId.toLowerCase(), flag: name, createdAt: time(field(item, 'created_at')) });
+  }
+  return { items, truncated };
 }

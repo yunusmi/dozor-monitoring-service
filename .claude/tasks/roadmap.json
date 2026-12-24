@@ -17449,6 +17449,36 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-460",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web minors B13 (found during T-205/T-389/T-390/T-392/T-441/T-442/T-451 reviews, MINORS): verify-email recheck reset, delete dialog lock during re-read, rules editor after an unknown outcome, service picker during an embedded save, on-call blocked-order warning on hour change, singular allowed port",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/auth/**",
+        "apps/web/src/features/profile/**",
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/oncall/**",
+        "apps/web/src/features/services/**",
+        "apps/web/src/features/alerting/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "each listed MINORS item fixed or shown already fixed/not applicable with file:line",
+        "a test per fix that fails without it",
+        "web lint, typecheck, test green",
+        "MINORS line added by the orchestrator"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-24T07:36:50.237Z"
     }
   ]
 }

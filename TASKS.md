@@ -277,16 +277,19 @@
 | T-466 | Install command at get.dozor.run (owner decision 2026-12-24): curl -fsSL https://get.dozor.run \| sh installs a self-hosted Dozor (pinned release, checksums, generated secrets, docker compose up) and… | backend | T-459 | ⬜ TODO |  |  |
 | T-467 | Public demo at demo.dozor.run (owner: only if cheap): a static build of the panel in the existing demo mode (fake data, no API, no sign-in), clearly marked as a demo, that can never reach a real API | frontend | T-459 | ⬜ TODO |  |  |
 | T-468 | Limited members see the alert rules of their environments (found during T-178 analysis, Q-58 answered 2026-12-24): today they may change alert rules they cannot read | backend |  | ⬜ TODO |  |  |
-| T-469 | On-call: a member can accept a swap of their own shift (found during T-178 analysis, Q-58 answered 2026-12-24) | backend |  | 🟡 IN_PROGRESS |  | needs packages/core/src/config/rbac.ts (new action swaps.accept, reach self, minRole engineer, used by accept and decline) and the contracts swap accept/decline descriptors + endpoint-table.ts; rbac.… |
+| T-469 | On-call: a member can accept a swap of their own shift (found during T-178 analysis, Q-58 answered 2026-12-24) | backend |  | 🔍 IN_REVIEW |  | needs packages/core/src/config/rbac.ts (new action swaps.accept, reach self, minRole engineer, used by accept and decline) and the contracts swap accept/decline descriptors + endpoint-table.ts; rbac.… |
 | T-470 | Dependents and the service graph hide names of services outside a limited member's environments (found during T-178 analysis, Q-58 answered 2026-12-24) | backend |  | ⬜ TODO |  |  |
-| T-473 | CI red after the first push since 2026-12-14 (found during the 2026-12-24 push): setup-node v5 enables the pnpm cache from packageManager and fails without pnpm in the harness workflow; fix the remai… | backend |  | 🔍 IN_REVIEW |  |  |
 | T-474 | Images never fall back to Docker Hub (found during T-472 review, security): with an empty DOZOR_IMAGE_PREFIX, ./dozor.sh up pulls docker.io/dozor/<target>:<sha12> if the local image is missing; after… | backend | T-472 | ⬜ TODO |  |  |
-| T-476 | Shared-server deploy kit (owner decision 2026-12-24: Dozor runs on the shared VPS configured through yunusmi/server-infra, 1 vCPU, 3.8 GB RAM, ~1.7 GB free): memory limits, small-RAM settings, a comp… | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-477 | Log redaction misses operator credentials (found during T-198 review): packages/crypto redact pattern assumes base62 but dz_op_ credentials are base64url, so a credential with - or _ is not fully mas… | backend |  | ⬜ TODO |  |  |
 | T-478 | Realtime: a paged on-call member outside the incident's environments gets live updates of that incident (found during T-471): ws events are still filtered by environment only | backend | T-471 | ⬜ TODO |  |  |
-| T-479 | Weekly CI on the latest Node 26 (owner 2026-12-24, after T-473): an early warning before the pinned 26.15.1 images are moved | backend |  | 🔍 IN_REVIEW |  |  |
 | T-480 | Dozor proxy trusts all of infra-edge for the client address (found during T-476 review): a neighbour container on the shared server can set X-Forwarded-For for rate limits and audit; give Dozor its o… | backend | T-476 | ⬜ TODO |  |  |
 | T-481 | checks:write tokens read checks through core (found during T-178): core SCOPE_SHOWS['checks:write'] is empty, so the checks routes keep the interim checksRouteStandIn; give core a token view for chec… | backend | T-178 | ⬜ TODO |  |  |
+| T-482 | Postgres on the shared server stays unhealthy (found during the first deploy, T-476): the override set max_connections=60, postgres/health.sh requires at least 100; raise to 100 | backend |  | 🔍 IN_REVIEW |  |  |
+| T-484 | Landing dozor.run on the shared server (owner 2026-12-24, found during the first deploy: dozor.run answered Cloudflare 525): nginx server for dozor.run and www redirect, Caddy block for DOZOR_SITE_DO… | backend |  | ⬜ TODO |  |  |
+| T-483 | New Dozor brand 'Signal D' on the web apps (owner 2026-12-24, design_handoffs/dozor-brand): DozorMark/DozorLogo, sidebar/login/onboarding/404, favicons+manifest, live favicon, OG on site and status, … | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-485 | Branded HTML wrapper for all Dozor emails (owner 2026-12-24, with T-483): header email-header-1200x200.png width 600 alt Dozor, footer email-footer-mark-36.png width 18, absolute https URL from PUBLI… | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-486 | New Dozor brand on mobile (owner 2026-12-24): Android adaptive launcher icon from the brand SVGs as VectorDrawable, ic_stat_dozor as the small icon of all notifications, login logo VectorDrawable; iO… | mobile |  | 🟡 IN_PROGRESS |  |  |
+| T-487 | oncall integration 'two overrides created at the same instant' fails since T-275 set schedule_overrides.created_at default clock_timestamp() (found during T-469): give the two test inserts the same c… | backend |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -415,7 +418,7 @@
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 117 — `tasks.mjs render --scope all`
+Closed: 120 — `tasks.mjs render --scope all`
 
 ## Open questions
 

@@ -17830,7 +17830,7 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/actions.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the on-call member whose shift is offered in a swap can accept it, also when limited to some environments",
         "others still cannot accept for them",
@@ -17968,17 +17968,26 @@
         "packages/checkers/src/node/shared/**",
         "scripts/harness/tests/gate.cases.mjs"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "Harness tests workflow green on GitHub",
         "CI workflow green on GitHub or each remaining failure tracked as its own task"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "GitHub CI run 51568611993 success (28m, exact .nvmrc Node), Harness tests 51568611960 success"
+      ],
+      "review": "reviewer opus APPROVE 2026-12-24",
       "blockers": [],
       "retries": 0,
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-24T09:12:27.503Z"
+      "claimedAt": "2026-12-24T09:12:27.503Z",
+      "verification": {
+        "gate": null,
+        "waived": "verified by the GitHub runs on main",
+        "review": "reviewer opus APPROVE 2026-12-24",
+        "skipped": [],
+        "at": "2026-12-24T11:14:45.414Z"
+      }
     },
     {
       "id": "T-474",
@@ -18059,7 +18068,7 @@
         "infra/prod/dozor.sh",
         "infra/prod/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "an override compose file (used through dozor.sh, e.g. DOZOR_COMPOSE_OVERRIDE or COMPOSE_FILE) sets a memory limit on every Dozor service and small-RAM settings for postgres, rabbitmq and redis, with a total budget documented",
         "the proxy container (Caddy, fixed address in dozor_front so status trusts it) publishes no ports, joins the external network infra-edge under a unique container_name, serves plain HTTP behind infra-nginx and takes the client address only from infra-edge",
@@ -18067,12 +18076,21 @@
         "README section with the exact one-time steps (server-infra mount, nginx -t in a temporary container, then recreate nginx) and the update flow",
         "docker compose config validates with and without the override"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "caddy validate, compose config with/without override, nginx -t in temp container with server-infra config, override scenarios, check-diff OK; worktree gate GREEN on fc378232"
+      ],
+      "review": "reviewer opus r1 CHANGES_REQUESTED (5 items), r2 APPROVE 2026-12-24",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T10:01:11.262Z"
+      "claimedAt": "2026-12-24T10:01:11.262Z",
+      "verification": {
+        "gate": null,
+        "waived": "infra-only change; prod compose check needs a filled environment, run on the server during deploy",
+        "review": "reviewer opus r1 CHANGES_REQUESTED (5 items), r2 APPROVE 2026-12-24",
+        "skipped": [],
+        "at": "2026-12-24T11:09:54.093Z"
+      }
     },
     {
       "id": "T-477",
@@ -18135,19 +18153,28 @@
         ".github/workflows/ci.yml",
         ".github/workflows/ci-latest-node.yml"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "a scheduled weekly workflow (plus manual dispatch) runs the same verify steps as ci.yml on node-version 26 with check-latest: true, asserting the resolved Node is not below .nvmrc (no silent fallback to a cached older 26)",
         "no duplication of the verify steps if ci.yml can be reused (workflow_call with a node-version input), push/PR runs of ci.yml unchanged",
         "YAML parses",
         "the run summary prints the resolved Node version"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "CI latest Node run 51568921539 (workflow_dispatch) success 24m; push CI 51568611993 still on exact .nvmrc, success"
+      ],
+      "review": "reviewer opus APPROVE 2026-12-24",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T10:21:50.852Z"
+      "claimedAt": "2026-12-24T10:21:50.852Z",
+      "verification": {
+        "gate": null,
+        "waived": "workflow-only change, verified by the GitHub runs",
+        "review": "reviewer opus APPROVE 2026-12-24",
+        "skipped": [],
+        "at": "2026-12-24T11:14:45.626Z"
+      }
     },
     {
       "id": "T-480",
@@ -18199,6 +18226,172 @@
         "stand-in removed",
         "DECISIONS row 2026-12-04 closed",
         "checks integration green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-482",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Postgres on the shared server stays unhealthy (found during the first deploy, T-476): the override set max_connections=60, postgres/health.sh requires at least 100; raise to 100",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/prod/shared/compose.shared.yml",
+        "infra/prod/README.md"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "postgres healthy on the shared server",
+        "README and comment say 100 and why"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-24T11:20:52.136Z"
+    },
+    {
+      "id": "T-484",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Landing dozor.run on the shared server (owner 2026-12-24, found during the first deploy: dozor.run answered Cloudflare 525): nginx server for dozor.run and www redirect, Caddy block for DOZOR_SITE_DOMAIN to the site at front .13, profile site",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/prod/shared/nginx/dozor.conf",
+        "infra/prod/shared/Caddyfile",
+        "infra/prod/shared/compose.shared.yml"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "https://dozor.run 200, www 301 to dozor.run",
+        "nginx -t in a temp container before the swap",
+        "README mentions DOZOR_SITE_DOMAIN and COMPOSE_PROFILES=proxy,site"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-483",
+      "phase": 1,
+      "priority": "P2",
+      "title": "New Dozor brand 'Signal D' on the web apps (owner 2026-12-24, design_handoffs/dozor-brand): DozorMark/DozorLogo, sidebar/login/onboarding/404, favicons+manifest, live favicon, OG on site and status, status badge with the mark and Dozor favicon/OG, brand PNGs for email under apps/web/public/brand/",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/**",
+        "apps/site/**",
+        "apps/status/**",
+        "packages/ui/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "owner decisions 2026-12-24: dot = var(--color-accent) in both themes",
+        "status pages show the badge with the mark plus Dozor favicon and OG",
+        "DozorMark size/status ok|incident|offline, mark-small geometry up to 24px",
+        "DozorLogo dark|light",
+        "favicon.ico, apple-touch-icon, icon-192/512, manifest",
+        "useStatusFavicon (open incidents + realtime state, '(N) Dozor')",
+        "OG og-image-1200x630 on site and status",
+        "email PNGs at /brand/ in apps/web/public",
+        "visibility eye icons untouched",
+        "old Eye brand usages and the site 'eye' icon removed",
+        "tests, CSP, budgets green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-24T11:38:33.459Z"
+    },
+    {
+      "id": "T-485",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Branded HTML wrapper for all Dozor emails (owner 2026-12-24, with T-483): header email-header-1200x200.png width 600 alt Dozor, footer email-footer-mark-36.png width 18, absolute https URL from PUBLIC_URL + /brand/; text part kept",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/mailer/**",
+        "apps/worker/src/notifier/**",
+        "apps/api/src/modules/auth/mail.ts",
+        "apps/api/src/modules/auth/mail.test.ts",
+        "apps/api/src/modules/orgs/ownership-mail.ts",
+        "apps/api/src/modules/orgs/ownership-mail.test.ts",
+        "apps/api/src/modules/public/mail.ts",
+        "apps/api/src/modules/public/mail.test.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "codes, invites, password reset, alerts, digest and status mails carry an HTML part with the header and footer by absolute https URL (no base64, no CID)",
+        "tenant alert templates stay sanitised and are wrapped, not changed",
+        "text part unchanged",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T11:38:54.622Z"
+    },
+    {
+      "id": "T-486",
+      "phase": 1,
+      "priority": "P2",
+      "title": "New Dozor brand on mobile (owner 2026-12-24): Android adaptive launcher icon from the brand SVGs as VectorDrawable, ic_stat_dozor as the small icon of all notifications, login logo VectorDrawable; iOS AppIcon-1024 in Assets.xcassets and the login mark as a vector asset (build needs a Mac)",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/android/**",
+        "apps/ios/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "owner 2026-12-24: ic_stat_dozor for all notifications (alerts too)",
+        "adaptive icon fg/bg from the brand",
+        "password eye icons untouched",
+        "Android build and unit tests green",
+        "iOS files added, build left for a Mac"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-24T11:38:33.567Z"
+    },
+    {
+      "id": "T-487",
+      "phase": 1,
+      "priority": "P2",
+      "title": "oncall integration 'two overrides created at the same instant' fails since T-275 set schedule_overrides.created_at default clock_timestamp() (found during T-469): give the two test inserts the same created_at explicitly",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/oncall/oncall.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the test passes on its intent (same instant tie-break) twice in a row"
       ],
       "evidence": [],
       "review": null,

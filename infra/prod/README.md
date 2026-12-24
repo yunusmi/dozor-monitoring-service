@@ -102,6 +102,9 @@ TLS снаружи делает reverse proxy. Варианты (выбор за
    Ваш прокси должен ставить `Strict-Transport-Security: max-age=31536000` (без includeSubDomains) либо передавать
    `X-Forwarded-Proto: https`; приложение статуса верит ему только от адреса из `STATUS_TRUSTED_PROXIES`.
 
+4. **Общий сервер с `infra-nginx` (репозиторий server-infra)** — TLS и порты 80/443 у общего nginx, Caddy Dozor становится мостом к
+   нему, у всех служб лимиты памяти: раздел «Общий сервер (server-infra)» ниже. Так работает production Dozor.
+
 Профили `admin`, `site` и `proxy` включаются только через `COMPOSE_PROFILES` в `environment`: тогда `./dozor.sh up` их и
 запускает, и обновляет вместе с остальными службами.
 
@@ -160,6 +163,311 @@ chmod +x dozor.sh
 
 Регистрация открыта для всех, кто знает адрес. Если сервер не должен принимать чужих, закройте `/signup` на своём прокси после
 создания нужных учётных записей (остальных приглашайте из панели).
+
+## Общий сервер (server-infra)
+
+Production Dozor работает на небольшом общем сервере (1 vCPU, на Dozor около 1,7 ГБ RAM) рядом с другими проектами. Порты 80/443 и
+TLS там у общего контейнера `infra-nginx` (nginx 1.27) из репозитория server-infra: сертификат Cloudflare Origin для `dozor.run` и
+`*.dozor.run`, real-IP Cloudflare, общие зоны `limit_req`. Конфиги сайтов живут в репозиториях проектов и монтируются в
+`infra-nginx` по пути `/etc/nginx/sites/<проект>/`. Ниже `<IP сервера>` — его публичный адрес, `<каталог server-infra>` — рабочая
+копия server-infra на сервере; оба значения в этот репозиторий не пишутся (он станет публичным, а прямой адрес обходит Cloudflare).
+
+Для этого режима есть override `shared/compose.shared.yml`. `./dozor.sh` добавляет его (`-f`), когда в `environment` задано
+`DOZOR_COMPOSE_OVERRIDE=shared/compose.shared.yml`; `./dozor.sh check` проверяет, что это файл внутри `infra/prod` и что он вместе с
+`compose.yml` даёт рабочую конфигурацию. Файлы:
+
+| Файл | Что делает |
+|---|---|
+| `shared/compose.shared.yml` | лимиты памяти всех служб, настройки PostgreSQL, RabbitMQ, Redis и Node.js под малую память, лёгкие healthcheck; `proxy` — мост к `infra-nginx` |
+| `shared/Caddyfile` | Caddy без TLS: оба имени по HTTP на порту 80, `X-Forwarded-For` только от сети `infra-edge` |
+| `shared/rabbitmq-memory.conf` | абсолютный порог памяти RabbitMQ (192 МиБ при лимите 320 МиБ) |
+| `shared/nginx/dozor.conf` | конфиг сайта для `infra-nginx`: `app.dozor.run` и `status.dozor.run` на 443 (TLS, HTTP/2), с 80 — редирект на HTTPS |
+
+```
+Cloudflare ─▶ infra-nginx :443 (TLS, сеть infra-edge)
+                 └─▶ dozor-proxy:80 (Caddy; сети infra-edge и dozor_front, адрес <DOZOR_FRONT_PREFIX>.20)
+                        ├─▶ <P>.10:8080 web    ─▶ api:3000   (app.dozor.run: панель, /api/, /public/, /ws, /agent)
+                        └─▶ <P>.11:4321 status ─▶ api:3000   (status.dozor.run)
+```
+
+Caddy обращается к `web` и `status` по их постоянным адресам в `dozor_front` (`<P>` = `DOZOR_FRONT_PREFIX`), а не по именам: он
+подключён и к `infra-edge`, где у других проектов могут быть свои `web` или `status`, и порядок ответов DNS Docker между сетями не
+определён — cookie панели не должны уйти в чужой контейнер.
+
+Что меняется относительно обычной установки:
+
+- `proxy` (Caddy) включён всегда: в override профиль сброшен, поэтому `COMPOSE_PROFILES` на него не влияет (пишите
+  `COMPOSE_PROFILES=proxy`, чтобы файл читался однозначно; `admin` и `site` добавляются туда же при необходимости). Имя контейнера
+  `dozor-proxy`, он подключён к внешней сети `infra-edge` и сохраняет постоянный адрес `.20` в `dozor_front`, поэтому
+  `TRUSTED_PROXIES` и `STATUS_TRUSTED_PROXIES` по умолчанию остаются верными. Портов наружу у него нет, сертификатов он не получает.
+- Порты на сервере публикуются только на `127.0.0.1`: `web` (`127.0.0.1:${DOZOR_WEB_PORT:-8080}`, для `./dozor.sh smoke`), а при
+  профилях — `admin` и `site`. `DOZOR_BIND` в этом режиме не действует (оставьте пустым).
+- Журналы: у `infra-nginx` для имён Dozor журнал запросов выключен, журнал ошибок — только уровня `crit` (nginx пишет строку запроса
+  в каждое сообщение об ошибке, а в адресах Dozor токены: heartbeat, ссылки сброса пароля, приглашений и подписок). Caddy журнал
+  запросов не ведёт, а из своих сообщений об ошибках вырезает адрес и заголовки запроса. Сбой Dozor виден в `./dozor.sh ps` и smoke.
+- `/api/` и `/public/` ограничены общей зоной `api_general` (30 запросов/с с адреса, всплеск 120); ответ 429. Это **не** мягче
+  лимита API во всём: API считает 1200 запросов в фиксированную минуту и пропускает их всплеском, а зона — только 120 сверх 30/с.
+  Поэтому сигналы heartbeat (`/api/v1/heartbeat/…`) идут без этой зоны: много cron-задач за одним NAT шлют сигнал в :00 одной минуты,
+  и 429 означал бы ложный инцидент «heartbeat пропущен». Их ограничивает сам API. Если Q-05 сменит путь на `/hb/{токен}`, location в
+  `dozor.conf` меняется вместе с ним. Тело запроса — до 2 МБ на `app.dozor.run` (у API не больше 1 МиБ JSON), до 64 КБ на статусе.
+- WebSocket (ровно `/ws` панели и ровно `/agent` агентов; страницы панели вроде `/agents` — обычные запросы): nginx держит
+  соединение до часа без трафика.
+- HSTS: ровно один заголовок `Strict-Transport-Security: max-age=31536000` (без includeSubDomains и preload) — его ставит
+  `infra-nginx`, заменяя заголовок приложений. HSTS, включённый в зоне Cloudflare (SSL/TLS → Edge Certificates), добавит второй
+  заголовок: для этих имён держите его выключенным и проверьте ответ (шаг 5).
+- Healthcheck `api`, `web` и `status` в override — запрос через bash `/dev/tcp` вместо второго процесса Node.js (`node -e fetch`
+  каждые 15 с занимал в том же лимите памяти ещё ~22 МиБ, bash — ~2 МиБ).
+
+### Адрес посетителя
+
+Каждый узел передаёт дальше **один** адрес и верит заголовку только от известного соседа:
+
+1. **Cloudflare → infra-nginx.** `nginx.conf` server-infra берёт адрес из `CF-Connecting-IP` только у соединений из сетей
+   Cloudflare (`snippets/cloudflare-real-ip.inc`); прямое соединение остаётся со своим адресом. Это `$remote_addr`.
+2. **infra-nginx → dozor-proxy.** `dozor.conf` пишет `X-Forwarded-For: $remote_addr` — одно значение; всё, что прислали посетитель и
+   Cloudflare, отбрасывается (поэтому общий `proxy-params.inc` с `$proxy_add_x_forwarded_for` здесь не подключается).
+   `X-Forwarded-Proto: https`, `Host` без изменений.
+3. **dozor-proxy (Caddy).** Верит `X-Forwarded-For` только от адресов из `DOZOR_EDGE_TRUSTED_CIDR` (подсеть `infra-edge`, по умолчанию
+   `172.21.0.0/16`: адрес `infra-nginx` в ней не постоянный). Берёт правое значение, не входящее в эту подсеть
+   (`trusted_proxies_strict`); от любого другого соседа — адрес соединения. Дальше передаёт **одно** значение `X-Forwarded-For` и
+   `X-Forwarded-Proto: https`, `Host` без изменений.
+4. **web → API.** `web` дописывает адрес соседа (`.20`); API верит `X-Forwarded-For` от `.10` (web) и `.20` (`TRUSTED_PROXIES` по
+   умолчанию) и видит адрес посетителя.
+5. **status → API.** `status` читает `X-Forwarded-For` только от `.20` (`STATUS_TRUSTED_PROXIES` по умолчанию) и передаёт API адрес
+   посетителя.
+
+Запрос с самого сервера (`curl --resolve … 127.0.0.1`) приходит в `infra-nginx` с адреса шлюза `infra-edge`, и Dozor увидит адрес
+`infra-nginx` — это ожидаемо.
+
+**Принятый риск (T-476):** Caddy верит `X-Forwarded-For` от всей подсети `infra-edge`, то есть и от контейнеров других проектов.
+Обратившись к `dozor-proxy` напрямую, такой контейнер может назвать любой адрес посетителя: это влияет на лимиты по адресу (API,
+страницы статуса) и на адреса в журнале аудита. Убрать риск можно, закрепив адрес `infra-nginx` в server-infra и записав его в
+`DOZOR_EDGE_TRUSTED_CIDR` как `/32`; это отдельная задача. Там же: compose даёт контейнеру в `infra-edge` и имя службы `proxy` как
+псевдоним (отключить его нельзя); `infra-nginx` обращается к нему только как `dozor-proxy`.
+
+### Бюджет памяти
+
+Лимиты задаёт `shared/compose.shared.yml` (там же расшифровка). Лимит ограничивает RAM; сверх него Docker разрешает столько же
+swap. Контейнер, превысивший лимит, ядро убивает, Docker перезапускает: `docker inspect --format '{{.State.OOMKilled}}'
+dozor-<служба>-1`. Лимиты меняйте в override вместе с флагами кучи Node.js.
+
+| Служба | Лимит | Внутри |
+|---|---|---|
+| `postgres` | 448 МиБ | `shared_buffers` 128MB, `effective_cache_size` 256MB, `work_mem` 4MB, `maintenance_work_mem` 32MB, `max_connections` 100, 4 фоновых процесса TimescaleDB, без параллельных запросов и JIT |
+| `rabbitmq` | 320 МиБ | порог `vm_memory_high_watermark.absolute` 192 МиБ (выше него публикация блокируется); в простое ~135 МБ |
+| `redis` | 64 МиБ | `maxmemory` 32mb (`DOZOR_REDIS_MAXMEMORY`, не больше 48mb) и запас на перезапись AOF |
+| `api` | 256 МиБ | `--max-old-space-size=160` |
+| `worker` | 256 МиБ | `--max-old-space-size=144`, `WORKER_PREFETCH` 4 (тело ответа проверки — до 10 МиБ вне кучи) |
+| `web` | 96 МиБ | `--max-old-space-size=32` (занято ~22 МиБ; `./dozor.sh smoke` запускает здесь ещё один Node.js, пик ~+23 МиБ) |
+| `status` | 128 МиБ | `--max-old-space-size=64` (занято ~37 МиБ) |
+| `backup` | 64 МиБ | `pg_dump` / `pg_restore` |
+| `proxy` | 48 МиБ | Caddy |
+| **итого** | **1680 МиБ** (~1,64 ГиБ) | постоянно работающие службы |
+| разовые при каждом `up` | 64 / 160 / 320 МиБ | `certs`, `rabbitmq-init`, `migrate` (`--max-old-space-size=192`), см. ниже |
+| профили | по 96 МиБ | `admin`, `site` |
+
+Разовые службы при **первой** установке работают до старта api и worker. При **обновлении** `migrate` и `rabbitmq-init` работают,
+пока старые api и worker ещё запущены: на эту минуту сумма лимитов около 2,1 ГиБ (1680 + 160 + 320 МиБ). Реально они берут заметно
+меньше своих лимитов, но обновляйте в тихое время.
+
+`max_connections=100` (меньше нельзя: `postgres/health.sh` требует не меньше 100) покрывает пулы (API 10 + 10, worker 10 + 10), миграции, копии, healthcheck и `rotate-key`; второй процесс
+API или worker на этой базе потребует поднять его и лимит postgres.
+
+**Через сутки после запуска (и после первого обновления) измерьте пики:** лимиты выбраны по замерам в простое, а не под нагрузкой.
+
+```sh
+for c in $(docker ps --format '{{.Names}}' --filter label=com.docker.compose.project=dozor); do
+  echo "$c peak=$(( $(docker exec "$c" cat /sys/fs/cgroup/memory.peak) / 1048576 ))MiB" \
+    "$(docker inspect -f 'oom={{.State.OOMKilled}} restarts={{.RestartCount}}' "$c")"
+done
+journalctl -k --since -1d | grep -i 'out of memory'      # убитые ядром процессы за сутки
+```
+
+Пик ближе 10–15 % к лимиту, `oom=true` или растущий `restarts` — поднимите лимит этой службы в override (у Node.js — вместе с
+`--max-old-space-size`) и проверьте, что остальным проектам сервера память остаётся.
+
+### Установка
+
+Всё выполняет владелец на сервере; агенты разработки по SSH не ходят.
+
+**1. Файлы `infra/prod` в `/opt/dozor/infra/prod`** (git на сервере не нужен: образы приходят из CI). На своей машине, в клоне
+репозитория, на теге выпуска:
+
+```sh
+git archive --format=tar.gz -o dozor-prod.tgz <тег> infra/prod    # только файлы из git: без environment и backups
+scp dozor-prod.tgz <пользователь>@<IP сервера>:/tmp/
+```
+
+На сервере (первая установка: `infra-nginx` каталог Dozor ещё не монтирует, распаковывать можно сразу на место):
+
+```sh
+mkdir -p /opt/dozor && tar -xzf /tmp/dozor-prod.tgz -C /opt/dozor && rm /tmp/dozor-prod.tgz
+cd /opt/dozor/infra/prod && chmod +x dozor.sh
+mkdir -p backups && sudo chown 70:70 backups && sudo chmod 700 backups
+```
+
+**Обновление файлов** — когда каталог `shared/nginx` уже смонтирован в `infra-nginx`. Новый архив нельзя распаковывать прямо на
+место: ошибочный `dozor.conf` в смонтированном каталоге уронит все сайты при следующем перезапуске `infra-nginx`. Поэтому сначала
+во временный каталог и проверка, потом замена, и при неудачной перезагрузке — сразу прежний файл:
+
+```sh
+INFRA=<каталог server-infra>
+NEW=/opt/dozor/staging/<тег>
+mkdir -p "$NEW" && tar -xzf /tmp/dozor-prod.tgz -C "$NEW"
+# 1. новый конфиг сайта — во временном контейнере: текущие монтирования infra-nginx, но каталог Dozor из архива
+mounts=$(docker inspect infra-nginx --format '{{range .Mounts}}{{if ne .Destination "/etc/nginx/sites/dozor"}}-v {{.Source}}:{{.Destination}}:ro {{end}}{{end}}')
+docker run --rm --network infra-edge $mounts -v "$NEW/infra/prod/shared/nginx:/etc/nginx/sites/dozor:ro" \
+  nginx:1.27-alpine nginx -t -c /etc/nginx/infra/nginx.conf
+# 2. только после «test is successful»: копия действующего файла, затем замена (environment и backups в архиве нет, они остаются)
+cp /opt/dozor/infra/prod/shared/nginx/dozor.conf /opt/dozor/dozor.conf.prev
+cp -R "$NEW/infra/prod/." /opt/dozor/infra/prod/
+# 3. перезагрузка; не прошла — сразу прежний файл и снова перезагрузка
+sh "$INFRA/scripts/nginx-reload.sh" || {
+  cp /opt/dozor/dozor.conf.prev /opt/dozor/infra/prod/shared/nginx/dozor.conf
+  sh "$INFRA/scripts/nginx-reload.sh"
+}
+rm /tmp/dozor-prod.tgz
+```
+
+Затем порядок «Обновление с образами из CI» (раздел 4) без `git pull`. Если Dozor был снят с nginx через `dozor.conf.off` (шаг 6),
+шаг 2 вернёт `dozor.conf` — сначала решите, нужен ли он (шаг 6).
+
+**2. Файл окружения.** `cp environment.example environment && chmod 600 environment`, все секреты — как в разделе 3, вход в реестр —
+как в «Образы из CI» (раздел 4). Для этого сервера:
+
+```sh
+DOZOR_IMAGE_PREFIX=ghcr.io/yunusmi/dozor-
+DOZOR_VERSION=<тег выпуска>
+DOZOR_COMPOSE_OVERRIDE=shared/compose.shared.yml
+COMPOSE_PROFILES=proxy
+DOZOR_APP_DOMAIN=app.dozor.run
+DOZOR_STATUS_DOMAIN=status.dozor.run
+PUBLIC_URL=https://app.dozor.run
+STATUS_PUBLIC_URL=https://status.dozor.run
+# публичный IP сервера и сети Docker (частные сети и так закрыты встроенным списком; здесь — явно)
+CLOUD_PROBE_DENY_CIDRS=<IP сервера>/32,172.16.0.0/12,192.168.0.0/16,10.0.0.0/8
+# пусто: в этом режиме не действует
+DOZOR_BIND=
+# пусто = 32mb; больше 48mb не ставьте: лимит контейнера 64 МиБ
+DOZOR_REDIS_MAXMEMORY=
+# пусто = 4 (override); больше — только вместе с лимитом worker
+WORKER_PREFETCH=
+```
+
+Если у сервера есть публичный IPv6, допишите его в `CLOUD_PROBE_DENY_CIDRS` (`<адрес>/128`).
+
+Две проверки сетей до запуска (переменные не из `environment.example`, только для этого режима):
+
+```sh
+docker network inspect infra-edge --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'
+# 172.21.0.0/16 — значение по умолчанию; другое значение впишите в environment: DOZOR_EDGE_TRUSTED_CIDR=<подсеть>
+docker network ls -q | xargs docker network inspect --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}'
+# подсеть <DOZOR_FRONT_PREFIX>.0/24 (по умолчанию 172.29.73.0/24) не должна пересекаться ни с одной из них;
+# пересекается — DOZOR_FRONT_PREFIX=<другие три октета>, например 10.213.73
+```
+
+**3. Запуск Dozor.**
+
+```sh
+./dozor.sh check        # в том числе DOZOR_COMPOSE_OVERRIDE и сборка конфигурации
+./dozor.sh pull && ./dozor.sh up
+./dozor.sh smoke        # панель через 127.0.0.1:8080, статус — изнутри сети
+docker network inspect infra-edge --format '{{range .Containers}}{{.Name}} {{end}}'   # в списке есть dozor-proxy
+docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' $(docker ps -q --filter label=com.docker.compose.project=dozor)
+```
+
+**4. Изменение server-infra (одна строка) и пересоздание nginx.** Порядок важен: сначала сертификат, затем правка в репозитории
+server-infra и его обычная доставка на сервер, затем проверка и пересоздание. Правка руками на сервере оставила бы рабочую копию
+server-infra «грязной», и следующая доставка её затёрла бы или упала.
+
+а) Сертификат на месте и покрывает оба имени — без него монтировать нельзя: nginx не стартует, и падают все сайты.
+
+```sh
+INFRA=<каталог server-infra>
+ls "$INFRA/certs/dozor.run/"                                   # fullchain.pem и privkey.pem
+openssl x509 -noout -ext subjectAltName -in "$INFRA/certs/dozor.run/fullchain.pem"
+# ожидается: DNS:*.dozor.run, DNS:dozor.run (app.dozor.run и status.dozor.run покрывает *.dozor.run)
+```
+
+б) В **репозитории** server-infra, в `docker-compose.yml`, в конец списка `services.nginx.volumes`:
+
+```yaml
+      # Dozor: enable only after dozor-proxy runs in infra-edge (/opt/dozor/infra/prod, ./dozor.sh up).
+      - /opt/dozor/infra/prod/shared/nginx:/etc/nginx/sites/dozor:ro
+```
+
+Коммит и доставка на сервер тем же способом, что и прочие изменения server-infra (push в рабочую копию на сервере, её README).
+На сервере: `git -C "$INFRA" status --short` пусто, `git -C "$INFRA" log -1` — этот коммит. Работающий `infra-nginx` от этого не
+меняется: новые монтирования действуют только после пересоздания.
+
+в) Проверка во временном контейнере с **полным** набором монтирований: текущие монтирования `infra-nginx` и каталог Dozor.
+Работающий nginx не затрагивается.
+
+```sh
+mounts=$(docker inspect infra-nginx --format '{{range .Mounts}}{{if ne .Destination "/etc/nginx/sites/dozor"}}-v {{.Source}}:{{.Destination}}:ro {{end}}{{end}}')
+echo "$mounts"     # сверьте со списком volumes сервиса nginx в docker-compose.yml: всё, кроме строки Dozor
+docker run --rm --network infra-edge $mounts \
+  -v /opt/dozor/infra/prod/shared/nginx:/etc/nginx/sites/dozor:ro \
+  nginx:1.27-alpine nginx -t -c /etc/nginx/infra/nginx.conf
+# ожидается: syntax is ok / test is successful
+```
+
+г) Только после успешной проверки — пересоздание (короткий перерыв всех сайтов, секунды):
+
+```sh
+cd "$INFRA" && docker compose up -d nginx
+docker ps --filter name=infra-nginx --format '{{.Status}}'     # Up …, через полминуты (healthy)
+```
+
+Дальнейшие изменения `dozor.conf` — только по шагу «Обновление файлов» (шаг 1) с `nginx-reload.sh`, без пересоздания.
+
+DNS (`app.dozor.run`, `status.dozor.run` → `<IP сервера>`, проксирование Cloudflare, SSL Full (strict), HSTS зоны выключен) и
+адреса в `WATCHDOG_URLS` сторожа server-infra — отдельный шаг владельца.
+
+**5. Проверка напрямую, минуя Cloudflare.**
+
+```sh
+R='--resolve app.dozor.run:443:127.0.0.1'
+curl -sk $R -o /dev/null -w '%{http_code}\n' https://app.dozor.run/                                      # 200
+curl -sk $R https://app.dozor.run/api/v1/openapi.json | head -c 60; echo                                   # {"openapi":…
+curl -sk $R -o /dev/null -w '%{http_code}\n' https://app.dozor.run/public/v1/smoke-check-no-such-page     # 404 (API с базой)
+curl -skI $R https://app.dozor.run/ | grep -ci '^strict-transport-security: max-age=31536000'             # 1
+curl -sk $R --http1.1 --max-time 5 -o /dev/null -w '%{http_code}\n' -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+  -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' https://app.dozor.run/ws    # не 502/504
+curl -sk --resolve status.dozor.run:443:127.0.0.1 -o /dev/null -w '%{http_code}\n' https://status.dozor.run/ # 404 (своя страница)
+curl -s --resolve app.dozor.run:80:127.0.0.1 -o /dev/null -w '%{http_code}\n' http://app.dozor.run/        # 301
+# heartbeat без зоны limit_req: 150 запросов подряд с одного адреса — один и тот же ответ API на несуществующий токен
+# (обычно 404), без 429 (для сравнения тот же цикл на /public/v1/smoke-check-no-such-page даёт 429 после ~120)
+for i in $(seq 150); do curl -sk $R -o /dev/null -w '%{http_code}\n' https://app.dozor.run/api/v1/heartbeat/smoke-no-such-token; done | sort | uniq -c
+```
+
+Затем проверки других сайтов из раздела «Проверка» `CLAUDE.md` server-infra: пересоздание nginx касается всех. После переключения
+DNS — `./dozor.sh smoke https://app.dozor.run https://status.dozor.run`, `curl -sI https://app.dozor.run/ | grep -ci
+'^strict-transport-security'` (через Cloudflare тоже 1) и адрес клиента в `./dozor.sh logs api` (не адрес `infra-nginx` и не
+Cloudflare).
+
+**6. Откат.**
+
+- **Быстро снять Dozor с nginx, не трогая другие сайты (временно):** nginx подключает лишь файлы `*.conf`, поэтому
+  ```sh
+  mv /opt/dozor/infra/prod/shared/nginx/dozor.conf /opt/dozor/infra/prod/shared/nginx/dozor.conf.off
+  sh "$INFRA/scripts/nginx-reload.sh"
+  ```
+  Вернуть — обратный `mv` и тот же `nginx-reload.sh`. Это **временно**: следующее «Обновление файлов» (шаг 1) снова положит
+  `dozor.conf` из архива. Пока Dozor должен оставаться снятым, после `cp -R` в шаге 1 повторяйте `mv` до `nginx-reload.sh`, а для
+  постоянного отключения уберите монтирование (ниже).
+- **Убрать монтирование (постоянно):** в репозитории server-infra удалить строку Dozor из `docker-compose.yml`, коммит и доставка на
+  сервер как в шаге 4б, затем проверка без каталога Dozor и пересоздание nginx:
+  ```sh
+  mounts=$(docker inspect infra-nginx --format '{{range .Mounts}}{{if ne .Destination "/etc/nginx/sites/dozor"}}-v {{.Source}}:{{.Destination}}:ro {{end}}{{end}}')
+  docker run --rm --network infra-edge $mounts nginx:1.27-alpine nginx -t -c /etc/nginx/infra/nginx.conf
+  cd "$INFRA" && docker compose up -d nginx
+  ```
+- **Остановить Dozor:** `./dozor.sh down` (данные в томах остаются). `infra-nginx` продолжает работать: имя `dozor-proxy` у него
+  берётся при каждом запросе, имена Dozor отвечают 502, остальные сайты не затронуты.
+- **Откат версии Dozor** — раздел 7, как обычно.
+- **Не выключайте override на этом сервере** (`DOZOR_COMPOSE_OVERRIDE=` и `./dozor.sh up`): `proxy` вернётся к обычному режиму и
+  попытается занять порты 80 и 443 `infra-nginx`, а службы — без лимитов памяти.
 
 ## 4. Обновление
 

@@ -7509,18 +7509,32 @@
         ".github/workflows/ci.yml",
         "infra/prod/dozor.sh"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "every admin action has a table to be audited into",
         "cross-company reads return aggregates only and are reviewed SECURITY DEFINER functions with search_path",
         "up/down/up on a slot"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "database lint/typecheck/test 656 passed; integration on dozor_t197a/b: catalog+rls+scopes 1098 passed, operator.integration 18, models+migrations 0004-24/0004-25 blocks 126 passed, catalog after compose roles 202 passed; up/down/up step tests; db.test.sh all passed (orchestrator); dev.compose roles verified on a throwaway container; check-diff OK 39 files; merged 73e5903d. Full DB batch run and full gate follow on main after the dev stand gets the roles"
+      ],
+      "review": "reviewer APPROVED (correctness and security; no blockers; minors in docs/MINORS.md)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T06:14:27.073Z"
+      "claimedAt": "2026-12-24T06:14:27.073Z",
+      "verification": {
+        "gate": null,
+        "waived": "implementer gate red only on a Windows EBUSY lock in an apps/web suite (27/27 alone); full gate on main runs after the stand is provisioned",
+        "review": "reviewer APPROVED (correctness and security; no blockers; minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T08:20:18.936Z"
+      }
     },
     {
       "id": "T-198",

@@ -106,7 +106,6 @@
 | T-193 | Migration 0003-02 refusal path integration test (found during the T-154 review) | backend | T-154 | ⚙️ CONFIGURED | merged; deploy-note-unique integration on dozor_t193 1/1 (547 s) after the fixes; database typecheck 0, lint 0; check-diff OK 1 file |  |
 | T-194 | Incident engine load test: a mass outage (found during the T-050 review M2) | backend | T-050 | ⚙️ CONFIGURED | 500 checks x 2 locations, 5 writers: all openings in 73-104 s (10-14 results/s), 0 conflicts, 0 gave up, numbering 1..500, one opened outbox row each; 10 s bound NOT met -> T-222; runs only via vites… |  |
 | T-195 | Shared checker state across worker replicas (found during the T-171 review I1): RabbitMQ no_consumers timers and Redis between_runs baselines survive runs on other workers | backend | T-171 | ⚙️ CONFIGURED | after merging main: worker 247/247, tc and lint clean, runner + state-store integration 14/14 on slot t195, check-diff OK 7 files; merged 0235f23; DECISIONS row added |  |
-| T-197 | Admin data model (found during T-086): operator registry or Q-24 answer, operator_audit_log, aggregate-only cross-company read functions (no BYPASSRLS in the API), orgs.created_from_ip, abuse_flags t… | backend | T-086 | 🔍 IN_REVIEW |  |  |
 | T-198 | Operator auth way and admin routes (found during T-086): operator principal kind in the API foundation and contracts AuthMethod, separate request target, routes for the Q5 list/KPIs, sign-up flags an… | backend | T-086, T-197 | ⬜ TODO |  |  |
 | T-199 | Unverified domain limits wired into checks (found during T-086): checks create/update call enforceUnverifiedDomainLimits and count the other unverified checks; decide agent checks exemption | backend | T-086, T-166 | ⚙️ CONFIGURED | after merging main: api 626/626, lint clean, checks integration 24/24 on dozor_t199, check-diff OK 6 files; api typecheck error only in services/copy.ts inherited from main (T-227, fixed in T-200) |  |
 | T-200 | Services module creates the auto SSL checks on address changes (found during T-166): POST /services and PUT /services/{id}/envs call plannedSslChecks from checks/ssl.ts | backend | T-166 | ⚙️ CONFIGURED | review 2 rounds ACCEPT; api unit 981, tsc 0 (copy.ts fixed), lint 0; services+imports integration 39/39 (3 runs green by the implementer); check-diff ok | review rounds done (accepted); new integration failure with T-084 imports on main: imports Q-06 test answers 503 after ServicesController gained the scan limit; orchestrator escalation 2026-12-05: on… |
@@ -404,7 +403,7 @@
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 109 — `tasks.mjs render --scope all`
+Closed: 110 — `tasks.mjs render --scope all`
 
 ## Open questions
 

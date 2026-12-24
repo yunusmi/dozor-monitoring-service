@@ -284,7 +284,7 @@
 | T-478 | Realtime: a paged on-call member outside the incident's environments gets live updates of that incident (found during T-471): ws events are still filtered by environment only | backend | T-471 | ⬜ TODO |  |  |
 | T-480 | Dozor proxy trusts all of infra-edge for the client address (found during T-476 review): a neighbour container on the shared server can set X-Forwarded-For for rate limits and audit; give Dozor its o… | backend | T-476 | ⬜ TODO |  |  |
 | T-481 | checks:write tokens read checks through core (found during T-178): core SCOPE_SHOWS['checks:write'] is empty, so the checks routes keep the interim checksRouteStandIn; give core a token view for chec… | backend | T-178 | ⬜ TODO |  |  |
-| T-482 | Postgres on the shared server stays unhealthy (found during the first deploy, T-476): the override set max_connections=60, postgres/health.sh requires at least 100; raise to 100 | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-482 | Postgres on the shared server stays unhealthy (found during the first deploy, T-476): the override set max_connections=60, postgres/health.sh requires at least 100; raise to 100 | backend |  | 🔍 IN_REVIEW |  |  |
 
 ## Phase 2 — Foundation
 

@@ -18246,7 +18246,7 @@
         "infra/prod/shared/compose.shared.yml",
         "infra/prod/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "postgres healthy on the shared server",
         "README and comment say 100 and why"

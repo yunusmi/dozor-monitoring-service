@@ -17825,6 +17825,38 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-472",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Release images in CI (owner request 2026-12-24): GitHub Actions builds the dozor/* images and pushes them to GitHub Container Registry; the production server pulls them instead of building (1 vCPU / 3.8 GB shared server)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        ".github/workflows/release-images.yml",
+        "infra/prod/dozor.sh",
+        "infra/prod/compose.yml",
+        "infra/prod/environment.example",
+        "infra/prod/README.md",
+        "infra/prod/Dockerfile"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "a workflow builds every production image target of infra/prod/Dockerfile (linux/amd64) on a version tag push and on manual dispatch, with PUBLIC_APP_URL and PUBLIC_SITE_URL from repository variables (defaults https://app.dozor.run and https://dozor.run), and pushes ghcr.io/<owner>/dozor-<target>:<tag> with GITHUB_TOKEN (packages: write, contents: read only), using the GitHub Actions layer cache",
+        "third-party actions pinned by commit SHA",
+        "compose image names take a registry prefix (default keeps the local dozor/<target> names so ./dozor.sh build still works)",
+        "dozor.sh gets a pull command (docker login is the owner's step, documented)",
+        "README section: CI images, server login with a read:packages token, update = set DOZOR_VERSION, ./dozor.sh pull, ./dozor.sh up",
+        "existing dozor.sh tests and the CI infra checks stay green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T09:07:28.929Z"
     }
   ]
 }

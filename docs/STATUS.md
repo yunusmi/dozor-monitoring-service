@@ -1,6 +1,32 @@
 # Status
 
-## 2026-12-24 day (read this first)
+## 2026-12-24 evening (read this first)
+- **Production is live** on the shared VPS: https://app.dozor.run, https://dozor.run (landing), status.dozor.run/<slug>; images
+  v0.1.0-rc2, smoke passed. T-482 (max_connections 100) and T-484 (landing on dozor.run, www 301) are VERIFIED.
+- **Verified today:** T-475, T-473, T-479, T-476, T-178, T-469, T-207, T-482, T-484, T-486, T-485, T-477.
+- **Stopped mid-flight (the Claude subscription ended ~18:50; all agents died with HTTP 403).** Every worktree is clean and committed,
+  but none of these has an independent review yet and most did not finish their harness gate:
+  | Task | Branch head | What is left |
+  |---|---|---|
+  | T-483 brand on web/site/status/ui | c398ab67 | gate, review, merge; then the admin commit (App.tsx ShieldStar -> DozorMark, favicons) |
+  | T-481 checks:write via core | bf77667e | gate, review, merge; then close the DECISIONS row 58 (text in the T-481 agent report, see below) |
+  | T-478 ws for paged member | 0d182f64 | gate, review, merge |
+  | T-474 no Docker Hub fallback | 35ae535c | gate, review, merge |
+  | T-487 oncall tie test | 1f402ac7 | gate, review, merge |
+  | T-492 branded channel test mail | 0f4c8aa1 | gate, review, merge |
+  T-481 DECISIONS text: "2026-12-24 (T-481): checks:write tokens now see checks and, on the checks routes only, the service of a check
+  through core tokenObjectView (creator's current role and environments, token expiry); checksRouteStandIn is removed. A checks:write
+  token still gets 403 insufficient_scope on the services routes; services:write gains nothing."
+- **Batch full DB run (13:29-18:51): 2643 of 2646.** The 3 failures are all EBUSY file locks in node_modules while sequelize-cli ran
+  db:migrate:undo (Windows, other agents running in parallel), in migrations.integration.ts "a failed migration" for 0002-05,
+  0003-21, 0003-80. Environmental; rerun that file alone when the machine is idle.
+- **Next after the merges:** owner pushes main and tags v0.1.0-rc3 -> Release images -> server update (DOZOR_VERSION=v0.1.0-rc3,
+  ./dozor.sh pull && up, smoke) -> a password-reset mail to see the branded HTML. Then T-459, T-465/466/467 (docs., get., demo.),
+  T-463, T-464; T-468, T-470; T-488..T-490.
+- **Owner:** set the Telegram bot avatar via @BotFather (design_handoffs/dozor-brand/png/social/telegram-bot-avatar-640.png);
+  decide when to restore the ssh deny in .claude/settings.json and policy.mjs (uncommitted owner edits; proposed after rc3); Q-147.
+
+## 2026-12-24 day
 - **Operator panel unblocked:** Q-98 (2026-12-20) and Q-24 (2026-12-23) were answered, but T-197 stayed BLOCKED by mistake. T-197
   (roles dozor_operator/dozor_stats, operators, operator_audit_log, abuse_flags, org_signups, aggregate functions) is in progress in
   worktree T-197b (slots dozor_t197a/b); then T-198 (operator sign-in and admin routes) and T-207 (panel on the real API).

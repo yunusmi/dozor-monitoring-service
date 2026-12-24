@@ -13,11 +13,15 @@ export interface PolicyAccess {
   readonly command: 'ALL' | 'SELECT' | 'INSERT' | 'UPDATE' | 'DELETE';
   /** Settings that the USING and WITH CHECK expressions must read: a policy without its context is an open door. */
   readonly settings: readonly string[];
+  /** The role of the policy: dozor_app unless it is given. dozor_operator only on the tables of the operator (Q-98, T-197). */
+  readonly role?: 'dozor_operator';
 }
 export interface TableAccess {
   readonly policies: Readonly<Record<string, PolicyAccess>>;
   readonly app: Grants;
   readonly system: Grants;
+  /** Rights of dozor_operator, the role of the admin API (Q-98): only on the tables of the operator, never on a table of a company. */
+  readonly operator?: Grants;
   /** The column the isolation tests compare with the context: `org_id` or `user_id` unless it is given. */
   readonly key?: string;
 }
@@ -52,6 +56,16 @@ export interface AreaAccess {
    * with generated names). A grant for dozor_app or PUBLIC is a problem even when it is listed.
    */
   readonly otherGrants?: readonly string[];
+  /**
+   * Q-98: the reviewed aggregate functions, by signature. Each is SECURITY DEFINER, owned by dozor_stats, with a pinned search_path, and
+   * executable by dozor_operator only. Any other SECURITY DEFINER function, or any other function of dozor_stats, is a problem.
+   */
+  readonly definers?: readonly string[];
+  /**
+   * Q-98: the columns dozor_stats may SELECT, by table: exactly the tables the functions of `definers` read. Each of them has exactly one
+   * policy TO dozor_stats, `stats_read`, FOR SELECT. dozor_stats has no other right and no other policy.
+   */
+  readonly statsReads?: Readonly<Record<string, readonly string[]>>;
 }
 
 /** What was seen in the catalog when the migration was written, not computed again: a wider policy or a weaker trigger is a difference. */
@@ -110,6 +124,8 @@ export function mergeAreas(areas: readonly Area[]): AreaAccess {
     globalUnique: record((a) => a.globalUnique),
     otherSchemas: all.flatMap((a) => a.otherSchemas ?? []),
     otherGrants: all.flatMap((a) => a.otherGrants ?? []),
+    definers: all.flatMap((a) => a.definers ?? []),
+    statsReads: record((a) => a.statsReads),
   };
 }
 

@@ -43,6 +43,8 @@ const FUNCTIONS: ReadonlySet<string> = new Set(
     'gen_random_uuid host text inet family masklen tstzrange lower_inc upper_inc isempty range_merge get_byte',
     // type names that take a length
     'numeric decimal varchar char character timestamptz timestamp time interval bit',
+    // the aggregates of dozor_stats (T-197, 0004-25): STABLE, executable by dozor_operator only; any other role is refused by the database
+    'stats_totals stats_companies stats_check_load stats_deliveries stats_outbox stats_health stats_signup_signals',
   ].flatMap((line) => line.split(' ')),
 );
 /** Words of the grammar that may stand before an opening parenthesis. The only functions of these names are the harmless like and right. */

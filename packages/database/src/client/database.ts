@@ -70,6 +70,22 @@ export interface SystemDatabase<M> {
   readonly close: () => Promise<void>;
 }
 
+export interface OperatorScope<M> extends Scope<M> {
+  readonly operatorId: string;
+}
+/**
+ * Role dozor_operator (Q-98, T-197): the admin API only. No right on any table of a company: it reads them only through the aggregate
+ * functions of dozor_stats (models/operator stats.ts), and writes only the operator tables. No company, no account, no other lookup.
+ */
+export interface OperatorDatabase<M> {
+  readonly models: M;
+  /** The scope of one operator (`app.operator_id`): the operator tables, the aggregates. The audit log takes rows of this operator only. */
+  readonly operator: <T>(operatorId: string, fn: (scope: OperatorScope<M>) => Promise<T>, options?: ScopeOptions) => Promise<T>;
+  /** Before the operator is known: at most the operator whose credential has exactly this SHA-256 (32 bytes). A hit is no authentication. */
+  readonly lookup: <T>(credentialHash: Uint8Array, fn: (scope: Scope<M>) => Promise<T>, options?: ScopeOptions) => Promise<T>;
+  readonly close: () => Promise<void>;
+}
+
 interface RoleRule {
   readonly name: string;
   readonly bypassRls: boolean;
@@ -519,6 +535,22 @@ export function createAppDatabase<M>(options: DatabaseOptions, defineModels: (se
     },
     async lookup(kind, value, fn, scopeOptions = {}) {
       return engine.run(lookupContext(kind, value), fn, scopeOptions);
+    },
+    close: () => engine.close(),
+  };
+}
+
+/** The client of the admin API, role dozor_operator (Q-98). `defineModels` is called once for this database. */
+export function createOperatorDatabase<M>(options: DatabaseOptions, defineModels: (sequelize: Sequelize) => M): OperatorDatabase<M> {
+  const engine = new Engine(options, { name: 'dozor_operator', bypassRls: false }, defineModels);
+  return {
+    models: engine.models,
+    async operator(operatorId, fn, scopeOptions = {}) {
+      const id = uuidOrThrow(operatorId);
+      return engine.run({ 'app.operator_id': id }, (scope) => fn({ ...scope, operatorId: id }), scopeOptions);
+    },
+    async lookup(credentialHash, fn, scopeOptions = {}) {
+      return engine.run(lookupContext('hash', credentialHash), fn, scopeOptions);
     },
     close: () => engine.close(),
   };

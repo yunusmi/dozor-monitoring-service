@@ -15,6 +15,8 @@ export const CONTEXT_SETTINGS = [
   'app.lookup_hash',
   'app.lookup_identity',
   'app.lookup_public',
+  // The acting operator (T-197, Q-98): read by the policies of the operator tables, set only by createOperatorDatabase.
+  'app.operator_id',
 ] as const;
 export type ContextSetting = (typeof CONTEXT_SETTINGS)[number];
 export type Context = Readonly<Partial<Record<ContextSetting, string>>>;

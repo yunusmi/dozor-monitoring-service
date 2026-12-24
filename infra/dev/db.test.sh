@@ -13,7 +13,9 @@ echo "$*" >> "$LOG"
 case "$*" in
   "context inspect"*) echo "npipe:////./pipe/fake" ;;
   inspect*) echo "dozor-dev" ;;
+  *"'dozor_operator','dozor_stats'"*) echo "${FAKE_OPERATOR_ROLES:-2}" ;;
   *"FROM pg_roles"*) echo 3 ;;
+  *"exec -i dozor-dev-postgres-1 psql"*"-d postgres") cat > "$LOG.stdin"; [ "${FAKE_FAIL:-}" != roles ] ;;
   *"list_vhosts"*) echo "${FAKE_VHOSTS:-dozor}" | tr ',' '\n' ;;
   *"list_users"*) printf 'dozor_admin\t[administrator]\n'; echo "${FAKE_USERS:-}" | tr ',' '\n' ;;
   *"CREATE DATABASE"*) [ "${FAKE_FAIL:-}" != create_db ] ;;
@@ -30,7 +32,7 @@ LOG="$work/log"
 export LOG
 PATH="$work/bin:$PATH"
 export PATH
-unset DOCKER_HOST FAKE_FAIL FAKE_VHOSTS FAKE_USERS || true
+unset DOCKER_HOST FAKE_FAIL FAKE_VHOSTS FAKE_USERS FAKE_OPERATOR_ROLES || true
 
 fails=0
 # run <name> <stdin> <env assignments...> -- <db.sh args...>: leaves the exit code in $rc and the calls in $LOG
@@ -102,6 +104,26 @@ run '' FAKE_FAIL=database_sql -- create s6
 expect_rc 'create s6 fails in database.sql' 1
 expect_has 'it drops the database it made' 'DROP DATABASE IF EXISTS "dozor_s6"'
 expect_not 'it touched no RabbitMQ' 'add_vhost\|delete_'
+
+# A stand without the operator roles of Q-98: create refuses before it makes anything.
+run '' FAKE_OPERATOR_ROLES=1 -- create s10
+expect_rc 'create s10 refused: an operator role is missing' 1
+expect_not 'it created and deleted nothing' 'add_\|delete_\|DROP DATABASE\|CREATE DATABASE'
+
+# roles: the operator roles, from operator-roles.sql on stdin, in one transaction; no slot, nothing else touched.
+run '' -- roles
+expect_rc 'roles succeeds' 0
+expect_has 'roles runs psql as the superuser in one transaction' 'exec -i dozor-dev-postgres-1 psql -v ON_ERROR_STOP=1 -1 -X -q -U postgres -d postgres'
+expect_not 'roles touches no database, vhost or user' 'CREATE DATABASE\|DROP DATABASE\|add_\|delete_'
+if cmp -s "$LOG.stdin" "$here/operator-roles.sql"; then ok 'roles sends operator-roles.sql unchanged'; else bad 'roles sends operator-roles.sql unchanged'; fi
+run '' FAKE_FAIL=roles -- roles
+expect_rc 'roles fails when psql fails' 1
+run '' -- roles s11
+expect_rc 'roles with a slot is refused' 2
+expect_not 'roles with a slot made no docker call' '.'
+run '' DOCKER_HOST=tcp://10.0.0.1:2375 -- roles
+expect_rc 'roles refuses a remote docker' 3
+expect_not 'roles ran no psql for a remote docker' 'psql'
 
 # Leftovers of another run: refused, never deleted.
 run '' FAKE_VHOSTS=dozor,slot_s7 -- create s7

@@ -38,6 +38,9 @@ DOZOR_PG_OWNER_PASSWORD=
 DOZOR_PG_APP_PASSWORD=
 # Пароль роли dozor_system (только worker: планировщик и outbox, видит все компании). Сгенерировать: openssl rand -hex 32
 DOZOR_PG_SYSTEM_PASSWORD=
+# Пароль роли dozor_operator (только API панели оператора: без BYPASSRLS, таблицы компаний читает лишь через агрегатные функции).
+# Сгенерировать: openssl rand -hex 32. После смены или при первом обновлении до T-197: dozor.sh db-roles до миграций.
+DOZOR_PG_OPERATOR_PASSWORD=
 # Пароль Redis. Сгенерировать: openssl rand -hex 32
 DOZOR_REDIS_PASSWORD=
 # Лимит памяти Redis (maxmemory), например 256mb. По умолчанию 256mb; при заполнении Redis отказывает в записи, а не теряет ключи.

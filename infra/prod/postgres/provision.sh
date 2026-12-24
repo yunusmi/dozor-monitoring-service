@@ -4,7 +4,7 @@
 # apply changed passwords. Runs as the OS user postgres over the socket; any failure aborts.
 set -eu
 dir=/etc/dozor/postgres
-for name in POSTGRES_PASSWORD DOZOR_PG_OWNER_PASSWORD DOZOR_PG_APP_PASSWORD DOZOR_PG_SYSTEM_PASSWORD; do
+for name in POSTGRES_PASSWORD DOZOR_PG_OWNER_PASSWORD DOZOR_PG_APP_PASSWORD DOZOR_PG_SYSTEM_PASSWORD DOZOR_PG_OPERATOR_PASSWORD; do
   if [ -z "$(printenv "$name" || true)" ]; then
     echo "provision: $name is not set" >&2
     exit 1

@@ -5,7 +5,9 @@
 #   ghcr.io/<owner, lowercase>/dozor-<target>:<version>   the git tag (v*) or the `version` input of a manual run
 #   ghcr.io/<owner, lowercase>/dozor-<target>:<sha12>     always: the first 12 characters of the commit (the tag of dozor.sh build)
 #
-# Nothing is pushed unless all targets built: pass 1 builds everything into the builder (and the layer cache), pass 2 pushes.
+# A build failure pushes nothing: pass 1 builds everything into the builder (and the layer cache), pass 2 pushes. A failure
+# during pass 2 (network, registry) can leave some targets pushed and others not; then `./dozor.sh pull` of that tag fails on
+# the server, so `up` is not reached; run the workflow again.
 # Layer cache: GitHub Actions cache (type=gha), one scope per target. A tag run reads the caches of its own ref and of the default
 # branch only, so a manual run on the default branch warms the cache for the next tags.
 # Actions: only actions/checkout, pinned to its major tag like the other workflows of this repository (ci.yml, harness.yml);
@@ -19,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Extra image tag besides the commit (e.g. v0.1.0-rc1). Empty: the git tag when run on a tag, otherwise only the commit tag'
+        description: 'Extra image tag besides the commit (e.g. test-1). Empty: the git tag when run on a tag, otherwise only the commit tag. A release-like v<digit>... tag only on a tag run'
         required: false
         default: ''
 
@@ -37,9 +39,9 @@ jobs:
     timeout-minutes: 90
     env:
       TARGETS: api worker status web admin site migrate
-      # BuildKit of the docker-container builder (the docker driver cannot export the gha cache). A tag, not a digest: no digest
-      # could be verified when this was written; pin it (moby/buildkit:<version>@sha256:...) on purpose.
-      BUILDKIT_IMAGE: moby/buildkit:buildx-stable-1
+      # BuildKit of the docker-container builder (the docker driver cannot export the gha cache). Pinned by index digest:
+      # v0.35.2 = buildx-stable-1 on 2026-12-24 (docker buildx imagetools inspect and the Docker Hub tag list); refresh on purpose.
+      BUILDKIT_IMAGE: moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
     steps:
       - uses: actions/checkout@v5
         with:
@@ -56,6 +58,11 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           sha12="${GITHUB_SHA:0:12}"
           version="$INPUT_VERSION"
+          # A release tag names exactly the commit of its git tag: on a branch run, a v<digit>... version is refused.
+          if [ -n "$version" ] && [ "$GITHUB_REF_TYPE" != tag ] && [[ "$version" =~ ^v[0-9] ]]; then
+            echo "::error::a version like v<digit>... is a release tag: push the git tag (or run the workflow on that tag) instead of a manual run on a branch"
+            exit 1
+          fi
           if [ -z "$version" ] && [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; fi
           tag_re='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
           if [ -n "$version" ] && ! [[ "$version" =~ $tag_re ]]; then
@@ -100,6 +107,7 @@ jobs:
             echo "::warning::GitHub Actions cache service not available: building without the layer cache"
             cache=0
           fi
+          echo "GHA_CACHE=$cache" >> "$GITHUB_ENV"
           for target in $TARGETS; do
             echo "::group::build $target"
             args=()
@@ -126,6 +134,8 @@ jobs:
             echo "::group::push $target"
             tags=(--tag "$IMAGE_PREFIX$target:$SHA12")
             if [ -n "$VERSION" ]; then tags+=(--tag "$IMAGE_PREFIX$target:$VERSION"); fi
+            # the builder normally has every layer from pass 1; the gha cache covers a builder that dropped some
+            if [ "${GHA_CACHE:-0}" = 1 ]; then tags+=(--cache-from "type=gha,scope=dozor-$target"); fi
             docker buildx build --platform linux/amd64 --provenance=false -f infra/prod/Dockerfile --target "$target" \
               --build-arg "PUBLIC_APP_URL=$APP_URL" --build-arg "PUBLIC_SITE_URL=$SITE_URL" \
               --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \

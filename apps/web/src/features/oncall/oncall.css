@@ -76,7 +76,8 @@
 .oncall-add-row > .dz-field { flex: 1 1 200px; min-width: 0; }
 .oncall-fieldset { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--color-neutral-800); border-radius: var(--radius-md); }
 .oncall-fieldset > legend { padding: 0 4px; font-size: 13px; color: var(--color-neutral-300); }
-.dz-dialog.oncall-create { width: min(560px, 100%); }
+/* the feature class first: a lazy stylesheet must not start a selector with a kit class (the css-order guard of the build) */
+.oncall-create.dz-dialog { width: min(560px, 100%); }
 @media (max-width: 767px) { .oncall-create .oncall-form-row { grid-template-columns: minmax(0, 1fr); } }
 
 /* T-387: the settings of a layer (the "only Critical" windows of the dialog, the opener under each rotation) */

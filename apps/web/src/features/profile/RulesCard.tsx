@@ -219,6 +219,9 @@ export function RulesCard({ source }: { source: ProfileSource }) {
 
 // ---- editor ----
 
+/** How many saves with an unknown outcome the editor remembers to recognise the person's own landed save (T-462). */
+const UNANSWERED_KEPT = 5;
+
 interface EditorProps {
   readonly current: PersonalRules;
   readonly source: ProfileSource;
@@ -241,6 +244,9 @@ function RulesEditor({ current, source, onSaved, onStale, onCancel }: EditorProp
   // What the last save with an unknown outcome sent, until the person touches the draft or saves again: a read that holds exactly it
   // proves the save landed, and the editor ends as a save does (as the address dialog of a service, T-457).
   const [sent, setSent] = useState<RulesWrite | null>(null);
+  // T-462: every save of this editor whose outcome stayed unknown, kept after the person edits on (unlike `sent`). Rules read later that
+  // hold one of them may be the person's own save that landed: never presented as a change made by someone else.
+  const [unanswered, setUnanswered] = useState<readonly RulesWrite[]>([]);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
@@ -251,7 +257,9 @@ function RulesEditor({ current, source, onSaved, onStale, onCancel }: EditorProp
     finished.current = true;
     onSaved(current);
   }, [landed, current, onSaved]);
-  const changed = !landed && !sameRules(base, current);
+  const moved = !landed && !sameRules(base, current);
+  const maybeMine = moved && unanswered.some((write) => holdsWrite(current, write));
+  const changed = moved && !maybeMine;
 
   const touch = (): void => {
     setErrors(null);
@@ -287,6 +295,8 @@ function RulesEditor({ current, source, onSaved, onStale, onCancel }: EditorProp
         if (mounted.current) {
           if (maybe) {
             setSent(result.write);
+            // bounded: the person saves by hand, and only the latest few can still be what the server holds
+            setUnanswered((list) => [...list.slice(-(UNANSWERED_KEPT - 1)), result.write]);
             setFailure('rulesFailMaybe');
           } else if (isApiError(error, 'forbidden') || isApiError(error, 'env_scope_denied')) setFailure('rulesFailForbidden');
           else if (isApiError(error, 'validation_failed')) setFailure('rulesFailValidation');
@@ -300,15 +310,17 @@ function RulesEditor({ current, source, onSaved, onStale, onCancel }: EditorProp
 
   return (
     <form className="profile-rules-form" onSubmit={(e) => { void submit(e); }} noValidate>
-      {failure !== null && !landed && <Banner tone="problem" announce="assertive" title={t(failure)} />}
-      {changed && (
+      {/* the "no answer" text is replaced by the one below once a read shows what that save sent */}
+      {failure !== null && !landed && !(maybeMine && failure === 'rulesFailMaybe') && <Banner tone="problem" announce="assertive" title={t(failure)} />}
+      {(changed || maybeMine) && (
         <Banner
           tone="notice"
           announce="polite"
-          title={t('rulesChangedTitle')}
+          title={t(maybeMine ? 'rulesMaybeMineTitle' : 'rulesChangedTitle')}
+          // T-462: the action ends the editor, so it says that the draft goes
           action={<Button variant="ghost" disabled={busy} onClick={onCancel}>{t('rulesChangedShow')}</Button>}
         >
-          {t('rulesChangedText')}
+          {t(maybeMine ? 'rulesMaybeMineText' : 'rulesChangedText')}
         </Banner>
       )}
       {RULE_SEVERITIES.map((severity) => {

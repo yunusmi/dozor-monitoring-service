@@ -1,6 +1,6 @@
 // G3 notifications (T-341, T-345): adding, editing, testing and deleting channels, the test of every channel, the delivery counters,
 // and the forbidden and empty states.
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
@@ -166,6 +166,36 @@ describe('G3 add a channel', () => {
     await screen.findByText('Канал «Phones» добавлен.');
     expect(create).toHaveBeenCalledTimes(2);
     expect(create.mock.calls[1]?.[1]).toBe(create.mock.calls[0]?.[1]);
+  });
+
+  it('T-462: the list re-read after no answer does not keep the save busy: the retry goes out while it runs, the typed name stays', async () => {
+    const { source } = await open();
+    const create = vi.spyOn(source, 'createChannel').mockRejectedValueOnce(new Error('network'));
+    const d = await openAdd();
+    fireEvent.change(within(d).getByRole('combobox', { name: 'Тип' }), { target: { value: 'push' } });
+    type(within(d).getByRole('textbox', { name: 'Название' }), 'Phones');
+    // from now on every read of the channels answers only when let go
+    let release: () => void = () => undefined;
+    const shut = new Promise<void>((resolve) => { release = resolve; });
+    let asked = 0;
+    const list = source.listChannels.bind(source);
+    vi.spyOn(source, 'listChannels').mockImplementation(async (signal) => { asked += 1; const answer = await list(signal); await shut; return answer; });
+    try {
+      fireEvent.click(within(d).getByRole('button', { name: 'Добавить' }));
+      await within(d).findByText('Возможно, уже сохранено');
+      await waitFor(() => { expect(asked).toBeGreaterThan(0); });
+      const add = within(d).getByRole('button', { name: 'Добавить' });
+      expect(add.getAttribute('aria-busy')).toBeNull();
+      type(within(d).getByRole('textbox', { name: 'Название' }), 'Phones 2');
+      fireEvent.click(add);
+      await waitFor(() => { expect(create).toHaveBeenCalledTimes(2); });
+      // the retry of the same action carries the same key, and the name typed during the read
+      expect(create.mock.calls[1]?.[1]).toBe(create.mock.calls[0]?.[1]);
+      expect(create.mock.calls[1]?.[0].name).toBe('Phones 2');
+    } finally {
+      await act(async () => { release(); await Promise.resolve(); });
+    }
+    await screen.findByText('Канал «Phones 2» добавлен.');
   });
 
   it('a 403 on save says it is not allowed', async () => {

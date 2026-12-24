@@ -119,11 +119,13 @@ export function RulesView({ source }: { source: AlertingSource }) {
       setProblem(null);
       setNotice(t('saved'));
     },
-    onError: async (error) => {
+    onError: (error) => {
       const next = readSaveProblem(error);
       setProblem(next);
-      // an unknown outcome: it may be saved already, so read it again; the user's edits stay where they are
-      if (next.kind === 'unknown') await client.invalidateQueries({ queryKey: key });
+      // an unknown outcome: it may be saved already, so read it again; the user's edits stay where they are (the draft is its own state,
+      // a late read only moves the baseline under it). Not awaited (T-462): an awaited onError keeps the mutation pending, so the fields
+      // and the save bar would stay locked for the whole re-read.
+      if (next.kind === 'unknown') void client.invalidateQueries({ queryKey: key });
     },
   });
 

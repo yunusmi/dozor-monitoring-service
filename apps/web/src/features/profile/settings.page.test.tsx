@@ -201,9 +201,51 @@ describe('X1 / M5 personal rules: editing', () => {
     // the draft is the person's: still as they left it
     expect(within(severity(section, 'Предупреждения')).getByRole('switch', { name: 'Свои шаги оповещения' }).getAttribute('aria-checked')).toBe('false');
     expect(within(section).getByRole('button', { name: 'Сохранить правила' })).toBeTruthy();
-    fireEvent.click(within(section).getByRole('button', { name: 'Показать сохранённые' }));
+    // T-462: the action ends the editor, and its name says that the draft goes
+    expect(within(section).queryByRole('button', { name: 'Показать сохранённые' })).toBeNull();
+    fireEvent.click(within(section).getByRole('button', { name: 'Сбросить черновик и показать сохранённые' }));
     expect(await within(section).findByText('Почта сразу')).toBeTruthy();
     expect(within(section).queryByRole('button', { name: 'Сохранить правила' })).toBeNull();
+  });
+
+  it('T-462: the own save that landed while the member edited on is not "changed on the server"; a later change by others still is', async () => {
+    const { source, app } = await mount();
+    const save = source.saveRules.bind(source);
+    // the PUT is applied and its answer is lost
+    vi.spyOn(source, 'saveRules').mockImplementationOnce(async (write) => { await save(write); throw fail('internal', 503); });
+    const section = await openEditor();
+    const delay = within(within(severity(section, 'Критичные алерты')).getByRole('group', { name: 'Шаг 2' })).getByLabelText<HTMLInputElement>('Через, мин');
+    fireEvent.change(delay, { target: { value: '1' } });
+    // the re-read after the lost answer answers only when let go
+    let release: () => void = () => undefined;
+    const shut = new Promise<void>((resolve) => { release = resolve; });
+    let answered = 0;
+    const load = source.loadRules.bind(source);
+    const held = vi.spyOn(source, 'loadRules').mockImplementation(async (signal) => { const answer = await load(signal); await shut; answered += 1; return answer; });
+    try {
+      fireEvent.click(within(section).getByRole('button', { name: 'Сохранить правила' }));
+      expect(await within(section).findByText(/правила могли уже сохраниться/)).toBeTruthy();
+      // the member edits on before the re-read arrives
+      fireEvent.change(delay, { target: { value: '2' } });
+    } finally {
+      await act(async () => { release(); await Promise.resolve(); });
+    }
+    await waitFor(() => { expect(answered).toBeGreaterThan(0); });
+    const mine = await within(section).findByText('Похоже, ваше сохранение дошло');
+    expect(mine.closest('[role="status"]')).not.toBeNull();
+    expect(within(section).queryByText('Сохранённые правила изменились')).toBeNull();
+    // the "no answer" text gave way to the read; the editor and the newer edit stay
+    expect(within(section).queryByText(/правила могли уже сохраниться/)).toBeNull();
+    expect(delay.value).toBe('2');
+    expect(within(section).getByRole('button', { name: 'Сохранить правила' })).toBeTruthy();
+    expect(within(section).getByRole('button', { name: 'Сбросить черновик и показать сохранённые' })).toBeTruthy();
+    // another device saves other rules: now the server changed beyond what the member sent
+    held.mockRestore();
+    await source.saveRules({ rules: [{ severity: 'critical', steps: [{ channel: 'email', delaySeconds: 0 }], quietHours: null, onlyOnShift: false }], recovery: true });
+    await act(async () => { await app.app.queryClient.invalidateQueries(); });
+    expect(await within(section).findByText('Сохранённые правила изменились')).toBeTruthy();
+    expect(within(section).queryByText('Похоже, ваше сохранение дошло')).toBeNull();
+    expect(delay.value).toBe('2');
   });
 
   it('T-460: a failed re-read while editing keeps the draft open, not the error of the list', async () => {

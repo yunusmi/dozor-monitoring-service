@@ -164,11 +164,13 @@ export function TemplatesView({ source }: { source: AlertingSource }) {
       setProblems((p) => without(p, at));
       setNotices((n) => ({ ...n, [at]: t('saved') }));
     },
-    onError: async (error, v) => {
+    onError: (error, v) => {
       const at = pairKey(v.event, v.channel);
       const next = readSaveProblem(error);
       setProblems((p) => ({ ...p, [at]: next }));
-      if (next.kind === 'unknown') await client.invalidateQueries({ queryKey: queryKey(scope, 'templates', v.event, v.channel) });
+      // the drafts are their own state: a late read changes only the saved text under them. Not awaited (T-462): an awaited onError
+      // keeps the mutation pending, so the save bar would stay busy for the whole re-read.
+      if (next.kind === 'unknown') void client.invalidateQueries({ queryKey: queryKey(scope, 'templates', v.event, v.channel) });
     },
   });
   const problem = problems[pair] ?? null;

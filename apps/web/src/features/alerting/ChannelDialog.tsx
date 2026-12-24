@@ -172,7 +172,7 @@ export function ChannelDialog({ source, mode, onClose, onSaved }: ChannelDialogP
       ]);
       onSaved(channel, created);
     },
-    onError: async (error) => {
+    onError: (error) => {
       if (error instanceof ContractGate) {
         setFailure({ kind: 'contract' });
         return;
@@ -182,7 +182,9 @@ export function ChannelDialog({ source, mode, onClose, onSaved }: ChannelDialogP
       setFailure(next);
       // only a validation answer names a field; any other failure leaves no mark of an earlier one
       setServerField(error instanceof ApiError && error.code === 'validation_failed' ? fieldOfServerPath(error.field) : null);
-      if (next.kind === 'unknown' || next.kind === 'gone') await client.invalidateQueries({ queryKey: queryKey(scope, 'channels') });
+      // the list is read again (the change may be saved, or the channel is gone); the draft is the dialog's own state, a late read does
+      // not touch it. Not awaited (T-462): an awaited onError keeps the mutation pending, so the save would stay busy and refuse a retry.
+      if (next.kind === 'unknown' || next.kind === 'gone') void client.invalidateQueries({ queryKey: queryKey(scope, 'channels') });
     },
   });
 

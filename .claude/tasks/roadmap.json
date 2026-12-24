@@ -6870,19 +6870,28 @@
         "apps/api/src/modules/services/history.controller.ts",
         "apps/api/src/modules/checks/checks.controller.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "core tokenObjectView shows a single service to services:write within the token env scope",
         "apps/api services access.ts drops the fake member and calls tokenObjectView",
         "tests in core and in the services module",
         "follow-up for the API (from the T-178 analysis): services access.ts serviceView uses loadTokenAccess + tokenObjectView(services:write) instead of the fake viewer member; README Tokens paragraph, DECISIONS T-032 interim row and STATUS line removed; services tests for expired token, lost creator role/env, checks:write-only token"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "core 1209/1209; access.test 11/11; api typecheck+lint clean; services.integration 34/34 on merged main (orchestrator, slots t178a/b); checks+history integration 55/55 (executor); merged f159331b; DECISIONS 2026-12-04 row amended, checks:write stand-in -> T-481"
+      ],
+      "review": "reviewer opus APPROVE 2026-12-24: no widening, TOCTOU covered by pipeline share locks, error codes consistent with members, owns OK",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T09:35:22.656Z"
+      "claimedAt": "2026-12-24T09:35:22.656Z",
+      "verification": {
+        "gate": null,
+        "waived": "worktree gate GREEN (executor); main gate red only from the owner's temporary ssh unblock",
+        "review": "reviewer opus APPROVE 2026-12-24: no widening, TOCTOU covered by pipeline share locks, error codes consistent with members, owns OK",
+        "skipped": [],
+        "at": "2026-12-24T11:05:35.894Z"
+      }
     },
     {
       "id": "T-179",
@@ -17821,7 +17830,7 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/actions.test.ts"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the on-call member whose shift is offered in a swap can accept it, also when limited to some environments",
         "others still cannot accept for them",

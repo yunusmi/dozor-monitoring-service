@@ -63,11 +63,27 @@ export interface RealtimeOptions {
   /** Delay of the first retry after a refusal (default 60 s, doubling, capped at 5 minutes, jittered). */
   refusalRetryMs?: number;
   onStatus?: (status: SocketStatus) => void;
+  /**
+   * The live link as THIS tab sees it, also in a tab without the socket (T-483, the live favicon): the leader tells the other tabs over
+   * the channel, and a tab that queues behind it asks once. `unknown` until somebody knows.
+   */
+  onLink?: (link: LinkState) => void;
   /** The server refused the subscription: the owner re-probes the session. */
   onRejected?: () => void;
   /** An error that was survived (a failing lock call, a throwing socket constructor). */
   onError?: (error: unknown) => void;
   random?: () => number;
+}
+
+/** live: the socket is open; down: it was lost and is reconnecting; unknown: not connected yet, refused, or no leader. */
+export type LinkState = 'live' | 'down' | 'unknown';
+
+/** What a socket status says about the link; `connecting` says nothing new (the state of before stays). */
+export function linkOf(status: SocketStatus): LinkState | null {
+  if (status === 'open') return 'live';
+  if (status === 'waiting') return 'down';
+  if (status === 'idle') return 'unknown';
+  return null;
 }
 
 export const DEFAULT_HIDDEN_GRACE_MS = 60_000;
@@ -90,6 +106,15 @@ interface Message {
   resources: string[] | 'all';
   envId: string | null;
   slow: boolean;
+}
+
+/** The leader's link (`link`), or a tab asking for it (`link?`). Older tabs ignore both (their isMessage wants `invalidate`). */
+type LinkMessage = { kind: 'link'; link: LinkState } | { kind: 'link?' };
+
+function isLinkMessage(value: unknown): value is LinkMessage {
+  if (typeof value !== 'object' || value === null || !('kind' in value)) return false;
+  if (value.kind === 'link?') return true;
+  return value.kind === 'link' && 'link' in value && (value.link === 'live' || value.link === 'down' || value.link === 'unknown');
 }
 
 function isMessage(value: unknown): value is Message {
@@ -128,6 +153,17 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let lastResync = Number.NEGATIVE_INFINITY;
   let hiddenSince: number | null = opts.visibility.isHidden() ? Date.now() : null;
+  let link: LinkState = 'unknown';
+  const setLink = (next: LinkState): void => {
+    if (stopped || next === link) return;
+    link = next;
+    opts.onLink?.(next);
+  };
+  /** The leader's own link: kept here and told to the other tabs. */
+  const leaderLink = (next: LinkState): void => {
+    setLink(next);
+    channel?.postMessage({ kind: 'link', link: next } satisfies LinkMessage);
+  };
 
   const local = (inv: Invalidation): void => { batcher.add(inv); };
   const shared = (inv: Invalidation): void => {
@@ -152,6 +188,14 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
 
   if (channel) {
     channel.onmessage = (event) => {
+      if (isLinkMessage(event.data)) {
+        if (event.data.kind === 'link?') {
+          if (leader) channel.postMessage({ kind: 'link', link } satisfies LinkMessage);
+        } else if (!leader) {
+          setLink(event.data.link);
+        }
+        return;
+      }
       if (isMessage(event.data)) {
         local({ resources: event.data.resources === 'all' ? 'all' : new Set(event.data.resources), envId: event.data.envId, slow: event.data.slow === true });
       }
@@ -168,7 +212,11 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
       createSocket: opts.createSocket,
       random: opts.random ?? Math.random,
       ...(opts.stableMs === undefined ? {} : { stableMs: opts.stableMs }),
-      onStatus: (s) => opts.onStatus?.(s),
+      onStatus: (s) => {
+        opts.onStatus?.(s);
+        const next = linkOf(s);
+        if (next !== null && leader) leaderLink(next);
+      },
       onRejected: () => { refused(); },
       // a connection that STAYED open is healthy: the refusals of the past do not count against the next one
       onStable: () => { refusals.count = 0; },
@@ -219,9 +267,12 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
   };
 
   const stepDown = (): void => {
+    const wasLeader = leader;
     socket?.stop();
     socket = null;
     leader = false;
+    // the other tabs hear that nobody holds the link now (the next leader tells them its own)
+    if (wasLeader) leaderLink('unknown');
     release?.();
     release = null;
   };
@@ -265,6 +316,7 @@ export function startRealtime(opts: RealtimeOptions): Realtime {
         if (lock === null) {
           // Behind another tab's connection. Only a tab that is coming back to this company missed anything (see resyncWhenQueued).
           if (opts.resyncWhenQueued === true) local({ resources: 'all', envId: null });
+          channel?.postMessage({ kind: 'link?' } satisfies LinkMessage);
           queued();
           return;
         }

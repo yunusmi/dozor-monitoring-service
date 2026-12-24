@@ -29,9 +29,8 @@ main:focus { outline: none; }
 /* header */
 .site-header { background: radial-gradient(90% 260% at 20% 0%, color-mix(in srgb, var(--color-accent) 10%, var(--color-bg)) 0%, var(--color-bg) 70%); }
 .site-nav { max-width: 1200px; margin: 0 auto; padding: 16px 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; }
-.brand { display: inline-flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 500; color: var(--color-text); text-decoration: none; margin-right: auto; }
-.brand:hover { color: var(--color-text); }
-.brand-mark { width: 28px; height: 28px; border-radius: var(--radius-md); border: 1px solid var(--color-accent); display: grid; place-items: center; color: var(--color-accent); }
+/* the logo 'Signal D' (T-483): one svg, coloured by packages/ui brand.css */
+.brand { display: inline-flex; align-items: center; border-radius: var(--radius-md); text-decoration: none; margin-right: auto; }
 .nav-links { display: flex; flex-wrap: wrap; gap: 4px 24px; }
 .nav-links a, .nav-lang, .footer-links a { color: var(--color-neutral-300); text-decoration: none; font-size: 14px; display: inline-flex; align-items: center; min-height: 44px; }
 .nav-links a:hover, .nav-lang:hover, .footer-links a:hover { color: var(--color-text); text-decoration: underline; }

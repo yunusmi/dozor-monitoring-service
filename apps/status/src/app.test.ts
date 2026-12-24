@@ -202,6 +202,10 @@ describe('C1 status page', () => {
     expect(html.match(/data-kind="/g)).toHaveLength(3 * 90);
     expect(html).toContain('Прошлых инцидентов нет.');
     expect(html).toContain('Работает на Dozor');
+    // T-483: the badge carries the small Dozor mark (inline), the head the Dozor favicon and share card served by this app
+    expect(html).toMatch(/<a class="sp-powered"[^>]*><svg viewBox="0 0 64 64"[^>]*class="dz-brand dz-mark dz-brand-theme dz-mark-small"[^>]*aria-hidden="true"/);
+    expect(html).toContain('<link rel="icon" href="/favicon.ico"');
+    expect(html).toMatch(/<meta property="og:image" content="[^"]*\/og-image-1200x630\.png"/);
     expect(html).toContain('href="/all-good/subscribe"');
     expect(html).not.toMatch(/<script/i);
   });

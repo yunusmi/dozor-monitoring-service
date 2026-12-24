@@ -1,7 +1,7 @@
 /* O2-O4 onboarding. Kit tokens only; healthy is grey and quiet, the accent marks only what the person must fix. */
 .ob-page { min-height: 100dvh; display: flex; flex-direction: column; background: var(--color-bg); color: var(--color-text); }
 .ob-top { padding: 22px 40px; display: flex; align-items: center; gap: 20px; }
-.ob-logo { color: var(--color-accent); flex: none; }
+.ob-logo { flex: none; }
 .ob-bars { display: flex; gap: 6px; flex: 1; max-width: 520px; }
 .ob-bar { flex: 1; height: 3px; border-radius: 2px; background: var(--color-neutral-800); }
 .ob-bar-on { background: var(--color-neutral-400); }

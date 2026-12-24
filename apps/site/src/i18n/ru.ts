@@ -17,6 +17,7 @@ export const ru = {
 
   'brand.name': 'Dozor',
   'brand.home': 'Dozor, на главную',
+  'brand.ogAlt': 'Логотип Dozor: буква D с сигнальной точкой',
   'lang.switch': 'English',
   'lang.switchLabel': 'Switch to English',
 

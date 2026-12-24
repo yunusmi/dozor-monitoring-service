@@ -1,10 +1,10 @@
 import { Banner } from '@dozor/ui/banner';
+import { DozorLogo } from '@dozor/ui/brand';
 import { Button } from '@dozor/ui/button';
 import { Card } from '@dozor/ui/card';
 import { Checkbox } from '@dozor/ui/checkbox';
 import { Field } from '@dozor/ui/field';
 import { Input } from '@dozor/ui/input';
-import { Eye } from '@phosphor-icons/react/dist/ssr/Eye';
 import { GithubLogo } from '@phosphor-icons/react/dist/ssr/GithubLogo';
 import { GoogleLogo } from '@phosphor-icons/react/dist/ssr/GoogleLogo';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
@@ -212,10 +212,7 @@ export function LoginView({ source, onExternalRedirect }: LoginViewProps) {
       <div className="auth-split">
         <section className="auth-pane" aria-labelledby="signup-heading">
           <div className="auth-brand">
-            <span className="auth-brand-mark">
-              <Eye size={17} weight="fill" aria-hidden="true" />
-            </span>
-            <span className="auth-brand-name">{t('brand')}</span>
+            <DozorLogo height={30} label={t('brand')} />
           </div>
 
           {sessionState.status === 'authenticated' && (

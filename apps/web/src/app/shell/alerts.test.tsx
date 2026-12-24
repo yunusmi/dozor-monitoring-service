@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InvalidationBatcher, resourcesForEvent } from '../api/invalidation';
 import { DEMO_COMPANY_ID, DEMO_ENV_PROD_ID, DEMO_USER_ID } from '../session/fake';
 import { renderApp, takeUnexpectedErrors } from '../test/helpers';
-import { counterTitle, MAX_SEEN, newArrivals, readTriggeredPage, tabIconUrl, type WatchedIncident } from './alerts';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { counterTitle, FAVICON, faviconStatus, MAX_SEEN, newArrivals, NOTIFICATION_ICON, readTriggeredPage, type WatchedIncident } from './alerts';
 import { writePrefs } from './desktop';
 
 interface Shown { title: string; body: string | undefined; tag: string | undefined; onclick: (() => void) | null }
@@ -95,7 +97,7 @@ describe('M13: incident events reach shouldNotify', () => {
     await waitFor(() => { expect(document.title).toMatch(/^\(1\) /); });
     expect(watched(s)[0]).toContain('status=triggered');
     expect(FakeNotification.shown).toEqual([]);
-    expect(iconLink()?.href).toMatch(/^data:image\/svg\+xml,/);
+    expect(iconLink()?.href).toMatch(/\/favicon-incident\.svg$/);
 
     s.incidents = [row(2, 'critical', 'gateway не отвечает'), row(1, 'warning')];
     incidentOpened(app);
@@ -334,11 +336,13 @@ describe('alerts helpers', () => {
     expect(counterTitle('Dozor', Number.NaN)).toBe('Dozor');
   });
 
-  it('the tab icon takes only token colours; anything else is currentColor', () => {
-    const decode = (url: string): string => decodeURIComponent(url.replace('data:image/svg+xml,', ''));
-    expect(decode(tabIconUrl(true, { accent: ' #9184d9 ', quiet: '#888' }))).toContain('stroke="#9184d9"');
-    expect(decode(tabIconUrl(false, { accent: '#9184d9', quiet: '#888' }))).not.toContain('<rect');
-    expect(decode(tabIconUrl(true, { accent: '"/><script>', quiet: '' }))).not.toContain('<script>');
-    expect(decode(tabIconUrl(true, { accent: '', quiet: '' }))).toContain('currentColor');
+  it('the live favicon: no link beats incidents, open incidents beat ok; the icons are files of public/ (T-483)', () => {
+    expect(faviconStatus({ open: 0, online: true, link: 'live' })).toBe('ok');
+    expect(faviconStatus({ open: 0, online: true, link: 'unknown' })).toBe('ok');
+    expect(faviconStatus({ open: 3, online: true, link: 'live' })).toBe('incident');
+    expect(faviconStatus({ open: 3, online: true, link: 'down' })).toBe('offline');
+    expect(faviconStatus({ open: 0, online: false, link: 'live' })).toBe('offline');
+    const root = join(process.cwd(), 'public');
+    for (const file of [...Object.values(FAVICON), NOTIFICATION_ICON]) expect(existsSync(join(root, file)), file).toBe(true);
   });
 });

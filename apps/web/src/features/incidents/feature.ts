@@ -11,6 +11,6 @@ export default defineFeature({
     { id: 'incidents.list', path: '/incidents', access: { kind: 'role', minRole: 'viewer' }, title: messages.ref('title'), component: () => import('./IncidentsPage') },
     { id: 'incidents.one', path: '/incidents/$incidentId', access: { kind: 'role', minRole: 'viewer' }, title: messages.ref('one'), component: () => import('./IncidentPage') },
   ],
-  navigation: [{ id: 'incidents.nav', section: 'product', label: messages.ref('title'), icon: Siren, to: '/incidents', order: 30, useBadge: useOpenBadge }],
+  navigation: [{ id: 'incidents.nav', section: 'product', label: messages.ref('title'), icon: Siren, to: '/incidents', order: 30, useBadge: useOpenBadge, openIncidents: true }],
   commands: [{ id: 'incidents.open', label: messages.ref('cmdOpen'), keywords: messages.ref('cmdWords'), action: { kind: 'navigate', to: '/incidents' } }],
 });

@@ -36,6 +36,7 @@ describe('CSP of the build', () => {
     expect(csp).not.toContain('unsafe-eval');
     expect(csp).toContain("default-src 'none'");
     expect(csp).toContain("object-src 'none'");
+    expect(csp).toContain("manifest-src 'self'");
     expect(csp).toContain("frame-ancestors 'none'");
     expect(buildCsp([], { forHeader: false })).not.toContain('frame-ancestors');
   });

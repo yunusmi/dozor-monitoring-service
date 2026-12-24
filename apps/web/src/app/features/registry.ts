@@ -183,6 +183,7 @@ export function validateFeature(dir: string, raw: unknown, appBundle: MessageBun
     const l = refProblem(`${where} label`, n['label'], bundles);
     if (l !== null) problems.push(l);
     if (n['useBadge'] !== undefined && typeof n['useBadge'] !== 'function') problems.push(`${where}: useBadge must be a function`);
+    if (n['openIncidents'] !== undefined && (n['openIncidents'] !== true || n['useBadge'] === undefined)) problems.push(`${where}: openIncidents is true or absent, and needs useBadge`);
   }
 
   for (const c of list('commands')) {

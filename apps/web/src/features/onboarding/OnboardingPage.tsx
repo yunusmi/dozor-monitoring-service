@@ -1,6 +1,6 @@
 import { Banner } from '@dozor/ui/banner';
+import { DozorMark } from '@dozor/ui/brand';
 import { Button } from '@dozor/ui/button';
-import { Eye } from '@phosphor-icons/react/dist/ssr/Eye';
 import { useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useSession, useSessionActions } from '../../app/public';
@@ -24,7 +24,7 @@ function Progress({ step }: { step: Step }) {
   const t = messages.useT();
   return (
     <div className="ob-top">
-      <Eye size={20} weight="fill" aria-hidden="true" className="ob-logo" />
+      <DozorMark size={24} className="ob-logo" />
       <div className="ob-bars" role="progressbar" aria-label={t('progressLabel')} aria-valuemin={1} aria-valuemax={STEPS_TOTAL} aria-valuenow={step}>
         {Array.from({ length: STEPS_TOTAL }, (_, i) => <span key={i} className={i < step ? 'ob-bar ob-bar-on' : 'ob-bar'} />)}
       </div>

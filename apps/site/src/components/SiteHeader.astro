@@ -1,6 +1,7 @@
 ---
 import { appUrl } from '../lib/links';
 import { localePath, otherLocale, t, type Locale } from '../i18n';
+import DozorLogo from './DozorLogo.astro';
 import Icon from './Icon.astro';
 
 interface Props {
@@ -20,8 +21,7 @@ const app = appUrl();
 <header class="site-header">
   <nav class="site-nav" aria-label={t(locale, 'a11y.mainNav')}>
     <a class="brand" href={home} aria-label={t(locale, 'brand.home')}>
-      <span class="brand-mark" aria-hidden="true"><Icon name="eye" size={15} /></span>
-      <span>{t(locale, 'brand.name')}</span>
+      <DozorLogo id="site-logo" height={28} />
     </a>
     <ul class="nav-links">
       <li><a href={anchor('#features')}>{t(locale, 'nav.features')}</a></li>

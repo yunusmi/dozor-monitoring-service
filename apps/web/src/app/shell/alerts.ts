@@ -2,7 +2,7 @@ import type { AlertSeverity } from './desktop';
 
 /**
  * Pure parts of the desktop alerts (M13): what the shell reads of the open incidents, which of them are new, the tab title counter and
- * the tab icon. The component is DesktopAlerts.tsx.
+ * the tab icon. The component is DesktopAlerts.tsx; the live favicon of the brand is favicon.tsx.
  *
  * ASSUMED (one place to change): the shell reads `GET /incidents?status=triggered&limit=WATCH_LIMIT` for the whole company (no `env`:
  * the server applies env_scope), newest first. Only the fields below are read, by hand (the app foundation does not load the incident
@@ -70,28 +70,20 @@ export function counterTitle(title: string, count: number): string {
   return `(${count > 99 ? '99+' : String(Math.floor(count))}) ${base}`;
 }
 
-export interface IconColors {
-  /** The mark of a problem: the accent token. */
-  readonly accent: string;
-  /** The quiet mark: a neutral token. */
-  readonly quiet: string;
-}
-
-/** Only a value read from a token may go into the icon; anything that is not a plain colour falls back to currentColor. */
-function safeColor(value: string): string {
-  const v = value.trim();
-  return /^(#[0-9a-fA-F]{3,8}|rgba?\([0-9.,%\s/]+\)|hsla?\([0-9.,%\sdeg/]+\)|oklch\([0-9.,%\s/]+\))$/.test(v) ? v : 'currentColor';
-}
-
-const EYE = 'M16 7C8.5 7 3 16 3 16s5.5 9 13 9 13-9 13-9-5.5-9-13-9zm0 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9z';
+/**
+ * The live favicon of the brand 'Signal D' (design_handoffs/dozor-brand, T-483): files of public/ (the CSP allows img-src 'self').
+ * ok: the calm grey dot; incident: the accent dot; offline: the whole mark in the grey of "no link".
+ */
+export const FAVICON = { ok: '/favicon-ok.svg', incident: '/favicon-incident.svg', offline: '/favicon-offline.svg' } as const;
+export type FaviconStatus = keyof typeof FAVICON;
+/** The icon of a desktop notification: PNG, the format every browser shows there. */
+export const NOTIFICATION_ICON = '/icon-192.png';
 
 /**
- * The tab icon as a data URL (the CSP allows `img-src data:`). The eye of the brand; `alert` is the M13 notification mark: the eye in
- * the accent inside an accent outline. The quiet one is the neutral eye.
+ * No link beats everything (the count may be stale then); otherwise open incidents make it the incident icon. `link` is the live
+ * link of the tab (api/link.ts): only `down` (lost, reconnecting) counts as no link; not connected yet or refused says nothing.
  */
-export function tabIconUrl(alert: boolean, colors: IconColors): string {
-  const color = safeColor(alert ? colors.accent : colors.quiet);
-  const frame = alert ? `<rect x="1" y="1" width="30" height="30" rx="8" fill="none" stroke="${color}" stroke-width="2"/>` : '';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">${frame}<path fill-rule="evenodd" fill="${color}" d="${EYE}"/></svg>`;
-  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+export function faviconStatus(input: { readonly open: number; readonly online: boolean; readonly link: 'live' | 'down' | 'unknown' }): FaviconStatus {
+  if (!input.online || input.link === 'down') return 'offline';
+  return input.open > 0 ? 'incident' : 'ok';
 }

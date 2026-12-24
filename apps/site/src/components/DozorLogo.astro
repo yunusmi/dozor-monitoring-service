@@ -1,0 +1,34 @@
+---
+// The logo 'Signal D' (mark and word, design_handoffs/dozor-brand logo-on-*), drawn from the kit's geometry and coloured by the kit's
+// brand.css: body var(--color-text), dot var(--color-accent), the glow only in the dark theme. Same markup as DozorLogo of @dozor/ui.
+import '../../../../packages/ui/src/brand/brand.css';
+import { LOGO_VIEWBOX, MARK_PATH, WORD_PATH, WORD_TRANSFORM } from '../../../../packages/ui/src/brand/geometry';
+
+interface Props {
+  /** Height in px; the width follows the logo. */
+  height?: number;
+  /** Unique on the page (the id of the glow filter). */
+  id: string;
+}
+
+const { height = 28, id } = Astro.props;
+const width = Math.round(((height * 177.76) / 48) * 100) / 100;
+const glow = `${id}-glow`;
+---
+
+<svg viewBox={LOGO_VIEWBOX} width={width} height={height} class="dz-brand dz-logo dz-brand-theme" aria-hidden="true" focusable="false">
+  <defs>
+    <filter id={glow} x="-100%" y="-100%" width="300%" height="300%">
+      <feGaussianBlur stdDeviation="2.6" result="b" />
+      <feFlood class="dz-brand-flood" flood-opacity=".9" />
+      <feComposite in2="b" operator="in" result="c" />
+      <feMerge>
+        <feMergeNode in="c" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+  <path class="dz-brand-body" d={MARK_PATH} stroke-width="5" stroke-linejoin="round" fill="none" />
+  <circle class="dz-brand-dot" cx="30" cy="32" r="5.5" filter={`url(#${glow})`} />
+  <path class="dz-brand-word" transform={WORD_TRANSFORM} d={WORD_PATH} />
+</svg>

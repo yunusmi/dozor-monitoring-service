@@ -1,0 +1,18 @@
+---
+// The small Dozor mark 'Signal D' (design_handoffs/dozor-brand mark-small-on-dark: thicker stroke, centred dot, no glow) for the
+// "Powered by Dozor" badge. Inline svg (the CSP allows no other host), coloured by the kit's brand.css: body var(--color-text), dot
+// var(--color-accent). Never the customer's monogram (PageHeader .sp-mark).
+import '../../../../packages/ui/src/brand/brand.css';
+import { MARK_PATH } from '../../../../packages/ui/src/brand/geometry';
+
+interface Props {
+  size?: number;
+}
+
+const { size = 16 } = Astro.props;
+---
+
+<svg viewBox="0 0 64 64" width={size} height={size} class="dz-brand dz-mark dz-brand-theme dz-mark-small" aria-hidden="true" focusable="false">
+  <path class="dz-brand-body" d={MARK_PATH} stroke-width="7" stroke-linejoin="round" fill="none" />
+  <circle class="dz-brand-dot" cx="32" cy="32" r="5.5" />
+</svg>

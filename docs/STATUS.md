@@ -1,8 +1,7 @@
 # Status
 
 ## 2026-12-24 morning (read this first)
-- **Tracker (~08:10):** 424 done (332 CONFIGURED + 92 VERIFIED), 13 not applicable. Open: 1 in review (T-458, waiting for its
-  migrations.integration.ts run, ~09:50), 4 TODO (T-122 after the deploy; T-198/T-207 operator panel, Q-24; T-313 iOS), 5 BLOCKED
+- **Tracker (~09:45):** 425 done (332 CONFIGURED + 93 VERIFIED), 13 not applicable. Open: 4 TODO (T-122 after the deploy; T-198/T-207 operator panel, Q-24; T-313 iOS), 5 BLOCKED
   (T-178, T-197, T-263, T-399, T-438), and the 2 harness tasks (T-002, T-006). Nothing else is in progress.
 - **Batch full DB run after T-449: 2490 of 2491 green** (main, slots dozor_t449a/b, 04:44-07:34, 2 h 50 min). All three causes of the
   earlier red run are gone. T-449, T-196, T-275, T-329 and T-425 are VERIFIED.
@@ -10,8 +9,9 @@
     was applied, so 0004-03's up put back its own outbox kind check and dropped the kinds 0004-20 adds. The rest of the file then ran
     on that wrong slot. The 0004-18 catalog check that T-449 added caught it.
   - T-458 fixes it: the 0004-03 step test takes the later migrations back first, as a real rollback does. Production rollbacks were
-    never affected. The review approved it, and the run of the whole migrations file is going. If it is green, T-458 becomes VERIFIED,
-    then the full gate runs on main.
+    never affected. Review approved; the whole migrations file ran green (293/293, 07:53-09:43). T-458 is merged (1367fca5)
+    and VERIFIED.
+- **Full gate on main: GREEN** (gate-main10, 08:11, turbo ~13 min, no bad-port flake). Only the T-458 test/README change was merged after it.
 - **Review-minor batches verified overnight (owner's go-ahead):** T-453, T-454, T-455, T-456, T-457 (web: notification and
   onboarding texts, delete refusals in Russian, on-call access screens, typed service links, the address dialog after an unknown
   save, maintenance preset notices, checks test-run signatures, a postmortem test that failed around 00:00 UTC). Each was reviewed

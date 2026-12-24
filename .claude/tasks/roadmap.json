@@ -17339,7 +17339,7 @@
         "packages/database/src/client/integration/migrations.integration.ts",
         "packages/database/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "withLaterTakenBack is a module-level helper taking the file",
         "the 0004-03 step test runs its down and up with the later migrations taken back and checks the catalog is unchanged afterwards",
@@ -17347,12 +17347,26 @@
         "migrations.integration.ts green on a slot pair",
         "no migration file changes"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "whole migrations.integration.ts on dozor_t449a/b: 293/293 passed, 6631 s, exit 0; targeted run 7 passed; typecheck+lint clean; check-diff OK (2 files); merged 1367fca5; gate on main GREEN 08:11 (gate-main10)"
+      ],
+      "review": "reviewer APPROVED (diagnosis confirmed, no other step test with the flaw; minors in docs/MINORS.md)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-24T02:36:11.928Z"
+      "claimedAt": "2026-12-24T02:36:11.928Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate on main ran green at 08:11 before this test-only merge; change is DB integration test + README only",
+        "review": "reviewer APPROVED (diagnosis confirmed, no other step test with the flaw; minors in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T04:44:06.801Z"
+      }
     }
   ]
 }

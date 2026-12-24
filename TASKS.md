@@ -282,11 +282,10 @@
 | T-470 | Dependents and the service graph hide names of services outside a limited member's environments (found during T-178 analysis, Q-58 answered 2026-12-24) | backend |  | ⬜ TODO |  |  |
 | T-473 | CI red after the first push since 2026-12-14 (found during the 2026-12-24 push): setup-node v5 enables the pnpm cache from packageManager and fails without pnpm in the harness workflow; fix the remai… | backend |  | 🔍 IN_REVIEW |  |  |
 | T-474 | Images never fall back to Docker Hub (found during T-472 review, security): with an empty DOZOR_IMAGE_PREFIX, ./dozor.sh up pulls docker.io/dozor/<target>:<sha12> if the local image is missing; after… | backend | T-472 | ⬜ TODO |  |  |
-| T-475 | Web production build fails (found during the first release-images run, v0.1.0-rc1): the CSS-order guard in vite.config.ts refuses lazy chunks OnCallPage and services that carry kit rules .dz-dialog/.… | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-476 | Shared-server deploy kit (owner decision 2026-12-24: Dozor runs on the shared VPS configured through yunusmi/server-infra, 1 vCPU, 3.8 GB RAM, ~1.7 GB free): memory limits, small-RAM settings, a comp… | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-477 | Log redaction misses operator credentials (found during T-198 review): packages/crypto redact pattern assumes base62 but dz_op_ credentials are base64url, so a credential with - or _ is not fully mas… | backend |  | ⬜ TODO |  |  |
 | T-478 | Realtime: a paged on-call member outside the incident's environments gets live updates of that incident (found during T-471): ws events are still filtered by environment only | backend | T-471 | ⬜ TODO |  |  |
-| T-479 | Weekly CI on the latest Node 26 (owner 2026-12-24, after T-473): an early warning before the pinned 26.15.1 images are moved | backend |  | ⬜ TODO |  |  |
+| T-479 | Weekly CI on the latest Node 26 (owner 2026-12-24, after T-473): an early warning before the pinned 26.15.1 images are moved | backend |  | 🔍 IN_REVIEW |  |  |
 
 ## Phase 2 — Foundation
 
@@ -415,7 +414,7 @@
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 115 — `tasks.mjs render --scope all`
+Closed: 116 — `tasks.mjs render --scope all`
 
 ## Open questions
 

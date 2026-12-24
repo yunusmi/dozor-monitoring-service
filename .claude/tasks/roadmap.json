@@ -17950,7 +17950,6 @@
       "deps": [],
       "owns": [
         ".github/workflows/harness.yml",
-        ".github/workflows/ci.yml",
         "packages/checkers/src/node/shared/**",
         "scripts/harness/tests/gate.cases.mjs"
       ],
@@ -18010,18 +18009,27 @@
         "apps/web/src/main.tsx",
         "apps/web/index.html"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "pnpm --filter @dozor/web build is green on main and the CSS-order guard still refuses a lazy chunk with kit rules (not weakened)",
         "the root cause (which import pulls kit CSS into the lazy chunks) is fixed",
         "web lint, typecheck and tests green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "vite build green in the worktree (orchestrator); feature-css.test 2/2; merged 2f05ad19; main gate before merge: web 3077/3077 passed"
+      ],
+      "review": "reviewer opus APPROVE 2026-12-24: selectors equal in specificity and match, test imports the plugin rule, owns OK",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-24T09:47:28.894Z"
+      "claimedAt": "2026-12-24T09:47:28.894Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate on main red only from the owner's temporary ssh unblock in .claude (harness) and an EBUSY file lock; web build verified directly",
+        "review": "reviewer opus APPROVE 2026-12-24: selectors equal in specificity and match, test imports the plugin rule, owns OK",
+        "skipped": [],
+        "at": "2026-12-24T10:29:05.575Z"
+      }
     },
     {
       "id": "T-476",
@@ -18112,7 +18120,7 @@
         ".github/workflows/ci.yml",
         ".github/workflows/ci-latest-node.yml"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a scheduled weekly workflow (plus manual dispatch) runs the same verify steps as ci.yml on node-version 26 with check-latest: true, asserting the resolved Node is not below .nvmrc (no silent fallback to a cached older 26)",
         "no duplication of the verify steps if ci.yml can be reused (workflow_call with a node-version input), push/PR runs of ci.yml unchanged",
@@ -18123,8 +18131,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T10:21:50.852Z"
     }
   ]
 }

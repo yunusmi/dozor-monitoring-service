@@ -5,7 +5,7 @@ import { Globe } from '@phosphor-icons/react/dist/ssr/Globe';
 import { Heartbeat } from '@phosphor-icons/react/dist/ssr/Heartbeat';
 import { Megaphone } from '@phosphor-icons/react/dist/ssr/Megaphone';
 import { Scroll } from '@phosphor-icons/react/dist/ssr/Scroll';
-import { ShieldStar } from '@phosphor-icons/react/dist/ssr/ShieldStar';
+import { DozorMark } from '@dozor/ui/brand';
 import { WarningOctagon } from '@phosphor-icons/react/dist/ssr/WarningOctagon';
 import { useState, type ReactNode } from 'react';
 import { Button } from '@dozor/ui/button';
@@ -60,7 +60,7 @@ function Shell() {
     <div className="adm-shell">
       <Sidebar label={t('app.nav')}>
         <div className="adm-brand">
-          <ShieldStar size={18} weight="fill" aria-hidden="true" />
+          <DozorMark size={18} />
           <span>{t('app.title')}</span>
         </div>
         {SECTIONS.map((item) => (

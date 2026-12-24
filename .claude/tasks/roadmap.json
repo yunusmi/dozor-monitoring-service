@@ -18005,7 +18005,7 @@
         "infra/prod/dozor.sh",
         "infra/prod/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "an override compose file (used through dozor.sh, e.g. DOZOR_COMPOSE_OVERRIDE or COMPOSE_FILE) sets a memory limit on every Dozor service and small-RAM settings for postgres, rabbitmq and redis, with a total budget documented",
         "the proxy container (Caddy, fixed address in dozor_front so status trusts it) publishes no ports, joins the external network infra-edge under a unique container_name, serves plain HTTP behind infra-nginx and takes the client address only from infra-edge",
@@ -18017,8 +18017,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T10:01:11.262Z"
     },
     {
       "id": "T-477",

@@ -7504,7 +7504,10 @@
         "infra/prod/postgres/**",
         "infra/prod/compose.yml",
         "infra/prod/environment.example",
-        "infra/prod/README.md"
+        "infra/prod/README.md",
+        "dev.compose.yml",
+        ".github/workflows/ci.yml",
+        "infra/prod/dozor.sh"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -17466,7 +17469,7 @@
         "apps/web/src/features/services/**",
         "apps/web/src/features/alerting/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "each listed MINORS item fixed or shown already fixed/not applicable with file:line",
         "a test per fix that fails without it",
@@ -17479,6 +17482,34 @@
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-24T07:36:50.237Z"
+    },
+    {
+      "id": "T-461",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Operator data wiring (found during T-197): record the sign-up address (recordSignup) when a company is created, and the worker janitor calls deleteExpiredSignups (90 days)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-197"
+      ],
+      "owns": [
+        "apps/api/src/modules/auth/**",
+        "apps/worker/src/janitor/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a company created by sign-up records its client address through recordSignup in the same transaction (IPv4 or IPv6 /64 as T-197 stores it)",
+        "the worker janitor deletes org_signups rows older than 90 days through deleteExpiredSignups as dozor_system",
+        "tests for both",
+        "api and worker tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

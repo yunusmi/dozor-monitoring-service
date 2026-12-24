@@ -17532,19 +17532,33 @@
         "apps/api/src/modules/orgs/**",
         "apps/worker/src/jobs/janitor/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "a company created by sign-up records its client address through recordSignup in the same transaction (the full address; T-197 groups IPv6 by /64 only when reading)",
         "the worker janitor deletes org_signups rows older than 90 days through deleteExpiredSignups as dozor_system",
         "tests for both",
         "api and worker tests green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "3a0e9613 merged; api 1969 + worker 1663 unit green, worktree gate GREEN; DB integration orgs signup-address 4/4 and janitor signups 3/3 rerun by the orchestrator"
+      ],
+      "review": "reviewer APPROVED (no blockers; minors to MINORS)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T08:45:50.887Z"
+      "claimedAt": "2026-12-24T08:45:50.887Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate on main after the batch of merges",
+        "review": "reviewer APPROVED (no blockers; minors to MINORS)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T09:40:01.452Z"
+      }
     },
     {
       "id": "T-462",
@@ -17847,7 +17861,7 @@
         "infra/prod/README.md",
         "infra/prod/Dockerfile"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "a workflow builds every production image target of infra/prod/Dockerfile (linux/amd64) on a version tag push and on manual dispatch, with PUBLIC_APP_URL and PUBLIC_SITE_URL from repository variables (defaults https://app.dozor.run and https://dozor.run), and pushes ghcr.io/<owner>/dozor-<target>:<tag> with GITHUB_TOKEN (packages: write, contents: read only), using the GitHub Actions layer cache",
         "third-party actions pinned by commit SHA",
@@ -17856,12 +17870,26 @@
         "README section: CI images, server login with a read:packages token, update = set DOZOR_VERSION, ./dozor.sh pull, ./dozor.sh up",
         "existing dozor.sh tests and the CI infra checks stay green"
       ],
-      "evidence": [],
-      "review": "reviewer r1 CHANGES_REQUESTED: B1 moby/buildkit by a mutable tag in the release workflow (supply chain); minors M1-M8",
+      "evidence": [
+        "a940b035+2f577c6b merged; worktree gate GREEN; workflow YAML tests 40/40; buildkit v0.35.2 digest verified with imagetools"
+      ],
+      "review": "reviewer r1 CHANGES_REQUESTED (B1 buildkit tag), r2 APPROVED",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T09:07:28.929Z"
+      "claimedAt": "2026-12-24T09:07:28.929Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate on main after the batch of merges; the first real workflow run is the remaining check",
+        "review": "reviewer r1 CHANGES_REQUESTED (B1 buildkit tag), r2 APPROVED",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T09:40:02.545Z"
+      }
     },
     {
       "id": "T-473",

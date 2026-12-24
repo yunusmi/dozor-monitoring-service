@@ -18283,6 +18283,102 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-483",
+      "phase": 1,
+      "priority": "P2",
+      "title": "New Dozor brand 'Signal D' on the web apps (owner 2026-12-24, design_handoffs/dozor-brand): DozorMark/DozorLogo, sidebar/login/onboarding/404, favicons+manifest, live favicon, OG on site and status, status badge with the mark and Dozor favicon/OG, brand PNGs for email under apps/web/public/brand/",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/**",
+        "apps/site/**",
+        "apps/status/**",
+        "packages/ui/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "owner decisions 2026-12-24: dot = var(--color-accent) in both themes",
+        "status pages show the badge with the mark plus Dozor favicon and OG",
+        "DozorMark size/status ok|incident|offline, mark-small geometry up to 24px",
+        "DozorLogo dark|light",
+        "favicon.ico, apple-touch-icon, icon-192/512, manifest",
+        "useStatusFavicon (open incidents + realtime state, '(N) Dozor')",
+        "OG og-image-1200x630 on site and status",
+        "email PNGs at /brand/ in apps/web/public",
+        "visibility eye icons untouched",
+        "old Eye brand usages and the site 'eye' icon removed",
+        "tests, CSP, budgets green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-24T11:38:33.459Z"
+    },
+    {
+      "id": "T-485",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Branded HTML wrapper for all Dozor emails (owner 2026-12-24, with T-483): header email-header-1200x200.png width 600 alt Dozor, footer email-footer-mark-36.png width 18, absolute https URL from PUBLIC_URL + /brand/; text part kept",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-483"
+      ],
+      "owns": [
+        "packages/mailer/**",
+        "apps/worker/src/notifier/**",
+        "apps/api/src/modules/auth/mail.ts",
+        "apps/api/src/modules/auth/mail.test.ts",
+        "apps/api/src/modules/orgs/ownership-mail.ts",
+        "apps/api/src/modules/orgs/ownership-mail.test.ts",
+        "apps/api/src/modules/public/mail.ts",
+        "apps/api/src/modules/public/mail.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "codes, invites, password reset, alerts, digest and status mails carry an HTML part with the header and footer by absolute https URL (no base64, no CID)",
+        "tenant alert templates stay sanitised and are wrapped, not changed",
+        "text part unchanged",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-486",
+      "phase": 1,
+      "priority": "P2",
+      "title": "New Dozor brand on mobile (owner 2026-12-24): Android adaptive launcher icon from the brand SVGs as VectorDrawable, ic_stat_dozor as the small icon of all notifications, login logo VectorDrawable; iOS AppIcon-1024 in Assets.xcassets and the login mark as a vector asset (build needs a Mac)",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/android/**",
+        "apps/ios/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "owner 2026-12-24: ic_stat_dozor for all notifications (alerts too)",
+        "adaptive icon fg/bg from the brand",
+        "password eye icons untouched",
+        "Android build and unit tests green",
+        "iOS files added, build left for a Mac"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "mobile",
+      "claimedAt": "2026-12-24T11:38:33.567Z"
     }
   ]
 }

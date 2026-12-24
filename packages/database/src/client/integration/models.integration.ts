@@ -3,7 +3,9 @@ import { type DataType, DataTypes, Model, type ModelStatic } from 'sequelize';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type pg from 'pg';
 import { ACCESS, COLUMN_VALUES, FILLED_BY_DATABASE } from './areas.ts';
-import { type App, appDatabase, type Company, connect, createAccount, createCompany } from './support.ts';
+import { uuidv7 } from '../index.ts';
+import type { CoreModels } from '../../models/core/index.ts';
+import { type App, appDatabase, type Company, connect, createAccount, createCompany, operatorDatabase, randomHash, systemDatabase } from './support.ts';
 
 interface Column {
   table: string;
@@ -42,6 +44,40 @@ afterAll(async () => {
   await owner.end();
   await db.close();
 });
+
+/** The model of the same name on the instance of another client: a model works only in a scope of its own instance. */
+function sameModel(models: CoreModels, model: ModelStatic<Model>): ModelStatic<Model> {
+  const own = models.User.sequelize?.models[model.name];
+  if (own === undefined) throw new Error(`no model ${model.name}`);
+  return own;
+}
+/** A row in each operator table (T-197), made and read back in the scope of a new operator by dozor_operator. */
+async function operatorRows(table: string, model: ModelStatic<Model>): Promise<Model[]> {
+  const operator = operatorDatabase();
+  try {
+    const operatorId = uuidv7();
+    return await operator.operator(operatorId, async (scope) => {
+      await scope.query('INSERT INTO operators (id, name, credential_hash) VALUES ($1, $2, $3)', [operatorId, 'models', randomHash()]);
+      await scope.query('INSERT INTO operator_audit_log (id, operator_id, action, object_type, org_id, diff) VALUES ($1, $2, $3, $4, $5, $6)', [
+        uuidv7(),
+        operatorId,
+        'org.flag',
+        'org',
+        company.orgId,
+        JSON.stringify({ flag: 'port_scan' }),
+      ]);
+      // one flag per company and name: made once, by the test of its own table
+      if (table === 'abuse_flags') {
+        await scope.query('INSERT INTO abuse_flags (org_id, flag) VALUES ($1, $2)', [company.orgId, 'port_scan']);
+        await scope.query('UPDATE abuse_flags SET cleared_at = now(), cleared_by = $1 WHERE org_id = $2', [operatorId, company.orgId]);
+      }
+      const where = table === 'operators' ? { id: operatorId } : table === 'abuse_flags' ? { orgId: company.orgId } : { operatorId };
+      return sameModel(scope.models, model).findAll({ where, transaction: scope.transaction });
+    });
+  } finally {
+    await operator.close();
+  }
+}
 
 /** udt_name of a Sequelize type. */
 function udt(type: DataType): string {
@@ -152,8 +188,27 @@ describe.each(models)('%s', (_name, model) => {
       await expect(db.tenant(company.orgId, read)).rejects.toMatchObject({ code: 'permission_denied' });
       return;
     }
-    const ofCompany = policies.find((p) => p.command === 'ALL' || p.command === 'INSERT')?.settings[0] === 'app.org_id';
-    const rows = ofCompany ? await db.tenant(company.orgId, read) : await db.user(company.owner.userId, read);
+    let rows: Model[];
+    if (ACCESS.tables[table]?.app.select === undefined) {
+      // T-197: the operator tables and org_signups are not readable by the app at all.
+      await expect(db.tenant(company.orgId, read)).rejects.toMatchObject({ code: 'permission_denied' });
+      if (table === 'org_signups') {
+        // Nobody reads the address but the aggregates of dozor_stats; the janitor reads the two columns it needs.
+        const system = systemDatabase();
+        try {
+          const seen = await system.system(({ models: m, transaction }) => sameModel(m, model).findAll({ attributes: ['orgId', 'createdAt'], where: { orgId: company.orgId }, transaction }));
+          expect(seen.map((row) => row.get('createdAt'))).toEqual([expect.any(Date)]);
+          await expect(system.system(({ models: m, transaction }) => sameModel(m, model).findAll({ transaction }))).rejects.toMatchObject({ code: 'permission_denied' });
+        } finally {
+          await system.close();
+        }
+        return;
+      }
+      rows = await operatorRows(table, model);
+    } else {
+      const ofCompany = policies.find((p) => p.command === 'ALL' || p.command === 'INSERT')?.settings[0] === 'app.org_id';
+      rows = ofCompany ? await db.tenant(company.orgId, read) : await db.user(company.owner.userId, read);
+    }
     expect(rows.length).toBeGreaterThan(0);
     for (const [name, definition] of attributes) {
       if (definition.allowNull === false || definition.type === DataTypes.DATE) {

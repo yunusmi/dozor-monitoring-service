@@ -4,7 +4,7 @@ The action of every route is the one of its descriptor (T-144); no route names i
 
 | Endpoint | Action (core) | Notes |
 |---|---|---|
-| `POST /orgs` | none, `newOrg` | company, settings, environments (core `validateEnvironmentSet`, on-call on for production only), creator as owner; slug found by savepoint retries (`slug.ts`) |
+| `POST /orgs` | none, `newOrg` | company, settings, environments (core `validateEnvironmentSet`, on-call on for production only), creator as owner; slug found by savepoint retries (`slug.ts`); the address it was created from in `org_signups` (T-461, `signup-address.ts`, see below) |
 | `GET /orgs/{org}` | `view` | company-wide: a member limited to some environments is refused (Q-57 open) |
 | `PATCH /orgs/{org}` | `org.settings`, `ai_enabled` also `org.ai`, `mfa_required` also `org.mfa_policy` (owner) | before/after audited (the company row and `mfaRequired` of org_settings); `accountRows` (the owner's own credentials for the switch-on rule) |
 | `POST /orgs/{org}/transfer-ownership` | `org.transfer_ownership` (owner) | T-383, `transfer.controller.ts`: to an admin of every environment; the owner becomes an admin in the same transaction; both member rows audited (before/after); T-420: step-up of the owner, 2FA of the target in a 2FA company, letters to both owners through the outbox; `accountRows` |
@@ -18,6 +18,17 @@ The action of every route is the one of its descriptor (T-144); no route names i
 | `DELETE /orgs/{org}/invites/{id}` | `members.manage` | the row is deleted; accepted or unknown: 404 |
 | `POST /invites/{token}/accept` | public | `accept.controller.ts` + `accept.ts`: new account (cookie or app tokens) or the signed-in account of the invited address; the member gets the teams of the invite |
 | `GET /invites/{token}` | public | preview for web A5 (`preview.ts`, T-250): company name, address, role, environment NAMES of the scope, sender's name, teams, expiry; `no-store` |
+
+The address a company was created from (T-461; Q-98, operator panel T-197):
+
+- `POST /orgs` writes it with `recordSignup` (`@dozor/database/models/operator`) in its own transaction, right after the company row;
+  dozor_app may only insert it, never read it back. Only the operator aggregates of dozor_stats read it; the worker janitor deletes it
+  after 90 days (`apps/worker/src/jobs/janitor`, task `org_signups`).
+- The client is the one the address limit of the foundation sees (`requestAddress` of `app/rate-limit.ts`: Express `request.ip`, which
+  follows TRUSTED_PROXIES, else the socket). The FULL address is stored; IPv6 is grouped by its /64 only when it is read. An IPv6 zone id is
+  dropped (inet refuses it), and an IPv4-mapped IPv6 address of any spelling is stored as IPv4 (the CHECK refuses the mapped form).
+- A request without a usable address still creates the company: no row, and the warning `orgs.signup_address_unknown` with the company id
+  only (never the address). An idempotent replay of the same key writes nothing again.
 
 Invites:
 

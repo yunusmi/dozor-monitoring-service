@@ -5,7 +5,17 @@ import type { Client } from 'pg';
 import type { AreaAccess, Columns, Grants, Recorded } from './area.ts';
 import { EXTENSION_FUNCTIONS } from './extension-functions.ts';
 
-export const PRODUCT_ROLES = ['dozor_owner', 'dozor_app', 'dozor_system'] as const;
+/** dozor_operator and dozor_stats since T-197 (Q-98): the admin API, and the owner of its aggregate functions. */
+export const PRODUCT_ROLES = ['dozor_owner', 'dozor_app', 'dozor_system', 'dozor_operator', 'dozor_stats'] as const;
+/** The roles of the product as a SQL list, for the queries below. */
+const ROLE_LIST = PRODUCT_ROLES.map((role) => `'${role}'`).join(', ');
+/**
+ * The only role membership of the product (Q-98): dozor_owner may SET ROLE dozor_stats, so that a migration can give it the aggregate
+ * functions (ALTER FUNCTION ... OWNER TO), but inherits nothing of it (no rights, no policies) and cannot grant it on.
+ */
+export const STATS_MEMBERSHIP = 'dozor_stats > dozor_owner admin=false inherit=false set=true';
+/** The search_path of a function of dozor_stats: nothing a caller can put first. */
+export const DEFINER_SEARCH_PATH = 'search_path=pg_catalog, pg_temp';
 
 export interface RelationRow {
   schema: string;
@@ -55,6 +65,7 @@ export interface ColumnRow {
 }
 export interface RoleRow {
   name: string;
+  login: boolean;
   super: boolean;
   bypass: boolean;
   createrole: boolean;
@@ -72,7 +83,7 @@ export interface Catalog {
   publicExtensionFunctions: string[];
   columns: ColumnRow[];
   roles: RoleRow[];
-  memberships: { role: string; member: string }[];
+  memberships: { role: string; member: string; admin: boolean; inherit: boolean; set: boolean }[];
   defaultPrivileges: { owner: string; schema: string; type: string; grantee: string; privilege: string }[];
   schemaRights: { schema: string; grantee: string; privilege: string }[];
   databaseRights: { grantee: string; privilege: string }[];
@@ -123,7 +134,7 @@ export async function readCatalog(client: Client): Promise<Catalog> {
              a.privilege_type AS privilege, a.is_grantable AS grantable
         FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a
        WHERE ${userSchema('n.nspname')} AND a.grantee <> c.relowner
-         AND (${notExtension('pg_class', 'c.oid')} OR pg_get_userbyid(a.grantee) IN ('dozor_owner', 'dozor_app', 'dozor_system'))
+         AND (${notExtension('pg_class', 'c.oid')} OR pg_get_userbyid(a.grantee) IN (${ROLE_LIST}))
       UNION ALL
       SELECT n.nspname::text, c.relname::text, t.attname::text, ${grantee('a.grantee')}, a.privilege_type, a.is_grantable
         FROM pg_catalog.pg_attribute t JOIN pg_catalog.pg_class c ON c.oid = t.attrelid
@@ -157,7 +168,7 @@ export async function readCatalog(client: Client): Promise<Catalog> {
         FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
        WHERE ${userSchema('n.nspname')} AND NOT ${notExtension('pg_proc', 'p.oid')}
          AND EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
-                      WHERE a.grantee = 0 OR pg_get_userbyid(a.grantee) IN ('dozor_app', 'dozor_system'))
+                      WHERE a.grantee = 0 OR pg_get_userbyid(a.grantee) IN ('dozor_app', 'dozor_system', 'dozor_operator', 'dozor_stats'))
        ORDER BY 1`)
     ).map((row) => row.f),
     columns: await rows<ColumnRow>(`
@@ -169,11 +180,13 @@ export async function readCatalog(client: Client): Promise<Catalog> {
        WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND t.attnum > 0 AND NOT t.attisdropped AND ${notExtension('pg_class', 'c.oid')}
        ORDER BY 1, t.attnum`),
     roles: await rows<RoleRow>(`
-      SELECT rolname::text AS name, rolsuper AS super, rolbypassrls AS bypass, rolcreaterole AS createrole, rolcreatedb AS createdb,
-             rolreplication AS replication, rolconfig AS config
-        FROM pg_catalog.pg_roles WHERE rolname IN ('dozor_owner', 'dozor_app', 'dozor_system') ORDER BY 1`),
-    memberships: await rows<{ role: string; member: string }>(`
-      SELECT pg_get_userbyid(m.roleid)::text AS role, pg_get_userbyid(m.member)::text AS member FROM pg_catalog.pg_auth_members m ORDER BY 1, 2`),
+      SELECT rolname::text AS name, rolcanlogin AS login, rolsuper AS super, rolbypassrls AS bypass, rolcreaterole AS createrole,
+             rolcreatedb AS createdb, rolreplication AS replication, rolconfig AS config
+        FROM pg_catalog.pg_roles WHERE rolname IN (${ROLE_LIST}) ORDER BY 1`),
+    memberships: await rows<Catalog['memberships'][number]>(`
+      SELECT pg_get_userbyid(m.roleid)::text AS role, pg_get_userbyid(m.member)::text AS member, m.admin_option AS admin,
+             m.inherit_option AS inherit, m.set_option AS set
+        FROM pg_catalog.pg_auth_members m ORDER BY 1, 2`),
     defaultPrivileges: await rows<Catalog['defaultPrivileges'][number]>(`
       SELECT pg_get_userbyid(d.defaclrole)::text AS owner, coalesce(n.nspname::text, '') AS schema, d.defaclobjtype::text AS type,
              ${grantee('a.grantee')} AS grantee, a.privilege_type AS privilege
@@ -182,7 +195,7 @@ export async function readCatalog(client: Client): Promise<Catalog> {
     schemaRights: await rows<Catalog['schemaRights'][number]>(`
       SELECT n.nspname::text AS schema, ${grantee('a.grantee')} AS grantee, a.privilege_type AS privilege
         FROM pg_catalog.pg_namespace n, aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a
-       WHERE a.grantee <> n.nspowner AND (n.nspname = 'public' OR pg_get_userbyid(a.grantee) IN ('dozor_owner', 'dozor_app', 'dozor_system'))
+       WHERE a.grantee <> n.nspowner AND (n.nspname = 'public' OR pg_get_userbyid(a.grantee) IN (${ROLE_LIST}))
        ORDER BY 1, 2, 3`),
     databaseRights: await rows<Catalog['databaseRights'][number]>(`
       SELECT ${grantee('a.grantee')} AS grantee, a.privilege_type AS privilege
@@ -192,7 +205,7 @@ export async function readCatalog(client: Client): Promise<Catalog> {
       SELECT coalesce(pg_get_userbyid(nullif(s.setrole, 0))::text, 'ALL') AS role, s.setconfig AS settings
         FROM pg_catalog.pg_db_role_setting s
        WHERE (s.setdatabase = 0 OR s.setdatabase = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database()))
-         AND (s.setrole = 0 OR pg_get_userbyid(s.setrole) IN ('dozor_owner', 'dozor_app', 'dozor_system'))`),
+         AND (s.setrole = 0 OR pg_get_userbyid(s.setrole) IN (${ROLE_LIST}))`),
   };
 }
 
@@ -263,10 +276,17 @@ export function checkCatalog(
   }
 
   // Grants
-  const expected = [...Object.entries(area.tables), ...Object.entries(views)].flatMap(([name, t]) => [
-    ...expectedGrants('public', name, 'dozor_app', t.app),
-    ...expectedGrants('public', name, 'dozor_system', t.system),
-  ]);
+  const statsReads = area.statsReads ?? {};
+  const definers = area.definers ?? [];
+  const expected = [
+    ...[...Object.entries(area.tables), ...Object.entries(views)].flatMap(([name, t]) => [
+      ...expectedGrants('public', name, 'dozor_app', t.app),
+      ...expectedGrants('public', name, 'dozor_system', t.system),
+      ...expectedGrants('public', name, 'dozor_operator', 'operator' in t ? (t.operator ?? {}) : {}),
+    ]),
+    // dozor_stats: SELECT of the declared columns, nothing else (Q-98)
+    ...Object.entries(statsReads).flatMap(([name, columns]) => expectedGrants('public', name, 'dozor_stats', { select: columns })),
+  ];
   for (const [name, privileges] of Object.entries(sequences)) {
     expected.push(...privileges.app.map((p) => `public.${name} ${p} dozor_app`), ...privileges.system.map((p) => `public.${name} ${p} dozor_system`));
   }
@@ -282,17 +302,24 @@ export function checkCatalog(
     if (grant.schema !== 'public' && grant.grantee !== 'dozor_system') problems.push(`grant outside public: ${grantName(grant)}`);
   }
 
-  // Policies
+  // Policies. Those TO dozor_stats are one per table of statsReads, `stats_read` FOR SELECT, and nothing else (Q-98).
+  const STATS_POLICY = 'stats_read';
   compare(
     'policy',
     catalog.policies.map((p) => `${p.table}.${p.name} ${p.command}`),
-    Object.entries(area.tables).flatMap(([table, t]) => Object.entries(t.policies).map(([name, p]) => `${table}.${name} ${p.command}`)),
+    [
+      ...Object.entries(area.tables).flatMap(([table, t]) => Object.entries(t.policies).map(([name, p]) => `${table}.${name} ${p.command}`)),
+      ...Object.keys(statsReads).map((table) => `${table}.${STATS_POLICY} SELECT`),
+    ],
   );
   for (const policy of catalog.policies) {
     const name = `${policy.table}.${policy.name}`;
     const reads = policy.command !== 'INSERT';
     const writes = policy.command === 'ALL' || policy.command === 'INSERT' || policy.command === 'UPDATE';
-    if (policy.roles.join() !== 'dozor_app') problems.push(`policy ${name} is for ${policy.roles.join(', ')}`);
+    const stats = policy.name === STATS_POLICY && statsReads[policy.table] !== undefined;
+    const role = stats ? 'dozor_stats' : (area.tables[policy.table]?.policies[policy.name]?.role ?? 'dozor_app');
+    if (policy.roles.join() !== role) problems.push(`policy ${name} is for ${policy.roles.join(', ')}`);
+    if (stats && policy.command !== 'SELECT') problems.push(`policy ${name} of dozor_stats is not SELECT only`);
     if (policy.permissive !== 'PERMISSIVE') problems.push(`policy ${name} is ${policy.permissive}`);
     if (reads && policy.using === null) problems.push(`policy ${name} has no USING`);
     if (writes && policy.check === null) problems.push(`policy ${name} has no WITH CHECK`);
@@ -314,12 +341,20 @@ export function checkCatalog(
 
   // Functions, triggers, views
   const ours = catalog.functions.filter((f) => !other.includes(f.schema));
-  compare('function', ours.map((f) => f.signature), area.functions);
+  compare('function', ours.map((f) => f.signature), [...area.functions, ...definers]);
   for (const fn of catalog.functions) {
+    if (fn.config?.some((c) => c.startsWith('search_path=')) !== true) problems.push(`function ${fn.signature} has no pinned search_path`);
+    if (definers.includes(fn.signature)) {
+      // Q-98: a reviewed aggregate of dozor_stats, for dozor_operator only
+      if (!fn.definer) problems.push(`function ${fn.signature} of dozor_stats is not SECURITY DEFINER`);
+      if (fn.owner !== 'dozor_stats') problems.push(`function ${fn.signature} is owned by ${fn.owner}, not dozor_stats`);
+      if (fn.executors.join() !== 'dozor_operator') problems.push(`function ${fn.signature} is executable by ${fn.executors.join(', ') || 'nobody'}, not dozor_operator only`);
+      if (fn.config?.join() !== DEFINER_SEARCH_PATH) problems.push(`function ${fn.signature} has the settings ${String(fn.config)}, not ${DEFINER_SEARCH_PATH} only`);
+      continue;
+    }
     if (fn.executors.length > 0) problems.push(`function ${fn.signature} is executable by ${fn.executors.join(', ')}`);
     if (fn.definer) problems.push(`function ${fn.signature} is SECURITY DEFINER`);
     if (fn.owner !== 'dozor_owner') problems.push(`function ${fn.signature} is owned by ${fn.owner}`);
-    if (fn.config?.some((c) => c.startsWith('search_path=')) !== true) problems.push(`function ${fn.signature} has no pinned search_path`);
   }
   const sameAsRecorded = (what: string, actual: readonly [string, string][], expectedOnes: Readonly<Record<string, string>>): void => {
     for (const [name, value] of actual) {
@@ -353,13 +388,20 @@ export function checkCatalog(
   compare('role', catalog.roles.map((r) => r.name), product);
   for (const role of catalog.roles) {
     const bypass = role.name === 'dozor_system';
+    // dozor_stats owns functions and is never a session: nobody can log in as it
+    const login = role.name !== 'dozor_stats';
     if (role.super || role.createrole || role.createdb || role.replication) problems.push(`role ${role.name} has too many attributes`);
     if (role.bypass !== bypass) problems.push(`role ${role.name}: BYPASSRLS is ${role.bypass}`);
+    if (role.login !== login) problems.push(`role ${role.name}: LOGIN is ${role.login}`);
     if (role.config !== null && role.config.length > 0) problems.push(`role ${role.name} has settings of its own`);
   }
-  for (const m of catalog.memberships) {
-    if (product.includes(m.member) || product.includes(m.role)) problems.push(`role ${m.member} is a member of ${m.role}`);
+  const membership = (m: Catalog['memberships'][number]): string => `${m.role} > ${m.member} admin=${m.admin} inherit=${m.inherit} set=${m.set}`;
+  const productMemberships = catalog.memberships.filter((m) => product.includes(m.member) || product.includes(m.role));
+  for (const m of productMemberships) {
+    if (membership(m) === STATS_MEMBERSHIP) continue;
+    problems.push(`role ${m.member} is a member of ${m.role}${m.role === 'dozor_stats' && m.member === 'dozor_owner' ? ` with other options: ${membership(m)}` : ''}`);
   }
+  if (!productMemberships.some((m) => membership(m) === STATS_MEMBERSHIP)) problems.push(`membership missing: ${STATS_MEMBERSHIP}`);
   for (const s of catalog.roleSettings) {
     if (s.settings.some((setting) => /^(?:app\.|row_security|role|session_authorization|search_path)/.test(setting))) {
       problems.push(`settings of role ${s.role} in this database`);
@@ -375,12 +417,12 @@ export function checkCatalog(
   compare(
     'schema right',
     catalog.schemaRights.map((s) => `${s.schema} ${s.grantee} ${s.privilege}`),
-    ['public dozor_app USAGE', 'public dozor_system USAGE'],
+    ['public dozor_app USAGE', 'public dozor_system USAGE', 'public dozor_operator USAGE', 'public dozor_stats USAGE'],
   );
   compare(
     'database right',
     catalog.databaseRights.map((d) => `${d.grantee} ${d.privilege}`),
-    ['dozor_app CONNECT', 'dozor_system CONNECT'],
+    ['dozor_app CONNECT', 'dozor_system CONNECT', 'dozor_operator CONNECT'],
   );
   return problems;
 }

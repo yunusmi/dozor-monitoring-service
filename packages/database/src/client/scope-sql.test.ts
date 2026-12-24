@@ -80,6 +80,7 @@ describe('enterSql', () => {
       ['app.lookup_hash', ''],
       ['app.lookup_identity', ''],
       ['app.lookup_public', ''],
+      ['app.operator_id', ''],
       ['statement_timeout', '30000'],
       ['idle_in_transaction_session_timeout', '30000'],
     ]);

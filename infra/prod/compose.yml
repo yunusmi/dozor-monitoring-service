@@ -1,6 +1,9 @@
 # Dozor on one server (T-406). Run it through infra/prod/dozor.sh (it adds the project name and the environment file):
 #   ./dozor.sh build && ./dozor.sh up        README.md (Russian) is the runbook.
+#   ./dozor.sh pull && ./dozor.sh up         the same with the images of CI (.github/workflows/release-images.yml, T-472)
 #
+# The Dozor images are ${DOZOR_IMAGE_PREFIX}<target>:${DOZOR_VERSION}: empty prefix = dozor/<target>, the local names of
+# `dozor.sh build`; ghcr.io/<owner>/dozor- = the images of CI (environment.example).
 # Start order: certs -> postgres, redis, rabbitmq -> rabbitmq-init, migrate -> api -> worker; web and status after api.
 # One-shot jobs (certs, rabbitmq-init, migrate) run again at every `up`; each is idempotent.
 # Backends talk TLS with a private CA (certs job); web (and the optional admin and site) are published on DOZOR_BIND (127.0.0.1 by
@@ -85,6 +88,7 @@ services:
       DOZOR_PG_OWNER_PASSWORD: ${DOZOR_PG_OWNER_PASSWORD:?set DOZOR_PG_OWNER_PASSWORD in the environment file}
       DOZOR_PG_APP_PASSWORD: ${DOZOR_PG_APP_PASSWORD:?set DOZOR_PG_APP_PASSWORD in the environment file}
       DOZOR_PG_SYSTEM_PASSWORD: ${DOZOR_PG_SYSTEM_PASSWORD:?set DOZOR_PG_SYSTEM_PASSWORD in the environment file}
+      DOZOR_PG_OPERATOR_PASSWORD: ${DOZOR_PG_OPERATOR_PASSWORD:?set DOZOR_PG_OPERATOR_PASSWORD in the environment file}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./postgres:/etc/dozor/postgres:ro
@@ -187,7 +191,7 @@ services:
 
   # ---- one-shot: migrations as dozor_owner (migrate/migrate.sh); `dozor.sh migrate status|rollback` runs the other commands ----
   migrate:
-    image: dozor/migrate:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build)}
+    image: ${DOZOR_IMAGE_PREFIX:-dozor/}migrate:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build or of the CI images)}
     restart: 'no'
     depends_on:
       postgres: { condition: service_healthy }
@@ -205,7 +209,7 @@ services:
 
   api:
     <<: *app
-    image: dozor/api:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build)}
+    image: ${DOZOR_IMAGE_PREFIX:-dozor/}api:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build or of the CI images)}
     depends_on:
       migrate: { condition: service_completed_successfully }
       rabbitmq-init: { condition: service_completed_successfully }
@@ -216,6 +220,8 @@ services:
     volumes: [*ca]
     environment:
       - DATABASE_URL=postgresql://dozor_app:${DOZOR_PG_APP_PASSWORD}@postgres:5432/dozor
+      # The admin API only (T-197, Q-98): dozor_operator, no BYPASSRLS, the aggregates of dozor_stats. Read by the code of T-198.
+      - DATABASE_OPERATOR_URL=postgresql://dozor_operator:${DOZOR_PG_OPERATOR_PASSWORD}@postgres:5432/dozor
       - DATABASE_CA_FILE=/certs/ca/ca.crt
       - NODE_EXTRA_CA_CERTS=/certs/ca/ca.crt
       - AMQP_URL=amqps://dozor_api:${DOZOR_RABBITMQ_API_PASSWORD}@rabbitmq:5671/dozor
@@ -268,7 +274,7 @@ services:
 
   worker:
     <<: *app
-    image: dozor/worker:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build)}
+    image: ${DOZOR_IMAGE_PREFIX:-dozor/}worker:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build or of the CI images)}
     # Deploy order migration -> API -> worker (docs/STATUS.md).
     depends_on:
       api: { condition: service_healthy }
@@ -324,7 +330,7 @@ services:
 
   web:
     <<: *app
-    image: dozor/web:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build)}
+    image: ${DOZOR_IMAGE_PREFIX:-dozor/}web:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build or of the CI images)}
     depends_on:
       api: { condition: service_started }
     environment:
@@ -344,7 +350,7 @@ services:
 
   status:
     <<: *app
-    image: dozor/status:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build)}
+    image: ${DOZOR_IMAGE_PREFIX:-dozor/}status:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build or of the CI images)}
     depends_on:
       api: { condition: service_started }
     environment:
@@ -369,7 +375,7 @@ services:
   admin:
     <<: *app
     profiles: [admin]
-    image: dozor/admin:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build)}
+    image: ${DOZOR_IMAGE_PREFIX:-dozor/}admin:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build or of the CI images)}
     depends_on:
       api: { condition: service_started }
     environment:
@@ -387,7 +393,7 @@ services:
   site:
     <<: *app
     profiles: [site]
-    image: dozor/site:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build)}
+    image: ${DOZOR_IMAGE_PREFIX:-dozor/}site:${DOZOR_VERSION:?set DOZOR_VERSION (the image tag of dozor.sh build or of the CI images)}
     ports:
       - '${DOZOR_BIND:-127.0.0.1}:${DOZOR_SITE_PORT:-8083}:8080'
 

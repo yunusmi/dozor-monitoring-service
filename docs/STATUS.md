@@ -28,9 +28,11 @@
   independently. Many MINORS items were already fixed by earlier batches; each batch's line in docs/MINORS.md says which.
 - **For the owner:**
   - Next steps: deploy (owner), then T-122. Open question Q-146 (Redis budget; recommendation: park T-438).
-  - Android emulator pass: needs an AVD, and creating one needs your OK. iOS needs a Mac.
-  - The gate flake "fetch failed / bad port" in `@dozor/api` comes from this laptop's port range: in an admin shell run
-    `netsh int ipv4 set dynamicport tcp start=49152 num=16384`.
+  - **Deploy target (owner, 2026-12-24):** the shared "Moment notes" server, which also runs other projects. Its nginx/docker/etc.
+    configs live in the repo https://github.com/yunusmi/server-infra. Read that repo's instructions before the deploy. Every server
+    config change goes into that repo first, then onto the server. Server steps (ssh) are the owner's, or need his explicit yes.
+  - DNS records are created; the netsh port range is set (owner, 2026-12-24). Android AVD Pixel_7_API_36 exists. iOS needs a Mac.
+  - The push still fails with 401 (expired GitHub credential): owner to re-login through Git Credential Manager.
   - Test databases you can drop: dozor_t999a/b (left dirty by the red run) and the per-task slots dozor_t0xx…t450.
   - Temp leftovers: `C:\Users\yunus_mil\AppData\Local\Temp\t457-mut` holds junctions into the T-457 worktree's node_modules, so
     `rmdir` the junctions before deleting it; `C:/Users/yunus_mil/AppData/Local/Temp/t446/mut` is a detached worktree.

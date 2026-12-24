@@ -5,7 +5,10 @@
 #   DOZOR_ENV_FILE  environment file (default infra/prod/environment next to this script)
 #
 #   build                     build all images with the tag of the current commit; prints the DOZOR_VERSION to set
-#   check                     the environment file: present, private, every secret set, passwords hex
+#                             (local names dozor/<target>: DOZOR_IMAGE_PREFIX stays empty)
+#   pull                      pull the images of CI (DOZOR_IMAGE_PREFIX, e.g. ghcr.io/<owner>/dozor-) of DOZOR_VERSION; needs
+#                             `docker login ghcr.io` once (README.md, "Образы из CI")
+#   check                     the environment file: present, private, every secret set, passwords hex, image prefix
 #   up                        start or update everything (certs, migrations, apps); waits until healthy
 #   down                      stop and remove the containers (volumes and data stay)
 #   ps | logs [service...]    state and logs (logs -f --tail 200)
@@ -49,7 +52,8 @@ check() {
     *) echo "warning: $envfile is readable by others (mode $mode): chmod 600 $envfile" >&2 ;;
   esac
   bad=0
-  for name in DOZOR_PG_SUPERUSER_PASSWORD DOZOR_PG_OWNER_PASSWORD DOZOR_PG_APP_PASSWORD DOZOR_PG_SYSTEM_PASSWORD DOZOR_REDIS_PASSWORD \
+  for name in DOZOR_PG_SUPERUSER_PASSWORD DOZOR_PG_OWNER_PASSWORD DOZOR_PG_APP_PASSWORD DOZOR_PG_SYSTEM_PASSWORD DOZOR_PG_OPERATOR_PASSWORD \
+    DOZOR_REDIS_PASSWORD \
     DOZOR_RABBITMQ_ADMIN_PASSWORD DOZOR_RABBITMQ_API_PASSWORD DOZOR_RABBITMQ_WORKER_PASSWORD; do
     if ! value "$name" | grep -Eqx '[0-9a-f]{32,128}'; then
       echo "$name: set it to 32..128 hex characters (openssl rand -hex 32)" >&2
@@ -62,11 +66,39 @@ check() {
       bad=1
     fi
   done
+  if ! valid_prefix "$(value DOZOR_IMAGE_PREFIX)"; then
+    echo "DOZOR_IMAGE_PREFIX: empty (local images of ./dozor.sh build) or a registry and a path ending in / or -, lowercase," \
+      "e.g. ghcr.io/<owner>/dozor-" >&2
+    bad=1
+  fi
   [ "$bad" = 0 ] || exit 1
+}
+
+# The prefix of the Dozor images: empty or dozor/ = the local names of `build`; otherwise an explicit registry host (with a dot,
+# or localhost) and a lowercase path that ends in / or -, so an image name never falls back to Docker Hub by accident.
+valid_prefix() {
+  case "$1" in
+    '' | dozor/) return 0 ;;
+  esac
+  printf '%s\n' "$1" | grep -Eqx '(localhost|([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?)(:[0-9]{1,5})?/([a-z0-9]+([._-][a-z0-9]+)*/)*([a-z0-9]+([._-][a-z0-9]+)*-)?'
+}
+
+# a registry prefix is set: the images come from CI, not from this server
+registry_prefix() {
+  prefix=$( [ -f "$envfile" ] && value DOZOR_IMAGE_PREFIX || true)
+  case "$prefix" in
+    '' | dozor/) return 1 ;;
+    *) return 0 ;;
+  esac
 }
 
 case "${1:-}" in
   build)
+    if registry_prefix; then
+      echo "DOZOR_IMAGE_PREFIX is set in $envfile: this installation runs the images of CI (./dozor.sh pull)." \
+        "To build on this server instead, empty DOZOR_IMAGE_PREFIX (local names dozor/<target>)" >&2
+      exit 1
+    fi
     repo=$(cd "$here/../.." && pwd)
     tag=$(git -C "$repo" rev-parse --short=12 HEAD)
     if [ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]; then
@@ -80,6 +112,28 @@ case "${1:-}" in
         -t "dozor/$target:$tag" "$repo"
     done
     echo "built dozor/*:$tag. Set DOZOR_VERSION=$tag in $envfile, then ./dozor.sh up"
+    ;;
+  pull)
+    check
+    if ! registry_prefix; then
+      echo "DOZOR_IMAGE_PREFIX is empty: the images dozor/<target> are built on this server (./dozor.sh build), not pulled." \
+        "For the images of CI set DOZOR_IMAGE_PREFIX=ghcr.io/<owner>/dozor- (README.md, \"Образы из CI\")" >&2
+      exit 1
+    fi
+    # only the Dozor images of the enabled profiles (COMPOSE_PROFILES); third-party images are pinned by digest in compose.yml
+    all=$(dc config --services)
+    services=$(printf '%s\n' "$all" | grep -Ex 'migrate|api|worker|web|status|admin|site' | tr '\n' ' ' || true)
+    if [ -z "$services" ]; then
+      echo "no Dozor service in the compose configuration" >&2
+      exit 1
+    fi
+    # shellcheck disable=SC2086 # one word per service
+    if ! dc pull $services; then
+      echo "pull failed. Logged in? docker login ghcr.io --username <GitHub user> with a token with read:packages" \
+        "(README.md, \"Образы из CI\"). Does the tag DOZOR_VERSION exist (Actions run \"Release images\")?" >&2
+      exit 1
+    fi
+    echo "pulled ${prefix}<target>:$(value DOZOR_VERSION) for: $services. Next: ./dozor.sh backup, then ./dozor.sh up"
     ;;
   check)
     check
@@ -216,7 +270,7 @@ SQL
     dc "$@"
     ;;
   *)
-    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

@@ -7,7 +7,7 @@
 
 | Служба | Что делает | Наружу |
 |---|---|---|
-| `postgres` | PostgreSQL 16.6 + TimescaleDB 2.17.2, роли `dozor_owner`, `dozor_app`, `dozor_system` | нет |
+| `postgres` | PostgreSQL 16.6 + TimescaleDB 2.17.2, роли `dozor_owner`, `dozor_app`, `dozor_system`, `dozor_operator` (API панели оператора), `dozor_stats` (без входа) | нет |
 | `redis` | Redis 7.4.12 (пароль, TLS, `noeviction`) | нет |
 | `rabbitmq` | RabbitMQ 4.1.8 (TLS, пользователи `dozor_api`, `dozor_worker`) | нет |
 | `certs`, `rabbitmq-init`, `migrate` | разовые задачи при каждом `up`: сертификаты, пользователи RabbitMQ, миграции | нет |
@@ -38,7 +38,9 @@ rabbitmq-init, api, worker; migrate и backup работают в сетевом
   Оценка памяти: PostgreSQL 1–2 ГБ, RabbitMQ ~0,5 ГБ, Redis до 256 МБ (`DOZOR_REDIS_MAXMEMORY`), API и worker по 0,3–0,6 ГБ,
   web и status по ~0,1 ГБ. Диск: сырые результаты проверок хранятся 30 дней (около 1 КБ на результат: 500 проверок × 1440 в сутки
   ≈ 0,7 ГБ в сутки до сжатия TimescaleDB), плюс копии в `backups` (по умолчанию 14 штук) и образы (~3 ГБ).
-- Сборка образов идёт на самом сервере (`./dozor.sh build`), ей нужен доступ к Docker Hub и реестру npm и 4+ ГБ RAM.
+- Образы Dozor — одним из двух путей: **готовые из CI** (GitHub Actions собирает их и публикует в GitHub Container Registry,
+  сервер только скачивает, раздел 4, «Образы из CI») или **сборка на самом сервере** (`./dozor.sh build`), которой нужен доступ к
+  Docker Hub и реестру npm и 4+ ГБ RAM. Серверу меньше этого (например, 1 vCPU и 4 ГБ RAM) подходят только образы из CI.
   Node.js на сервере не нужен: он внутри образов. Проект переходит на **Node 26** (ваше решение от 2026-12-21, T-366): образы
   собираются на официальном `node:26.15.1-bookworm-slim`, закреплённом по digest в `Dockerfile`.
 - Открытые порты: 80 и 443 (ваш reverse proxy или профиль `proxy`). Остальное наружу не публикуется.
@@ -130,10 +132,13 @@ openssl rand -base64 32       # ключ для ENCRYPTION_KEY=k1:active:<клю
 mkdir -p backups && sudo chown 70:70 backups && sudo chmod 700 backups
 # (другой каталог в DOZOR_BACKUP_DIR — с теми же владельцем и правами)
 
-# 4. сборка образов (10–20 минут); команда печатает тег
+# 4. образы — ОДИН из двух путей
 chmod +x dozor.sh
+# а) из CI (раздел 4, «Образы из CI»): вход в реестр, DOZOR_IMAGE_PREFIX и DOZOR_VERSION в environment, затем
+./dozor.sh pull
+# б) сборка здесь (10–20 минут, 4+ ГБ RAM; DOZOR_IMAGE_PREFIX пустой); команда печатает тег —
+#    впишите его в environment: DOZOR_VERSION=<тег>
 ./dozor.sh build
-# впишите напечатанный тег в environment: DOZOR_VERSION=<тег>
 
 # 5. проверка файла и запуск
 ./dozor.sh check
@@ -158,6 +163,9 @@ chmod +x dozor.sh
 
 ## 4. Обновление
 
+Ниже — сборка на сервере. С образами из CI порядок тот же, только вместо `./dozor.sh build` — `./dozor.sh pull`
+(подраздел «Образы из CI»).
+
 ```sh
 cd /opt/dozor && git pull
 cd infra/prod
@@ -176,6 +184,65 @@ cd infra/prod
 Миграции запускает разовая служба `migrate` при каждом `up` (`pnpm --filter @dozor/database db:migrate` внутри образа, роль
 `dozor_owner`, подключение к `127.0.0.1` в сетевом пространстве postgres). Это временное решение: скрипты `db:*` рассчитаны на
 локальную базу; полноценный production-раннер миграций — пункт задачи T-122.
+
+### Образы из CI
+
+Сборка всех образов (api, worker, status, web, admin, site, migrate) требует 4+ ГБ RAM и 10–20 минут. На маленьком сервере её
+делает GitHub Actions (`.github/workflows/release-images.yml`): образы для linux/amd64 публикуются в GitHub Container Registry, а
+сервер их только скачивает. Сборка на сервере (`./dozor.sh build`) остаётся запасным путём: для неё `DOZOR_IMAGE_PREFIX` пустой.
+
+**Запуск сборки** (на сервере ничего не нужно):
+
+- **тег выпуска**: `git tag v1.2.0 && git push origin v1.2.0` (любой тег вида `v*`) — образы получают теги `v1.2.0` и первые
+  12 символов коммита (как у `./dozor.sh build`);
+- **вручную**: GitHub → Actions → «Release images» → Run workflow, выберите ветку или тег. Поле `version` — дополнительный тег
+  образов (например `test-1`); пусто: на теге — его имя, на ветке — только 12 символов коммита. Тег вида `v<цифра>…` на ветке
+  отклоняется: тег выпуска ставится только git-тегом (или запуском на этом теге).
+
+Имена: `ghcr.io/<владелец репозитория в нижнем регистре>/dozor-<служба>:<тег>`. В сводке запуска (Summary) напечатаны готовые
+строки `DOZOR_IMAGE_PREFIX` и `DOZOR_VERSION` для `environment`. Если хоть один образ не собрался, ничего не публикуется. Сбой
+уже во время публикации (сеть, реестр) может оставить часть образов тега опубликованной: тогда `./dozor.sh pull` этого тега на
+сервере падает и до `up` дело не доходит — запустите сборку ещё раз. Повторный
+запуск с тем же тегом перезаписывает образы этого тега. Слои кэшируются в кэше GitHub Actions; запуск на теге видит кэш своего
+тега и ветки по умолчанию, поэтому ручной запуск на `main` ускоряет сборку следующих выпусков.
+
+Адреса лендинга при сборке — переменные репозитория `PUBLIC_APP_URL` и `PUBLIC_SITE_URL` (Settings → Secrets and variables →
+Actions → Variables), только `https://`; без них `https://app.dozor.run` и `https://dozor.run`. Значения этих переменных в
+`environment` на образы из CI не влияют.
+
+**Вход в реестр на сервере — один раз, вручную.** Пока репозиторий приватный, пакеты тоже приватные, и серверу нужен токен
+только на чтение:
+
+1. GitHub → Settings → Developer settings → Personal access tokens → **Tokens (classic)** → Generate new token (classic): одно
+   право `read:packages`, срок — на ваше усмотрение (реестр контейнеров принимает только classic-токены).
+2. На сервере, под пользователем, который запускает `./dozor.sh`:
+   ```sh
+   docker login ghcr.io --username <ваш логин GitHub>
+   # токен вставьте в ответ на запрос Password — не в командную строку (она попадает в историю shell)
+   ```
+   Docker хранит вход в `~/.docker/config.json` этого пользователя (без помощника учётных данных — в открытом виде, base64):
+   права файла 600, токен только на чтение пакетов. **В `environment`, в репозиторий и в скрипты токен не пишите.**
+3. В `environment`: `DOZOR_IMAGE_PREFIX=ghcr.io/<владелец>/dozor-` и `DOZOR_VERSION=<тег>`, затем `./dozor.sh check`.
+
+Истёк или отозван токен — `./dozor.sh pull` отвечает `unauthorized` или `denied`: выпустите новый и повторите `docker login
+ghcr.io`. Закрыть серверу доступ — удалить токен на GitHub. Видимость пакетов (Packages на странице владельца → пакет →
+Package settings) от видимости репозитория не зависит: после открытия исходников (T-464) её меняют отдельно.
+
+**Обновление с образами из CI:**
+
+```sh
+cd /opt/dozor && git pull     # compose.yml и скрипты — не старше образов
+cd infra/prod
+# в environment: DOZOR_VERSION=<новый тег> (старый запишите: он нужен для отката)
+./dozor.sh backup             # копия перед обновлением
+./dozor.sh pull               # образы Dozor включённых профилей этого тега
+./dozor.sh migrate status > migrations-before.txt   # применённые миграции (up) и новые выпуска (down): нужно для отката
+./dozor.sh up                 # миграции, затем API, затем worker
+./dozor.sh smoke
+```
+
+Заметки к выпуску в `docs/STATUS.md` читаются так же, как при сборке на сервере. Откат — раздел 7: прежний `DOZOR_VERSION`,
+`./dozor.sh pull` (если образ прежнего тега удалён с сервера) и `./dozor.sh up`; старые теги остаются и в реестре.
 
 ## 5. Резервные копии
 
@@ -218,7 +285,8 @@ sudo install -o 70 -g 70 -m 600 /tmp/dozor-20261221T030000Z.dump backups/
 
 ## 7. Откат
 
-Образы прежних тегов остаются на сервере; удаляйте старые только после нескольких спокойных дней (`docker image ls 'dozor/*'`).
+Образы прежних тегов остаются на сервере; удаляйте старые только после нескольких спокойных дней (`docker image ls 'dozor/*'`,
+образы из CI — `docker image ls 'ghcr.io/*/dozor-*'`). Образ из CI, удалённый с сервера, вернёт `./dozor.sh pull` прежнего тега.
 
 **Без отката схемы** (обычный случай). Большинство миграций совместимы с предыдущей версией приложения (порядок миграция → API →
 worker), поэтому схему обычно не откатывают; исключения и особые шаги — в заметках `docs/STATUS.md` (например, 0004-11: старая
@@ -257,12 +325,19 @@ worker), поэтому схему обычно не откатывают; ис�
 ## 9. Пароли и сертификаты
 
 - Смена паролей базы (`DOZOR_PG_SUPERUSER_PASSWORD`, `DOZOR_PG_OWNER_PASSWORD`, `DOZOR_PG_APP_PASSWORD`,
-  `DOZOR_PG_SYSTEM_PASSWORD`): новые значения в `environment`, затем **одна команда** `./dozor.sh db-roles`. Она по порядку
+  `DOZOR_PG_SYSTEM_PASSWORD`, `DOZOR_PG_OPERATOR_PASSWORD`): новые значения в `environment`, затем **одна команда** `./dozor.sh db-roles`. Она по порядку
   пересоздаёт контейнер postgres с новыми значениями (данные остаются в томе), применяет пароли к ролям (`provision.sh roles-only`)
   и выполняет `up`, который пересоздаёт API, worker и backup. Порядок важен: роли берут пароли из окружения контейнера postgres,
   поэтому до его пересоздания `db-roles` применил бы старые. Во время смены API и worker на несколько секунд теряют соединение с
   базой и переподключаются; при смене пароля суперпользователя healthcheck postgres между пересозданием и обновлением ролей
   кратко «unhealthy» — это ожидаемо.
+- Роли панели оператора (T-197): `dozor_operator` — вход только для API панели оператора (`DATABASE_OPERATOR_URL`), без
+  BYPASSRLS, к таблицам компаний прав нет, читает их только через агрегатные функции; `dozor_stats` — без входа и без пароля,
+  владелец этих функций. `dozor_owner` состоит в `dozor_stats` с INHERIT FALSE, SET TRUE (единственное членство ролей Dozor:
+  миграции передают ему функции). **Обновление существующей установки до версии с T-197:** сначала добавьте
+  `DOZOR_PG_OPERATOR_PASSWORD` в `environment` (`openssl rand -hex 32`), затем `./dozor.sh db-roles` — и только потом
+  обновление с миграциями (миграция 0004-24 без этих ролей не пройдёт, healthcheck postgres до `db-roles` — «unhealthy»).
+  Миграция 0004-25 строит индекс по outbox внутри транзакции: на большой базе запускайте в тихое окно.
 - Смена паролей RabbitMQ (`dozor_api`, `dozor_worker`): новое значение и `./dozor.sh up` — `rabbitmq-init` применит его.
   Пароль администратора меняется командой `rabbitmqctl change_password dozor_admin` в контейнере.
 - Права RabbitMQ (`rabbitmq/provision.sh`): у `dozor_api` запись в `amq.default` (одобрено владельцем): через неё API кладёт

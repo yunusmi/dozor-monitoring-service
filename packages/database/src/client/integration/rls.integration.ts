@@ -4,8 +4,15 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ACCESS } from './areas.ts';
 import { type Account, type App, appDatabase, asContext, type Company, connect, createAccount, createCompany, randomHash, stateOf, withClient } from './support.ts';
 
-const tables = Object.entries(ACCESS.tables)
-  .filter(([table]) => ACCESS.withoutRls[table] === undefined)
+const allTables = Object.entries(ACCESS.tables).filter(([table]) => ACCESS.withoutRls[table] === undefined);
+/**
+ * Tables the app cannot read (T-197): the operator tables (policies of dozor_operator only) and org_signups (the app only appends). Their
+ * isolation is tested below in "tables the app cannot read" and in models/operator/operator.integration.ts.
+ */
+const unreadable = allTables.filter(([, rights]) => rights.app.select === undefined).map(([table, rights]) => ({ table, rights }));
+const operatorTables = allTables.filter(([, rights]) => Object.values(rights.policies).some((p) => p.role === 'dozor_operator')).map(([table]) => table);
+const tables = allTables
+  .filter(([, rights]) => rights.app.select !== undefined)
   .map(([table, rights]) => {
     const policies = Object.values(rights.policies);
     // Whose rows they are: the context of the policy that also allows writing, otherwise of the first one.
@@ -47,8 +54,11 @@ async function keys(table: string, key: string): Promise<string[]> {
 describe('every table', () => {
   it('is covered by this test', () => {
     const expected = Object.keys(ACCESS.tables).filter((table) => ACCESS.withoutRls[table] === undefined);
-    expect(tables.map((t) => t.table).sort()).toEqual(expected.sort());
+    expect([...tables.map((t) => t.table), ...unreadable.map((t) => t.table)].sort()).toEqual(expected.sort());
     expect(tables.length).toBeGreaterThanOrEqual(27);
+    // Exactly these four (T-197): a table the app cannot read is declared on purpose, never by a missing grant.
+    expect(unreadable.map((t) => t.table).sort()).toEqual(['abuse_flags', 'operator_audit_log', 'operators', 'org_signups']);
+    expect(operatorTables.sort()).toEqual(['abuse_flags', 'operator_audit_log', 'operators']);
   });
 
   it.each(tables)('$table: a query without a context sees nothing', async ({ table, key }) => {
@@ -64,6 +74,7 @@ describe('every table', () => {
       'app.lookup_hash': '',
       'app.lookup_identity': '',
       'app.lookup_public': '',
+      'app.operator_id': '',
     };
     await asContext(app, empty, async () => expect(await keys(table, key)).toEqual([]));
   });
@@ -81,9 +92,9 @@ describe('every table', () => {
     });
   });
 
-  it.each(tables)('$table: the owner under FORCE sees nothing, also with a context', async ({ table }) => {
+  it.each([...tables, ...unreadable])('$table: the owner under FORCE sees nothing, also with a context', async ({ table }) => {
     await withClient('dozor_owner', async (owner) => {
-      for (const settings of [{}, { 'app.org_id': a.orgId, 'app.user_id': a.owner.userId }]) {
+      for (const settings of [{}, { 'app.org_id': a.orgId, 'app.user_id': a.owner.userId, 'app.operator_id': a.owner.userId }]) {
         await asContext(owner, settings, async () => {
           expect((await owner.query(`SELECT 1 FROM public.${table} LIMIT 1`)).rowCount).toBe(0);
         });
@@ -289,7 +300,7 @@ describe('lookups before sign-in', () => {
 describe('dozor_system', () => {
   it('sees all companies, but only the granted columns', async () => {
     await withClient('dozor_system', async (system) => {
-      for (const { table, rights } of tables) {
+      for (const { table, rights } of [...tables, ...unreadable]) {
         const granted = rights.system.select;
         expect(await stateOf(() => system.query(`SELECT * FROM public.${table} LIMIT 1`)), table).toBe(granted === 'all' ? null : '42501');
         if (Array.isArray(granted)) {
@@ -303,6 +314,96 @@ describe('dozor_system', () => {
       expect(await stateOf(() => system.query('SELECT config FROM public.checks LIMIT 1'))).toBe('42501');
       expect(await stateOf(() => system.query('SELECT heartbeat_token_enc FROM public.checks LIMIT 1'))).toBe('42501');
       expect(await stateOf(() => system.query('UPDATE public.agents SET name = name'))).toBe('42501');
+    });
+  });
+});
+
+describe('tables the app cannot read (T-197)', () => {
+  const contexts = (): Record<string, string>[] => [
+    {},
+    { 'app.org_id': a.orgId },
+    { 'app.user_id': a.owner.userId },
+    { 'app.org_id': a.orgId, 'app.user_id': a.owner.userId },
+    // The setting of the operator scope means nothing to the app: its policies are for dozor_operator only.
+    { 'app.operator_id': a.owner.userId },
+    { 'app.lookup_hash': randomHash().toString('hex') },
+  ];
+
+  it.each(unreadable)('$table: no SELECT, UPDATE, DELETE or TRUNCATE in any context', async ({ table }) => {
+    // One transaction per statement: a refused statement ends its transaction.
+    const time = table === 'operator_audit_log' ? 'at' : 'created_at';
+    for (const settings of contexts()) {
+      for (const sql of [`SELECT 1 FROM public.${table}`, `UPDATE public.${table} SET ${time} = ${time}`, `DELETE FROM public.${table}`, `TRUNCATE public.${table}`]) {
+        const state = await asContext(app, settings, () => stateOf(() => app.query(sql)));
+        expect(state, `${table} ${JSON.stringify(settings)}: ${sql}`).toBe('42501');
+      }
+    }
+  });
+
+  it.each(operatorTables)('%s: the app cannot write it, also with an operator id', async (table) => {
+    for (const settings of contexts()) {
+      await asContext(app, settings, async () => {
+        expect(await stateOf(() => app.query(`INSERT INTO public.${table} DEFAULT VALUES`)), JSON.stringify(settings)).toBe('42501');
+      });
+    }
+  });
+
+  it('org_signups: a company appends only its own address', async () => {
+    const insert = 'INSERT INTO public.org_signups (org_id, ip) VALUES ($1, $2::inet)';
+    // Company b has its row from the fixture: a second one is a duplicate, the policy let it through.
+    await inOrg(b.orgId, async () => expect(await stateOf(() => app.query(insert, [b.orgId, '192.0.2.1']))).toBe('23505'));
+    await inOrg(a.orgId, async () => expect(await stateOf(() => app.query(insert, [b.orgId, '192.0.2.1']))).toBe('42501'));
+    await inUser(a.owner.userId, async () => expect(await stateOf(() => app.query(insert, [a.orgId, '192.0.2.1']))).toBe('42501'));
+    await asContext(app, {}, async () => expect(await stateOf(() => app.query(insert, [a.orgId, '192.0.2.1']))).toBe('42501'));
+    // Only the two granted columns: not the time.
+    await inOrg(a.orgId, async () => {
+      const sql = `INSERT INTO public.org_signups (org_id, ip, created_at) VALUES ($1, '192.0.2.1', now() - interval '1 year')`;
+      expect(await stateOf(() => app.query(sql, [a.orgId]))).toBe('42501');
+    });
+  });
+});
+
+describe('dozor_operator (T-197)', () => {
+  const companyTables = (): typeof tables => tables.filter((t) => !operatorTables.includes(t.table));
+
+  it('has no right on any table of a company or an account, in any context', async () => {
+    await withClient('dozor_operator', async (operator) => {
+      for (const settings of [{}, { 'app.operator_id': a.owner.userId }, { 'app.org_id': a.orgId, 'app.user_id': a.owner.userId }]) {
+        // One transaction per statement: a refused statement ends its transaction.
+        const refused = (sql: string): Promise<string | null> => asContext(operator, settings, () => stateOf(() => operator.query(sql)));
+        for (const { table } of [...companyTables(), ...unreadable.filter((t) => !operatorTables.includes(t.table))]) {
+          for (const sql of [`SELECT 1 FROM public.${table} LIMIT 1`, `DELETE FROM public.${table}`, `TRUNCATE public.${table}`, `INSERT INTO public.${table} DEFAULT VALUES`]) {
+            expect(await refused(sql), `${table}: ${sql}`).toBe('42501');
+          }
+        }
+        for (const table of Object.keys(ACCESS.withoutRls)) expect(await refused(`SELECT 1 FROM public."${table}"`), table).toBe('42501');
+      }
+    });
+  });
+
+  it('the operator tables: no DELETE, no TRUNCATE, nothing without its scope', async () => {
+    await withClient('dozor_operator', async (operator) => {
+      for (const table of operatorTables) {
+        expect(await stateOf(() => operator.query(`DELETE FROM public.${table}`)), table).toBe('42501');
+        expect(await stateOf(() => operator.query(`TRUNCATE public.${table}`)), table).toBe('42501');
+      }
+      // One row in each, made in the scope of an operator and rolled back with the rest: what follows sees a table that is not empty.
+      const operatorId = '0190c000-0000-7000-8000-0000000000aa';
+      for (const table of operatorTables) {
+        await asContext(operator, { 'app.operator_id': operatorId }, async () => {
+          await operator.query(`INSERT INTO public.operators (id, name, credential_hash) VALUES ($1, 'rls', $2)`, [operatorId, randomHash()]);
+          await operator.query(`INSERT INTO public.operator_audit_log (id, operator_id, action, object_type) VALUES (gen_random_uuid(), $1, 'x', 'y')`, [operatorId]);
+          await operator.query(`INSERT INTO public.abuse_flags (org_id, flag) VALUES ($1, 'port_scan')`, [a.orgId]);
+          expect((await operator.query(`SELECT 1 FROM public.${table}`)).rowCount, table).toBeGreaterThan(0);
+          for (const settings of [{}, { 'app.org_id': a.orgId, 'app.user_id': a.owner.userId }, { 'app.lookup_hash': randomHash().toString('hex') }]) {
+            const all: Record<string, string> = { 'app.operator_id': '', 'app.org_id': '', 'app.user_id': '', 'app.lookup_hash': '', ...settings };
+            for (const [name, value] of Object.entries(all)) await operator.query('SELECT set_config($1, $2, true)', [name, value]);
+            expect((await operator.query(`SELECT 1 FROM public.${table}`)).rowCount, `${table} ${JSON.stringify(settings)}`).toBe(0);
+          }
+          await operator.query(`SELECT set_config('app.operator_id', 'x', true)`);
+          expect(await stateOf(() => operator.query(`SELECT 1 FROM public.${table}`)), table).toBe('22P02');
+        });
+      }
     });
   });
 });
@@ -367,7 +468,8 @@ describe('uniqueness does not reveal other companies', () => {
     for (const { name, def } of rows) {
       expect(def, name).toMatch(/ON DELETE (CASCADE|RESTRICT|SET NULL \(\w+\))/);
       const target = /REFERENCES (?:public\.)?(\w+)\(/.exec(def)?.[1] ?? '';
-      if (target === 'orgs' || target === 'users') continue;
+      // The operator registry belongs to no company and no account (T-197): its references are single columns.
+      if (target === 'orgs' || target === 'users' || target === 'operators') continue;
       // Any number of columns, the first is the company or the account on both sides, the same one.
       const sides = /^FOREIGN KEY \((\w+), [\w, ]+\) REFERENCES (?:public\.)?\w+\((\w+), [\w, ]+\)/.exec(def);
       expect(['org_id', 'user_id'], name).toContain(sides?.[1]);

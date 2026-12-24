@@ -118,6 +118,87 @@ describe.each(DATABASES.map((database) => ({ database })))('catalog of $database
     ['TEMPORARY on the database', [`GRANT TEMPORARY ON DATABASE ${database} TO dozor_app`], /database right not declared: dozor_app TEMPORARY/],
     ['a schema of its own', ['CREATE SCHEMA side', 'CREATE TABLE side.t (id int)'], /relation not declared: side\.t/],
     ['USAGE on another schema', ['CREATE SCHEMA side', 'GRANT USAGE ON SCHEMA side TO dozor_app'], /schema right not declared: side dozor_app USAGE/],
+    // The operator area (T-197, Q-98): dozor_operator, dozor_stats and its SECURITY DEFINER aggregates
+    [
+      'an undeclared SECURITY DEFINER function',
+      [`CREATE FUNCTION g() RETURNS bigint LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT count(*) FROM public.orgs $$`],
+      /function not declared: public\.g\(\)[^]*public\.g\(\) is SECURITY DEFINER/,
+    ],
+    [
+      'an undeclared SECURITY DEFINER function of dozor_stats for dozor_operator',
+      [
+        `CREATE FUNCTION g() RETURNS bigint LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT count(*) FROM public.orgs $$`,
+        'REVOKE ALL ON FUNCTION g() FROM PUBLIC',
+        'GRANT EXECUTE ON FUNCTION g() TO dozor_operator',
+        'GRANT CREATE ON SCHEMA public TO dozor_stats',
+        'ALTER FUNCTION g() OWNER TO dozor_stats',
+        'REVOKE CREATE ON SCHEMA public FROM dozor_stats',
+      ],
+      /function not declared: public\.g\(\)/,
+    ],
+    [
+      'an aggregate executable by PUBLIC',
+      ['SET ROLE dozor_stats', 'GRANT EXECUTE ON FUNCTION stats_check_load() TO PUBLIC', 'RESET ROLE'],
+      /stats_check_load\(\) is executable by .*PUBLIC.*, not dozor_operator only/,
+    ],
+    [
+      'an aggregate executable by the app',
+      ['SET ROLE dozor_stats', 'GRANT EXECUTE ON FUNCTION stats_check_load() TO dozor_app', 'RESET ROLE'],
+      /stats_check_load\(\) is executable by (?:dozor_app, dozor_operator|dozor_operator, dozor_app), not dozor_operator only/,
+    ],
+    [
+      'an aggregate nobody may run',
+      ['SET ROLE dozor_stats', 'REVOKE EXECUTE ON FUNCTION stats_check_load() FROM dozor_operator', 'RESET ROLE'],
+      /stats_check_load\(\) is executable by nobody/,
+    ],
+    [
+      'an aggregate without SECURITY DEFINER',
+      ['SET ROLE dozor_stats', 'ALTER FUNCTION stats_check_load() SECURITY INVOKER', 'RESET ROLE'],
+      /stats_check_load\(\) of dozor_stats is not SECURITY DEFINER/,
+    ],
+    [
+      'an aggregate with another search_path',
+      ['SET ROLE dozor_stats', 'ALTER FUNCTION stats_check_load() SET search_path = public, pg_catalog', 'RESET ROLE'],
+      /stats_check_load\(\) has the settings .*, not search_path=pg_catalog, pg_temp only/,
+    ],
+    [
+      'an aggregate with one more setting',
+      ['SET ROLE dozor_stats', 'ALTER FUNCTION stats_check_load() SET row_security = off', 'RESET ROLE'],
+      /stats_check_load\(\) has the settings/,
+    ],
+    [
+      'an aggregate that reads more',
+      [
+        'GRANT CREATE ON SCHEMA public TO dozor_stats',
+        'SET ROLE dozor_stats',
+        `CREATE OR REPLACE FUNCTION public.stats_check_load() RETURNS TABLE (region text, checks bigint, runs_per_minute numeric) LANGUAGE sql STABLE
+           SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ SELECT o.name, 0::bigint, 0::numeric FROM public.orgs o $$`,
+        'RESET ROLE',
+      ],
+      /function public\.stats_check_load\(\) differs from the recorded one/,
+    ],
+    ['a stats policy for every command', ['DROP POLICY stats_read ON orgs', 'CREATE POLICY stats_read ON orgs FOR ALL TO dozor_stats USING (true) WITH CHECK (true)'], /orgs\.stats_read of dozor_stats is not SELECT only/],
+    ['a stats policy for the app', ['ALTER POLICY stats_read ON orgs TO dozor_app'], /policy orgs\.stats_read is for dozor_app/],
+    ['a stats policy on a table no aggregate reads', ['CREATE POLICY stats_read ON secrets FOR SELECT TO dozor_stats USING (true)'], /policy not declared: secrets\.stats_read SELECT/],
+    ['a dropped stats policy', ['DROP POLICY stats_read ON orgs'], /policy missing: orgs\.stats_read SELECT/],
+    ['another column for dozor_stats', ['GRANT SELECT (value_enc) ON secret_values TO dozor_stats'], /grant not declared: public\.secret_values\(value_enc\) SELECT dozor_stats/],
+    ['a whole table for dozor_stats', ['GRANT SELECT ON orgs TO dozor_stats'], /grant not declared: public\.orgs SELECT dozor_stats/],
+    ['a tenant table for dozor_operator', ['GRANT SELECT ON checks TO dozor_operator'], /grant not declared: public\.checks SELECT dozor_operator/],
+    ['a tenant policy for dozor_operator', ['CREATE POLICY op ON checks FOR SELECT TO dozor_operator USING (true)'], /policy not declared: checks\.op SELECT/],
+    ['an operator policy for the app', ['ALTER POLICY operator_read ON operators TO dozor_app'], /policy operators\.operator_read is for dozor_app/],
+    ['DELETE of the operator audit log', ['GRANT DELETE ON operator_audit_log TO dozor_operator'], /grant not declared: public\.operator_audit_log DELETE dozor_operator/],
+    ['the audit log without its trigger', ['DROP TRIGGER operator_audit_log_append_only ON operator_audit_log'], /recorded trigger missing: operator_audit_log\.operator_audit_log_append_only/],
+    [
+      'a shorter keeping of signup addresses',
+      [
+        'DROP TRIGGER org_signups_delete_expired_only ON org_signups',
+        `CREATE TRIGGER org_signups_delete_expired_only BEFORE DELETE ON org_signups FOR EACH ROW WHEN (OLD.created_at >= now() - interval '1 day') EXECUTE FUNCTION org_signups_delete_expired_only()`,
+      ],
+      /trigger org_signups\.org_signups_delete_expired_only differs from the recorded one/,
+    ],
+    ['CREATE on the schema for dozor_stats', ['GRANT CREATE ON SCHEMA public TO dozor_stats'], /schema right not declared: public dozor_stats CREATE/],
+    ['CONNECT for dozor_stats', [`GRANT CONNECT ON DATABASE ${database} TO dozor_stats`], /database right not declared: dozor_stats CONNECT/],
+    ['TEMPORARY for dozor_operator', [`GRANT TEMPORARY ON DATABASE ${database} TO dozor_operator`], /database right not declared: dozor_operator TEMPORARY/],
   ];
   it.each(cases)('red: %s', async (_name, statements, problem) => {
     const problems = await mutated(...statements);
@@ -129,11 +210,36 @@ describe.each(DATABASES.map((database) => ({ database })))('catalog of $database
   });
 
   // The roles belong to the whole cluster and are shared with other slots, so these mutations are made on a copy of the catalog.
+  const member = (role: string, name: string) => ({ role, member: name, admin: false, inherit: true, set: true });
+  const statsMembership = (c: Catalog) => c.memberships.find((m) => m.role === 'dozor_stats' && m.member === 'dozor_owner');
+  const aggregate = (c: Catalog) => c.functions.find((f) => f.signature === 'public.stats_check_load()');
+  const role = (c: Catalog, name: string) => c.roles.find((r) => r.name === name);
   const roleCases: [string, (catalog: Catalog) => void, RegExp][] = [
-    ['the app is a member of dozor_system', (c) => c.memberships.push({ role: 'dozor_system', member: 'dozor_app' }), /dozor_app is a member of dozor_system/],
-    ['the owner is a member of dozor_system', (c) => c.memberships.push({ role: 'dozor_system', member: 'dozor_owner' }), /dozor_owner is a member/],
-    ['the app is a member of a foreign role', (c) => c.memberships.push({ role: 'pg_read_all_data', member: 'dozor_app' }), /dozor_app is a member of pg_read_all_data/],
-    ['somebody is a member of the owner', (c) => c.memberships.push({ role: 'dozor_owner', member: 'x' }), /x is a member of dozor_owner/],
+    ['the app is a member of dozor_system', (c) => c.memberships.push(member('dozor_system', 'dozor_app')), /dozor_app is a member of dozor_system/],
+    ['the owner is a member of dozor_system', (c) => c.memberships.push(member('dozor_system', 'dozor_owner')), /dozor_owner is a member/],
+    ['the app is a member of a foreign role', (c) => c.memberships.push(member('pg_read_all_data', 'dozor_app')), /dozor_app is a member of pg_read_all_data/],
+    ['somebody is a member of the owner', (c) => c.memberships.push(member('dozor_owner', 'x')), /x is a member of dozor_owner/],
+    ['the operator is a member of dozor_stats', (c) => c.memberships.push(member('dozor_stats', 'dozor_operator')), /dozor_operator is a member of dozor_stats/],
+    ['the app is a member of dozor_stats', (c) => c.memberships.push(member('dozor_stats', 'dozor_app')), /dozor_app is a member of dozor_stats/],
+    ['dozor_stats is a member of the owner', (c) => c.memberships.push(member('dozor_owner', 'dozor_stats')), /dozor_stats is a member of dozor_owner/],
+    [
+      'the owner inherits dozor_stats',
+      (c) => Object.assign(statsMembership(c) ?? {}, { inherit: true }),
+      /dozor_owner is a member of dozor_stats with other options: .*inherit=true/,
+    ],
+    ['the owner may grant dozor_stats on', (c) => Object.assign(statsMembership(c) ?? {}, { admin: true }), /with other options: .*admin=true/],
+    [
+      'the owner may not become dozor_stats',
+      (c) => (c.memberships = c.memberships.filter((m) => m !== statsMembership(c))),
+      /membership missing: dozor_stats > dozor_owner admin=false inherit=false set=true/,
+    ],
+    ['the operator may bypass RLS', (c) => Object.assign(role(c, 'dozor_operator') ?? {}, { bypass: true }), /role dozor_operator: BYPASSRLS is true/],
+    ['the operator cannot log in', (c) => Object.assign(role(c, 'dozor_operator') ?? {}, { login: false }), /role dozor_operator: LOGIN is false/],
+    ['dozor_stats can log in', (c) => Object.assign(role(c, 'dozor_stats') ?? {}, { login: true }), /role dozor_stats: LOGIN is true/],
+    ['dozor_stats may bypass RLS', (c) => Object.assign(role(c, 'dozor_stats') ?? {}, { bypass: true }), /role dozor_stats: BYPASSRLS is true/],
+    ['a role-level setting of the operator', (c) => c.roleSettings.push({ role: 'dozor_operator', settings: ['app.operator_id=x'] }), /settings of role dozor_operator/],
+    ['an aggregate of the owner', (c) => Object.assign(aggregate(c) ?? {}, { owner: 'dozor_owner' }), /stats_check_load\(\) is owned by dozor_owner, not dozor_stats/],
+    ['dozor_stats missing', (c) => (c.roles = c.roles.filter((r) => r.name !== 'dozor_stats')), /role missing: dozor_stats/],
     ['the app may bypass RLS', (c) => c.roles.forEach((r) => (r.bypass = true)), /role dozor_app: BYPASSRLS is true/],
     ['the owner is a superuser', (c) => c.roles.forEach((r) => (r.super = true)), /role dozor_owner has too many attributes/],
     ['a role-level setting', (c) => c.roleSettings.push({ role: 'dozor_app', settings: ['app.org_id=x'] }), /settings of role dozor_app/],
@@ -162,17 +268,32 @@ describe.each(DATABASES.map((database) => ({ database })))('catalog of $database
     expect(names.sort()).toEqual(['clock_timestamp', 'gen_random_uuid', 'to_timestamp']);
   });
 
-  it('the app and the system role own nothing and can create nothing', async () => {
-    for (const role of ['dozor_app', 'dozor_system'] as const) {
+  it('the app, the system role and the operator role own nothing and can create nothing', async () => {
+    for (const role of ['dozor_app', 'dozor_system', 'dozor_operator'] as const) {
       const client = await connect(role, database);
       try {
-        for (const sql of ['CREATE TABLE t (id int)', 'CREATE TEMP TABLE t (id int)', 'CREATE SCHEMA s', 'SET ROLE dozor_owner', 'SET ROLE dozor_system', 'CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$']) {
-          if (role === 'dozor_system' && sql === 'SET ROLE dozor_system') continue;
-          await expect(client.query(sql)).rejects.toMatchObject({ code: '42501' });
+        for (const sql of [
+          'CREATE TABLE t (id int)',
+          'CREATE TEMP TABLE t (id int)',
+          'CREATE SCHEMA s',
+          'SET ROLE dozor_owner',
+          'SET ROLE dozor_system',
+          'SET ROLE dozor_stats',
+          'SET ROLE dozor_operator',
+          'CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$',
+        ]) {
+          if (sql === `SET ROLE ${role}`) continue;
+          await expect(client.query(sql), `${role}: ${sql}`).rejects.toMatchObject({ code: '42501' });
         }
       } finally {
         await client.end();
       }
     }
+  });
+
+  it('the owner inherits nothing of dozor_stats: no aggregate, no row through its policies', async () => {
+    await expect(owner.query('SELECT * FROM public.stats_check_load()')).rejects.toMatchObject({ code: '42501' });
+    const { rows } = await owner.query<{ n: string }>('SELECT count(*)::text AS n FROM public.orgs');
+    expect(rows).toEqual([{ n: '0' }]);
   });
 });

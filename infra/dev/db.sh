@@ -3,23 +3,41 @@
 #   sh infra/dev/db.sh create <slot>   PostgreSQL database  dozor_<slot>  (extensions and privileges as in `dozor`)
 #                                      RabbitMQ vhost and user  slot_<slot>  (own password dev-only-rabbit-<slot>)
 #   sh infra/dev/db.sh drop <slot>     removes exactly these; asks for the slot name twice on stdin
+#   sh infra/dev/db.sh roles           makes or repairs the two operator roles of Q-98 (dozor_operator, dozor_stats; operator-roles.sql),
+#                                      cluster-wide and idempotent; once per stand, before the first migration that needs them (0004-24)
 # <slot> of create is [a-z][a-z0-9_]{0,39} and not a reserved word (the names the stand itself uses); drop also accepts the
 # legacy [a-z0-9_]{1,40} so that slots made by older versions can still be removed (only the old reserved words are refused). The RabbitMQ names have
 # their own prefix, so no slot can ever hit the administrator (dozor_admin) or the default vhost (dozor).
 # create is all or nothing: on failure it removes only what THIS run created (a slot that already existed, or that a
 # concurrent run is creating, is never touched). RabbitMQ add_vhost succeeds on an existing vhost, so existence is
-# checked first and a slot with a leftover vhost or user is refused. It does not touch the three cluster roles; they come from the
-# first start of the volume (roles.sql in dev.compose.yml).
+# checked first and a slot with a leftover vhost or user is refused. It does not touch the cluster roles; the three of the first start
+# come from the volume (roles.sql in dev.compose.yml), the two operator roles from `db.sh roles`. create refuses a stand without all five.
 # Talks to the containers by name; refuses a docker daemon that is not on this machine.
 set -eu
 
 cmd="${1:-}"
 slot="${2:-}"
-case "$cmd" in create | drop) ;; *)
-  echo "usage: db.sh create|drop <slot>" >&2
+case "$cmd" in create | drop | roles) ;; *)
+  echo "usage: db.sh create|drop <slot> | db.sh roles" >&2
   exit 2
   ;;
 esac
+here="$(cd "$(dirname "$0")" && pwd)"
+if [ "$cmd" = roles ]; then
+  [ -z "$slot" ] || { echo "usage: db.sh roles (no slot)" >&2; exit 2; }
+  host="${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true)}"
+  case "$host" in
+    unix://* | npipe://*) ;;
+    *) echo "refusing: docker endpoint '$host' is not local" >&2; exit 3 ;;
+  esac
+  pg=dozor-dev-postgres-1
+  p="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$pg" 2>/dev/null || true)"
+  [ "$p" = "dozor-dev" ] || { echo "container $pg of project dozor-dev is not running" >&2; exit 3; }
+  # The file is read on this side and given to psql on stdin: the container does not need a new version of dev.compose.yml.
+  docker exec -i "$pg" psql -v ON_ERROR_STOP=1 -1 -X -q -U postgres -d postgres < "$here/operator-roles.sql" >/dev/null
+  echo "operator roles dozor_operator and dozor_stats are provisioned (password of dozor_operator: dev-only-operator)"
+  exit 0
+fi
 # Legacy rule, for create and drop: the old script accepted [a-z0-9_]{1,40}, so drop must still reach those slots.
 # Explicit character set (no a-z ranges: they depend on the locale).
 case "$slot" in '' | *[!abcdefghijklmnopqrstuvwxyz0123456789_]*)
@@ -104,6 +122,8 @@ if [ "$cmd" = create ]; then
   trap 'exit 130' INT TERM
   roles="$(psqlx -d postgres -Atc "SELECT count(*) FROM pg_roles WHERE rolname IN ('dozor_owner','dozor_app','dozor_system')")"
   [ "$roles" = 3 ] || { echo "the roles dozor_owner/dozor_app/dozor_system are missing: the stand is not provisioned" >&2; exit 1; }
+  operators="$(psqlx -d postgres -Atc "SELECT count(*) FROM pg_roles WHERE rolname IN ('dozor_operator','dozor_stats')")"
+  [ "$operators" = 2 ] || { echo "the operator roles dozor_operator/dozor_stats are missing: run sh infra/dev/db.sh roles first" >&2; exit 1; }
   # add_vhost does not fail on an existing vhost: look first, so a flag below always means "created by this run".
   # Captured first, so a failing rabbitmqctl stops the script (set -e) instead of looking like "not there".
   vhosts="$(rmq list_vhosts --no-table-headers name </dev/null)"

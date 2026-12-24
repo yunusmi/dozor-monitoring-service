@@ -13,8 +13,10 @@
 //   then the environments archived more than 30 days ago (Q-65): their per-environment secret values and, since T-329, their deploys
 //   (one a read without a lock confirmed empty is remembered with its archived_at and not visited again, T-330);
 //   then, as dozor_system across companies and accounts (T-358, migration 0004-06), the idempotency keys an hour past their expiry
-//   (params.ts IDEMPOTENCY_KEYS_GRACE_MS), and (T-329, migration 0004-19) the account tokens that ended more than 90 days ago; each table
-//   at most `stepsPerTask` statements of `rowsPerStatement` per tick. The outbox is never pruned (Q-141: finished rows are kept forever).
+//   (params.ts IDEMPOTENCY_KEYS_GRACE_MS), (T-329, migration 0004-19) the account tokens that ended more than 90 days ago, and (T-461,
+//   Q-98, migration 0004-24) the addresses companies were created from (org_signups) older than 90 days (SIGNUP_ADDRESS_DAYS of the
+//   database package; the cutoff is the database's own now(), and a trigger refuses dozor_system a younger row); each table at most
+//   `stepsPerTask` statements of `rowsPerStatement` per tick. The outbox is never pruned (Q-141: finished rows are kept forever).
 // Audit rows (T-329, Q-62 item 5, source `system`): one per incident closed and one per purge step that deleted something (tasks.ts).
 // Two workers at the same time walk the same companies (they do not split the work); that is safe, never doing a thing twice, because
 // every rule is evaluated again by the statement that changes the row (statements.ts). Most statements lock FOR UPDATE / FOR NO KEY UPDATE
@@ -29,6 +31,7 @@
 // Every cutoff comes from the clock of the database, read once per tick: a slow tick only deletes less, never more.
 import { performance } from 'node:perf_hooks';
 import { uuidv7, type AppDatabase, type SystemDatabase } from '@dozor/database/client';
+import { deleteExpiredSignups } from '@dozor/database/models/operator';
 import { z } from 'zod';
 import type { Logger } from '../../logger.ts';
 import { checkJanitorParams, type JanitorParams } from './params.ts';
@@ -105,6 +108,7 @@ export type Task =
   | 'idempotency_keys'
   | 'account_idempotency_keys'
   | 'audit_log'
+  | 'org_signups'
   | AccountTokenTable['task'];
 
 export interface JanitorReport {
@@ -128,6 +132,8 @@ export interface JanitorReport {
   readonly accountTokens: number;
   /** Audit entries older than the retention deleted (T-329). */
   readonly auditLog: number;
+  /** Addresses companies were created from (org_signups) deleted 90 days after the creation (T-461). */
+  readonly orgSignups: number;
   /** Steps that threw (logged; tried again on a later pass). */
   readonly failed: number;
 }
@@ -246,6 +252,7 @@ export class Janitor {
       accountIdempotencyKeys: 0,
       accountTokens: 0,
       auditLog: 0,
+      orgSignups: 0,
       failed: 0,
     };
     const now = await this.#db.system(async (query) => ClockRow.parse((await query(CLOCK_SQL))[0]).now_at.getTime());
@@ -335,6 +342,8 @@ export class Janitor {
     for (const table of ACCOUNT_TOKEN_TABLES) {
       await this.#system(c, table.task, 'accountTokens', (query) => pruneAccountTokens(query, table, tokensCutoff, this.#rows));
     }
+    // T-461: the 90 days are the database's (its function and its trigger), not a parameter of the janitor.
+    await this.#system(c, 'org_signups', 'orgSignups', (query) => deleteExpiredSignups({ query }, this.#rows));
     if (c.failed > 0 || c.orphansClosed > 0 || c.overAgeClosed > 0 || c.secretValues > 0 || c.deploys > 0) this.#logger.info('janitor.tick', { ...c });
     return c;
   }
@@ -347,7 +356,7 @@ export class Janitor {
   async #system(
     c: Counters,
     task: Task,
-    field: 'idempotencyKeys' | 'accountIdempotencyKeys' | 'accountTokens' | 'auditLog',
+    field: 'idempotencyKeys' | 'accountIdempotencyKeys' | 'accountTokens' | 'auditLog' | 'orgSignups',
     step: (query: Query) => Promise<number>,
     orgId?: string,
   ): Promise<void> {

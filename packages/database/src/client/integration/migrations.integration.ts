@@ -12,7 +12,7 @@ import { Sequelize } from 'sequelize';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dumpCatalog } from '../catalog.ts';
 import { ACCESS, AREAS, migrationHash } from './areas.ts';
-import { asContext, cli, undoAll, cliOk, connect, DATABASES, failure, MAIN, migrationFiles, PACKAGE, params, type Role, withClient } from './support.ts';
+import { asContext, cli, undoAll, cliOk, connect, DATABASES, failure, MAIN, migrationFiles, PACKAGE, params, type Role, stateOf as sqlState, withClient } from './support.ts';
 
 type Run = (sql: string) => Promise<[Record<string, unknown>[], unknown]>;
 type Steps = { up: (string | ((q: Run) => Promise<void>))[]; down: string[] };
@@ -2492,6 +2492,106 @@ describe('0004-23: an override created later is newer, also after waiting on the
       expect(again.late).toBeGreaterThan(again.early);
       expect(again.newest).toBe(id(6));
     });
+    expect(await applied()).toContain(FILE);
+  });
+});
+
+describe('0004-24: the operator tables (T-197)', () => {
+  const FILE = '0004-24-operator-tables.cjs';
+  const step = frame.migration(FILE, stepsOf(FILE));
+  const operatorId = '00000000-0000-4000-8000-000000001971';
+  /** The rights of dozor_operator and dozor_stats on this database and its schema, and which of the four tables exist. */
+  const state = (): Promise<Record<string, unknown>> =>
+    withClient('dozor_owner', async (owner) => {
+      const { rows } = await owner.query<Record<string, unknown>>(
+        `SELECT has_database_privilege('dozor_operator', current_database(), 'CONNECT') AS connect,
+                has_schema_privilege('dozor_operator', 'public', 'USAGE') AS operator_usage,
+                has_schema_privilege('dozor_stats', 'public', 'USAGE') AS stats_usage,
+                ARRAY(SELECT t FROM unnest(ARRAY['operators', 'operator_audit_log', 'abuse_flags', 'org_signups']) t
+                       WHERE to_regclass('public.' || t) IS NOT NULL ORDER BY 1) AS tables`,
+      );
+      return rows[0] ?? {};
+    });
+  const asOperator = <T>(fn: (client: pg.Client) => Promise<T>): Promise<T> =>
+    withClient('dozor_operator', (client) => asContext(client, { 'app.operator_id': operatorId }, () => fn(client)));
+
+  it('the migration names its four tables, their two trigger functions and orgs only', () => {
+    const named = [...new Set([...JSON.stringify(stepsOf(FILE)).matchAll(/public\.([a-z_]+)/g)].map((m) => m[1] ?? ''))].sort();
+    expect(named).toEqual(['abuse_flags', 'operator_audit_append_only', 'operator_audit_log', 'operators', 'org_signups', 'org_signups_delete_expired_only', 'orgs']);
+  });
+
+  it('up: dozor_operator connects and works its tables only; down: no table and no right left; up again: the same catalog', async () => {
+    expect(await state()).toEqual({ connect: true, operator_usage: true, stats_usage: true, tables: ['abuse_flags', 'operator_audit_log', 'operators', 'org_signups'] });
+    // in the scope of an operator it writes and reads its registry, and reads no table of a company
+    await asOperator(async (op) => {
+      await op.query(`INSERT INTO public.operators (id, name, credential_hash) VALUES ($1, 'T-197', decode(repeat('ab', 32), 'hex'))`, [operatorId]);
+      expect((await op.query('SELECT 1 FROM public.operators WHERE id = $1', [operatorId])).rowCount).toBe(1);
+      expect(await sqlState(() => op.query('SELECT 1 FROM public.orgs'))).toBe('42501');
+    });
+    const up1 = await catalog();
+    const qi = queryInterface();
+    expect(laterThan(FILE)).toContain('0004-25-operator-stats.cjs');
+    await withLaterTakenBack(FILE, qi, async () => {
+      const before = await catalog();
+      await step.down(qi);
+      try {
+        expect(await catalog()).not.toEqual(before);
+        expect(await state()).toEqual({ connect: false, operator_usage: false, stats_usage: false, tables: [] });
+        // the role exists on the cluster, the database refuses it
+        expect(await sqlState(() => withClient('dozor_operator', (op) => op.query('SELECT 1')))).toBe('42501');
+      } finally {
+        await step.up(qi);
+      }
+      expect(await catalog()).toEqual(before);
+    });
+    expect(await catalog()).toEqual(up1);
+    expect(await state()).toEqual({ connect: true, operator_usage: true, stats_usage: true, tables: ['abuse_flags', 'operator_audit_log', 'operators', 'org_signups'] });
+    expect(await applied()).toContain(FILE);
+  });
+});
+
+describe('0004-25: the aggregates of dozor_stats (T-197)', () => {
+  const FILE = '0004-25-operator-stats.cjs';
+  const step = frame.migration(FILE, stepsOf(FILE));
+  const state = (): Promise<Record<string, unknown>> =>
+    withClient('dozor_owner', async (owner) => {
+      const { rows } = await owner.query<Record<string, unknown>>(
+        `SELECT (SELECT count(*)::int FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'stats\\_%') AS functions,
+                (SELECT count(*)::int FROM pg_proc p WHERE p.proowner = 'dozor_stats'::regrole) AS owned,
+                (SELECT count(*)::int FROM pg_policies WHERE 'dozor_stats' = ANY (roles)) AS policies,
+                (SELECT count(*)::int FROM information_schema.column_privileges WHERE grantee = 'dozor_stats') AS columns,
+                to_regclass('public.outbox_deliveries_created_idx') IS NOT NULL AS idx,
+                has_schema_privilege('dozor_stats', 'public', 'CREATE') AS stats_create`,
+      );
+      return rows[0] ?? {};
+    });
+  const UP = { functions: 7, owned: 7, policies: 12, columns: 37, idx: true, stats_create: false };
+
+  it('the migration names the tables of the aggregates and their functions only', () => {
+    const named = [...new Set([...JSON.stringify(stepsOf(FILE)).matchAll(/public\.([a-z_]+)/g)].map((m) => m[1] ?? ''))].filter((n) => !n.startsWith('stats_')).sort();
+    expect(named).toEqual(
+      ['agents', 'audit_log', 'check_due', 'checks', 'incident_alerts', 'incidents', 'memberships', 'org_signups', 'orgs', 'outbox', 'outbox_deliveries_created_idx', 'service_envs', 'sessions'].sort(),
+    );
+  });
+
+  it('up: dozor_operator runs the aggregates, owned by dozor_stats; down: none of them, no policy or column of dozor_stats; up again', async () => {
+    expect(await state()).toEqual(UP);
+    const run = (): Promise<string | null> => sqlState(() => withClient('dozor_operator', (op) => op.query(`SELECT * FROM public.stats_totals(now(), now())`)));
+    expect(await run()).toBeNull();
+    const up1 = await catalog();
+    const qi = queryInterface();
+    expect(laterThan(FILE)).toEqual([]);
+    await step.down(qi);
+    try {
+      expect(await catalog()).not.toEqual(up1);
+      expect(await state()).toEqual({ functions: 0, owned: 0, policies: 0, columns: 0, idx: false, stats_create: false });
+      expect(await run()).toBe('42883');
+    } finally {
+      await step.up(qi);
+    }
+    expect(await catalog()).toEqual(up1);
+    expect(await state()).toEqual(UP);
+    expect(await run()).toBeNull();
     expect(await applied()).toContain(FILE);
   });
 });

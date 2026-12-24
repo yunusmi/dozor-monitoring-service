@@ -279,16 +279,16 @@
 | T-470 | Dependents and the service graph hide names of services outside a limited member's environments (found during T-178 analysis, Q-58 answered 2026-12-24) | backend |  | ⬜ TODO |  |  |
 | T-474 | Images never fall back to Docker Hub (found during T-472 review, security): with an empty DOZOR_IMAGE_PREFIX, ./dozor.sh up pulls docker.io/dozor/<target>:<sha12> if the local image is missing; after… | backend | T-472 | 🟡 IN_PROGRESS |  |  |
 | T-477 | Log redaction misses operator credentials (found during T-198 review): packages/crypto redact pattern assumes base62 but dz_op_ credentials are base64url, so a credential with - or _ is not fully mas… | backend |  | 🟡 IN_PROGRESS |  |  |
-| T-478 | Realtime: a paged on-call member outside the incident's environments gets live updates of that incident (found during T-471): ws events are still filtered by environment only | backend | T-471 | ⬜ TODO |  |  |
+| T-478 | Realtime: a paged on-call member outside the incident's environments gets live updates of that incident (found during T-471): ws events are still filtered by environment only | backend | T-471 | 🟡 IN_PROGRESS |  |  |
 | T-480 | Dozor proxy trusts all of infra-edge for the client address (found during T-476 review): a neighbour container on the shared server can set X-Forwarded-For for rate limits and audit; give Dozor its o… | backend | T-476 | ⬜ TODO |  |  |
-| T-481 | checks:write tokens read checks through core (found during T-178): core SCOPE_SHOWS['checks:write'] is empty, so the checks routes keep the interim checksRouteStandIn; give core a token view for chec… | backend | T-178 | ⬜ TODO |  |  |
+| T-481 | checks:write tokens read checks through core (found during T-178): core SCOPE_SHOWS['checks:write'] is empty, so the checks routes keep the interim checksRouteStandIn; give core a token view for chec… | backend | T-178 | 🟡 IN_PROGRESS |  |  |
 | T-483 | New Dozor brand 'Signal D' on the web apps (owner 2026-12-24, design_handoffs/dozor-brand): DozorMark/DozorLogo, sidebar/login/onboarding/404, favicons+manifest, live favicon, OG on site and status, … | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-487 | oncall integration 'two overrides created at the same instant' fails since T-275 set schedule_overrides.created_at default clock_timestamp() (found during T-469): give the two test inserts the same c… | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-488 | Admin API: regions and probes for the operator panel (found during T-207; Q5 menu 'Регионы и пробы'): GET /api/admin/v1/regions with per-region probe nodes (name, state ok/degraded/down/unknown, last… | backend |  | ⬜ TODO |  |  |
 | T-489 | Admin API: company limits for the operator panel (found during T-207; Q5 'Абузы и лимиты'): GET (and if the spec allows PUT) /api/admin/v1/companies/{org}/limits with the BUSINESS_LOGIC 12 limits and… | backend |  | ⬜ TODO |  |  |
 | T-490 | Admin API: operator audit log for the panel (found during T-207; Q5 'Аудит админов'): GET /api/admin/v1/audit?cursor&limit over operator_audit_log; panel section; also add company name/slug to signup… | backend |  | ⬜ TODO |  |  |
 | T-491 | iOS widgets and Live Activity still show the old eye.fill brand (found during T-486): WidgetViews.swift:16,109 and IncidentLiveActivityWidget.swift:158 LiveMark; the extensions need their own asset c… | mobile |  | ⬜ TODO |  |  |
-| T-492 | Channel test mail is still text-only (found during T-485): apps/api/src/modules/alerting/channel-test.ts:516 should use the branded layout like real alert mails, so the preview matches | backend |  | ⬜ TODO |  |  |
+| T-492 | Channel test mail is still text-only (found during T-485): apps/api/src/modules/alerting/channel-test.ts:516 should use the branded layout like real alert mails, so the preview matches | backend |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

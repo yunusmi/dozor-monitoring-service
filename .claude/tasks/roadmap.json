@@ -18146,7 +18146,7 @@
       "owns": [
         "apps/api/src/modules/ws/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a member who may read an incident through a page row (T-471 sightOf) receives its realtime events",
         "other limited members still do not",
@@ -18156,8 +18156,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T12:20:51.128Z"
     },
     {
       "id": "T-479",
@@ -18238,7 +18238,7 @@
         "apps/api/src/modules/checks/access.ts",
         "apps/api/src/modules/checks/checks.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a checks:write token sees a check (and its service where the route needs it) exactly as its creator could now, within the token scope and expiry",
         "stand-in removed",
@@ -18249,8 +18249,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T12:20:50.784Z"
     },
     {
       "id": "T-482",
@@ -18576,7 +18576,7 @@
         "apps/api/src/modules/alerting/channel-test.ts",
         "apps/api/src/modules/alerting/channel-test.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the test mail has the same branded HTML as a real alert (tenant template wrapped), text part unchanged, tests"
       ],
@@ -18584,8 +18584,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T12:20:51.431Z"
     }
   ]
 }

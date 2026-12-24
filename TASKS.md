@@ -284,7 +284,7 @@
 | T-469 | On-call: a member can accept a swap of their own shift (found during T-178 analysis, Q-58 answered 2026-12-24) | backend |  | ⬜ TODO |  |  |
 | T-470 | Dependents and the service graph hide names of services outside a limited member's environments (found during T-178 analysis, Q-58 answered 2026-12-24) | backend |  | ⬜ TODO |  |  |
 | T-471 | Incidents: the on-call person alerted for an incident can see and acknowledge it even if its service left their environments (found during T-178 analysis, Q-58 answered 2026-12-24) | backend |  | ⬜ TODO |  |  |
-| T-472 | Release images in CI (owner request 2026-12-24): GitHub Actions builds the dozor/* images and pushes them to GitHub Container Registry; the production server pulls them instead of building (1 vCPU / … | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-472 | Release images in CI (owner request 2026-12-24): GitHub Actions builds the dozor/* images and pushes them to GitHub Container Registry; the production server pulls them instead of building (1 vCPU / … | backend |  | 🔍 IN_REVIEW |  |  |
 | T-473 | CI red after the first push since 2026-12-14 (found during the 2026-12-24 push): setup-node v5 enables the pnpm cache from packageManager and fails without pnpm in the harness workflow; fix the remai… | backend |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation

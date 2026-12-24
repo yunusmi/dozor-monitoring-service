@@ -556,3 +556,23 @@ describe('T-002 follow-ups, review round 3', () => {
     assert.ok(Date.now() - t0 < 1500, `took ${Date.now() - t0} ms`);
   });
 });
+
+describe('T-002 follow-ups, review round 4 blockers', () => {
+  const inWt = (id = 'h1') => ({ cwd: path.join(repo, 'nest', 'T-4'), agent_id: id, agent_type: 'backend' });
+  const sub = (id = 'h2') => ({ cwd: repo, agent_id: id, agent_type: 'backend' });
+  it('mv with a target directory in any spelling: every operand is a source', () => {
+    for (const cmd of ['mv --target-directory=../trash nest', 'mv -t../trash nest', 'mv --target=../trash nest', 'mv -t ../trash nest', 'mv -ft ../trash nest'])
+      expect(bash(cmd, sub()), 'deny', 'G-WORKTREE');
+  });
+  it('find, rimraf and shred aimed at a foreign worktree itself', () => {
+    for (const cmd of [`find ${bashPath(wt)} -delete`, `find ${bashPath(wt)} -mindepth 1 -delete`, `rimraf ${bashPath(wt)}`, `shred -u ${bashPath(path.join(wt, 'README.md'))}`])
+      expect(bash(cmd, inWt()), 'deny', 'G-WORKTREE');
+    assert.ok(!(bash('find . -name "*.tmp" -delete', inWt()).rules ?? []).includes('G-WORKTREE')); // its own worktree: only the usual G-RM ask
+  });
+  it('a HOME, PWD or ~ the command rebinds is unknown', () => {
+    const R = bashPath(repo);
+    for (const cmd of [`HOME=${R}; cd "$HOME" && rm -rf nest`, `HOME=${R}; cd ~ && rm -rf nest`, `HOME=${R}; cd && rm -rf nest`, `export HOME=${R}; cd ~/nest && ls`, `PWD=${R}; cd "$PWD" && ls`, `HOME=${R}; rm -rf ~/nest`])
+      expect(bash(cmd, inWt()), 'deny', 'G-WORKTREE');
+    expect(bash('cd ~ && ls', inWt()), 'allow');
+  });
+});

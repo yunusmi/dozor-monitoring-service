@@ -855,10 +855,10 @@ function checkForeignWorktree(input, targetAbs, why) {
  * judged by its directory prefix (`.claude/worktrees/*`, `.claude/worktree?`); a target from a variable or substitution cannot
  * be verified. The main session is unchanged (null).
  */
-function checkContainedWorktree(input, dir, raw) {
+function checkContainedWorktree(input, dir, raw, homeRebound = false) {
   if (!input.agent_id) return null;
   const t = String(raw);
-  if (/[$`]/.test(t)) return ['deny', 'G-WORKTREE', `a destructive target from a variable or substitution ("${t}") cannot be verified`];
+  if (/[$`]/.test(t) || (homeRebound && /^~(\/|$)/.test(t))) return ['deny', 'G-WORKTREE', `a destructive target from a variable or substitution ("${t}") cannot be verified`];
   if (isRemoteUnc(t) || isRemoteUnc(dir)) return ['deny', 'G-WORKTREE', 'a network (UNC) path cannot be verified'];
   const parts = norm(t).split('/');
   const g = parts.findIndex((x) => /[*?[{]/.test(x));
@@ -870,7 +870,11 @@ function checkContainedWorktree(input, dir, raw) {
   const mine = ownerWorktree(list, cwd);
   // with a glob the prefix itself may be a parent of worktrees whose names the glob matches; without one the target must contain them
   const inner = list.find((wt) => !(mine && samePath(wt, mine)) && (g < 0 ? !samePath(wt, abs) && isInside(wt, abs) : isInside(wt, abs)));
-  return inner ? ['deny', 'G-WORKTREE', `the target "${t}" contains a worktree (${inner}) — another agent's area`] : null;
+  if (inner) return ['deny', 'G-WORKTREE', `the target "${t}" contains a worktree (${inner}) — another agent's area`];
+  // a destructive target INSIDE (or equal to) a worktree that is not this agent's: find ../T-2 -delete, rimraf ../T-2
+  const owner = ownerWorktree(list, abs);
+  if (owner && !(mine && samePath(owner, mine))) return ['deny', 'G-WORKTREE', `the target "${t}" is in a foreign worktree (${owner}) — another agent's area`];
+  return null;
 }
 
 /** Destructive operands of a simple command (see checkContainedWorktree). */
@@ -880,8 +884,8 @@ function destructiveTargets(seg) {
   const files = rest.filter((a) => !a.startsWith('-'));
   if (['rm', 'rmdir', 'unlink', 'rimraf', 'shred'].includes(b)) return files;
   if (b === 'mv') {
-    const ti = rest.findIndex((x) => x === '-t' || x === '--target-directory' || x.startsWith('--target-directory='));
-    if (ti >= 0) return files.filter((f) => f !== rest[ti + 1]);
+    // any spelling of a target directory (-t DIR, -tDIR, --target-directory[=DIR], abbreviations --t...): every operand is a source
+    if (rest.some((x) => /^-[a-zA-Z]*t/.test(x) || /^--t/.test(x))) return files;
     return files.slice(0, -1);
   }
   if (b === 'rsync' && rest.some((x) => /^--(delete|remove-source-files)/.test(x))) return files;
@@ -1394,6 +1398,7 @@ function checkBash(command, input, opts) {
   const shellEnv = { prod: false, pghost: null, git: [] };
   const shellVars = new Map(); // NAME -> value (trusted) or null (unknown), for `cd "$NAME"`
   let leadingAssigns = true; // still in the plain assignments that open the command
+  const homeRebound = /(^|[\s;&|(])HOME=/.test(String(command)) || varRebound(command, 'HOME'); // HOME=/x; rm -rf ~/y
   let prevSecret = false;
   let prevWords = [];
 
@@ -1502,7 +1507,7 @@ function checkBash(command, input, opts) {
       const r = checkForeignWorktree({ ...input, cwd: dir }, resolveFrom(dir, t), 'write');
       if (r) results.push(r);
     }
-    for (const t of destructiveTargets(seg)) results.push(checkContainedWorktree(input, dir, t));
+    for (const t of destructiveTargets(seg)) results.push(checkContainedWorktree(input, dir, t, homeRebound));
 
     // Variables for `cd "$W"`: only plain assignments that open the command (before any other segment, at top level, not piped)
     // and are made once are trusted; anything later, repeated, conditional or exported/read/looped makes the variable unknown.
@@ -1515,17 +1520,22 @@ function checkBash(command, input, opts) {
     }
     if (!pureAssign) leadingAssigns = false;
     if ((b === 'cd' || b === 'pushd' || b === 'popd') && !(b === 'pushd' && a.includes('-n'))) { // pushd -n only adds to the stack
-      const target = b === 'popd' ? '-' : cdTarget(a.slice(1), b === 'pushd');
+      // a bare `cd` goes home
+      const target = b === 'popd' ? '-' : (cdTarget(a.slice(1), b === 'pushd') ?? (b === 'cd' ? '~' : null));
       if (target !== null) {
-        // `cd "$W"`: a variable trusted above is resolved; HOME, PWD and the project directory are known; anything else is unknown.
+        // `cd "$W"`: a variable trusted above is resolved; HOME, PWD and the project directory are known unless the command
+        // (re)binds them (HOME=/x; cd ~); anything else is unknown.
+        const rebound = (name) => shellVars.has(name) || varRebound(command, name) || new RegExp(`(^|[\\s;&|(])${name}=`).test(String(command));
         const known = (name) => {
+          if (['HOME', 'PWD', 'CLAUDE_PROJECT_DIR'].includes(name) && rebound(name)) return null;
           if (name === 'HOME') return norm(os.homedir());
           if (name === 'PWD') return dir;
           if (name === 'CLAUDE_PROJECT_DIR') return projectDir;
           if (!shellVars.has(name) || shellVars.get(name) === null) return null;
           return varRebound(command, name) ? null : shellVars.get(name);
         };
-        const word = localUnc(norm(target)).replace(/\$\{(\w+)\}|\$(\w+)/g, (all, x, y) => known(x ?? y) ?? all);
+        const tilde = /^~(\/|$)/.test(target) ? (known('HOME') === null ? '$HOME' : null) : null; // ~ with a rebound HOME is unknown
+        const word = (tilde ? '$HOME' : localUnc(norm(target))).replace(/\$\{(\w+)\}|\$(\w+)/g, (all, x, y) => known(x ?? y) ?? all);
         const viaCdpath = !/^([./~]|[A-Za-z]:)/.test(word) && /\bCDPATH\b/.test(`${command} ${process.env.CDPATH ? 'CDPATH' : ''}`);
         if (/[$`]/.test(word) || word === '-' || /^[+-]\d+$/.test(word) || viaCdpath || isRemoteUnc(word)) {
           // the directory stack, CDPATH, an unknown variable or a network path: the guard no longer knows the directory

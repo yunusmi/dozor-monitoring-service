@@ -18021,7 +18021,7 @@
         "infra/prod/dozor.sh",
         "infra/prod/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "in build mode (empty prefix) up and every compose call that can pull use pull never, so a missing local image is an error",
         "the registry mode still pulls only from the configured registry",
@@ -18029,13 +18029,25 @@
         "the comment in dozor.sh matches the behaviour"
       ],
       "evidence": [
-        "35ae535c: check-diff OK, static 15 pass, bash -n and mock compose policy pass. Real image rehearsal skipped."
+        "35ae535c: check-diff OK, static 15 pass, bash -n and mock compose policy pass. Real image rehearsal skipped.",
+        "35ae535c local policy and CLI guards, mocked compose and 15 server tests. Integrated gate 19ef26e7 GREEN 45/45."
       ],
-      "review": null,
+      "review": "Accepted. All seven local services protected. Explicit operator compose files remain trusted.",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T12:12:52.460Z"
+      "claimedAt": "2026-12-24T12:12:52.460Z",
+      "verification": {
+        "gate": null,
+        "waived": "Integrated gate green. Native apps untouched by these six tasks. Native builds and prod compose rehearsal excluded locally; release images and live smoke tracked separately.",
+        "review": "Accepted. All seven local services protected. Explicit operator compose files remain trusted.",
+        "skipped": [
+          "iOS app build on a Mac (no Xcode here: the owner builds and tests on a MacBook (xcodegen generate, xcodebuild test); CI on macOS later)",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T15:03:39.352Z"
+      }
     },
     {
       "id": "T-475",
@@ -18157,20 +18169,32 @@
       "owns": [
         "apps/api/src/modules/ws/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "a member who may read an incident through a page row (T-471 sightOf) receives its realtime events",
         "other limited members still do not",
         "tests"
       ],
       "evidence": [
-        "0d182f64: check-diff OK, ws 164 pass, cluster integration 6 pass, gate green started before commit. Review final fingerprint."
+        "0d182f64: check-diff OK, ws 164 pass, cluster integration 6 pass, gate green started before commit. Review final fingerprint.",
+        "0d182f64 164 ws tests and 6 PostgreSQL plus RabbitMQ integration tests. Integrated gate 19ef26e7 GREEN 45/45."
       ],
-      "review": null,
+      "review": "Accepted. Tenant, page due time and current subscription checked.",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T12:20:51.128Z"
+      "claimedAt": "2026-12-24T12:20:51.128Z",
+      "verification": {
+        "gate": null,
+        "waived": "Integrated gate green. Native apps untouched by these six tasks. Native builds and prod compose rehearsal excluded locally; release images and live smoke tracked separately.",
+        "review": "Accepted. Tenant, page due time and current subscription checked.",
+        "skipped": [
+          "iOS app build on a Mac (no Xcode here: the owner builds and tests on a MacBook (xcodegen generate, xcodebuild test); CI on macOS later)",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T15:03:39.498Z"
+      }
     },
     {
       "id": "T-479",
@@ -18254,7 +18278,7 @@
         "apps/api/src/modules/checks/access.test.ts",
         "docs/DECISIONS.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "a checks:write token sees a check (and its service where the route needs it) exactly as its creator could now, within the token scope and expiry",
         "stand-in removed",
@@ -18262,13 +18286,25 @@
         "checks integration green"
       ],
       "evidence": [
-        "bf77667e: check-diff OK, 24 access + 82 RBAC + 53 checks integration pass, gate green started before commit. DECISIONS:58 after merge."
+        "bf77667e: check-diff OK, 24 access + 82 RBAC + 53 checks integration pass, gate green started before commit. DECISIONS:58 after merge.",
+        "bf77667e d516136e 24 access, 82 RBAC and 53 DB tests. Integrated gate 19ef26e7 GREEN 45/45."
       ],
-      "review": null,
+      "review": "Accepted. Creator and token scope both checked, service endpoints still restricted.",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T12:20:50.784Z"
+      "claimedAt": "2026-12-24T12:20:50.784Z",
+      "verification": {
+        "gate": null,
+        "waived": "Integrated gate green. Native apps untouched by these six tasks. Native builds and prod compose rehearsal excluded locally; release images and live smoke tracked separately.",
+        "review": "Accepted. Creator and token scope both checked, service endpoints still restricted.",
+        "skipped": [
+          "iOS app build on a Mac (no Xcode here: the owner builds and tests on a MacBook (xcodegen generate, xcodebuild test); CI on macOS later)",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T15:03:39.644Z"
+      }
     },
     {
       "id": "T-482",
@@ -18360,7 +18396,7 @@
         "packages/ui/**",
         "apps/admin/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "owner decisions 2026-12-24: dot = var(--color-accent) in both themes",
         "status pages show the badge with the mark plus Dozor favicon and OG",
@@ -18375,13 +18411,25 @@
         "tests, CSP, budgets green"
       ],
       "evidence": [
-        "c398ab67: check-diff OK, gate --base main green, web 3117 pass. Admin branding after T-207 integration; browser and bundle checks outstanding."
+        "c398ab67: check-diff OK, gate --base main green, web 3117 pass. Admin branding after T-207 integration; browser and bundle checks outstanding.",
+        "c398ab67 f52a78ad 3119 web tests, 137 admin, site/status/UI green, four builds with web CSP and budgets. Integrated gate 19ef26e7 GREEN 45/45."
       ],
-      "review": null,
+      "review": "Accepted after 404 correction and admin review.",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-24T11:38:33.459Z"
+      "claimedAt": "2026-12-24T11:38:33.459Z",
+      "verification": {
+        "gate": null,
+        "waived": "Integrated gate green. Native apps untouched by these six tasks. Native builds and prod compose rehearsal excluded locally; release images and live smoke tracked separately.",
+        "review": "Accepted after 404 correction and admin review.",
+        "skipped": [
+          "iOS app build on a Mac (no Xcode here: the owner builds and tests on a MacBook (xcodegen generate, xcodebuild test); CI on macOS later)",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T15:03:39.782Z"
+      }
     },
     {
       "id": "T-485",
@@ -18476,18 +18524,30 @@
       "owns": [
         "apps/api/src/modules/oncall/oncall.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "the test passes on its intent (same instant tie-break) twice in a row"
       ],
       "evidence": [
-        "1f402ac7: check-diff OK, gate --base main green 2029 API tests; two consecutive isolated PostgreSQL tie tests pass."
+        "1f402ac7: check-diff OK, gate --base main green 2029 API tests; two consecutive isolated PostgreSQL tie tests pass.",
+        "1f402ac7 two consecutive real PostgreSQL tie tests. Integrated gate 19ef26e7 GREEN 45/45."
       ],
-      "review": null,
+      "review": "Accepted. Fixture limited to two rows in isolated schedule and tenant.",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T12:12:52.695Z"
+      "claimedAt": "2026-12-24T12:12:52.695Z",
+      "verification": {
+        "gate": null,
+        "waived": "Integrated gate green. Native apps untouched by these six tasks. Native builds and prod compose rehearsal excluded locally; release images and live smoke tracked separately.",
+        "review": "Accepted. Fixture limited to two rows in isolated schedule and tenant.",
+        "skipped": [
+          "iOS app build on a Mac (no Xcode here: the owner builds and tests on a MacBook (xcodegen generate, xcodebuild test); CI on macOS later)",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T15:03:39.918Z"
+      }
     },
     {
       "id": "T-488",
@@ -18608,19 +18668,31 @@
         "packages/contracts/src/channels/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "the test mail has the same branded HTML as a real alert (tenant template wrapped), text part unchanged, tests",
         "Select a notification event, preview the saved company email template with sample values, and explicitly send the branded example. Preserve the existing test without an event."
       ],
       "evidence": [
-        "0f4c8aa1: check-diff OK, gate --base main green 2047 API tests. Fixed test content in brand layout; review tenant template requirement."
+        "0f4c8aa1: check-diff OK, gate --base main green 2047 API tests. Fixed test content in brand layout; review tenant template requirement.",
+        "6234c03a d48d671b 8db58d7e 19ef26e7 45 alerting DB tests, 53 channel tests, 467 contracts and 85 OpenAPI. Integrated gate 19ef26e7 GREEN 45/45."
       ],
-      "review": null,
+      "review": "Accepted after preview warning parity correction. Safe UTC samples, tenant template selection, unchanged plain text.",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T12:20:51.431Z"
+      "claimedAt": "2026-12-24T12:20:51.431Z",
+      "verification": {
+        "gate": null,
+        "waived": "Integrated gate green. Native apps untouched by these six tasks. Native builds and prod compose rehearsal excluded locally; release images and live smoke tracked separately.",
+        "review": "Accepted after preview warning parity correction. Safe UTC samples, tenant template selection, unchanged plain text.",
+        "skipped": [
+          "iOS app build on a Mac (no Xcode here: the owner builds and tests on a MacBook (xcodegen generate, xcodebuild test); CI on macOS later)",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T15:03:40.060Z"
+      }
     }
   ]
 }

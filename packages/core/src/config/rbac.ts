@@ -504,9 +504,11 @@ const SCOPE_MIN_ROLE: Readonly<Record<TokenScope, Exclude<Role, 'owner'>>> = {
   'metrics:read': 'viewer',
 };
 
-// What a scope is about: a scope that is missing on a side gives nothing there. Writes do not imply reads, with one
-// exception (Q-58, owner 2026-12-24): `services:write` also reads the services it may write, within the environments of
-// the token (Terraform reads what it manages). `checks:write` still sees no check and no service.
+// What a scope is about: a scope that is missing on a side gives nothing there. Writes do not imply reads, with two
+// exceptions (Q-58, owner 2026-12-24; T-481): `services:write` also reads the services it may write, and `checks:write` the
+// checks it may write and the services they belong to (a check is listed and created under its service), both within the
+// environments of the token (Terraform reads what it manages). Which routes a scope reaches is the API's business: a
+// `checks:write` token reads a service only on the checks routes.
 const SCOPE_CHANGES: Readonly<Record<TokenScope, ObjectKind | null>> = {
   'deploys:write': 'deploy',
   'incidents:read': null,
@@ -522,7 +524,7 @@ const SCOPE_SHOWS: Readonly<Record<TokenScope, readonly ViewedObject['kind'][]>>
   'incidents:read': ['incident'],
   'incidents:write': [],
   'services:write': ['service'],
-  'checks:write': [],
+  'checks:write': ['check', 'service'],
   'heartbeat:write': [],
   'metrics:read': ['service', 'check'],
 };

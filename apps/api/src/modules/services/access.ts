@@ -20,7 +20,7 @@ const TOKEN_SCOPE = 'services:write';
 /**
  * The token scope of the route a service is seen through. `services:write`: the routes of this module (Q-58, owner 2026-12-24: such a
  * token reads the services it may write, within its environments). `checks:write`: the routes of the checks module that name the
- * service of a check (list and create the checks of a service, POST /checks/test).
+ * service of a check (list and create the checks of a service; POST /checks/test, which takes people only today).
  */
 export type ServiceRouteScope = 'services:write' | 'checks:write';
 
@@ -50,30 +50,19 @@ export function listScope(ctx: RequestContext, companyEnvIds: readonly string[])
 export const envIdsOf = (service: StoredService): string[] => service.envs.map((env) => env.envId);
 
 /**
- * INTERIM STAND-IN of the checks routes (DECISIONS 2026-12-04, T-032): core shows nothing to `checks:write` (`tokenObjectView`, writes do
- * not imply reads), yet a checks:write token lists and creates the checks of a service, so on those routes it sees the service as a
- * viewer with the environments of the token would (as the pipeline read them again in this transaction, already narrowed to its
- * creator; an expired token never gets here). Never used for the routes of this module.
- */
-function checksRouteStandIn(envScope: readonly string[] | null, object: { readonly kind: 'service'; readonly envIds: readonly string[] }, companyEnvIds: readonly string[]): ObjectView {
-  return objectView({ role: 'viewer', envScope }, object, companyEnvIds);
-}
-
-/**
- * What the caller sees of a service (Q-51): `envIds` are the only environments whose data may be shown. A member: objectView. A token on
- * a route of this module: the token and the CURRENT membership of its creator read again in this transaction (`loadTokenAccess`), then
- * `tokenObjectView` with `services:write`: an expired token, a token without the scope, one whose creator lost the role or the
- * environment sees nothing. A token on a checks route: the stand-in above. Anybody else: nothing.
+ * What the caller sees of a service (Q-51): `envIds` are the only environments whose data may be shown. A member: objectView. A token:
+ * the token and the CURRENT membership of its creator read again in this transaction (`loadTokenAccess`), then `tokenObjectView` with
+ * the scope of the route (`services:write` here, `checks:write` on the checks routes, T-481): an expired token, a token without that
+ * scope, one whose creator lost the role or the environment sees nothing. Anybody else: nothing. The pipeline lets onto a route only a
+ * token with its scope, so a checks:write token never reads a service through the routes of this module.
  */
 export async function serviceView(ctx: RequestContext, tenant: Tenant, service: StoredService, companyEnvIds: readonly string[], via: ServiceRouteScope): Promise<ObjectView> {
   const object = { kind: 'service', envIds: envIdsOf(service) } as const;
   if (ctx.member !== null) return objectView(ctx.member, object, companyEnvIds);
-  if (ctx.principal.kind !== 'token') return NOT_VISIBLE;
-  if (via === 'checks:write') return checksRouteStandIn(ctx.principal.envScope, object, companyEnvIds);
-  if (via !== TOKEN_SCOPE) return NOT_VISIBLE;
+  if (ctx.principal.kind !== 'token' || (via !== TOKEN_SCOPE && via !== 'checks:write')) return NOT_VISIBLE;
   // No lock of its own: a change route holds the token and the membership with the share lock of the pipeline already (T-165).
   const access = await loadTokenAccess(tenant, ctx.principal, 'none');
-  return tokenObjectView(access.token, TOKEN_SCOPE, ctx.now.getTime(), object, companyEnvIds, access.creator);
+  return tokenObjectView(access.token, via, ctx.now.getTime(), object, companyEnvIds, access.creator);
 }
 
 /**

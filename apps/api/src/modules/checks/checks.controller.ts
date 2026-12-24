@@ -19,7 +19,8 @@ import { ApiError, callerOf, Ctx, detached, FoundationError, KEYRING, LOGGER, ty
 import { AGENT_COMMANDS, type AgentCommands, type CommandOutcome } from '../agents/commands.ts';
 import { assertSees, listScope, tenantOf } from '../services/access.ts';
 import { companyEnvIds, loadService, serialiseCompany, shareCompany, type StoredService } from '../services/store.ts';
-import { assertMayChangeCheck, callerScope, checkNotFound, checkObject, checkView as seeCheck, serviceEnvIdsOf } from './access.ts';
+import type { TokenAccess } from '../tokens/access.ts';
+import { assertMayChangeCheck, callerScope, checkNotFound, checkObject, checkView as seeCheck, serviceEnvIdsOf, tokenAccessOf } from './access.ts';
 import { TEST_RUNS, type TestRuns } from './gate.ts';
 import { notRunningReason, runEnvIdsOf } from './not-running.ts';
 import { resumeCloudRuns } from './pause.ts';
@@ -231,21 +232,34 @@ export class ChecksController {
     @Optional() @Inject(AGENT_COMMANDS) private readonly commands?: AgentCommands,
   ) {}
 
-  /** The answer for one check as this caller sees it (only the environments in view of an own list). Never the heartbeat token. */
-  private shown(ctx: RequestContext, check: StoredCheck, service: StoredService, envIds: readonly string[]): Record<string, unknown> {
-    const view = seeCheck(ctx, check.envIds, serviceEnvIdsOf(service), envIds);
-    return checkView(check, callerScope(ctx) === null ? null : view.envIds);
+  /**
+   * The answer for one check as this caller sees it (only the environments in view of an own list). Never the heartbeat token. `token`:
+   * the caller's token and its creator as `tokenAccessOf` read them in this request (null for a person).
+   */
+  private shown(ctx: RequestContext, check: StoredCheck, service: StoredService, envIds: readonly string[], token: TokenAccess | null): Record<string, unknown> {
+    const view = seeCheck(ctx, check.envIds, serviceEnvIdsOf(service), envIds, token);
+    return checkView(check, callerScope(ctx, token) === null ? null : view.envIds);
   }
 
-  /** A stored check and its service the caller sees, else a 404 (as if it did not exist). Locks: the service, then the check. */
-  private async seen(ctx: RequestContext, tenant: Tenant, id: string, envIds: readonly string[], lock: 'none' | 'change' | 'delete'): Promise<{ check: StoredCheck; service: StoredService }> {
+  /**
+   * A stored check and its service the caller sees, else a 404 (as if it did not exist), with the caller's token as `tokenAccessOf`
+   * read it (null for a person), read once for the request. Locks: the service, then the check.
+   */
+  private async seen(
+    ctx: RequestContext,
+    tenant: Tenant,
+    id: string,
+    envIds: readonly string[],
+    lock: 'none' | 'change' | 'delete',
+  ): Promise<{ check: StoredCheck; service: StoredService; token: TokenAccess | null }> {
     const first = await loadCheck(tenant, id);
     if (first === null) throw checkNotFound();
     const service = await loadService(tenant, first.serviceId, lock === 'none' ? 'none' : 'change');
     const check = lock === 'none' ? first : await loadCheck(tenant, id, lock);
     if (service === null || check === null || check.serviceId !== service.id) throw checkNotFound();
-    if (!seeCheck(ctx, check.envIds, serviceEnvIdsOf(service), envIds).visible) throw checkNotFound();
-    return { check, service };
+    const token = await tokenAccessOf(ctx, tenant);
+    if (!seeCheck(ctx, check.envIds, serviceEnvIdsOf(service), envIds, token).visible) throw checkNotFound();
+    return { check, service, token };
   }
 
   @Route(checksList)
@@ -255,13 +269,14 @@ export class ChecksController {
     listScope(ctx, envIds);
     const service = await assertSees(ctx, tenant, await loadService(tenant, ctx.params.id.toLowerCase()), envIds, 'checks:write');
     const env = ctx.query.env?.toLowerCase();
+    const token = await tokenAccessOf(ctx, tenant);
     const rows: { view: Record<string, unknown>; shown: ShownCheck }[] = [];
     for (const check of await loadChecksOf(tenant, [service.id])) {
-      const view = seeCheck(ctx, check.envIds, serviceEnvIdsOf(service), envIds);
+      const view = seeCheck(ctx, check.envIds, serviceEnvIdsOf(service), envIds, token);
       // Every count and filter goes by what the caller sees: a check outside the scope is not there, `env` narrows the visible ones.
       if (!view.visible || (env !== undefined && !view.envIds.includes(env))) continue;
       // T-413: the stats of a row come from the environments it is shown in (the asked one, else every one the caller sees it in).
-      rows.push({ view: checkView(check, callerScope(ctx) === null ? null : view.envIds), shown: { checkId: check.id, envIds: env === undefined ? view.envIds : [env] } });
+      rows.push({ view: checkView(check, callerScope(ctx, token) === null ? null : view.envIds), shown: { checkId: check.id, envIds: env === undefined ? view.envIds : [env] } });
     }
     // Results are for members only: a token (checks:write) gets no stats, writes do not imply reads (Q-58, T-413 review).
     if (subjectOf(ctx) === null) return rows.map((row) => row.view);
@@ -277,8 +292,8 @@ export class ChecksController {
     const tenant = tenantOf(ctx);
     const envIds = await companyEnvIds(tenant);
     listScope(ctx, envIds);
-    const { check, service } = await this.seen(ctx, tenant, ctx.params.id.toLowerCase(), envIds, 'none');
-    return this.shown(ctx, check, service, envIds);
+    const { check, service, token } = await this.seen(ctx, tenant, ctx.params.id.toLowerCase(), envIds, 'none');
+    return this.shown(ctx, check, service, envIds, token);
   }
 
   /**
@@ -313,8 +328,8 @@ export class ChecksController {
     const tenant = tenantOf(ctx);
     const envIds = await companyEnvIds(tenant);
     listScope(ctx, envIds);
-    const { check, service } = await this.seen(ctx, tenant, ctx.params.id.toLowerCase(), envIds, 'none');
-    const shown = seeCheck(ctx, check.envIds, serviceEnvIdsOf(service), envIds).envIds;
+    const { check, service, token } = await this.seen(ctx, tenant, ctx.params.id.toLowerCase(), envIds, 'none');
+    const shown = seeCheck(ctx, check.envIds, serviceEnvIdsOf(service), envIds, token).envIds;
     const env = ctx.query.env?.toLowerCase();
     return readResults(tenant, {
       checkId: check.id,
@@ -450,7 +465,7 @@ export class ChecksController {
     if (created === null) throw new FoundationError('a check written in this transaction is missing');
     await ctx.audit.record({ objectType: 'check', objectId: created.id, after: checkAudit(created) });
     await this.addSslChecks(ctx, tenant, created, service, envIds);
-    return this.shown(ctx, created, service, envIds);
+    return this.shown(ctx, created, service, envIds, await tokenAccessOf(ctx, tenant));
   }
 
   @Route(checksUpdate)
@@ -463,7 +478,7 @@ export class ChecksController {
     const locked = body.kind !== 'heartbeat' && (body.config !== undefined || body.interval_s !== undefined || body.run_from !== undefined || body.env_ids !== undefined);
     if (locked) await serialiseCompany(tenant);
     const envIds = await companyEnvIds(tenant, true);
-    const { check: stored, service } = await this.seen(ctx, tenant, ctx.params.id.toLowerCase(), envIds, 'change');
+    const { check: stored, service, token } = await this.seen(ctx, tenant, ctx.params.id.toLowerCase(), envIds, 'change');
     if (body.kind !== stored.kind) throw new ApiError('validation_failed', 'the kind of a check does not change', { field: 'body.kind' });
     const envList = body.env_ids === undefined ? stored.envIds : lower(body.env_ids);
     const merged: Fields =
@@ -509,7 +524,7 @@ export class ChecksController {
     if (reach) await resumeCloudRuns(tenant, ctx.audit, [stored.id], { cause: 'check_saved' });
     // The SSL checks of the https hosts are judged against the limits, so only when the reach changed (and the company row is held).
     if (reach) await this.addSslChecks(ctx, tenant, after, service, envIds);
-    return this.shown(ctx, after, service, envIds);
+    return this.shown(ctx, after, service, envIds, token);
   }
 
   @Route(checksDelete)

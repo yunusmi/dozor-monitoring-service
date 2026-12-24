@@ -17526,7 +17526,8 @@
       ],
       "owns": [
         "apps/api/src/modules/auth/**",
-        "apps/worker/src/janitor/**"
+        "apps/worker/src/janitor/**",
+        "apps/api/src/modules/orgs/**,apps/worker/src/jobs/janitor/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

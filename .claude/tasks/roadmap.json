@@ -17426,7 +17426,7 @@
       "id": "T-459",
       "phase": 1,
       "priority": "P2",
-      "title": "Production domain dozor.run instead of dozor.dev (owner decision 2026-12-24): app., ru./eu. API, status., pages. CNAME target, mail sender, landing links, Android release regions, iOS, Terraform default, OpenAPI servers",
+      "title": "Production domain dozor.run and ONE production API host (owner decisions 2026-12-24): app.dozor.run serves panel, API, WebSocket and agents; ru./eu. hosts dropped; status., docs., get., demo. names; landing links, mail sender, Android release server, iOS, Terraform default, OpenAPI servers",
       "agent": "implementer",
       "model": "sonnet",
       "deps": [
@@ -17457,12 +17457,11 @@
       "status": "TODO",
       "acceptance": [
         "no dozor.dev host left outside design_handoffs and history docs (git grep)",
-        "same subdomain scheme on dozor.run (app, ru, eu, status, pages, mail sender)",
-        "Android release accepts exactly https://ru.dozor.run and https://eu.dozor.run (QR pairing rule of T-403 unchanged otherwise)",
+        "one production API host: app.dozor.run (panel, /api, /ws, /agent); no ru./eu. hosts in clients or configs; the region model in code stays for self-hosting",
+        "Android release: the built-in server is exactly https://app.dozor.run, plus the own-server address of M1 (QR pairing rule of T-403 adapted: the server value picks the built-in host or is refused, never a free destination)",
         "Android applicationId and Kotlin/Swift package names dev.dozor stay (identifiers, not hosts)",
-        "tests updated and green per package",
-        "check-diff clean",
-        "the production Caddy serves the regional API host (ru.dozor.run, DOZOR_API_DOMAIN or similar, empty = off) as a second name of the panel site with the same backend, so the Android release reaches the API; infra/prod README lists the DNS records: app, status, ru (A/AAAA), root and www for the landing, SPF/DKIM/DMARC for the mail sender"
+        "infra/prod README lists the DNS records: app, status (A/AAAA), root and www (landing), docs, get, demo, SPF/DKIM/DMARC for the mail sender",
+        "tests updated and green per package; check-diff clean"
       ],
       "evidence": [],
       "review": null,
@@ -17570,6 +17569,164 @@
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-24T08:15:11.941Z"
+    },
+    {
+      "id": "T-463",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Single production region (owner decision 2026-12-24): production runs one region; sign-up, company settings and clients do not offer a region choice when one region is configured; self-hosters may configure their own",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-459"
+      ],
+      "owns": [
+        "apps/web/src/features/onboarding/**",
+        "apps/web/src/features/company/**",
+        "apps/web/src/features/auth/**",
+        "apps/api/src/modules/orgs/**",
+        "apps/api/src/modules/auth/**",
+        "packages/contracts/src/common/regions.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "with one configured region nothing asks the user to pick a region and the API assigns it",
+        "with two or more the current behaviour stays",
+        "existing companies keep their region",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-464",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Open-source repository (owner decision 2026-12-24, after the deploy): README in English first (what, screenshots, quick start, self-hosting, links to docs.dozor.run), CONTRIBUTING, CODE_OF_CONDUCT, SECURITY policy, LICENSE (owner's choice), issue and PR templates, a history audit for secrets before the repository is made public",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-459"
+      ],
+      "owns": [
+        "README.md",
+        "CONTRIBUTING.md",
+        "CODE_OF_CONDUCT.md",
+        "SECURITY.md",
+        "LICENSE",
+        ".github/ISSUE_TEMPLATE/**",
+        ".github/pull_request_template.md",
+        "docs/open-source/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "README no longer says closed source",
+        "English first with a Russian section or file",
+        "CONTRIBUTING covers dev setup (pnpm, dev stand), tests, commit and PR rules",
+        "SECURITY gives a private reporting channel",
+        "the license file matches the owner's choice",
+        "a report of the history audit (no secrets in any commit, or the list to purge) before going public"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-465",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Docs at docs.dozor.run and landing at dozor.run (owner decision 2026-12-24): the site build serves landing on the root host and documentation on docs.dozor.run; self-hosting docs: install, configuration (every production variable), upgrade, backup, agent install",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-459"
+      ],
+      "owns": [
+        "apps/site/**",
+        "infra/prod/site/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "docs pages reachable on docs.dozor.run and linked from the landing and the panel",
+        "install/config/upgrade/backup/agent pages written from infra/prod README and the environment example (no secret values)",
+        "a static build and a documented way to host it",
+        "tests of links"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-466",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Install command at get.dozor.run (owner decision 2026-12-24): curl -fsSL https://get.dozor.run | sh installs a self-hosted Dozor (pinned release, checksums, generated secrets, docker compose up) and get.dozor.run/agent prints the agent install; the script is safe to read and rerun",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-459"
+      ],
+      "owns": [
+        "infra/install/**",
+        "infra/prod/dozor.sh",
+        "infra/prod/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "POSIX sh",
+        "downloads a pinned release with checksum verification",
+        "generated secrets go only into the environment file it writes with 600 rights, never to the terminal or logs",
+        "idempotent rerun",
+        "shellcheck-clean",
+        "tests with a fake docker"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-467",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Public demo at demo.dozor.run (owner: only if cheap): a static build of the panel in the existing demo mode (fake data, no API, no sign-in), clearly marked as a demo, that can never reach a real API",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-459"
+      ],
+      "owns": [
+        "apps/web/src/app/build/**",
+        "apps/web/vite.config.ts",
+        "infra/prod/demo/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a separate demo build target",
+        "the production build guard stays (a production build never carries the fake session)",
+        "the demo build has no API base and refuses network calls to /api",
+        "a visible demo banner",
+        "documented hosting on demo.dozor.run",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

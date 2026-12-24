@@ -4,7 +4,7 @@
 > procedures in skills `.claude/skills/*`.
 
 ## What this is
-Dozor: free closed multi-tenant monitoring + on-call service (web, iOS, Android). A check fails -> incident (flapping guard, grouping
+Dozor: free multi-tenant monitoring + on-call service (web, iOS, Android); open source after the first deploy (T-464). A check fails -> incident (flapping guard, grouping
 by dependency) -> alert to the on-call person -> escalation by policy -> public status page. UI language: Russian first, English via i18n keys.
 Product spec: `design_handoffs/design_handoff_dozor/` (README, BUSINESS_LOGIC, DATA_MODEL, API, mockups). It is in git since 2026-12-10 (owner decision; earlier Q-18 kept it out). Subagents in
 worktrees read it by the absolute path of the main checkout.

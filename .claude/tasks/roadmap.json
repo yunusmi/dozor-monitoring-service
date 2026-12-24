@@ -7871,7 +7871,7 @@
       "owns": [
         "apps/admin/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every section reads the real admin routes",
         "the assumed endpoint shapes of T-087 (apps/admin/src/api/types.ts) match T-198 or are corrected",

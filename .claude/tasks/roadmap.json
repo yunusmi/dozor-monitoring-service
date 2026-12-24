@@ -6861,9 +6861,13 @@
       ],
       "owns": [
         "packages/core/src/config/rbac.ts",
-        "packages/core/src/config/rbac.test.ts"
+        "packages/core/src/config/rbac.test.ts",
+        "apps/api/src/modules/services/access.ts",
+        "apps/api/src/modules/services/access.test.ts",
+        "apps/api/src/modules/services/README.md",
+        "apps/api/src/modules/services/services.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "core tokenObjectView shows a single service to services:write within the token env scope",
         "apps/api services access.ts drops the fake member and calls tokenObjectView",
@@ -6874,8 +6878,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T09:35:22.656Z"
     },
     {
       "id": "T-179",
@@ -7551,7 +7555,8 @@
         "packages/contracts/src/admin/**",
         "apps/api/src/main.ts",
         "packages/openapi/src/**",
-        "scripts/operator/**"
+        "scripts/operator/**",
+        "packages/contracts/src/contract.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -17527,7 +17532,7 @@
         "apps/api/src/modules/orgs/**",
         "apps/worker/src/jobs/janitor/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a company created by sign-up records its client address through recordSignup in the same transaction (the full address; T-197 groups IPv6 by /64 only when reading)",
         "the worker janitor deletes org_signups rows older than 90 days through deleteExpiredSignups as dozor_system",
@@ -17764,7 +17769,7 @@
       "owns": [
         "apps/api/src/modules/oncall/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the on-call member whose shift is offered in a swap can accept it, also when limited to some environments",
         "others still cannot accept for them",
@@ -17774,8 +17779,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T09:35:23.011Z"
     },
     {
       "id": "T-470",
@@ -17813,7 +17818,7 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a member limited to some environments who was alerted for the incident (escalation step or on-call target) reads and acknowledges it",
         "other limited members still cannot",
@@ -17823,8 +17828,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T09:35:23.351Z"
     },
     {
       "id": "T-472",
@@ -17852,11 +17857,64 @@
         "existing dozor.sh tests and the CI infra checks stay green"
       ],
       "evidence": [],
+      "review": "reviewer r1 CHANGES_REQUESTED: B1 moby/buildkit by a mutable tag in the release workflow (supply chain); minors M1-M8",
+      "blockers": [],
+      "retries": 1,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T09:07:28.929Z"
+    },
+    {
+      "id": "T-473",
+      "phase": 1,
+      "priority": "P2",
+      "title": "CI red after the first push since 2026-12-14 (found during the 2026-12-24 push): setup-node v5 enables the pnpm cache from packageManager and fails without pnpm in the harness workflow; fix the remaining CI job failures",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        ".github/workflows/harness.yml",
+        ".github/workflows/ci.yml",
+        "packages/checkers/src/node/shared/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "Harness tests workflow green on GitHub",
+        "CI workflow green on GitHub or each remaining failure tracked as its own task"
+      ],
+      "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": "backend",
-      "claimedAt": "2026-12-24T09:07:28.929Z"
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-24T09:12:27.503Z"
+    },
+    {
+      "id": "T-474",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Images never fall back to Docker Hub (found during T-472 review, security): with an empty DOZOR_IMAGE_PREFIX, ./dozor.sh up pulls docker.io/dozor/<target>:<sha12> if the local image is missing; after open source the sha12 is public and whoever owns the dozor namespace on Docker Hub could serve an image",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-472"
+      ],
+      "owns": [
+        "infra/prod/dozor.sh",
+        "infra/prod/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "in build mode (empty prefix) up and every compose call that can pull use pull never, so a missing local image is an error",
+        "the registry mode still pulls only from the configured registry",
+        "README updated",
+        "the comment in dozor.sh matches the behaviour"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

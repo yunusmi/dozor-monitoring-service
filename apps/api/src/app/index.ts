@@ -2,7 +2,12 @@
 export { checkAuthRoles, checkMember, enforceFieldRoles, isObjectScoped, roleOfAction, tokenViewScope, viewScope, type MemberRights } from './access.ts';
 export { auditSnapshot, buildDiff, type AuditEntry, type AuditRecorder } from './audit.ts';
 export { readCookie, type AuthRequest, type Authenticator, type Principal, type RequestLimiters } from './auth.ts';
-export { Ctx, Reply, type Member, type RequestContext } from './context.ts';
+export { Ctx, OperatorCtx, Reply, type Member, type OperatorContext, type RequestContext } from './context.ts';
+// The operator (T-198): handlers of the operator API, and the server command of modules/admin/cli (the registry; it opens the operator
+// database itself, no route can).
+export { assertOperatorActive, credentialDigest, findOperatorByDigest, type OperatorApiDatabase, type OperatorApiScope, type OperatorPrincipal } from './operator.ts';
+export { type OperatorAuditEntry, OperatorAuditRecorder } from './operator-audit.ts';
+export { operatorDatabaseOptions } from './config.ts';
 export { ApiError, FoundationError, mapError, type MappedError } from './errors.ts';
 export { sendError } from './error-filter.ts';
 export { type Logger } from './logger.ts';

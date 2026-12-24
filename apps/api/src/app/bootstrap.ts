@@ -21,8 +21,9 @@ import { ExpressAdapter } from '@nestjs/platform-express';
 import { WsAdapter } from '@nestjs/platform-ws';
 import { finalize, type Observable } from 'rxjs';
 import type { Keyring } from '@dozor/crypto/keyring';
-import { createAppDatabase } from '@dozor/database/client';
+import { createAppDatabase, createOperatorDatabase } from '@dozor/database/client';
 import { defineCoreModels } from '@dozor/database/models/core';
+import { defineOperatorModels } from '@dozor/database/models/operator';
 import { defineOpsModels } from '@dozor/database/models/ops';
 import { AuthGuard, callerKey, type RequestLimiters } from './auth.ts';
 import { type ApiConfig, ConfigError, loadConfig } from './config.ts';
@@ -30,6 +31,7 @@ import { ErrorFilter, sendError } from './error-filter.ts';
 import { ApiError, clientErrorBeforeRouting, FoundationError, mapError } from './errors.ts';
 import { createLogger, type Logger } from './logger.ts';
 import { type ApiModuleDefinition, discoverModules, ModuleDiscoveryError } from './modules.ts';
+import type { OperatorApiDatabase } from './operator.ts';
 import { RequestPipeline } from './pipeline.ts';
 import { ProbeSlots } from './probe-steps.ts';
 import {
@@ -61,6 +63,7 @@ import {
   KEYRING,
   LIMITERS,
   LOGGER,
+  OPERATOR_DATABASE,
   PROBE_SLOTS,
 } from './tokens.ts';
 
@@ -92,6 +95,11 @@ export interface ApiDependencies {
   readonly amqpUrl?: string | null;
   /** The slots of the probes outside the transaction (probe-steps.ts); tests pass their own to look at them. One per process. */
   readonly probes?: ProbeSlots;
+  /**
+   * The operator database (DATABASE_OPERATOR_URL, role dozor_operator) of the operator API (T-198). Absent or null: the operator routes
+   * answer `unavailable`. Given to the guard and the pipeline only (the root module), never to a module.
+   */
+  readonly operatorDatabase?: OperatorApiDatabase | null;
 }
 
 /** Nest's own messages: errors and warnings through the redacting logger, the rest (route lists) dropped. */
@@ -242,6 +250,8 @@ export function createRootModule(
     module: ApiRootModule,
     imports: [foundation, ...deps.modules.map((m) => m.module)],
     providers: [
+      // Not in the global foundation: only the guard and the pipeline of this module see the operator database (T-198).
+      { provide: OPERATOR_DATABASE, useValue: deps.operatorDatabase ?? null },
       { provide: APP_GUARD, useClass: AuthGuard },
       // In this order: the in-flight cap wraps the pipeline, so a refused request never reads its body or takes a connection.
       { provide: APP_INTERCEPTOR, useFactory: (caps: InFlightLimits) => new InFlightGate(caps.callers, caps.machines), inject: [IN_FLIGHT] },
@@ -312,7 +322,10 @@ export interface RunningApi {
   close(): Promise<void>;
 }
 
-/** The process of the API: DATABASE_URL and ENCRYPTION_KEY are all it needs. */
+/** A SHA-256 no credential has (all zero): the start-up probe of the operator database finds no operator with it. */
+const PROBE_DIGEST = new Uint8Array(32);
+
+/** The process of the API: DATABASE_URL and ENCRYPTION_KEY are all it needs (DATABASE_OPERATOR_URL for the operator API). */
 export async function startFromEnvironment(env: Readonly<Record<string, string | undefined>>, options: StartOptions): Promise<RunningApi> {
   const logger = options.logger ?? createLogger();
   const config = loadConfig(env);
@@ -321,9 +334,19 @@ export async function startFromEnvironment(env: Readonly<Record<string, string |
   }
   const modules = await discoverModules(options.modulesDir);
   const database = createAppDatabase(config.database, defineApiModels);
+  let operatorDatabase: OperatorApiDatabase | null = null;
+  const closeAll = async (): Promise<void> => {
+    await database.close();
+    await operatorDatabase?.close();
+  };
   try {
     // Connection, role and settings are checked once before anything is served.
     await database.lookup('public', 'startup-probe', async ({ query }) => query('SELECT 1 AS ok'));
+    if (config.operatorDatabase !== null) {
+      operatorDatabase = createOperatorDatabase(config.operatorDatabase, defineOperatorModels);
+      // The same for the operator database: a URL that is set and does not work (another role, a wrong password) stops the start.
+      await operatorDatabase.lookup(PROBE_DIGEST, async ({ query }) => query('SELECT 1 AS ok'));
+    }
     // HOST of this machine only and no TRUSTED_PROXIES: a local proxy in front, every client in its address bucket (README.md).
     if (config.proxyHint !== null) logger.warn('api.proxy_untrusted', { reason: config.proxyHint, hint: 'set TRUSTED_PROXIES' });
     const app = await createApi({
@@ -334,22 +357,23 @@ export async function startFromEnvironment(env: Readonly<Record<string, string |
       limits: config.limits,
       trustedProxies: config.trustedProxies,
       amqpUrl: config.amqpUrl,
+      operatorDatabase,
     });
     await app.listen(config.port, config.host);
     boundServer(app.getHttpServer() as Server);
     const url = await app.getUrl();
-    logger.info('api.started', { modules: modules.map((m) => m.name), port: config.port });
+    logger.info('api.started', { modules: modules.map((m) => m.name), port: config.port, operatorApi: operatorDatabase !== null });
     return {
       app,
       config,
       url,
       async close() {
         await app.close();
-        await database.close();
+        await closeAll();
       },
     };
   } catch (error) {
-    await database.close();
+    await closeAll();
     throw error;
   }
 }

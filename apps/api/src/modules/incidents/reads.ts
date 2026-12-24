@@ -14,6 +14,11 @@ export interface ListFilters {
   readonly from?: string;
   /** null: every environment; else only incidents of these environments (viewScope). */
   readonly envIds: readonly string[] | null;
+  /**
+   * T-471 (access.ts sightOf): with a limited `envIds`, also the incidents `userId` was paged about (incident_pages, due by `dueBy`; null:
+   * any recorded page) whose environment is one of `envIds` here, the live environments of the company. null: nobody.
+   */
+  readonly alerted: { readonly userId: string; readonly dueBy: Date | null; readonly envIds: readonly string[] } | null;
   readonly cursor?: string;
   readonly limit: number;
 }
@@ -31,10 +36,18 @@ export async function listIncidents(query: Query, orgId: string, f: ListFilters)
   const where = ['org_id = $1'];
   if (f.envIds !== null) {
     // As objectView: the environment in scope, and (for an incident of a service that still exists) one of that service's environments.
-    where.push(`env_id = ANY (${param([...f.envIds])}::uuid[])`);
-    where.push(`(root_service_id IS NULL
+    const seen = `env_id = ANY (${param([...f.envIds])}::uuid[])
+      AND (root_service_id IS NULL
       OR NOT EXISTS (SELECT 1 FROM services s WHERE s.org_id = incidents.org_id AND s.id = incidents.root_service_id)
-      OR EXISTS (SELECT 1 FROM service_envs se WHERE se.org_id = incidents.org_id AND se.service_id = incidents.root_service_id AND se.env_id = incidents.env_id))`);
+      OR EXISTS (SELECT 1 FROM service_envs se WHERE se.org_id = incidents.org_id AND se.service_id = incidents.root_service_id AND se.env_id = incidents.env_id))`;
+    if (f.alerted === null) where.push(`(${seen})`);
+    else {
+      // As sightOf: a page of the person about the incident (incident_pages_incident_idx), on a live environment.
+      const due = f.alerted.dueBy === null ? '' : ` AND p.at <= ${param(f.alerted.dueBy)}::timestamptz`;
+      const paged = `env_id = ANY (${param([...f.alerted.envIds])}::uuid[])
+      AND EXISTS (SELECT 1 FROM incident_pages p WHERE p.org_id = incidents.org_id AND p.incident_id = incidents.id AND p.user_id = ${param(f.alerted.userId)}::uuid${due})`;
+      where.push(`((${seen}) OR (${paged}))`);
+    }
   }
   if (f.status !== undefined) where.push(`status = ${param(f.status)}`);
   if (f.env !== undefined) where.push(`env_id = ${param(f.env.toLowerCase())}`);

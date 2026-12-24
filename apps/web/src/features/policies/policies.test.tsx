@@ -1,5 +1,5 @@
 import { MAX_SNAPSHOT_JSON_BYTES, simulate, snapshotBytes } from '@dozor/core/oncall';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
 import { takeUnexpectedErrors } from '../../app/test/helpers';
@@ -352,6 +352,37 @@ describe('saving', () => {
     expect(await screen.findByText('Возможно, политика уже сохранена')).toBeTruthy();
     await waitFor(() => { expect(s.calls.filter((c) => c === 'list').length).toBeGreaterThan(before); });
     expect(screen.queryByText('Политика не сохранена')).toBeNull();
+  });
+
+  it('T-462: the list re-read after an unknown outcome does not keep the save busy; the retry goes out, the name typed meanwhile stays', async () => {
+    let failure: Error | null = new ApiError({ code: 'unknown_code', status: 503, message: 'x' });
+    const s = source({ fail: (a) => (a === 'update' ? failure : null) });
+    await openCritical(s);
+    const name = screen.getByLabelText<HTMLInputElement>('Название');
+    type(name, 'Другое');
+    // from now on every read of the list answers only when let go
+    let release: () => void = () => undefined;
+    const shut = new Promise<void>((resolve) => { release = resolve; });
+    let asked = 0;
+    const list = s.list.bind(s);
+    vi.spyOn(s, 'list').mockImplementation(async (signal) => { asked += 1; const answer = await list(signal); await shut; return answer; });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+      expect(await screen.findByText('Возможно, политика уже сохранена')).toBeTruthy();
+      await waitFor(() => { expect(asked).toBeGreaterThan(0); });
+      // the read is still under way: the save is not busy
+      expect(screen.queryByRole('button', { name: 'Сохраняем…' })).toBeNull();
+      const save = screen.getByRole('button', { name: 'Сохранить' });
+      expect(save.getAttribute('aria-busy')).toBeNull();
+      type(name, 'Другое 2');
+      failure = null;
+      fireEvent.click(save);
+      await waitFor(() => { expect(s.calls.filter((c) => c === 'update')).toHaveLength(2); });
+    } finally {
+      await act(async () => { release(); await Promise.resolve(); });
+    }
+    expect((await screen.findAllByText(/Политика «Другое 2» сохранена/)).length).toBeGreaterThan(0);
+    expect(name.value).toBe('Другое 2');
   });
 
   it('a refusal (403) says there is no right', async () => {

@@ -3,6 +3,7 @@
 import {
   MAX_TEMPLATE_SOURCE_LENGTH,
   N5_VARIABLES,
+  SAMPLE_CONTEXT,
   TELEGRAM_MAX_LENGTH,
   renderTemplate,
   validateTemplate,
@@ -22,19 +23,7 @@ export const TEMPLATE_CHANNELS: readonly TemplateChannel[] = ['telegram', 'email
 export const PREVIEW_LIMIT: Readonly<Record<TemplateChannel, number>> = { telegram: TELEGRAM_MAX_LENGTH, email: 20_000, push: 4096 };
 export const PREVIEW_MAX_VALUE = 300;
 
-/** Sample data of the preview: invented, never real. Values are data: `check.error` carries markup on purpose, to show it is escaped. */
-export const SAMPLE_CONTEXT: TemplateContext = {
-  'env.name': 'production',
-  'service.name': 'gateway',
-  'check.title': '/push-api/health',
-  'check.error': 'HTTP 503 <upstream timeout>',
-  'incident.id': 'INC-1042',
-  'incident.started_at': Date.UTC(2026, 11, 3, 0, 12), // epoch ms: the time filters take a number
-  'incident.regions': '3',
-  cause: 'FCM quota',
-  'oncall.telegram': '@anya_k',
-  'deploy.version': '1.4.2',
-};
+export { SAMPLE_CONTEXT };
 
 export type PreviewState =
   | { readonly kind: 'empty' }

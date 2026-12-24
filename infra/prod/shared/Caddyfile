@@ -16,6 +16,12 @@
 # X-Forwarded-Proto is https: the only way in from outside is HTTPS at infra-nginx. web and status set HSTS by it (status believes it
 # only from .20, this container).
 #
+# Upstreams by their fixed front addresses (compose.yml: .10 web, .11 status), never by service name: this container is also on
+# infra-edge, where other projects may have a `web` or `status` of their own, and Docker's DNS gives no order between networks. The
+# panel's cookies must never reach a foreign container. DOZOR_FRONT_PREFIX comes from compose.shared.yml with compose.yml's default.
+# (Compose also gives this container its service name `proxy` as an alias on infra-edge; it cannot be switched off there, and
+# infra-nginx reaches it only as dozor-proxy.)
+#
 # Logs: no access log (URLs carry tokens: heartbeat pings, reset links, subscription links). The error log of a failed request names
 # its request; the URI and the headers are cut out of every log entry below, so no token reaches `docker logs` either.
 {
@@ -42,7 +48,7 @@ http://{$DOZOR_APP_DOMAIN} {
 	encode zstd gzip
 	header >Strict-Transport-Security "max-age=31536000"
 	# web serves the panel and passes /api/, /public/, /ws and /agent on to the API (WebSocket included); the Host stays as sent
-	reverse_proxy web:8080 {
+	reverse_proxy {$DOZOR_FRONT_PREFIX}.10:8080 {
 		header_up X-Forwarded-For {client_ip}
 		header_up X-Forwarded-Proto https
 	}
@@ -52,7 +58,7 @@ http://{$DOZOR_STATUS_DOMAIN} {
 	encode zstd gzip
 	header >Strict-Transport-Security "max-age=31536000"
 	# the status app reads the visitor's Host header (never X-Forwarded-Host); Caddy passes it through unchanged
-	reverse_proxy status:4321 {
+	reverse_proxy {$DOZOR_FRONT_PREFIX}.11:4321 {
 		header_up X-Forwarded-For {client_ip}
 		header_up X-Forwarded-Proto https
 	}

@@ -45,8 +45,9 @@ dc() {
 }
 
 value() {
-  # the value of one variable of the environment file (last assignment wins, quotes removed); never printed by the callers
-  sed -n "s/^$1=//p" "$envfile" | tail -n 1 | sed "s/^'\(.*\)'$/\1/; s/^\"\(.*\)\"$/\1/"
+  # the value of one variable of the environment file (last assignment wins, quotes removed); never printed by the callers.
+  # `export NAME=value` counts too: docker compose reads that form of the line, so this script must not miss it.
+  sed -n "s/^\(export[[:space:]][[:space:]]*\)\{0,1\}$1=//p" "$envfile" | tail -n 1 | sed "s/^'\(.*\)'$/\1/; s/^\"\(.*\)\"$/\1/"
 }
 
 # The absolute path of the override file of DOZOR_COMPOSE_OVERRIDE, or nothing when it is empty (or there is no environment file).

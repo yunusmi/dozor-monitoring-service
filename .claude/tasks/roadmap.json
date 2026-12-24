@@ -7504,7 +7504,10 @@
         "infra/prod/postgres/**",
         "infra/prod/compose.yml",
         "infra/prod/environment.example",
-        "infra/prod/README.md"
+        "infra/prod/README.md",
+        "dev.compose.yml",
+        ".github/workflows/ci.yml",
+        "infra/prod/dozor.sh"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

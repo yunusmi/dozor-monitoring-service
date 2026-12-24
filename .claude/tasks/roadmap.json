@@ -7429,19 +7429,33 @@
         "apps/worker/src/incidents/deploy-link.integration.ts",
         "packages/database/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "reversible migration grants dozor_app INSERT on incident_events.at",
         "catalog recorded",
         "the engine writes event.at so the timeline uses one clock",
         "up-down-up on a slot"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "batch full DB run on main after the T-449 merge (slots dozor_t449a/b, 2026-12-24 04:44-07:34, 10177 s): 2490/2491, 14/15 files green incl. constraints, rls, models, ops, storage-p23, scopes, catalog, extension; the one failure is the 0004-18 step-test catalog check caused by the older 0004-03 step test (test order, T-458), not this task's migration; 0004-21 step and round trip green"
+      ],
+      "review": "reviewer APPROVED earlier this session (opus, independent; minors in MINORS T-196 line); waited only for the batch full DB run",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T14:21:54.686Z"
+      "claimedAt": "2026-12-23T14:21:54.686Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate on main after T-458",
+        "review": "reviewer APPROVED earlier this session (opus, independent; minors in MINORS T-196 line); waited only for the batch full DB run",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T02:53:55.793Z"
+      }
     },
     {
       "id": "T-197",
@@ -10123,19 +10137,33 @@
         "packages/database/migrations/0004-23*",
         "apps/worker/src/incidents/policy-copy.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "reversible migration",
         "worker policy copy test with a concurrent PATCH",
         "one adminsInstead",
         "api and worker tests green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "batch full DB run on main after the T-449 merge (slots dozor_t449a/b, 2026-12-24 04:44-07:34, 10177 s): 2490/2491, 14/15 files green incl. constraints, rls, models, ops, storage-p23, scopes, catalog, extension; the one failure is the 0004-18 step-test catalog check caused by the older 0004-03 step test (test order, T-458), not this task's migration; 0004-23 describe green"
+      ],
+      "review": "reviewer APPROVED earlier this session (opus, independent; minors in MINORS T-275 line); waited only for the batch full DB run",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T15:12:24.693Z"
+      "claimedAt": "2026-12-23T15:12:24.693Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate on main after T-458",
+        "review": "reviewer APPROVED earlier this session (opus, independent; minors in MINORS T-275 line); waited only for the batch full DB run",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T02:53:55.971Z"
+      }
     },
     {
       "id": "T-276",
@@ -11985,7 +12013,7 @@
         "packages/database/migrations/0004-19*",
         "apps/worker/src/incidents/realtime.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "migration up/down/up with catalog recorded",
         "janitor deletes expired account tokens and archived-environment deploys at the boundary (tests)",
@@ -11994,12 +12022,26 @@
         "from the 2026-12-21 re-audit: the audit log is pruned after 365 days (Q-62 item 3)",
         "from the T-401 review: the audit pruning keeps the newest audit_log row per object_id with object_type service_dep and action agents.trafficDep (it is the only memory that a removed traffic suggestion must not return), with a test"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "batch full DB run on main after the T-449 merge (slots dozor_t449a/b, 2026-12-24 04:44-07:34, 10177 s): 2490/2491, 14/15 files green incl. constraints, rls, models, ops, storage-p23, scopes, catalog, extension; the one failure is the 0004-18 step-test catalog check caused by the older 0004-03 step test (test order, T-458), not this task's migration; 0004-19 retention grants green"
+      ],
+      "review": "reviewer APPROVED round 2 earlier this session (opus, independent; minors in MINORS T-329 lines); waited only for the batch full DB run",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T12:06:26.420Z"
+      "claimedAt": "2026-12-23T12:06:26.420Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate on main after T-458",
+        "review": "reviewer APPROVED round 2 earlier this session (opus, independent; minors in MINORS T-329 lines); waited only for the batch full DB run",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T02:53:56.170Z"
+      }
     },
     {
       "id": "T-330",
@@ -15805,19 +15847,33 @@
         "apps/api/src/modules/telegram/link.integration.ts",
         "packages/database/migrations/0004-22*"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "mail through the outbox in the link transaction",
         "masked target account",
         "no Telegram id in the mail or logs",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "batch full DB run on main after the T-449 merge (slots dozor_t449a/b, 2026-12-24 04:44-07:34, 10177 s): 2490/2491, 14/15 files green incl. constraints, rls, models, ops, storage-p23, scopes, catalog, extension; the one failure is the 0004-18 step-test catalog check caused by the older 0004-03 step test (test order, T-458), not this task's migration; 0004-20/0004-22 green"
+      ],
+      "review": "reviewer APPROVED round 2 earlier this session (opus, independent; minors in MINORS T-425 lines); waited only for the batch full DB run",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T14:21:48.869Z"
+      "claimedAt": "2026-12-23T14:21:48.869Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate on main after T-458",
+        "review": "reviewer APPROVED round 2 earlier this session (opus, independent; minors in MINORS T-425 lines); waited only for the batch full DB run",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T02:53:56.367Z"
+      }
     },
     {
       "id": "T-426",
@@ -16878,7 +16934,7 @@
         "packages/database/config/**",
         "packages/database/src/client/integration/models.integration.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "0004-18 step test green with 0004-19..23 applied (undo later dependents first, as other step tests do, or equivalent)",
         "sequelize-cli without a URL test green on Node 26 and the config still holds no connection",
@@ -16886,12 +16942,26 @@
         "no change to migration files",
         "full DB suite green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "full DB run on main (a34dabce + web merges), slots dozor_t449a/b, 2026-12-24 04:44-07:34: 2490/2491, 14/15 files green; all three original causes gone (extension 10/10 in 2821 s, config-file test green, 0004-18 down after taking back later ones works); the one failure is the 0004-18 catalog check after the restore: the 0004-03 step test (older, test order only) had left outbox_kind_check without the 0004-20 kinds, which T-449's correct restore then fixed -> T-458; executor's own extension run 10/10 (66 min), gate GREEN in WT"
+      ],
+      "review": "reviewer r1 CHANGES_REQUESTED (child outlived its test, teardown leak) -> fixed 355307cd; r2 APPROVED (opus, independent): kill-on-timeout and timeouts derived from child limits, teardown in finally, cleanup only on the two slots, .sequelizerc ESM loaded by sequelize-cli 6.6.5 via require(esm)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-23T19:14:18.530Z"
+      "claimedAt": "2026-12-23T19:14:18.530Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate on main runs after T-458",
+        "review": "reviewer r1 CHANGES_REQUESTED (child outlived its test, teardown leak) -> fixed 355307cd; r2 APPROVED (opus, independent): kill-on-timeout and timeouts derived from child limits, teardown in finally, cleanup only on the two slots, .sequelizerc ESM loaded by sequelize-cli 6.6.5 via require(esm)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T02:36:11.772Z"
+      }
     },
     {
       "id": "T-450",
@@ -17266,9 +17336,10 @@
         "T-449"
       ],
       "owns": [
-        "packages/database/src/client/integration/migrations.integration.ts"
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "packages/database/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_REVIEW",
       "acceptance": [
         "withLaterTakenBack is a module-level helper taking the file",
         "the 0004-03 step test runs its down and up with the later migrations taken back and checks the catalog is unchanged afterwards",
@@ -17280,8 +17351,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-24T02:36:11.928Z"
     }
   ]
 }

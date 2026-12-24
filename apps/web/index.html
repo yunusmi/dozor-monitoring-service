@@ -7,6 +7,12 @@
     <!-- Reset and invite links carry a token in the address: the page must never leak it in a Referer header (T-036 review). -->
     <meta name="referrer" content="no-referrer" />
     <title>Dozor</title>
+    <!-- Brand 'Signal D' (T-483). The svg icon is the live one: the shell swaps it for favicon-incident / favicon-offline (shell/favicon.ts). -->
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/favicon-ok.svg" type="image/svg+xml" data-dozor-status="ok" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <meta name="theme-color" content="#161826" />
     <!-- The one inline script: applies the stored theme before the first paint (no flash). The build adds its SHA-256 to the CSP,
          so no blanket inline allowance is needed. Change it and the hash follows; see src/app/build/csp.ts. Rule is the same as ThemeProvider. -->
     <script>

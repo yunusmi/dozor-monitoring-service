@@ -22,6 +22,8 @@ interface Props {
 const { locale, title, description, path, landing = false } = Astro.props;
 const site = siteUrl();
 const absolute = (l: Locale): string => `${site}${localePath(l, path)}`;
+// T-483: brand 'Signal D' (design_handoffs/dozor-brand): favicon, touch icon and the share card, all from public/
+const ogImage = `${site}/og-image-1200x630.png`;
 ---
 
 <!doctype html>
@@ -35,6 +37,21 @@ const absolute = (l: Locale): string => `${site}${localePath(l, path)}`;
     <link rel="canonical" href={absolute(locale)} />
     {LOCALES.map((l) => <link rel="alternate" hreflang={l} href={absolute(l)} />)}
     <link rel="alternate" hreflang="x-default" href={absolute('ru')} />
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#161826" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content={t(locale, 'brand.name')} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={absolute(locale)} />
+    <meta property="og:locale" content={locale === 'ru' ? 'ru_RU' : 'en_US'} />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={t(locale, 'brand.ogAlt')} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content={ogImage} />
     <script is:inline>
       // Applied before the first paint so a light-theme visitor sees no dark flash. Dark is the default.
       try {

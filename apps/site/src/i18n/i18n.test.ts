@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -107,6 +107,12 @@ describe('built site', () => {
         expect(html, file).toMatch(/hreflang="ru" href="https:\/\/[^"/]+\/(?:docs\/api\/)?"/);
         expect(html, file).toMatch(/hreflang="en" href="https:\/\/[^"/]+\/en\//);
         expect(html, file).toMatch(/hreflang="x-default" href="https:\/\//);
+        // T-483: the brand's favicon and share card (absolute, from the site URL), and the logo instead of the old eye
+        expect(html, file).toContain('<link rel="icon" href="/favicon.ico"');
+        expect(html, file).toMatch(/<meta property="og:image" content="https:\/\/[^"/]+\/og-image-1200x630\.png"/);
+        expect(html, file).toMatch(/<meta name="twitter:image" content="https:\/\/[^"/]+\/og-image-1200x630\.png"/);
+        expect(html, file).toContain('class="dz-brand dz-logo dz-brand-theme"');
+        for (const asset of ['favicon.ico', 'apple-touch-icon.png', 'og-image-1200x630.png']) expect(existsSync(join(out, asset)), asset).toBe(true);
         // every absolute URL outside canonical/alternate links must be a dozor.dev link (app and sign-in buttons)
         const rest = html.replace(/<link rel="(?:canonical|alternate)"[^>]*>/g, '');
         for (const match of rest.matchAll(/(?:src|href|action)="(https?:\/\/[^"]+)"/g)) expect(match[1], file).toMatch(/^https:\/\/dozor\.dev(?:\/|$)/);

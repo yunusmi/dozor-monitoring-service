@@ -74,6 +74,8 @@ let devOnly: Person;
 let viewer: Person;
 let a: Company;
 let devEnv: string;
+/** Moves the clock of the app forward (T-481: a token past its expiry). */
+let skewMs = 0;
 
 async function call(path: string, options: { method?: string; body?: unknown; user?: Person; token?: string; org?: Company } = {}): Promise<Answer> {
   const method = options.method ?? 'GET';
@@ -116,6 +118,7 @@ beforeAll(async () => {
     database: db,
     keyring: parseKeyring(KEY),
     logger: createLogger(() => undefined),
+    clock: () => new Date(Date.now() + skewMs),
     probes,
     modules: [
       services,
@@ -295,6 +298,137 @@ describe('GET /checks/{id}/heartbeat-url (T-209)', () => {
     expect((await call(`/checks/${prodOnly}/heartbeat-url`, { user: devOnly })).status).toBe(404);
     expect(await reveals(everywhere)).toEqual([]);
     expect(await reveals(prodOnly)).toEqual([]);
+  });
+});
+
+// T-481 (Q-58): a checks:write token reads checks, and on the checks routes their service, through core tokenObjectView over the token
+// and the CURRENT membership of its creator read again in the transaction of the request.
+describe('API token reads of checks (T-481)', () => {
+  const DAY_MS = 86_400_000;
+  const issue = async (scopes: string[], envScope: string[] | null, by: Person = owner, expiresAt: string | null = null): Promise<string> => {
+    const made = await call(`/orgs/${a.orgId}/api-tokens`, { method: 'POST', user: by, body: { name: `t481-${randomUUID().slice(0, 6)}`, scopes, env_scope: envScope, expires_at: expiresAt } });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    return made.body['token'] as string;
+  };
+  const setCreator = (person: Person, values: { role?: 'admin' | 'engineer' | 'viewer'; scopeKind?: 'all' | 'list'; envScope?: string[] }) =>
+    db.tenant(a.orgId, ({ models, transaction }) => models.Membership.update(values, { where: { userId: person.userId }, transaction }));
+  const ids = (answer: Answer): string[] => (answer.body as unknown as { id: string }[]).map((c) => c.id);
+  /** A service in production and dev with a check in each and one with both as its own list (shown narrowed to what the caller sees). */
+  const fixture = async (name: string): Promise<{ svc: string; prodCheck: string; devCheck: string; bothCheck: string }> => {
+    const svc = await newService(name, [
+      { env_id: a.envId, base_url: null, enabled: true },
+      { env_id: devEnv, base_url: null, enabled: true },
+    ]);
+    const make = async (envIds: string[] | null, cron: string): Promise<string> => {
+      const created = await call(`/services/${svc}/checks`, { method: 'POST', body: { kind: 'heartbeat', config: { cron, tz: 'UTC' }, env_ids: envIds } });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      return created.body['id'] as string;
+    };
+    return { svc, prodCheck: await make([a.envId], '0 1 * * *'), devCheck: await make([devEnv], '0 2 * * *'), bothCheck: await make([a.envId, devEnv], '0 3 * * *') };
+  };
+
+  it('an unrestricted token of a creator limited to dev reads only dev: list, one check, and the service of its checks', async () => {
+    const admin = await createPerson(db);
+    await addMember(db, a, admin, 'admin');
+    const { svc, prodCheck, devCheck, bothCheck } = await fixture('t481-limited');
+    const token = await issue(['checks:write'], null, admin);
+    // Before the creator is limited: every check, every environment.
+    expect(ids(await call(`/services/${svc}/checks`, { token })).sort()).toEqual([prodCheck, devCheck, bothCheck].sort());
+    await setCreator(admin, { role: 'engineer', scopeKind: 'list', envScope: [devEnv] });
+    const listed = await call(`/services/${svc}/checks`, { token });
+    expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+    expect(ids(listed).sort()).toEqual([devCheck, bothCheck].sort());
+    expect((listed.body as unknown as { id: string; env_ids: string[] | null }[]).find((c) => c.id === bothCheck)?.env_ids).toEqual([devEnv]);
+    expect((await call(`/checks/${prodCheck}`, { token })).body.error?.code).toBe('not_found');
+    const both = await call(`/checks/${bothCheck}`, { token });
+    expect(both.status, JSON.stringify(both.body)).toBe(200);
+    expect(both.body['env_ids']).toEqual([devEnv]);
+    // A change sees by the same rule: the production check is not there, the dev one is changed and answered in dev.
+    expect((await call(`/checks/${prodCheck}`, { method: 'PATCH', token, body: { kind: 'heartbeat', severity: 'warning' } })).body.error?.code).toBe('not_found');
+    const patched = await call(`/checks/${devCheck}`, { method: 'PATCH', token, body: { kind: 'heartbeat', severity: 'warning' } });
+    expect(patched.body, JSON.stringify(patched.body)).toMatchObject({ id: devCheck, severity: 'warning', env_ids: [devEnv] });
+    // A service only in production is not seen through the checks routes either.
+    const prodSvc = await newService('t481-limited-prod', [{ env_id: a.envId, base_url: null, enabled: true }]);
+    expect((await call(`/services/${prodSvc}/checks`, { token })).body.error?.code).toBe('not_found');
+    expect((await call(`/services/${prodSvc}/checks`, { method: 'POST', token, body: { kind: 'heartbeat', config: { cron: '0 5 * * *', tz: 'UTC' } } })).body.error?.code).toBe('not_found');
+  });
+
+  it('a token limited to dev of an unlimited creator reads dev only', async () => {
+    const { svc, prodCheck, devCheck, bothCheck } = await fixture('t481-token-dev');
+    const token = await issue(['checks:write'], [devEnv]);
+    expect(ids(await call(`/services/${svc}/checks`, { token })).sort()).toEqual([devCheck, bothCheck].sort());
+    expect((await call(`/checks/${prodCheck}`, { token })).status).toBe(404);
+    expect((await call(`/checks/${bothCheck}`, { token })).body['env_ids']).toEqual([devEnv]);
+  });
+
+  it('an expired token is refused on every checks route', async () => {
+    const { svc, devCheck } = await fixture('t481-expired');
+    const token = await issue(['checks:write'], null, owner, new Date(Date.now() + DAY_MS).toISOString());
+    expect((await call(`/checks/${devCheck}`, { token })).status).toBe(200);
+    try {
+      skewMs = 2 * DAY_MS;
+      for (const path of [`/checks/${devCheck}`, `/services/${svc}/checks`]) {
+        const refused = await call(path, { token });
+        expect([path, refused.status, refused.body.error?.code]).toEqual([path, 401, 'token_expired']);
+      }
+    } finally {
+      skewMs = 0;
+    }
+  });
+
+  it('a token whose creator lost the role, the environment or the membership reads nothing; it reads again when the creator has them back', async () => {
+    const admin = await createPerson(db);
+    await addMember(db, a, admin, 'admin');
+    const { svc, devCheck } = await fixture('t481-creator');
+    const token = await issue(['checks:write'], [devEnv], admin);
+    expect((await call(`/checks/${devCheck}`, { token })).status).toBe(200);
+    // The role: a viewer may not hold checks:write.
+    await setCreator(admin, { role: 'viewer' });
+    for (const path of [`/checks/${devCheck}`, `/services/${svc}/checks`]) {
+      const demoted = await call(path, { token });
+      expect([path, demoted.status, demoted.body.error?.code]).toEqual([path, 403, 'insufficient_scope']);
+    }
+    // The environment: the creator is limited to production, the token to dev: together nothing.
+    await setCreator(admin, { role: 'engineer', scopeKind: 'list', envScope: [a.envId] });
+    const narrowed = await call(`/checks/${devCheck}`, { token });
+    expect([narrowed.status, narrowed.body.error?.code]).toEqual([403, 'env_scope_denied']);
+    // A change route asks no list scope: the check itself is not seen (tokenObjectView), a 404 as if it did not exist.
+    expect((await call(`/checks/${devCheck}`, { method: 'PATCH', token, body: { kind: 'heartbeat', severity: 'warning' } })).body.error?.code).toBe('not_found');
+    expect((await call(`/checks/${devCheck}`, { method: 'DELETE', token })).body.error?.code).toBe('not_found');
+    await setCreator(admin, { envScope: [a.envId, devEnv] });
+    expect((await call(`/checks/${devCheck}`, { token })).body['env_ids']).toEqual([devEnv]);
+    // The membership: the creator left.
+    await db.tenant(a.orgId, ({ models, transaction }) => models.Membership.destroy({ where: { userId: admin.userId }, transaction }));
+    const left = await call(`/checks/${devCheck}`, { token });
+    expect([left.status, left.body.error?.code]).toEqual([403, 'insufficient_scope']);
+  });
+
+  it('a checks:write token gets 403 insufficient_scope on the services routes; a services:write-only token on the checks routes', async () => {
+    const { svc, devCheck } = await fixture('t481-scopes');
+    const checksToken = await issue(['checks:write'], null);
+    for (const [method, path, body] of [
+      ['GET', `/services/${svc}`, undefined],
+      ['GET', '/services?limit=10', undefined],
+      ['PATCH', `/services/${svc}`, { owner_team: 'x' }],
+      ['DELETE', `/services/${svc}`, undefined],
+    ] as const) {
+      const refused = await call(path, { method, token: checksToken, body });
+      expect([method, path, refused.status, refused.body.error?.code]).toEqual([method, path, 403, 'insufficient_scope']);
+    }
+    const servicesToken = await issue(['services:write'], null);
+    for (const [method, path, body] of [
+      ['GET', `/checks/${devCheck}`, undefined],
+      ['GET', `/services/${svc}/checks`, undefined],
+      ['PATCH', `/checks/${devCheck}`, { kind: 'heartbeat', severity: 'warning' }],
+      ['POST', `/services/${svc}/checks`, { kind: 'heartbeat', config: { cron: '0 6 * * *', tz: 'UTC' } }],
+    ] as const) {
+      const refused = await call(path, { method, token: servicesToken, body });
+      expect([method, path, refused.status, refused.body.error?.code]).toEqual([method, path, 403, 'insufficient_scope']);
+    }
+    // Both scopes: each set of routes, by its own scope.
+    const both = await issue(['checks:write', 'services:write'], [devEnv]);
+    expect((await call(`/services/${svc}`, { token: both })).status).toBe(200);
+    expect((await call(`/checks/${devCheck}`, { token: both })).status).toBe(200);
   });
 });
 

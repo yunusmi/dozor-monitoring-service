@@ -18021,14 +18021,16 @@
         "infra/prod/dozor.sh",
         "infra/prod/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "in build mode (empty prefix) up and every compose call that can pull use pull never, so a missing local image is an error",
         "the registry mode still pulls only from the configured registry",
         "README updated",
         "the comment in dozor.sh matches the behaviour"
       ],
-      "evidence": [],
+      "evidence": [
+        "35ae535c: check-diff OK, static 15 pass, bash -n and mock compose policy pass. Real image rehearsal skipped."
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -18121,17 +18123,26 @@
       "owns": [
         "packages/crypto/src/redact/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "every dz_<kind>_ credential of the project (base62 and base64url) is fully masked in logs, including the Bearer form",
         "tests with - and _ in the first characters and in the middle"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "commit 08a2f03a, merge da0e17da; crypto 1541 tests, redact 931 pass; gate GREEN"
+      ],
+      "review": "reviewer APPROVE: linear regex, all 17 dz_ kinds covered, differential test valid",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T12:12:52.234Z"
+      "claimedAt": "2026-12-24T12:12:52.234Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate GREEN in worktree; crypto-only change",
+        "review": "reviewer APPROVE: linear regex, all 17 dz_ kinds covered, differential test valid",
+        "skipped": [],
+        "at": "2026-12-24T12:26:51.523Z"
+      }
     },
     {
       "id": "T-478",
@@ -18146,13 +18157,15 @@
       "owns": [
         "apps/api/src/modules/ws/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a member who may read an incident through a page row (T-471 sightOf) receives its realtime events",
         "other limited members still do not",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "0d182f64: check-diff OK, ws 164 pass, cluster integration 6 pass, gate green started before commit. Review final fingerprint."
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -18236,16 +18249,21 @@
         "apps/api/src/modules/services/access.ts",
         "apps/api/src/modules/services/access.test.ts",
         "apps/api/src/modules/checks/access.ts",
-        "apps/api/src/modules/checks/checks.integration.ts"
+        "apps/api/src/modules/checks/checks.integration.ts",
+        "apps/api/src/modules/checks/checks.controller.ts",
+        "apps/api/src/modules/checks/access.test.ts",
+        "docs/DECISIONS.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a checks:write token sees a check (and its service where the route needs it) exactly as its creator could now, within the token scope and expiry",
         "stand-in removed",
         "DECISIONS row 2026-12-04 closed",
         "checks integration green"
       ],
-      "evidence": [],
+      "evidence": [
+        "bf77667e: check-diff OK, 24 access + 82 RBAC + 53 checks integration pass, gate green started before commit. DECISIONS:58 after merge."
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -18330,13 +18348,19 @@
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "apps/web/**",
+        "apps/web/index.html",
+        "apps/web/public/**",
+        "apps/web/src/app/**",
+        "apps/web/src/features/auth/**",
+        "apps/web/src/features/incidents/**",
+        "apps/web/src/features/onboarding/**",
+        "apps/web/src/features/states/**",
         "apps/site/**",
         "apps/status/**",
         "packages/ui/**",
         "apps/admin/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "owner decisions 2026-12-24: dot = var(--color-accent) in both themes",
         "status pages show the badge with the mark plus Dozor favicon and OG",
@@ -18350,7 +18374,9 @@
         "old Eye brand usages and the site 'eye' icon removed",
         "tests, CSP, budgets green"
       ],
-      "evidence": [],
+      "evidence": [
+        "c398ab67: check-diff OK, gate --base main green, web 3117 pass. Admin branding after T-207 integration; browser and bundle checks outstanding."
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -18450,11 +18476,13 @@
       "owns": [
         "apps/api/src/modules/oncall/oncall.integration.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the test passes on its intent (same instant tie-break) twice in a row"
       ],
-      "evidence": [],
+      "evidence": [
+        "1f402ac7: check-diff OK, gate --base main green 2029 API tests; two consecutive isolated PostgreSQL tie tests pass."
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -18573,14 +18601,20 @@
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "apps/api/src/modules/alerting/channel-test.ts",
-        "apps/api/src/modules/alerting/channel-test.test.ts"
+        "apps/api/src/modules/alerting/**",
+        "apps/web/src/features/alerting/**",
+        "packages/core/src/notify/sample.ts",
+        "packages/core/src/notify/index.ts",
+        "packages/contracts/src/channels/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
-        "the test mail has the same branded HTML as a real alert (tenant template wrapped), text part unchanged, tests"
+        "the test mail has the same branded HTML as a real alert (tenant template wrapped), text part unchanged, tests",
+        "Select a notification event, preview the saved company email template with sample values, and explicitly send the branded example. Preserve the existing test without an event."
       ],
-      "evidence": [],
+      "evidence": [
+        "0f4c8aa1: check-diff OK, gate --base main green 2047 API tests. Fixed test content in brand layout; review tenant template requirement."
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

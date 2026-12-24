@@ -2,8 +2,9 @@
 import { endOfWord, type Scan } from './scan.ts';
 
 const VALUE_PATTERNS: readonly RegExp[] = [
-  // Tokens of this service.
-  /dz_[a-z]{2,10}_[A-Za-z0-9]{6,}/g,
+  // Tokens and secrets of this service: base62 (../tokens, Telegram and webhook secrets) and base64url (`dz_op_` operator
+  // credentials, `dz_swsec_` status webhook secrets), whose bodies hold `-` and `_` anywhere, also first (T-477).
+  /dz_[a-z]{2,10}_[A-Za-z0-9_-]{6,}/g,
   // Entries of ENCRYPTION_KEY.
   /:(?:active|decrypt):[A-Za-z0-9+/_-]{16,}={0,2}/g,
   // HTTP credentials.

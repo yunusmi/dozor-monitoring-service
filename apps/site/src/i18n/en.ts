@@ -17,6 +17,7 @@ export const en: Record<MessageKey, string> = {
 
   'brand.name': 'Dozor',
   'brand.home': 'Dozor, home',
+  'brand.ogAlt': 'Dozor logo: the letter D with a signal dot',
   'lang.switch': 'Русский',
   'lang.switchLabel': 'Переключить на русский',
 

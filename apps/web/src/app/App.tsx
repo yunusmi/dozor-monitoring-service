@@ -5,6 +5,7 @@ import { MAX_SUBSCRIBED_ENVS } from './api/contracts';
 import { cancelOnCompanySwitch } from './api/company-switch';
 import { isRetryable } from './api/errors';
 import { isScopedKey, KEY_ROOT } from './api/keys';
+import { setLinkState } from './api/link';
 import { startRealtime, type ChannelLike, type RealtimeOptions } from './api/realtime';
 import { Boundary } from './Boundary';
 import { appMessages } from './i18n/app-messages';
@@ -208,9 +209,14 @@ function RealtimeConnector({ queryClient, config }: { queryClient: QueryClient; 
       // The server refused the subscription (no access to the company or an environment any more): look at the session again.
       onRejected: () => { void session.load(); },
       onError: reportError,
+      // the live favicon (shell/favicon.ts) reads it
+      onLink: setLinkState,
     });
     startedBefore.current = true;
-    return () => { rt.stop(); };
+    return () => {
+      rt.stop();
+      setLinkState('unknown');
+    };
   }, [config, queryClient, orgId, envKey, session]);
   return null;
 }

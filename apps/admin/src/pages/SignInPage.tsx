@@ -1,4 +1,4 @@
-import { ShieldStar } from '@phosphor-icons/react/dist/ssr/ShieldStar';
+import { DozorMark } from '@dozor/ui/brand';
 import { useState, type FormEvent } from 'react';
 import { Button } from '@dozor/ui/button';
 import { Card } from '@dozor/ui/card';
@@ -31,7 +31,7 @@ export function SignInPage() {
   return (
     <main className="adm-signin">
       <form onSubmit={submit} noValidate>
-        <Card title={t('signin.title')} titleLevel={2} kicker={<ShieldStar size={16} aria-hidden="true" />}>
+        <Card title={t('signin.title')} titleLevel={2} kicker={<DozorMark size={16} />}>
           <Field label={t('signin.label')} hint={t('signin.hint')} error={error} required>
             {(control) => (
               <Input

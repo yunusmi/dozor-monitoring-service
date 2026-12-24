@@ -4,7 +4,8 @@ import { WsClientMessage, type WsServerEvent } from '@dozor/contracts/ws';
 import type { z } from 'zod';
 import type { AuthRequest, Logger } from '../../app/index.ts';
 import { type AccessChecker, type Caller, CheckCancelled, ChecksQueueFull, type CheckOptions, wayOf } from './access.ts';
-import { mayReceive, type Subscription } from './policy.ts';
+import type { PagedTarget } from './paged.ts';
+import { mayReceive, pagedCandidate, type Subscription } from './policy.ts';
 import { CLOSE, type RealtimeOptions } from './protocol.ts';
 
 /** The part of a `ws` WebSocket used here (the package has no types in this workspace). */
@@ -80,9 +81,14 @@ interface Held {
   readonly subscription: Subscription;
   /** What the client asked for: a recheck resolves it again, so a widened scope is picked up and a narrowed one applied. */
   readonly requested: readonly string[];
+  /** Incidents the person was paged about, as read for this subscription (T-478, paged.ts); read again after every recheck. */
+  readonly paged: Set<string>;
 }
 
-export class Connection {
+/** Incidents remembered as paged per subscription at most; beyond, the pages are asked again (one statement per batch of events). */
+export const MAX_PAGED_KNOWN = 1_000;
+
+export class Connection implements PagedTarget {
   #state: State = 'authenticating';
   #caller: Caller | null = null;
   readonly #subscriptions = new Map<string, Held>();
@@ -137,11 +143,40 @@ export class Connection {
     void this.#authenticate();
   }
 
-  /** Sends an already serialised event when a subscription of this connection may receive it. */
-  deliver(event: WsServerEvent, payload: string): void {
+  /**
+   * Sends an already serialised event when a subscription of this connection may receive it. True: refused by the environments, but the
+   * event is about an incident of a live environment outside the scope of a limited member, so a page may still bring it (T-478): the
+   * hub offers it to the paged delivery (paged.ts), which calls deliverPaged.
+   */
+  deliver(event: WsServerEvent, payload: string): boolean {
+    if (this.#state !== 'ready' || this.client.readyState !== OPEN) return false;
+    const held = this.#subscriptions.get(event.org_id.toLowerCase());
+    if (held === undefined) return false;
+    if (!mayReceive(held.subscription, event)) return pagedCandidate(held.subscription, event) !== null;
+    this.#send(payload);
+    return false;
+  }
+
+  get pagedUserId(): string | null {
+    return this.#state === 'ready' ? (this.#caller?.userId ?? null) : null;
+  }
+
+  knowsPaged(orgId: string, incidentId: string): boolean {
+    return this.#subscriptions.get(orgId.toLowerCase())?.paged.has(incidentId.toLowerCase()) ?? false;
+  }
+
+  /** The page of the person was found (paged.ts): sent when the subscription held now still admits the event through a page. */
+  deliverPaged(event: WsServerEvent, payload: string): void {
     if (this.#state !== 'ready' || this.client.readyState !== OPEN) return;
     const held = this.#subscriptions.get(event.org_id.toLowerCase());
-    if (held === undefined || !mayReceive(held.subscription, event)) return;
+    if (held === undefined) return;
+    const incidentId = pagedCandidate(held.subscription, event);
+    if (incidentId === null) return;
+    if (held.paged.size < MAX_PAGED_KNOWN) held.paged.add(incidentId);
+    this.#send(payload);
+  }
+
+  #send(payload: string): void {
     // A reader that does not keep up gets no partial stream: it is closed, reconnects and refetches what it shows (socket.ts onResync).
     if (this.client.bufferedAmount > this.context.options.highWaterBytes) {
       this.#slow();
@@ -268,7 +303,7 @@ export class Connection {
       this.close(CLOSE.forbidden);
       return;
     }
-    this.#subscriptions.set(org, { subscription, requested: [...envIds] });
+    this.#subscriptions.set(org, { subscription, requested: [...envIds], paged: new Set() });
     this.context.registry.subscribed(this, org);
     this.#clearSubscribeTimer();
     if (this.context.registry.generation(org) !== generation) this.recheck();
@@ -303,7 +338,7 @@ export class Connection {
         return;
       }
       // An unsubscribe that ran meanwhile is not undone: the queue is sequential, so it cannot have, but the map is the truth.
-      if (this.#subscriptions.has(org)) this.#subscriptions.set(org, { subscription, requested: held.requested });
+      if (this.#subscriptions.has(org)) this.#subscriptions.set(org, { subscription, requested: held.requested, paged: new Set() });
     }
   }
 

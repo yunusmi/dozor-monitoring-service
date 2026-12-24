@@ -1,0 +1,20 @@
+/* The Dozor mark 'Signal D' (design_handoffs/dozor-brand/README.md). Owner 2026-12-24: body var(--color-text), dot var(--color-accent)
+   in both themes. The state colours are the README's: calm #595d6c, no link #3f424d. */
+.dz-brand { display: block; flex: none; --dz-brand-body: var(--color-text); --dz-brand-dot: var(--color-accent); }
+.dz-brand-dark { --dz-brand-body: #e9e9ed; --dz-brand-dot: #9184d9; }
+.dz-brand-light { --dz-brand-body: #292b31; --dz-brand-dot: #796cbf; }
+.dz-mark-ok { --dz-brand-dot: #595d6c; }
+.dz-mark-offline { --dz-brand-body: #595d6c; --dz-brand-dot: #3f424d; }
+.dz-brand-body { stroke: var(--dz-brand-body); }
+.dz-brand-word { fill: var(--dz-brand-body); }
+.dz-brand-dot { fill: var(--dz-brand-dot); }
+.dz-brand-flood { flood-color: var(--dz-brand-dot); }
+/* mark-on-light has no glow */
+:root[data-theme="light"] .dz-brand-theme .dz-brand-dot, .dz-brand-light .dz-brand-dot { filter: none; }
+@media (forced-colors: active) {
+  .dz-brand { forced-color-adjust: none; }
+  .dz-brand-body { stroke: CanvasText; }
+  .dz-brand-word { fill: CanvasText; }
+  .dz-brand-dot { fill: Highlight; filter: none; }
+  .dz-mark-ok .dz-brand-dot, .dz-mark-offline .dz-brand-dot { fill: GrayText; }
+}

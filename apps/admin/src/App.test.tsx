@@ -25,6 +25,7 @@ describe('sign-in and the operator credential', () => {
     const spy = vi.spyOn(api, 'companies');
     render(<App api={api} />);
     expect(screen.getByRole('heading', { name: 'Вход оператора' })).toBeTruthy();
+    expect(document.querySelector('.adm-signin .dz-mark-small')).toBeTruthy();
     expect(spy).not.toHaveBeenCalled();
   });
 
@@ -52,6 +53,7 @@ describe('sign-in and the operator credential', () => {
     const api = createFakeAdminApi();
     const inner = api.companies.bind(api);
     await signIn({ ...api, companies: (request: AdminRequest, query: PageQuery & { region: RegionFilter }) => { seen.push(request.credential); return inner(request, query); } });
+    expect(document.querySelector('.adm-brand .dz-mark-small')).toBeTruthy();
     await screen.findByText('PadelApp');
     expect(seen).toContain(KEY);
     expect(JSON.stringify({ ...localStorage })).not.toContain('dz_op_');

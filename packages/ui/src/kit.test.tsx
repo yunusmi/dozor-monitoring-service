@@ -12,7 +12,7 @@ afterEach(cleanup);
 
 const SRC = join(process.cwd(), 'src');
 const COMPONENT_DIRS = [
-  'avatar', 'banner', 'button', 'card', 'checkbox', 'code-block', 'code-input', 'dialog', 'drawer', 'empty-state', 'field', 'input',
+  'avatar', 'banner', 'brand', 'button', 'card', 'checkbox', 'code-block', 'code-input', 'dialog', 'drawer', 'empty-state', 'field', 'input',
   'kpi-card', 'menu', 'password-meter', 'progress', 'qr-code', 'radio', 'segmented', 'select', 'shell', 'sparkline', 'status-dot', 'table', 'tabs',
   'tag', 'textarea', 'timeline-row', 'toast', 'toggle', 'tooltip', 'uptime-bars',
 ];

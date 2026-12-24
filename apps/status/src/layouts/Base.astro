@@ -12,8 +12,9 @@ import '../../../../packages/ui/src/uptime-bars/uptime-bars.css';
 import '../styles/status.css';
 import { otherLocale, t } from '../i18n';
 import { pagePath } from '../lib/api';
-import { DOZOR_SITE_URL } from '../lib/config';
+import { DOZOR_SITE_URL, publicOrigin } from '../lib/config';
 import { href, type ViewState } from '../lib/view-state';
+import DozorMark from '../components/DozorMark.astro';
 import Icon from '../components/Icon.astro';
 
 interface Props {
@@ -34,6 +35,9 @@ const { view, title, description, path, keep = {}, slug, noindex = false } = Ast
 const { locale, theme } = view;
 const other = otherLocale(locale);
 const otherTheme = theme === 'dark' ? 'light' : 'dark';
+// T-483: the Dozor favicon and share card from public/ (same origin: the CSP allows img-src 'self'). og:image wants an absolute address:
+// STATUS_PUBLIC_URL when it is set, else the path (as the RSS link does).
+const ogImage = `${publicOrigin() ?? ''}/og-image-1200x630.png`;
 ---
 
 <!doctype html>
@@ -45,6 +49,16 @@ const otherTheme = theme === 'dark' ? 'light' : 'dark';
     <title>{title}</title>
     {description !== undefined && <meta name="description" content={description} />}
     {noindex && <meta name="robots" content="noindex, nofollow" />}
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    {description !== undefined && <meta property="og:description" content={description} />}
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content={ogImage} />
     {slug !== undefined && <link rel="alternate" type="application/rss+xml" title={title} href={pagePath(Astro.locals, slug, '/feed.rss')} />}
   </head>
   <body>
@@ -55,7 +69,7 @@ const otherTheme = theme === 'dark' ? 'light' : 'dark';
         <slot />
       </main>
       <footer class="sp-footer">
-        <a class="sp-powered" href={DOZOR_SITE_URL}>{t(locale, 'footer.poweredBy')}</a>
+        <a class="sp-powered" href={DOZOR_SITE_URL}><DozorMark size={16} />{t(locale, 'footer.poweredBy')}</a>
         <nav aria-label={t(locale, 'a11y.footerNav')}>
           <ul class="sp-footer-links">
             {

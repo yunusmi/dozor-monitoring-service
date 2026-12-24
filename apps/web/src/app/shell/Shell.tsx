@@ -1,9 +1,9 @@
 import { Banner } from '@dozor/ui/banner';
+import { DozorLogo, DozorMark } from '@dozor/ui/brand';
 import { Button, IconButton } from '@dozor/ui/button';
 import { Drawer } from '@dozor/ui/drawer';
 import { IconRail, Sidebar, TopBar } from '@dozor/ui/shell';
 import { Tag } from '@dozor/ui/tag';
-import { Eye } from '@phosphor-icons/react/dist/ssr/Eye';
 import { List } from '@phosphor-icons/react/dist/ssr/List';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { ShieldCheck } from '@phosphor-icons/react/dist/ssr/ShieldCheck';
@@ -18,6 +18,7 @@ import { usePageTitle } from '../router/title';
 import { useServices, useSessionState } from '../services';
 import { SECOND_FACTOR_SETUP_PATH } from '../session/second-factor';
 import { DesktopAlerts } from './DesktopAlerts';
+import { StatusFavicon } from './favicon';
 import { shellMessages } from './shell-messages';
 import { ShellSlotContext, useLayout, type Layout } from './layout';
 import { NavItem, ProfileLink, envSwitchTarget, useLinkClick, useNavModel } from './nav';
@@ -47,9 +48,8 @@ export function useOpenPalette(): () => void {
 function Brand({ label, onNavigate, large = false }: { label: string; onNavigate?: () => void; large?: boolean }) {
   const click = useLinkClick(onNavigate);
   return (
-    <a href="/" className={large ? 'app-brand app-brand-large' : 'app-brand'} onClick={click('/')}>
-      <span className="app-brand-mark"><Eye size={15} weight="fill" aria-hidden="true" /></span>
-      <span className="app-brand-name">{label}</span>
+    <a href="/" className={large ? 'app-brand app-brand-large' : 'app-brand'} aria-label={label} onClick={click('/')}>
+      <DozorLogo height={large ? 26 : 24} />
     </a>
   );
 }
@@ -136,7 +136,7 @@ function RailBar() {
   const click = useLinkClick();
   return (
     <IconRail label={t('navRail')} className="app-rail">
-      <a href="/" className="app-rail-mark" aria-label={t('brand')} onClick={click('/')}><Eye size={18} weight="fill" aria-hidden="true" /></a>
+      <a href="/" className="app-rail-mark" aria-label={t('brand')} onClick={click('/')}><DozorMark size={28} /></a>
       <NavGroup layout="rail" />
       <div className="app-rail-bottom"><ProfileMenu /></div>
     </IconRail>
@@ -317,6 +317,10 @@ export function Shell() {
         {/* M13: notifications, the tab counter and icon. A failure there costs the alerts, never the panel. */}
         <Boundary fallback={null} resetKey={scopeKey}>
           <DesktopAlerts />
+        </Boundary>
+        {/* T-483: the live favicon (ok / incident / offline) and "(N)" of the open incidents in the tab title. */}
+        <Boundary fallback={null} resetKey={scopeKey}>
+          <StatusFavicon />
         </Boundary>
       </ShellSlotContext>
     </PaletteContext>

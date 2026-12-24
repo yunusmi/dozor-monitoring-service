@@ -1,3 +1,4 @@
+import { DozorMark } from '@dozor/ui/brand';
 import { Button } from '@dozor/ui/button';
 import { EmptyState } from '@dozor/ui/empty-state';
 import { Lock } from '@phosphor-icons/react/dist/ssr/Lock';
@@ -39,7 +40,7 @@ export function ErrorScreen({ kind, entity = 'page', backTo, onRetry, headingLev
   switch (kind) {
     case 'notFound': {
       const incident = entity === 'incident';
-      icon = <span className="states-code">404</span>;
+      icon = <span className="states-code">{!incident && <DozorMark size={36} />}404</span>;
       title = t(incident ? 'notFoundIncidentTitle' : 'notFoundPageTitle');
       text = t(incident ? 'notFoundIncidentText' : 'notFoundPageText');
       action = <Button variant="secondary" onClick={home(backTo ?? '/')}>{t(incident ? 'notFoundIncidentCta' : 'errorHome')}</Button>;

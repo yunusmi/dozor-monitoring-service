@@ -1,9 +1,11 @@
 // What a caller sees of a service (Q-58, T-178): a member through objectView; a token on the services routes through the token row and
-// the CURRENT membership of its creator read again (loadTokenAccess) and core tokenObjectView with `services:write`; a token on the
-// checks routes through the interim stand-in. The tenant is a stand-in that answers the reads of tokens/access.ts; the real database:
-// services.integration.ts.
+// the CURRENT membership of its creator read again (loadTokenAccess) and core tokenObjectView with the scope of the route
+// (`services:write`, or `checks:write` on the checks routes, T-481), and checkView of checks/access.ts the same way. The tenant is a
+// stand-in that answers the reads of tokens/access.ts; the real database: services.integration.ts and checks.integration.ts.
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Member, Principal, RequestContext } from '../../app/index.ts';
+import { checkView, tokenAccessOf } from '../checks/access.ts';
+import type { Tenant as ChecksTenant } from '../checks/store.ts';
 import { assertSees, seeService, serviceView, type ServiceRouteScope } from './access.ts';
 import type { StoredService, Tenant } from './store.ts';
 
@@ -38,7 +40,7 @@ interface MemberRow {
 let tokenRow: TokenRow | null;
 let member: MemberRow | null;
 let archived: string[];
-/** How many times the token row was read: the services routes read it, the checks routes and members do not. */
+/** How many times the token row was read: every token route reads it, members do not. */
 let tokenReads: number;
 
 const where = (options: unknown): Record<string, unknown> => (options as { where: Record<string, unknown> }).where;
@@ -153,13 +155,84 @@ describe('serviceView of a services:write token (services routes)', () => {
   });
 });
 
-describe('serviceView of a token on the checks routes (interim stand-in)', () => {
-  it('a checks:write token keeps seeing the service of its checks within the environments of the principal, without reading the row', async () => {
+describe('serviceView of a token on the checks routes (T-481)', () => {
+  beforeEach(() => {
     tokenRow = { ...tokenRow!, scopes: ['checks:write'] };
+  });
+
+  it('a checks:write token sees the service of its checks within the environments of its row, read again', async () => {
     const ctx = asToken(['checks:write'], [DEV, STAGE]);
     expect(await view(ctx, [PROD, DEV], 'checks:write')).toEqual({ visible: true, envIds: [DEV] });
     expect(await view(ctx, [PROD], 'checks:write')).toEqual(HIDDEN);
-    expect(await view(asToken(['checks:write'], null), [PROD], 'checks:write')).toEqual({ visible: true, envIds: [PROD] });
+    expect(tokenReads).toBeGreaterThan(0);
+    // The row decides, not the principal.
+    tokenRow = { ...tokenRow!, scopeKind: 'all', envScope: [] };
+    expect(await view(asToken(['checks:write'], [DEV]), [PROD], 'checks:write')).toEqual({ visible: true, envIds: [PROD] });
+  });
+
+  it('an expired token or one whose creator lost the role or the environment sees nothing; a limited creator narrows it', async () => {
+    const ctx = asToken(['checks:write'], [DEV, STAGE]);
+    tokenRow = { ...tokenRow!, expiresAt: NOW };
+    expect(await view(ctx, [DEV], 'checks:write')).toEqual(HIDDEN);
+    tokenRow = { ...tokenRow, expiresAt: null };
+    member = { ...member!, role: 'viewer' };
+    expect(await view(ctx, [DEV], 'checks:write')).toEqual(HIDDEN);
+    member = { ...member, role: 'engineer', scopeKind: 'list', envScope: [PROD] };
+    expect(await view(ctx, [DEV, STAGE], 'checks:write')).toEqual(HIDDEN);
+    member = { ...member, envScope: [STAGE, PROD] };
+    expect(await view(ctx, COMPANY, 'checks:write')).toEqual({ visible: true, envIds: [STAGE] });
+    member = null;
+    expect(await view(ctx, [DEV], 'checks:write')).toEqual(HIDDEN);
+  });
+
+  it('a services:write-only token sees nothing through checks:write, and a checks:write-only one nothing through services:write', async () => {
+    tokenRow = { ...tokenRow!, scopes: ['services:write'] };
+    expect(await view(asToken(['services:write'], [DEV, STAGE]), [DEV], 'checks:write')).toEqual(HIDDEN);
+    tokenRow = { ...tokenRow, scopes: ['checks:write'] };
+    expect(await view(asToken(['checks:write'], [DEV, STAGE]), [DEV], 'services:write')).toEqual(HIDDEN);
+  });
+});
+
+describe('checkView of checks/access.ts (T-481)', () => {
+  const checksTenant: ChecksTenant = tenant;
+  const see = async (ctx: RequestContext, envIds: readonly string[] | null, serviceEnvIds: readonly string[]) =>
+    checkView(ctx, envIds, serviceEnvIds, COMPANY, await tokenAccessOf(ctx, checksTenant));
+
+  beforeEach(() => {
+    tokenRow = { ...tokenRow!, scopes: ['checks:write'] };
+  });
+
+  it('a checks:write token sees a check within the environments of its row and of its creator', async () => {
+    const ctx = asToken(['checks:write'], [DEV, STAGE]);
+    expect(await see(ctx, null, COMPANY)).toEqual({ visible: true, envIds: [STAGE, DEV] });
+    expect(await see(ctx, [PROD, DEV], COMPANY)).toEqual({ visible: true, envIds: [DEV] });
+    expect(await see(ctx, [PROD], COMPANY)).toEqual(HIDDEN);
+    member = { ...member!, role: 'engineer', scopeKind: 'list', envScope: [STAGE, PROD] };
+    expect(await see(ctx, null, COMPANY)).toEqual({ visible: true, envIds: [STAGE] });
+    tokenRow = { ...tokenRow!, scopeKind: 'all', envScope: [] };
+    expect(await see(ctx, null, COMPANY)).toEqual({ visible: true, envIds: [PROD, STAGE] });
+  });
+
+  it('an expired token, a creator who lost the role, the environment or the membership, another scope: nothing', async () => {
+    const ctx = asToken(['checks:write'], [DEV, STAGE]);
+    tokenRow = { ...tokenRow!, expiresAt: NOW };
+    expect(await see(ctx, null, [DEV])).toEqual(HIDDEN);
+    tokenRow = { ...tokenRow, expiresAt: null };
+    member = { ...member!, role: 'viewer' };
+    expect(await see(ctx, null, [DEV])).toEqual(HIDDEN);
+    member = { ...member, role: 'admin', scopeKind: 'list', envScope: [PROD] };
+    expect(await see(ctx, null, [DEV, STAGE])).toEqual(HIDDEN);
+    member = null;
+    expect(await see(ctx, null, [DEV])).toEqual(HIDDEN);
+    member = { userId: CREATOR, role: 'admin', scopeKind: 'all', envScope: [], teams: [] };
+    tokenRow = { ...tokenRow, scopes: ['services:write'] };
+    expect(await see(asToken(['services:write'], [DEV, STAGE]), null, [DEV])).toEqual(HIDDEN);
+  });
+
+  it('a token whose row was not read (no access passed) sees nothing; a member needs no token read', async () => {
+    expect(checkView(asToken(['checks:write'], null), null, [DEV], COMPANY)).toEqual(HIDDEN);
+    expect(checkView(asToken(['checks:write'], null), null, [DEV], COMPANY, null)).toEqual(HIDDEN);
+    expect(await see(asMember('viewer', [DEV]), null, [PROD, DEV])).toEqual({ visible: true, envIds: [DEV] });
     expect(tokenReads).toBe(0);
   });
 });

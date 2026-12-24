@@ -17905,7 +17905,8 @@
       "owns": [
         ".github/workflows/harness.yml",
         ".github/workflows/ci.yml",
-        "packages/checkers/src/node/shared/**"
+        "packages/checkers/src/node/shared/**",
+        "scripts/harness/tests/gate.cases.mjs"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

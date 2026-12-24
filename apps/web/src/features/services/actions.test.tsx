@@ -422,6 +422,24 @@ describe('S3: the address per environment (PUT /services/{id}/envs/{env})', () =
     expect(source.calls.setEnvs).toHaveLength(2);
   });
 
+  it('an unknown outcome whose save did land: the re-read says it is saved, not "saving again is safe" or "nothing changed"', async () => {
+    const fake = createFakeServicesSource(ROWS, {});
+    // the PUT is applied and its answer is lost
+    const source = { ...fake, setEnv: async (...args: Parameters<typeof fake.setEnv>) => { await fake.setEnv(...args); throw serverError(504, 'unavailable'); } };
+    await renderServices(source, OWNER, `/probe/${GATEWAY.id}`);
+    await screen.findByRole('heading', { name: /gateway/, level: 1 });
+    fireEvent.click(screen.getByRole('button', { name: /^(Изменить адрес|Задать адрес)$/ }));
+    const box = await screen.findByRole('dialog', { name: /^Адрес сервиса/ });
+    type(field(box, 'production'), 'https://api.padelapp.club');
+    fireEvent.click(save(box));
+    const alert = await within(box).findByRole('alert');
+    await waitFor(() => { expect(alert.textContent).toBe('Адрес в окружении production сохранён'); });
+    expect(box.textContent).not.toContain('сохранить ещё раз безопасно');
+    expect(box.textContent).not.toContain('Изменений нет.');
+    expect(save(box).disabled).toBe(true);
+    expect(fake.calls.setEnvs).toHaveLength(1);
+  });
+
   it('another environment: its own address and switch; switching off keeps the address', async () => {
     const { source, box } = await openAddress();
     fireEvent.change(within(box).getByRole('combobox', { name: 'Окружение' }), { target: { value: STAGE.id } });

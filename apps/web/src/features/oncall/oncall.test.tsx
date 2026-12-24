@@ -253,6 +253,16 @@ describe('R1 screen', () => {
       await waitFor(() => expect(screen.queryByText('Не удалось обновить данные: показаны загруженные ранее.')).toBeNull());
     });
 
+    it('T-441: a first load refused for rights in any form is "no access", never a server failure with a retry', async () => {
+      for (const code of ['forbidden', 'insufficient_scope', 'env_scope_denied'] as const) {
+        const source = createFakeOnCallSource([primaryOnly], SAMPLE_PEOPLE, { now: clock, fail: (a) => (a === 'list' ? new ApiError({ code, status: 403, message: 'x' }) : null) });
+        await renderOnCall(source, OWNER, clock);
+        expect(await screen.findByRole('heading', { name: 'Нет доступа' })).toBeTruthy();
+        expect(screen.queryByRole('button', { name: /ещё раз|Повторить/ })).toBeNull();
+        cleanup();
+      }
+    });
+
     it('rights revoked meanwhile (403 on the people): says so, with no retry that cannot help', async () => {
       await reReadWith('people', new ApiError({ code: 'forbidden', status: 403, message: 'x' }));
       const text = await screen.findByText('Нет доступа к дежурствам: возможно, ваши права изменились. Показаны данные, загруженные ранее.');

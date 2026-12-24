@@ -91,6 +91,25 @@ describe('S4: an HTTP endpoint', () => {
     expect(fake.calls.creates[0]!.body).toMatchObject({ run_from: ['fra', 'msk', 'hel'], env_ids: null });
   });
 
+  it('T-456: the default test location follows the CLOUD_REGIONS order, so unticking and ticking the first one keeps it and the test', async () => {
+    const { fake } = await mount();
+    await field('Путь от базового URL');
+    // three locations, so that "Откуда" stays a choice while one of them is unticked
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Москва' }));
+    const from = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Откуда' });
+    await waitFor(() => { expect(from().value).toBe('fra'); });
+    await runTest();
+    await waitFor(() => { expect((saveButton() as HTMLButtonElement).disabled).toBe(false); });
+    const box = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Франкфурт' });
+    fireEvent.click(box);
+    await waitFor(() => { expect(from().value).toBe('hel'); });
+    fireEvent.click(box);
+    // ticked again it sits last in run_from, yet it is the default again: the same run, Save stays open
+    await waitFor(() => { expect(from().value).toBe('fra'); });
+    await waitFor(() => { expect((saveButton() as HTMLButtonElement).disabled).toBe(false); });
+    expect(fake.calls.tests).toHaveLength(1);
+  });
+
   it('T-455: an unknown outcome does not lock the form while the lists are read again', async () => {
     let creates = 0;
     let reads = 0;

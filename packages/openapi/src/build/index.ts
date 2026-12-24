@@ -28,7 +28,7 @@ export interface BuildOptions {
   readonly areas?: readonly Area[];
 }
 
-export const DEFAULT_ORIGIN = 'https://dozor.dev';
+export const DEFAULT_ORIGIN = 'https://app.dozor.run';
 export const DOCUMENT_VERSION = '1.0.0';
 const API_PREFIX = '/api/v1';
 /** Other prefixes some descriptors use (the public status endpoints); each becomes a `servers` override of its path item. */

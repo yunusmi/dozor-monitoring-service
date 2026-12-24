@@ -50,7 +50,7 @@ Work on unmerged branches is named as T-NNN (branch).
   - Done: theme, i18n ru/en, adaptive layouts W1-W4, O1-O3, T1-T3, A1-A6, X1-X3, X5, X6, S2, S5, S6, K3, K5, I1, I2, R2, N1, N5, G2, Q3.
   - Also done: the public status page C1 (apps/status) and the landing page L1 (apps/site).
 - **Mobile (never compiled):**
-  - On both platforms: shell, incidents, services, swap, sign-in to dozor.dev, offline action queue, widgets.
+  - On both platforms: shell, incidents, services, swap, sign-in to dozor.run, offline action queue, widgets.
   - iOS also has: the critical alert screen, its own server address, the test alert, tablet, watch, push registration, ACK/ESCALATE/SNOOZE.
 
 ## Gaps by area

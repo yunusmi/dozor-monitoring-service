@@ -118,8 +118,8 @@ async function open(user: string | null, headers: Record<string, string> = {}): 
   const client = new FakeClient();
   hub.accept(client, {
     auth: { method: 'GET', headers: { ...(user === null ? {} : { 'x-user': user }), ...headers }, params: {}, cookie: () => undefined },
-    origin: 'https://app.dozor.dev',
-    host: 'app.dozor.dev',
+    origin: 'https://app.dozor.run',
+    host: 'app.dozor.run',
   });
   await flush();
   return client;
@@ -152,9 +152,9 @@ describe('authentication on connect', () => {
   it('a cookie session from a foreign origin gets exactly the answer of no credential (4401, no signed-in oracle)', async () => {
     const before = access.authCalls;
     const foreign = new FakeClient();
-    hub.accept(foreign, { auth: { method: 'GET', headers: { 'x-user': ALICE, cookie: 'dz_session=x' }, params: {}, cookie: () => undefined }, origin: 'https://evil.example', host: 'app.dozor.dev' });
+    hub.accept(foreign, { auth: { method: 'GET', headers: { 'x-user': ALICE, cookie: 'dz_session=x' }, params: {}, cookie: () => undefined }, origin: 'https://evil.example', host: 'app.dozor.run' });
     const anonymous = new FakeClient();
-    hub.accept(anonymous, { auth: { method: 'GET', headers: {}, params: {}, cookie: () => undefined }, origin: 'https://evil.example', host: 'app.dozor.dev' });
+    hub.accept(anonymous, { auth: { method: 'GET', headers: {}, params: {}, cookie: () => undefined }, origin: 'https://evil.example', host: 'app.dozor.run' });
     await flush();
     expect(foreign.closedWith).toBe(CLOSE.unauthenticated);
     expect(anonymous.closedWith).toBe(CLOSE.unauthenticated);
@@ -168,7 +168,7 @@ describe('authentication on connect', () => {
   it('a bearer token needs no origin, and a foreign origin does not stop it', async () => {
     for (const origin of [undefined, 'https://evil.example']) {
       const native = new FakeClient();
-      hub.accept(native, { auth: { method: 'GET', headers: { authorization: `Bearer ${ALICE}` }, params: {}, cookie: () => undefined }, origin, host: 'app.dozor.dev' });
+      hub.accept(native, { auth: { method: 'GET', headers: { authorization: `Bearer ${ALICE}` }, params: {}, cookie: () => undefined }, origin, host: 'app.dozor.run' });
       await flush();
       expect(native.closedWith).toBeNull();
       expect(native.listenerCount('message')).toBe(1);
@@ -194,7 +194,7 @@ describe('authentication on connect', () => {
 
   it('a message sent before the authentication finished is handled after it, in order', async () => {
     const client = new FakeClient();
-    hub.accept(client, { auth: { method: 'GET', headers: { 'x-user': ALICE }, params: {}, cookie: () => undefined }, origin: 'https://app.dozor.dev', host: 'app.dozor.dev' });
+    hub.accept(client, { auth: { method: 'GET', headers: { 'x-user': ALICE }, params: {}, cookie: () => undefined }, origin: 'https://app.dozor.run', host: 'app.dozor.run' });
     client.text({ type: 'subscribe', org_id: ORG_A, env_ids: [A_PROD] });
     await flush();
     hub.dispatch({ kind: 'event', event: ev(ORG_A, A_PROD) });
@@ -320,7 +320,7 @@ describe('session ended and access races', () => {
       return result;
     };
     const client = new FakeClient();
-    hub.accept(client, { auth: { method: 'GET', headers: { 'x-user': ALICE }, params: {}, cookie: () => undefined }, origin: 'https://app.dozor.dev', host: 'app.dozor.dev' });
+    hub.accept(client, { auth: { method: 'GET', headers: { 'x-user': ALICE }, params: {}, cookie: () => undefined }, origin: 'https://app.dozor.run', host: 'app.dozor.run' });
     await flush();
     access.signedOut.add(ALICE);
     hub.dispatch({ kind: 'session', userId: ALICE });
@@ -689,20 +689,20 @@ describe('timers', () => {
 
 describe('originAllowed', () => {
   it('same host by default, an explicit list otherwise; no origin, "null" and garbage are refused', () => {
-    expect(originAllowed('same-host', 'https://app.dozor.dev', 'app.dozor.dev')).toBe(true);
-    expect(originAllowed('same-host', 'https://app.dozor.dev:8443', 'app.dozor.dev:8443')).toBe(true);
+    expect(originAllowed('same-host', 'https://app.dozor.run', 'app.dozor.run')).toBe(true);
+    expect(originAllowed('same-host', 'https://app.dozor.run:8443', 'app.dozor.run:8443')).toBe(true);
     // the scheme counts: a page on plain http (or another port) of the same host is another origin
-    expect(originAllowed('same-host', 'http://app.dozor.dev', 'app.dozor.dev')).toBe(false);
-    expect(originAllowed('same-host', 'https://app.dozor.dev:8443', 'app.dozor.dev')).toBe(false);
+    expect(originAllowed('same-host', 'http://app.dozor.run', 'app.dozor.run')).toBe(false);
+    expect(originAllowed('same-host', 'https://app.dozor.run:8443', 'app.dozor.run')).toBe(false);
     expect(originAllowed('same-host', 'http://127.0.0.1:5173', '127.0.0.1:5173')).toBe(true);
     expect(originAllowed('same-host', 'http://localhost:5173', 'localhost:5173')).toBe(true);
-    expect(originAllowed('same-host', 'https://app.dozor.dev', 'app.dozor.dev/evil')).toBe(false);
-    expect(originAllowed('same-host', 'https://evil.example', 'app.dozor.dev')).toBe(false);
-    expect(originAllowed('same-host', undefined, 'app.dozor.dev')).toBe(false);
-    expect(originAllowed('same-host', 'null', 'app.dozor.dev')).toBe(false);
-    expect(originAllowed('same-host', 'not a url', 'app.dozor.dev')).toBe(false);
-    expect(originAllowed('same-host', 'https://app.dozor.dev', undefined)).toBe(false);
-    expect(originAllowed(['https://dozor.dev'], 'https://dozor.dev', 'api.internal')).toBe(true);
-    expect(originAllowed(['https://dozor.dev'], 'https://app.dozor.dev', 'app.dozor.dev')).toBe(false);
+    expect(originAllowed('same-host', 'https://app.dozor.run', 'app.dozor.run/evil')).toBe(false);
+    expect(originAllowed('same-host', 'https://evil.example', 'app.dozor.run')).toBe(false);
+    expect(originAllowed('same-host', undefined, 'app.dozor.run')).toBe(false);
+    expect(originAllowed('same-host', 'null', 'app.dozor.run')).toBe(false);
+    expect(originAllowed('same-host', 'not a url', 'app.dozor.run')).toBe(false);
+    expect(originAllowed('same-host', 'https://app.dozor.run', undefined)).toBe(false);
+    expect(originAllowed(['https://dozor.run'], 'https://dozor.run', 'api.internal')).toBe(true);
+    expect(originAllowed(['https://dozor.run'], 'https://app.dozor.run', 'app.dozor.run')).toBe(false);
   });
 });

@@ -66,11 +66,11 @@ describe('source hygiene', () => {
     }
   });
 
-  it('ships no script and names no external host other than dozor.dev', () => {
+  it('ships no script and names no external host other than dozor.run', () => {
     for (const file of files(srcDir, /\.(astro|ts|css)$/).filter((f) => !f.endsWith('.test.ts') && !/[\\/]test[\\/]/.test(f))) {
       const text = readFileSync(file, 'utf8');
       expect(text, file).not.toMatch(/<script/i);
-      for (const match of text.matchAll(/https?:\/\/[^\s"'`)}/]+/g)) expect(match[0], file).toMatch(/^https?:\/\/(?:dozor\.dev|localhost:3000)$/);
+      for (const match of text.matchAll(/https?:\/\/[^\s"'`)}/]+/g)) expect(match[0], file).toMatch(/^https?:\/\/(?:dozor\.run|localhost:3000)$/);
     }
   });
 });

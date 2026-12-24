@@ -105,7 +105,7 @@ export function CompanyStep({ source, onDone }: { source: OnboardingSource; onDo
         <Field label={t('companyAddress')} hint={t('companyAddressHint')}>
           {(control) => (
             <output id={control.id} aria-describedby={control['aria-describedby']} className="ob-address">
-              <span className="dz-text-muted">dozor.dev/</span>
+              <span className="dz-text-muted">app.dozor.run/</span>
               {slug === '' ? <span className="dz-text-muted">{t('companyAddressNone')}</span> : slug}
             </output>
           )}

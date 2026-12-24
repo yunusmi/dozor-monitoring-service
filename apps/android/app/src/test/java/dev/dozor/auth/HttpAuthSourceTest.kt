@@ -24,7 +24,7 @@ class HttpAuthSourceTest {
         val t = FakeTransport { reply(200, SESSION_JSON) }
         val outcome = source(t).login("a@b.test", "pw")
         assertTrue(outcome is LoginOutcome.Authenticated)
-        assertEquals("https://ru.dozor.dev/api/v1/auth/login", t.requests.single().url)
+        assertEquals("https://app.dozor.run/api/v1/auth/login", t.requests.single().url)
         assertFalse(t.requests.single().headers.containsKey("Authorization"))
     }
 
@@ -177,13 +177,13 @@ class HttpAuthSourceTest {
     fun logoutGoesToTheRegionOfTheEndedSessionNotTheDefaultOne() = runBlocking {
         val t = FakeTransport { reply(204) }
         source(t).logout("r1", "eu") // the source's default config is RU
-        assertEquals("https://eu.dozor.dev/api/v1/auth/logout", t.requests.single().url)
+        assertEquals("https://app.dozor.run/api/v1/auth/logout", t.requests.single().url)
     }
 
     @Test
     fun logoutWithoutARegionUsesTheDefaultConfig() = runBlocking {
         val t = FakeTransport { reply(204) }
         source(t).logout("r1")
-        assertEquals("https://ru.dozor.dev/api/v1/auth/logout", t.requests.single().url)
+        assertEquals("https://app.dozor.run/api/v1/auth/logout", t.requests.single().url)
     }
 }

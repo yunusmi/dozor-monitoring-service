@@ -73,8 +73,8 @@ describe('source hygiene', () => {
   });
 
   it('mentions no external host: CDN fonts, icon fonts, trackers, @import, URLs inside expressions', () => {
-    // dozor.dev and example.com appear only in docs samples and the default origin.
-    const allowedHost = /^https?:\/\/(?:dozor\.dev|(?:stage\.)?gateway\.example\.com)$/;
+    // dozor.run and example.com appear only in docs samples and the default origin.
+    const allowedHost = /^https?:\/\/(?:(?:app\.)?dozor\.run|(?:stage\.)?gateway\.example\.com)$/;
     const sources = files(srcDir, /\.(astro|ts|css)$/).filter((file) => !file.endsWith('.test.ts'));
     for (const file of sources) {
       const text = readFileSync(file, 'utf8');
@@ -90,8 +90,8 @@ describe('built site', () => {
     const out = mkdtempSync(join(tmpdir(), 'dozor-site-'));
     // Pin the public origins (process env wins over a local env file) so the assertions below do not depend on the machine.
     const saved = { app: process.env['PUBLIC_APP_URL'], site: process.env['PUBLIC_SITE_URL'] };
-    process.env['PUBLIC_APP_URL'] = 'https://dozor.dev';
-    process.env['PUBLIC_SITE_URL'] = 'https://dozor.dev';
+    process.env['PUBLIC_APP_URL'] = '';
+    process.env['PUBLIC_SITE_URL'] = '';
     try {
       await build({ root: join(srcDir, '..'), outDir: out, logLevel: 'silent' });
       const pages: Record<string, { lang: string; path: string }> = {
@@ -102,6 +102,8 @@ describe('built site', () => {
       };
       for (const [file, expected] of Object.entries(pages)) {
         const html = readFileSync(join(out, file), 'utf8');
+        expect(html, file).toContain('href="https://app.dozor.run/');
+        expect(html, file).toContain('<link rel="canonical" href="https://dozor.run/');
         expect(html, file).toContain(`<html lang="${expected.lang}"`);
         expect(html, file).toMatch(new RegExp(`<link rel="canonical" href="https://[^"/]+${expected.path}"`));
         expect(html, file).toMatch(/hreflang="ru" href="https:\/\/[^"/]+\/(?:docs\/api\/)?"/);
@@ -113,9 +115,9 @@ describe('built site', () => {
         expect(html, file).toMatch(/<meta name="twitter:image" content="https:\/\/[^"/]+\/og-image-1200x630\.png"/);
         expect(html, file).toContain('class="dz-brand dz-logo dz-brand-theme"');
         for (const asset of ['favicon.ico', 'apple-touch-icon.png', 'og-image-1200x630.png']) expect(existsSync(join(out, asset)), asset).toBe(true);
-        // every absolute URL outside canonical/alternate links must be a dozor.dev link (app and sign-in buttons)
+        // every absolute URL outside canonical/alternate links must be a dozor.run link (app and sign-in buttons)
         const rest = html.replace(/<link rel="(?:canonical|alternate)"[^>]*>/g, '');
-        for (const match of rest.matchAll(/(?:src|href|action)="(https?:\/\/[^"]+)"/g)) expect(match[1], file).toMatch(/^https:\/\/dozor\.dev(?:\/|$)/);
+        for (const match of rest.matchAll(/(?:src|href|action)="(https?:\/\/[^"]+)"/g)) expect(match[1], file).toMatch(/^https:\/\/(?:app\.)?dozor\.run(?:\/|$)/);
         expect(html, file).not.toMatch(/<script[^>]+src="https?:/);
       }
       for (const css of files(out, /\.css$/)) expect(readFileSync(css, 'utf8'), css).not.toMatch(/https?:\/\//);

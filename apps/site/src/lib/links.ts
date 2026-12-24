@@ -2,13 +2,11 @@
 // env mode does not drop them.
 //  - PUBLIC_APP_URL: where the product app lives; the sign-in and sign-up buttons point at it.
 //  - PUBLIC_SITE_URL: origin of this marketing site, used for canonical and hreflang links.
-// The spec fixes only the production host, dozor.dev (CONTEXT.md); whether the site and the app share it is not decided, so both
-// default to it. Update the default when the owner settles the hosts.
-const DEFAULT_ORIGIN = 'https://dozor.dev';
+const DEFAULT_ORIGINS = { PUBLIC_APP_URL: 'https://app.dozor.run', PUBLIC_SITE_URL: 'https://dozor.run' };
 
 function origin(name: 'PUBLIC_APP_URL' | 'PUBLIC_SITE_URL'): string {
   const configured: unknown = import.meta.env[name];
-  const value = typeof configured === 'string' && configured.trim() !== '' ? configured.trim() : DEFAULT_ORIGIN;
+  const value = typeof configured === 'string' && configured.trim() !== '' ? configured.trim() : DEFAULT_ORIGINS[name];
   return value.replace(/\/+$/, '');
 }
 

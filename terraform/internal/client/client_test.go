@@ -355,15 +355,15 @@ func TestATransportErrorIsRetriedAndNamesNoToken(t *testing.T) {
 
 func TestEndpoints(t *testing.T) {
 	good := map[string]string{
-		"https://dozor.dev":       "https://dozor.dev",
-		"https://dozor.dev/":      "https://dozor.dev",
-		" https://eu.dozor.dev ":  "https://eu.dozor.dev",
-		"https://dozor.dev:8443":  "https://dozor.dev:8443",
-		"http://127.0.0.1:3000":   "http://127.0.0.1:3000",
-		"http://localhost:3000":   "http://localhost:3000",
-		"http://[::1]:3000":       "http://[::1]:3000",
-		"HTTPS://DOZOR.DEV":       "https://DOZOR.DEV",
-		"http://127.10.0.1:3000/": "http://127.10.0.1:3000",
+		"https://app.dozor.run":       "https://app.dozor.run",
+		"https://app.dozor.run/":      "https://app.dozor.run",
+		" https://self.example.test ": "https://self.example.test",
+		"https://app.dozor.run:8443":  "https://app.dozor.run:8443",
+		"http://127.0.0.1:3000":       "http://127.0.0.1:3000",
+		"http://localhost:3000":       "http://localhost:3000",
+		"http://[::1]:3000":           "http://[::1]:3000",
+		"HTTPS://DOZOR.RUN":           "https://DOZOR.RUN",
+		"http://127.10.0.1:3000/":     "http://127.10.0.1:3000",
 	}
 	for in, want := range good {
 		u, err := ParseEndpoint(in)
@@ -372,8 +372,8 @@ func TestEndpoints(t *testing.T) {
 		}
 	}
 	bad := []string{
-		"", "dozor.dev", "http://dozor.dev", "http://10.0.0.1", "ftp://dozor.dev", "https://dozor.dev/api/v1", "https://dozor.dev?x=1",
-		"https://dozor.dev#x", "https://user:pass@dozor.dev", "https://", "//dozor.dev", "https://dozor.dev/?", "javascript:alert(1)",
+		"", "dozor.run", "http://dozor.run", "http://10.0.0.1", "ftp://dozor.run", "https://app.dozor.run/api/v1", "https://app.dozor.run?x=1",
+		"https://app.dozor.run#x", "https://user:pass@dozor.run", "https://", "//dozor.run", "https://app.dozor.run/?", "javascript:alert(1)",
 		"http://localhost.evil.example", "http://127.0.0.1.nip.io",
 	}
 	for _, in := range bad {
@@ -397,10 +397,10 @@ func TestTokens(t *testing.T) {
 	if err := CheckToken(strings.Repeat("a", MaxTokenLength)); err != nil {
 		t.Fatalf("exactly the maximum: %v", err)
 	}
-	if _, err := New(Config{Endpoint: "https://dozor.dev", Token: ""}); err == nil {
+	if _, err := New(Config{Endpoint: "https://app.dozor.run", Token: ""}); err == nil {
 		t.Fatal("a client without a token")
 	}
-	if _, err := New(Config{Endpoint: "http://dozor.dev", Token: testToken}); err == nil {
+	if _, err := New(Config{Endpoint: "http://dozor.run", Token: testToken}); err == nil {
 		t.Fatal("a token over plain http")
 	}
 }
@@ -443,7 +443,7 @@ func TestARedirectIsNeverFollowedAndTheTokenNeverLeaves(t *testing.T) {
 
 func TestTheGivenHTTPClientIsNotChanged(t *testing.T) {
 	given := &http.Client{Timeout: time.Second}
-	if _, err := New(Config{Endpoint: "https://dozor.dev", Token: testToken, HTTPClient: given}); err != nil {
+	if _, err := New(Config{Endpoint: "https://app.dozor.run", Token: testToken, HTTPClient: given}); err != nil {
 		t.Fatal(err)
 	}
 	if given.CheckRedirect != nil {

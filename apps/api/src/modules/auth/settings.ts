@@ -196,7 +196,7 @@ function smtpOf(env: Readonly<Record<string, string | undefined>>): SmtpSettings
   const host = url.hostname.replace(/^\[|\]$/g, '');
   const port = url.port === '' ? (url.protocol === 'smtps:' ? 465 : 587) : Number(url.port);
   const tlsMode = url.protocol === 'smtps:' ? 'tls' : LOOPBACK.has(host) || host.startsWith('127.') ? 'plain-loopback' : 'starttls';
-  const from = (env['MAIL_FROM'] ?? '').trim() || 'no-reply@dozor.dev';
+  const from = (env['MAIL_FROM'] ?? '').trim() || 'no-reply@dozor.run';
   return {
     host,
     port,

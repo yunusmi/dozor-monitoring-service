@@ -274,7 +274,7 @@ describe('public document: every token-callable endpoint, nothing else', () => {
 
   it('describes the base URL and the error shape', () => {
     expect(PUBLIC['openapi']).toBe('3.1.0');
-    expect(PUBLIC['servers']).toEqual([{ url: 'https://dozor.dev/api/v1' }]);
+    expect(PUBLIC['servers']).toEqual([{ url: 'https://app.dozor.run/api/v1' }]);
     const err = members(members(members(PUBLIC['components'])['schemas'])['ErrorResponse']);
     expect(resolve(PUBLIC, err)).toEqual(open(strip(z.toJSONSchema(ErrorResponseTolerant, { io: 'output', target: 'draft-2020-12' }))));
     const responses = members(members(PUBLIC['components'])['responses']);
@@ -291,7 +291,7 @@ describe('full document', () => {
   });
   it('the public status endpoints keep their own server', () => {
     const status = members(members(FULL['paths'])['/{page}/status']);
-    expect(status['servers']).toEqual([{ url: 'https://dozor.dev/public/v1' }]);
+    expect(status['servers']).toEqual([{ url: 'https://app.dozor.run/public/v1' }]);
   });
   it('keeps the sessions and the other schemes', () => {
     expect(Object.keys(members(members(FULL['components'])['securitySchemes'])).sort()).toEqual(['agentBearer', 'apiToken', 'sessionCookie', 'userBearer']);
@@ -410,11 +410,11 @@ describe('determinism', () => {
     walk(JSON.parse(canonicalJson(PUBLIC)) as Json);
   });
   it('options change what they say: origin and version; a path in the origin is refused', () => {
-    const d = buildOpenApiDocument({ audience: 'public', origin: 'https://eu.dozor.dev', version: '9.9.9' });
-    expect(d['servers']).toEqual([{ url: 'https://eu.dozor.dev/api/v1' }]);
+    const d = buildOpenApiDocument({ audience: 'public', origin: 'https://self.example.test', version: '9.9.9' });
+    expect(d['servers']).toEqual([{ url: 'https://self.example.test/api/v1' }]);
     expect(members(d['info'])['version']).toBe('9.9.9');
-    expect(() => buildOpenApiDocument({ audience: 'public', origin: 'https://dozor.dev/x' })).toThrow();
-    expect(() => buildOpenApiDocument({ audience: 'public', origin: 'dozor.dev' })).toThrow();
+    expect(() => buildOpenApiDocument({ audience: 'public', origin: 'https://app.dozor.run/x' })).toThrow();
+    expect(() => buildOpenApiDocument({ audience: 'public', origin: 'dozor.run' })).toThrow();
   });
 });
 

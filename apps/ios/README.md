@@ -83,7 +83,7 @@ Follow-up: `dozor://` links open the app but are not routed to a tab.
   `NSAppTransportSecurity/NSAllowsLocalNetworking = true`, in any other configuration it removes the key. Check after a Release build:
   `/usr/libexec/PlistBuddy -c "Print :NSAppTransportSecurity" <Dozor.app>/Info.plist` must fail.
   The app code also refuses plain http outside debug builds (`APIClient.allowInsecureHTTP`).
-- The M1 screen lets you choose dozor.dev (region ru/eu) or an own server address.
+- The M1 screen lets you choose app.dozor.run (region ru/eu) or an own server address.
 
 ## Demo mode (no backend)
 
@@ -92,9 +92,9 @@ and an in-memory keychain. Password for all demo accounts: `demo-password-123`.
 
 | Email | Behaviour |
 |---|---|
-| `demo@dozor.dev` | signs in directly |
-| `mfa@dozor.dev` | asks for the second factor: TOTP `123456`, backup codes `backup-0001`, `backup-0002` (single use) |
-| `new@dozor.dev` | unverified: sign-in leads to the email code step, code `123456` |
+| `demo@dozor.test` | signs in directly |
+| `mfa@dozor.test` | asks for the second factor: TOTP `123456`, backup codes `backup-0001`, `backup-0002` (single use) |
+| `new@dozor.test` | unverified: sign-in leads to the email code step, code `123456` |
 
 Sign-up with any new email, a password of 12+ characters and code `123456` also works in demo mode.
 

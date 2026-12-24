@@ -47,7 +47,7 @@ func TestConfiguration(t *testing.T) {
 		{"empty token", nil, map[string]any{"endpoint": api.server.URL, "api_token": ""}, "api_token"},
 		{"a token with a line break", nil, map[string]any{"endpoint": api.server.URL, "api_token": "dz_ci_x\r\nX-Evil: 1"}, "api_token"},
 		{"plain http to another host", nil, map[string]any{"endpoint": "http://dozor.example", "api_token": fakeToken}, "endpoint"},
-		{"a path", nil, map[string]any{"endpoint": "https://dozor.dev/api/v1", "api_token": fakeToken}, "endpoint"},
+		{"a path", nil, map[string]any{"endpoint": "https://app.dozor.run/api/v1", "api_token": fakeToken}, "endpoint"},
 		{"unknown endpoint", nil, map[string]any{"endpoint": unknown, "api_token": fakeToken}, "endpoint"},
 		{"unknown token", nil, map[string]any{"endpoint": api.server.URL, "api_token": unknown}, "api_token"},
 	}

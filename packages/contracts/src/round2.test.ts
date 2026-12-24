@@ -207,10 +207,10 @@ describe('B5: rights', () => {
 
 describe('B6: two regional contours', () => {
   it('a region maps to its own host for REST, public API, WebSocket and the agent', () => {
-    expect(REGION_HOSTS).toEqual({ ru: 'ru.dozor.dev', eu: 'eu.dozor.dev' });
-    expect(regionEndpoints('ru')).toEqual({ origin: 'https://ru.dozor.dev', api: 'https://ru.dozor.dev/api/v1', publicApi: 'https://ru.dozor.dev/public/v1', ws: 'wss://ru.dozor.dev/ws', agent: 'wss://ru.dozor.dev/agent' });
-    expect(regionEndpoints('eu').ws).toBe('wss://eu.dozor.dev/ws');
-    expect(regionEndpoints('eu').agent).toBe('wss://eu.dozor.dev/agent');
+    expect(REGION_HOSTS).toEqual({ ru: 'app.dozor.run', eu: 'app.dozor.run' });
+    expect(regionEndpoints('ru')).toEqual({ origin: 'https://app.dozor.run', api: 'https://app.dozor.run/api/v1', publicApi: 'https://app.dozor.run/public/v1', ws: 'wss://app.dozor.run/ws', agent: 'wss://app.dozor.run/agent' });
+    expect(regionEndpoints('eu').ws).toBe('wss://app.dozor.run/ws');
+    expect(regionEndpoints('eu').agent).toBe('wss://app.dozor.run/agent');
   });
 });
 

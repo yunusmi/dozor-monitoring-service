@@ -31,10 +31,10 @@ DOZOR_SITE_PORT=
 # Подсеть не должна пересекаться с другими сетями сервера. Постоянные адреса в ней: .1 шлюз Docker (с него приходит ваш прокси на
 # этом сервере), .10 web, .11 status, .12 admin, .20 proxy (Caddy). Сеть баз (backend) внутренняя, её подсеть выбирает Docker.
 DOZOR_FRONT_PREFIX=
-# Сборка лендинга (профиль site): адрес панели для кнопок «Войти» и «Регистрация», например https://app.example.ru. Пусто: https://dozor.dev.
+# Сборка лендинга (профиль site): адрес панели для кнопок «Войти» и «Регистрация», например https://app.example.ru. Пусто: https://dozor.run.
 # Действует только на ./dozor.sh build; образы из CI берут его из переменной репозитория PUBLIC_APP_URL (README.md, «Образы из CI»).
 PUBLIC_APP_URL=
-# Сборка лендинга: собственный адрес сайта (canonical и hreflang), например https://example.ru. Пусто: https://dozor.dev.
+# Сборка лендинга: собственный адрес сайта (canonical и hreflang), например https://example.ru. Пусто: https://dozor.run.
 # Как и PUBLIC_APP_URL, только для ./dozor.sh build; в CI — переменная репозитория PUBLIC_SITE_URL.
 PUBLIC_SITE_URL=
 
@@ -93,7 +93,7 @@ TRUSTED_PROXIES=
 # Почта API (регистрация по коду, сброс пароля, письма подписчикам): smtps://логин:пароль@smtp.example.ru:465 или
 # smtp://логин:пароль@smtp.example.ru:587 (STARTTLS). Без неё первую учётную запись не создать: код подтверждения приходит письмом.
 SMTP_URL=
-# Адрес отправителя писем API, например no-reply@example.ru. Пусто: no-reply@dozor.dev.
+# Адрес отправителя писем API, например no-reply@example.ru. Пусто: no-reply@dozor.run.
 MAIL_FROM=
 # Почта worker (оповещения, приглашения, письма подписчикам): сервер SMTP, например smtp.example.ru.
 SMTP_HOST=

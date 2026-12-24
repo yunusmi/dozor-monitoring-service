@@ -6,16 +6,16 @@ final class FakeSourceTests: XCTestCase {
 
     func testPlainLoginGivesSessionWithTokens() async throws {
         let fake: FakeDozorSource = FakeDozorSource()
-        let outcome: LoginOutcome = try await fake.login(email: "Demo@Dozor.dev ", password: pw)
+        let outcome: LoginOutcome = try await fake.login(email: "Demo@Dozor.run ", password: pw)
         guard case .session(let response) = outcome else { return XCTFail("expected a session") }
-        XCTAssertEqual(response.user.email, "demo@dozor.dev")
+        XCTAssertEqual(response.user.email, "demo@dozor.test")
         XCTAssertNotNil(response.tokens)
     }
 
     func testWrongPasswordIsInvalidCredentials() async {
         let fake: FakeDozorSource = FakeDozorSource()
         do {
-            _ = try await fake.login(email: "demo@dozor.dev", password: "nope")
+            _ = try await fake.login(email: "demo@dozor.test", password: "nope")
             XCTFail("expected an error")
         } catch {
             XCTAssertEqual((error as? APIError)?.code, "invalid_credentials")
@@ -24,7 +24,7 @@ final class FakeSourceTests: XCTestCase {
 
     func testMfaFlowWithTotpAndSingleUseBackupCode() async throws {
         let fake: FakeDozorSource = FakeDozorSource()
-        guard case .mfaRequired(let ticket) = try await fake.login(email: "mfa@dozor.dev", password: pw) else { return XCTFail("expected mfa") }
+        guard case .mfaRequired(let ticket) = try await fake.login(email: "mfa@dozor.test", password: pw) else { return XCTFail("expected mfa") }
         do {
             _ = try await fake.submitMfa(ticket: ticket, factor: .totp("000000"))
             XCTFail("expected an error")
@@ -43,27 +43,27 @@ final class FakeSourceTests: XCTestCase {
 
     func testSignupThenVerifyEmail() async throws {
         let fake: FakeDozorSource = FakeDozorSource()
-        try await fake.signup(email: "fresh@dozor.dev", password: "a-long-enough-password")
+        try await fake.signup(email: "fresh@dozor.test", password: "a-long-enough-password")
         do {
-            _ = try await fake.login(email: "fresh@dozor.dev", password: "a-long-enough-password")
+            _ = try await fake.login(email: "fresh@dozor.test", password: "a-long-enough-password")
             XCTFail("unverified account must not log in")
         } catch {
             XCTAssertEqual((error as? APIError)?.code, "email_not_verified")
         }
-        let response: SessionResponse = try await fake.verifyEmail(email: "fresh@dozor.dev", code: "123456")
-        XCTAssertEqual(response.user.email, "fresh@dozor.dev")
+        let response: SessionResponse = try await fake.verifyEmail(email: "fresh@dozor.test", code: "123456")
+        XCTAssertEqual(response.user.email, "fresh@dozor.test")
     }
 
     func testSignupRejectsTakenEmailAndWeakPassword() async {
         let fake: FakeDozorSource = FakeDozorSource()
         do {
-            try await fake.signup(email: "demo@dozor.dev", password: "a-long-enough-password")
+            try await fake.signup(email: "demo@dozor.test", password: "a-long-enough-password")
             XCTFail("expected email_taken")
         } catch {
             XCTAssertEqual((error as? APIError)?.code, "email_taken")
         }
         do {
-            try await fake.signup(email: "x@dozor.dev", password: "short")
+            try await fake.signup(email: "x@dozor.test", password: "short")
             XCTFail("expected password_weak")
         } catch {
             XCTAssertEqual((error as? APIError)?.code, "password_weak")
@@ -97,7 +97,7 @@ final class SessionManagerTests: XCTestCase {
     }
 
     private func signInResponse(_ fake: FakeDozorSource) async throws -> SessionResponse {
-        guard case .session(let response) = try await fake.login(email: "demo@dozor.dev", password: FakeDozorSource.demoPassword) else {
+        guard case .session(let response) = try await fake.login(email: "demo@dozor.test", password: FakeDozorSource.demoPassword) else {
             throw APIError.invalidResponse
         }
         return response
@@ -298,7 +298,7 @@ final class AuthViewModelTests: XCTestCase {
         let fake: FakeDozorSource = FakeDozorSource()
         await fake.setNextError(.offline)
         let vm: AuthViewModel = makeVM(fake)
-        vm.email = "demo@dozor.dev"
+        vm.email = "demo@dozor.test"
         vm.password = "wrong-password-1"
         await vm.signIn()
         await vm.signIn()
@@ -314,7 +314,7 @@ final class AuthViewModelTests: XCTestCase {
         // Sign-up succeeds, then the same input is submitted again (back to the form): it must be a new action with a new key.
         let fake: FakeDozorSource = FakeDozorSource()
         let vm: AuthViewModel = makeVM(fake)
-        vm.email = "fresh@dozor.dev"
+        vm.email = "fresh@dozor.test"
         vm.password = "a-long-enough-password"
         await vm.signUp()
         await vm.signUp()
@@ -326,7 +326,7 @@ final class AuthViewModelTests: XCTestCase {
     func testKeyIsDroppedAfterDefiniteClientError() async {
         let fake: FakeDozorSource = FakeDozorSource()
         let vm: AuthViewModel = makeVM(fake)
-        vm.email = "demo@dozor.dev"
+        vm.email = "demo@dozor.test"
         vm.password = "wrong-password-1"
         await vm.signIn() // 401 invalid_credentials: a definite answer
         await vm.signIn()

@@ -23,7 +23,7 @@ const (
 )
 
 // DefaultEndpoint is the origin of the API when neither the attribute nor DOZOR_ENDPOINT is set.
-const DefaultEndpoint = "https://dozor.dev"
+const DefaultEndpoint = "https://app.dozor.run"
 
 // TypeName is the prefix of every resource (`dozor_service`).
 const TypeName = "dozor"
@@ -56,7 +56,7 @@ func (p *dozorProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp
 		Attributes: map[string]schema.Attribute{
 			"endpoint": schema.StringAttribute{
 				Optional: true,
-				Description: "Origin of the API of the region of the company, without a path (https://dozor.dev). https, or http on " +
+				Description: "Origin of the API of the region of the company, without a path (https://app.dozor.run). https, or http on " +
 					"a loopback host. Default: the environment variable " + EnvEndpoint + ", else " + DefaultEndpoint + ".",
 			},
 			"api_token": schema.StringAttribute{

@@ -140,7 +140,7 @@ describe('the process mailer', () => {
     expect(JSON.stringify(config)).not.toContain(PASSWORD);
     expect(mailDomain('a@b.example')).toBe('b.example');
     expect(mailDomain('nobody')).toBe('nobody');
-    expect(mailDomain('nobody@')).toBe('dozor.dev');
+    expect(mailDomain('nobody@')).toBe('dozor.run');
   });
 
   it('T-446: the one number of mailer sends lives here; sign-in takes the same one, not a copy', () => {

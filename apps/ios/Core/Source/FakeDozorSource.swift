@@ -2,9 +2,9 @@ import Foundation
 
 /// In-memory backend for previews, tests and the demo mode. Mirrors the server rules that matter to the UI.
 /// Demo accounts (password for all: `demo-password-123`):
-///   demo@dozor.dev   plain account
-///   mfa@dozor.dev    asks for the second factor; TOTP `123456`, backup codes `backup-0001`, `backup-0002` (single use)
-///   new@dozor.dev    unverified: login answers email_not_verified; the email code is `123456`
+///   demo@dozor.test   plain account
+///   mfa@dozor.test    asks for the second factor; TOTP `123456`, backup codes `backup-0001`, `backup-0002` (single use)
+///   new@dozor.test    unverified: login answers email_not_verified; the email code is `123456`
 actor FakeDozorSource: DozorSource {
     static let demoPassword: String = "demo-password-123"
     static let validCode: String = "123456"
@@ -37,7 +37,7 @@ actor FakeDozorSource: DozorSource {
 
     // Services, on-call and profile (demo data in `+ Demo` below).
     static let demoOrgMembers: [OrgMember] = [
-        OrgMember(userID: "00000000-0000-4000-8000-000000000001", email: "demo@dozor.dev", name: nil),
+        OrgMember(userID: "00000000-0000-4000-8000-000000000001", email: "demo@dozor.test", name: nil),
         OrgMember(userID: "00000000-0000-4000-8000-000000000002", email: "mark@padelapp.club", name: "Марк Лебедев"),
         OrgMember(userID: "00000000-0000-4000-8000-000000000003", email: "igor@padelapp.club", name: "Игорь Савин"),
         OrgMember(userID: "00000000-0000-4000-8000-000000000004", email: "anna@padelapp.club", name: "Аня Ковалёва")
@@ -50,7 +50,7 @@ actor FakeDozorSource: DozorSource {
     private var silenceBodies: [String: (serviceID: String, plan: SilencePlan)] = [:]
     private(set) var swapRequests: [SwapRequest] = []
     private var swapReplies: [String: SwapRequest] = [:]
-    private(set) var meState: Me = Me(id: "00000000-0000-4000-8000-000000000001", email: "demo@dozor.dev", name: nil, locale: "ru", timezone: "Europe/Moscow", mfaEnabled: false)
+    private(set) var meState: Me = Me(id: "00000000-0000-4000-8000-000000000001", email: "demo@dozor.test", name: nil, locale: "ru", timezone: "Europe/Moscow", mfaEnabled: false)
     private(set) var rulesState: [UserRule] = [
         UserRule(severity: "critical", steps: [NotificationStep(channel: "push", delaySeconds: 0)], quietHours: nil, onlyOnShift: true),
         UserRule(severity: "warning", steps: [NotificationStep(channel: "push", delaySeconds: 0)], quietHours: nil, onlyOnShift: true)
@@ -65,9 +65,9 @@ actor FakeDozorSource: DozorSource {
         self.incidents = seeded.incidents
         self.eventsByIncident = seeded.events
         self.accounts = [
-            "demo@dozor.dev": Account(password: FakeDozorSource.demoPassword, verified: true, mfaEnabled: false, backupCodes: []),
-            "mfa@dozor.dev": Account(password: FakeDozorSource.demoPassword, verified: true, mfaEnabled: true, backupCodes: ["backup-0001", "backup-0002"]),
-            "new@dozor.dev": Account(password: FakeDozorSource.demoPassword, verified: false, mfaEnabled: false, backupCodes: [])
+            "demo@dozor.test": Account(password: FakeDozorSource.demoPassword, verified: true, mfaEnabled: false, backupCodes: []),
+            "mfa@dozor.test": Account(password: FakeDozorSource.demoPassword, verified: true, mfaEnabled: true, backupCodes: ["backup-0001", "backup-0002"]),
+            "new@dozor.test": Account(password: FakeDozorSource.demoPassword, verified: false, mfaEnabled: false, backupCodes: [])
         ]
     }
 

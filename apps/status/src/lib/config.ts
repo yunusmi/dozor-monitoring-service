@@ -9,7 +9,7 @@ export const DEFAULT_API_URL = 'http://localhost:3000';
 export const PUBLIC_API_PREFIX = '/public/v1';
 
 /** The landing and product site (footer "Работает на Dozor"); the production host fixed by the handoff (CONTEXT.md). */
-export const DOZOR_SITE_URL = 'https://dozor.dev';
+export const DOZOR_SITE_URL = 'https://dozor.run';
 
 export class ConfigError extends Error {}
 

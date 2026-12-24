@@ -383,7 +383,7 @@ final class OnCallStoreTests: XCTestCase {
 
 @MainActor
 final class ProfileStoreTests: XCTestCase {
-    private let user: SessionUser = SessionUser(id: FakeDozorSource.demoUserID, email: "demo@dozor.dev", name: nil, locale: "ru", timezone: "Europe/Moscow")
+    private let user: SessionUser = SessionUser(id: FakeDozorSource.demoUserID, email: "demo@dozor.test", name: nil, locale: "ru", timezone: "Europe/Moscow")
 
     func testLoadFillsTheDraftsAndTheRules() async {
         let store: ProfileStore = ProfileStore(source: FakeDozorSource(), user: user, applyLanguage: { (_: String) in })

@@ -20,9 +20,9 @@ export interface SmtpTransport {
 
 export type MailerFactory = (config: MailerConfig) => Pick<Mailer, 'send' | 'close'>;
 
-/** The domain of the sender address; `dozor.dev` for an address without one (the settings refuse it anyway). */
+/** The domain of the sender address; `dozor.run` for an address without one (the settings refuse it anyway). */
 export function mailDomain(from: string): string {
-  return from.slice(from.indexOf('@') + 1) || 'dozor.dev';
+  return from.slice(from.indexOf('@') + 1) || 'dozor.run';
 }
 
 /** Re-exported from shares.ts (T-450), where the number and the shares of it are defined. */

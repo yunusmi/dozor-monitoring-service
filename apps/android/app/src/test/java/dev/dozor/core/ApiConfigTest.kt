@@ -20,8 +20,8 @@ class ApiConfigTest {
 
     @Test
     fun regionsMapToTheirHostsOverHttps() {
-        assertEquals("https://ru.dozor.dev", ApiConfig.forRegion(Region.RU).origin)
-        assertEquals("https://eu.dozor.dev", ApiConfig.forRegion(Region.EU).origin)
+        assertEquals("https://app.dozor.run", ApiConfig.forRegion(Region.RU).origin)
+        assertEquals("https://app.dozor.run", ApiConfig.forRegion(Region.EU).origin)
         assertFalse(ApiConfig.forRegion(Region.RU).isLocal)
     }
 
@@ -56,16 +56,16 @@ class ApiConfigTest {
 
     @Test
     fun blankLocalUrlMeansTheRegionOrigin() {
-        assertEquals("https://eu.dozor.dev", ApiConfig.of(Region.EU, null).origin)
-        assertEquals("https://ru.dozor.dev", ApiConfig.of(Region.RU, "  ").origin)
+        assertEquals("https://app.dozor.run", ApiConfig.of(Region.EU, null).origin)
+        assertEquals("https://app.dozor.run", ApiConfig.of(Region.RU, "  ").origin)
         assertEquals("http://10.0.2.2:3000", ApiConfig.of(Region.RU, "http://10.0.2.2:3000").origin)
     }
 
     @Test
     fun urlJoinsPathAndEncodesQuery() {
         val c = ApiConfig.forRegion(Region.RU)
-        assertEquals("https://ru.dozor.dev/api/v1/me", c.url("/api/v1/me"))
-        assertEquals("https://ru.dozor.dev/api/v1/x?a=b%20c&d=%26", c.url("/api/v1/x", linkedMapOf("a" to "b c", "d" to "&")))
+        assertEquals("https://app.dozor.run/api/v1/me", c.url("/api/v1/me"))
+        assertEquals("https://app.dozor.run/api/v1/x?a=b%20c&d=%26", c.url("/api/v1/x", linkedMapOf("a" to "b c", "d" to "&")))
     }
 
     @Test

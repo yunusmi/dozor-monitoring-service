@@ -67,8 +67,10 @@ dozor.debugApiBaseUrl=http://10.0.2.2:4000
 
 The build refuses any other value (the script checks it), and `ApiConfig.local` refuses any other host at runtime.
 Cleartext HTTP is allowed only for `10.0.2.2`, by `app/src/debug/res/xml/network_security_config.xml`. The file in
-`app/src/main/res/xml/` (used by release) allows no cleartext at all. `release` has no configurable URL: it talks to
-`https://ru.dozor.dev` or `https://eu.dozor.dev`, chosen by the region picker on the sign-in screen.
+`app/src/main/res/xml/` (used by release) allows no cleartext at all. A release uses only
+`https://app.dozor.run` for both region values. For a self-hosted build pin a single DNS name at build time with
+`-Pdozor.releaseHost=monitor.example.com` (HTTPS on 443). Use separate signing keys for a different server and a fresh install
+so that stored account data cannot cross installations. The sign-in region and a scanned QR cannot change the destination.
 
 ## Push (FCM, T-373)
 
@@ -524,7 +526,7 @@ carries `X-Dozor-Org`. Code: `profile/NotificationRules.kt`, `NotificationRulesV
   screen opens it.
 - 503 `unavailable` says that Telegram is not set up on this server. The demo fake answers so, unless a URL is set in a test.
 - The app cannot know whether Telegram is already linked, because no endpoint says so. The row always offers "Подключить".
-- "Сервер" shows the host of the session's API, for example `ru.dozor.dev` or `10.0.2.2:3000`.
+- "Сервер" shows the host of the session's API, for example `app.dozor.run` or `10.0.2.2:3000`.
 
 **M7, step 2 of 3 after sign-in.** Shown once per account and region on this phone (`OnboardingStore`, app-private preferences
 `dozor_onboarding`), after the company is resolved and before the shell.
@@ -599,7 +601,7 @@ the unused `Job` import of the repository is gone.
 
 ## QR sign-in (T-403, Q-126)
 `auth/Pairing.kt` checks the scanned `dozor://pair?code=…&server=…` (exact code shape, 1024 chars, 8 params; release takes only
-https://ru|eu.dozor.dev, debug only loopback/10.0.2.2; another server is refused with its host shown). `auth/QrScanner.kt` runs the
+https://app.dozor.run, debug only loopback/10.0.2.2; another server is refused with its host shown). `auth/QrScanner.kt` runs the
 Google code scanner (`play-services-code-scanner`, no camera permission, the manifest removes one). The confirmation screen shows
 the server before `POST /auth/pairing`; a scanned code lives 5 min locally (the payload has no `expires_at`). Tests:
 `test/.../auth/PairingTest`.

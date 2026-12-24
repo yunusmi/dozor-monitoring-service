@@ -50,7 +50,7 @@ class AlertsGraph(
     private val registrar: DeviceRegistrar,
     private val store: AlertPrefs,
     private val userId: () -> String?,
-    /** The API origin of the current session (or the region picked for sign-in), e.g. `https://ru.dozor.dev`. */
+    /** The API origin of the current session (or the region picked for sign-in), e.g. `https://app.dozor.run`. */
     private val origin: () -> String?,
     val clock: () -> Long = System::currentTimeMillis,
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),

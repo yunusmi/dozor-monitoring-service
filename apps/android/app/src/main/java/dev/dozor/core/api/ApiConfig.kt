@@ -1,12 +1,15 @@
 package dev.dozor.core.api
 
+import dev.dozor.BuildConfig
 import java.net.URI
 import java.net.URLEncoder
 
-/** The two independent regional contours (contracts: common/regions.ts). Users and data live in one region only. */
-enum class Region(val wire: String, val host: String) {
-    RU("ru", "ru.dozor.dev"),
-    EU("eu", "eu.dozor.dev");
+/** The region stays in account and queue keys. It no longer selects a network destination. */
+enum class Region(val wire: String) {
+    RU("ru"),
+    EU("eu");
+
+    val host: String get() = ApiConfig.PRODUCTION_HOST
 
     companion object {
         fun fromWire(value: String?): Region? = entries.firstOrNull { it.wire == value }
@@ -15,7 +18,7 @@ enum class Region(val wire: String, val host: String) {
 
 /**
  * The origin all requests go to. Two legal shapes only:
- *  - `https://<region host>`: release and every real build;
+ *  - `https://<pinned host>`: release and every real build;
  *  - `http://10.0.2.2:<port>`: the local backend as seen from the Android emulator (debug builds).
  * Anything else is rejected at construction, so a mistyped URL can never send tokens over cleartext to a foreign host.
  */
@@ -32,6 +35,7 @@ class ApiConfig private constructor(val origin: String, val isLocal: Boolean) {
     override fun toString(): String = "ApiConfig($origin)"
 
     companion object {
+        const val PRODUCTION_HOST = BuildConfig.PRODUCTION_HOST
         const val LOCAL_EMULATOR_HOST = "10.0.2.2"
 
         fun forRegion(region: Region): ApiConfig = ApiConfig("https://${region.host}", isLocal = false)
@@ -46,7 +50,7 @@ class ApiConfig private constructor(val origin: String, val isLocal: Boolean) {
             return ApiConfig("${uri.scheme}://${uri.host}$port", isLocal = true)
         }
 
-        /** [localBackendUrl] is blank in release builds: the origin then comes from the region. */
+        /** [localBackendUrl] is blank in release builds: the origin then uses the pinned host. */
         fun of(region: Region, localBackendUrl: String?): ApiConfig =
             if (localBackendUrl.isNullOrBlank()) forRegion(region) else local(localBackendUrl)
 

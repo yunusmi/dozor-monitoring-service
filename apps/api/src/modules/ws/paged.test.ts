@@ -123,7 +123,7 @@ function setup(params: { pages: 'rung' | 'planned' } = { pages: 'rung' }, maxWai
 
 async function subscribed(user: string, envIds: readonly string[], orgId = ORG): Promise<FakeClient> {
   const client = new FakeClient();
-  hub.accept(client, { auth: { method: 'GET', headers: { 'x-user': user }, params: {}, cookie: () => undefined }, origin: 'https://app.dozor.dev', host: 'app.dozor.dev' });
+  hub.accept(client, { auth: { method: 'GET', headers: { 'x-user': user }, params: {}, cookie: () => undefined }, origin: 'https://app.dozor.run', host: 'app.dozor.run' });
   await flush();
   client.text({ type: 'subscribe', org_id: orgId, env_ids: envIds });
   await flush();

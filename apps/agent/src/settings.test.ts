@@ -27,7 +27,7 @@ describe('settings', () => {
   it('connects to the gateway of the region and takes the token out of the environment', () => {
     const vars = env();
     const settings = loadSettings(vars, io());
-    expect(settings.url).toBe('wss://ru.dozor.dev/agent');
+    expect(settings.url).toBe('wss://app.dozor.run/agent');
     expect(settings.url).not.toContain(TOKEN);
     expect(settings.token.expose()).toBe(TOKEN);
     expect(vars.DOZOR_TOKEN).toBeUndefined();

@@ -194,7 +194,7 @@ describe('P1 custom domain', () => {
   it('pending: shows the CNAME target and the TXT proof of the page answer before any check (T-273); a missing record is a failure', async () => {
     const { source } = await open([pending]);
     await screen.findByText(`Ожидает проверки: создайте CNAME на ${CNAME_TARGET} и запись подтверждения TXT`);
-    expect(screen.getByText(/CNAME\s+status\.padelapp\.club\s+→\s+pages\.dozor\.dev/)).toBeTruthy();
+    expect(screen.getByText(/CNAME\s+status\.padelapp\.club\s+→\s+status\.dozor\.run/)).toBeTruthy();
     expect(screen.getByText(/^TXT\s+_dozor-verification\.status\.padelapp\.club\s+dozor-verification=demo-token$/)).toBeTruthy();
     expect(source.calls).not.toContain('verify');
     click(screen.getByRole('button', { name: 'Проверить домен' }));

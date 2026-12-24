@@ -13,7 +13,7 @@
 "auth.server.title" = "Dozor";
 "auth.server.tagline" = "Wakes you only when it really matters";
 "auth.server.kind" = "Server";
-"auth.server.cloud" = "dozor.dev";
+"auth.server.cloud" = "app.dozor.run";
 "auth.server.custom" = "Own server";
 "auth.server.region" = "Region";
 "region.ru" = "Russia";

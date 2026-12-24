@@ -22,7 +22,7 @@ sealed interface PairingTarget {
     /** The payload names the server of [region] (release builds): the sign-in picker switches to it before the request. */
     data class RegionServer(val region: Region) : PairingTarget
 
-    /** The payload names no server, or (debug builds) the local one: the request goes to the server this build already uses. */
+    /** The payload names no server or the pinned server of this build: the request goes to the server this build already uses. */
     data object CurrentServer : PairingTarget
 }
 
@@ -56,7 +56,7 @@ object PairingPayload {
 
     /**
      * [localBackend]: the build talks only to the local backend (debug). Then a `server` must be a loopback or emulator host
-     * (the API's PUBLIC_URL on a developer machine); in release it must be `https://<region host>` exactly.
+     * (the API's PUBLIC_URL on a developer machine); in release it must be `https://<pinned host>` exactly.
      */
     fun parse(raw: String?, localBackend: Boolean): PairingScan {
         if (raw == null || raw.isEmpty() || raw.length > MAX_LENGTH) return PairingScan.NotDozor
@@ -121,7 +121,8 @@ object PairingPayload {
         if (localBackend) {
             if (host in LOCAL_HOSTS) return PairingScan.Ready(code, PairingTarget.CurrentServer)
         } else if (scheme == "https" && (uri.port == -1 || uri.port == 443)) {
-            Region.entries.firstOrNull { it.host == host }?.let { return PairingScan.Ready(code, PairingTarget.RegionServer(it)) }
+            // Only the pinned host. Keep the account region selected by the user.
+            if (host == ApiConfig.PRODUCTION_HOST) return PairingScan.Ready(code, PairingTarget.CurrentServer)
         }
         return PairingScan.ForeignServer(shownHost(host, uri.port))
     }

@@ -12,9 +12,9 @@ import { components, status } from './test/fixtures';
 describe('custom domain routing helpers', () => {
   it('own hosts: STATUS_OWN_HOSTS, else the host of STATUS_PUBLIC_URL, else off', () => {
     expect(ownHosts({})).toBeNull();
-    expect([...(ownHosts({ STATUS_OWN_HOSTS: 'Status.Dozor.dev, status.dozor.dev.:443 ,' }) ?? [])]).toEqual(['status.dozor.dev']);
-    expect([...(ownHosts({ STATUS_PUBLIC_URL: 'https://status.dozor.dev:8443/x' }) ?? [])]).toEqual(['status.dozor.dev']);
-    expect([...(ownHosts({ STATUS_OWN_HOSTS: 'a.dozor.dev', STATUS_PUBLIC_URL: 'https://b.dozor.dev' }) ?? [])]).toEqual(['a.dozor.dev']);
+    expect([...(ownHosts({ STATUS_OWN_HOSTS: 'Status.Dozor.run, status.dozor.run.:443 ,' }) ?? [])]).toEqual(['status.dozor.run']);
+    expect([...(ownHosts({ STATUS_PUBLIC_URL: 'https://status.dozor.run:8443/x' }) ?? [])]).toEqual(['status.dozor.run']);
+    expect([...(ownHosts({ STATUS_OWN_HOSTS: 'a.dozor.run', STATUS_PUBLIC_URL: 'https://b.dozor.run' }) ?? [])]).toEqual(['a.dozor.run']);
   });
 
   it('host names: lower case, no port, no final dot; anything else is null', () => {
@@ -26,10 +26,10 @@ describe('custom domain routing helpers', () => {
   });
 
   it('route of a host: own, addresses and localhost keep the slug routes; a domain is looked up; anything else is 404', () => {
-    const own = new Set(['status.dozor.dev']);
+    const own = new Set(['status.dozor.run']);
     expect(routeOfHost('status.acme.com', null)).toEqual({ kind: 'own' });
     expect(routeOfHost(null, own)).toEqual({ kind: 'own' });
-    expect(routeOfHost('STATUS.dozor.dev:443', own)).toEqual({ kind: 'own' });
+    expect(routeOfHost('STATUS.dozor.run:443', own)).toEqual({ kind: 'own' });
     expect(routeOfHost('127.0.0.1:4321', own)).toEqual({ kind: 'own' });
     expect(routeOfHost('[::1]:4321', own)).toEqual({ kind: 'own' });
     expect(routeOfHost('localhost:4321', own)).toEqual({ kind: 'own' });
@@ -65,12 +65,12 @@ describe('custom domain routing helpers', () => {
   });
 
   it('absolute addresses: the verified host over https on a custom host, else this app origin (or relative)', () => {
-    expect(pageUrl({}, 'acme', '/feed.rss', 'https://status.dozor.dev')).toBe('https://status.dozor.dev/acme/feed.rss');
+    expect(pageUrl({}, 'acme', '/feed.rss', 'https://status.dozor.run')).toBe('https://status.dozor.run/acme/feed.rss');
     expect(pageUrl({}, 'acme', '/feed.rss', null)).toBe('/acme/feed.rss');
     const custom = {};
     markCustomHost(custom, 'acme', 'status.acme.com');
-    expect(pageUrl(custom, 'acme', '/feed.rss', 'https://status.dozor.dev')).toBe('https://status.acme.com/feed.rss');
-    expect(pageUrl(custom, 'other', '/feed.rss', 'https://status.dozor.dev')).toBe('https://status.dozor.dev/other/feed.rss');
+    expect(pageUrl(custom, 'acme', '/feed.rss', 'https://status.dozor.run')).toBe('https://status.acme.com/feed.rss');
+    expect(pageUrl(custom, 'other', '/feed.rss', 'https://status.dozor.run')).toBe('https://status.dozor.run/other/feed.rss');
   });
 
   it('a rewritten request is marked once routed', () => {

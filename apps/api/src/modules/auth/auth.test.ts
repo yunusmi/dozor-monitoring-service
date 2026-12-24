@@ -20,16 +20,16 @@ const B43 = 'a'.repeat(43);
 
 describe('origin and CSRF', () => {
   it('matches an Origin to the Host: https, or http on loopback only', () => {
-    expect(originMatchesHost('https://app.dozor.dev', 'app.dozor.dev')).toBe(true);
-    expect(originMatchesHost('http://app.dozor.dev', 'app.dozor.dev')).toBe(false);
+    expect(originMatchesHost('https://app.dozor.run', 'app.dozor.run')).toBe(true);
+    expect(originMatchesHost('http://app.dozor.run', 'app.dozor.run')).toBe(false);
     expect(originMatchesHost('http://127.0.0.1:5173', '127.0.0.1:5173')).toBe(true);
     expect(originMatchesHost('http://localhost:3000', 'localhost:3000')).toBe(true);
-    expect(originMatchesHost('https://evil.dev', 'app.dozor.dev')).toBe(false);
-    expect(originMatchesHost('https://app.dozor.dev.evil.dev', 'app.dozor.dev')).toBe(false);
-    expect(originMatchesHost('null', 'app.dozor.dev')).toBe(false);
-    expect(originMatchesHost('https://app.dozor.dev', undefined)).toBe(false);
-    expect(originMatchesHost('not a url', 'app.dozor.dev')).toBe(false);
-    expect(originMatchesHost('https://app.dozor.dev', 'app.dozor.dev/x')).toBe(false);
+    expect(originMatchesHost('https://evil.dev', 'app.dozor.run')).toBe(false);
+    expect(originMatchesHost('https://app.dozor.run.evil.dev', 'app.dozor.run')).toBe(false);
+    expect(originMatchesHost('null', 'app.dozor.run')).toBe(false);
+    expect(originMatchesHost('https://app.dozor.run', undefined)).toBe(false);
+    expect(originMatchesHost('not a url', 'app.dozor.run')).toBe(false);
+    expect(originMatchesHost('https://app.dozor.run', 'app.dozor.run/x')).toBe(false);
   });
 
   it('reads Sec-Fetch-Site first, then Origin', () => {
@@ -79,7 +79,7 @@ describe('cookies and clients', () => {
 });
 
 describe('OAuth', () => {
-  const origin = 'https://app.dozor.dev';
+  const origin = 'https://app.dozor.run';
 
   it('next: a path of this site only', () => {
     expect(safeNextPath('/incidents?x=1#a', origin)).toBe('/incidents?x=1#a');
@@ -163,15 +163,15 @@ describe('throttles', () => {
 describe('settings from the environment', () => {
   it('secure cookies unless development, test or a plain-http loopback site', () => {
     expect(authSettingsFromEnv({}).secureCookies).toBe(true);
-    expect(authSettingsFromEnv({ NODE_ENV: 'production', PUBLIC_URL: 'https://app.dozor.dev' })).toMatchObject({ secureCookies: true, publicUrl: 'https://app.dozor.dev' });
+    expect(authSettingsFromEnv({ NODE_ENV: 'production', PUBLIC_URL: 'https://app.dozor.run' })).toMatchObject({ secureCookies: true, publicUrl: 'https://app.dozor.run' });
     expect(authSettingsFromEnv({ NODE_ENV: 'test' }).secureCookies).toBe(false);
     expect(authSettingsFromEnv({ PUBLIC_URL: 'http://127.0.0.1:5173' }).secureCookies).toBe(false);
   });
 
   it('refuses unsafe or half settings, naming the variable and never its value', () => {
-    expect(() => authSettingsFromEnv({ PUBLIC_URL: 'http://app.dozor.dev' })).toThrow(AuthSettingsError);
-    expect(() => authSettingsFromEnv({ PUBLIC_URL: 'https://app.dozor.dev/path' })).toThrow(AuthSettingsError);
-    expect(() => authSettingsFromEnv({ PUBLIC_URL: 'https://app.dozor.dev', OAUTH_GITHUB_CLIENT_ID: 'id' })).toThrow(/OAUTH_GITHUB_CLIENT_ID/);
+    expect(() => authSettingsFromEnv({ PUBLIC_URL: 'http://app.dozor.run' })).toThrow(AuthSettingsError);
+    expect(() => authSettingsFromEnv({ PUBLIC_URL: 'https://app.dozor.run/path' })).toThrow(AuthSettingsError);
+    expect(() => authSettingsFromEnv({ PUBLIC_URL: 'https://app.dozor.run', OAUTH_GITHUB_CLIENT_ID: 'id' })).toThrow(/OAUTH_GITHUB_CLIENT_ID/);
     expect(() => authSettingsFromEnv({ OAUTH_GOOGLE_CLIENT_ID: 'id', OAUTH_GOOGLE_CLIENT_SECRET: 'sekrit-value' })).toThrow(/PUBLIC_URL/);
     try {
       authSettingsFromEnv({ SMTP_URL: 'http://user:sekrit-value@mail' });
@@ -183,12 +183,12 @@ describe('settings from the environment', () => {
 
   it('reads SMTP and OAuth', () => {
     const settings = authSettingsFromEnv({
-      PUBLIC_URL: 'https://app.dozor.dev',
+      PUBLIC_URL: 'https://app.dozor.run',
       SMTP_URL: 'smtps://mailer:p%40ss@smtp.example.com',
       OAUTH_GITHUB_CLIENT_ID: 'id',
       OAUTH_GITHUB_CLIENT_SECRET: 'secret',
     });
-    expect(settings.smtp).toMatchObject({ host: 'smtp.example.com', port: 465, tlsMode: 'tls', user: 'mailer', password: 'p@ss', from: 'no-reply@dozor.dev' });
+    expect(settings.smtp).toMatchObject({ host: 'smtp.example.com', port: 465, tlsMode: 'tls', user: 'mailer', password: 'p@ss', from: 'no-reply@dozor.run' });
     expect(settings.oauth).toEqual({ github: { clientId: 'id', clientSecret: 'secret' } });
     expect(authSettingsFromEnv({ SMTP_URL: 'smtp://127.0.0.1:1025' }).smtp).toMatchObject({ port: 1025, tlsMode: 'plain-loopback' });
   });

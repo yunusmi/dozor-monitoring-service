@@ -118,4 +118,4 @@ resource "dozor_http_check" "push_health" {
   }
 }`;
 
-export const CURL_SAMPLE = 'curl https://dozor.dev/api/public/v1/acme/status';
+export const CURL_SAMPLE = 'curl https://app.dozor.run/public/v1/acme/status';

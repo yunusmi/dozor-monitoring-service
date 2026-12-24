@@ -18,7 +18,7 @@ response schema checks only the top of the document (`openapi`, `info`, `paths`)
 deep schema would parse 100 KB on every request.
 
 `servers` of both documents is `<PUBLIC_URL>/api/v1` (PUBLIC_URL as the auth settings read it: https, or http on loopback, an origin
-only; a wrong one fails the start), else `https://dozor.dev/api/v1`. Never the Host header of a request.
+only; a wrong one fails the start), else `https://app.dozor.run/api/v1`. Never the Host header of a request.
 
 ## Tests
 

@@ -68,12 +68,12 @@ class OnboardingTest {
 
     @Test
     fun theServerRowShowsTheHostOfTheSession() {
-        assertEquals("eu.dozor.dev", serverHostOf("eu", Region.RU, null))
-        assertEquals("ru.dozor.dev", serverHostOf(null, Region.RU, null))
-        assertEquals("ru.dozor.dev", serverHostOf("mars", Region.RU, ""))
+        assertEquals("app.dozor.run", serverHostOf("eu", Region.RU, null))
+        assertEquals("app.dozor.run", serverHostOf(null, Region.RU, null))
+        assertEquals("app.dozor.run", serverHostOf("mars", Region.RU, ""))
         assertEquals("10.0.2.2:3000", serverHostOf("ru", Region.RU, "http://10.0.2.2:3000"))
         // A local URL the app refuses names no server at all.
         assertNull(serverHostOf("ru", Region.RU, "http://example.test:3000"))
-        assertEquals("ru.dozor.dev", ServerLabel.of("https://ru.dozor.dev/"))
+        assertEquals("app.dozor.run", ServerLabel.of("https://app.dozor.run/"))
     }
 }

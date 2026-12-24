@@ -140,7 +140,7 @@ function CompanyForm({ source, info, editable, mfaEditable, saved, setSaved }: {
           {(c) => <Input {...c} value={name} maxLength={NAME_MAX + 20} readOnly={!editable} onChange={(e) => { setName(e.target.value); setSaved(false); }} invalid={submitted && nameError !== null} />}
         </Field>
         <Field label={t('fieldAddress')}>
-          {(c) => <Input {...c} value={`dozor.dev/${info.slug}`} readOnly />}
+          {(c) => <Input {...c} value={`app.dozor.run/${info.slug}`} readOnly />}
         </Field>
         <Field label={t('fieldTimezone')} hint={t('timezoneHint')} error={submitted && zoneIssue !== null ? t('zoneInvalid') : null}>
           {(c) => <Input {...c} value={zone} readOnly={!editable} onChange={(e) => { setZone(e.target.value); setSaved(false); }} invalid={submitted && zoneIssue !== null} />}

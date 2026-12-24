@@ -6,7 +6,7 @@ import { href, viewStateOf } from './view-state';
 describe('settings', () => {
   it('STATUS_API_URL: default, trailing slash, refusals', () => {
     expect(apiBaseUrl({})).toBe(DEFAULT_API_URL);
-    expect(apiBaseUrl({ STATUS_API_URL: 'https://api.dozor.dev/' })).toBe('https://api.dozor.dev');
+    expect(apiBaseUrl({ STATUS_API_URL: 'https://app.dozor.run/' })).toBe('https://app.dozor.run');
     expect(apiBaseUrl({ STATUS_API_URL: 'http://api:3000/base/' })).toBe('http://api:3000/base');
     expect(() => apiBaseUrl({ STATUS_API_URL: 'ftp://x' })).toThrow(ConfigError);
     expect(() => apiBaseUrl({ STATUS_API_URL: 'https://user:pw@x' })).toThrow(ConfigError);
@@ -15,7 +15,7 @@ describe('settings', () => {
 
   it('STATUS_PUBLIC_URL: its origin, or null (relative links)', () => {
     expect(publicOrigin({})).toBeNull();
-    expect(publicOrigin({ STATUS_PUBLIC_URL: 'https://status.dozor.dev/x' })).toBe('https://status.dozor.dev');
+    expect(publicOrigin({ STATUS_PUBLIC_URL: 'https://status.dozor.run/x' })).toBe('https://status.dozor.run');
     expect(publicOrigin({ STATUS_PUBLIC_URL: 'javascript:alert(1)' })).toBeNull();
   });
 

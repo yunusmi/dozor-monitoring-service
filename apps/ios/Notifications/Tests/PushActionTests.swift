@@ -43,7 +43,7 @@ final class PushStubTransport: HTTPTransport, @unchecked Sendable {
 }
 
 final class PushActionTests: XCTestCase {
-    static let base: URL = URL(string: "https://ru.dozor.dev")!
+    static let base: URL = URL(string: "https://app.dozor.run")!
     static let sessionToken: String = "session-access-token"
     static let owner: String = "cloud:ru|u1"
     /// When the notification was delivered in most tests; the phone was registered for `owner` an hour before.
@@ -146,7 +146,7 @@ final class PushActionTests: XCTestCase {
         XCTAssertEqual(stub.requests.count, 1)
         let request: URLRequest = stub.requests[0]
         XCTAssertEqual(request.httpMethod, "POST")
-        XCTAssertEqual(request.url?.absoluteString, "https://ru.dozor.dev/api/v1/incidents/" + PushPayloadTests.incidentID + "/ack")
+        XCTAssertEqual(request.url?.absoluteString, "https://app.dozor.run/api/v1/incidents/" + PushPayloadTests.incidentID + "/ack")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer " + PushPayloadTests.token)
         XCTAssertEqual(request.value(forHTTPHeaderField: "Idempotency-Key"), "key-0001")
         XCTAssertEqual(request.value(forHTTPHeaderField: "X-Dozor-Client"), "ios")
@@ -444,7 +444,7 @@ final class PushActionTests: XCTestCase {
     func testSessionLookupFollowsTheSessionManagerRules() {
         XCTAssertEqual(
             PushSessionResolver.resolve(vault: .session(stored()), installed: true, protectedDataAvailable: true),
-            .signedIn(baseURL: URL(string: "https://ru.dozor.dev")!, accessToken: "acc", owner: "cloud:ru|u1")
+            .signedIn(baseURL: URL(string: "https://app.dozor.run")!, accessToken: "acc", owner: "cloud:ru|u1")
         )
         XCTAssertEqual(
             PushSessionResolver.resolve(vault: .session(stored()), installed: false, protectedDataAvailable: true),

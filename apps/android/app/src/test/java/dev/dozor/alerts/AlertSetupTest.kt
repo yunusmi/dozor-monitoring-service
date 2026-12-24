@@ -62,7 +62,7 @@ class AlertSetupTest {
         val api = ApiClient(config = { ApiConfig.forRegion(Region.EU) }, transport = t, accessToken = { "acc" })
         HttpDeviceRegistrar(api).register(RegisterDeviceBody.of(" fcm-token ", criticalAllowed = true)!!)
         val r = t.requests.single()
-        assertEquals("https://eu.dozor.dev/api/v1/me/devices", r.url)
+        assertEquals("https://app.dozor.run/api/v1/me/devices", r.url)
         assertEquals("""{"platform":"android","push_token":"fcm-token","critical_allowed":true}""", r.body)
         assertEquals("Bearer acc", r.headers["Authorization"])
         assertNull(RegisterDeviceBody.of("  ", true))
@@ -72,7 +72,7 @@ class AlertSetupTest {
 
     @Test
     fun registrationIsRepeatedOnlyWhenSomethingChanged() {
-        val o = "https://ru.dozor.dev"
+        val o = "https://app.dozor.run"
         val sent = RegistrationPolicy.Sent("u-1", o, HashedSpentTokens.hash("t"), criticalAllowed = true, ownerSinceMillis = 100)
         assertFalse(RegistrationPolicy.needed(null, o, "t", true, null))
         assertFalse(RegistrationPolicy.needed("u-1", null, "t", true, null))
@@ -81,14 +81,14 @@ class AlertSetupTest {
         assertTrue(RegistrationPolicy.needed("u-1", o, "t", true, null))
         assertFalse(RegistrationPolicy.needed("u-1", o, "t", true, sent))
         assertTrue(RegistrationPolicy.needed("u-2", o, "t", true, sent))
-        assertTrue(RegistrationPolicy.needed("u-1", "https://eu.dozor.dev", "t", true, sent))
+        assertTrue(RegistrationPolicy.needed("u-1", "https://other.example.test", "t", true, sent))
         assertTrue(RegistrationPolicy.needed("u-1", o, "t2", true, sent))
         assertTrue(RegistrationPolicy.needed("u-1", o, "t", false, sent))
     }
 
     @Test
     fun theOwnerTimeMovesOnlyWithANewAccountOrOrigin() {
-        val o = "https://ru.dozor.dev"
+        val o = "https://app.dozor.run"
         val first = RegistrationPolicy.accepted("u-1", o, "t", true, lastSent = null, nowMillis = 100)
         assertEquals(DeviceOwner("u-1", o, 100), first.owner)
         // same owner: a new push token or critical_allowed keeps the time, so earlier pages of this owner stay answerable
@@ -96,7 +96,7 @@ class AlertSetupTest {
         assertEquals(100L, again.ownerSinceMillis)
         assertEquals(HashedSpentTokens.hash("t2"), again.tokenHash)
         assertEquals(500L, RegistrationPolicy.accepted("u-2", o, "t2", false, lastSent = again, nowMillis = 500).ownerSinceMillis)
-        assertEquals(700L, RegistrationPolicy.accepted("u-1", "https://eu.dozor.dev", "t2", false, lastSent = again, nowMillis = 700).ownerSinceMillis)
+        assertEquals(700L, RegistrationPolicy.accepted("u-1", "https://other.example.test", "t2", false, lastSent = again, nowMillis = 700).ownerSinceMillis)
     }
 
     // ---- spent tokens ----

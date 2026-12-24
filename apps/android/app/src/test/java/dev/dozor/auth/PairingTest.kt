@@ -42,12 +42,11 @@ class PairingTest {
     // ---- accepted payloads ----
 
     @Test
-    fun releaseTakesTheRegionServersAsTheWebEncodesThem() {
-        assertEquals(PairingTarget.RegionServer(Region.RU), target(release(payload("code=$code", "server=${enc("https://ru.dozor.dev")}"))))
-        assertEquals(PairingTarget.RegionServer(Region.EU), target(release(payload("code=$code", "server=${enc("https://eu.dozor.dev")}"))))
+    fun releaseTakesOnlyThePinnedHostAsTheWebEncodesIt() {
+        assertEquals(PairingTarget.CurrentServer, target(release(payload("code=$code", "server=${enc("https://app.dozor.run")}"))))
         // Unencoded, upper case host, default port, a trailing slash: still exactly that origin.
-        assertEquals(PairingTarget.RegionServer(Region.EU), target(release(payload("server=https://EU.dozor.dev:443/", "code=$code"))))
-        assertEquals(PairingTarget.RegionServer(Region.RU), target(release(payload("code=$code", "server=https://ru.dozor.dev"))))
+        assertEquals(PairingTarget.CurrentServer, target(release(payload("server=https://APP.dozor.run:443/", "code=$code"))))
+        assertEquals(PairingTarget.CurrentServer, target(release(payload("code=$code", "server=https://app.dozor.run"))))
     }
 
     @Test
@@ -75,10 +74,10 @@ class PairingTest {
     fun releaseRefusesEveryOtherServerAndNamesIt() {
         val cases = mapOf(
             "https://evil.example" to "evil.example",
-            "https://ru.dozor.dev.evil.example" to "ru.dozor.dev.evil.example",
-            "https://dozor.dev" to "dozor.dev",
-            "https://ru.dozor.dev:8443" to "ru.dozor.dev:8443",
-            "http://ru.dozor.dev" to "ru.dozor.dev", // cleartext is never the region server
+            "https://app.dozor.run.evil.example" to "app.dozor.run.evil.example",
+            "https://dozor.run" to "dozor.run",
+            "https://app.dozor.run:8443" to "app.dozor.run:8443",
+            "http://app.dozor.run" to "app.dozor.run", // cleartext is never the region server
             "http://localhost:3000" to "localhost:3000", // a developer's QR on a release build
             "https://xn--80ak6aa92e.com" to "xn--80ak6aa92e.com", // an IDN shows in its ASCII form
         )
@@ -89,7 +88,7 @@ class PairingTest {
 
     @Test
     fun debugRefusesTheProductionServers() {
-        assertEquals(PairingScan.ForeignServer("ru.dozor.dev"), debug(payload("code=$code", "server=${enc("https://ru.dozor.dev")}")))
+        assertEquals(PairingScan.ForeignServer("app.dozor.run"), debug(payload("code=$code", "server=${enc("https://app.dozor.run")}")))
         assertEquals(PairingScan.ForeignServer("evil.example:3000"), debug(payload("code=$code", "server=${enc("http://evil.example:3000")}")))
     }
 
@@ -109,12 +108,12 @@ class PairingTest {
     @Test
     fun everythingElseIsNotADozorPairingCode() {
         val bad = listOf(
-            null, "", " ", "hello", "https://ru.dozor.dev/?code=$code",
+            null, "", " ", "hello", "https://app.dozor.run/?code=$code",
             "dozor://other?code=$code", "dozor://pair/x?code=$code", "dozor://pair/?code=$code", "dozor:pair?code=$code",
             "dozor://u@pair?code=$code", "dozor://pair:1?code=$code", "dozor://pair?code=$code#f", "dozor://pair",
             "dozor://pair?", " dozor://pair?code=$code", "dozor://pair?code=$code ", "dozor://pair?code=$code\n",
             "dozor://pair?code=$code&code=$code", // the same key twice: which one would be sent?
-            payload("code=$code", "server=https://ru.dozor.dev", "server=https://eu.dozor.dev"),
+            payload("code=$code", "server=https://app.dozor.run", "server=https://app.dozor.run"),
             payload("code=" + code.dropLast(1)), payload("code=${code}x"), payload("code=" + code.replace("dz_pair_", "dz_rt_")),
             payload("code=" + code.dropLast(1) + "-"), payload("code=" + code.dropLast(1) + "%zz"), payload("code=" + code.dropLast(1) + "+"),
             payload("code="), payload("code"), payload("=x", "code=$code"), payload("code=$code", ""),
@@ -127,8 +126,8 @@ class PairingTest {
     @Test
     fun aServerThatIsNotABareOriginIsRefusedWithoutNamingIt() {
         val bad = listOf(
-            "ftp://ru.dozor.dev", "javascript:alert(1)", "https://ru.dozor.dev/api", "https://user@ru.dozor.dev", "https://ru.dozor.dev?x=1",
-            "https://ru.dozor.dev#x", "https://", "ru.dozor.dev", "https://ru.dozor.dev/ ", "https://ру.dozor.dev",
+            "ftp://app.dozor.run", "javascript:alert(1)", "https://app.dozor.run/api", "https://user@app.dozor.run", "https://app.dozor.run?x=1",
+            "https://app.dozor.run#x", "https://", "app.dozor.run", "https://app.dozor.run/ ", "https://ру.dozor.run",
         )
         for (server in bad) assertEquals(server, PairingScan.NotDozor, release(payload("code=$code", "server=${enc(server)}")))
     }
@@ -251,7 +250,7 @@ class PairingTest {
         val session = source(t).pair(code)
         val r = t.requests.single()
         assertEquals("POST", r.method)
-        assertEquals("https://eu.dozor.dev/api/v1/auth/pairing", r.url)
+        assertEquals("https://app.dozor.run/api/v1/auth/pairing", r.url)
         assertEquals("""{"code":"$code"}""", r.body)
         assertFalse(r.headers.containsKey("Authorization"))
         assertFalse(r.headers.containsKey("X-Dozor-Org"))

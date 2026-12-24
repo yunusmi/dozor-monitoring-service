@@ -267,7 +267,7 @@ class FcmBridgeTest {
                 registrar = { registered += it },
                 store = prefs,
                 userId = { user },
-                origin = { "https://ru.dozor.dev" },
+                origin = { "https://app.dozor.run" },
                 clock = { 5_000L },
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
                 criticalAllowed = { true },
@@ -288,7 +288,7 @@ class FcmBridgeTest {
         assertEquals("android", body.platform)
         assertEquals(fcmToken, body.pushToken)
         assertTrue(body.criticalAllowed)
-        assertEquals(DeviceOwner("u-1", "https://ru.dozor.dev", 5_000L), g.graph.deviceOwner())
+        assertEquals(DeviceOwner("u-1", "https://app.dozor.run", 5_000L), g.graph.deviceOwner())
 
         // The same token again changes nothing; a rotated one is registered again.
         b.onNewToken(fcmToken)

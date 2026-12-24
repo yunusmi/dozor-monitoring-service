@@ -61,7 +61,7 @@ class ApiClientTest {
         val t = FakeTransport { reply(200, SESSION_JSON) }
         login(client(t))
         val r = t.requests.single()
-        assertEquals("https://eu.dozor.dev/api/v1/auth/login", r.url)
+        assertEquals("https://app.dozor.run/api/v1/auth/login", r.url)
         assertEquals("POST", r.method)
         assertEquals("""{"email":"a@b.test","password":"pw"}""", r.body)
         assertEquals("application/json", r.headers["Accept"])
@@ -75,7 +75,7 @@ class ApiClientTest {
         }
         val r = t.requests.single()
         assertEquals("PUT", r.method)
-        assertEquals("https://eu.dozor.dev/api/v1/me", r.url)
+        assertEquals("https://app.dozor.run/api/v1/me", r.url)
         assertEquals("""{"email":"a@b.test","password":"pw"}""", r.body)
         assertEquals("Bearer tok", r.headers["Authorization"])
         assertEquals("k", r.headers["Idempotency-Key"])

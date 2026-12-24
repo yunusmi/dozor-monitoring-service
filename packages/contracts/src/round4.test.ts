@@ -111,9 +111,9 @@ describe('isKnown narrows the known variants of an open parse without a cast', (
 
 describe('regional URLs: a descriptor path is not prefixed twice', () => {
   it('origin + a full path', () => {
-    expect(regionEndpoints('ru').origin).toBe('https://ru.dozor.dev');
-    expect(regionUrl('ru', '/api/v1/orgs/{org}', { org: 'abc' })).toBe('https://ru.dozor.dev/api/v1/orgs/abc');
-    expect(regionUrl('eu', '/public/v1/{page}/status', { page: 'padel' })).toBe('https://eu.dozor.dev/public/v1/padel/status');
+    expect(regionEndpoints('ru').origin).toBe('https://app.dozor.run');
+    expect(regionUrl('ru', '/api/v1/orgs/{org}', { org: 'abc' })).toBe('https://app.dozor.run/api/v1/orgs/abc');
+    expect(regionUrl('eu', '/public/v1/{page}/status', { page: 'padel' })).toBe('https://app.dozor.run/public/v1/padel/status');
     expect(regionUrl('eu', '/api/v1/me')).not.toContain('/api/v1/api/v1');
   });
 });

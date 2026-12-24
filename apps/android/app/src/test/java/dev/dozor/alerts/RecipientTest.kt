@@ -23,7 +23,7 @@ class RecipientTest {
     private val env = "22222222-2222-4222-8222-222222222222"
     private val userA = "aaaaaaaa-0000-4000-8000-000000000001"
     private val userB = "bbbbbbbb-0000-4000-8000-000000000002"
-    private val origin = "https://ru.dozor.dev"
+    private val origin = "https://app.dozor.run"
     private val fcmToken = "fA1b2C3d4E5:APA91bHUN-x_y.zEXAMPLETOKEN0123456789"
 
     private fun page(recipient: String? = userA, extra: Map<String, String> = emptyMap()): Map<String, String> = buildMap {
@@ -278,7 +278,7 @@ class RecipientTest {
         var at = origin
         val s = sync(store, registrar, at = { at })
         val call = async(start = CoroutineStart.UNDISPATCHED) { s.sync(userA) }
-        at = "https://eu.dozor.dev"
+        at = "https://other.example.test"
         registrar.gate.complete(Unit)
         assertFalse(call.await())
         assertNull(store.lastSent)

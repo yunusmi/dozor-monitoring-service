@@ -30,7 +30,7 @@ private let incidentJSON: String = """
 final class IncidentMappingTests: XCTestCase {
     private func client(_ transport: StubTransport) -> APIClient {
         return APIClient(
-            baseURL: URL(string: "https://ru.dozor.dev")!,
+            baseURL: URL(string: "https://app.dozor.run")!,
             transport: transport,
             accessToken: { "tok" },
             makeIdempotencyKey: { "generated-key" },
@@ -161,7 +161,7 @@ final class IncidentMappingTests: XCTestCase {
         XCTAssertEqual(page.nextCursor, "c+1=")
         let request: URLRequest = try XCTUnwrap(stub.requests.first)
         XCTAssertEqual(request.httpMethod, "GET")
-        XCTAssertEqual(request.url?.absoluteString, "https://ru.dozor.dev/api/v1/incidents?limit=25&status=triggered&cursor=a%2Bb%26c%3Dd")
+        XCTAssertEqual(request.url?.absoluteString, "https://app.dozor.run/api/v1/incidents?limit=25&status=triggered&cursor=a%2Bb%26c%3Dd")
         XCTAssertNil(request.value(forHTTPHeaderField: "Idempotency-Key"), "GET carries no key")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer tok")
     }

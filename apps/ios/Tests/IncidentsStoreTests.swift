@@ -344,7 +344,7 @@ final class IncidentsStoreTests: XCTestCase {
 
     // MARK: queue bound to the session
 
-    private func signedInManager(_ fake: FakeDozorSource, stores: StoreRegistry, userEmail: String = "demo@dozor.dev") async throws -> (SessionManager, SessionVault) {
+    private func signedInManager(_ fake: FakeDozorSource, stores: StoreRegistry, userEmail: String = "demo@dozor.test") async throws -> (SessionManager, SessionVault) {
         let vault: SessionVault = SessionVault(keychain: InMemoryKeychain())
         let manager: SessionManager = SessionManager(vault: vault, defaults: freshDefaults(), initialTarget: .cloud(.ru)) { (_: ServerTarget) -> DozorSource in fake }
         manager.queueStoreFactory = { (owner: String) -> QueueStoring in stores.store(for: owner) }

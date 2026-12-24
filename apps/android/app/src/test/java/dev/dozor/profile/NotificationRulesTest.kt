@@ -551,7 +551,7 @@ class NotificationRulesTest {
         source.putNotificationRules(companyA, NotificationRules(emptyList(), null), "key-1")
         val (get, put) = t.requests
         assertEquals("GET", get.method)
-        assertEquals("https://ru.dozor.dev/api/v1/me/notification-rules", get.url)
+        assertEquals("https://app.dozor.run/api/v1/me/notification-rules", get.url)
         assertEquals(companyA, get.headers[CompanyRoutes.HEADER])
         assertEquals("PUT", put.method)
         assertEquals("""{"rules":[]}""", put.body)
@@ -581,7 +581,7 @@ class NotificationRulesTest {
         assertEquals(good, link.url)
         val r = t.requests.single()
         assertEquals("POST", r.method)
-        assertEquals("https://ru.dozor.dev/api/v1/me/telegram/link", r.url)
+        assertEquals("https://app.dozor.run/api/v1/me/telegram/link", r.url)
         assertNull(r.headers[CompanyRoutes.HEADER])
         assertNull(r.body)
         assertFalse(link.toString().contains("abc"))

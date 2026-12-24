@@ -132,7 +132,7 @@ class IncidentMappingTest {
         source(t).send(action("key-1", "inc-9", IncidentAction.ACK))
         val r = t.requests.single()
         assertEquals("POST", r.method)
-        assertEquals("https://eu.dozor.dev/api/v1/incidents/inc-9/ack", r.url)
+        assertEquals("https://app.dozor.run/api/v1/incidents/inc-9/ack", r.url)
         assertEquals("""{"source":"android"}""", r.body)
         assertEquals("key-1", r.headers["Idempotency-Key"])
         assertEquals("Bearer tok", r.headers["Authorization"])
@@ -154,7 +154,7 @@ class IncidentMappingTest {
         source(t).send(action("k-s", "inc-9", IncidentAction.SNOOZE, minutes = 60))
         source(t).send(action("k-n", "inc-9", IncidentAction.NOTE, text = "done \"it\""))
         assertEquals("""{"minutes":60}""", t.requests[0].body)
-        assertEquals("https://eu.dozor.dev/api/v1/incidents/inc-9/notes", t.requests[1].url)
+        assertEquals("https://app.dozor.run/api/v1/incidents/inc-9/notes", t.requests[1].url)
         assertEquals("""{"text":"done \"it\""}""", t.requests[1].body)
     }
 

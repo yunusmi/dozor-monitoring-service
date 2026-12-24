@@ -8,7 +8,7 @@ import { isApiError, type useApi } from '../../app/public';
  *  - `options` is a free JSON object in the contract. This screen reads and writes four switches in it (`auto_status`, `critical_template`,
  *    `subscriptions`, `show_response_time`) and the text `critical_message`; any other key a newer server keeps there is carried through
  *    unchanged. `critical_template` + `critical_message` are read by the server (contracts StatusPageServerOptions, T-268): off when missing.
- *  - The CNAME target is not in the contract; it is the constant CNAME_TARGET (mockup P1: pages.dozor.dev).
+ *  - The CNAME target is not in the contract; it is the constant CNAME_TARGET (mockup P1: status.dozor.run).
  *  - Domain states: none (no domain), verified (`domain_verified_at` set), pending (set, not verified yet), failed (the last
  *    verify-domain answered `verified: false`; known to this screen only, the server stores no "failed" state).
  *  - Draft and published (T-347): the API has NO draft/published flag and no unpublished page. What the server answers IS the public page;
@@ -27,7 +27,7 @@ import { isApiError, type useApi } from '../../app/public';
  *    CONTRACT QUESTION (apex domains need ALIAS/ANAME, internationalised names): see the report.
  *  - minRole: engineer changes the page, admin changes or verifies the domain; a member with a limited scope (Q-51) only views.
  */
-export const CNAME_TARGET = 'pages.dozor.dev';
+export const CNAME_TARGET = 'status.dozor.run';
 
 const fieldIs = (field: string | undefined, name: string): boolean => field === name || field === `body.${name}`;
 /**

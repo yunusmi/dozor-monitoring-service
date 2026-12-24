@@ -38,7 +38,7 @@ describe('X2 company and plan', () => {
     expect(screen.getByText('1 приглашение ждёт ответа')).toBeTruthy();
     expect(screen.getByText('в 3 окружениях')).toBeTruthy();
     expect(await screen.findByDisplayValue('PadelApp')).toBeTruthy();
-    expect(screen.getByDisplayValue('dozor.dev/padelapp')).toBeTruthy();
+    expect(screen.getByDisplayValue('app.dozor.run/padelapp')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Экспорт' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Выйти' })).toBeTruthy();
   });

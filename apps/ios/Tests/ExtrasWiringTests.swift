@@ -263,7 +263,7 @@ final class ExtrasBridgeTests: XCTestCase {
     }
 
     private func user(_ id: String) -> SessionUser {
-        return SessionUser(id: id, email: id + "@dozor.dev", name: nil, locale: "ru", timezone: "UTC")
+        return SessionUser(id: id, email: id + "@dozor.test", name: nil, locale: "ru", timezone: "UTC")
     }
 
     private func makeManager(vault: SessionVault, defaults: UserDefaults? = nil, protectedData: Bool = true) -> SessionManager {
@@ -364,7 +364,7 @@ final class ExtrasBridgeTests: XCTestCase {
         manager.enableExtras(AppExtrasBridge(widgets: widgets, watch: watch))
         XCTAssertFalse(widgets.read().isSignedIn)
 
-        guard case .session(let response) = try await fake.login(email: "demo@dozor.dev", password: FakeDozorSource.demoPassword) else { return XCTFail("session") }
+        guard case .session(let response) = try await fake.login(email: "demo@dozor.test", password: FakeDozorSource.demoPassword) else { return XCTFail("session") }
         try manager.complete(response)
         XCTAssertTrue(widgets.read().isSignedIn)
         // One store per account: the screens get the very store the bridge publishes from.

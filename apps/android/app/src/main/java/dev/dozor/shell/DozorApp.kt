@@ -190,7 +190,7 @@ internal object ShellStateKey {
     }
 }
 
-/** The host the session talks to ("ru.dozor.dev", "10.0.2.2:3000"); null when no valid origin can be built. */
+/** The host the session talks to ("app.dozor.run", "10.0.2.2:3000"); null when no valid origin can be built. */
 internal fun serverHostOf(activeRegion: String?, pickerRegion: Region, localBackendUrl: String?): String? =
     try {
         ServerLabel.of(ApiConfig.of(Region.fromWire(activeRegion) ?: pickerRegion, localBackendUrl).origin)
@@ -198,7 +198,7 @@ internal fun serverHostOf(activeRegion: String?, pickerRegion: Region, localBack
         null
     }
 
-/** "https://ru.dozor.dev" -> "ru.dozor.dev". */
+/** "https://app.dozor.run" -> "app.dozor.run". */
 object ServerLabel {
     fun of(origin: String): String = origin.substringAfter("://").trimEnd('/')
 }

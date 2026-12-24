@@ -1,12 +1,8 @@
 import { buildPath } from './endpoint.ts';
 import type { Region } from './primitives.ts';
 
-/**
- * Two independent regional contours (Q-10): users, sessions and data live in the region of the installation, and a
- * client talks to the host of its own region. There are no cross-region shapes. `POST /orgs` still carries `region`
- * (API.md); the server accepts only its own.
- */
-export const REGION_HOSTS = { ru: 'ru.dozor.dev', eu: 'eu.dozor.dev' } as const satisfies Record<Region, string>;
+/** One hosted origin. Region remains part of the wire model for self-hosted installations. */
+export const REGION_HOSTS = { ru: 'app.dozor.run', eu: 'app.dozor.run' } as const satisfies Record<Region, string>;
 
 export interface RegionEndpoints {
   /** `https://<host>`: join it with the PATH OF A DESCRIPTOR, which already starts with `/api/v1` or `/public/v1`. */

@@ -8,12 +8,7 @@ enum Region: String, Codable, CaseIterable, Sendable {
     case eu
 
     /// REGION_HOSTS in packages/contracts/src/common/regions.ts
-    var host: String {
-        switch self {
-        case .ru: return "ru.dozor.dev"
-        case .eu: return "eu.dozor.dev"
-        }
-    }
+    var host: String { "app.dozor.run" }
 }
 
 struct SessionUser: Codable, Equatable, Sendable {
@@ -126,7 +121,7 @@ struct SessionInfoDTO: Decodable {
 
 // MARK: server target
 
-/// M1: dozor.dev (a region) or a company's own server.
+/// M1: app.dozor.run (a region) or a company's own server.
 enum ServerTarget: Equatable, Sendable {
     case cloud(Region)
     case custom(URL)
@@ -168,7 +163,7 @@ enum BuildConfig {
         #endif
     }()
 
-    /// Debug builds default to the LOCAL backend (host:port from Info.plist DozorDebugHost); release goes to dozor.dev.
+    /// Debug builds default to the LOCAL backend (host:port from Info.plist DozorDebugHost); release goes to app.dozor.run.
     static var defaultTarget: ServerTarget {
         if isDebug {
             let host: String = (Bundle.main.object(forInfoDictionaryKey: "DozorDebugHost") as? String) ?? "127.0.0.1:3000"

@@ -32,7 +32,7 @@ final class StubTransport: HTTPTransport, @unchecked Sendable {
 final class APIClientTests: XCTestCase {
     private func client(_ transport: StubTransport, token: String? = nil, insecure: Bool = false) -> APIClient {
         return APIClient(
-            baseURL: URL(string: "https://ru.dozor.dev")!,
+            baseURL: URL(string: "https://app.dozor.run")!,
             transport: transport,
             accessToken: { token },
             makeIdempotencyKey: { "generated-key-0001" },
@@ -103,7 +103,7 @@ final class APIClientTests: XCTestCase {
         let c: APIClient = client(StubTransport())
         let request: URLRequest = try c.makeRequest(.get, path: "/api/v1/x", body: nil, authorized: false, idempotencyKey: nil)
         XCTAssertEqual(request.timeoutInterval, 15)
-        XCTAssertEqual(request.url?.absoluteString, "https://ru.dozor.dev/api/v1/x")
+        XCTAssertEqual(request.url?.absoluteString, "https://app.dozor.run/api/v1/x")
         XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
     }
 
@@ -178,7 +178,7 @@ final class APIClientTests: XCTestCase {
     func testOversizedResponseIsRejected() async {
         let stub: StubTransport = StubTransport()
         stub.body = Data(repeating: 0x41, count: 2048)
-        let small: APIClient = APIClient(baseURL: URL(string: "https://ru.dozor.dev")!, transport: stub, maxResponseBytes: 1024)
+        let small: APIClient = APIClient(baseURL: URL(string: "https://app.dozor.run")!, transport: stub, maxResponseBytes: 1024)
         do {
             _ = try await small.perform(.get, path: "/api/v1/x")
             XCTFail("expected an error")
@@ -255,7 +255,7 @@ final class APIClientTests: XCTestCase {
 
     func testNoRedirectDelegateRefusesRedirects() {
         let delegate: NoRedirectDelegate = NoRedirectDelegate()
-        let url: URL = URL(string: "https://ru.dozor.dev/x")!
+        let url: URL = URL(string: "https://app.dozor.run/x")!
         let task: URLSessionTask = URLSession.shared.dataTask(with: url)
         let response: HTTPURLResponse = HTTPURLResponse(url: url, statusCode: 302, httpVersion: nil, headerFields: ["Location": "https://evil.example/"])!
         var called: Bool = false

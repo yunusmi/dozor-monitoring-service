@@ -83,7 +83,7 @@ describe('agent protocol', () => {
     expect(ServerToAgent.safeParse(sync).success).toBe(true);
     expect(ServerToAgent.safeParse({ ...sync, added_later: 1 }).success).toBe(true);
     expect(ServerToAgent.safeParse({ type: 'check.run_now', check_id: ID }).success).toBe(true);
-    const upd = { type: 'update.available', version: '1.3.0', url: 'https://dozor.dev/agent/1.3.0', sha256: 'a'.repeat(64) };
+    const upd = { type: 'update.available', version: '1.3.0', url: 'https://dozor.run/agent/1.3.0', sha256: 'a'.repeat(64) };
     expect(ServerToAgent.safeParse(upd).success).toBe(true);
     expect(ServerToAgent.safeParse({ ...upd, sha256: 'A'.repeat(64) }).success).toBe(false);
     expect(ServerToAgent.safeParse({ ...upd, sha256: 'a'.repeat(63) }).success).toBe(false);

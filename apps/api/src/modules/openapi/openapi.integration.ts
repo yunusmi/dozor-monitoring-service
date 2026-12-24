@@ -109,7 +109,7 @@ describe('who reads which document, with the real authenticators', () => {
   it('the public document: anyone, with a real API token, or with a token that is no token', async () => {
     const anonymous = await call(openapiGet.path);
     expect(anonymous.status).toBe(200);
-    expect(anonymous.body['servers']).toEqual([{ url: 'https://dozor.dev/api/v1' }]);
+    expect(anonymous.body['servers']).toEqual([{ url: 'https://app.dozor.run/api/v1' }]);
     expect(await call(openapiGet.path, { authorization: `Bearer ${token}` })).toEqual(anonymous);
     expect(await call(openapiGet.path, { authorization: 'Bearer dz_ci_not-a-token' })).toEqual(anonymous);
   });

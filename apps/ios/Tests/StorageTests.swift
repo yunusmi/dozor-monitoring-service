@@ -73,6 +73,7 @@ final class StorageTests: XCTestCase {
             XCTAssertEqual(ServerTarget(storageValue: target.storageValue), target)
         }
         XCTAssertNil(ServerTarget(storageValue: "nonsense"))
-        XCTAssertEqual(ServerTarget.cloud(.eu).baseURL.absoluteString, "https://eu.dozor.dev")
+        XCTAssertEqual(ServerTarget.cloud(.ru).baseURL.absoluteString, "https://app.dozor.run")
+        XCTAssertEqual(ServerTarget.cloud(.eu).baseURL.absoluteString, "https://app.dozor.run")
     }
 }

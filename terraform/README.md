@@ -20,7 +20,7 @@ terraform {
 }
 
 provider "dozor" {
-  # endpoint  = "https://dozor.dev"   # or DOZOR_ENDPOINT; the origin of the region of the company, no path
+  # endpoint  = "https://app.dozor.run"   # or DOZOR_ENDPOINT; the origin of the region of the company, no path
   # api_token = var.dozor_token       # or DOZOR_API_TOKEN (preferred: a value here ends up in plans)
 }
 
@@ -56,7 +56,7 @@ resource "dozor_check" "push_health" {
 ```
 
 - `endpoint`: https, or plain http only on a loopback host (a token must not cross a network in clear text); an origin only, the
-  provider adds `/api/v1`. Default `https://dozor.dev`.
+  provider adds `/api/v1`. Default `https://app.dozor.run`.
 - `api_token`: sensitive; a token with control characters or spaces is refused before anything is sent. The token is never part of
   an error or a log line of the provider.
 - Calls are retried (4 attempts) on 429, 502, 503, 504, `idempotency_in_progress` and transport errors, honouring `Retry-After`

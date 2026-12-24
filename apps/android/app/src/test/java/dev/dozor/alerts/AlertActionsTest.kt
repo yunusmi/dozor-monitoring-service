@@ -77,7 +77,7 @@ class AlertActionsTest {
         tokenSender(t).send(AlertRequests.of(AlertAction.ESCALATE, id, 3), "dz_ack_tok", "key-1")
         val r = t.requests.single()
         assertEquals("POST", r.method)
-        assertEquals("https://ru.dozor.dev/api/v1/incidents/$id/escalate", r.url)
+        assertEquals("https://app.dozor.run/api/v1/incidents/$id/escalate", r.url)
         assertEquals("Bearer dz_ack_tok", r.headers["Authorization"])
         assertEquals("key-1", r.headers["Idempotency-Key"])
         assertEquals("""{"expect_level":3}""", r.body)
@@ -122,7 +122,7 @@ class AlertActionsTest {
 
     // ---- the handler: token first, then the session (only the device owner's, for pages after its registration) ----
 
-    private val origin = "https://ru.dozor.dev"
+    private val origin = "https://app.dozor.run"
     private val userA = SessionOwner("u-a", origin)
     private val deviceA = DeviceOwner("u-a", origin, sinceMillis = 1_000)
 
@@ -289,7 +289,7 @@ class AlertActionsTest {
         assertTrue(FallbackGuard.allows(userA, deviceA, receivedAtMillis = 1_000))
         assertTrue(FallbackGuard.allows(userA, deviceA, receivedAtMillis = 5_000))
         assertFalse(FallbackGuard.allows(SessionOwner("u-b", origin), deviceA, 5_000)) // another account
-        assertFalse(FallbackGuard.allows(SessionOwner("u-a", "https://eu.dozor.dev"), deviceA, 5_000)) // another origin
+        assertFalse(FallbackGuard.allows(SessionOwner("u-a", "https://other.example.test"), deviceA, 5_000)) // another origin
         assertFalse(FallbackGuard.allows(userA, deviceA, receivedAtMillis = 999)) // arrived before the registration
         assertFalse(FallbackGuard.allows(userA, deviceA, receivedAtMillis = null)) // unknown arrival
         assertFalse(FallbackGuard.allows(null, deviceA, 5_000)) // nobody signed in

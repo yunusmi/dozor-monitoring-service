@@ -1,6 +1,7 @@
 package dev.dozor.auth
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
@@ -25,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -92,7 +95,15 @@ private fun AuthScaffold(content: @Composable () -> Unit) {
             Modifier.contentWidth().fillMaxWidth().padding(horizontal = DozorSpacing.s8, vertical = DozorSpacing.s8),
             verticalArrangement = Arrangement.spacedBy(DozorSpacing.s6),
         ) {
-            Text(stringResource(R.string.app_name), style = Dozor.type.section, color = Dozor.colors.text)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DozorSpacing.s2)) {
+                // The "Signal D" mark (T-486); decorative, the app name next to it is the label.
+                Image(
+                    painterResource(if (Dozor.colors.isDark) R.drawable.dozor_mark_on_dark else R.drawable.dozor_mark_on_light),
+                    contentDescription = null,
+                    modifier = Modifier.size(40.dp),
+                )
+                Text(stringResource(R.string.app_name), style = Dozor.type.section, color = Dozor.colors.text)
+            }
             content()
         }
     }

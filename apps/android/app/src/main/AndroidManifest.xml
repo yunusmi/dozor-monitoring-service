@@ -19,6 +19,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
@@ -56,6 +57,10 @@
             android:exported="false" />
 
         <!-- FCM (T-373): pages of the notifier. Not exported; the FCM library delivers through its own receiver. -->
+        <!-- T-486: if FCM ever shows a notification message itself, it uses the brand status-bar icon too. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_dozor" />
         <service
             android:name=".alerts.DozorMessagingService"
             android:exported="false">

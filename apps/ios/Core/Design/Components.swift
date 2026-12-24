@@ -106,18 +106,34 @@ struct DZTextField: View {
     }
 }
 
-/// The brand mark from M1: accent outline square with a glow.
+/// The "Signal D" brand mark (T-486): the DozorMark asset, mark-on-light / mark-on-dark of design_handoffs/dozor-brand.
 struct DZLogoMark: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    private static let side: CGFloat = 52
+    /// Points per unit of the 64x64 SVG canvas.
+    private static let unit: CGFloat = side / 64
+
     var body: some View {
-        RoundedRectangle(cornerRadius: DZRadius.lg)
-            .stroke(DZColor.accent, lineWidth: 1)
-            .frame(width: 52, height: 52)
-            .shadow(color: DZColor.accent.opacity(0.3), radius: 12)
-            .overlay(
-                Image(systemName: "eye.fill")
-                    .font(.system(size: 24))
-                    .foregroundColor(DZColor.accent)
-            )
+        Image("DozorMark")
+            .resizable()
+            .scaledToFit()
+            .frame(width: Self.side, height: Self.side)
+            .overlay(glow)
             .accessibilityHidden(true)
+    }
+
+    /// mark-on-dark.svg glows the accent dot (feGaussianBlur 2.6, accent at .9); asset catalogs drop SVG filters,
+    /// so the glow is drawn here over the dot (cx 30, cy 32, r 5.5). The light mark has none.
+    @ViewBuilder
+    private var glow: some View {
+        if colorScheme == .dark {
+            Circle()
+                .fill(DZColor.accent.opacity(0.9))
+                .frame(width: 11 * Self.unit, height: 11 * Self.unit)
+                .blur(radius: 2.6 * Self.unit)
+                .offset(x: (30 - 32) * Self.unit)
+                .allowsHitTesting(false)
+        }
     }
 }

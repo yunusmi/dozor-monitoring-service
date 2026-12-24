@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The "Signal D" mark for light surfaces: design_handoffs/dozor-brand/svg/mark-on-light.svg (64 canvas, transparent, no glow). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF292B31"
+        android:strokeWidth="5"
+        android:strokeLineJoin="round"
+        android:pathData="M20,14H30A18,18 0,0 1,30 50H20Z" />
+    <path
+        android:fillColor="#FF796CBF"
+        android:pathData="M24.5,32a5.5,5.5 0,1 0,11 0a5.5,5.5 0,1 0,-11 0" />
+</vector>

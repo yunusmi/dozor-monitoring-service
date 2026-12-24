@@ -161,7 +161,7 @@ class AlertNotifier(private val context: Context, private val clock: () -> Long 
 
     private fun baseBuilder(channel: AlertChannel): NotificationCompat.Builder =
         NotificationCompat.Builder(context, channel.id)
-            .setSmallIcon(R.drawable.ph_siren)
+            .setSmallIcon(R.drawable.ic_stat_dozor)
             .setColor(ACCENT)
 
     /** What the lock screen shows of a private notification: "КРИТИЧНО · INC-147", no texts from the server. */

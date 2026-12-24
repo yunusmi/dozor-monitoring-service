@@ -17225,7 +17225,7 @@
         "apps/web/src/features/overview/**",
         "apps/web/src/features/maintenance/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "first on-call load: a people read refused with forbidden/insufficient_scope/env_scope_denied shows the access screen, not the server screen",
         "service links in OverviewPage, DepsTab and ServicesPage use the typed route with params",

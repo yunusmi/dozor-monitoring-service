@@ -280,7 +280,7 @@
 | T-425 | E-mail the previous account when its Telegram moves to another Dozor account (owner answer Q-136, 2026-12-23; found during T-371) | backend | T-371, T-427 | 🔍 IN_REVIEW |  |  |
 | T-438 | Cluster-wide mail budget in Redis for auth mail (found during T-434 review): the per-process budget becomes shared across API replicas; needs a Redis connection in apps/api (Q-146) | backend | T-434 | ⛔ BLOCKED |  | Q-146: Redis client in apps/api is a new dependency for the package |
 | T-449 | DB suite red in the batch run (found during batch run of T-329/T-196/T-425/T-275): 0004-18 step test down blocked by 0004-22 (2BP01), sequelize-cli config test vs Node 26 ESM .sequelizerc, extension … | backend |  | 🔍 IN_REVIEW |  |  |
-| T-457 | Web minors: on-call people access, typed service links, address dialog, maintenance preset (found during T-456/T-409 reviews, MINORS) | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-457 | Web minors: on-call people access, typed service links, address dialog, maintenance preset (found during T-456/T-409 reviews, MINORS) | frontend |  | 🔍 IN_REVIEW |  |  |
 
 ## Phase 2 — Foundation
 

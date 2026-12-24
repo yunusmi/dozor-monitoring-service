@@ -18299,7 +18299,7 @@
         "infra/prod/shared/compose.shared.yml",
         "infra/prod/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "https://dozor.run 200, www 301 to dozor.run",
         "nginx -t in a temp container before the swap",

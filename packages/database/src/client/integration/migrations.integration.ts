@@ -125,6 +125,44 @@ async function restoring(database: string, work: () => Promise<void>, left: () =
     throw new AggregateError(errors, `${database}: ${String(errors.length)} failures, the first: ${messageOf(first)}`, { cause: first });
   }
 }
+/** The migration files after `file`, oldest first. */
+const laterThan = (file: string): string[] => {
+  const files = migrationFiles();
+  return files.slice(files.indexOf(file) + 1);
+};
+/**
+ * A rollback to `file` takes the later migrations back first, newest first, as a real rollback does. A step test that ran the down and
+ * up of an older migration with the later ones still applied fails (0004-18: a policy of 0004-22 reads telegram_claims, 2BP01) or leaves
+ * the slot with the older definition of an object a later one changed (0004-03 set outbox_kind_check to its own kinds and dropped those
+ * of 0004-20, T-458). Runs `work` with them taken back, then applies them again, oldest first, whatever happened: the slot ends migrated
+ * for the tests after it. The first error is the one thrown; with more, an AggregateError of all, the first its cause. A failed up ends
+ * the restore: the ones after it need it.
+ */
+async function withLaterTakenBack(file: string, qi: ReturnType<typeof queryInterface>, work: () => Promise<void>): Promise<void> {
+  const later = laterThan(file).map((name) => ({ name, migration: frame.migration(name, stepsOf(name)) }));
+  const errors: unknown[] = [];
+  let taken = 0;
+  try {
+    for (const { migration } of [...later].reverse()) {
+      await migration.down(qi);
+      taken += 1;
+    }
+    await work();
+  } catch (error) {
+    errors.push(error);
+  }
+  for (const { name, migration } of later.slice(later.length - taken)) {
+    try {
+      await migration.up(qi);
+    } catch (error) {
+      errors.push(new Error(`${MAIN}: the up of ${name} after the step test of ${file} failed`, { cause: error }));
+      break;
+    }
+  }
+  const [first] = errors;
+  if (errors.length === 1) throw first;
+  if (errors.length > 1) throw new AggregateError(errors, `${MAIN}: ${String(errors.length)} failures, the first: ${messageOf(first)}`, { cause: first });
+}
 const applied = (database: string = MAIN): Promise<string[]> =>
   withClient(
     'dozor_owner',
@@ -982,19 +1020,24 @@ describe('0004-03: the outbox kind invite_email (T-251)', () => {
     );
 
   it('down deletes the invite letters only and refuses the kind again; up takes it again', async () => {
+    // the later migrations are taken back first (0004-20 changes outbox_kind_check again; T-458): the slot ends as it was
+    const whole = await catalog();
     await withRows(async () => {
       expect(await kinds()).toEqual(['notify', 'invite_email']);
       const qi = queryInterface();
-      await migration().down(qi);
-      try {
-        expect(await kinds()).toEqual(['notify']);
-        expect(await insertLetter()).toBe('23514');
-      } finally {
-        await migration().up(qi);
-      }
-      expect(await insertLetter()).toBeNull();
+      await withLaterTakenBack(FILE, qi, async () => {
+        await migration().down(qi);
+        try {
+          expect(await kinds()).toEqual(['notify']);
+          expect(await insertLetter()).toBe('23514');
+        } finally {
+          await migration().up(qi);
+        }
+        expect(await insertLetter()).toBeNull();
+      });
       expect(await kinds()).toEqual(['notify', 'invite_email']);
     });
+    expect(await catalog()).toEqual(whole);
     // the company and its rows are gone again
     expect(await kinds()).toEqual([]);
     expect(await applied()).toContain(FILE);
@@ -2214,39 +2257,6 @@ describe('0004-18: the last account owns a Telegram id (T-371)', () => {
       await asOwnerWithoutForce(['users'], [`DELETE FROM public.users WHERE id IN ('${holder}', '${caller}', '${bystander}')`]);
     }
   }
-  /**
-   * A rollback to this migration takes the later ones back first, newest first (0004-22 has a policy that reads telegram_claims: the down
-   * of this one alone fails with 2BP01). Runs `work` with them taken back, then applies them again, oldest first, whatever happened: the
-   * slot ends migrated for the tests after it. The first error is the one thrown; with more, an AggregateError of all, the first its cause.
-   * A failed up ends the restore: the ones after it need it.
-   */
-  async function withLaterTakenBack(qi: ReturnType<typeof queryInterface>, work: () => Promise<void>): Promise<void> {
-    const files = migrationFiles();
-    const later = files.slice(files.indexOf(FILE) + 1).map((file) => ({ file, migration: frame.migration(file, stepsOf(file)) }));
-    expect(later.map(({ file }) => file)).toContain('0004-22-telegram-moved-mail.cjs');
-    const errors: unknown[] = [];
-    let taken = 0;
-    try {
-      for (const { migration } of [...later].reverse()) {
-        await migration.down(qi);
-        taken += 1;
-      }
-      await work();
-    } catch (error) {
-      errors.push(error);
-    }
-    for (const { file, migration } of later.slice(later.length - taken)) {
-      try {
-        await migration.up(qi);
-      } catch (error) {
-        errors.push(new Error(`${MAIN}: the up of ${file} after the step test of ${FILE} failed`, { cause: error }));
-        break;
-      }
-    }
-    const [first] = errors;
-    if (errors.length === 1) throw first;
-    if (errors.length > 1) throw new AggregateError(errors, `${MAIN}: ${String(errors.length)} failures, the first: ${messageOf(first)}`, { cause: first });
-  }
 
   it('the migration names telegram_claims, user_contacts (and its new index) and users only', () => {
     const tables = [...new Set([...JSON.stringify(stepsOf(FILE)).matchAll(/public\.([a-z_]+)/g)].map((m) => m[1] ?? ''))].sort();
@@ -2293,7 +2303,8 @@ describe('0004-18: the last account owns a Telegram id (T-371)', () => {
 
       const up1 = await catalog();
       const qi = queryInterface();
-      await withLaterTakenBack(qi, async () => {
+      expect(laterThan(FILE)).toContain('0004-22-telegram-moved-mail.cjs');
+      await withLaterTakenBack(FILE, qi, async () => {
         const before = await catalog();
         await step.down(qi);
         try {

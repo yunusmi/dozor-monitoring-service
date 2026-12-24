@@ -279,8 +279,7 @@
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 | T-425 | E-mail the previous account when its Telegram moves to another Dozor account (owner answer Q-136, 2026-12-23; found during T-371) | backend | T-371, T-427 | 🔍 IN_REVIEW |  |  |
 | T-438 | Cluster-wide mail budget in Redis for auth mail (found during T-434 review): the per-process budget becomes shared across API replicas; needs a Redis connection in apps/api (Q-146) | backend | T-434 | ⛔ BLOCKED |  | Q-146: Redis client in apps/api is a new dependency for the package |
-| T-449 | DB suite red in the batch run (found during batch run of T-329/T-196/T-425/T-275): 0004-18 step test down blocked by 0004-22 (2BP01), sequelize-cli config test vs Node 26 ESM .sequelizerc, extension … | backend |  | 🔍 IN_REVIEW |  |  |
-| T-458 | DB suite: the 0004-03 step test takes the later migrations back first (found during the T-449 full run) | backend | T-449 | ⬜ TODO |  |  |
+| T-458 | DB suite: the 0004-03 step test takes the later migrations back first (found during the T-449 full run) | backend | T-449 | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 
@@ -409,7 +408,7 @@
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 100 — `tasks.mjs render --scope all`
+Closed: 101 — `tasks.mjs render --scope all`
 
 ## Open questions
 

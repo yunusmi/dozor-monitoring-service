@@ -7,11 +7,13 @@ import { parseKeyring } from '@dozor/crypto/keyring';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
+import { DATABASE_PACKAGE, url } from '../../../test/slots.ts';
 import { createApi } from '../../app/bootstrap.ts';
 import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../app/index.ts';
 import { createLogger } from '../../app/logger.ts';
 import { companyEnvIdsOf } from '../../app/pipeline.ts';
 import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { toClient } from '@dozor/contracts/common';
 import { ScheduleView, SwapRequest, TimelineView, meSwapRequests } from '@dozor/contracts/oncall';
 import { Policy, SimulateResponse, SimulateView } from '@dozor/contracts/policies';
@@ -55,6 +57,32 @@ async function call(path: string, user: Person, init: { method?: string; body?: 
   const response = await fetch(`${base}${path}`, { method: init.method ?? 'GET', headers, ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }) });
   const text = await response.text();
   return { status: response.status, body: text === '' ? {} : (JSON.parse(text) as unknown) };
+}
+/**
+ * A change the app role may not make (created_at of schedule_overrides is the database's). The owner lifts FORCE row level security
+ * inside its own transaction, as a migration does (migration.cjs withoutForce).
+ */
+async function asOwner(work: (client: PgClient) => Promise<void>): Promise<void> {
+  const { Client } = createRequire(`${DATABASE_PACKAGE}package.json`)('pg') as { Client: new (options: { connectionString: string }) => PgClient };
+  const client = new Client({ connectionString: url('dozor_owner') });
+  await client.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('ALTER TABLE public.schedule_overrides NO FORCE ROW LEVEL SECURITY');
+    await work(client);
+    await client.query('ALTER TABLE public.schedule_overrides FORCE ROW LEVEL SECURITY');
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    await client.end();
+  }
+}
+interface PgClient {
+  connect(): Promise<void>;
+  query(sql: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[] }>;
+  end(): Promise<void>;
 }
 const iso = (ms: number): string => new Date(ms).toISOString();
 const errorOf = (answer: { body: unknown }): Record<string, unknown> => (answer.body as { error: Record<string, unknown> }).error;
@@ -1281,6 +1309,14 @@ describe('races, refusals and limits', () => {
           [a.orgId, id, race, 'manual', user, new Date(from), new Date(from + DAY), owner.userId],
         );
       }
+    });
+    // The default is clock_timestamp() since T-275, so two inserts of one transaction differ; the app role may not write created_at.
+    await asOwner(async (client) => {
+      const tied = await client.query(
+        'UPDATE public.schedule_overrides SET created_at = $1 WHERE org_id = $2 AND schedule_id = $3 AND id = ANY($4::uuid[]) RETURNING id',
+        [new Date(from), a.orgId, race, [low, high]],
+      );
+      expect(tied.rows).toHaveLength(2);
     });
     const t = (await call(`/api/v1/schedules/${race}/timeline?from=${iso(from)}&to=${iso(from + DAY)}`, viewer)).body as TimelineBody;
     expect(t.layers[0]?.segments.map((x) => [x.user_id, x.source])).toEqual([[e2.userId, 'override']]);

@@ -22,8 +22,6 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-002 | Guard: cover PowerShell and Git Bash drive paths | claude |  | ♻️ CHANGES_REQUESTED | 2026-12-02 claims round 3: everything asked was fixed (04df2e4); B1 and follow-ups recorded; the owner froze harness work, so they wait |  |
-| T-006 | Fill harness placeholders: CLAUDE.md, agents, rules, docs (status, decisions, dependencies) | orchestrator |  | ♻️ CHANGES_REQUESTED | no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok |  |
 | T-007 | Gate: rename hides the source path, zero checks are green, junction start, empty --base, lookup of programs in the current directory (found during T-004) | orchestrator | T-005 | ⚙️ CONFIGURED | review round 2 ACCEPT (a259e3eb341b5aeaa); harness tests 2290 (2288 pass, 0 fail, 2 skipped) at d1432bf; main since then only tracker/docs; check-diff OK |  |
 | T-097 | Data checkers follow the reworked config contract (found during T-024) | backend |  | ⚙️ CONFIGURED | merged together with T-024 and T-098 |  |
 | T-098 | Infrastructure checkers follow the reworked config contract (found during T-024) | backend |  | ⚙️ CONFIGURED | c94b648: kafka, k8s, node follow the contract; 1294 tests of the three folders (agent's report); merged ff573d9 |  |
@@ -275,6 +273,8 @@
 | T-401 | BL 2 / K2 traffic-found dependencies (owner answer Q-125, 2026-12-21): an unconfirmed dependency edge (source traffic) when a host:port from the agent discovery matches an address of another service … | backend |  | ⚙️ CONFIGURED | review r1 changes, r2 CONFIRMED; 425d3dee api unit 1475, agents IT 38/38 on t401a/b, gate --base main GREEN |  |
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 | T-438 | Cluster-wide mail budget in Redis for auth mail (found during T-434 review): the per-process budget becomes shared across API replicas; needs a Redis connection in apps/api (Q-146) | backend | T-434 | ⛔ BLOCKED |  | Q-146: Redis client in apps/api is a new dependency for the package |
+| T-459 | Production domain dozor.run instead of dozor.dev (owner decision 2026-12-24): app., ru./eu. API, status., pages. CNAME target, mail sender, landing links, Android release regions, iOS, Terraform defa… | implementer | T-197 | ⬜ TODO |  |  |
+| T-460 | Web minors B13 (found during T-205/T-389/T-390/T-392/T-441/T-442/T-451 reviews, MINORS): verify-email recheck reset, delete dialog lock during re-read, rules editor after an unknown outcome, service … | frontend |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 
@@ -403,7 +403,7 @@
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 106 — `tasks.mjs render --scope all`
+Closed: 108 — `tasks.mjs render --scope all`
 
 ## Open questions
 
@@ -422,7 +422,6 @@ Closed: 106 — `tasks.mjs render --scope all`
 - **Q-21** Which channels win: the routes matrix (BUSINESS_LOGIC 4), the channels of a policy step (R2) or the personal rules (X1, BUSINESS_LOGIC 6)? DATA_MODEL has no place for step channels
 - **Q-22** AI: "similar incidents" as a source and "the model sees only this incident" exclude each other (BUSINESS_LOGIC 11, N2)
 - **Q-25** Thresholds: in checks.config or in alert-rules per environment with two levels? (The closing part is answered, see Q-43)
-- **Q-26** Full list of spec contradictions and gaps found by the review of T-006 (endpoints, tables, rules without a task): to be turned into tasks and questions
 - **Q-27** Does the flapping window restart after an incident closes? (2 of 3 may reopen on a single new failure) \| T-050 interim windowAfterClose=keep with 2-of-3: a check alternating fail/ok closes and reopens (pages opened) about every other round.
 - **Q-29** Incident opened during maintenance and still failing after the window ends: notify then? Incident opened before the window: mute during it?
 - **Q-30** only_on_shift: does it also mute critical alerts? Quiet hours: drop or postpone a warning? Also: directly named people; postponed push, Telegram and email all arrive at the same minute after quiet hours

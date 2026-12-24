@@ -8,6 +8,10 @@ paths:
   - "packages/database/**"
   - "packages/checkers/**"
   - "packages/crypto/**"
+  - "packages/mailer/**"
+  - "packages/openapi/**"
+  - "infra/**"
+  - "terraform/**"
 ---
 
 # Backend rules

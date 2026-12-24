@@ -1,6 +1,16 @@
 # Status
 
-## 2026-12-24 morning (read this first)
+## 2026-12-24 day (read this first)
+- **Operator panel unblocked:** Q-98 (2026-12-20) and Q-24 (2026-12-23) were answered, but T-197 stayed BLOCKED by mistake. T-197
+  (roles dozor_operator/dozor_stats, operators, operator_audit_log, abuse_flags, org_signups, aggregate functions) is in progress in
+  worktree T-197b (slots dozor_t197a/b); then T-198 (operator sign-in and admin routes) and T-207 (panel on the real API).
+- **Harness:** T-006 VERIFIED (map, zones and rules match the repository; Q-26 closed by COVERAGE.md). T-002 guard follow-ups done
+  (5edc3aa5: B1, N1, worktree add --force, update-ref, cd/UNC parsing; harness tests 2312 pass, 0 fail) and in review.
+- **Cleanup (owner's go-ahead):** 93 per-task test databases dropped (kept: dozor, dozor_t449a/b for batch runs); temp t457-mut and
+  t446 removed. About 250 old worktrees under .claude/worktrees are left until the owner says.
+- **Owner:** push failed with HTTP 401 (expired token in the store credential helper), see the chat for the fix.
+
+## 2026-12-24 morning
 - **Tracker (~09:45):** 425 done (332 CONFIGURED + 93 VERIFIED), 13 not applicable. Open: 4 TODO (T-122 after the deploy; T-198/T-207 operator panel, Q-24; T-313 iOS), 5 BLOCKED
   (T-178, T-197, T-263, T-399, T-438), and the 2 harness tasks (T-002, T-006). Nothing else is in progress.
 - **Batch full DB run after T-449: 2490 of 2491 green** (main, slots dozor_t449a/b, 04:44-07:34, 2 h 50 min). All three causes of the

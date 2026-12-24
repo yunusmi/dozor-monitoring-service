@@ -115,8 +115,21 @@ function fromMsys(s) {
   return m ? `${m[1].toUpperCase()}:${m[2] ?? '/'}` : s;
 }
 
+/** Windows UNC spellings of a LOCAL path: `//?/C:/x`, `//./C:/x`, `//?/UNC/localhost/c$/x`, `//localhost/c$/x` → `C:/x`. */
+function localUnc(s) {
+  if (!IS_WIN) return s;
+  let m = /^\/\/[?.]\/(?:UNC\/(.*)|([A-Za-z]:.*))$/i.exec(s);
+  let out = s;
+  if (m) out = m[2] ?? `//${m[1]}`;
+  m = /^\/\/(?:localhost|127\.0\.0\.1|\[::1\]|\.)\/([A-Za-z])\$(\/.*)?$/i.exec(out);
+  return m ? `${m[1].toUpperCase()}:${m[2] ?? '/'}` : out;
+}
+
+/** A network path that stays a UNC path after localUnc (`//server/share/...`). */
+const isRemoteUnc = (s) => IS_WIN && /^\/\/[^/]/.test(norm(s));
+
 function expandHome(p) {
-  const s = fromMsys(norm(p));
+  const s = localUnc(fromMsys(norm(p)));
   if (s === '~' || s.startsWith('~/')) return norm(os.homedir()) + s.slice(1);
   if (s.startsWith('$HOME/') || s === '$HOME') return norm(os.homedir()) + s.slice(5);
   if (s.startsWith('${HOME}')) return norm(os.homedir()) + s.slice(7);
@@ -721,7 +734,7 @@ function checkPush(args, dir) {
 
 const GIT_MUTATING = new Set([
   'commit', 'checkout', 'switch', 'reset', 'merge', 'rebase', 'add', 'rm', 'mv', 'restore', 'cherry-pick',
-  'revert', 'stash', 'clean', 'push', 'pull', 'am', 'apply', 'branch', 'tag',
+  'revert', 'stash', 'clean', 'push', 'pull', 'am', 'apply', 'branch', 'tag', 'update-ref',
 ]);
 
 // Git config keys that change where a push goes or run arbitrary commands.
@@ -787,6 +800,7 @@ function ownerWorktree(list, p) {
 
 /** realpath for a path that may not exist yet: the nearest existing ancestor + the tail. */
 function realish(p) {
+  if (isRemoteUnc(p)) return norm(p); // never touch a network path (SMB timeouts would outlast the hook)
   let cur = norm(p);
   const tail = [];
   for (let i = 0; i < 64; i += 1) {
@@ -804,12 +818,15 @@ function realish(p) {
 }
 
 function checkForeignWorktree(input, targetAbs, why) {
+  const isSub = Boolean(input.agent_id);
+  // A network path cannot be matched against the worktrees; it is refused before any file system or git call.
+  if (isSub && (isRemoteUnc(targetAbs) || isRemoteUnc(input.cwd || ''))) return ['deny', 'G-WORKTREE', `${why}: a network (UNC) path cannot be verified`];
+  if (isRemoteUnc(targetAbs) || isRemoteUnc(input.cwd || '')) return null;
   const cwd = realish(input.cwd || process.cwd());
   const list = worktrees(cwd);
   if (list.length < 2) return null;
   const mine = ownerWorktree(list, cwd);
   const theirs = ownerWorktree(list, realish(norm(path.resolve(targetAbs))));
-  const isSub = Boolean(input.agent_id);
   const claims = isSub && !isReviewerAgent(input) && samePath(list[0], CLAIM_CTX.project);
   // A subagent that works inside a worktree holds it: nobody else may take it (registered on its first change there).
   if (claims && mine && !samePath(mine, list[0])) {
@@ -830,6 +847,56 @@ function checkForeignWorktree(input, targetAbs, why) {
     }
   }
   return [isSub ? 'deny' : 'ask', 'G-WORKTREE', `${why} in a foreign worktree (${theirs}) — another agent's area`];
+}
+
+/**
+ * T-002 B1: a DESTRUCTIVE target (rm/rmdir/unlink operand, mv source, rsync --delete destination, find -delete start) of a
+ * subagent that contains another agent's worktree destroys that worktree too (rm -rf .claude/worktrees, mv of it). A glob is
+ * judged by its directory prefix (`.claude/worktrees/*`, `.claude/worktree?`); a target from a variable or substitution cannot
+ * be verified. The main session is unchanged (null).
+ */
+function checkContainedWorktree(input, dir, raw, homeRebound = false) {
+  if (!input.agent_id) return null;
+  const t = String(raw);
+  if (/[$`]/.test(t) || (homeRebound && /^~(\/|$)/.test(t))) return ['deny', 'G-WORKTREE', `a destructive target from a variable or substitution ("${t}") cannot be verified`];
+  if (isRemoteUnc(t) || isRemoteUnc(dir)) return ['deny', 'G-WORKTREE', 'a network (UNC) path cannot be verified'];
+  const parts = norm(t).split('/');
+  const g = parts.findIndex((x) => /[*?[{]/.test(x));
+  const prefix = g < 0 ? norm(t) : parts.slice(0, g).join('/') || (norm(t).startsWith('/') ? '/' : '.');
+  const abs = realish(resolveFrom(dir, prefix));
+  const cwd = realish(dir);
+  const list = worktrees(cwd);
+  if (list.length < 2) return null;
+  const mine = ownerWorktree(list, cwd);
+  // with a glob the prefix itself may be a parent of worktrees whose names the glob matches; without one the target must contain them
+  const inner = list.find((wt) => !(mine && samePath(wt, mine)) && (g < 0 ? !samePath(wt, abs) && isInside(wt, abs) : isInside(wt, abs)));
+  if (inner) return ['deny', 'G-WORKTREE', `the target "${t}" contains a worktree (${inner}) — another agent's area`];
+  // a destructive target INSIDE (or equal to) a worktree that is not this agent's: find ../T-2 -delete, rimraf ../T-2
+  const owner = ownerWorktree(list, abs);
+  if (owner && !(mine && samePath(owner, mine))) return ['deny', 'G-WORKTREE', `the target "${t}" is in a foreign worktree (${owner}) — another agent's area`];
+  return null;
+}
+
+/** Destructive operands of a simple command (see checkContainedWorktree). */
+function destructiveTargets(seg) {
+  const [cmd, ...rest] = seg.argv;
+  const b = base(cmd ?? '');
+  const files = rest.filter((a) => !a.startsWith('-'));
+  if (['rm', 'rmdir', 'unlink', 'rimraf', 'shred'].includes(b)) return files;
+  if (b === 'mv') {
+    // any spelling of a target directory (-t DIR, -tDIR, --target-directory[=DIR], abbreviations --t...): every operand is a source
+    if (rest.some((x) => /^-[a-zA-Z]*t/.test(x) || /^--t/.test(x))) return files;
+    return files.slice(0, -1);
+  }
+  if (b === 'rsync' && rest.some((x) => /^--(delete|remove-source-files)/.test(x))) return files;
+  if (b === 'find' && rest.some((a, i) => a === '-delete' || ((a === '-exec' || a === '-execdir' || a === '-ok') && /^(rm|unlink|rmdir|mv|shred)$/.test(base(rest[i + 1] ?? '')))))
+  {
+    // find walks into nested directories, so its start paths (default `.`) are the destructive targets
+    const e = rest.findIndex((x) => /^[-(!]/.test(x));
+    const starts = e < 0 ? rest : rest.slice(0, e);
+    return starts.length ? starts : ['.'];
+  }
+  return [];
 }
 
 // Claims of worktrees by subagents: { "<worktree>": "<agent_id>" } in the main checkout of THIS project. evaluate() only reads them
@@ -951,7 +1018,7 @@ export function commitClaims(pending) {
 // ---------------------------------------------------------------- harness
 
 // Includes scripts/harness (the executable Stop-hook gate) and .claude/state (the gate result).
-const HARNESS = /(^|\/)(\.claude\/(settings(\.local)?\.json$|harness\.config\.json$|hooks(\/|$)|agents(\/|$)|skills(\/|$)|commands(\/|$)|rules(\/|$)|state(\/|$)|tasks\/roadmap\.json$)|scripts\/harness(\/|$)|\.mcp\.json$|\.git\/hooks(\/|$)|\.claude\.json$)/i;
+const HARNESS = /(^|\/)(\.claude\/(settings(\.local)?\.json$|harness\.config\.json$|hooks(\/|$)|agents(\/|$)|skills(\/|$)|commands(\/|$)|rules(\/|$)|state(\/|$)|tasks\/roadmap\.json$)|scripts\/harness(\/|$)|\.mcp\.json$|\.git\/(hooks|worktrees)(\/|$)|\.claude\.json$)/i;
 
 /** Whether a path is a harness file; `dir` resolves relative paths (needed to recognise the HARNESS_CONFIG override). */
 export function isHarnessPath(p, dir) {
@@ -1165,6 +1232,57 @@ function checkRm(argv, dir, projectDir) {
   return out;
 }
 
+/**
+ * The directory argument of cd/pushd after its options (-L, -P, -e, -@, pushd's -n, and `--`); null for a bare `cd` (home) or
+ * a bare `pushd`. A stack rotation (`pushd +1`) is returned as is and treated as unknown by the caller.
+ */
+function cdTarget(args, pushd = false) {
+  for (let i = 0; i < args.length; i += 1) {
+    const x = String(args[i]);
+    if (x === '--') return args[i + 1] !== undefined ? String(args[i + 1]) : null;
+    if (/^-[LPe@]+$/.test(x) || (pushd && x === '-n')) continue;
+    return x;
+  }
+  return null;
+}
+
+/** Whether a variable is (re)bound by something the assignment map does not model: export/declare/local/read/for/unset/... */
+function varRebound(command, name) {
+  return new RegExp(`\\b(export|declare|typeset|local|readonly|unset|read|mapfile|readarray|let|getopts|for|select)\\b[^;&|\\n]*\\b${name}\\b|printf\\s+-v\\s*${name}\\b|\\b${name}\\+=`).test(String(command));
+}
+
+const CLAIMS_NAME = 'worktree-claims.mjs';
+const CLAIMS_SCRIPT = /(^|[\\/=])worktree-claims\.mjs$/i;
+/** A glob word whose file name part can match worktree-claims.mjs. */
+function globMatchesClaims(w) {
+  if (!/[*?[]/.test(w)) return false;
+  const name = norm(w).split('/').pop() ?? '';
+  try {
+    return globToRegExp(name).test(CLAIMS_NAME) || /[*?[]/.test(norm(w).split('/').slice(0, -1).join('/')) && /\.mjs$|\*$/.test(name);
+  } catch {
+    return false; // not a valid glob (`[`, `[[`): a test command, not a script path
+  }
+}
+
+/**
+ * Running (not reading) scripts/harness/worktree-claims.mjs: directly or through an interpreter. The script name counts in any
+ * argument (`--import=...`, `-r ...`, `bun run ...`) and in an input redirect; a glob counts when it can match the name; a variable
+ * or substitution in the script position counts too.
+ */
+function runsClaimsScript(argv, b, redirects = []) {
+  const words = argv.map(String);
+  const first = words[0] ?? '';
+  if (CLAIMS_SCRIPT.test(first) || globMatchesClaims(first)) return true;
+  if (!INTERPRETERS.has(b)) return false;
+  if (redirects.some((r) => r.op === '<' && CLAIMS_SCRIPT.test(norm(r.target)))) return true;
+  const rest = words.slice(1);
+  if (rest.some((x) => CLAIMS_SCRIPT.test(x) || x.split('=').some((p) => CLAIMS_SCRIPT.test(p)))) return true;
+  // inline code (`node -e`) runs no script file; code that names a harness file is a write target (writeTargets)
+  if (rest.some((x) => /^-(e|c|p|-eval|-print)$/.test(x))) return rest.some((x) => /worktree-claims\.mjs/i.test(x));
+  const script = rest.find((x) => !x.startsWith('-') && !['run', 'x', 'exec'].includes(x));
+  return script !== undefined && (globMatchesClaims(script) || /[$`]/.test(script));
+}
+
 // ---------------------------------------------------------------- reviewer
 
 const REVIEWER_GIT = new Set([
@@ -1278,6 +1396,9 @@ function checkBash(command, input, opts) {
   let dir = norm(input.cwd || projectDir);
   const isReviewer = isReviewerAgent(input);
   const shellEnv = { prod: false, pghost: null, git: [] };
+  const shellVars = new Map(); // NAME -> value (trusted) or null (unknown), for `cd "$NAME"`
+  let leadingAssigns = true; // still in the plain assignments that open the command
+  const homeRebound = /(^|[\s;&|(])HOME=/.test(String(command)) || varRebound(command, 'HOME'); // HOME=/x; rm -rf ~/y
   let prevSecret = false;
   let prevWords = [];
 
@@ -1361,8 +1482,8 @@ function checkBash(command, input, opts) {
 
     if (writeTargets(seg).some((t) => isHarnessTarget(t, dir)))
       results.push(['ask', 'G-HARNESS', 'changing the harness configuration (.claude/settings, hooks, agents) — only with confirmation']);
-    // the release of worktree claims belongs to the orchestrator, in any spelling of the script
-    if (a.some((x) => /(^|[\\/])worktree-claims\.mjs$/i.test(String(x))))
+    // the release of worktree claims belongs to the orchestrator, in any spelling of the script; reading the file is fine
+    if (runsClaimsScript(a, b, seg.redirects))
       results.push(['ask', 'G-HARNESS', 'worktree claims are released by the orchestrator only — only with confirmation']);
 
     if (b === 'git') {
@@ -1371,6 +1492,9 @@ function checkBash(command, input, opts) {
       // removing or moving a worktree destroys another agent's work and frees its claim
       if (sub === 'worktree' && input.agent_id && a.some((x) => ['remove', 'move', 'prune'].includes(x)))
         results.push(['deny', 'G-WORKTREE', 'subagents may not remove, move or prune worktrees — the orchestrator does it']);
+      // `worktree add --force` checks out a branch already checked out elsewhere, or reuses a registered path
+      if (sub === 'worktree' && input.agent_id && a.includes('add') && a.some((x) => /^--f(o(r(c(e)?)?)?)?$/.test(x) || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(x)))
+        results.push(['deny', 'G-WORKTREE', 'subagents may not run git worktree add --force']);
       // `git clean -x/-X` removes ignored files, among them the harness state (.claude/state: gate result, worktree claims)
       if (sub === 'clean' && a.some((x) => /^-[a-zA-Z]*[xX]/.test(x)))
         results.push(['ask', 'G-HARNESS', 'git clean -x/-X removes ignored files, among them the harness state (.claude/state) — only with confirmation']);
@@ -1383,14 +1507,50 @@ function checkBash(command, input, opts) {
       const r = checkForeignWorktree({ ...input, cwd: dir }, resolveFrom(dir, t), 'write');
       if (r) results.push(r);
     }
+    for (const t of destructiveTargets(seg)) results.push(checkContainedWorktree(input, dir, t, homeRebound));
 
-    if ((b === 'cd' || b === 'pushd') && a[1] && !a[1].startsWith('-')) {
-      // Subsequent segments run in the new directory (approximately).
-      if (isSecretPath(norm(a[1]).replace(/\/*$/, '/x'))) results.push(['deny', 'G-SECRET', 'changing into a directory of secrets']);
-      const next = resolveFrom(dir, a[1]);
-      const r = checkForeignWorktree({ ...input, cwd: dir }, next, 'cd');
-      if (r && input.agent_id) results.push(r);
-      dir = next;
+    // Variables for `cd "$W"`: only plain assignments that open the command (before any other segment, at top level, not piped)
+    // and are made once are trusted; anything later, repeated, conditional or exported/read/looped makes the variable unknown.
+    const pureAssign = !seg.argv.length && seg.depth === 0 && !seg.pipedFrom;
+    for (const x of seg.assigns) {
+      const m = /^([A-Za-z_]\w*)=(.*)$/s.exec(x);
+      if (!m) continue;
+      const ok = pureAssign && leadingAssigns && !shellVars.has(m[1]) && !/[$`]/.test(m[2]);
+      shellVars.set(m[1], ok ? m[2].replace(/^(["'])(.*)\1$/s, '$2') : null);
+    }
+    if (!pureAssign) leadingAssigns = false;
+    if ((b === 'cd' || b === 'pushd' || b === 'popd') && !(b === 'pushd' && a.includes('-n'))) { // pushd -n only adds to the stack
+      // a bare `cd` goes home
+      const target = b === 'popd' ? '-' : (cdTarget(a.slice(1), b === 'pushd') ?? (b === 'cd' ? '~' : null));
+      if (target !== null) {
+        // `cd "$W"`: a variable trusted above is resolved; HOME, PWD and the project directory are known unless the command
+        // (re)binds them (HOME=/x; cd ~); anything else is unknown.
+        const rebound = (name) => shellVars.has(name) || varRebound(command, name) || new RegExp(`(^|[\\s;&|(])${name}=`).test(String(command));
+        const known = (name) => {
+          if (['HOME', 'PWD', 'CLAUDE_PROJECT_DIR'].includes(name) && rebound(name)) return null;
+          if (name === 'HOME') return norm(os.homedir());
+          if (name === 'PWD') return dir;
+          if (name === 'CLAUDE_PROJECT_DIR') return projectDir;
+          if (!shellVars.has(name) || shellVars.get(name) === null) return null;
+          return varRebound(command, name) ? null : shellVars.get(name);
+        };
+        const tilde = /^~(\/|$)/.test(target) ? (known('HOME') === null ? '$HOME' : null) : null; // ~ with a rebound HOME is unknown
+        const word = (tilde ? '$HOME' : localUnc(norm(target))).replace(/\$\{(\w+)\}|\$(\w+)/g, (all, x, y) => known(x ?? y) ?? all);
+        const viaCdpath = !/^([./~]|[A-Za-z]:)/.test(word) && /\bCDPATH\b/.test(`${command} ${process.env.CDPATH ? 'CDPATH' : ''}`);
+        if (/[$`]/.test(word) || word === '-' || /^[+-]\d+$/.test(word) || viaCdpath || isRemoteUnc(word)) {
+          // the directory stack, CDPATH, an unknown variable or a network path: the guard no longer knows the directory
+          if (input.agent_id) results.push(['deny', 'G-WORKTREE', `${b} "${target}": the target directory cannot be resolved`]);
+        } else {
+          // Subsequent segments run in the new directory (approximately).
+          if (isSecretPath(norm(word).replace(/\/*$/, '/x'))) results.push(['deny', 'G-SECRET', 'changing into a directory of secrets']);
+          const next = resolveFrom(dir, word);
+          const r = checkForeignWorktree({ ...input, cwd: dir }, next, 'cd');
+          if (r && input.agent_id) results.push(r);
+          dir = next;
+        }
+      } else if (b === 'pushd' && input.agent_id) {
+        results.push(['deny', 'G-WORKTREE', 'pushd without a directory swaps the directory stack — the guard cannot follow it']);
+      }
     }
   }
   return results;

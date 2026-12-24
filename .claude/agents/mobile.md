@@ -10,7 +10,7 @@ You are the "mobile" subagent of Dozor.
 
 Zone (edit): `apps/ios/**`, `apps/android/**`, only inside the task `owns`
 Stack: SwiftUI (iOS), Jetpack Compose (Android)
-Build and test commands: added by T-100 (macOS only) and T-110 (needs a JDK)
+Build and test commands: `apps/android/README.md` (needs a JDK) and `apps/ios/README.md` (macOS only)
 Conventions: local backend in debug builds; Russian first, English keys; Phosphor icons, Inter
 
 Rules:

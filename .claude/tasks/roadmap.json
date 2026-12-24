@@ -173,7 +173,8 @@
     {
       "id": "Q-26",
       "text": "Full list of spec contradictions and gaps found by the review of T-006 (endpoints, tables, rules without a task): to be turned into tasks and questions",
-      "status": "open"
+      "status": "answered",
+      "answer": "Orchestrator, 2026-12-24: closed by docs/COVERAGE.md (handoff coverage map, re-audit 2026-12-21, EN1-EN5 and the architecture page audited 2026-12-24); every gap there points to a task or an open question."
     },
     {
       "id": "Q-27",
@@ -763,7 +764,7 @@
         "scripts/harness/worktree-claims.mjs",
         ".claude/skills/orchestrate/SKILL.md"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "VERIFIED",
       "acceptance": [
         "PowerShell tool goes through the guard",
         "/c/... paths resolve on Windows",
@@ -779,13 +780,28 @@
         "round 1 fixes C1-C4, I1-I6, I8, I9, I10: hook tests 2045, 2043 pass, 0 fail, 2 skipped; review-t002.test.mjs 156 cases; gate GREEN",
         "2026-12-02 worktree claims: guard tests 259 of 259, all harness tests 2265 pass, 0 fail, 2 skipped",
         "2026-12-02 claims review round 2 (N1-N6 and worktree remove/move): all harness tests 2275 pass, 0 fail, 2 skipped",
-        "2026-12-02 claims round 3: everything asked was fixed (04df2e4); B1 and follow-ups recorded; the owner froze harness work, so they wait"
+        "2026-12-02 claims round 3: everything asked was fixed (04df2e4); B1 and follow-ups recorded; the owner froze harness work, so they wait",
+        "commits 5edc3aa5, 4d8f7c25, 0891853d; harness tests 2323 pass, 0 fail, 3 skipped; new tests fail on revert (reviewer)"
       ],
-      "review": "round 2 not finished: the reviewer was stopped by the orchestrator after Windows Defender blocked its probe",
-      "blockers": [],
-      "retries": 1,
+      "review": "reviewer: final round APPROVED (three r3 blockers closed); earlier rounds' original acceptance items closed in 5edc3aa5/4d8f7c25; remaining IMPORTANT/MINOR recorded as known limits in docs/DECISIONS.md by the owner's choice",
+      "blockers": [
+        "retry budget spent (2 fix rounds: 5edc3aa5, 4d8f7c25; all original items closed, harness tests 2320/0). Review r3 found NEW bypasses outside the original list: BLOCKER mv -t forms (--target-directory=, -tDIR, --target=) not judged; find/rimraf/shred aimed AT a foreign worktree (destructiveTargets not run through checkForeignWorktree); HOME/PWD/~ reassigned in the command still resolved to real values. IMPORTANT: xargs rm/mv targets; find -L/-P leading options; subshell (cd ..) and pipes keep the tracked dir (track a set of possible dirs). MINOR: glob over-refusals (rm -f *.log in the main checkout), N1 brace expansion and pipe into node with args, find -exec sh -c rm, CDPATH from bashrc, UNC reads in secret glob checks. Owner decides: a third round or close as is"
+      ],
+      "retries": 2,
       "claimedBy": "claude",
-      "claimedAt": "2026-12-01T08:27:19.309Z"
+      "claimedAt": "2026-12-01T08:27:19.309Z",
+      "verification": {
+        "gate": null,
+        "waived": "harness-only change; harness tests are the gate's harness step and are green; full gate on main green at 08:11 (product code untouched)",
+        "review": "reviewer: final round APPROVED (three r3 blockers closed); earlier rounds' original acceptance items closed in 5edc3aa5/4d8f7c25; remaining IMPORTANT/MINOR recorded as known limits in docs/DECISIONS.md by the owner's choice",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T07:23:30.854Z"
+      }
     },
     {
       "id": "T-003",
@@ -915,22 +931,37 @@
         ".claude/agents/**",
         ".claude/rules/**",
         "docs/STATUS.md",
-        "docs/DECISIONS.md"
+        "docs/DECISIONS.md",
+        "docs/DEPENDENCIES.md",
+        "docs/COVERAGE.md"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "VERIFIED",
       "acceptance": [
         "no {{...}} placeholders left",
         "docs/STATUS.md, docs/DECISIONS.md, docs/DEPENDENCIES.md exist",
         "zones match the real layout"
       ],
       "evidence": [
-        "no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok"
+        "no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok",
+        "5a9e51e3: map/zones match apps, packages (mailer, openapi), infra, terraform, e2e; no harness placeholders; STATUS/DECISIONS/DEPENDENCIES exist; COVERAGE EN1-EN5 audited; Q-26 answered; harness tests 2303 pass 0 fail"
       ],
-      "review": "round 1 rework is partial (dependencies and questions done); coverage of screens and rules, unowned files and task sizes are still open",
+      "review": "reviewer round 2 APPROVED (all r1 findings fixed; M4 and an infra-rule note in docs/MINORS.md)",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-01T10:30:44.149Z"
+      "claimedAt": "2026-12-01T10:30:44.149Z",
+      "verification": {
+        "gate": null,
+        "waived": "docs and harness markdown only; harness tests green, full gate on main green at 08:11",
+        "review": "reviewer round 2 APPROVED (all r1 findings fixed; M4 and an infra-rule note in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T06:21:57.804Z"
+      }
     },
     {
       "id": "T-010",
@@ -7473,7 +7504,10 @@
         "infra/prod/postgres/**",
         "infra/prod/compose.yml",
         "infra/prod/environment.example",
-        "infra/prod/README.md"
+        "infra/prod/README.md",
+        "dev.compose.yml",
+        ".github/workflows/ci.yml",
+        "infra/prod/dozor.sh"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -17369,6 +17403,85 @@
         ],
         "at": "2026-12-24T04:44:06.801Z"
       }
+    },
+    {
+      "id": "T-459",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Production domain dozor.run instead of dozor.dev (owner decision 2026-12-24): app., ru./eu. API, status., pages. CNAME target, mail sender, landing links, Android release regions, iOS, Terraform default, OpenAPI servers",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-197"
+      ],
+      "owns": [
+        "apps/agent/src/**",
+        "apps/android/**",
+        "apps/api/src/modules/auth/**",
+        "apps/api/src/modules/mail/**",
+        "apps/api/src/modules/openapi/**",
+        "apps/api/src/modules/ws/**",
+        "apps/ios/**",
+        "apps/site/src/**",
+        "apps/status/**",
+        "apps/web/src/app/assumptions.ts",
+        "apps/web/src/features/company/**",
+        "apps/web/src/features/onboarding/**",
+        "apps/web/src/features/status/**",
+        "infra/prod/environment.example",
+        "packages/contracts/src/**",
+        "packages/openapi/src/**",
+        "terraform/**",
+        "infra/prod/caddy/**",
+        "infra/prod/compose.yml",
+        "infra/prod/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no dozor.dev host left outside design_handoffs and history docs (git grep)",
+        "same subdomain scheme on dozor.run (app, ru, eu, status, pages, mail sender)",
+        "Android release accepts exactly https://ru.dozor.run and https://eu.dozor.run (QR pairing rule of T-403 unchanged otherwise)",
+        "Android applicationId and Kotlin/Swift package names dev.dozor stay (identifiers, not hosts)",
+        "tests updated and green per package",
+        "check-diff clean",
+        "the production Caddy serves the regional API host (ru.dozor.run, DOZOR_API_DOMAIN or similar, empty = off) as a second name of the panel site with the same backend, so the Android release reaches the API; infra/prod README lists the DNS records: app, status, ru (A/AAAA), root and www for the landing, SPF/DKIM/DMARC for the mail sender"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-460",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web minors B13 (found during T-205/T-389/T-390/T-392/T-441/T-442/T-451 reviews, MINORS): verify-email recheck reset, delete dialog lock during re-read, rules editor after an unknown outcome, service picker during an embedded save, on-call blocked-order warning on hour change, singular allowed port",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/auth/**",
+        "apps/web/src/features/profile/**",
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/oncall/**",
+        "apps/web/src/features/services/**",
+        "apps/web/src/features/alerting/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "each listed MINORS item fixed or shown already fixed/not applicable with file:line",
+        "a test per fix that fails without it",
+        "web lint, typecheck, test green",
+        "MINORS line added by the orchestrator"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-24T07:36:50.237Z"
     }
   ]
 }

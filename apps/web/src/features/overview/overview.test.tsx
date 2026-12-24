@@ -589,6 +589,26 @@ describe('X8: Dozor degradation banners on the overview', () => {
   });
 });
 
+// T-457: the service link is the typed route with its parameter (as on the checks page), not a path built by hand: the router
+// encodes the id once, and a click lands on the service route with the id as it is.
+describe('the service link is the typed service route', () => {
+  it('an id with characters to encode: the href carries it encoded once, a click opens that service', async () => {
+    const [head, ...rest] = SAMPLE_OVERVIEW.services;
+    if (head === undefined) throw new Error('fixture');
+    const [pg, ...others] = rest;
+    if (pg === undefined) throw new Error('fixture');
+    const { app } = await mount(createFakeOverviewSource({ ...SAMPLE_OVERVIEW, services: [{ ...head, id: 's pay/1' }, { ...pg, id: 'a%2Fb?#' }, ...others] }));
+    const link = await screen.findByRole('link', { name: 'payments-api' });
+    expect(link.getAttribute('href')).toBe('/services/s%20pay%2F1');
+    // a literal percent is encoded too, never read as an escape
+    expect(screen.getByRole('link', { name: 'postgres-main' }).getAttribute('href')).toBe('/services/a%252Fb%3F%23');
+    expect(screen.getByRole('link', { name: 'checkout-web' }).getAttribute('href')).toBe('/services/s-web');
+    fireEvent.click(link);
+    // one segment after /services, the id as it is once decoded
+    await waitFor(() => { expect(app.router.state.location.pathname.split('/').map(decodeURIComponent)).toEqual(['', 'services', 's pay/1']); });
+  });
+});
+
 // T-375 D13: the banner linked to `/incidents/INC-1`, which the incident page answered with "no such incident": it reads
 // GET /incidents/{id}, and that `id` is the uuid (contract `incidentsGet`), never the INC number.
 describe('the banner opens the incident by the id the incident page resolves', () => {

@@ -422,22 +422,40 @@ describe('S3: the address per environment (PUT /services/{id}/envs/{env})', () =
     expect(source.calls.setEnvs).toHaveLength(2);
   });
 
-  it('an unknown outcome whose save did land: the re-read says it is saved, not "saving again is safe" or "nothing changed"', async () => {
+  // CHANGED (T-457, was T-456: the dialog stayed open with a "saved" banner, and an edit brought the stale "unknown outcome" text back):
+  // a re-read that proves the save ends the dialog as a normal save does
+  it('an unknown outcome whose save did land: the re-read closes the dialog as a save does and the status line says it is saved', async () => {
     const fake = createFakeServicesSource(ROWS, {});
     // the PUT is applied and its answer is lost
     const source = { ...fake, setEnv: async (...args: Parameters<typeof fake.setEnv>) => { await fake.setEnv(...args); throw serverError(504, 'unavailable'); } };
     await renderServices(source, OWNER, `/probe/${GATEWAY.id}`);
     await screen.findByRole('heading', { name: /gateway/, level: 1 });
-    fireEvent.click(screen.getByRole('button', { name: /^(Изменить адрес|Задать адрес)$/ }));
+    const opener = screen.getByRole('button', { name: /^(Изменить адрес|Задать адрес)$/ });
+    opener.focus();
+    fireEvent.click(opener);
     const box = await screen.findByRole('dialog', { name: /^Адрес сервиса/ });
     type(field(box, 'production'), 'https://api.padelapp.club');
     fireEvent.click(save(box));
-    const alert = await within(box).findByRole('alert');
-    await waitFor(() => { expect(alert.textContent).toBe('Адрес в окружении production сохранён'); });
-    expect(box.textContent).not.toContain('сохранить ещё раз безопасно');
-    expect(box.textContent).not.toContain('Изменений нет.');
-    expect(save(box).disabled).toBe(true);
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: /^Адрес сервиса/ })).toBeNull(); });
+    expect(screen.getByText('Адрес в окружении production сохранён').getAttribute('role')).toBe('status');
+    expect(screen.queryByText(/сохранить ещё раз безопасно/)).toBeNull();
+    await screen.findByText('https://api.padelapp.club');
+    expect(document.activeElement).toBe(opener);
     expect(fake.calls.setEnvs).toHaveLength(1);
+  });
+
+  it('T-457: an unknown outcome that did NOT land is judged by what was sent, not by the form: typing the stored address back is not "saved"', async () => {
+    const { box } = await openAddress(OWNER, failing('setEnv', serverError(504, 'unavailable')));
+    const input = field(box, 'production');
+    type(input, 'https://api.padelapp.club');
+    fireEvent.click(save(box));
+    const alert = await within(box).findByRole('alert');
+    await waitFor(() => { expect(alert.textContent).toContain('адрес мог уже сохраниться'); });
+    // back to what the server holds: nothing to save, but the save that failed is still unknown, never "saved"
+    type(input, 'https://gateway.padelapp.club');
+    expect(within(box).getByRole('alert').textContent).toContain('адрес мог уже сохраниться');
+    expect(screen.queryByText('Адрес в окружении production сохранён')).toBeNull();
+    expect(screen.getByRole('dialog', { name: /^Адрес сервиса/ })).toBeTruthy();
   });
 
   it('another environment: its own address and switch; switching off keeps the address', async () => {

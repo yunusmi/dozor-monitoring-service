@@ -6,7 +6,7 @@ import { Select } from '@dozor/ui/select';
 import { Toggle } from '@dozor/ui/toggle';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useMutation } from '@tanstack/react-query';
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { AddressRow } from './AddressRow';
 import { setEnvRequestIsValid, type SetEnvRequest } from './contract';
 import { addressProblem, needsAddress, readSetEnvProblem, type SetEnvProblem } from './logic';
@@ -46,7 +46,8 @@ function problemBanner(t: T, problem: SetEnvProblem): { title: string; text: str
  * S3: the base URL of the service in one environment and its on/off switch (`PUT /services/{id}/envs/{env}`, T-389). The mockup shows
  * the address and "в staging и dev свои адреса" but no editor: the environment is picked inside the dialog. The address is judged as
  * the API judges it before anything is sent; the server's refusal of the address is shown at the field, the other refusals above it.
- * PUT is idempotent: after an unknown outcome the data is read again and saving again is safe. Mounted only while open.
+ * PUT is idempotent: after an unknown outcome the data is read again and saving again is safe; a re-read that holds what was sent ends
+ * the dialog as a save does. Mounted only while open.
  */
 export function AddressDialog({ source, service, envs, initialEnvId, onClose, onDone }: AddressDialogProps) {
   const t = messages.useT();
@@ -60,6 +61,8 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
   const [touched, setTouched] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [problem, setProblem] = useState<SetEnvProblem | null>(null);
+  // what the last save with an unknown outcome sent, set once the data is read again
+  const [sent, setSent] = useState<{ envId: string; request: SetEnvRequest } | null>(null);
 
   const stored = storedOf(envId);
   const clean = value.trim();
@@ -77,13 +80,30 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
       await refresh();
       onDone(nameOf(v.envId));
     },
-    onError: async (error) => {
+    onError: async (error, v) => {
       const next = readSetEnvProblem(error);
       setProblem(next);
-      // the address may be saved: show what the server has now (the form keeps what was typed)
-      if (next === 'unknown') await refresh();
+      setSent(null);
+      // the address may be saved: show what the server has now (the form keeps what was typed), then judge the re-read against what
+      // was SENT (not the form, which may have been edited meanwhile)
+      if (next === 'unknown') {
+        await refresh();
+        setSent(v);
+      }
     },
   });
+  // T-457: the re-read after an unknown outcome holds what was sent: the save did land. The problem is over, and the dialog ends as a
+  // normal save does (onDone with the environment: closed, the status line says it is saved), instead of staying open with a banner.
+  const landedEntry = sent === null ? undefined : storedOf(sent.envId);
+  const landed = problem === 'unknown' && sent !== null && landedEntry !== undefined
+    && landedEntry.base_url === sent.request.base_url && landedEntry.enabled === sent.request.enabled;
+  const finished = useRef(false);
+  const landedEnvName = sent === null ? '' : nameOf(sent.envId);
+  useEffect(() => {
+    if (!landed || finished.current) return;
+    finished.current = true;
+    onDone(landedEnvName);
+  }, [landed, landedEnvName, onDone]);
 
   const pickEnv = (id: string): void => {
     const entry = storedOf(id);
@@ -93,6 +113,7 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
     setTouched(false);
     setSubmitted(false);
     setProblem(null);
+    setSent(null);
   };
 
   const submit = (e: FormEvent): void => {
@@ -108,6 +129,7 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
     // Q-124: a Terraform service is saved only after the person agrees that the next apply may overwrite the change (no refusal)
     terraform.guard(() => {
       setProblem(null);
+      setSent(null);
       mutation.mutate({ envId, request });
     });
   };
@@ -115,12 +137,8 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
   let addressError: string | null = null;
   if (problem === 'field') addressError = t('addressRefused');
   else if (local !== null && (submitted || (touched && local !== 'addressRequired'))) addressError = t(local);
-  // the re-read after an unknown outcome shows the server already holds what the form says: the save did land, so neither "saving
-  // again is safe" (Save is off) nor "nothing changed" is true; the same alert region says it is saved
-  const applied = problem === 'unknown' && unchanged;
-  const banner = applied
-    ? { title: t('addressSaved', { env: nameOf(envId) }), text: undefined, tone: 'notice' as const }
-    : problem === null ? null : problemBanner(t, problem);
+  // a save proven by the re-read is no problem any more (the dialog is closing, see `landed`)
+  const banner = problem === null || landed ? null : problemBanner(t, problem);
 
   return (
     <>
@@ -138,7 +156,7 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
         }
       >
         <form id={formId} className="svc-form" onSubmit={submit} noValidate>
-          {banner !== null && <Banner tone={banner.tone} icon={applied ? undefined : <Warning size={20} />} title={banner.title} announce="assertive">{banner.text}</Banner>}
+          {banner !== null && <Banner tone={banner.tone} icon={<Warning size={20} />} title={banner.title} announce="assertive">{banner.text}</Banner>}
           <Field label={t('addressEnvLabel')} hint={t('addressEnvHint')}>
             {(control) => (
               <Select {...control} value={envId} disabled={mutation.isPending} onChange={(e) => { pickEnv(e.target.value); }}>
@@ -167,7 +185,7 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
           </div>
           {withAddress && <p className="svc-quiet">{t('addressSslNote')}</p>}
           {managed && <p className="svc-quiet">{t('terraformChange')}</p>}
-          {unchanged && !applied && <p className="svc-quiet">{t('addressUnchanged')}</p>}
+          {unchanged && !landed && <p className="svc-quiet">{t('addressUnchanged')}</p>}
         </form>
       </Dialog>
       {/* a sibling, not a child: no event of the question bubbles through the form of the dialog under it */}

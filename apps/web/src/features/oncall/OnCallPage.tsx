@@ -316,7 +316,7 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
   // that failed is an error screen.
   if (schedules.isError && schedules.data === undefined) return isForbidden(schedules.error) ? <ErrorScreen kind="forbidden" /> : <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void schedules.refetch(); }} />;
   if (schedules.isPending || people.isPending) return <p role="status" className="oncall-quiet oncall-pad">{t('loading')}</p>;
-  if (people.isError && people.data === undefined) return <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void people.refetch(); }} />;
+  if (people.isError && people.data === undefined) return isForbidden(people.error) ? <ErrorScreen kind="forbidden" /> : <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void people.refetch(); }} />;
 
   // R1 mockup: «Подмена» (ghost) and «+ Расписание» (primary) at the right of the title. With no schedule at all the empty state's own
   // «Создать расписание» is the one step, so the header does not repeat it.

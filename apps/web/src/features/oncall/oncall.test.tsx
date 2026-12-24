@@ -263,6 +263,16 @@ describe('R1 screen', () => {
       }
     });
 
+    it('T-457: a first load where only the people read is refused for rights is "no access" too, with no retry', async () => {
+      for (const code of ['forbidden', 'insufficient_scope', 'env_scope_denied'] as const) {
+        const source = createFakeOnCallSource([primaryOnly], SAMPLE_PEOPLE, { now: clock, fail: (a) => (a === 'people' ? new ApiError({ code, status: 403, message: 'x' }) : null) });
+        await renderOnCall(source, OWNER, clock);
+        expect(await screen.findByRole('heading', { name: 'Нет доступа' })).toBeTruthy();
+        expect(screen.queryByRole('button', { name: /ещё раз|Повторить/ })).toBeNull();
+        cleanup();
+      }
+    });
+
     it('rights revoked meanwhile (403 on the people): says so, with no retry that cannot help', async () => {
       await reReadWith('people', new ApiError({ code: 'forbidden', status: 403, message: 'x' }));
       const text = await screen.findByText('Нет доступа к дежурствам: возможно, ваши права изменились. Показаны данные, загруженные ранее.');

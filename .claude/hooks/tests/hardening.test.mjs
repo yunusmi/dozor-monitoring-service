@@ -102,12 +102,13 @@ describe('dynamic command name', () => {
   for (const cmd of ["s''sh host", '\\ssh host', '"ssh" host', "'ssh' host", "$'\\x73sh' host", "$'ss\\150' host", 'ss""h host'])
     it(`${cmd} → deny G-REMOTE`, () => is(bash(cmd), 'deny', 'G-REMOTE'));
   // arguments with `$` and ordinary commands are not affected
+  // T-002 N1: a script argument from a variable may be the worktree claims script, so it is G-HARNESS (ask), never G-INDIRECT
+  for (const cmd of ['node "$f"', 'for f in a b; do node "$f"; done'])
+    it(`${cmd} → ask G-HARNESS`, () => is(bash(cmd), 'ask', 'G-HARNESS'));
   for (const cmd of [
-    'node "$f"',
     'echo $HOME',
     'PATH=/x/bin:$PATH node x.js',
     'pnpm --filter @scope/api test',
-    'for f in a b; do node "$f"; done',
     'if [ -f x ]; then echo $HOME; fi',
     '[[ -n "$X" ]] && echo ok',
     'echo "$(date)"',

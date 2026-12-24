@@ -44,6 +44,8 @@ before(() => {
   git(repo, 'worktree', 'add', '-b', 'feat/T-2', wt);
   // created here, before the first evaluate(): the list of worktrees is cached per process
   git(repo, 'worktree', 'add', '-b', 'feat/T-3', path.join(tmp, 'wt3'));
+  // nested like the project's .claude/worktrees: a directory that CONTAINS a worktree (T-002 B1)
+  git(repo, 'worktree', 'add', '-b', 'feat/T-4', path.join(repo, 'nest', 'T-4'));
   secretsDir = path.join(tmp, 'secrets');
   fs.mkdirSync(secretsDir);
   fs.writeFileSync(path.join(secretsDir, '.env'), 'FAKE_SECRET=synthetic-not-a-real-value\n');
@@ -464,5 +466,51 @@ describe('G-FAIL and the guard.mjs process', () => {
     const t0 = Date.now();
     run(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'pnpm lint && git status' }, cwd: repo }));
     assert.ok(Date.now() - t0 < 2000, `guard took ${Date.now() - t0} ms`);
+  });
+});
+
+describe('T-002 follow-ups: B1, N1, worktree add --force, update-ref, cd and UNC parsing', () => {
+  const sub = (id = 'f1') => ({ cwd: repo, agent_id: id, agent_type: 'backend' });
+  const drive = (p) => p.replace(/\\/g, '/');
+  it('B1: a subagent may not delete or move a directory that contains a worktree', () => {
+    for (const cmd of ['rm -rf nest', 'mv nest ../moved', `rm -rf ${bashPath(path.join(repo, 'nest'))}`]) expect(bash(cmd, sub()), 'deny', 'G-WORKTREE');
+  });
+  it('B1: .git/worktrees is a harness path', () => {
+    const res = bash('rm -rf .git/worktrees', sub());
+    assert.ok(res.decision !== 'allow' && res.rules.includes('G-HARNESS'), `${res.decision} ${res.rules}`);
+  });
+  it('B1: the main session is unchanged', () => assert.ok(!bash('rm -rf nest').rules?.includes('G-WORKTREE')));
+  it('N1: reading the claims script is allowed, running it in any spelling is not', () => {
+    for (const cmd of ['cat scripts/harness/worktree-claims.mjs', 'grep -n release scripts/harness/worktree-claims.mjs']) {
+      const res = bash(cmd, sub());
+      assert.ok(!(res.rules ?? []).includes('G-HARNESS'), `${cmd}: ${res.decision} ${res.rules}`);
+    }
+    for (const cmd of ['node scripts/harness/w*.mjs release x', 'node $X release x', 'node "$(echo scripts/harness/worktree-claims.mjs)" release x', './scripts/harness/worktree-claims.mjs release x']) {
+      const res = bash(cmd, sub());
+      assert.ok(res.decision !== 'allow', `${cmd}: ${res.decision} ${res.rules}`);
+    }
+  });
+  it('git worktree add --force is denied to subagents only', () => {
+    for (const cmd of ['git worktree add --force ../x main', 'git worktree add -f ../x main']) expect(bash(cmd, sub()), 'deny', 'G-WORKTREE');
+    assert.ok(!(bash('git worktree add --force ../x main').rules ?? []).includes('G-WORKTREE'));
+  });
+  it('git update-ref counts as mutating: in a foreign worktree it is refused', () =>
+    expect(bash(`git -C ${bashPath(wt)} update-ref refs/heads/x HEAD`, { cwd: path.join(repo, 'nest', 'T-4'), agent_id: 'f2', agent_type: 'backend' }), 'deny', 'G-WORKTREE'));
+  // From the feature worktree a push is ask; after a followed cd into the main checkout (branch main) it is G-PUSH-PROT.
+  it('cd options, --, variables of the same command and cd .. are followed', () => {
+    expect(bash('git push', { cwd: wt }), 'ask', 'G-PUSH');
+    for (const cmd of [`cd -P ${bashPath(repo)} && git push`, `cd -- ${bashPath(repo)} && git push`, `R=${bashPath(repo)}; cd "$R" && git push`, `R=${bashPath(repo)}; cd "\${R}" && git push`, 'cd .. && cd repo && git push'])
+      expect(bash(cmd, { cwd: wt }), 'deny', 'G-PUSH-PROT');
+  });
+  it('cd to an unknown variable: denied to subagents, the main session is unchanged', () => {
+    expect(bash('cd "$NOPE" && ls', sub()), 'deny', 'G-WORKTREE');
+    expect(bash('cd "$NOPE" && ls'), 'allow');
+  });
+  it('UNC spellings of a local path resolve; a network path is refused to subagents', () => {
+    if (process.platform !== 'win32') return;
+    const d = drive(repo);
+    expect(bash(`cd //?/${d} && git push`, { cwd: wt }), 'deny', 'G-PUSH-PROT');
+    expect(bash(`cd //localhost/${d[0].toLowerCase()}$${d.slice(2)} && git push`, { cwd: wt }), 'deny', 'G-PUSH-PROT');
+    expect(bash('touch //server/share/a', sub()), 'deny', 'G-WORKTREE');
   });
 });

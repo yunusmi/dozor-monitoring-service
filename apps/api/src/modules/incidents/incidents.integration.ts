@@ -1051,3 +1051,144 @@ describe('the API writers stamp the decision instant on the database clock and t
     expect(made.body['started_at']).toBe(new Date(at).toISOString());
   });
 });
+
+describe('the person paged about an incident sees and acknowledges it outside their environments (T-471, Q-58)', () => {
+  let devToo: Person;
+  let devViewer: Person;
+
+  beforeAll(async () => {
+    devToo = await createPerson(db);
+    devViewer = await createPerson(db);
+    await addMember(db, a, devToo, 'engineer', [devEnv]);
+    await addMember(db, a, devViewer, 'viewer', [devEnv]);
+  });
+
+  /**
+   * A page as the notifier's fan-out records it (apps/worker notifier/core pages.ts recordPages): the outbox row of the message, then
+   * one incident_pages row of the person, `at` when their phone rings (default: a minute ago).
+   */
+  async function page(incidentId: string, person: Person, atMs: number = Date.now() - MIN): Promise<void> {
+    const [message] = await q("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb) RETURNING id", [
+      a.orgId,
+      JSON.stringify({ v: 1, source: 'incident', incidentId, reason: 'escalation', audience: 'escalation', index: 1 }),
+    ]);
+    await q('INSERT INTO incident_pages (org_id, message_id, user_id, incident_id, at) VALUES ($1, $2, $3, $4, $5)', [a.orgId, message?.['id'], person.userId, incidentId, new Date(atMs)]);
+  }
+
+  const listed = async (person: Person, filter = ''): Promise<string[]> => {
+    const answer = await call(`/incidents?limit=200${filter}`, { user: person });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    return (answer.body['items'] as { id: string }[]).map((i) => i.id);
+  };
+
+  it('a dev-only engineer paged about a production incident reads it whole, finds it in the list and acknowledges it', async () => {
+    const prod = await newIncident({ startedAt: T + 30 * MIN });
+    await q("INSERT INTO incident_events (org_id, id, incident_id, type, actor_id, data) VALUES ($1, $2, $3, 'note', NULL, $4::jsonb)", [a.orgId, uuidv7(), prod, JSON.stringify({ text: 'looking' })]);
+    await q('INSERT INTO incident_alerts (org_id, incident_id, check_id, first_at, last_at, count) VALUES ($1, $2, $3, $4, $4, 1)', [a.orgId, prod, uuidv7(), new Date(T)]);
+    expect((await call(`/incidents/${prod}`, { user: devOnly })).status).toBe(404);
+    await page(prod, devOnly);
+    const one = await call(`/incidents/${prod}`, { user: devOnly });
+    expect(one.status, JSON.stringify(one.body)).toBe(200);
+    expect(one.body).toMatchObject({ id: prod, env_id: a.envId, status: 'triggered' });
+    expect((one.body['events'] as { data: unknown }[]).map((e) => e.data)).toEqual([{ text: 'looking' }]);
+    expect(one.body['alerts']).toHaveLength(1);
+    expect(await listed(devOnly)).toContain(prod);
+    expect(await listed(devOnly, `&env=${a.envId}`)).toContain(prod);
+    const acked = await call(`/incidents/${prod}/ack`, { method: 'POST', body: { source: 'web' }, user: devOnly });
+    expect(acked.status, JSON.stringify(acked.body)).toBe(200);
+    expect(acked.body).toMatchObject({ id: prod, status: 'acknowledged', acked_by: devOnly.userId, escalate_at: null });
+    expect(await stateOf(prod)).toMatchObject({ status: 'acknowledged', ackedBy: devOnly.userId, escalateAt: null });
+    expect((await auditOf(prod)).map((r) => [r.action, r.actorId])).toEqual([['incidents.ack', devOnly.userId]]);
+    // A repeat is the usual no-change.
+    expect((await call(`/incidents/${prod}/ack`, { method: 'POST', body: { source: 'web' }, user: devOnly })).status).toBe(200);
+  });
+
+  it('the page opens the ack (and the snooze) only: resolve, escalate, notes and the postmortem stay env_scope_denied; nothing is written', async () => {
+    const prod = await newIncident();
+    await page(prod, devOnly);
+    for (const [path, method, body] of [
+      [`/incidents/${prod}/resolve`, 'POST', undefined],
+      [`/incidents/${prod}/escalate`, 'POST', undefined],
+      [`/incidents/${prod}/notes`, 'POST', { text: 'x' }],
+      [`/incidents/${prod}/postmortem`, 'PUT', { status: 'draft', body: {}, tasks: [] }],
+    ] as const) {
+      const refused = await call(path, { method, user: devOnly, ...(body === undefined ? {} : { body }) });
+      expect([path, refused.status, refused.body.error?.code]).toEqual([path, 403, 'env_scope_denied']);
+    }
+    expect(await stateOf(prod)).toMatchObject({ status: 'triggered', level: 0, escalated: false });
+    expect(await eventTypes(prod)).toEqual([]);
+    expect(await outbox(prod)).toHaveLength(1);
+    expect(await q('SELECT id FROM postmortems WHERE incident_id = $1', [prod])).toEqual([]);
+    expect(await auditOf(prod)).toEqual([]);
+    const snoozed = await call(`/incidents/${prod}/snooze`, { method: 'POST', body: { minutes: 15 }, user: devOnly });
+    expect(snoozed.status, JSON.stringify(snoozed.body)).toBe(200);
+    expect(await q('SELECT user_id FROM incident_snoozes WHERE incident_id = $1', [prod])).toEqual([{ user_id: devOnly.userId }]);
+    // The postmortem an unlimited member wrote is part of what the paged person reads.
+    expect((await call(`/incidents/${prod}/postmortem`, { method: 'PUT', body: { status: 'draft', body: {}, tasks: [] } })).status).toBe(200);
+    expect((await call(`/incidents/${prod}/postmortem`, { user: devOnly })).status).toBe(200);
+  });
+
+  it('another member limited to the same environments, never paged, still sees and changes nothing of it', async () => {
+    const prod = await newIncident({ startedAt: T + 31 * MIN });
+    await page(prod, devOnly);
+    expect((await call(`/incidents/${prod}`, { user: devToo })).status).toBe(404);
+    expect((await call(`/incidents/${prod}/postmortem`, { user: devToo })).status).toBe(404);
+    expect(await listed(devToo)).not.toContain(prod);
+    const ack = await call(`/incidents/${prod}/ack`, { method: 'POST', body: { source: 'web' }, user: devToo });
+    expect([ack.status, ack.body.error?.code]).toEqual([404, 'not_found']);
+    expect(await stateOf(prod)).toMatchObject({ status: 'triggered' });
+  });
+
+  it('T-017 reading 1: an incident whose service left the paged person\'s environment is read and acknowledged by them, not by the others', async () => {
+    const dev = await newIncident({ env: devEnv, startedAt: T + 32 * MIN });
+    await page(dev, devOnly);
+    await q('DELETE FROM service_envs WHERE org_id = $1 AND service_id = $2 AND env_id = $3', [a.orgId, serviceId, devEnv]);
+    try {
+      expect((await call(`/incidents/${dev}`, { user: devToo })).status).toBe(404);
+      expect(await listed(devToo)).not.toContain(dev);
+      expect((await call(`/incidents/${dev}`, { user: devOnly })).status).toBe(200);
+      expect(await listed(devOnly)).toContain(dev);
+      expect((await call(`/incidents/${dev}/ack`, { method: 'POST', body: { source: 'web' }, user: devToo })).status).toBe(404);
+      const acked = await call(`/incidents/${dev}/ack`, { method: 'POST', body: { source: 'web' }, user: devOnly });
+      expect(acked.status, JSON.stringify(acked.body)).toBe(200);
+      expect(acked.body).toMatchObject({ status: 'acknowledged', acked_by: devOnly.userId });
+      // An unlimited member is unchanged.
+      expect((await call(`/incidents/${dev}`)).status).toBe(200);
+    } finally {
+      await q("INSERT INTO service_envs (org_id, service_id, env_id, base_url, enabled) VALUES ($1, $2, $3, 'https://dev.example.com', true)", [a.orgId, serviceId, devEnv]);
+    }
+  });
+
+  it('a page whose time has not come (quiet hours) opens nothing yet (ALERTED_ACCESS_PARAMS rung)', async () => {
+    const prod = await newIncident({ startedAt: T + 33 * MIN });
+    await page(prod, devOnly, Date.now() + 60 * MIN);
+    expect((await call(`/incidents/${prod}`, { user: devOnly })).status).toBe(404);
+    expect(await listed(devOnly)).not.toContain(prod);
+    expect((await call(`/incidents/${prod}/ack`, { method: 'POST', body: { source: 'web' }, user: devOnly })).status).toBe(404);
+    expect(await stateOf(prod)).toMatchObject({ status: 'triggered' });
+  });
+
+  it('a paged viewer reads it and is refused the ack by role; a page about another incident opens nothing', async () => {
+    const prod = await newIncident({ startedAt: T + 34 * MIN });
+    const other = await newIncident({ startedAt: T + 35 * MIN });
+    await page(prod, devViewer);
+    expect((await call(`/incidents/${prod}`, { user: devViewer })).status).toBe(200);
+    const ack = await call(`/incidents/${prod}/ack`, { method: 'POST', body: { source: 'web' }, user: devViewer });
+    expect([ack.status, ack.body.error?.code]).toEqual([403, 'forbidden']);
+    expect((await call(`/incidents/${other}`, { user: devViewer })).status).toBe(404);
+    expect(await listed(devViewer)).toEqual(expect.not.arrayContaining([other]));
+    expect(await stateOf(prod)).toMatchObject({ status: 'triggered' });
+  });
+
+  it('the push action token of the paged person acks the incident as them; a page of another company member does not count', async () => {
+    const prod = await newIncident();
+    await page(prod, devToo);
+    const refused = await call(`/incidents/${prod}/ack`, { method: 'POST', body: { source: 'ios' }, token: await actionToken(prod, devOnly) });
+    expect(refused.status).toBe(404);
+    expect(await usedAt(prod, devOnly)).toBeNull();
+    await page(prod, devOnly);
+    const acked = await call(`/incidents/${prod}/ack`, { method: 'POST', body: { source: 'ios' }, token: await actionToken(prod, devOnly) });
+    expect(acked.status, JSON.stringify(acked.body)).toBe(200);
+    expect(acked.body).toMatchObject({ status: 'acknowledged', acked_by: devOnly.userId });
+  });
+});

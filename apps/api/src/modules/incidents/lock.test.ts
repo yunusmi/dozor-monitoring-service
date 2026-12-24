@@ -56,6 +56,10 @@ interface Stored {
   readonly token?: Row | null;
   /** The membership of the creator; null: not a member (any more). */
   readonly creator?: Row | null;
+  /** The environments of the root service (default: the incident's); [] = the service left it (T-017, reading 1). */
+  readonly serviceEnvIds?: readonly string[];
+  /** Whether incident_pages holds a page of the caller about the incident (T-471). */
+  readonly paged?: boolean;
 }
 
 /** Every statement and model read in the order they ran, as `<relation> <lock>`; model reads go through `models`, SQL through `query`. */
@@ -98,7 +102,8 @@ function stand(stored: Stored = {}): { tenant: Tenant; log: string[] } {
     log.push(`${relation} ${lock}`);
     if (relation === 'orgs') return Promise.resolve([{ found: 1 }]);
     if (relation === 'incidents') return Promise.resolve([incidentRow()]);
-    if (relation === 'services') return Promise.resolve([{ id: SERVICE, env_ids: [ENV] }]);
+    if (relation === 'services') return Promise.resolve([{ id: SERVICE, env_ids: [...(stored.serviceEnvIds ?? [ENV])] }]);
+    if (relation === 'incident_pages') return Promise.resolve(stored.paged === true ? [{ found: 1 }] : []);
     // Answered (and logged as `api_tokens <lock> (sql)`) so that a module reading the token itself is seen, not only refused.
     if (relation === 'api_tokens') {
       log[log.length - 1] += ' (sql)';
@@ -113,8 +118,8 @@ function stand(stored: Stored = {}): { tenant: Tenant; log: string[] } {
 const tokenPrincipal: Principal = { kind: 'token', tokenId: TOKEN, orgId: ORG, scopes: ['incidents:read', 'incidents:write'], envScope: null };
 const userPrincipal: Principal = { kind: 'user', userId: USER, via: 'session', sessionId: null, source: 'web' };
 
-function context(tenant: Tenant, principal: Principal = tokenPrincipal): RequestContext {
-  const member = principal.kind === 'user' ? { userId: USER, role: 'engineer', envScope: null } : null;
+function context(tenant: Tenant, principal: Principal = tokenPrincipal, envScope: readonly string[] | null = null): RequestContext {
+  const member = principal.kind === 'user' ? { userId: USER, role: 'engineer', envScope } : null;
   return { principal, member, tenant, now: new Date(T0 + 120_000) } as unknown as RequestContext;
 }
 
@@ -154,6 +159,24 @@ describe('lockedForChange: lock order (T-248)', () => {
     expect(locked.actor).toEqual({ eventActorId: USER, userId: USER });
     expect(locks(log)).toEqual(['orgs FOR KEY SHARE', 'incidents FOR NO KEY UPDATE']);
     expect(log.some((entry) => entry.startsWith('api_tokens') || entry.startsWith('memberships'))).toBe(false);
+  });
+
+  it('a limited member who does not see the incident: the page is read after the incident lock, without a lock (T-471)', async () => {
+    const paged = stand({ serviceEnvIds: [], paged: true });
+    const locked = await lockedForChange(context(paged.tenant, userPrincipal, [ENV]), paged.tenant, INCIDENT, 'incidents.ack', null);
+    expect(locked.actor).toEqual({ eventActorId: USER, userId: USER });
+    expect(paged.log.filter((entry) => entry.startsWith('incidents') || entry.startsWith('incident_pages'))).toEqual(['incidents FOR NO KEY UPDATE', 'incidents none', 'incident_pages none']);
+    expect(locks(paged.log)).toEqual(['orgs FOR KEY SHARE', 'incidents FOR NO KEY UPDATE']);
+    const never = stand({ serviceEnvIds: [] });
+    await expect(lockedForChange(context(never.tenant, userPrincipal, [ENV]), never.tenant, INCIDENT, 'incidents.ack', null)).rejects.toMatchObject({ code: 'not_found' });
+    const resolve = stand({ serviceEnvIds: [], paged: true });
+    await expect(lockedForChange(context(resolve.tenant, userPrincipal, [ENV]), resolve.tenant, INCIDENT, 'incidents.resolve', null)).rejects.toMatchObject({ code: 'env_scope_denied' });
+  });
+
+  it('a member who sees the incident anyway reads no page', async () => {
+    const { tenant, log } = stand({ paged: true });
+    await lockedForChange(context(tenant, userPrincipal, [ENV]), tenant, INCIDENT, 'incidents.ack', null);
+    expect(log.some((entry) => entry.startsWith('incident_pages'))).toBe(false);
   });
 
   it('an action token for another incident is a 404 before any statement', async () => {

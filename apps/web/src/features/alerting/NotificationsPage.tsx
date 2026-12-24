@@ -5,6 +5,7 @@ import { Checkbox } from '@dozor/ui/checkbox';
 import { Dialog, DialogText } from '@dozor/ui/dialog';
 import { EmptyState } from '@dozor/ui/empty-state';
 import { Input } from '@dozor/ui/input';
+import { Select } from '@dozor/ui/select';
 import { Tag } from '@dozor/ui/tag';
 import { Toggle } from '@dozor/ui/toggle';
 import { backoffMs, DIGEST_SECTIONS, NOTIFY_EVENTS, SPEC_OUTBOX_POLICY, validateDigestSettings } from '@dozor/core/notify';
@@ -34,6 +35,8 @@ import { LeaveDialog, LoadFailure, Loading, PageHead, SaveBar, SaveFailure } fro
 import { isForbidden, readSaveProblem, useRights, type SaveProblem } from './problems';
 import type { AlertingSource, ChannelView, ChatProofStateView, DeliveryCountsView, DeliveryStatsView, RouteEntry, TestAllOutcome } from './source';
 import { useAlertingSource } from './useSource';
+import { buildPreview, SAMPLE_CONTEXT } from './preview';
+import { PreviewBox } from './TemplatesPage';
 
 type T = ReturnType<typeof messages.useT>;
 type DirtyReport = (id: string, dirty: boolean) => void;
@@ -129,18 +132,65 @@ interface ChannelsCardProps {
   onDelete: ((c: ChannelView) => void) | null;
 }
 
+type MailEvent = (typeof NOTIFY_EVENTS)[number];
+
+function EmailPreview({ source, channel, onClose, onSend }: {
+  source: AlertingSource; channel: ChannelView; onClose: () => void; onSend: (event: MailEvent) => void;
+}) {
+  const t = messages.useT();
+  const scope = useScope();
+  const id = useId();
+  const [event, setEvent] = useState<MailEvent | ''>('');
+  const query = useQuery({
+    queryKey: queryKey(scope, 'templates', event, 'email'),
+    queryFn: async ({ signal }) => {
+      const saved = await source.getTemplate(event, 'email', signal);
+      if (saved.event !== event || saved.channel !== 'email') throw new Error('Unexpected email template');
+      return saved;
+    },
+    enabled: event !== '',
+    refetchOnMount: 'always',
+    retry: false,
+  });
+  const body = query.isSuccess && query.fetchStatus === 'idle' ? query.data.body : null;
+  const preview = useMemo(() => body === null ? null : buildPreview(body, 'email', 'UTC', SAMPLE_CONTEXT), [body]);
+  const ready = preview?.kind === 'ok' && preview.problems.length === 0;
+  return (
+    <Dialog open title={t('emailPreviewTitle', { name: channel.name })} onClose={onClose} actions={
+      <>
+        <Button variant="secondary" onClick={onClose}>{t('cancel')}</Button>
+        <Button variant="primary" disabled={!ready} onClick={() => { if (ready && event !== '') onSend(event); }}>{t('emailSend')}</Button>
+      </>
+    }>
+      <DialogText>{t('emailSample')}</DialogText>
+      <div className="al-field">
+        <label htmlFor={id}>{t('colEvent')}</label>
+        <Select id={id} value={event} onChange={(e) => { setEvent(NOTIFY_EVENTS.find((ev) => ev === e.target.value) ?? ''); }}>
+          <option value="">{t('emailChoose')}</option>
+          {NOTIFY_EVENTS.map((ev) => <option key={ev} value={ev}>{t(`ev_${ev}`)}</option>)}
+        </Select>
+      </div>
+      {event !== '' && (query.isError ? <LoadFailure error={query.error} onRetry={() => { void query.refetch(); }} />
+        : preview !== null && body !== null ? <PreviewBox state={preview} channel="email" source={body} /> : <Loading />)}
+    </Dialog>
+  );
+}
+
 function ChannelsCard({ source, canEdit, channels, stats, testAll, chats, chatsFailed, notice, setNotice, onAdd, onEdit, onConfirmChat, onDelete }: ChannelsCardProps) {
   const t = messages.useT();
+  const [mailId, setMailId] = useState<string | null>(null);
+  const mail = channels.find((c) => c.id === mailId && c.type === 'email' && c.enabled);
   const chatOf = (c: ChannelView): ChatProofStateView | undefined => (usesSharedBot(c) ? chats?.get(c.id.toLowerCase()) : undefined);
   const test = useMutation({
-    mutationFn: (c: ChannelView) => source.testChannel(c.id).then((r) => ({ r, c })),
+    mutationFn: ({ c, event }: { c: ChannelView; event?: MailEvent }) =>
+      (event === undefined ? source.testChannel(c.id) : source.testChannel(c.id, event)).then((r) => ({ r, c })),
     onSuccess: ({ r, c }) => {
       if (r.ok) setNotice(t('testOk', { name: c.name }));
       // the shared-bot case is said in our words, without a reason line
       else if (usesSharedBot(c)) setNotice(chatOf(c)?.confirmed === true ? t('testSharedBotConfirmed', { name: c.name }) : t('testSharedBot', { name: c.name }));
       else setNotice(t('testFailed', { name: c.name }), testErrorText(t, r.error));
     },
-    onError: (e, c) => {
+    onError: (e, { c }) => {
       const p = readSaveProblem(e);
       setNotice(p.kind === 'forbidden' ? t('testForbidden', { name: c.name }) : p.kind === 'other' ? t('testRejected', { name: c.name }) : t('testUnknown', { name: c.name }));
     },
@@ -185,7 +235,8 @@ function ChannelsCard({ source, canEdit, channels, stats, testAll, chats, chatsF
                 {canEdit && (
                   <span className="al-actions">
                     {unconfirmed && <Button variant="secondary" aria-label={t('confirmChatLabel', { name: c.name })} onClick={() => { onConfirmChat(c); }}>{t('confirmChat')}</Button>}
-                    <Button variant="ghost" icon={<PaperPlaneTilt size={16} />} disabled={!c.enabled} loading={test.isPending && test.variables?.id === c.id} aria-label={t('testLabel', { name: c.name })} onClick={() => { setNotice(''); test.mutate(c); }}>{t('test')}</Button>
+                    {c.type === 'email' && <Button variant="ghost" disabled={!c.enabled || test.isPending} aria-label={t('emailPreviewTitle', { name: c.name })} onClick={() => { setMailId(c.id); }}>{t('emailPreview')}</Button>}
+                    <Button variant="ghost" icon={<PaperPlaneTilt size={16} />} disabled={!c.enabled} loading={test.isPending && test.variables?.c.id === c.id} aria-label={t('testLabel', { name: c.name })} onClick={() => { setNotice(''); test.mutate({ c }); }}>{t('test')}</Button>
                     {c.config.type !== 'unknown' && <Button variant="ghost" icon={<PencilSimple size={16} />} aria-label={t('editLabel', { name: c.name })} onClick={() => { onEdit(c); }}>{t('edit')}</Button>}
                     {onDelete !== null && <Button variant="ghost" icon={<Trash size={16} />} aria-label={t('delLabel', { name: c.name })} onClick={() => { onDelete(c); }}>{t('del')}</Button>}
                   </span>
@@ -198,6 +249,10 @@ function ChannelsCard({ source, canEdit, channels, stats, testAll, chats, chatsF
       {chatsFailed && channels.some(usesSharedBot) && <p className="al-quiet">{t('chatsUnknown')}</p>}
       <div role="status" className="al-notice">{notice.text}{notice.reason === '' ? null : <span className="al-row-hint al-reason">{notice.reason}</span>}</div>
       {testAll !== null && <TestAllReport t={t} state={testAll} channels={channels} />}
+      {canEdit && mail !== undefined && (
+        <EmailPreview key={mail.id} source={source} channel={mail} onClose={() => { setMailId(null); }}
+          onSend={(event) => { setMailId(null); setNotice(''); test.mutate({ c: mail, event }); }} />
+      )}
     </Card>
   );
 }

@@ -194,7 +194,7 @@ export interface AlertingSource {
    * `DELETE /channels/{id}` (T-345). Optional: a source without it (an older server) gets no delete button; the HTTP source has it.
    */
   deleteChannel?: (id: string) => Promise<void>;
-  testChannel(id: string): Promise<ChannelTestOutcome>;
+  testChannel(id: string, event?: string): Promise<ChannelTestOutcome>;
   /** POST /channels/test: every enabled channel at once (the G3 header button). A fresh key per click, like the single test. */
   testAllChannels(): Promise<TestAllOutcome>;
   getDeliveryStats(signal: AbortSignal): Promise<DeliveryStatsView>;
@@ -391,7 +391,10 @@ export function createHttpAlertingSource(api: ReturnType<typeof useApi>): Alerti
     createChannel: (body, idempotencyKey) => api.request({ method: 'POST', path: '/channels', body, idempotencyKey, parse: toChannelView }),
     updateChannel: (id, body) => api.request({ method: 'PATCH', path: `/channels/${enc(id)}`, body, parse: toChannelView }),
     deleteChannel: (id) => api.request({ method: 'DELETE', path: `/channels/${enc(id)}`, parse: () => undefined }),
-    testChannel: (id) => api.request({ method: 'POST', path: `/channels/${enc(id)}/test`, idempotencyKey: api.newIdempotencyKey(), parse: parseTestOutcome }),
+    testChannel: (id, event) => api.request({
+      method: 'POST', path: `/channels/${enc(id)}/test`, ...(event === undefined ? {} : { query: { event } }),
+      idempotencyKey: api.newIdempotencyKey(), parse: parseTestOutcome,
+    }),
     testAllChannels: () => api.request({ method: 'POST', path: '/channels/test', idempotencyKey: api.newIdempotencyKey(), timeoutMs: TEST_ALL_TIMEOUT_MS, parse: parseTestAllOutcome }),
     getDeliveryStats: (signal) => api.request({ path: '/channels/delivery-stats', signal, parse: parseDeliveryStatsView }),
     issueChatProof: (channelId, signal) =>

@@ -34,6 +34,60 @@ async function openAdd() {
   return dialog('Новый канал');
 }
 
+describe('G3 email template preview', () => {
+  it('renders only the chosen saved template on sample data and sends only on explicit request', async () => {
+    const { source } = await open();
+    const send = vi.spyOn(source, 'testChannel').mockResolvedValue({ ok: true, error: null });
+    let finish!: () => void;
+    const slow = new Promise<Awaited<ReturnType<AlertingSource['getTemplate']>>>((resolve) => {
+      finish = () => { resolve({ event: 'warning', channel: 'email', body: 'old', updated_at: null }); };
+    });
+    const get = vi.spyOn(source, 'getTemplate').mockReturnValueOnce(slow).mockResolvedValueOnce({
+      event: 'critical', channel: 'email', body: '<b>{{service.name}}</b> {{incident.started_at | time}} {{check.error}}', updated_at: null,
+    });
+    const title = 'Предпросмотр письма для канала Email';
+    fireEvent.click(await screen.findByRole('button', { name: title }));
+    const d = within(await dialog(title));
+    const select = d.getByLabelText('Событие');
+    const button = d.getByRole('button', { name: 'Отправить тестовое письмо' });
+    expect(get).not.toHaveBeenCalled();
+    type(select, 'warning');
+    expect(button.hasAttribute('disabled')).toBe(true);
+    type(select, 'critical');
+    await d.findByText('gateway');
+    await act(async () => { finish(); await slow; });
+    const preview = d.getByRole('group', { name: 'Результат шаблона на примере данных' });
+    expect(preview.textContent).toContain('00:12');
+    expect(preview.textContent).toContain('<upstream timeout>');
+    expect(preview.querySelector('upstream')).toBeNull();
+    expect(preview.textContent).not.toContain('old');
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() => { expect(send).toHaveBeenCalledWith(expect.any(String), 'critical'); });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not send on load failure, empty body or cancel', async () => {
+    const { source } = await open({ role: 'admin', locale: 'en' });
+    const send = vi.spyOn(source, 'testChannel');
+    vi.spyOn(source, 'getTemplate').mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({
+      event: 'digest', channel: 'email', body: '', updated_at: null,
+    });
+    const title = 'Email preview for channel Email';
+    fireEvent.click(await screen.findByRole('button', { name: title }));
+    const d = within(await dialog(title));
+    type(d.getByLabelText('Event'), 'digest');
+    const retry = await d.findByRole('button', { name: 'Retry' });
+    const button = d.getByRole('button', { name: 'Send test email' });
+    expect(button.hasAttribute('disabled')).toBe(true);
+    fireEvent.click(retry);
+    await d.findByText('The template is empty, nothing to show.');
+    expect(button.hasAttribute('disabled')).toBe(true);
+    fireEvent.click(d.getByRole('button', { name: 'Cancel' }));
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
 describe('G3 add a channel', () => {
   it('telegram: errors only after a try; the bot token is a secret NAME; the new channel joins the list and the matrix', async () => {
     const { source } = await open();

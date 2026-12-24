@@ -209,8 +209,8 @@ describe('channel answers', () => {
     const calls: { method: string; path: string; body: unknown; key?: string; timeoutMs?: number; parsed?: unknown }[] = [];
     const api = {
       newIdempotencyKey: () => 'fresh-key-123',
-      request: (o: { method?: string; path: string; body?: unknown; idempotencyKey?: string; timeoutMs?: number; parse: (raw: unknown) => unknown }) => {
-        const call = { method: o.method ?? 'GET', path: o.path, body: o.body, ...(o.idempotencyKey === undefined ? {} : { key: o.idempotencyKey }), ...(o.timeoutMs === undefined ? {} : { timeoutMs: o.timeoutMs }) };
+      request: (o: { method?: string; path: string; query?: unknown; body?: unknown; idempotencyKey?: string; timeoutMs?: number; parse: (raw: unknown) => unknown }) => {
+        const call = { method: o.method ?? 'GET', path: o.path, body: o.body, ...(o.query === undefined ? {} : { query: o.query }), ...(o.idempotencyKey === undefined ? {} : { key: o.idempotencyKey }), ...(o.timeoutMs === undefined ? {} : { timeoutMs: o.timeoutMs }) };
         calls.push(call);
         // a 204 reaches parse as undefined (client.ts); the delete must take it
         return Promise.resolve(o.method === 'DELETE' ? o.parse(undefined) : undefined);
@@ -221,6 +221,7 @@ describe('channel answers', () => {
     void source.createChannel({ type: 'push', name: 'P', enabled: true, config: {} }, 'action-key-1');
     void source.updateChannel('id/1', { type: 'push', name: 'Q' });
     void source.testChannel('c1');
+    void source.testChannel('mail/1', 'critical');
     void source.listSecretOptions(signal);
     const remove = source.deleteChannel;
     if (remove === undefined) throw new Error('the HTTP source deletes since T-345');
@@ -231,6 +232,7 @@ describe('channel answers', () => {
       { method: 'POST', path: '/channels', body: { type: 'push', name: 'P', enabled: true, config: {} }, key: 'action-key-1' },
       { method: 'PATCH', path: '/channels/id%2F1', body: { type: 'push', name: 'Q' } },
       { method: 'POST', path: '/channels/c1/test', body: undefined, key: 'fresh-key-123' },
+      { method: 'POST', path: '/channels/mail%2F1/test', query: { event: 'critical' }, body: undefined, key: 'fresh-key-123' },
       { method: 'GET', path: '/secrets', body: undefined },
       { method: 'DELETE', path: '/channels/id%2F2', body: undefined },
       { method: 'POST', path: '/channels/test', body: undefined, key: 'fresh-key-123', timeoutMs: TEST_ALL_TIMEOUT_MS },

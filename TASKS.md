@@ -88,7 +88,7 @@
 | T-175 | Dev stand and CI follow-ups: db.sh slot safety, health checks, README warning, CI browser for ui tests, .prettierignore worktrees (found during T-007) | implementer |  | ⚙️ CONFIGURED | review round 2 ACCEPT (adc6103c7624d08d4); db.test.sh all passed after main merge; check-diff OK; the new health SQL applies to the running stand only after the shared postgres container is recreated… |  |
 | T-176 | Gate follow-ups (found during T-007): N3-N8 of the T-005 review, gate.test.mjs speed, checker success line for astro check | orchestrator | T-007 | ⚙️ CONFIGURED | merged; full harness suite 2302 pass 0 fail 3 skipped; check-diff OK 3 files |  |
 | T-177 | Archived environments grant nothing anywhere (found during the T-032 review): every reader and validator skips environments.archived_at; the janitor strips archived ids from scopes after 30 days | backend | T-032 | ⚙️ CONFIGURED | api unit 544, api integration 65/65, worker integration 22/22, database integration catalog/constraints/scopes/rls/models 1899/1899 on fresh slots t177x/t177y, migration up/down/up, check-diff 27 fil… |  |
-| T-178 | Core: SCOPE_SHOWS['services:write'] shows the service, so the services module uses tokenObjectView instead of the T-032 viewer stand-in (blocked by Q-58) | backend | T-032 | 🟡 IN_PROGRESS |  |  |
+| T-178 | Core: SCOPE_SHOWS['services:write'] shows the service, so the services module uses tokenObjectView instead of the T-032 viewer stand-in (blocked by Q-58) | backend | T-032 | 🔍 IN_REVIEW |  |  |
 | T-179 | Environment copy: copy.rules (spec default true) and on-call schedules are copied, or the answer and the audit say they were not (found during the T-032 review) | backend | T-032, T-183 | ⚙️ CONFIGURED | services IT 54/54 on the healthy stand (after Docker 4.103); unit 25/25, contracts 373/373, gate GREEN at df7eef9c; review r1 accepted, minors in docs/MINORS.md | waits for T-183 (environments.controller.ts) and Q-84; owns extended to controller, contracts environments, services tests and README; proposed: notCopied(flags) in the dry-run preview and audit |
 | T-180 | astro check in apps/site and apps/status silently checks nothing: @astrojs/check fails to load (@napi-rs/wasm-runtime cannot find @emnapi/core) and astro prints [ERROR] but exits 0 (found during T-17… | implementer |  | ⚙️ CONFIGURED | merged 0ee3a6f; site vitest 23/23, status 14/14, typecheck Result 19/1 files 0 errors, lint 0, status build 0; check-diff OK 6 files. Main checkout node_modules is stale (Q-83): site/status typecheck… |  |
 | T-181 | Worker follow-ups from the T-035 review round 2: no consumer registered after stop, claimed copies defer within their slot, confirm timeout shorter than the claim scope | backend | T-035 | ⚙️ CONFIGURED | merged 1c8eae5; worker vitest 55/55, typecheck 0, lint 0; check-diff OK 7 files |  |
@@ -282,10 +282,11 @@
 | T-470 | Dependents and the service graph hide names of services outside a limited member's environments (found during T-178 analysis, Q-58 answered 2026-12-24) | backend |  | ⬜ TODO |  |  |
 | T-473 | CI red after the first push since 2026-12-14 (found during the 2026-12-24 push): setup-node v5 enables the pnpm cache from packageManager and fails without pnpm in the harness workflow; fix the remai… | backend |  | 🔍 IN_REVIEW |  |  |
 | T-474 | Images never fall back to Docker Hub (found during T-472 review, security): with an empty DOZOR_IMAGE_PREFIX, ./dozor.sh up pulls docker.io/dozor/<target>:<sha12> if the local image is missing; after… | backend | T-472 | ⬜ TODO |  |  |
-| T-475 | Web production build fails (found during the first release-images run, v0.1.0-rc1): the CSS-order guard in vite.config.ts refuses lazy chunks OnCallPage and services that carry kit rules .dz-dialog/.… | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-476 | Shared-server deploy kit (owner decision 2026-12-24: Dozor runs on the shared VPS configured through yunusmi/server-infra, 1 vCPU, 3.8 GB RAM, ~1.7 GB free): memory limits, small-RAM settings, a comp… | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-477 | Log redaction misses operator credentials (found during T-198 review): packages/crypto redact pattern assumes base62 but dz_op_ credentials are base64url, so a credential with - or _ is not fully mas… | backend |  | ⬜ TODO |  |  |
 | T-478 | Realtime: a paged on-call member outside the incident's environments gets live updates of that incident (found during T-471): ws events are still filtered by environment only | backend | T-471 | ⬜ TODO |  |  |
+| T-479 | Weekly CI on the latest Node 26 (owner 2026-12-24, after T-473): an early warning before the pinned 26.15.1 images are moved | backend |  | 🔍 IN_REVIEW |  |  |
+| T-480 | Dozor proxy trusts all of infra-edge for the client address (found during T-476 review): a neighbour container on the shared server can set X-Forwarded-For for rate limits and audit; give Dozor its o… | backend | T-476 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -414,7 +415,7 @@
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 115 — `tasks.mjs render --scope all`
+Closed: 116 — `tasks.mjs render --scope all`
 
 ## Open questions
 

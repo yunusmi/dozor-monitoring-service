@@ -18159,6 +18159,38 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-481",
+      "phase": 1,
+      "priority": "P2",
+      "title": "checks:write tokens read checks through core (found during T-178): core SCOPE_SHOWS['checks:write'] is empty, so the checks routes keep the interim checksRouteStandIn; give core a token view for checks and drop the stand-in and the 'interim until T-178' comment in checks/access.ts",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-178"
+      ],
+      "owns": [
+        "packages/core/src/config/rbac.ts",
+        "packages/core/src/config/rbac.test.ts",
+        "apps/api/src/modules/services/access.ts",
+        "apps/api/src/modules/services/access.test.ts",
+        "apps/api/src/modules/checks/access.ts",
+        "apps/api/src/modules/checks/checks.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a checks:write token sees a check (and its service where the route needs it) exactly as its creator could now, within the token scope and expiry",
+        "stand-in removed",
+        "DECISIONS row 2026-12-04 closed",
+        "checks integration green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

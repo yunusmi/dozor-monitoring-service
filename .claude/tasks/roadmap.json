@@ -18326,9 +18326,7 @@
       "title": "Branded HTML wrapper for all Dozor emails (owner 2026-12-24, with T-483): header email-header-1200x200.png width 600 alt Dozor, footer email-footer-mark-36.png width 18, absolute https URL from PUBLIC_URL + /brand/; text part kept",
       "agent": "backend",
       "model": "sonnet",
-      "deps": [
-        "T-483"
-      ],
+      "deps": [],
       "owns": [
         "packages/mailer/**",
         "apps/worker/src/notifier/**",
@@ -18339,7 +18337,7 @@
         "apps/api/src/modules/public/mail.ts",
         "apps/api/src/modules/public/mail.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "codes, invites, password reset, alerts, digest and status mails carry an HTML part with the header and footer by absolute https URL (no base64, no CID)",
         "tenant alert templates stay sanitised and are wrapped, not changed",
@@ -18350,8 +18348,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T11:38:54.622Z"
     },
     {
       "id": "T-486",
@@ -18379,6 +18377,28 @@
       "retries": 0,
       "claimedBy": "mobile",
       "claimedAt": "2026-12-24T11:38:33.567Z"
+    },
+    {
+      "id": "T-487",
+      "phase": 1,
+      "priority": "P2",
+      "title": "oncall integration 'two overrides created at the same instant' fails since T-275 set schedule_overrides.created_at default clock_timestamp() (found during T-469): give the two test inserts the same created_at explicitly",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/oncall/oncall.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the test passes on its intent (same instant tie-break) twice in a row"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

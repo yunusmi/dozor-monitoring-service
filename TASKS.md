@@ -287,8 +287,9 @@
 | T-482 | Postgres on the shared server stays unhealthy (found during the first deploy, T-476): the override set max_connections=60, postgres/health.sh requires at least 100; raise to 100 | backend |  | 🔍 IN_REVIEW |  |  |
 | T-484 | Landing dozor.run on the shared server (owner 2026-12-24, found during the first deploy: dozor.run answered Cloudflare 525): nginx server for dozor.run and www redirect, Caddy block for DOZOR_SITE_DO… | backend |  | ⬜ TODO |  |  |
 | T-483 | New Dozor brand 'Signal D' on the web apps (owner 2026-12-24, design_handoffs/dozor-brand): DozorMark/DozorLogo, sidebar/login/onboarding/404, favicons+manifest, live favicon, OG on site and status, … | frontend |  | 🟡 IN_PROGRESS |  |  |
-| T-485 | Branded HTML wrapper for all Dozor emails (owner 2026-12-24, with T-483): header email-header-1200x200.png width 600 alt Dozor, footer email-footer-mark-36.png width 18, absolute https URL from PUBLI… | backend | T-483 | ⬜ TODO |  |  |
+| T-485 | Branded HTML wrapper for all Dozor emails (owner 2026-12-24, with T-483): header email-header-1200x200.png width 600 alt Dozor, footer email-footer-mark-36.png width 18, absolute https URL from PUBLI… | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-486 | New Dozor brand on mobile (owner 2026-12-24): Android adaptive launcher icon from the brand SVGs as VectorDrawable, ic_stat_dozor as the small icon of all notifications, login logo VectorDrawable; iO… | mobile |  | 🟡 IN_PROGRESS |  |  |
+| T-487 | oncall integration 'two overrides created at the same instant' fails since T-275 set schedule_overrides.created_at default clock_timestamp() (found during T-469): give the two test inserts the same c… | backend |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

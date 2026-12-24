@@ -7,7 +7,9 @@
 #                   e.g. shared/compose.shared.yml (the shared server of server-infra, README.md); empty: compose.yml alone
 #
 #   build                     build all images with the tag of the current commit; prints the DOZOR_VERSION to set
-#                             (local names dozor/<target>: DOZOR_IMAGE_PREFIX stays empty)
+#                             (local names dozor/<target>: DOZOR_IMAGE_PREFIX stays empty). In this build mode no command ever
+#                             pulls a Dozor image (dozor/<target> would be a Docker Hub name): a missing one is an error naming
+#                             ./dozor.sh build; the third-party images, pinned by digest, are still pulled when missing
 #   pull                      pull the images of CI (DOZOR_IMAGE_PREFIX, e.g. ghcr.io/<owner>/dozor-) of DOZOR_VERSION; needs
 #                             `docker login ghcr.io` once (README.md, "Образы из CI")
 #   check                     the environment file: present, private, every secret set, passwords hex, image prefix; with
@@ -28,7 +30,7 @@
 #                             the active key; prints the rows per key id; exit 0 nothing left, 3 rows left (run again), 1 failed
 #   rotate-key count          read only, as the superuser: every encrypted value and MAC per key id, also of accounts without a company
 #   smoke                     smoke check of the running installation (smoke.sh)
-#   compose <args...>         any other docker compose command with the same project and file
+#   compose <args...>         any other docker compose command with the same project, files and pull policy
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 project=${DOZOR_PROJECT:-dozor}
@@ -37,11 +39,11 @@ envfile=${DOZOR_ENV_FILE:-$here/environment}
 dc() {
   # an invalid DOZOR_COMPOSE_OVERRIDE stops every command: never run without the override the file asks for
   extra=$(override) || exit 1
-  if [ -n "$extra" ]; then
-    docker compose -p "$project" -f "$here/compose.yml" -f "$extra" --env-file "$envfile" "$@"
-  else
-    docker compose -p "$project" -f "$here/compose.yml" --env-file "$envfile" "$@"
-  fi
+  # files: compose.yml, the override of DOZOR_COMPOSE_OVERRIDE, last the pull policy of build mode (see pull_never below)
+  set -- --env-file "$envfile" "$@"
+  [ -z "$pullnever" ] || set -- -f "$pullnever" "$@"
+  [ -z "$extra" ] || set -- -f "$extra" "$@"
+  docker compose -p "$project" -f "$here/compose.yml" "$@"
 }
 
 value() {
@@ -137,6 +139,60 @@ registry_prefix() {
   esac
 }
 
+# Compose reads a variable of the shell before the environment file: the prefix (so the mode) is the one of the file for this script
+# and for compose alike, also when the shell has another DOZOR_IMAGE_PREFIX.
+if [ -f "$envfile" ]; then
+  DOZOR_IMAGE_PREFIX=$(value DOZOR_IMAGE_PREFIX)
+  export DOZOR_IMAGE_PREFIX
+fi
+
+# Build mode (DOZOR_IMAGE_PREFIX empty or dozor/): the Dozor images exist only where `build` made them. Their names dozor/<target>
+# are Docker Hub names, and the tag is a public commit, so whoever holds the namespace dozor there could serve a missing one. Every
+# compose call (up, run, create, the one-shot migrate, the dependencies of `run`, also `./dozor.sh compose ...`) therefore gets one
+# more file last: pull_policy never for the seven Dozor services; `compose pull` skips them. The third-party images keep the default
+# policy (pulled when missing): they are pinned by digest, which `images` checks before the commands that start containers.
+# Registry mode: no such file; the Dozor images come from the registry of the prefix (`pull`, or `up` when one is missing).
+pullnever=
+if ! registry_prefix; then
+  pullnever=$(mktemp "${TMPDIR:-/tmp}/dozor-pull-never.XXXXXX")
+  trap 'rm -f "$pullnever"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' HUP TERM
+  printf '%s\n' '# written by dozor.sh for one command (build mode): a Dozor image is never pulled' 'services:' >"$pullnever"
+  for service in migrate api worker web status admin site; do
+    printf '  %s:\n    pull_policy: never\n' "$service" >>"$pullnever"
+  done
+fi
+
+# Before a command that starts containers: in build mode every Dozor image of the configuration (enabled profiles) is on this
+# server, with a message naming `build` instead of the bare "No such image" of compose; in both modes every other image is pinned
+# by digest, so pulling a missing one can never fetch something else.
+images() {
+  list=$(dc config --images) || exit 1
+  bad=0
+  for image in $list; do
+    case "$image" in
+      dozor/* | docker.io/dozor/*)
+        if [ -z "$pullnever" ]; then
+          echo "$image: a local name of ./dozor.sh build, but DOZOR_IMAGE_PREFIX is a registry; it would be pulled from Docker Hub" >&2
+          bad=1
+        elif ! docker image inspect "$image" >/dev/null 2>&1; then
+          echo "$image: not on this server. With an empty DOZOR_IMAGE_PREFIX the Dozor images are built here and never pulled:" \
+            "./dozor.sh build, then DOZOR_VERSION=<the tag it prints> in $envfile (or the images of CI: README.md, \"Образы из CI\")" >&2
+          bad=1
+        fi
+        ;;
+      "${DOZOR_IMAGE_PREFIX:-dozor/}"*) ;;
+      *@sha256:*) ;;
+      *)
+        echo "$image: not pinned by digest (name@sha256:...); this script pulls no image by tag alone" >&2
+        bad=1
+        ;;
+    esac
+  done
+  [ "$bad" = 0 ] || exit 1
+}
+
 case "${1:-}" in
   build)
     if registry_prefix; then
@@ -186,6 +242,7 @@ case "${1:-}" in
     ;;
   up)
     check
+    images
     dc up -d --wait --remove-orphans
     dc ps
     ;;
@@ -197,6 +254,7 @@ case "${1:-}" in
     ;;
   migrate)
     check
+    images
     if [ "${2:-status}" = rollback ]; then
       # The schema goes back one step under the image that knows the migration (still the new DOZOR_VERSION); the apps of the new
       # version must not run on the older schema, so they stop first. Next: the previous DOZOR_VERSION, then `up`.
@@ -217,6 +275,7 @@ case "${1:-}" in
     file=${2:?usage: restore <file> [database]}
     target=${3:-dozor}
     if [ "$target" = dozor ]; then
+      images # before anything stops: the end is `up`
       echo "This REPLACES the database dozor with $file. Everything written after that backup is lost."
       printf 'Type the database name (dozor) to continue: '
       read -r answer
@@ -230,6 +289,7 @@ case "${1:-}" in
     ;;
   db-roles)
     check
+    images
     # The postgres container reads the passwords from its environment: recreate it with the new values first (the data volume
     # stays). Until provision.sh has run, a changed superuser password fails the healthcheck; the apps reconnect afterwards.
     dc up -d --no-deps postgres
@@ -246,6 +306,7 @@ case "${1:-}" in
     ;;
   renew-certs)
     check
+    images
     # the CA stays; only the server certificates are made again
     dc run --rm --no-deps --entrypoint sh certs -c 'rm -f /certs/postgres/server.crt /certs/redis/server.crt /certs/rabbitmq/server.crt && sh /etc/dozor/certs/make-certs.sh'
     dc restart postgres redis rabbitmq
@@ -286,6 +347,7 @@ GROUP BY 1, 2
 ORDER BY 1, 2;
 SQL
     else
+      images
       # The worker image of DOZOR_VERSION with the worker's environment: DATABASE_URL (dozor_app, the scope of each company and
       # account), DATABASE_SYSTEM_URL (dozor_system, the list of companies only) and ENCRYPTION_KEY. Ctrl+C stops it; a page
       # in flight rolls back, what committed stays, and a second run goes on from there.
@@ -312,10 +374,26 @@ SQL
     ;;
   compose)
     shift
+    # CLI pull flags take precedence over the per-service policy. Keep it even for the compose pass-through.
+    if ! valid_prefix "${DOZOR_IMAGE_PREFIX:-}"; then
+      echo "invalid DOZOR_IMAGE_PREFIX: see ./dozor.sh check" >&2
+      exit 1
+    fi
+    if [ -n "$pullnever" ]; then
+      for arg do
+        case "$arg" in
+          --) break ;;
+          --pull | --pull=* | --policy | --policy=*)
+            echo "build mode: compose pull policy cannot be overridden; use ./dozor.sh build" >&2
+            exit 1
+            ;;
+        esac
+      done
+    fi
     dc "$@"
     ;;
   *)
-    sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

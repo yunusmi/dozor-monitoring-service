@@ -87,6 +87,8 @@ jobs:
           cache: pnpm
       - name: Provision database roles and extensions (the SQL of dev.compose.yml, the same as the dev stand)
         # The superuser URL is used here and only here; tests connect as dozor_app, dozor_owner and dozor_system.
+        # pg_roles also makes dozor_operator, dozor_stats and the one membership dozor_owner -> dozor_stats (T-197): the
+        # migrations 0004-24/0004-25 grant to them and fail without them; the health check below requires them.
         # A broken SQL file fails the step (ON_ERROR_STOP, one transaction).
         env:
           PROVISION_URL: postgresql://postgres:ci-only-throwaway@127.0.0.1:5432

@@ -49,7 +49,8 @@ check() {
     *) echo "warning: $envfile is readable by others (mode $mode): chmod 600 $envfile" >&2 ;;
   esac
   bad=0
-  for name in DOZOR_PG_SUPERUSER_PASSWORD DOZOR_PG_OWNER_PASSWORD DOZOR_PG_APP_PASSWORD DOZOR_PG_SYSTEM_PASSWORD DOZOR_REDIS_PASSWORD \
+  for name in DOZOR_PG_SUPERUSER_PASSWORD DOZOR_PG_OWNER_PASSWORD DOZOR_PG_APP_PASSWORD DOZOR_PG_SYSTEM_PASSWORD DOZOR_PG_OPERATOR_PASSWORD \
+    DOZOR_REDIS_PASSWORD \
     DOZOR_RABBITMQ_ADMIN_PASSWORD DOZOR_RABBITMQ_API_PASSWORD DOZOR_RABBITMQ_WORKER_PASSWORD; do
     if ! value "$name" | grep -Eqx '[0-9a-f]{32,128}'; then
       echo "$name: set it to 32..128 hex characters (openssl rand -hex 32)" >&2

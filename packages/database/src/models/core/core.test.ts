@@ -227,11 +227,17 @@ describe('sources', () => {
     }
   });
 
-  it('migrations grant to the two roles only, set no default privileges and create no extension, role or SECURITY DEFINER', () => {
+  it('migrations grant to the product roles only, set no default privileges and create no extension, role or undeclared SECURITY DEFINER', () => {
+    // dozor_operator and dozor_stats since T-197 (Q-98); SECURITY DEFINER only in the reviewed aggregate functions of 0004-25.
+    const grantees = ['dozor_app', 'dozor_system', 'dozor_operator', 'dozor_stats'];
+    const definers = ['0004-25-operator-stats.cjs'];
     for (const file of readdirSync(path.join(ROOT, 'migrations'))) {
       const text = read('migrations', file);
-      expect(text, file).not.toMatch(/DEFAULT PRIVILEGES|CREATE EXTENSION|CREATE ROLE|ALTER ROLE|SECURITY DEFINER|GRANT ALL|TO PUBLIC/);
-      for (const match of text.matchAll(/GRANT\b[^;]*?\bTO (\w+);/g)) expect(['dozor_app', 'dozor_system']).toContain(match[1]);
+      expect(text, file).not.toMatch(/DEFAULT PRIVILEGES|CREATE EXTENSION|CREATE ROLE|ALTER ROLE|GRANT ALL|TO PUBLIC/);
+      if (!definers.includes(file)) expect(text, file).not.toMatch(/SECURITY DEFINER/);
+      for (const match of text.matchAll(/GRANT\b[^;]*?\bTO (\w+(?:, \w+)*);/g)) {
+        for (const role of (match[1] ?? '').split(', ')) expect(grantees, file).toContain(role);
+      }
     }
   });
 

@@ -7,7 +7,7 @@
 
 | Служба | Что делает | Наружу |
 |---|---|---|
-| `postgres` | PostgreSQL 16.6 + TimescaleDB 2.17.2, роли `dozor_owner`, `dozor_app`, `dozor_system` | нет |
+| `postgres` | PostgreSQL 16.6 + TimescaleDB 2.17.2, роли `dozor_owner`, `dozor_app`, `dozor_system`, `dozor_operator` (API панели оператора), `dozor_stats` (без входа) | нет |
 | `redis` | Redis 7.4.12 (пароль, TLS, `noeviction`) | нет |
 | `rabbitmq` | RabbitMQ 4.1.8 (TLS, пользователи `dozor_api`, `dozor_worker`) | нет |
 | `certs`, `rabbitmq-init`, `migrate` | разовые задачи при каждом `up`: сертификаты, пользователи RabbitMQ, миграции | нет |
@@ -257,12 +257,19 @@ worker), поэтому схему обычно не откатывают; ис�
 ## 9. Пароли и сертификаты
 
 - Смена паролей базы (`DOZOR_PG_SUPERUSER_PASSWORD`, `DOZOR_PG_OWNER_PASSWORD`, `DOZOR_PG_APP_PASSWORD`,
-  `DOZOR_PG_SYSTEM_PASSWORD`): новые значения в `environment`, затем **одна команда** `./dozor.sh db-roles`. Она по порядку
+  `DOZOR_PG_SYSTEM_PASSWORD`, `DOZOR_PG_OPERATOR_PASSWORD`): новые значения в `environment`, затем **одна команда** `./dozor.sh db-roles`. Она по порядку
   пересоздаёт контейнер postgres с новыми значениями (данные остаются в томе), применяет пароли к ролям (`provision.sh roles-only`)
   и выполняет `up`, который пересоздаёт API, worker и backup. Порядок важен: роли берут пароли из окружения контейнера postgres,
   поэтому до его пересоздания `db-roles` применил бы старые. Во время смены API и worker на несколько секунд теряют соединение с
   базой и переподключаются; при смене пароля суперпользователя healthcheck postgres между пересозданием и обновлением ролей
   кратко «unhealthy» — это ожидаемо.
+- Роли панели оператора (T-197): `dozor_operator` — вход только для API панели оператора (`DATABASE_OPERATOR_URL`), без
+  BYPASSRLS, к таблицам компаний прав нет, читает их только через агрегатные функции; `dozor_stats` — без входа и без пароля,
+  владелец этих функций. `dozor_owner` состоит в `dozor_stats` с INHERIT FALSE, SET TRUE (единственное членство ролей Dozor:
+  миграции передают ему функции). **Обновление существующей установки до версии с T-197:** сначала добавьте
+  `DOZOR_PG_OPERATOR_PASSWORD` в `environment` (`openssl rand -hex 32`), затем `./dozor.sh db-roles` — и только потом
+  обновление с миграциями (миграция 0004-24 без этих ролей не пройдёт, healthcheck postgres до `db-roles` — «unhealthy»).
+  Миграция 0004-25 строит индекс по outbox внутри транзакции: на большой базе запускайте в тихое окно.
 - Смена паролей RabbitMQ (`dozor_api`, `dozor_worker`): новое значение и `./dozor.sh up` — `rabbitmq-init` применит его.
   Пароль администратора меняется командой `rabbitmqctl change_password dozor_admin` в контейнере.
 - Права RabbitMQ (`rabbitmq/provision.sh`): у `dozor_api` запись в `amq.default` (одобрено владельцем): через неё API кладёт

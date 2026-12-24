@@ -85,6 +85,7 @@ services:
       DOZOR_PG_OWNER_PASSWORD: ${DOZOR_PG_OWNER_PASSWORD:?set DOZOR_PG_OWNER_PASSWORD in the environment file}
       DOZOR_PG_APP_PASSWORD: ${DOZOR_PG_APP_PASSWORD:?set DOZOR_PG_APP_PASSWORD in the environment file}
       DOZOR_PG_SYSTEM_PASSWORD: ${DOZOR_PG_SYSTEM_PASSWORD:?set DOZOR_PG_SYSTEM_PASSWORD in the environment file}
+      DOZOR_PG_OPERATOR_PASSWORD: ${DOZOR_PG_OPERATOR_PASSWORD:?set DOZOR_PG_OPERATOR_PASSWORD in the environment file}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./postgres:/etc/dozor/postgres:ro
@@ -216,6 +217,8 @@ services:
     volumes: [*ca]
     environment:
       - DATABASE_URL=postgresql://dozor_app:${DOZOR_PG_APP_PASSWORD}@postgres:5432/dozor
+      # The admin API only (T-197, Q-98): dozor_operator, no BYPASSRLS, the aggregates of dozor_stats. Read by the code of T-198.
+      - DATABASE_OPERATOR_URL=postgresql://dozor_operator:${DOZOR_PG_OPERATOR_PASSWORD}@postgres:5432/dozor
       - DATABASE_CA_FILE=/certs/ca/ca.crt
       - NODE_EXTRA_CA_CERTS=/certs/ca/ca.crt
       - AMQP_URL=amqps://dozor_api:${DOZOR_RABBITMQ_API_PASSWORD}@rabbitmq:5671/dozor

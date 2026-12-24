@@ -10,13 +10,27 @@ import { Lease } from '../lease.ts';
 import { AREAS, migrationFiles as migrationFileList, PACKAGE } from './areas.ts';
 
 const migrationFileCount = (): number => migrationFileList().length;
-import { type AppDatabase, createAppDatabase, createSystemDatabase, type DatabaseOptions, type SystemDatabase, uuidv7 } from '../index.ts';
+import {
+  type AppDatabase,
+  createAppDatabase,
+  createOperatorDatabase,
+  createSystemDatabase,
+  type DatabaseOptions,
+  type OperatorDatabase,
+  type SystemDatabase,
+  uuidv7,
+} from '../index.ts';
 
 export { migrationFiles, PACKAGE } from './areas.ts';
 const HOST = '127.0.0.1';
 const PORT = 54329;
 /** Development passwords of infra/dev/README.md: they exist on the local stand only. */
-const PASSWORDS = { dozor_owner: 'dev-only-owner', dozor_app: 'dev-only-app', dozor_system: 'dev-only-system' } as const;
+const PASSWORDS = {
+  dozor_owner: 'dev-only-owner',
+  dozor_app: 'dev-only-app',
+  dozor_system: 'dev-only-system',
+  dozor_operator: 'dev-only-operator',
+} as const;
 export type Role = keyof typeof PASSWORDS;
 
 function slots(): readonly string[] {
@@ -102,6 +116,10 @@ export const appDatabase = (change: Partial<DatabaseOptions> = {}, database?: st
   createAppDatabase(options('dozor_app', change, database), defineAll);
 export const systemDatabase = (change: Partial<DatabaseOptions> = {}): System =>
   createSystemDatabase(options('dozor_system', change), defineAll);
+export type Operator = OperatorDatabase<CoreModels>;
+/** The client of the admin API (dozor_operator, T-197). */
+export const operatorDatabase = (change: Partial<DatabaseOptions> = {}, database?: string): Operator =>
+  createOperatorDatabase(options('dozor_operator', change, database), defineAll);
 
 /** sequelize-cli exactly as the db:* scripts run it, without any PG* variable and with a complete literal URL. */
 export function cli(

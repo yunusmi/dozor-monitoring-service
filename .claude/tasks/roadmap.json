@@ -17496,7 +17496,7 @@
         "packages/contracts/src/round2.test.ts",
         "packages/contracts/src/round4.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "no dozor.dev host left outside design_handoffs and history docs (git grep)",
         "one production API host: app.dozor.run (panel, /api, /ws, /agent); no ru./eu. hosts in clients or configs; the region model in code stays for self-hosting",
@@ -17505,7 +17505,9 @@
         "infra/prod README lists the DNS records: app, status (A/AAAA), root and www (landing), docs, get, demo, SPF/DKIM/DMARC for the mail sender",
         "tests updated and green per package; check-diff clean"
       ],
-      "evidence": [],
+      "evidence": [
+        "5de851d5 6c575f26 domains and release host pinned. 419 targeted tests and Go tests pass. Android Gradle mismatch, iOS unavailable, Android own host via build setting only; interactive self-hosted selection outstanding."
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -17816,14 +17818,16 @@
         "packages/core/src/config/rbac.test.ts",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a member limited to some environments reads the alert rules that apply to their environments (API and web)",
         "rules of other environments stay hidden",
         "company profile, channels, routes, templates and digest stay hidden (owner kept that as is)",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "Targeted checks passed; integrated gate and review pending."
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -17889,13 +17893,15 @@
         "apps/api/src/modules/services/list-fields.integration.ts",
         "apps/api/src/modules/services/dependents.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "for a member limited to some environments, dependents and graph edges keep the link but show a hidden service without its name, id slug or status details",
         "full members see everything as before",
         "API and web tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "Targeted checks passed; integrated gate and review pending."
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -18261,13 +18267,15 @@
         "infra/prod/shared/trust.test.mjs",
         "infra/prod/shared/server-infra.patch"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "only infra-nginx is trusted for X-Forwarded-For",
         "server-infra change agreed with the owner",
         "README updated"
       ],
-      "evidence": [],
+      "evidence": [
+        "Targeted checks passed; integrated gate and review pending."
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

@@ -17485,12 +17485,16 @@
         "apps/web/src/features/onboarding/**",
         "apps/web/src/features/status/**",
         "infra/prod/environment.example",
-        "packages/contracts/src/**",
         "packages/openapi/src/**",
         "terraform/**",
         "infra/prod/caddy/**",
         "infra/prod/compose.yml",
-        "infra/prod/README.md"
+        "infra/prod/README.md",
+        "docs/COVERAGE.md",
+        "packages/contracts/src/common/regions.ts",
+        "packages/contracts/src/protocols.test.ts",
+        "packages/contracts/src/round2.test.ts",
+        "packages/contracts/src/round4.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -17806,7 +17810,11 @@
       "deps": [],
       "owns": [
         "apps/api/src/modules/alerting/**",
-        "apps/web/src/features/alerting/**"
+        "apps/web/src/features/alerting/**",
+        "packages/contracts/src/alerting/index.ts",
+        "packages/core/src/config/rbac.ts",
+        "packages/core/src/config/rbac.test.ts",
+        "packages/contracts/src/endpoint-table.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -17874,7 +17882,12 @@
       "deps": [],
       "owns": [
         "apps/api/src/modules/services/dependents.ts",
-        "apps/web/src/features/graph/**"
+        "apps/web/src/features/graph/**",
+        "packages/contracts/src/services/index.ts",
+        "apps/api/src/modules/services/graph.controller.ts",
+        "apps/api/src/modules/services/services.integration.ts",
+        "apps/api/src/modules/services/list-fields.integration.ts",
+        "apps/api/src/modules/services/dependents.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -18242,7 +18255,11 @@
         "T-476"
       ],
       "owns": [
-        "infra/prod/shared/Caddyfile"
+        "infra/prod/shared/Caddyfile",
+        "infra/prod/shared/compose.shared.yml",
+        "infra/prod/shared/README.md",
+        "infra/prod/shared/trust.test.mjs",
+        "infra/prod/shared/server-infra.patch"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

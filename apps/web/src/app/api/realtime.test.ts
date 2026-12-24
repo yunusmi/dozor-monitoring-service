@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ENV, FakeChannelHub, FakeLocks, FakeSocket, FakeVisibility, ORG, OTHER_ENV, SERVICE, serviceState } from './fakes';
 import { InvalidationBatcher } from './invalidation';
 import { queryKey } from './keys';
-import { realtimeName, startRealtime, type Realtime, type RealtimeOptions } from './realtime';
+import { linkOf, realtimeName, startRealtime, type LinkState, type Realtime, type RealtimeOptions } from './realtime';
 
 const scope = { orgId: ORG, envId: ENV } as const;
 const keys = {
@@ -359,6 +359,12 @@ interface Tab {
   visibility: FakeVisibility;
 }
 
+describe('linkOf', () => {
+  it('open is live, waiting is down, idle is unknown, connecting says nothing', () => {
+    expect([linkOf('open'), linkOf('waiting'), linkOf('idle'), linkOf('connecting')]).toEqual(['live', 'down', 'unknown', null]);
+  });
+});
+
 describe('startRealtime: several tabs, one socket', () => {
   function tabs(count: number, options: { locks: FakeLocks | undefined; hub: FakeChannelHub; sockets: FakeSocket[]; envIds?: string[] }): Tab[] {
     return Array.from({ length: count }, () => {
@@ -372,6 +378,34 @@ describe('startRealtime: several tabs, one socket', () => {
       return { qc, rt, visibility };
     });
   }
+
+  // T-483: the live favicon of every tab shows the link of the ONE socket
+  it('the link state reaches the tabs without a socket, and a tab that comes later asks for it', async () => {
+    const sockets: FakeSocket[] = [];
+    const locks = new FakeLocks();
+    const hub = new FakeChannelHub();
+    const seen: LinkState[][] = [[], [], []];
+    const start = (i: number) => startRealtime({ ...base(seededClient(), sockets, { visibility: new FakeVisibility() }), locks, createChannel: hub.create, onLink: (l) => { seen[i]?.push(l); } });
+    const a = start(0);
+    const b = start(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([a.isLeader(), b.isLeader()]).toEqual([true, false]);
+    sockets[0]?.open();
+    expect(seen[0]?.at(-1)).toBe('live');
+    expect(seen[1]?.at(-1)).toBe('live');
+    sockets[0]?.drop();
+    expect(seen[0]?.at(-1)).toBe('down');
+    expect(seen[1]?.at(-1)).toBe('down');
+    const c = start(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen[2]).toEqual(['down']);
+    // the leader goes: the others hear "nobody knows" until the next leader tells its own
+    a.stop();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen[2]?.at(-1)).not.toBe('down');
+    b.stop();
+    c.stop();
+  });
 
   it('three tabs open exactly one socket; its event invalidates all three caches', async () => {
     const sockets: FakeSocket[] = [];

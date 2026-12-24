@@ -69,6 +69,11 @@ export interface NavEntry {
    * A plain number is exact; `{ count, capped: true }` says "at least this many" and is shown as `count+` (T-057: above 400 open incidents).
    */
   readonly useBadge?: () => number | CappedCount | undefined;
+  /**
+   * T-483: this badge counts the OPEN incidents, so the shell's live favicon (ok / incident) and the "(N)" of the tab title follow it.
+   * Needs `useBadge`; the first such entry is used.
+   */
+  readonly openIncidents?: boolean;
 }
 
 export type CommandAction = { readonly kind: 'navigate'; readonly to: string } | { readonly kind: 'run'; readonly run: () => void };

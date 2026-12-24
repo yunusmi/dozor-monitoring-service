@@ -31,6 +31,8 @@ export function buildCsp(scriptHashes: readonly string[], options: CspOptions): 
     "style-src 'self'",
     "font-src 'self'",
     "img-src 'self' data:",
+    // site.webmanifest (T-483): default-src 'none' would block it
+    "manifest-src 'self'",
     // API and WebSocket are on the same origin (dev proxy and production reverse proxy alike).
     "connect-src 'self'",
     "base-uri 'none'",

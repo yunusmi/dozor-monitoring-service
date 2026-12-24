@@ -1,18 +1,10 @@
-// Phosphor Icons 2.1.1 (MIT), regular weight (eye: fill), 256x256 viewBox. Generated from @phosphor-icons/react defs and inlined so the
+// Phosphor Icons 2.1.1 (MIT), regular weight, 256x256 viewBox. Generated from @phosphor-icons/react defs and inlined so the
 // site loads no icon font or third-party script.
 export interface IconElement {
   tag: 'path' | 'circle' | 'rect' | 'line' | 'polyline';
   attrs: Record<string, string>;
 }
 export const ICONS: Record<IconName, IconElement[]> = {
-  "eye": [
-    {
-      "tag": "path",
-      "attrs": {
-        "d": "M247.31,124.76c-.35-.79-8.82-19.58-27.65-38.41C194.57,61.26,162.88,48,128,48S61.43,61.26,36.34,86.35C17.51,105.18,9,124,8.69,124.76a8,8,0,0,0,0,6.5c.35.79,8.82,19.57,27.65,38.4C61.43,194.74,93.12,208,128,208s66.57-13.26,91.66-38.34c18.83-18.83,27.3-37.61,27.65-38.4A8,8,0,0,0,247.31,124.76ZM128,168a40,40,0,1,1,40-40A40,40,0,0,1,128,168Z"
-      }
-    }
-  ],
   "pulse": [
     {
       "tag": "path",
@@ -190,4 +182,4 @@ export const ICONS: Record<IconName, IconElement[]> = {
     }
   ]
 };
-export type IconName = 'eye' | 'pulse' | 'tree' | 'mobile' | 'broadcast' | 'check' | 'database' | 'cube' | 'globe' | 'lock' | 'lightning' | 'tray' | 'stack' | 'plug' | 'at' | 'heartbeat' | 'drives' | 'userPlus' | 'listPlus' | 'cpu' | 'pin' | 'sun' | 'moon';
+export type IconName = 'pulse' | 'tree' | 'mobile' | 'broadcast' | 'check' | 'database' | 'cube' | 'globe' | 'lock' | 'lightning' | 'tray' | 'stack' | 'plug' | 'at' | 'heartbeat' | 'drives' | 'userPlus' | 'listPlus' | 'cpu' | 'pin' | 'sun' | 'moon';

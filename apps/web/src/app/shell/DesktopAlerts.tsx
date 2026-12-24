@@ -4,9 +4,10 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { queryKey } from '../api/keys';
 import { isAbort, isApiError } from '../api/errors';
 import { useApi, useSession } from '../services';
-import { counterTitle, MAX_SEPARATE_ALERTS, newArrivals, readTriggeredPage, tabIconUrl, WATCH_LIMIT, type IconColors, type WatchedIncident } from './alerts';
+import { FAVICON, MAX_SEPARATE_ALERTS, newArrivals, NOTIFICATION_ICON, readTriggeredPage, WATCH_LIMIT, type WatchedIncident } from './alerts';
 import { createBrowserDesktopApi, parsePrefs, parseShift, readRawPrefs, shouldNotify, subscribePrefs, type DesktopApi } from './desktop';
 import { shellMessages } from './shell-messages';
+import { useTitleCounter } from './title-counter';
 
 /** Fallback when no live event arrives (the WebSocket invalidates the `incidents` resource, this key included, on incident.* events). */
 const WATCH_POLL_MS = 30_000;
@@ -22,44 +23,19 @@ function shiftEnded(until: string | null, now: number): boolean {
 
 const retryOnce = (count: number, error: unknown): boolean => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1;
 
-function readColors(): IconColors {
-  try {
-    const style = getComputedStyle(document.documentElement);
-    return { accent: style.getPropertyValue('--color-accent'), quiet: style.getPropertyValue('--color-neutral-400') };
-  } catch {
-    return { accent: '', quiet: '' };
-  }
-}
-
 function reducedMotion(): boolean {
   return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-/** "(N) <page title>" for as long as `count` > 0, whoever sets the title later (the route effects do on every navigation). */
-function useTitleCounter(count: number): void {
-  useEffect(() => {
-    if (count <= 0) return undefined;
-    const apply = (): void => {
-      const want = counterTitle(document.title, count);
-      if (document.title !== want) document.title = want;
-    };
-    apply();
-    const observer = new MutationObserver(apply);
-    observer.observe(document.head, { subtree: true, childList: true, characterData: true });
-    return () => {
-      observer.disconnect();
-      document.title = counterTitle(document.title, 0);
-    };
-  }, [count]);
-}
-
-/** The M13 blinking tab icon while there is something to look at; steady (no blinking) for a person who asked for reduced motion. */
+/**
+ * The M13 blinking tab icon while there is something to look at: the incident mark and the calm one by turns, steady (no blinking) for
+ * a person who asked for reduced motion. It is a link of its own after the live favicon (favicon.tsx), so it wins while it is there.
+ */
 function useTabIcon(active: boolean): void {
   useEffect(() => {
     if (!active) return undefined;
-    const colors = readColors();
-    const alert = tabIconUrl(true, colors);
-    const quiet = tabIconUrl(false, colors);
+    const alert = FAVICON.incident;
+    const quiet = FAVICON.ok;
     const link = document.createElement('link');
     link.rel = 'icon';
     link.type = 'image/svg+xml';
@@ -149,7 +125,7 @@ export function DesktopAlerts({ desktop }: { desktop?: DesktopApi }) {
     const { decide: pass, t: tr, environments, router: r, browser: show } = latest.current;
     const due = fresh.filter(pass);
     if (due.length === 0) return;
-    const icon = tabIconUrl(true, readColors());
+    const icon = NOTIFICATION_ICON;
     const open = (to: string) => () => { window.focus(); void r.navigate({ to }); };
     if (due.length > MAX_SEPARATE_ALERTS) {
       show.show(tr('alertMany', { count: due.length }), tr('alertManyBody'), { tag: 'dozor-incidents', icon, onClick: open('/incidents') });

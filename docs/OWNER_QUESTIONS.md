@@ -242,3 +242,6 @@ Full texts of Q-NN are in `.claude/tasks/roadmap.json` (`questions`; 102 of 122 
 
 ## T-434 (mail abuse limits)
 - Q-146: the hourly budget for sign-up/reset mail is per API process. With several API replicas each has its own budget. A shared budget in Redis (T-438) means connecting the API to Redis: the `ioredis` package is already declared in `apps/api`, but the API has no Redis connection today, and compose passes `REDIS_URL` only to the worker. That is new infrastructure wiring (env, TLS client certificate, a Redis user for the API). Recommendation: your server runs one API process, so the process budget is already the whole budget. Keep T-438 parked until a second API replica appears.
+  **Answered 2026-12-24: park T-438** until a second API replica appears.
+
+**Answered 2026-12-24 (owner accepted the recommendations):** Q-58 (rest) - tasks T-468..T-471, T-178 unblocked; Q-146 - T-438 parked. See DECISIONS.md 2026-12-24.

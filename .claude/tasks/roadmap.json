@@ -7551,7 +7551,8 @@
         "packages/contracts/src/admin/**",
         "apps/api/src/main.ts",
         "packages/openapi/src/**",
-        "scripts/operator/**"
+        "scripts/operator/**",
+        "packages/contracts/src/contract.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -17857,6 +17858,30 @@
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-24T09:07:28.929Z"
+    },
+    {
+      "id": "T-473",
+      "phase": 1,
+      "priority": "P2",
+      "title": "CI red after the first push since 2026-12-14 (found during the 2026-12-24 push): setup-node v5 enables the pnpm cache from packageManager and fails without pnpm in the harness workflow; fix the remaining CI job failures",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        ".github/workflows/harness.yml",
+        ".github/workflows/ci.yml"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "Harness tests workflow green on GitHub",
+        "CI workflow green on GitHub or each remaining failure tracked as its own task"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-24T09:12:27.503Z"
     }
   ]
 }

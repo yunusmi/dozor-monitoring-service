@@ -6861,9 +6861,13 @@
       ],
       "owns": [
         "packages/core/src/config/rbac.ts",
-        "packages/core/src/config/rbac.test.ts"
+        "packages/core/src/config/rbac.test.ts",
+        "apps/api/src/modules/services/access.ts",
+        "apps/api/src/modules/services/access.test.ts",
+        "apps/api/src/modules/services/README.md",
+        "apps/api/src/modules/services/services.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "core tokenObjectView shows a single service to services:write within the token env scope",
         "apps/api services access.ts drops the fake member and calls tokenObjectView",
@@ -6874,8 +6878,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T09:35:22.656Z"
     },
     {
       "id": "T-179",
@@ -17765,7 +17769,7 @@
       "owns": [
         "apps/api/src/modules/oncall/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the on-call member whose shift is offered in a swap can accept it, also when limited to some environments",
         "others still cannot accept for them",
@@ -17775,8 +17779,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T09:35:23.011Z"
     },
     {
       "id": "T-470",
@@ -17814,7 +17818,7 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a member limited to some environments who was alerted for the incident (escalation step or on-call target) reads and acknowledges it",
         "other limited members still cannot",
@@ -17824,8 +17828,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T09:35:23.351Z"
     },
     {
       "id": "T-472",
@@ -17843,7 +17847,7 @@
         "infra/prod/README.md",
         "infra/prod/Dockerfile"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a workflow builds every production image target of infra/prod/Dockerfile (linux/amd64) on a version tag push and on manual dispatch, with PUBLIC_APP_URL and PUBLIC_SITE_URL from repository variables (defaults https://app.dozor.run and https://dozor.run), and pushes ghcr.io/<owner>/dozor-<target>:<tag> with GITHUB_TOKEN (packages: write, contents: read only), using the GitHub Actions layer cache",
         "third-party actions pinned by commit SHA",
@@ -17853,9 +17857,9 @@
         "existing dozor.sh tests and the CI infra checks stay green"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer r1 CHANGES_REQUESTED: B1 moby/buildkit by a mutable tag in the release workflow (supply chain); minors M1-M8",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "backend",
       "claimedAt": "2026-12-24T09:07:28.929Z"
     },
@@ -17869,7 +17873,8 @@
       "deps": [],
       "owns": [
         ".github/workflows/harness.yml",
-        ".github/workflows/ci.yml"
+        ".github/workflows/ci.yml",
+        "packages/checkers/src/node/shared/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -17882,6 +17887,34 @@
       "retries": 0,
       "claimedBy": "orchestrator",
       "claimedAt": "2026-12-24T09:12:27.503Z"
+    },
+    {
+      "id": "T-474",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Images never fall back to Docker Hub (found during T-472 review, security): with an empty DOZOR_IMAGE_PREFIX, ./dozor.sh up pulls docker.io/dozor/<target>:<sha12> if the local image is missing; after open source the sha12 is public and whoever owns the dozor namespace on Docker Hub could serve an image",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-472"
+      ],
+      "owns": [
+        "infra/prod/dozor.sh",
+        "infra/prod/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "in build mode (empty prefix) up and every compose call that can pull use pull never, so a missing local image is an error",
+        "the registry mode still pulls only from the configured registry",
+        "README updated",
+        "the comment in dozor.sh matches the behaviour"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

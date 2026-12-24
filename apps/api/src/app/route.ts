@@ -2,6 +2,7 @@
 // schemas, idempotency, audit and the action of core/config, from which the role is derived (T-144).
 import { applyDecorators, HttpCode, RequestMapping, RequestMethod, type Type } from '@nestjs/common';
 import type { Action } from '@dozor/core/config';
+import { ADMIN_PATH_PREFIX, isAdminEndpoint } from '@dozor/contracts/admin';
 import type { Endpoint } from '@dozor/contracts/common';
 import { checkRouteAccess, RouteDefinitionError } from './access.ts';
 import { type BodyPolicy, bodyPolicyOf } from './body-policy.ts';
@@ -43,7 +44,15 @@ export interface RouteDefinition {
   readonly newOrg: boolean;
   /** What the route reads of a request body, derived from the descriptor (body-policy.ts). */
   readonly body: BodyPolicy;
+  /**
+   * Whose route it is, from the descriptor only (T-198): `operator` for a descriptor of @dozor/contracts/admin (the operator API, its
+   * own guard and transaction, operator.ts and operator-pipeline.ts), `tenant` for every other one. A route cannot choose it.
+   */
+  readonly audience: 'tenant' | 'operator';
 }
+
+/** Paths of the operator API; no route of a company may live under it (the start refuses it). */
+const ADMIN_AREA = '/api/admin/';
 
 const METHODS: Readonly<Record<Endpoint['method'], RequestMethod>> = {
   GET: RequestMethod.GET,
@@ -68,7 +77,28 @@ export function routeDefinition(endpoint: Endpoint, options: RouteOptions = {}):
     accountRows: options.accountRows ?? false,
     newOrg: options.newOrg ?? false,
     body: bodyPolicyOf(endpoint),
+    audience: isAdminEndpoint(endpoint) ? 'operator' : 'tenant',
   };
+}
+
+/**
+ * The start-up rules of the two request targets. An operator route: under ADMIN_PATH_PREFIX, no way of a company in `auth`, no role and
+ * no action, audited (every operator call writes operator_audit_log), no Idempotency-Key, no route options. A route of a company: never
+ * under /api/admin/.
+ */
+export function checkAudience(route: RouteDefinition): void {
+  const { endpoint } = route;
+  const where = `endpoint ${endpoint.id}`;
+  if (route.audience === 'tenant') {
+    if (endpoint.path.startsWith(ADMIN_AREA)) throw new RouteDefinitionError(`${where}: a route of a company under ${ADMIN_AREA}`);
+    return;
+  }
+  if (!endpoint.path.startsWith(ADMIN_PATH_PREFIX)) throw new RouteDefinitionError(`${where}: an operator route outside ${ADMIN_PATH_PREFIX}`);
+  if (endpoint.auth.length > 0) throw new RouteDefinitionError(`${where}: an operator route accepts no way of a company`);
+  if (endpoint.minRole !== null || route.action !== null) throw new RouteDefinitionError(`${where}: an operator route has no role and no action`);
+  if (!endpoint.audited) throw new RouteDefinitionError(`${where}: every operator route is audited`);
+  if (endpoint.idempotent) throw new RouteDefinitionError(`${where}: an operator route takes no Idempotency-Key`);
+  if (route.accountRows || route.newOrg || route.routeAction !== undefined) throw new RouteDefinitionError(`${where}: an operator route takes no route options`);
 }
 
 export function Route(endpoint: Endpoint, options: RouteOptions = {}): MethodDecorator {
@@ -136,6 +166,7 @@ export function checkRoutes(routes: readonly RouteDefinition[]): void {
       );
     }
     checkRouteAccess(route.endpoint, route.action);
+    checkAudience(route);
     if (route.newOrg && route.endpoint.minRole !== 'user') throw new RouteDefinitionError(`endpoint ${route.endpoint.id}: newOrg is for minRole user`);
     const key = `${route.endpoint.method} ${route.endpoint.path}`;
     if (seen.has(route.endpoint.id) || seen.has(key)) throw new RouteDefinitionError(`endpoint ${route.endpoint.id} is bound twice`);

@@ -30,3 +30,8 @@ export const PROBE_SLOTS = Symbol('dozor.probe-slots');
  * never from the environment. It may carry a password: never logged.
  */
 export const AMQP_URL = Symbol('dozor.amqp-url');
+/**
+ * `OperatorApiDatabase | null` (operator.ts): role dozor_operator of DATABASE_OPERATOR_URL (T-198), for the operator routes only; null when
+ * the server has none (the operator routes answer `unavailable`). The foundation uses it; no module of a company may inject it.
+ */
+export const OPERATOR_DATABASE = Symbol('dozor.operator-database');

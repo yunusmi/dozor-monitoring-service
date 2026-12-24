@@ -17813,7 +17813,13 @@
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "apps/api/src/modules/oncall/**"
+        "apps/api/src/modules/oncall/**",
+        "packages/core/src/config/rbac.ts",
+        "packages/core/src/config/rbac.test.ts",
+        "packages/contracts/src/oncall/index.ts",
+        "packages/contracts/src/oncall/oncall.test.ts",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/actions.test.ts"
       ],
       "status": "BLOCKED",
       "acceptance": [

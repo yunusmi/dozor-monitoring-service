@@ -282,7 +282,6 @@
 | T-478 | Realtime: a paged on-call member outside the incident's environments gets live updates of that incident (found during T-471): ws events are still filtered by environment only | backend | T-471 | ⬜ TODO |  |  |
 | T-480 | Dozor proxy trusts all of infra-edge for the client address (found during T-476 review): a neighbour container on the shared server can set X-Forwarded-For for rate limits and audit; give Dozor its o… | backend | T-476 | ⬜ TODO |  |  |
 | T-481 | checks:write tokens read checks through core (found during T-178): core SCOPE_SHOWS['checks:write'] is empty, so the checks routes keep the interim checksRouteStandIn; give core a token view for chec… | backend | T-178 | ⬜ TODO |  |  |
-| T-484 | Landing dozor.run on the shared server (owner 2026-12-24, found during the first deploy: dozor.run answered Cloudflare 525): nginx server for dozor.run and www redirect, Caddy block for DOZOR_SITE_DO… | backend |  | 🔍 IN_REVIEW |  |  |
 | T-483 | New Dozor brand 'Signal D' on the web apps (owner 2026-12-24, design_handoffs/dozor-brand): DozorMark/DozorLogo, sidebar/login/onboarding/404, favicons+manifest, live favicon, OG on site and status, … | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-485 | Branded HTML wrapper for all Dozor emails (owner 2026-12-24, with T-483): header email-header-1200x200.png width 600 alt Dozor, footer email-footer-mark-36.png width 18, absolute https URL from PUBLI… | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-486 | New Dozor brand on mobile (owner 2026-12-24): Android adaptive launcher icon from the brand SVGs as VectorDrawable, ic_stat_dozor as the small icon of all notifications, login logo VectorDrawable; iO… | mobile |  | 🟡 IN_PROGRESS |  |  |
@@ -418,7 +417,7 @@
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 123 — `tasks.mjs render --scope all`
+Closed: 124 — `tasks.mjs render --scope all`
 
 ## Open questions
 

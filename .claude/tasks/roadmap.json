@@ -18299,18 +18299,27 @@
         "infra/prod/shared/compose.shared.yml",
         "infra/prod/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "https://dozor.run 200, www 301 to dozor.run",
         "nginx -t in a temp container before the swap",
         "README mentions DOZOR_SITE_DOMAIN and COMPOSE_PROFILES=proxy,site"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "production: https://dozor.run 200 through Cloudflare, www 301 to https://dozor.run/ with one HSTS, nginx -t in a temp container before each swap; commits 42cf5658, b66682c7"
+      ],
+      "review": "reviewer opus r1 CHANGES_REQUESTED (README), r2 APPROVE 2026-12-24",
       "blockers": [],
       "retries": 0,
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-24T11:55:57.943Z"
+      "claimedAt": "2026-12-24T11:55:57.943Z",
+      "verification": {
+        "gate": null,
+        "waived": "infra-only; verified on the server",
+        "review": "reviewer opus r1 CHANGES_REQUESTED (README), r2 APPROVE 2026-12-24",
+        "skipped": [],
+        "at": "2026-12-24T11:58:24.734Z"
+      }
     },
     {
       "id": "T-483",

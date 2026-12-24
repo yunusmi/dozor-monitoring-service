@@ -8,6 +8,8 @@ import type { z } from 'zod';
 import type { AuditRecorder } from './audit.ts';
 import type { Principal } from './auth.ts';
 import { FoundationError } from './errors.ts';
+import type { OperatorApiScope, OperatorPrincipal } from './operator.ts';
+import type { OperatorAuditRecorder } from './operator-audit.ts';
 import { stateOf } from './request-state.ts';
 import type { PublicScopes } from './public-scopes.ts';
 import type { ApiModels } from './tokens.ts';
@@ -56,6 +58,27 @@ export interface RequestContext<E extends Endpoint = Endpoint> {
    * is dropped when that savepoint rolls back (also when the handler catches the error and the request commits); so is any other one
    * registered while the savepoint ran, which is why statements and callbacks never run beside a savepoint.
    */
+  afterCommit(callback: () => void | Promise<void>): void;
+}
+
+/**
+ * What a handler of the operator API gets (T-198): `@OperatorCtx() ctx: OperatorContext<typeof adminHealth>`. Never a company, an account
+ * or a member: the one scope is the transaction of the operator (role dozor_operator, app.operator_id), in which the operator was read
+ * again (a disabled one is refused) and in which `ctx.audit` writes operator_audit_log. `@Ctx()` on such a route throws, and so does
+ * `@OperatorCtx()` on a route of a company.
+ */
+export interface OperatorContext<E extends Endpoint = Endpoint> {
+  readonly requestId: string;
+  readonly endpoint: E;
+  readonly principal: OperatorPrincipal;
+  readonly now: Date;
+  readonly params: z.output<E['params']>;
+  readonly query: z.output<E['query']>;
+  readonly body: z.output<E['body']>;
+  readonly operator: OperatorApiScope;
+  /** Every operator route records at least one entry (reads too), else 500 and rollback. */
+  readonly audit: OperatorAuditRecorder;
+  /** As `RequestContext.afterCommit`: after the COMMIT of the operator transaction only. */
   afterCommit(callback: () => void | Promise<void>): void;
 }
 
@@ -128,4 +151,10 @@ export const Ctx = createParamDecorator((_data: unknown, context: ExecutionConte
   const state = stateOf(context.switchToHttp().getRequest<object>());
   if (state.context === undefined) throw new FoundationError('the request context is made by the pipeline');
   return state.context;
+});
+
+export const OperatorCtx = createParamDecorator((_data: unknown, context: ExecutionContext): OperatorContext => {
+  const state = stateOf(context.switchToHttp().getRequest<object>());
+  if (state.operatorContext === undefined) throw new FoundationError('the operator context is made by the pipeline of an operator route');
+  return state.operatorContext;
 });

@@ -27,19 +27,21 @@ import { loadMember, type RowLock } from '@dozor/database/models/core';
 import { from, lastValueFrom, type Observable } from 'rxjs';
 import { checkMember, enforceFieldRoles, needsCompanyEnvs, wasViewScoped } from './access.ts';
 import { type AuditActor, AuditRecorder } from './audit.ts';
-import { type Authenticator, authRequestOf, checkTokenScope, type Principal } from './auth.ts';
-import { CommitCallbacks, type Member, Reply, type RequestContext } from './context.ts';
+import { type Authenticator, authRequestOf, type Caller, checkTokenScope, type Principal } from './auth.ts';
+import { CommitCallbacks, type Member, type OperatorContext, Reply, type RequestContext } from './context.ts';
 import { summaryOf } from './error-filter.ts';
 import { ApiError, FoundationError } from './errors.ts';
 import { IdempotentCall, type IdempotencyOwner, notRepeatable, readIdempotencyKey, type RequestHash, requestHash, type StoredAnswer } from './idempotency.ts';
 import { ContractPipe, parseQuery, type RawInput, type ValidInput } from './input.ts';
 import { readJsonBody, readNoBody } from './json-body.ts';
 import type { Logger } from './logger.ts';
+import { assertOperatorActive, type OperatorApiDatabase, type OperatorApiScope } from './operator.ts';
+import { OperatorAuditRecorder } from './operator-audit.ts';
 import { Detached, type Finish, type FirstStep, type Hold, probeInSteps, type ProbeSlots, settleCommitted } from './probe-steps.ts';
 import { PublicScopes } from './public-scopes.ts';
-import { stateOf } from './request-state.ts';
+import { type RequestState, stateOf } from './request-state.ts';
 import type { RouteDefinition } from './route.ts';
-import { type ApiDatabase, type ApiModels, AUTHENTICATORS, CLOCK, type Clock, DATABASE, KEYRING, LOGGER, PROBE_SLOTS } from './tokens.ts';
+import { type ApiDatabase, type ApiModels, AUTHENTICATORS, CLOCK, type Clock, DATABASE, KEYRING, LOGGER, OPERATOR_DATABASE, PROBE_SLOTS } from './tokens.ts';
 // The one module file the foundation reads (T-382): it imports only types from app/, so there is no cycle through app/index.ts.
 import { type CompanyMfaPolicy, companySecondFactorMissing, SHIPPED_COMPANY_MFA, secondFactorOf } from '../modules/auth/company-mfa.ts';
 
@@ -257,6 +259,7 @@ export class RequestPipeline implements NestInterceptor {
     @Inject(AUTHENTICATORS) authenticators: readonly Authenticator[],
     @Inject(PROBE_SLOTS) private readonly probes: ProbeSlots,
     @Inject(KEYRING) private readonly keyring: Keyring,
+    @Inject(OPERATOR_DATABASE) private readonly operators: OperatorApiDatabase | null,
   ) {
     this.#tokens = authenticators.find((authenticator) => authenticator.kind === 'api_token');
   }
@@ -271,6 +274,9 @@ export class RequestPipeline implements NestInterceptor {
     const state = stateOf(request);
     const { route, principal } = state;
     if (route === undefined || principal === undefined) throw new FoundationError('the guard did not run');
+    if (route.audience === 'operator') return this.#operatorRequest(request, state, route, principal, next);
+    // A route of a company never runs for an operator (the guard answers it not_found); a principal of the operator here is a defect.
+    if (principal.kind === 'operator') throw new FoundationError('an operator on a route of a company');
     const now = this.clock();
 
     const raw: RawInput = {
@@ -319,6 +325,76 @@ export class RequestPipeline implements NestInterceptor {
       abandon: (carry) => this.#abandonKey(route, carry, (error) => this.logger.error('request.idempotency_abandon_failed', error, summaryOf(request))),
     });
     return toResponse(outcome, principal.kind !== 'anonymous');
+  }
+
+  /**
+   * A route of the operator API (T-198), the separate request target: body and input by the contract as everywhere, then ONE transaction
+   * of the operator database (role dozor_operator, app.operator_id = the operator of the guard) in which the operator is read again (one
+   * disabled meanwhile is refused), the handler runs with an `OperatorContext`, and at least one operator_audit_log entry must have been
+   * written (reads included); the answer is checked by the contract before COMMIT. No company, no account, no Idempotency-Key, no
+   * detached probe. Any error rolls everything back, the audit entry too, and drops the `afterCommit` callbacks.
+   */
+  async #operatorRequest(
+    request: IncomingMessage & { params?: Record<string, string>; url?: string },
+    state: RequestState,
+    route: RouteDefinition,
+    principal: Caller,
+    next: CallHandler,
+  ): Promise<Response> {
+    if (principal.kind !== 'operator') throw new FoundationError('an operator route without an operator');
+    const database = this.operators;
+    // The guard answers this already; a second look costs nothing and never lets a request through without the database.
+    if (database === null) throw new ApiError('unavailable', 'the operator API is not configured on this server');
+    const { endpoint } = route;
+    const raw: RawInput = {
+      params: authRequestOf(request).params,
+      query: parseQuery(request.url),
+      body: route.body.kind === 'none' ? await readNoBody(request, route.body) : await readJsonBody(request, route.body.limits),
+    };
+    const input = new ContractPipe(endpoint).transform(raw);
+    const now = this.clock();
+    const commits = new CommitCallbacks();
+    let outcome: Outcome;
+    try {
+      outcome = await database.operator(principal.operatorId, async (scope: OperatorApiScope) => {
+        await assertOperatorActive(scope);
+        const audit = new OperatorAuditRecorder(endpoint.id, scope);
+        const context: OperatorContext = {
+          requestId: state.requestId,
+          endpoint,
+          principal,
+          now,
+          params: input.params,
+          query: input.query,
+          body: input.body,
+          operator: {
+            ...scope,
+            savepoint: async <T>(fn: () => Promise<T>): Promise<T> => {
+              const mark = commits.mark();
+              try {
+                return await scope.savepoint(fn);
+              } catch (error) {
+                commits.trim(mark);
+                throw error;
+              }
+            },
+          },
+          audit,
+          afterCommit: (callback) => commits.add(callback),
+        };
+        state.operatorContext = context;
+        const value: unknown = await lastValueFrom(next.handle(), { defaultValue: undefined });
+        if (value instanceof Detached) throw new FoundationError(`${endpoint.id}: an operator route cannot detach a probe`);
+        const result = toOutcome(endpoint, value);
+        if (audit.count === 0) throw new FoundationError(`${endpoint.id} is an operator route and recorded no operator audit entry`);
+        return result;
+      });
+    } catch (error) {
+      commits.discard();
+      throw error;
+    }
+    commits.committed((error) => this.logger.error('request.after_commit_failed', error, summaryOf(request)));
+    return toResponse(outcome, true);
   }
 
   /**

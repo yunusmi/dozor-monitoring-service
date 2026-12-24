@@ -7558,19 +7558,33 @@
         "scripts/operator/**",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "a user with any company role or an API token gets not_found on every admin route",
         "every admin action lands in operator_audit_log",
         "flagSignup thresholds supplied in one place",
         "routes match the panel assumptions of T-087 (apps/admin/src/api/types.ts ASSUMED_ENDPOINTS: GET /api/admin/v1/health, GET /api/admin/v1/companies?region=; Bearer dz_op_; errors unauthenticated/not_found/unavailable) or the differences are listed for T-207"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "200ea529+9667247e merged; contracts 467, status 150, checkers 637, api 1969 green; orchestrator reran api+contracts typecheck and lint clean and admin integration 9/9 on dozor_t198a/b"
+      ],
+      "review": "security reviewer APPROVED (no blockers; 12 minors: redaction gap -> T-477, field differences -> T-207, rest in MINORS)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T08:29:37.083Z"
+      "claimedAt": "2026-12-24T08:29:37.083Z",
+      "verification": {
+        "gate": null,
+        "waived": "worktree gate red three times on machine load in different packages; full gate on main after the batch",
+        "review": "security reviewer APPROVED (no blockers; 12 minors: redaction gap -> T-477, field differences -> T-207, rest in MINORS)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T10:16:29.218Z"
+      }
     },
     {
       "id": "T-199",

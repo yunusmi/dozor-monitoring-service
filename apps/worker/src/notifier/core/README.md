@@ -9,6 +9,13 @@ Postgres is the source of truth and RabbitMQ only carries claims. Delivery is **
 
 > This file lives in `core/`, because `apps/worker/src/notifier/` itself is outside the owns of T-052.
 
+**Branded HTML (T-485).** Every mail of the notifier (alerts, notices and the digest, status subscribers, invites, account notices)
+gets an HTML part in the one layout of `@dozor/mailer/layout`: the header image and the footer mark by absolute URL on PUBLIC_URL
+(`/brand/email-header-1200x200.png` width 600, `/brand/email-footer-mark-36.png` width 18), the body either the text of the mail as
+escaped paragraphs or, for an alert with a tenant template, the template as core rendered and sanitised it (the layout goes around it;
+the sanitiser is not loosened). The text part is unchanged. Without PUBLIC_URL (option `brandOrigin`, `publicUrl` for invites) a mail
+is as before: plain text, or the bare tenant HTML; a layout that would pass the body limit of the mailer falls back the same way.
+
 **Built-in texts (T-334).** The words, subject and plain text of the built-in messages (sent when a company has no template for the
 event and channel, or one that cannot be rendered) live in `@dozor/core/notify` (`builtin.ts`); `core/render.ts` only binds them to the
 facts of a message. The API builds the default template of the N5 editor from the same words (core `defaultTemplate`), so the editor of

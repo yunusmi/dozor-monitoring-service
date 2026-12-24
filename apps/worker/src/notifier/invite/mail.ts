@@ -12,9 +12,10 @@
 import { decrypt, DecryptError } from '@dozor/crypto/envelope';
 import type { Keyring } from '@dozor/crypto/keyring';
 import { verifyToken } from '@dozor/crypto/tokens';
+import { brandedTextHtml } from '@dozor/mailer/layout';
 import type { Mailer } from '@dozor/mailer/mailer';
 import type { DeliveryOutcome, InviteHandler, TakenInviteRow } from '../core/consumer.ts';
-import { SCOPE_TIMEOUT_MS } from '../core/params.ts';
+import { EMAIL_BODY_LIMIT, SCOPE_TIMEOUT_MS } from '../core/params.ts';
 import type { Query, TenantRunner } from '../core/rows.ts';
 import { mailOutcome, messageIdOf } from '../email/email.ts';
 import { renderInviteMail } from './render.ts';
@@ -24,7 +25,10 @@ export interface InviteMailOptions {
   readonly mailer: Pick<Mailer, 'send'>;
   /** ENCRYPTION_KEY: opens the token of the row. */
   readonly keyring: Keyring;
-  /** PUBLIC_URL of the web app (the API's): the link of the letter; null: the letter carries the invite code. */
+  /**
+   * PUBLIC_URL of the web app (the API's): the link of the letter and (T-485) the origin of the brand images of its HTML part; null: the
+   * letter carries the invite code and is plain text only.
+   */
   readonly publicUrl: string | null;
   /** Domain of the Message-IDs, as for every mail of the notifier (NOTIFIER_MESSAGE_ID_DOMAIN). */
   readonly messageIdDomain: string;
@@ -33,7 +37,7 @@ export interface InviteMailOptions {
 export type InviteCancel = 'invite_gone' | 'invite_accepted' | 'invite_expired' | 'invite_replaced';
 
 type Prepared =
-  | { readonly status: 'send'; readonly to: string; readonly subject: string; readonly text: string }
+  | { readonly status: 'send'; readonly to: string; readonly subject: string; readonly text: string; readonly html: string | undefined }
   | { readonly status: 'cancel'; readonly reason: InviteCancel }
   | { readonly status: 'fail'; readonly reason: 'token_unreadable' };
 
@@ -54,7 +58,14 @@ export class InviteMailSender implements InviteHandler {
     if (prepared.status === 'fail') return { kind: 'failed', reason: prepared.reason };
     try {
       await this.#o.mailer.send(
-        { to: prepared.to, subject: prepared.subject, text: prepared.text, messageId: messageIdOf(row.id, this.#o.messageIdDomain), kind: 'invite' },
+        {
+          to: prepared.to,
+          subject: prepared.subject,
+          text: prepared.text,
+          ...(prepared.html === undefined ? {} : { html: prepared.html }),
+          messageId: messageIdOf(row.id, this.#o.messageIdDomain),
+          kind: 'invite',
+        },
         { signal },
       );
       return { kind: 'sent' };
@@ -85,6 +96,7 @@ export class InviteMailSender implements InviteHandler {
     const orgName = text(org?.['name']);
     if (orgName === null) return { status: 'cancel', reason: 'invite_gone' };
     const { subject, text: body } = renderInviteMail({ orgName, expiresAtMs: expiresAt, locale, token }, this.#o.publicUrl);
-    return { status: 'send', to, subject, text: body };
+    const html = brandedTextHtml({ origin: this.#o.publicUrl, lang: locale, title: subject, text: body, maxBytes: EMAIL_BODY_LIMIT });
+    return { status: 'send', to, subject, text: body, html };
   }
 }

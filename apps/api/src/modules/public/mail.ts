@@ -7,6 +7,7 @@
 // The mails of published updates and maintenance are the worker's (apps/worker/src/notifier/status).
 // T-439: both kinds share a slot share of the process mailer and an hourly budget of the process (SmtpSubscriptionMailer below).
 import { randomUUID } from 'node:crypto';
+import { brandedTextHtml } from '@dozor/mailer/layout';
 import { MailerError } from '@dozor/mailer/mailer';
 import type { Logger } from '../../app/index.ts';
 import { RateLimiter } from '../../app/rate-limit.ts';
@@ -85,6 +86,18 @@ export function renderSubscriptionMail(mail: AnySubscriptionMail): { subject: st
   };
 }
 
+/** The largest HTML part of a subscription mail (the body limit of the process mailer, mail/mailer.ts mailerConfig). */
+const MAX_HTML_BYTES = 100_000;
+
+/**
+ * T-485: the HTML part of a mail, its text (renderSubscriptionMail, unchanged) as escaped paragraphs in the Dozor layout with the brand
+ * images on `brandOrigin`; undefined without a usable origin (the mail is plain text only). Russian first, like the text.
+ */
+export function renderSubscriptionHtml(mail: AnySubscriptionMail, brandOrigin: string | null): string | undefined {
+  const { subject, text } = renderSubscriptionMail(mail);
+  return brandedTextHtml({ origin: brandOrigin, lang: 'ru', title: subject, text, maxBytes: MAX_HTML_BYTES });
+}
+
 /** Hour of the budget of subscription mail. */
 export const HOUR_MS = 3_600_000;
 /** T-439: letters waiting for a slot of subscription mail; one more is dropped (`busy`). */
@@ -102,6 +115,11 @@ export interface SubscriptionMailerOptions {
   readonly limits: SubscriptionMailLimits;
   /** Milliseconds of the budget window, the queue wait and the log pause; default Date.now. */
   readonly now?: () => number;
+  /**
+   * T-485: PUBLIC_URL of the web app (not the status host), the origin of the brand images of the HTML part (renderSubscriptionHtml);
+   * absent or null: plain text only.
+   */
+  readonly brandOrigin?: string | null;
 }
 
 interface Waiting {
@@ -128,6 +146,7 @@ export class SmtpSubscriptionMailer implements SubscriptionMailer {
   readonly #slots: number;
   readonly #budget: RateLimiter;
   readonly #now: () => number;
+  readonly #brandOrigin: string | null;
   readonly #waiting: Waiting[] = [];
   readonly #drops = new Map<DropReason, { count: number; loggedAt: number | null }>();
   #running = 0;
@@ -139,6 +158,7 @@ export class SmtpSubscriptionMailer implements SubscriptionMailer {
     this.#slots = limits.slots;
     this.#budget = new RateLimiter({ limit: limits.perHour, windowMs: HOUR_MS });
     this.#now = options.now ?? Date.now;
+    this.#brandOrigin = options.brandOrigin ?? null;
   }
 
   send(mail: AnySubscriptionMail): void {
@@ -171,7 +191,15 @@ export class SmtpSubscriptionMailer implements SubscriptionMailer {
     let settled: Promise<unknown>;
     try {
       const { subject, text } = renderSubscriptionMail(mail);
-      settled = this.#transport.mailer.send({ to: mail.to, subject, text, messageId: `<status-${randomUUID()}@${this.#transport.domain}>`, kind: 'notification' });
+      const html = renderSubscriptionHtml(mail, this.#brandOrigin);
+      settled = this.#transport.mailer.send({
+        to: mail.to,
+        subject,
+        text,
+        ...(html === undefined ? {} : { html }),
+        messageId: `<status-${randomUUID()}@${this.#transport.domain}>`,
+        kind: 'notification',
+      });
     } catch (error: unknown) {
       settled = Promise.reject(error instanceof Error ? error : new Error('the sender threw'));
     }

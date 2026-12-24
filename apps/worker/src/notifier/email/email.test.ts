@@ -1,10 +1,14 @@
 import { checkSubject, type MailMessage, MailerError } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
 import type { TakenRow } from '../core/consumer.ts';
+import { expectBranded, HOSTILE, HOSTILE_ESCAPED } from '../core/brand.test-support.ts';
 import { fakeQuery, fakeTenant, memoryLogger } from '../core/fakes.test-support.ts';
+import { EMAIL_BODY_LIMIT } from '../core/params.ts';
 import { type Notice, oncallSwapPayload } from '../core/payload.ts';
 import { digestPayload } from '../digest/payload.ts';
-import { EmailSender, mailOutcome, messageIdOf } from './email.ts';
+import { alertHtml, EmailSender, mailOutcome, messageIdOf } from './email.ts';
+
+const BRAND = 'https://app.dozor.example';
 
 const ORG = '01890000-0000-7000-8000-000000000001';
 const INCIDENT = '01890000-0000-7000-8000-000000000002';
@@ -35,6 +39,8 @@ function setup(options: {
   fail?: MailerError;
   locale?: unknown;
   template?: string;
+  /** T-485: PUBLIC_URL, the origin of the brand images. */
+  brandOrigin?: string;
   /** T-431: the last failure read with the incident (check_error, check_kind). */
   failure?: Readonly<Record<string, unknown>>;
 }) {
@@ -74,6 +80,7 @@ function setup(options: {
     app: fakeTenant(query),
     logger,
     messageIdDomain: 'notify.dozor.example',
+    brandOrigin: options.brandOrigin ?? null,
     mailer: {
       send: (message) => {
         if (options.fail !== undefined) return Promise.reject(options.fail);
@@ -222,6 +229,41 @@ describe('EmailSender', () => {
     expect(JSON.stringify([english.logger.lines, stored.logger.lines])).not.toMatch(/HTTP 503|auth_failed|access denied/);
   });
 
+  it('T-485: an alert with a tenant template: the sanitised template inside the layout, values escaped, the built-in text unchanged', async () => {
+    const template = '<p><b>{{check.title}}</b></p>';
+    const plain = setup({ addresses: ['a@example.test'], title: HOSTILE, template });
+    await plain.sender.handle(row('a@example.test'), signal);
+    const t = setup({ addresses: ['a@example.test'], title: HOSTILE, template, brandOrigin: BRAND });
+    expect(await t.sender.handle(row('a@example.test'), signal)).toEqual({ kind: 'sent' });
+    expect(t.sent[0]?.text).toBe(plain.sent[0]?.text);
+    // without a brand origin the template goes as its own HTML part, as before
+    const tenant = plain.sent[0]?.html ?? '';
+    expect(tenant).toContain(HOSTILE_ESCAPED);
+    const html = expectBranded(t.sent[0]?.html, BRAND);
+    expect(html).toContain(`\n${tenant}\n`);
+    expect(html).toContain('<html lang="ru">');
+    expect(html).not.toContain('<img src=x');
+  });
+
+  it('T-485: an alert without a template: the built-in text as paragraphs in the layout, in the language of the person', async () => {
+    const t = setup({ addresses: [], locale: 'en', title: HOSTILE, brandOrigin: BRAND });
+    expect(await t.sender.handle(personRow(), signal)).toEqual({ kind: 'sent' });
+    const plain = setup({ addresses: [], locale: 'en', title: HOSTILE });
+    await plain.sender.handle(personRow(), signal);
+    expect(t.sent[0]?.text).toBe(plain.sent[0]?.text);
+    expect(plain.sent[0]?.html).toBeUndefined();
+    const html = expectBranded(t.sent[0]?.html, BRAND);
+    expect(html).toContain('<html lang="en">');
+    expect(html).toContain(HOSTILE_ESCAPED);
+    expect(html).not.toContain('<img src=x');
+  });
+
+  it('T-485: a tenant template too large for the layout still goes, as its own HTML part', () => {
+    const texts = { subject: 's', text: 't', html: `<p>${'x'.repeat(EMAIL_BODY_LIMIT - 10)}</p>`, problems: [] };
+    expect(alertHtml(texts, BRAND, 'ru')).toBe(texts.html);
+    expect(alertHtml({ subject: 's', text: 't', problems: [] }, null, 'ru')).toBeUndefined();
+  });
+
   it('an address removed from the channel meanwhile gets nothing', async () => {
     const t = setup({ addresses: ['a@example.test'] });
     expect(await t.sender.handle(row('b@example.test'), signal)).toEqual({ kind: 'cancelled', reason: 'recipient_gone' });
@@ -279,7 +321,7 @@ describe('EmailSender notices', () => {
   const swap = oncallSwapPayload({ event: 'oncall.swap.requested', userId: USER, requestId: SCHEDULE, scheduleId: SCHEDULE, fromUserId: FROM, toUserId: USER, startsAt: STARTS, endsAt: STARTS + 86_400_000 });
   const digest = digestPayload({ date: '2026-12-09', slotAt: NOW, timezone: 'Europe/Moscow', sections: [], envs: [], moreEnvs: 0, sloWarnings: [], moreSloWarnings: 0, sloSkipped: 0, sloUnavailable: false });
 
-  function noticeSetup(options: { locale?: string; member?: boolean; verified?: boolean; addresses?: readonly string[]; fail?: MailerError } = {}) {
+  function noticeSetup(options: { locale?: string; member?: boolean; verified?: boolean; addresses?: readonly string[]; fail?: MailerError; brandOrigin?: string } = {}) {
     const { query, statements } = fakeQuery(
       () => NOW,
       (sql) => {
@@ -297,6 +339,7 @@ describe('EmailSender notices', () => {
       app: fakeTenant(query),
       logger: memoryLogger(),
       messageIdDomain: 'notify.dozor.example',
+      ...(options.brandOrigin === undefined ? {} : { brandOrigin: options.brandOrigin }),
       mailer: {
         send: (message) => {
           if (options.fail !== undefined) return Promise.reject(options.fail);
@@ -328,6 +371,18 @@ describe('EmailSender notices', () => {
     expect(sent[0]?.html).toBeUndefined();
     expect(sent[0]?.text.split('\n')[0]).toBe('Shift swap request from Anna');
     expect(checkSubject(sent[0]?.subject ?? '')).toBeNull();
+  });
+
+  it('T-485: a notice (here the digest) gets the branded HTML part of its unchanged text, without a lang (the texts carry none)', async () => {
+    const plain = noticeSetup();
+    await plain.sender.handle(noticeRow(toChannel(digest)), new AbortController().signal);
+    const { sender, sent } = noticeSetup({ brandOrigin: BRAND });
+    expect(await sender.handle(noticeRow(toChannel(digest)), new AbortController().signal)).toEqual({ kind: 'sent' });
+    expect(sent[0]?.text).toBe(plain.sent[0]?.text);
+    expect(plain.sent[0]?.html).toBeUndefined();
+    const html = expectBranded(sent[0]?.html, BRAND);
+    expect(html).toContain('<html>\n');
+    expect(html).toContain('Дайджест Dozor за 09.12.2026');
   });
 
   it('mails the digest to an address of the channel, in Russian', async () => {

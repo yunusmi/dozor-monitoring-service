@@ -207,6 +207,12 @@ export interface EmailConfig {
   /** Validated by the mailer (validateConfig): host, port, TLS, auth (password as a mailer Secret), sender, timeouts, limits. */
   readonly mailer: MailerConfig;
   readonly messageIdDomain: string;
+  /**
+   * T-485: PUBLIC_URL (webPublicUrl: an origin, https, http only on a loopback host), the origin of the brand images of the HTML part
+   * of every mail of this instance (@dozor/mailer/layout). null: no PUBLIC_URL, the mails go without the layout (plain text, or the bare
+   * tenant template). loadConfig always sets it; absent is null (configurations built before T-485).
+   */
+  readonly brandOrigin?: string | null;
 }
 
 export interface WebhookConfig {
@@ -626,7 +632,8 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
   return {
     ...config,
     notifier: {
-      email: emailOn ? email(env) : null,
+      // T-485: the brand images of every mail come from the web app (PUBLIC_URL), also those of status pages (not STATUS_PUBLIC_URL)
+      email: emailOn ? { ...email(env), brandOrigin: publicUrl } : null,
       // readKeyring refused a missing key above when the webhook sender is on
       webhook: webhookOn && keyring !== null ? webhook(env, keyring, cloud) : null,
       push: push(env),

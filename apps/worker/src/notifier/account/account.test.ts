@@ -1,6 +1,7 @@
 import { type MailMessage, MailerError, type SendResult } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
 import { DeliveryConsumer, type MessageHandler, type TakenAccountRow } from '../core/consumer.ts';
+import { expectBranded, HOSTILE, HOSTILE_ESCAPED } from '../core/brand.test-support.ts';
 import { fakeQuery, fakeSystem, memoryLogger } from '../core/fakes.test-support.ts';
 import { NO_SENDER_WAIT_MS } from '../core/params.ts';
 import type { Query } from '../core/rows.ts';
@@ -229,12 +230,37 @@ function row(kind: string, payload: unknown, over: Partial<TakenAccountRow> = {}
   return { orgId: ORG, id: '77', kind, message, attempts: 0, maxAttempts: 5, createdAtMs: NOW - 1000, dueAtMs: null, nowMs: NOW, ...over };
 }
 
-function sender(world: World = {}, failures: Error[] = []) {
+function sender(world: World = {}, failures: Error[] = [], brandOrigin: string | null = null) {
   const db = database(world);
   const app = runner(db.query);
   const mail = mailer(...failures);
-  return { handler: new AccountMailSender({ app, mailer: mail, messageIdDomain: DOMAIN }), app, mail, statements: db.statements };
+  return { handler: new AccountMailSender({ app, mailer: mail, messageIdDomain: DOMAIN, brandOrigin }), app, mail, statements: db.statements };
 }
+
+const BRAND = 'https://app.dozor.example';
+
+describe('AccountMailSender: the branded HTML part (T-485)', () => {
+  it('ownership_email: the brand images on PUBLIC_URL, the names escaped, the text unchanged', async () => {
+    const t = sender({ company: HOSTILE }, [], BRAND);
+    expect(await t.handler.handle(row(OWNERSHIP_KIND, ownership('new_owner', 'en')), signal)).toEqual({ kind: 'sent' });
+    const [sent] = t.mail.sent;
+    expect(sent?.text).toBe(renderOwnershipMail({ recipient: 'new_owner', locale: 'en', company: HOSTILE, other: 'Иван Секретов' }).text);
+    const html = expectBranded(sent?.html, BRAND);
+    expect(html).toContain('<html lang="en">');
+    expect(html).toContain(HOSTILE_ESCAPED);
+    expect(html).not.toContain('<img src=x');
+  });
+
+  it('telegram_moved_email in Russian; without PUBLIC_URL plain text only', async () => {
+    const t = sender({}, [], BRAND);
+    expect(await t.handler.handle(row(TELEGRAM_MOVED_KIND, moved()), signal)).toEqual({ kind: 'sent' });
+    expect(t.mail.sent[0]?.text).toBe(renderTelegramMovedMail('ru').text);
+    expect(expectBranded(t.mail.sent[0]?.html, BRAND)).toContain('<html lang="ru">');
+    const plain = sender();
+    await plain.handler.handle(row(TELEGRAM_MOVED_KIND, moved()), signal);
+    expect(plain.mail.sent[0]?.html).toBeUndefined();
+  });
+});
 
 const signal = new AbortController().signal;
 const temporary = (): MailerError => new MailerError('timeout', { outcome: 'temporary', stage: 'connect' });

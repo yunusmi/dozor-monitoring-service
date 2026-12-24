@@ -8,6 +8,7 @@
 // The scope of a mailer error is only a hint and decides nothing here (whoever chooses an address must not silence the others).
 // Notices (T-340: swap notices, digests, shift reminders, SLO burn alerts; source notice) are mailed the same way, with the plain built-in
 // text of notifier/oncall texts.ts in the recipient's language; an `unknown` result leaves no note (there is no incident).
+import { type BrandLang, brandedHtml, brandedTextHtml, textToHtml } from '@dozor/mailer/layout';
 import { type Mailer, MailerError } from '@dozor/mailer/mailer';
 import { uuidv7 } from '@dozor/database/client';
 import { logRefusal, timelineWithEvent } from '../../incidents/realtime.ts';
@@ -15,9 +16,9 @@ import type { Logger } from '../../logger.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer.ts';
 import { emailAddresses } from '../core/audience.ts';
 import { loadChannel, loadContact, loadIncident, loadRoundPlace, loadTemplate, loadUserLocale } from '../core/load.ts';
-import { SCOPE_TIMEOUT_MS } from '../core/params.ts';
+import { EMAIL_BODY_LIMIT, SCOPE_TIMEOUT_MS } from '../core/params.ts';
 import type { Delivery, Notice, Target } from '../core/payload.ts';
-import { emailTexts, type EmailTexts, type MessageFacts } from '../core/render.ts';
+import { emailTexts, type EmailTexts, type MessageFacts, textLocaleOf } from '../core/render.ts';
 import type { Query, TenantRunner } from '../core/rows.ts';
 import { noticeTexts } from '../oncall/texts.ts';
 
@@ -27,6 +28,21 @@ export interface EmailOptions {
   readonly logger: Logger;
   /** Domain of the Message-IDs (the sending domain of the deployment), e.g. `notify.dozor.example`. */
   readonly messageIdDomain: string;
+  /**
+   * T-485: PUBLIC_URL of the web app, the origin of the brand images of the HTML part; absent or null: no layout (a tenant template goes
+   * as its own HTML part, a built-in text as plain text only, as before).
+   */
+  readonly brandOrigin?: string | null;
+}
+
+/**
+ * The HTML part of an alert (T-485): the tenant's rendered template (sanitised by core renderTemplate, never loosened here) or else the
+ * built-in text as paragraphs, inside the Dozor layout. Without a brand origin, or when the layout would pass the body limit of the mailer,
+ * the tenant's HTML goes as it is (an alert is never lost to the layout) and a built-in text has no HTML part.
+ */
+export function alertHtml(texts: EmailTexts, origin: string | null | undefined, lang: BrandLang): string | undefined {
+  const bodyHtml = texts.html ?? textToHtml(texts.text);
+  return brandedHtml({ origin, lang, title: texts.subject, bodyHtml, maxBytes: EMAIL_BODY_LIMIT }) ?? texts.html;
 }
 
 const DOMAIN = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,120}[A-Za-z0-9])?$/;
@@ -45,7 +61,7 @@ export function mailOutcome(error: unknown): Exclude<DeliveryOutcome, { kind: 's
   return { kind: 'retry', reason };
 }
 
-type Prepared = { readonly status: 'send'; readonly to: string; readonly texts: EmailTexts } | { readonly status: 'cancel'; readonly reason: string };
+type Prepared = { readonly status: 'send'; readonly to: string; readonly texts: EmailTexts; readonly lang: BrandLang } | { readonly status: 'cancel'; readonly reason: string };
 
 /** What a notice mail needs: the address and the plain text. */
 type PreparedNotice = { readonly status: 'send'; readonly to: string; readonly subject: string; readonly text: string } | { readonly status: 'cancel'; readonly reason: string };
@@ -67,13 +83,14 @@ export class EmailSender implements MessageHandler {
     if (prepared.status === 'cancel') return { kind: 'cancelled', reason: prepared.reason };
     const where = { orgId: row.orgId, outboxId: row.id };
     if (prepared.texts.problems.length > 0) this.#o.logger.warn('notifier.render_problems', { ...where, problems: prepared.texts.problems });
+    const html = alertHtml(prepared.texts, this.#o.brandOrigin, prepared.lang);
     try {
       await this.#o.mailer.send(
         {
           to: prepared.to,
           subject: prepared.texts.subject,
           text: prepared.texts.text,
-          ...(prepared.texts.html === undefined ? {} : { html: prepared.texts.html }),
+          ...(html === undefined ? {} : { html }),
           messageId: messageIdOf(row.id, this.#o.messageIdDomain),
           kind: 'notification',
         },
@@ -95,9 +112,18 @@ export class EmailSender implements MessageHandler {
   async #notice(row: TakenRow, notice: Notice, signal: AbortSignal): Promise<DeliveryOutcome> {
     const prepared = await this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) => prepareNotice(query, row.orgId, notice));
     if (prepared.status === 'cancel') return { kind: 'cancelled', reason: prepared.reason };
+    // the language of a notice is not part of its texts: the document carries no lang attribute
+    const html = brandedTextHtml({ origin: this.#o.brandOrigin, title: prepared.subject, text: prepared.text, maxBytes: EMAIL_BODY_LIMIT });
     try {
       await this.#o.mailer.send(
-        { to: prepared.to, subject: prepared.subject, text: prepared.text, messageId: messageIdOf(row.id, this.#o.messageIdDomain), kind: 'notification' },
+        {
+          to: prepared.to,
+          subject: prepared.subject,
+          text: prepared.text,
+          ...(html === undefined ? {} : { html }),
+          messageId: messageIdOf(row.id, this.#o.messageIdDomain),
+          kind: 'notification',
+        },
         { signal },
       );
       return { kind: 'sent' };
@@ -185,5 +211,5 @@ async function prepare(query: Query, orgId: string, delivery: Delivery): Promise
   const facts: MessageFacts = { ...about, timeZone, locale };
   // the pages with a built-in text only never read a tenant template
   const template = delivery.event === 'round_invalid' || delivery.event === 'escalation_invalid' ? null : await loadTemplate(query, orgId, delivery.event, 'email');
-  return { status: 'send', to, texts: emailTexts(facts, template) };
+  return { status: 'send', to, texts: emailTexts(facts, template), lang: textLocaleOf(locale) };
 }

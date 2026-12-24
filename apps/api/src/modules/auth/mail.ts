@@ -3,6 +3,7 @@
 // (no account enumeration, the time of the SMTP dialogue is not part of the answer). A failure is logged with its code only; the
 // address, the code and the link never reach a log.
 import { randomUUID } from 'node:crypto';
+import { brandedTextHtml } from '@dozor/mailer/layout';
 import { isPlainAddress, MailerError } from '@dozor/mailer/mailer';
 import type { Logger } from '../../app/index.ts';
 import type { SmtpTransport } from '../mail/mailer.ts';
@@ -49,6 +50,18 @@ export function renderAuthMail(mail: AuthMail): { subject: string; text: string 
   }
 }
 
+/** The largest HTML part of a sign-in mail (the body limit of the process mailer, mail/mailer.ts mailerConfig). */
+const MAX_HTML_BYTES = 100_000;
+
+/**
+ * T-485: the HTML part of a mail, its text (renderAuthMail, unchanged) as escaped paragraphs in the Dozor layout with the brand images
+ * on `brandOrigin`; undefined without a usable origin (the mail is plain text only).
+ */
+export function renderAuthHtml(mail: AuthMail, brandOrigin: string | null): string | undefined {
+  const { subject, text } = renderAuthMail(mail);
+  return brandedTextHtml({ origin: brandOrigin, lang: mail.locale, title: subject, text, maxBytes: MAX_HTML_BYTES });
+}
+
 /** A sender that also tells when a send has settled: the send slots of mail-gate.ts count with it (T-434). */
 export interface TrackedAuthMailer extends AuthMailer {
   /** Sends; resolves when the send has settled (a failure is logged here), never rejects. */
@@ -57,9 +70,14 @@ export interface TrackedAuthMailer extends AuthMailer {
 
 /** Sends through the one mailer of the process (modules/mail, T-251); a send runs in the background. */
 export class SmtpAuthMailer implements TrackedAuthMailer {
+  /**
+   * @param brandOrigin T-485: PUBLIC_URL of the web app, the origin of the brand images of the HTML part (renderAuthHtml); null: plain
+   * text only.
+   */
   constructor(
     private readonly transport: SmtpTransport,
     private readonly logger: Logger,
+    private readonly brandOrigin: string | null = null,
   ) {}
 
   send(mail: AuthMail): void {
@@ -68,8 +86,9 @@ export class SmtpAuthMailer implements TrackedAuthMailer {
 
   deliver(mail: AuthMail): Promise<void> {
     const { subject, text } = renderAuthMail(mail);
+    const html = renderAuthHtml(mail, this.brandOrigin);
     const messageId = `<auth-${randomUUID()}@${this.transport.domain}>`;
-    return this.transport.mailer.send({ to: mail.to, subject, text, messageId, kind: 'auth' }).then(
+    return this.transport.mailer.send({ to: mail.to, subject, text, ...(html === undefined ? {} : { html }), messageId, kind: 'auth' }).then(
       () => undefined,
       (error: unknown) => {
         const code = error instanceof MailerError ? error.code : 'unknown';
@@ -94,8 +113,8 @@ export class UnconfiguredAuthMailer implements TrackedAuthMailer {
 }
 
 /** The sender of sign-in mail on the mailer of the process (SMTP_MAILER of modules/mail; null without SMTP_URL). */
-export function createAuthMailer(transport: SmtpTransport | null, logger: Logger): TrackedAuthMailer {
-  return transport === null ? new UnconfiguredAuthMailer(logger) : new SmtpAuthMailer(transport, logger);
+export function createAuthMailer(transport: SmtpTransport | null, logger: Logger, brandOrigin: string | null = null): TrackedAuthMailer {
+  return transport === null ? new UnconfiguredAuthMailer(logger) : new SmtpAuthMailer(transport, logger, brandOrigin);
 }
 
 /**

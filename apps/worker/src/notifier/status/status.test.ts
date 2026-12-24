@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { MailerError } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
 import type { TakenStatusRow } from '../core/consumer.ts';
+import { expectBranded, HOSTILE, HOSTILE_ESCAPED } from '../core/brand.test-support.ts';
 import { fakeQuery, fakeSystem, fakeTenant, memoryLogger } from '../core/fakes.test-support.ts';
 import { CHILDREN_SQL } from './children.ts';
 import { StatusFanout } from './fanout.ts';
@@ -126,7 +127,11 @@ describe('texts', () => {
 });
 
 /** A fake company: the rows the sender reads. */
-function senderFor(rows: { subscriber?: Record<string, unknown>; page?: Record<string, unknown>; update?: Record<string, unknown>; window?: Record<string, unknown> }, send: () => Promise<unknown> = () => Promise.resolve()) {
+function senderFor(
+  rows: { subscriber?: Record<string, unknown>; page?: Record<string, unknown>; update?: Record<string, unknown>; window?: Record<string, unknown> },
+  send: () => Promise<unknown> = () => Promise.resolve(),
+  brandOrigin: string | null = null,
+) {
   const { query, statements } = fakeQuery(
     () => NOW,
     (sql) => {
@@ -138,12 +143,13 @@ function senderFor(rows: { subscriber?: Record<string, unknown>; page?: Record<s
       return undefined;
     },
   );
-  const sent: { to: string; subject: string; text: string; messageId: string }[] = [];
+  const sent: { to: string; subject: string; text: string; html?: string; messageId: string }[] = [];
   const sender = new StatusMailSender({
     app: fakeTenant(query),
     logger: memoryLogger(),
     links: LINKS,
     messageIdDomain: 'notify.example.test',
+    brandOrigin,
     mailer: {
       send: async (message) => {
         sent.push(message);
@@ -169,6 +175,26 @@ describe('the mail to one subscriber', () => {
     expect(sent[0]?.messageId).toBe('<dozor-42@notify.example.test>');
     const { token } = unsubscribeLink(KEYS, ORG, PAGE, SUB);
     expect(sent[0]?.text).toContain(`https://status.example.test/acme/subscription?unsubscribe=${token}`);
+  });
+
+  it('T-485: the branded HTML part has the images on PUBLIC_URL (not the status host), the customer text escaped, the text unchanged', async () => {
+    const brand = 'https://app.dozor.example';
+    const hostile = { ...update, message: `Чиним ${HOSTILE}` };
+    const { sender, sent } = senderFor({ subscriber: active, page: { ...page, name: HOSTILE }, update: hostile }, undefined, brand);
+    expect(await sender.handle(taken({ kind: 'status_delivery', payload: delivery() }), signal)).toEqual({ kind: 'sent' });
+    const { token } = unsubscribeLink(KEYS, ORG, PAGE, SUB);
+    const unsubscribe = `https://status.example.test/acme/subscription?unsubscribe=${token}`;
+    const facts = { name: HOSTILE, url: 'https://status.example.test/acme', unsubscribeUrl: unsubscribe, timeZone: 'UTC' };
+    expect(sent[0]?.text).toBe(updateTexts(facts, { state: 'resolved', message: hostile.message, atMs: NOW - 60_000 }).text);
+    const html = expectBranded(sent[0]?.html, brand);
+    expect(html).toContain('<html lang="ru">');
+    expect(html).toContain(HOSTILE_ESCAPED);
+    expect(html).not.toContain('<img src=x');
+    expect(html).toContain(`<a href="${unsubscribe}"`);
+    // without PUBLIC_URL: plain text only, as before
+    const plain = senderFor({ subscriber: active, page, update });
+    await plain.sender.handle(taken({ kind: 'status_delivery', payload: delivery() }), signal);
+    expect(plain.sent[0]?.html).toBeUndefined();
   });
 
   it('stores the hash of the link before the mail leaves (T-270), for this subscriber only, never the token', async () => {

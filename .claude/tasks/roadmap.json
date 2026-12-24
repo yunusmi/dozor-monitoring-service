@@ -7850,7 +7850,8 @@
         "every section reads the real admin routes",
         "the assumed endpoint shapes of T-087 (apps/admin/src/api/types.ts) match T-198 or are corrected",
         "write actions are confirmed and audited server-side",
-        "tests"
+        "tests",
+        "T-198 differences from the T-087 panel assumptions to align (review 2026-12-24): state inactive vs inactive_30d; incidents vs incidents30d; totals names activeCompanies7d, alerts24h, checksPerMinute; next_cursor vs truncated; ?region=all is new (apps/admin/src/api/types.ts:45,56,63-65,72)"
       ],
       "evidence": [],
       "review": null,
@@ -17990,6 +17991,57 @@
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-24T09:47:28.894Z"
+    },
+    {
+      "id": "T-476",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Shared-server deploy kit (owner decision 2026-12-24: Dozor runs on the shared VPS configured through yunusmi/server-infra, 1 vCPU, 3.8 GB RAM, ~1.7 GB free): memory limits, small-RAM settings, a compose override that joins infra-edge behind infra-nginx, and the nginx site config for app.dozor.run and status.dozor.run",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/prod/shared/**",
+        "infra/prod/dozor.sh",
+        "infra/prod/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "an override compose file (used through dozor.sh, e.g. DOZOR_COMPOSE_OVERRIDE or COMPOSE_FILE) sets a memory limit on every Dozor service and small-RAM settings for postgres, rabbitmq and redis, with a total budget documented",
+        "the proxy container (Caddy, fixed address in dozor_front so status trusts it) publishes no ports, joins the external network infra-edge under a unique container_name, serves plain HTTP behind infra-nginx and takes the client address only from infra-edge",
+        "an nginx site config in infra/prod/shared/nginx/ for infra-nginx (server-infra conventions: certs/dozor.run, proxy-params.inc, upstream by container name with resolve, WebSocket for /ws and /agent with long read timeout, HSTS without includeSubDomains, no access log of heartbeat URLs)",
+        "README section with the exact one-time steps (server-infra mount, nginx -t in a temporary container, then recreate nginx) and the update flow",
+        "docker compose config validates with and without the override"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-477",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Log redaction misses operator credentials (found during T-198 review): packages/crypto redact pattern assumes base62 but dz_op_ credentials are base64url, so a credential with - or _ is not fully masked",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/crypto/src/redact/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every dz_<kind>_ credential of the project (base62 and base64url) is fully masked in logs, including the Bearer form",
+        "tests with - and _ in the first characters and in the middle"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

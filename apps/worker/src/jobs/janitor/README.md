@@ -24,6 +24,7 @@ waits for one bounded statement and then deletes nothing twice. Granting `UPDATE
 | `invites` | expired or accepted more than 90 days ago (Q-62) | |
 | archived environment | archived 31 days ago or earlier (Q-65 "more than 30 days"): its per-environment secret values; remembered with its `archived_at` and not visited again only when, after a short step, a read without a lock finds no value left (a value skipped as locked keeps it on the list, T-330) | the environment row (see below) |
 | `idempotency_keys`, `account_idempotency_keys` (T-358) | `expires_at` more than an hour (`IDEMPOTENCY_KEYS_GRACE_MS`) before the database clock, completed or still marked in progress; as dozor_system across companies and accounts | a key exactly at the cutoff or younger |
+| `org_signups` (T-461, Q-98) | the address a company was created from, older than 90 days by the database clock (`deleteExpiredSignups` of `@dozor/database/models/operator`, `SIGNUP_ADDRESS_DAYS`); as dozor_system across companies, oldest first, the last task of a tick, `stepsPerTask` x `rowsPerStatement` rows at most | 90 days or younger: trigger `org_signups_delete_expired_only` refuses dozor_system such a row whatever the statement says |
 
 Why 31 and not 30 days: the API restore checks `isRestorable(archivedAt, now)` with the app clock taken before it waits for the
 environment lock, while the purge uses the database clock under `FOR SHARE`. At exactly 30 days a restore could wait for a purge and then

@@ -826,7 +826,8 @@ test('gate: the package manager really starts (a green script is green, a red on
   w('package-lock.json', '{}');
   w('package.json', '{"name":"root","workspaces":["apps/*","packages/*"]}');
   const gate = (code) => {
-    w('apps/web/package.json', JSON.stringify({ name: '@x/web', scripts: { test: 'node -e process.exit(' + code + ')' } }));
+    // double quotes: npm runs scripts through sh on Linux, where an unquoted ( is a syntax error; cmd.exe accepts both
+    w('apps/web/package.json', JSON.stringify({ name: '@x/web', scripts: { test: 'node -e "process.exit(' + code + ')"' } }));
     return spawnSync(NODE, [GATE, 'run'], { cwd: dir, encoding: 'utf8', env: { ...process.env, GATE_FAKE_RUNNER: '' } }).stdout;
   };
   assert.match(gate(0), /OK +npm run test \(@x\/web\)/);
@@ -1130,13 +1131,15 @@ test('disk space during a check: the watcher kills the running process tree and 
 });
 
 test('disk paths: the repository, the temp directory and GATE_DISK_PATHS; the first low one is named', () => {
-  const p = diskPaths('/repo', { GATE_DISK_PATHS: ['D:/docker', ' ', 'E:/x'].join(delimiter) });
+  // drive letters only on Windows: on Linux the list delimiter is ':' and would split 'D:/docker'
+  const [docker, other] = process.platform === 'win32' ? ['D:/docker', 'E:/x'] : ['/mnt/docker', '/mnt/x'];
+  const p = diskPaths('/repo', { GATE_DISK_PATHS: [docker, ' ', other].join(delimiter) });
   assert.equal(p[0], '/repo');
   assert.ok(p.includes(tmpdir()));
-  assert.ok(p.includes('D:/docker') && p.includes('E:/x'));
+  assert.ok(p.includes(docker) && p.includes(other));
   assert.equal(p.filter((x) => x === '').length, 0);
-  const statfs = (path) => (path === 'D:/docker' ? { bavail: 10, bsize: 1024 * 1024 } : { bavail: 1e6, bsize: 1024 * 1024 });
-  assert.match(diskTooLowAny(['/repo', 'D:/docker'], 100, statfs), /10 MB free on the disk of D:\/docker/);
+  const statfs = (path) => (path === docker ? { bavail: 10, bsize: 1024 * 1024 } : { bavail: 1e6, bsize: 1024 * 1024 });
+  assert.match(diskTooLowAny(['/repo', docker], 100, statfs), new RegExp('10 MB free on the disk of ' + docker));
   assert.equal(diskTooLowAny(['/repo'], 100, statfs), null);
 });
 

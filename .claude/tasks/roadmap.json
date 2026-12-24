@@ -7558,7 +7558,7 @@
         "scripts/operator/**",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a user with any company role or an API token gets not_found on every admin route",
         "every admin action lands in operator_audit_log",
@@ -7850,7 +7850,8 @@
         "every section reads the real admin routes",
         "the assumed endpoint shapes of T-087 (apps/admin/src/api/types.ts) match T-198 or are corrected",
         "write actions are confirmed and audited server-side",
-        "tests"
+        "tests",
+        "T-198 differences from the T-087 panel assumptions to align (review 2026-12-24): state inactive vs inactive_30d; incidents vs incidents30d; totals names activeCompanies7d, alerts24h, checksPerMinute; next_cursor vs truncated; ?region=all is new (apps/admin/src/api/types.ts:45,56,63-65,72)"
       ],
       "evidence": [],
       "review": null,
@@ -17532,19 +17533,33 @@
         "apps/api/src/modules/orgs/**",
         "apps/worker/src/jobs/janitor/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "a company created by sign-up records its client address through recordSignup in the same transaction (the full address; T-197 groups IPv6 by /64 only when reading)",
         "the worker janitor deletes org_signups rows older than 90 days through deleteExpiredSignups as dozor_system",
         "tests for both",
         "api and worker tests green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "3a0e9613 merged; api 1969 + worker 1663 unit green, worktree gate GREEN; DB integration orgs signup-address 4/4 and janitor signups 3/3 rerun by the orchestrator"
+      ],
+      "review": "reviewer APPROVED (no blockers; minors to MINORS)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T08:45:50.887Z"
+      "claimedAt": "2026-12-24T08:45:50.887Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate on main after the batch of merges",
+        "review": "reviewer APPROVED (no blockers; minors to MINORS)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T09:40:01.452Z"
+      }
     },
     {
       "id": "T-462",
@@ -17560,19 +17575,33 @@
         "apps/web/src/features/policies/**",
         "apps/web/src/features/profile/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "alerting/RulesPage, alerting/ChannelDialog, alerting/TemplatesPage, environments/NameDialog, policies/PolicyEditor: the re-read after an unknown outcome is not awaited in onError, the form stays usable, a late re-read cannot overwrite newer edits",
         "RulesCard: the member's own landed save is not shown as 'saved rules changed' after an edit, 'Показать сохранённые' says the draft will be dropped",
         "a test per fix",
         "web lint, typecheck, test green"
       ],
-      "evidence": [],
-      "review": "reviewer r1 CHANGES_REQUESTED: B1 RulesCard hides a later unanswered save's banner; B2 RulesPage/TemplatesPage stale re-read overwrites a newer save (cancelQueries missing)",
+      "evidence": [
+        "64380d14+75f6bfc9 merged; worktree gate GREEN web 3108/3108; reviewer targeted alerting+profile 364/364"
+      ],
+      "review": "reviewer r1 CHANGES_REQUESTED (B1 RulesCard banner, B2 stale re-read), r2 APPROVED",
       "blockers": [],
       "retries": 1,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-24T08:15:11.941Z"
+      "claimedAt": "2026-12-24T08:15:11.941Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate on main after the batch of merges",
+        "review": "reviewer r1 CHANGES_REQUESTED (B1 RulesCard banner, B2 stale re-read), r2 APPROVED",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T09:55:29.348Z"
+      }
     },
     {
       "id": "T-463",
@@ -17769,15 +17798,18 @@
       "owns": [
         "apps/api/src/modules/oncall/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "BLOCKED",
       "acceptance": [
         "the on-call member whose shift is offered in a swap can accept it, also when limited to some environments",
         "others still cannot accept for them",
-        "tests"
+        "tests",
+        "owner 2026-12-24: the recipient may also decline the swap with the same action (limited members included); others still cannot"
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
+      "blockers": [
+        "needs packages/core/src/config/rbac.ts (new action swaps.accept, reach self, minRole engineer, used by accept and decline) and the contracts swap accept/decline descriptors + endpoint-table.ts; rbac.ts is owned by the active T-178: resume after T-178 merges, then extend owns"
+      ],
       "retries": 0,
       "claimedBy": "backend",
       "claimedAt": "2026-12-24T09:35:23.011Z"
@@ -17818,7 +17850,7 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a member limited to some environments who was alerted for the incident (escalation step or on-call target) reads and acknowledges it",
         "other limited members still cannot",
@@ -17847,7 +17879,7 @@
         "infra/prod/README.md",
         "infra/prod/Dockerfile"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "a workflow builds every production image target of infra/prod/Dockerfile (linux/amd64) on a version tag push and on manual dispatch, with PUBLIC_APP_URL and PUBLIC_SITE_URL from repository variables (defaults https://app.dozor.run and https://dozor.run), and pushes ghcr.io/<owner>/dozor-<target>:<tag> with GITHUB_TOKEN (packages: write, contents: read only), using the GitHub Actions layer cache",
         "third-party actions pinned by commit SHA",
@@ -17856,12 +17888,26 @@
         "README section: CI images, server login with a read:packages token, update = set DOZOR_VERSION, ./dozor.sh pull, ./dozor.sh up",
         "existing dozor.sh tests and the CI infra checks stay green"
       ],
-      "evidence": [],
-      "review": "reviewer r1 CHANGES_REQUESTED: B1 moby/buildkit by a mutable tag in the release workflow (supply chain); minors M1-M8",
+      "evidence": [
+        "a940b035+2f577c6b merged; worktree gate GREEN; workflow YAML tests 40/40; buildkit v0.35.2 digest verified with imagetools"
+      ],
+      "review": "reviewer r1 CHANGES_REQUESTED (B1 buildkit tag), r2 APPROVED",
       "blockers": [],
       "retries": 1,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T09:07:28.929Z"
+      "claimedAt": "2026-12-24T09:07:28.929Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate on main after the batch of merges; the first real workflow run is the remaining check",
+        "review": "reviewer r1 CHANGES_REQUESTED (B1 buildkit tag), r2 APPROVED",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T09:40:02.545Z"
+      }
     },
     {
       "id": "T-473",
@@ -17874,7 +17920,8 @@
       "owns": [
         ".github/workflows/harness.yml",
         ".github/workflows/ci.yml",
-        "packages/checkers/src/node/shared/**"
+        "packages/checkers/src/node/shared/**",
+        "scripts/harness/tests/gate.cases.mjs"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -17908,6 +17955,112 @@
         "the registry mode still pulls only from the configured registry",
         "README updated",
         "the comment in dozor.sh matches the behaviour"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-475",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web production build fails (found during the first release-images run, v0.1.0-rc1): the CSS-order guard in vite.config.ts refuses lazy chunks OnCallPage and services that carry kit rules .dz-dialog/.dz-btn",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/vite.config.ts",
+        "apps/web/src/app/**",
+        "apps/web/src/features/oncall/**",
+        "apps/web/src/features/services/**",
+        "apps/web/src/main.tsx",
+        "apps/web/index.html"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "pnpm --filter @dozor/web build is green on main and the CSS-order guard still refuses a lazy chunk with kit rules (not weakened)",
+        "the root cause (which import pulls kit CSS into the lazy chunks) is fixed",
+        "web lint, typecheck and tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-24T09:47:28.894Z"
+    },
+    {
+      "id": "T-476",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Shared-server deploy kit (owner decision 2026-12-24: Dozor runs on the shared VPS configured through yunusmi/server-infra, 1 vCPU, 3.8 GB RAM, ~1.7 GB free): memory limits, small-RAM settings, a compose override that joins infra-edge behind infra-nginx, and the nginx site config for app.dozor.run and status.dozor.run",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/prod/shared/**",
+        "infra/prod/dozor.sh",
+        "infra/prod/README.md"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "an override compose file (used through dozor.sh, e.g. DOZOR_COMPOSE_OVERRIDE or COMPOSE_FILE) sets a memory limit on every Dozor service and small-RAM settings for postgres, rabbitmq and redis, with a total budget documented",
+        "the proxy container (Caddy, fixed address in dozor_front so status trusts it) publishes no ports, joins the external network infra-edge under a unique container_name, serves plain HTTP behind infra-nginx and takes the client address only from infra-edge",
+        "an nginx site config in infra/prod/shared/nginx/ for infra-nginx (server-infra conventions: certs/dozor.run, proxy-params.inc, upstream by container name with resolve, WebSocket for /ws and /agent with long read timeout, HSTS without includeSubDomains, no access log of heartbeat URLs)",
+        "README section with the exact one-time steps (server-infra mount, nginx -t in a temporary container, then recreate nginx) and the update flow",
+        "docker compose config validates with and without the override"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T10:01:11.262Z"
+    },
+    {
+      "id": "T-477",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Log redaction misses operator credentials (found during T-198 review): packages/crypto redact pattern assumes base62 but dz_op_ credentials are base64url, so a credential with - or _ is not fully masked",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/crypto/src/redact/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every dz_<kind>_ credential of the project (base62 and base64url) is fully masked in logs, including the Bearer form",
+        "tests with - and _ in the first characters and in the middle"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-478",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Realtime: a paged on-call member outside the incident's environments gets live updates of that incident (found during T-471): ws events are still filtered by environment only",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-471"
+      ],
+      "owns": [
+        "apps/api/src/modules/ws/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a member who may read an incident through a page row (T-471 sightOf) receives its realtime events",
+        "other limited members still do not",
+        "tests"
       ],
       "evidence": [],
       "review": null,

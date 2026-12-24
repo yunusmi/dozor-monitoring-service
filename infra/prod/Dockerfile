@@ -2,6 +2,8 @@
 #
 #   docker build -f infra/prod/Dockerfile --target api    -t dozor/api:<version> .
 #   (targets: api, worker, status, web, admin, site, migrate; infra/prod/dozor.sh build makes all of them with one tag)
+#   CI builds the same targets with the same build arguments for linux/amd64 and pushes them to ghcr.io/<owner>/dozor-<target>
+#   (.github/workflows/release-images.yml, T-472); a new target goes into both target lists.
 #
 # Build stages hold the whole workspace with dev dependencies; the run stages get only what runs:
 #   api, worker  the esbuild bundle (dist/*.cjs, DECISIONS 2026-12-01) and the one native module it keeps external (@node-rs/argon2)

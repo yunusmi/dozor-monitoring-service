@@ -18099,6 +18099,32 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-479",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Weekly CI on the latest Node 26 (owner 2026-12-24, after T-473): an early warning before the pinned 26.15.1 images are moved",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/ci-latest-node.yml"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a scheduled weekly workflow (plus manual dispatch) runs the same verify steps as ci.yml on node-version 26 with check-latest: true, asserting the resolved Node is not below .nvmrc (no silent fallback to a cached older 26)",
+        "no duplication of the verify steps if ci.yml can be reused (workflow_call with a node-version input), push/PR runs of ci.yml unchanged",
+        "YAML parses",
+        "the run summary prints the resolved Node version"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

@@ -764,7 +764,7 @@
         "scripts/harness/worktree-claims.mjs",
         ".claude/skills/orchestrate/SKILL.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "PowerShell tool goes through the guard",
         "/c/... paths resolve on Windows",
@@ -780,15 +780,28 @@
         "round 1 fixes C1-C4, I1-I6, I8, I9, I10: hook tests 2045, 2043 pass, 0 fail, 2 skipped; review-t002.test.mjs 156 cases; gate GREEN",
         "2026-12-02 worktree claims: guard tests 259 of 259, all harness tests 2265 pass, 0 fail, 2 skipped",
         "2026-12-02 claims review round 2 (N1-N6 and worktree remove/move): all harness tests 2275 pass, 0 fail, 2 skipped",
-        "2026-12-02 claims round 3: everything asked was fixed (04df2e4); B1 and follow-ups recorded; the owner froze harness work, so they wait"
+        "2026-12-02 claims round 3: everything asked was fixed (04df2e4); B1 and follow-ups recorded; the owner froze harness work, so they wait",
+        "commits 5edc3aa5, 4d8f7c25, 0891853d; harness tests 2323 pass, 0 fail, 3 skipped; new tests fail on revert (reviewer)"
       ],
-      "review": "round 2 not finished: the reviewer was stopped by the orchestrator after Windows Defender blocked its probe",
+      "review": "reviewer: final round APPROVED (three r3 blockers closed); earlier rounds' original acceptance items closed in 5edc3aa5/4d8f7c25; remaining IMPORTANT/MINOR recorded as known limits in docs/DECISIONS.md by the owner's choice",
       "blockers": [
         "retry budget spent (2 fix rounds: 5edc3aa5, 4d8f7c25; all original items closed, harness tests 2320/0). Review r3 found NEW bypasses outside the original list: BLOCKER mv -t forms (--target-directory=, -tDIR, --target=) not judged; find/rimraf/shred aimed AT a foreign worktree (destructiveTargets not run through checkForeignWorktree); HOME/PWD/~ reassigned in the command still resolved to real values. IMPORTANT: xargs rm/mv targets; find -L/-P leading options; subshell (cd ..) and pipes keep the tracked dir (track a set of possible dirs). MINOR: glob over-refusals (rm -f *.log in the main checkout), N1 brace expansion and pipe into node with args, find -exec sh -c rm, CDPATH from bashrc, UNC reads in secret glob checks. Owner decides: a third round or close as is"
       ],
       "retries": 2,
       "claimedBy": "claude",
-      "claimedAt": "2026-12-01T08:27:19.309Z"
+      "claimedAt": "2026-12-01T08:27:19.309Z",
+      "verification": {
+        "gate": null,
+        "waived": "harness-only change; harness tests are the gate's harness step and are green; full gate on main green at 08:11 (product code untouched)",
+        "review": "reviewer: final round APPROVED (three r3 blockers closed); earlier rounds' original acceptance items closed in 5edc3aa5/4d8f7c25; remaining IMPORTANT/MINOR recorded as known limits in docs/DECISIONS.md by the owner's choice",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T07:23:30.854Z"
+      }
     },
     {
       "id": "T-003",

@@ -1,9 +1,18 @@
 // T-485: the branded HTML part of sign-in mail. No mail server: the transport keeps what it is given.
+import 'reflect-metadata';
+import { randomBytes } from 'node:crypto';
+import { parseKeyring } from '@dozor/crypto/keyring';
 import { BRAND_FOOTER_PATH, BRAND_HEADER_PATH } from '@dozor/mailer/layout';
 import type { MailMessage, SendResult } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
+import { createApi } from '../../app/bootstrap.ts';
 import { createLogger } from '../../app/logger.ts';
-import { type AuthMail, createAuthMailer, renderAuthHtml, renderAuthMail } from './mail.ts';
+import type { ApiDatabase } from '../../app/tokens.ts';
+import { defineMailModule } from '../mail/mailer.ts';
+import { defineAuthCore } from './core.ts';
+import { type AuthMail, type AuthMailer, createAuthMailer, deliveryOf, renderAuthHtml, renderAuthMail } from './mail.ts';
+import { authSettingsFromEnv } from './settings.ts';
+import { AUTH_MAIL } from './tokens.ts';
 
 const BRAND = 'https://app.dozor.example';
 
@@ -56,5 +65,46 @@ describe('sign-in mail: the branded HTML part (T-485)', () => {
     await createAuthMailer(t.transport, logger, 'http://app.dozor.example').deliver(MAILS[0] as AuthMail);
     expect(t.sent.map((m) => m.html)).toEqual([undefined, undefined]);
     expect(t.sent[0]).not.toHaveProperty('html');
+  });
+});
+
+describe('the sign-in core wires PUBLIC_URL as the brand origin (T-485)', () => {
+  const database = { models: {}, close: () => Promise.resolve() } as unknown as ApiDatabase;
+
+  async function sentWith(env: Readonly<Record<string, string>>): Promise<MailMessage[]> {
+    const settings = authSettingsFromEnv({ SMTP_URL: 'smtp://smtp.example.com:587', MAIL_FROM: 'noreply@mail.dozor.example', ...env });
+    if (settings.smtp === null) throw new Error('the test settings have SMTP');
+    const sent: MailMessage[] = [];
+    const mail = defineMailModule(settings.smtp, () => ({
+      send: (message: MailMessage): Promise<SendResult> => {
+        sent.push(message);
+        return Promise.resolve({ status: 'sent', messageId: message.messageId, kind: message.kind });
+      },
+      close: () => Promise.resolve(),
+    }));
+    const app = await createApi({
+      database,
+      keyring: parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`),
+      logger,
+      modules: [
+        { name: 'mail', module: mail },
+        { name: 'auth-core', module: defineAuthCore({ settings, mail, sessionEvents: { sessionEnded: () => undefined } }) },
+      ],
+      limits: { address: { limit: 1000, windowMs: 60_000 }, caller: { limit: 1000, windowMs: 60_000 } },
+    });
+    try {
+      await deliveryOf(app.get<AuthMailer>(AUTH_MAIL, { strict: false }))(MAILS[0] as AuthMail);
+    } finally {
+      await app.close();
+    }
+    return sent;
+  }
+
+  it('with PUBLIC_URL the mail has the layout on it; without, plain text only', async () => {
+    const [branded] = await sentWith({ PUBLIC_URL: 'https://app.dozor.example' });
+    expect(branded?.html).toContain(`<img src="https://app.dozor.example${BRAND_HEADER_PATH}" width="600"`);
+    expect(branded?.text).toBe(renderAuthMail(MAILS[0] as AuthMail).text);
+    const [plain] = await sentWith({});
+    expect(plain?.html).toBeUndefined();
   });
 });

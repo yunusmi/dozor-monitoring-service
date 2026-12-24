@@ -40,6 +40,11 @@ export interface PublicModuleOptions {
   readonly feed?: PublicFeed;
   /** Subscribers a page holds (default SUBSCRIBERS_PER_PAGE); tests pass a small one. */
   readonly subscribersPerPage?: number;
+  /**
+   * T-485: PUBLIC_URL of the web app (processBrandOrigin; not STATUS_PUBLIC_URL), the origin of the brand images of the HTML part of the
+   * default sender's mail. Absent or null: plain text only.
+   */
+  readonly brandOrigin?: string | null;
 }
 
 const ADDRESS_LIMITER = Symbol('dozor.public.address-limiter');
@@ -99,7 +104,9 @@ export function publicModule(options: PublicModuleOptions): Type<unknown> {
         : {
             provide: SUBSCRIPTION_MAILER,
             useFactory: (logger: Logger, transport: SmtpTransport | null): SubscriptionMailer =>
-              transport === null ? new UnconfiguredMailer(logger) : new SmtpSubscriptionMailer(transport, logger, { limits: mailLimits }),
+              transport === null
+                ? new UnconfiguredMailer(logger)
+                : new SmtpSubscriptionMailer(transport, logger, { limits: mailLimits, brandOrigin: options.brandOrigin ?? null }),
             inject: [LOGGER, SMTP_MAILER],
           },
     ],
@@ -117,7 +124,15 @@ export function processPublicSettings(env: Readonly<Record<string, string | unde
   return publicSettingsFromEnv(env, auth.smtp, { ...auth.mailLimits.slots, channelTest: channelTestMailSlotsFromEnv(env) });
 }
 
+/**
+ * T-485: the origin of the brand images of subscription mail: PUBLIC_URL with the rules of sign-in (auth/settings.ts: an origin, https,
+ * http only on a loopback host; anything else refuses the start); null without it.
+ */
+export function processBrandOrigin(env: Readonly<Record<string, string | undefined>>): string | null {
+  return authSettingsFromEnv(env).publicUrl;
+}
+
 export const apiModule: ApiModuleDefinition = {
   name: 'public',
-  module: publicModule({ settings: processPublicSettings(process.env), mail: processMail }),
+  module: publicModule({ settings: processPublicSettings(process.env), mail: processMail, brandOrigin: processBrandOrigin(process.env) }),
 };

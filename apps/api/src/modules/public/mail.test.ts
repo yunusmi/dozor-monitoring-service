@@ -27,7 +27,7 @@ import {
   SmtpSubscriptionMailer,
   type SubscriptionMailer,
 } from './mail.ts';
-import { processPublicSettings, publicModule } from './module.ts';
+import { processBrandOrigin, processPublicSettings, publicModule } from './module.ts';
 import { SUBSCRIPTION_MAILER } from './public.controller.ts';
 import {
   checkSubscriptionMailLimits,
@@ -486,6 +486,33 @@ describe('the module wires the limits of its settings (T-439 review B1)', () => 
     } finally {
       await app.close();
     }
+  });
+
+  it('T-485: the sender of the module puts the brand images on brandOrigin (PUBLIC_URL); the process reads it as sign-in does', async () => {
+    const smtp = authSettingsFromEnv({ SMTP_URL: 'smtp://smtp.example.com:587', MAIL_FROM: 'noreply@mail.dozor.example' }).smtp;
+    if (smtp === null) throw new Error('the test settings have SMTP');
+    const fake = fakeMailer();
+    const mail = defineMailModule(smtp, () => ({ send: fake.transport.mailer.send, close: () => Promise.resolve() }));
+    const brandOrigin = processBrandOrigin({ PUBLIC_URL: 'https://app.dozor.example', STATUS_PUBLIC_URL: 'https://status.dozor.example' });
+    expect(brandOrigin).toBe('https://app.dozor.example');
+    const app = await createApi({
+      database: { models: {}, close: () => Promise.resolve() } as unknown as ApiDatabase,
+      keyring: parseKeyring(`k1:active:${randomBytes(32).toString('base64')}`),
+      logger: createLogger(() => undefined),
+      modules: [{ name: 'public', module: publicModule({ settings: publicSettingsFromEnv({}, smtp), mail, brandOrigin }) }],
+      limits: { address: { limit: 1000, windowMs: 60_000 }, caller: { limit: 1000, windowMs: 60_000 } },
+    });
+    try {
+      app.get<SubscriptionMailer>(SUBSCRIPTION_MAILER, { strict: false }).send(confirm());
+      await flush();
+      expect(fake.sent[0]?.html).toContain(`<img src="https://app.dozor.example${BRAND_HEADER_PATH}" width="600"`);
+      fake.finish();
+      await flush();
+    } finally {
+      await app.close();
+    }
+    expect(processBrandOrigin({})).toBeNull();
+    expect(() => processBrandOrigin({ PUBLIC_URL: 'http://app.dozor.example' })).toThrow();
   });
 });
 

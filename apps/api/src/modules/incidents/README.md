@@ -35,6 +35,16 @@ POST /incidents/{id}/postmortem/draft              → 200 Postmortem (AI sugges
   environments of its root service; `service: 'none'` for an agent incident or a service that is gone) and is a 404 when not visible.
   Events and alerts are shown only when the environment of the incident is in objectView().envIds for a limited caller. A token sees
   what a viewer with its environments sees (interim of the services and checks modules, until T-178).
+- **The paged person (T-471, Q-58 owner 2026-12-24; `sightOf` in access.ts).** A member limited to some environments who was paged
+  about an incident sees it and acknowledges it even outside their environments (a dev-only engineer on call for a production incident;
+  an incident whose service has since left their environment, T-017 reading 1). "Paged" = a row of `incident_pages` (T-380) of this
+  person and incident: the notifier's fan-out writes one per person it planned a personal delivery for (first notice, repeat, escalation
+  step, severity raise, admins page; never a recovery or a company channel). Asked only when objectView refuses (one indexed statement,
+  read after the incident lock in a change), and only for a live environment. It opens: GET one whole (events and alerts), the list
+  (`OR EXISTS incident_pages` in the same statement), the postmortem GET, and `incidents.ack` (ack and snooze), asked of core
+  canChange for the same role without the limit (a paged viewer: `forbidden`). Resolve, escalate, notes and postmortems stay
+  `env_scope_denied`. An unlimited member, an API token (never paged) and every other limited member are unchanged. Interim:
+  `ALERTED_ACCESS_PARAMS` below.
 - **Changing (`lock.ts`).** Company `FOR KEY SHARE`; for an API token the membership of its creator and the token `FOR SHARE`
   (tokens/access.ts, with the creator's user id: this module never reads api_tokens); then the incident `FOR NO KEY UPDATE` (waiting,
   never SKIP LOCKED). The removal of a member locks the membership, then its ON DELETE SET NULL updates the token and incidents.acked_by:
@@ -106,6 +116,10 @@ POST /incidents/{id}/postmortem/draft              → 200 Postmortem (AI sugges
 
 - `INCIDENT_PAGE_PARAMS` (T-268, open): `whenNoPage: 'refuse'` (409 when no page shows the service or there is none; other answer
   `all_pages`), `environments: 'production'` (the public feed's rule; a staging incident is 409; other answer `any`), `maxPages: 50`.
+
+- `ALERTED_ACCESS_PARAMS` (T-471, open): `pages: 'rung'` (a page counts once its `at` has come, the instant of the request: a page that
+  quiet hours moved later opens nothing until then; other answer `planned`, every recorded page). A push action token alone is no
+  page (ack_tokens are not read): the fan-out records the page of every push it plans.
 
 - `assignee` of the list = `acked_by` (the contract does not define it).
 - API token actor (orchestrator interim until Q-100): acked_by = the creator of the token (refused `forbidden` when the creator left); incident_events.actor_id = the token id.

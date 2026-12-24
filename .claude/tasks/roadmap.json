@@ -6861,9 +6861,13 @@
       ],
       "owns": [
         "packages/core/src/config/rbac.ts",
-        "packages/core/src/config/rbac.test.ts"
+        "packages/core/src/config/rbac.test.ts",
+        "apps/api/src/modules/services/access.ts",
+        "apps/api/src/modules/services/access.test.ts",
+        "apps/api/src/modules/services/README.md",
+        "apps/api/src/modules/services/services.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "core tokenObjectView shows a single service to services:write within the token env scope",
         "apps/api services access.ts drops the fake member and calls tokenObjectView",
@@ -6874,8 +6878,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T09:35:22.656Z"
     },
     {
       "id": "T-179",
@@ -17765,7 +17769,7 @@
       "owns": [
         "apps/api/src/modules/oncall/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the on-call member whose shift is offered in a swap can accept it, also when limited to some environments",
         "others still cannot accept for them",
@@ -17775,8 +17779,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T09:35:23.011Z"
     },
     {
       "id": "T-470",
@@ -17814,7 +17818,7 @@
       "owns": [
         "apps/api/src/modules/incidents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a member limited to some environments who was alerted for the incident (escalation step or on-call target) reads and acknowledges it",
         "other limited members still cannot",
@@ -17824,8 +17828,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T09:35:23.351Z"
     },
     {
       "id": "T-472",

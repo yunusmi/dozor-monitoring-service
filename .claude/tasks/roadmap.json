@@ -17628,7 +17628,7 @@
         "English first with a Russian section or file",
         "CONTRIBUTING covers dev setup (pnpm, dev stand), tests, commit and PR rules",
         "SECURITY gives a private reporting channel",
-        "the license file matches the owner's choice",
+        "LICENSE is MIT (owner, 2026-12-24), package.json license fields match",
         "a report of the history audit (no secrets in any commit, or the list to purge) before going public"
       ],
       "evidence": [],

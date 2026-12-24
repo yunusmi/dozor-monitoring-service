@@ -17524,6 +17524,34 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-462",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web minors B14 (found during T-460 review, MINORS): forms not locked by an awaited re-read in alerting rules/channels/templates, environment name and policy editor; RulesCard banner and discard wording",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/alerting/**",
+        "apps/web/src/features/environments/**",
+        "apps/web/src/features/policies/**",
+        "apps/web/src/features/profile/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "alerting/RulesPage, alerting/ChannelDialog, alerting/TemplatesPage, environments/NameDialog, policies/PolicyEditor: the re-read after an unknown outcome is not awaited in onError, the form stays usable, a late re-read cannot overwrite newer edits",
+        "RulesCard: the member's own landed save is not shown as 'saved rules changed' after an edit, 'Показать сохранённые' says the draft will be dropped",
+        "a test per fix",
+        "web lint, typecheck, test green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-24T08:15:11.941Z"
     }
   ]
 }

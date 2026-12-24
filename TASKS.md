@@ -275,6 +275,7 @@
 | T-438 | Cluster-wide mail budget in Redis for auth mail (found during T-434 review): the per-process budget becomes shared across API replicas; needs a Redis connection in apps/api (Q-146) | backend | T-434 | ⛔ BLOCKED |  | Q-146: Redis client in apps/api is a new dependency for the package |
 | T-459 | Production domain dozor.run instead of dozor.dev (owner decision 2026-12-24): app., ru./eu. API, status., pages. CNAME target, mail sender, landing links, Android release regions, iOS, Terraform defa… | implementer | T-197 | ⬜ TODO |  |  |
 | T-461 | Operator data wiring (found during T-197): record the sign-up address (recordSignup) when a company is created, and the worker janitor calls deleteExpiredSignups (90 days) | backend | T-197 | ⬜ TODO |  |  |
+| T-462 | Web minors B14 (found during T-460 review, MINORS): forms not locked by an awaited re-read in alerting rules/channels/templates, environment name and policy editor; RulesCard banner and discard wordi… | frontend |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

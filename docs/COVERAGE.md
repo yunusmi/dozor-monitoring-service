@@ -124,7 +124,8 @@ Work on unmerged branches is named as T-NNN (branch).
 | Super-admin Q5 and Dozor health Q4 run on fake data | Q-98 / T-197 |
 | Q2 Terraform provider | Q-119 |
 | Q1 subscription page: Telegram and webhook | Q-114 |
-| Mobile EN3/EN4 screens, the architecture page | not audited |
+| English walkthrough EN1-EN5 (`Dozor - English`): EN1 overview and EN2 incident are the web panel in English (`apps/web/src/app/i18n`, English messages per feature); EN3 critical alert and EN4 incidents are the Android app in English (`values-en`), iOS waits for a Mac (T-313/T-399); EN5 status page (T-091) | done (audited 2026-12-24) |
+| `архитектура и план` page: diagram, key decisions, 12-week plan, repository README. Not a product screen; its decisions live in docs/DECISIONS.md, the layout in CLAUDE.md and the package READMEs | n/a (documentation) |
 
 ## Re-audit 2026-12-21
 
@@ -166,9 +167,9 @@ Still open, with the task that covers each:
 | Android offline cache and banner | T-397 |
 | Android status-page update, charts, calendar | T-398 |
 | Android recipient guard; D5 shift reminders channel | T-317 |
-| Android QR sign-in | Q-126 |
-| Android tablet, Wear OS | Q-127 |
-| D4 "Позвать на помощь" | Q-128 |
+| Android QR sign-in | Q-126 -> T-403 |
+| Android tablet, Wear OS | Q-127 -> T-404 |
+| D4 "Позвать на помощь" | Q-128 -> T-405 |
 | iOS parity (company header, token refresh, QR, ...) | T-399 (no Mac) |
 | Production images, compose, backups, runbook, Helm chart publishing | T-122 |
 | Repository README and `pnpm dev` | T-400 |

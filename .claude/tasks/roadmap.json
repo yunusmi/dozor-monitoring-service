@@ -173,7 +173,8 @@
     {
       "id": "Q-26",
       "text": "Full list of spec contradictions and gaps found by the review of T-006 (endpoints, tables, rules without a task): to be turned into tasks and questions",
-      "status": "open"
+      "status": "answered",
+      "answer": "Orchestrator, 2026-12-24: closed by docs/COVERAGE.md (handoff coverage map, re-audit 2026-12-21, EN1-EN5 and the architecture page audited 2026-12-24); every gap there points to a task or an open question."
     },
     {
       "id": "Q-27",
@@ -915,7 +916,9 @@
         ".claude/agents/**",
         ".claude/rules/**",
         "docs/STATUS.md",
-        "docs/DECISIONS.md"
+        "docs/DECISIONS.md",
+        "docs/DEPENDENCIES.md",
+        "docs/COVERAGE.md"
       ],
       "status": "CHANGES_REQUESTED",
       "acceptance": [

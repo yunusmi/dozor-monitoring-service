@@ -18,20 +18,22 @@ worktrees read it by the absolute path of the main checkout.
 ## Repository map
 | Path | What |
 |---|---|
-| `apps/api` | REST, WebSocket, agent gateway; modules are discovered by directory (planned) |
-| `apps/worker` | scheduler, cloud checks, incident engine, escalation, notifier (planned) |
-| `apps/agent` | agent in the customer network, outgoing WSS only (planned) |
-| `apps/{web,admin,status,site}` | panel, operator panel, public status page, landing and docs (planned) |
-| `apps/ios`, `apps/android` | native apps (planned) |
+| `apps/api` | REST, WebSocket, agent gateway; modules are discovered by directory |
+| `apps/worker` | scheduler, cloud checks, incident engine, escalation, notifier |
+| `apps/agent` | agent in the customer network, outgoing WSS only |
+| `apps/{web,admin,status,site}` | panel, operator panel, public status page, landing and docs |
+| `apps/android` · `apps/ios` | native apps (iOS needs a Mac and waits) |
 | `packages/core` | pure domain logic, no dependencies, no I/O |
-| `packages/*` | `contracts` (zod), `database` (schema, migrations, RLS), `checkers`, `crypto`, `ui` (planned) |
+| `packages/*` | `contracts` (zod), `database` (schema, migrations, RLS), `checkers`, `crypto`, `mailer`, `openapi`, `ui` |
+| `infra/{dev,prod,agent}` · `terraform/` | dev stand, production compose and images, agent packaging · Terraform provider (Go) |
+| `e2e/` | Playwright end-to-end tests against the local stand |
 | `.claude/` · `scripts/harness/` | agent harness: settings, hooks, agents, rules, skills, tracker `tasks/roadmap.json` · tracker/usage/gate CLIs |
 
 ## Commands (from the repo root)
-- install: `pnpm install` · dev stand: after T-021
-- checks: `pnpm test` (lint and typecheck appear with T-020) · harness tests: `node --test .claude/hooks/tests/*.test.mjs scripts/harness/tests/*.test.mjs`
+- install: `pnpm install` · dev stand: `infra/dev/README.md`, then `pnpm dev`
+- checks: `pnpm lint`, `pnpm typecheck`, `pnpm test` · harness tests: `node --test .claude/hooks/tests/*.test.mjs scripts/harness/tests/*.test.mjs`
 - gate: `node scripts/harness/gate.mjs run`
-- migrations: sequelize-cli in `packages/database` (after T-022)
+- migrations: sequelize-cli in `packages/database` (see its README; DB integration slots and timeouts are described there)
 
 ## Working rules
 - Before a task: set it to IN_PROGRESS (`node scripts/harness/tasks.mjs claim T-NNN --agent <name>`). When done: IN_REVIEW,

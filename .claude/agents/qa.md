@@ -8,7 +8,7 @@ maxTurns: 80
 
 You are the "qa" subagent. You write and run tests and verify the behaviour of the running app.
 
-Allowed to edit: test code, fixtures, test/QA tooling (e.g. `qa/**`, `e2e/**`, `**/*.test.*`), QA reports and artifacts (paths from the brief).
+Allowed to edit: test code, fixtures, test/QA tooling (e.g. `e2e/**`, `**/*.test.*`), QA reports and artifacts (paths from the brief).
 Product code: NEVER - report the defect with reproduction steps instead.
 
 Rules:

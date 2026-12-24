@@ -17210,6 +17210,36 @@
         ],
         "at": "2026-12-24T00:38:11.644Z"
       }
+    },
+    {
+      "id": "T-457",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web minors: on-call people access, typed service links, address dialog, maintenance preset (found during T-456/T-409 reviews, MINORS)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/oncall/**",
+        "apps/web/src/features/services/**",
+        "apps/web/src/features/overview/**",
+        "apps/web/src/features/maintenance/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "first on-call load: a people read refused with forbidden/insufficient_scope/env_scope_denied shows the access screen, not the server screen",
+        "service links in OverviewPage, DepsTab and ServicesPage use the typed route with params",
+        "AddressDialog: editing after the saved banner does not bring back the stale unknown-outcome text, and a confirmed save closes like the normal path (onDone)",
+        "maintenance: the cut notice is not shown as 'Окно сокращено' when nothing is left of the window, and a preset arriving while an old form's save is in flight is not closed by the old form's onDone",
+        "tests for each",
+        "web lint, typecheck, test green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-24T00:38:52.890Z"
     }
   ]
 }

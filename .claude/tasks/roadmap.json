@@ -17946,6 +17946,35 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-475",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Web production build fails (found during the first release-images run, v0.1.0-rc1): the CSS-order guard in vite.config.ts refuses lazy chunks OnCallPage and services that carry kit rules .dz-dialog/.dz-btn",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/vite.config.ts",
+        "apps/web/src/app/**",
+        "apps/web/src/features/oncall/**",
+        "apps/web/src/features/services/**",
+        "apps/web/src/main.tsx",
+        "apps/web/index.html"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "pnpm --filter @dozor/web build is green on main and the CSS-order guard still refuses a lazy chunk with kit rules (not weakened)",
+        "the root cause (which import pulls kit CSS into the lazy chunks) is fixed",
+        "web lint, typecheck and tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-24T09:47:28.894Z"
     }
   ]
 }

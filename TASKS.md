@@ -285,6 +285,7 @@
 | T-471 | Incidents: the on-call person alerted for an incident can see and acknowledge it even if its service left their environments (found during T-178 analysis, Q-58 answered 2026-12-24) | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-473 | CI red after the first push since 2026-12-14 (found during the 2026-12-24 push): setup-node v5 enables the pnpm cache from packageManager and fails without pnpm in the harness workflow; fix the remai… | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-474 | Images never fall back to Docker Hub (found during T-472 review, security): with an empty DOZOR_IMAGE_PREFIX, ./dozor.sh up pulls docker.io/dozor/<target>:<sha12> if the local image is missing; after… | backend | T-472 | ⬜ TODO |  |  |
+| T-475 | Web production build fails (found during the first release-images run, v0.1.0-rc1): the CSS-order guard in vite.config.ts refuses lazy chunks OnCallPage and services that carry kit rules .dz-dialog/.… | frontend |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

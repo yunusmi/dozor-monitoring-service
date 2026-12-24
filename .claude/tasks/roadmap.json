@@ -18121,7 +18121,7 @@
       "owns": [
         "packages/crypto/src/redact/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every dz_<kind>_ credential of the project (base62 and base64url) is fully masked in logs, including the Bearer form",
         "tests with - and _ in the first characters and in the middle"
@@ -18236,7 +18236,8 @@
         "apps/api/src/modules/services/access.ts",
         "apps/api/src/modules/services/access.test.ts",
         "apps/api/src/modules/checks/access.ts",
-        "apps/api/src/modules/checks/checks.integration.ts"
+        "apps/api/src/modules/checks/checks.integration.ts",
+        "apps/api/src/modules/checks/checks.controller.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -18121,17 +18121,26 @@
       "owns": [
         "packages/crypto/src/redact/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "every dz_<kind>_ credential of the project (base62 and base64url) is fully masked in logs, including the Bearer form",
         "tests with - and _ in the first characters and in the middle"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "commit 08a2f03a, merge da0e17da; crypto 1541 tests, redact 931 pass; gate GREEN"
+      ],
+      "review": "reviewer APPROVE: linear regex, all 17 dz_ kinds covered, differential test valid",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T12:12:52.234Z"
+      "claimedAt": "2026-12-24T12:12:52.234Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate GREEN in worktree; crypto-only change",
+        "review": "reviewer APPROVE: linear regex, all 17 dz_ kinds covered, differential test valid",
+        "skipped": [],
+        "at": "2026-12-24T12:26:51.523Z"
+      }
     },
     {
       "id": "T-478",

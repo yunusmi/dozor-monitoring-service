@@ -422,3 +422,8 @@ Each item: task it came from, where, what. Strike through when done.
 - T-484 minors: the fixed front address lists in infra/prod/environment.example:32 and compose.yml/compose.shared.yml headers do not mention .13 (site in shared mode).
 - T-486 minors: Components.swift:121 glow drawn as overlay (SVG draws it under the dot; same colour, invisible); halo gradientRadius 11 vs blur reach ~13 (cosmetic); emulator visual pass of launcher/themed/status icons and the login logo still to do (qa-live).
 - T-485 review minors: notices (digest, swaps) get no lang attribute in the HTML (email.ts:116); no hidden preheader; MAX_HTML_BYTES 100_000 copied in auth/mail.ts:147 and public/mail.ts:327 instead of mailerConfig maxBodyBytes; link colour #796cbf on white is 4.46:1 (just under AA, brand colour).
+
+## T-477 (review 2026-12-24)
+- Bearer rule in packages/crypto/src/redact/values.ts:11 stops at `_`, so a non-dz_ bearer token leaks after its first underscore (pre-existing).
+- Unprefixed base64url secrets not masked by value: Telegram webhook HMAC (hmac/telegram.ts:42), Telegram link codes, callback data.
+- dz_ snake_case metric names (dz_check_results_total) now masked in full; readability cost only.

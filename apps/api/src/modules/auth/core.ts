@@ -58,7 +58,7 @@ export function defineAuthCore(options: AuthModuleOptions): Type<unknown> {
     providers: [
       { provide: AUTH_SETTINGS, useValue: options.settings },
       options.mailer === undefined
-        ? { provide: AUTH_MAIL, useFactory: (logger: Logger, transport: SmtpTransport | null) => createAuthMailer(transport, logger), inject: [LOGGER, SMTP_MAILER] }
+        ? { provide: AUTH_MAIL, useFactory: (logger: Logger, transport: SmtpTransport | null) => createAuthMailer(transport, logger, options.settings.publicUrl), inject: [LOGGER, SMTP_MAILER] }
         : { provide: AUTH_MAIL, useValue: options.mailer },
       { provide: PASSWORD_HASHER, useFactory: () => createHasher(options.settings) },
       { provide: OAUTH_CLIENT, useValue: options.oauthClient ?? new HttpOAuthClient() },

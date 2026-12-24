@@ -465,6 +465,19 @@ describe('invite mail (T-251)', () => {
     expect(loadConfig({ ...emailOnly, NOTIFIER_EMAIL: 'off', ENCRYPTION_KEY: undefined }).notifier?.invites).toBeNull();
   });
 
+  it('T-485: PUBLIC_URL is the origin of the brand images of every mail (not STATUS_PUBLIC_URL); without it null (no layout)', () => {
+    const config = loadConfig({ ...emailOnly, PUBLIC_URL: 'https://app.dozor.example', STATUS_LINK_KEYS: randomBytes(32).toString('base64'), STATUS_PUBLIC_URL: 'https://status.example.com' });
+    expect(config.notifier?.statusLinks?.publicUrl).toBe('https://status.example.com');
+    expect(config.notifier?.email?.brandOrigin).toBe('https://app.dozor.example');
+    expect(loadConfig({ ...emailOnly, PUBLIC_URL: 'https://app.dozor.example:8443' }).notifier?.email?.brandOrigin).toBe('https://app.dozor.example:8443');
+    expect(loadConfig({ ...emailOnly, PUBLIC_URL: 'http://127.0.0.1:5173' }).notifier?.email?.brandOrigin).toBe('http://127.0.0.1:5173');
+    expect(loadConfig(emailOnly).notifier?.email?.brandOrigin).toBeNull();
+    expect(loadConfig({ ...emailOnly, PUBLIC_URL: ' ' }).notifier?.email?.brandOrigin).toBeNull();
+    // never a plain http origin outside loopback or a path: refused at start, like the link of an invite
+    expect(failure({ ...emailOnly, PUBLIC_URL: 'http://app.dozor.example' })).toBe('PUBLIC_URL: https, or http on a loopback host');
+    expect(failure({ ...emailOnly, PUBLIC_URL: 'https://app.dozor.example/brand' })).toBe('PUBLIC_URL: an origin only (scheme, host, port)');
+  });
+
   it('email on: the keyring and PUBLIC_URL; the configuration shows key ids, never key material', () => {
     const config = loadConfig({ ...emailOnly, PUBLIC_URL: 'https://app.dozor.example' });
     expect(config.notifier?.invites?.keyring.activeKeyId).toBe('k1');

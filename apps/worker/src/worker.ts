@@ -331,7 +331,9 @@ function senders(
   if (config.email !== null) {
     const mailer = (deps.mailer ?? createMailer)(config.email.mailer);
     keep.mailer(mailer);
-    handlers.email = new EmailSender({ app: app(), logger: deps.logger, mailer, messageIdDomain: config.email.messageIdDomain });
+    // T-485: PUBLIC_URL, the origin of the brand images of every mail (null: no layout)
+    const brandOrigin = config.email.brandOrigin ?? null;
+    handlers.email = new EmailSender({ app: app(), logger: deps.logger, mailer, messageIdDomain: config.email.messageIdDomain, brandOrigin });
     // status page messages of every channel (T-271 mail; T-381 Telegram and webhook): the links are read with email on only (config.ts)
     const links = config.statusLinks ?? null;
     if (links !== null) {
@@ -341,6 +343,7 @@ function senders(
         mailer,
         links,
         messageIdDomain: config.email.messageIdDomain,
+        brandOrigin,
         telegram: statusTelegram,
         webhook: statusWebhook,
       });
@@ -349,7 +352,7 @@ function senders(
     if (invites !== null) {
       inviteMail = new InviteMailSender({ app: app(), mailer, keyring: invites.keyring, publicUrl: invites.publicUrl, messageIdDomain: config.email.messageIdDomain });
     }
-    accountMail = new AccountMailSender({ app: app(), mailer, messageIdDomain: config.email.messageIdDomain });
+    accountMail = new AccountMailSender({ app: app(), mailer, messageIdDomain: config.email.messageIdDomain, brandOrigin });
   }
   if (telegram !== null && telegramSettings !== null) {
     handlers.telegram = new TelegramSender({

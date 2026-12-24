@@ -5,6 +5,7 @@ import { issueToken } from '@dozor/crypto/tokens';
 import { type MailMessage, MailerError, type SendResult } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
 import { DeliveryConsumer, type MessageHandler, type TakenInviteRow } from '../core/consumer.ts';
+import { expectBranded, HOSTILE, HOSTILE_ESCAPED } from '../core/brand.test-support.ts';
 import { fakeQuery, fakeSystem, fakeTenant, memoryLogger } from '../core/fakes.test-support.ts';
 import { NO_SENDER_WAIT_MS } from '../core/params.ts';
 import { encodeClaim } from '../core/topology.ts';
@@ -158,6 +159,23 @@ describe('InviteMailSender', () => {
     expect(sent).toMatchObject({ to: ADDRESS, subject: 'Приглашение в Dozor', messageId: `<dozor-42@${DOMAIN}>`, kind: 'invite' });
     expect(sent?.text).toContain(`«${ORG_NAME}»`);
     expect(sent?.text).toContain(`${PUBLIC_URL}/invites/accept#token=${letter.token}`);
+  });
+
+  it('T-485: a branded HTML part on PUBLIC_URL beside the unchanged text; the company name escaped, the link a link', async () => {
+    const letter = issued({ locale: 'en' });
+    const t = sender({ token_hash: letter.hash }, { orgName: HOSTILE });
+    expect(await t.handler.handle(row(letter.payload), signal)).toEqual({ kind: 'sent' });
+    const [sent] = t.mail.sent;
+    expect(sent?.text).toBe(renderInviteMail({ orgName: HOSTILE, expiresAtMs: EXPIRES.getTime(), locale: 'en', token: letter.token }, PUBLIC_URL).text);
+    const html = expectBranded(sent?.html, PUBLIC_URL);
+    expect(html).toContain('<html lang="en">');
+    expect(html).toContain(HOSTILE_ESCAPED);
+    expect(html).not.toContain('<img src=x');
+    expect(html).toContain(`<a href="${PUBLIC_URL}/invites/accept#token=${letter.token}"`);
+    // without PUBLIC_URL there is no origin for the images: plain text only, as before
+    const plain = sender({ token_hash: letter.hash }, { publicUrl: null });
+    await plain.handler.handle(row(letter.payload), signal);
+    expect(plain.mail.sent[0]?.html).toBeUndefined();
   });
 
   it('English for an English sender; without PUBLIC_URL the invite code', async () => {

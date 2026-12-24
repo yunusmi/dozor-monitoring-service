@@ -10,12 +10,13 @@
 // Outcomes of the mailer as for every mail (email/email.ts mailOutcome): temporary -> retry with the backoff of the outbox (default
 // max_attempts 5, base 30 s doubling), permanent -> failed, unknown -> failed (never retried automatically). The Message-ID is that of the
 // row, the same for every attempt. The log is the consumer's: outbox id, kind and reason code only, never an address, a name or a user id.
+import { brandedTextHtml } from '@dozor/mailer/layout';
 import type { Mailer } from '@dozor/mailer/mailer';
 import type { AccountHandler, DeliveryOutcome, TakenAccountRow } from '../core/consumer.ts';
-import { SCOPE_TIMEOUT_MS } from '../core/params.ts';
+import { EMAIL_BODY_LIMIT, SCOPE_TIMEOUT_MS } from '../core/params.ts';
 import type { Query } from '../core/rows.ts';
 import { mailOutcome, messageIdOf } from '../email/email.ts';
-import type { OwnershipLetterPayload, TelegramMovedPayload } from './payload.ts';
+import type { AccountLocale, OwnershipLetterPayload, TelegramMovedPayload } from './payload.ts';
 import { type Letter, oneLine, renderOwnershipMail, renderTelegramMovedMail } from './render.ts';
 
 /** The scope of a company with the acting person (`TenantOptions.userId` of @dozor/database): an AppDatabase is one. */
@@ -28,11 +29,13 @@ export interface AccountMailOptions {
   readonly mailer: Pick<Mailer, 'send'>;
   /** Domain of the Message-IDs, as for every mail of the notifier (NOTIFIER_MESSAGE_ID_DOMAIN). */
   readonly messageIdDomain: string;
+  /** T-485: PUBLIC_URL of the web app, the origin of the brand images of the HTML part; absent or null: plain text only. */
+  readonly brandOrigin?: string | null;
 }
 
 export type AccountCancel = 'recipient_gone' | 'address_unverified' | 'company_gone';
 
-type Prepared = { readonly status: 'send'; readonly to: string; readonly letter: Letter } | { readonly status: 'cancel'; readonly reason: AccountCancel };
+type Prepared = { readonly status: 'send'; readonly to: string; readonly letter: Letter; readonly locale: AccountLocale } | { readonly status: 'cancel'; readonly reason: AccountCancel };
 
 const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 
@@ -60,9 +63,11 @@ export class AccountMailSender implements AccountHandler {
       message.kind === 'ownership_letter' ? prepareOwnership(query, row.orgId, message.payload) : prepareTelegramMoved(query, message.payload),
     );
     if (prepared.status === 'cancel') return { kind: 'cancelled', reason: prepared.reason };
+    const { subject, text: body } = prepared.letter;
+    const html = brandedTextHtml({ origin: this.#o.brandOrigin, lang: prepared.locale, title: subject, text: body, maxBytes: EMAIL_BODY_LIMIT });
     try {
       await this.#o.mailer.send(
-        { to: prepared.to, subject: prepared.letter.subject, text: prepared.letter.text, messageId: messageIdOf(row.id, this.#o.messageIdDomain), kind: 'auth' },
+        { to: prepared.to, subject, text: body, ...(html === undefined ? {} : { html }), messageId: messageIdOf(row.id, this.#o.messageIdDomain), kind: 'auth' },
         { signal },
       );
       return { kind: 'sent' };
@@ -85,11 +90,11 @@ async function prepareOwnership(query: Query, orgId: string, payload: OwnershipL
   const otherId = payload.recipient === 'previous_owner' ? payload.newOwnerId : payload.previousOwnerId;
   const [other] = await query('SELECT u.name, u.email FROM users u JOIN memberships m ON m.user_id = u.id AND m.org_id = $1 WHERE u.id = $2', [orgId, otherId]);
   const named = other === undefined ? null : (oneLine(text(other['name'])) ?? oneLine(text(other['email'])));
-  return { status: 'send', to: address.to, letter: renderOwnershipMail({ recipient: payload.recipient, locale: payload.locale, company, other: named }) };
+  return { status: 'send', to: address.to, letter: renderOwnershipMail({ recipient: payload.recipient, locale: payload.locale, company, other: named }), locale: payload.locale };
 }
 
 async function prepareTelegramMoved(query: Query, payload: TelegramMovedPayload): Promise<Prepared> {
   const address = await addressOf(query, payload.userId);
   if ('cancel' in address) return { status: 'cancel', reason: address.cancel };
-  return { status: 'send', to: address.to, letter: renderTelegramMovedMail(payload.locale) };
+  return { status: 'send', to: address.to, letter: renderTelegramMovedMail(payload.locale), locale: payload.locale };
 }

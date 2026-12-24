@@ -6865,7 +6865,10 @@
         "apps/api/src/modules/services/access.ts",
         "apps/api/src/modules/services/access.test.ts",
         "apps/api/src/modules/services/README.md",
-        "apps/api/src/modules/services/services.integration.ts"
+        "apps/api/src/modules/services/services.integration.ts",
+        "apps/api/src/modules/services/services.controller.ts",
+        "apps/api/src/modules/services/history.controller.ts",
+        "apps/api/src/modules/checks/checks.controller.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

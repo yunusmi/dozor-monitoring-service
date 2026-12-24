@@ -8,6 +8,7 @@ import { connect } from 'amqplib';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { WsServerEvent } from '@dozor/contracts/ws';
 import { parseKeyring } from '@dozor/crypto/keyring';
+import { uuidv7 } from '@dozor/database/client';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { MAIN } from '../../../test/slots.ts';
 import type { AuthRequest, Authenticator, Principal } from '../../app/auth.ts';
@@ -15,7 +16,9 @@ import { createApi } from '../../app/bootstrap.ts';
 import { ApiError } from '../../app/errors.ts';
 import { createLogger } from '../../app/logger.ts';
 import type { ApiDatabase } from '../../app/tokens.ts';
+import { ALERTED_ACCESS_PARAMS, wasAlerted } from '../incidents/access.ts';
 import { type CommitHook, defineWsModule, REALTIME, REALTIME_RELAY, type Realtime, type RelayLifecycle } from './module.ts';
+import { DatabasePagedLookup, pageDueBy, pairKey } from './paged.ts';
 import { CLOSE, DEFAULT_OPTIONS } from './protocol.ts';
 import { REALTIME_EXCHANGE, type RealtimeRelay } from './relay.ts';
 import { pause, type RawSocket, rawSocket, until } from './testing.ts';
@@ -193,5 +196,90 @@ describe('two API instances over the RabbitMQ of the stand', () => {
     await pause(300);
     expect(numbers(onB)).toEqual([2]);
     expect(onB.isClosed()).toBe(false);
+  });
+});
+
+describe('the person paged about an incident gets its live events outside their environments (T-478, the rule of T-471)', () => {
+  const MIN = 60_000;
+  let devToo: Person;
+  let incidentId: string;
+  let laterId: string;
+  const q = (sql: string, values: unknown[] = []) => seed.tenant(company.orgId, async ({ query }) => query(sql, values));
+
+  /** A production incident, as incidents.integration.ts writes one (no service). */
+  async function productionIncident(): Promise<string> {
+    const id = uuidv7();
+    const snapshot = { policyId: 'p-it', version: 1, repeatTimes: 0, repeatPauseMin: 15, levels: [{ delayMin: 5, targets: [{ type: 'user', userId: uuidv7() }] }] };
+    await q(
+      `INSERT INTO incidents (org_id, id, number, kind, env_id, root_check_id, root_service_id, severity, status, title, started_at,
+         escalate_at, last_step_at, last_notified_at, escalation_level, escalation_policy_snapshot, opened_round_at, resolved_at)
+       VALUES ($1, $2, (SELECT coalesce(max(number), 0) + 1 FROM incidents WHERE org_id = $1), 'check', $3, $4, NULL, 'critical', 'triggered',
+         'gateway', $5, NULL, $5, $5, 0, $6::jsonb, $5, NULL)`,
+      [company.orgId, id, company.envId, uuidv7(), new Date(Date.now() - 10 * MIN), JSON.stringify(snapshot)],
+    );
+    return id;
+  }
+
+  /** A page as the notifier's fan-out records it (apps/worker notifier/core pages.ts): the outbox row of the message, then the page. */
+  async function page(incident: string, person: Person, at: Date): Promise<void> {
+    const [message] = await q("INSERT INTO outbox (org_id, kind, payload) VALUES ($1, 'notify', $2::jsonb) RETURNING id", [
+      company.orgId,
+      JSON.stringify({ v: 1, source: 'incident', incidentId: incident, reason: 'escalation', audience: 'escalation', index: 1 }),
+    ]);
+    await q('INSERT INTO incident_pages (org_id, message_id, user_id, incident_id, at) VALUES ($1, $2, $3, $4, $5)', [company.orgId, message?.['id'], person.userId, incident, at]);
+  }
+
+  const about = (incident: string, number: number): WsServerEvent => ({
+    type: 'incident.acked',
+    org_id: company.orgId,
+    env_id: company.envId,
+    at: new Date().toISOString(),
+    data: { incident_id: incident, number, status: 'acknowledged', severity: 'critical' },
+  });
+
+  beforeAll(async () => {
+    devToo = await createPerson(seed);
+    await addMember(seed, company, devToo, 'viewer', [stagingId]);
+    incidentId = await productionIncident();
+    laterId = await productionIncident();
+    await page(incidentId, limited, new Date(Date.now() - MIN));
+    // Quiet hours moved this page later: it has not rung yet.
+    await page(laterId, limited, new Date(Date.now() + 60 * MIN));
+  });
+
+  it('the paged limited member receives the events of the incident on both instances; another limited member does not; full members unchanged', async () => {
+    const pagedOnA = await subscribed(a, limited, [company.envId, stagingId], stagingId);
+    const pagedOnB = await subscribed(b, limited, [company.envId, stagingId], stagingId);
+    const devTooOnB = await subscribed(b, devToo, [company.envId, stagingId], stagingId);
+    // The owner (the engineer `member` was removed by a test above).
+    const fullOnB = await subscribed(b, owner, [company.envId, stagingId], stagingId);
+    // Wait for a later event on the other socket too, so its earlier negative assertions need no fixed delay.
+    const otherId = await productionIncident();
+    await page(otherId, devToo, new Date(Date.now() - MIN));
+    await publish(a, about(incidentId, 1));
+    await publish(a, about(laterId, 2));
+    await publish(a, about(incidentId, 3));
+    await publish(a, about(otherId, 4));
+    await until(() => numbers(pagedOnA).includes(3) && numbers(pagedOnB).includes(3) && numbers(devTooOnB).includes(4) && numbers(fullOnB).includes(4), 10_000);
+    expect(numbers(pagedOnA)).toEqual([1, 3]);
+    expect(numbers(pagedOnB)).toEqual([1, 3]);
+    expect(numbers(devTooOnB)).toEqual([4]);
+    expect(numbers(fullOnB)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('the statement of the batch answers as wasAlerted of the incidents module does, pair by pair', async () => {
+    const lookup = new DatabasePagedLookup(seed);
+    const now = Date.now();
+    const dueBy = pageDueBy(ALERTED_ACCESS_PARAMS, now);
+    const found = await lookup.paged(company.orgId, [incidentId, laterId], [limited.userId, devToo.userId, owner.userId], dueBy);
+    const query = (sql: string, values?: readonly unknown[]) => seed.tenant(company.orgId, (scope) => scope.query(sql, values));
+    for (const incident of [incidentId, laterId]) {
+      for (const person of [limited, devToo, owner]) {
+        const alerted = await wasAlerted(query, company.orgId, incident, { userId: person.userId, dueBy });
+        expect([incident, person.userId, found.has(pairKey(incident, person.userId))]).toEqual([incident, person.userId, alerted]);
+      }
+    }
+    expect([...found]).toEqual([pairKey(incidentId, limited.userId)]);
+    expect(await lookup.paged(company.orgId, [laterId], [limited.userId], null)).toEqual(new Set([pairKey(laterId, limited.userId)]));
   });
 });

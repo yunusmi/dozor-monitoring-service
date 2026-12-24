@@ -128,7 +128,7 @@ function ServiceLine({ row, envId, names }: { row: ServiceRow; envId: string | n
           <StatusDot status={dot} label={t(DOT_LABEL[dot])} />
           <span className="svc-type-icon">{typeIcon(row.type, 16)}</span>
           <span className="svc-name-text">
-            <Link to={`/services/${encodeURIComponent(row.id)}`} className="svc-name">{row.name}</Link>
+            <Link to="/services/$serviceId" params={{ serviceId: row.id }} className="svc-name">{row.name}</Link>
             <span className="svc-mono svc-base">
               {entry?.base_url ?? t('noAddress')}
               {entry?.enabled === false && <span className="svc-off"> · {t('switchedOff')}</span>}

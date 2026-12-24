@@ -85,3 +85,11 @@ export function presetWall(nowMs: number, hours: number, timeZone: string): Pres
   }
   return { date, from: instantToWall(s, timeZone).time, to: instantToWall(e, timeZone).time, cut };
 }
+
+/**
+ * Did the cut leave nothing of the window (now is 23:59, or 02:59 of the first pass of a fall-back night)? Only an empty window has
+ * from = to: any other has at least a minute between two times the form can express, and those differ on one date.
+ */
+export function presetLeftNothing(w: PresetWall): boolean {
+  return w.cut !== null && w.from === w.to;
+}

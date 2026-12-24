@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
@@ -55,6 +57,7 @@ describe('S2 the list in groups', () => {
     expect(screen.getByRole('heading', { name: 'Серверы · 1', level: 2 })).toBeTruthy();
     const table = screen.getByRole('table', { name: 'Сервисы: Приложения' });
     expect(within(table).getAllByRole('link').map((a) => a.textContent)).toEqual(['auth', 'external', 'gateway', 'nightly-report', 'openai']);
+    expect(within(table).getByRole('link', { name: 'gateway' }).getAttribute('href')).toBe(`/services/${GATEWAY?.id ?? 'x'}`);
     expect(within(table).getAllByRole('img', { name: 'Сбой' })).toHaveLength(1);
     expect(within(table).getAllByRole('img', { name: 'В норме' })).toHaveLength(3);
     expect(table.textContent).toContain('https://auth.padelapp.club');
@@ -197,6 +200,7 @@ describe('S3 a service and its tabs', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Зависимости' }));
     const list = await screen.findByRole('list', { name: 'Зависимости сервиса' });
     await waitFor(() => { expect(within(list).getByRole('link', { name: 'auth' })).toBeTruthy(); });
+    expect(within(list).getByRole('link', { name: 'auth' }).getAttribute('href')).toBe(`/services/${ROWS.find((r) => r.name === 'auth')?.id ?? 'x'}`);
     expect(within(list).getByRole('link', { name: 'rabbitmq' })).toBeTruthy();
     expect(list.textContent).toContain('вручную');
     cleanup();
@@ -815,6 +819,18 @@ describe('S5 the wizard', () => {
     await screen.findByRole('heading', { name: 'What kind of service is it?', level: 1 });
     expect(screen.getByRole('button', { name: 'Next: endpoints' })).toBeTruthy();
     expect(screen.getByRole('textbox', { name: 'Address in production' })).toBeTruthy();
+  });
+});
+
+// T-457 (T-456 review): the service links take the typed route `/services/$serviceId` with params, as the checks page does, so a
+// renamed route or parameter is a type error instead of a silently dead link. The href is the same (tested above and in the overview).
+describe('the service links use the typed route', () => {
+  it.each(['src/features/services/ServicesPage.tsx', 'src/features/services/DepsTab.tsx', 'src/features/overview/OverviewPage.tsx'])('%s', (file) => {
+    const source = readFileSync(join(process.cwd(), file), 'utf8');
+    // whatever the wrapping of the attributes: the typed route, and no path built from a template or a concatenated string
+    expect(source).toMatch(/to="\/services\/\$serviceId"/);
+    expect(source).toMatch(/params=\{\{\s*serviceId:/);
+    expect(source).not.toMatch(/to=\{\s*[`'"]\/services\//);
   });
 });
 

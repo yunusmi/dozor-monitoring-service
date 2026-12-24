@@ -11,7 +11,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { isAbort, isApiError, queryKey, useActionKey, useSession } from '../../app/public';
 import { mayHaveBeenApplied, retryOnce } from '../slo/shared';
 import { messages, type MessageKey } from './messages';
-import { presetWall, type MaintenancePreset, type PresetWall } from './preset';
+import { presetLeftNothing, presetWall, type MaintenancePreset, type PresetCut, type PresetWall } from './preset';
 import { REPEAT_WEEKLY, type MaintenanceSource, type WindowInput, type WindowRow } from './source';
 import { instantToWall, wallToInstant } from './time';
 
@@ -32,11 +32,18 @@ function failureKey(error: unknown): MessageKey {
   return mayHaveBeenApplied(error) ? 'failMaybe' : 'failGeneric';
 }
 
+/** The notice of a cut preset window: shortened, or nothing left of it (T-457: «сокращено» would not be true then). */
+function cutNotice(cut: NonNullable<PresetCut>, nothingLeft: boolean): MessageKey {
+  if (cut === 'day') return nothingLeft ? 'presetNoneDay' : 'presetCutDay';
+  return nothingLeft ? 'presetNoneClock' : 'presetCutClock';
+}
+
 /**
  * The form of X4. Date and times are in the time zone of the company. An unknown outcome keeps the idempotency key (a retry is the same action).
  * `preset` (a link from the ⌘K palette) fills the window from now and ticks the service once it is in the list; the member still saves.
+ * `onDone` gets `shown`: false when this form was unmounted while its save was in flight (another form may be open by then).
  */
-export function MaintenanceDialog({ source, now, onClose, onDone, onStale, preset = null }: { source: MaintenanceSource; now: () => number; onClose: () => void; onDone: (row: WindowRow) => void; onStale: () => void; preset?: MaintenancePreset | null }) {
+export function MaintenanceDialog({ source, now, onClose, onDone, onStale, preset = null }: { source: MaintenanceSource; now: () => number; onClose: () => void; onDone: (row: WindowRow, shown: boolean) => void; onStale: () => void; preset?: MaintenancePreset | null }) {
   const t = messages.useT();
   const formId = useId();
   const action = useActionKey();
@@ -103,7 +110,9 @@ export function MaintenanceDialog({ source, now, onClose, onDone, onStale, prese
     try {
       const row = await source.create(input, action.key());
       action.settle();
-      onDone(row);
+      // T-457: this form may be gone by now (cancelled, or replaced by a new preset): the save is still reported, but it is not the
+      // form on screen that it closes
+      onDone(row, mounted.current);
     } catch (error) {
       action.settle(error);
       if (!isAbort(error)) {
@@ -133,7 +142,7 @@ export function MaintenanceDialog({ source, now, onClose, onDone, onStale, prese
     >
       <form id={formId} className="dv-form" onSubmit={(e) => { void submit(e); }} noValidate>
         {failure !== null && <Banner tone="problem" announce="assertive" title={t(failure)} />}
-        {initial.cut !== null && <Banner title={t(initial.cut === 'day' ? 'presetCutDay' : 'presetCutClock')} />}
+        {initial.cut !== null && <Banner title={t(cutNotice(initial.cut, presetLeftNothing(initial)))} />}
         <Field label={t('fieldTitle')} error={err(errors.title)} required>
           {(c) => <Input {...c} value={title} maxLength={200} disabled={busy} onChange={(e) => { setTitle(e.target.value); }} />}
         </Field>

@@ -189,7 +189,8 @@ export function MaintenanceView({ source, now = Date.now }: { source: Maintenanc
           key={preset === null ? 'plain' : `preset-${String(preset.seq)}`}
           preset={preset?.value ?? null}
           onClose={closeDialog}
-          onDone={(row) => { closeDialog(); setNotice(t('saved', { title: row.title })); stale(); }}
+          // a form that is no longer shown (a new preset replaced it while it saved) must not close the one on screen
+          onDone={(row, shown) => { if (shown) closeDialog(); setNotice(t('saved', { title: row.title })); stale(); }}
         />
       )}
     </div>

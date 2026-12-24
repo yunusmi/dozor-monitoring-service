@@ -4,7 +4,7 @@ import { renderApp, snapshotWithRole, takeUnexpectedErrors } from '../../app/tes
 import { probe, probeLoaders, renderProbe, type RoleOptions } from '../search/probe.test-utils';
 import { createFakeMaintenanceSource, SAMPLE_WINDOWS, type FakeMaintenance } from './fake';
 import { MaintenanceView } from './MaintenancePage';
-import { hasPresetParams, presetWall, readPreset } from './preset';
+import { hasPresetParams, presetLeftNothing, presetWall, readPreset } from './preset';
 import { wallToInstant } from './time';
 
 // T-409: the ⌘K palette (X6, «Тишина для {name} на 1 час») opens /maintenance?service=<id>&hours=1. The page opens the form with the
@@ -105,6 +105,25 @@ describe('rules of the preset', () => {
     const w = presetWall(now, 1, BERLIN);
     expect(w).toEqual({ date: '2026-03-29', from: '01:30', to: '03:30', cut: null });
     expect(saved(w)).toEqual([now, now + 3_600_000]);
+  });
+
+  it('T-457: nothing left of the window is told apart from a shortened one (23:59, 02:59 CEST of the fall-back night)', () => {
+    const late = presetWall(Date.parse('2026-12-03T23:59:30Z'), 1, 'UTC');
+    expect(late).toEqual({ date: '2026-12-03', from: '23:59', to: '23:59', cut: 'day' });
+    expect(presetLeftNothing(late)).toBe(true);
+    const lastFirstPass = presetWall(Date.parse('2026-10-25T00:59:00Z'), 1, BERLIN); // 02:59 CEST; the hour after it is the second pass
+    expect(lastFirstPass).toEqual({ date: '2026-10-25', from: '02:59', to: '02:59', cut: 'clock' });
+    expect(presetLeftNothing(lastFirstPass)).toBe(true);
+    // a shortened window, one minute long, and a window that is not cut: something is left
+    expect(presetLeftNothing(presetWall(Date.parse('2026-12-03T23:58:00Z'), 1, 'UTC'))).toBe(false);
+    expect(presetLeftNothing(presetWall(Date.parse('2026-10-25T00:58:00Z'), 1, BERLIN))).toBe(false);
+    expect(presetLeftNothing(presetWall(NOW, 1, 'UTC'))).toBe(false);
+    // every minute of the fall-back night: "nothing left" exactly when the form would save an empty window
+    for (let now = Date.parse('2026-10-24T23:00:00Z'); now <= Date.parse('2026-10-25T03:00:00Z'); now += 60_000) {
+      const w = presetWall(now, 1, BERLIN);
+      const [s, e] = saved(w);
+      expect(presetLeftNothing(w), new Date(now).toISOString()).toBe(s === e);
+    }
   });
 
   it('every minute of the fall-back night: what the form saves lies within now..now+1h and is cut only with a notice', () => {
@@ -222,12 +241,14 @@ describe('the page with a preset', () => {
     expect(within(dialog).getByText('Окно сокращено до конца дня: работы планируются в пределах одной даты. Проверьте время.')).toBeTruthy();
   });
 
+  // CHANGED (T-457, was: «The window is shortened…», untrue when nothing is left): the notice says that nothing is left of the window
   it('at 23:59 the form still opens, with the notice and an empty window it refuses to save', async () => {
     const { source } = await mountAt('?service=svc-gateway&hours=1', { ...ENGINEER, locale: 'en' }, undefined, Date.parse('2026-12-03T20:59:10Z'));
     const dialog = await screen.findByRole('dialog');
     expect(field(dialog, /^From/)).toBe('23:59');
     expect(field(dialog, /^To/)).toBe('23:59');
-    expect(within(dialog).getByText(/The window is shortened to the end of the day/)).toBeTruthy();
+    expect(within(dialog).getByText('Nothing is left of the window: the day is ending, and works are planned within one date. Enter the date and times.')).toBeTruthy();
+    expect(within(dialog).queryByText(/shortened/)).toBeNull();
     await within(dialog).findByRole('checkbox', { name: 'gateway', checked: true });
     fireEvent.change(within(dialog).getByLabelText(/^Title/), { target: { value: 'x' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Plan' }));
@@ -250,6 +271,17 @@ describe('the page with a preset', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Запланировать' }));
     await waitFor(() => { expect(source.created).toHaveLength(1); });
     expect(source.created[0]).toMatchObject({ startsAtMs: Date.parse('2026-10-25T02:00:00Z'), endsAtMs: now + 3_600_000 });
+  });
+
+  it('T-457: in Berlin at 02:59 CEST of the fall-back night nothing is left of the window, and the notice says that, not «сокращено»', async () => {
+    probe.node = <MaintenanceView source={createFakeMaintenanceSource([])} now={() => Date.parse('2026-10-25T00:59:00Z')} />;
+    const snapshot = snapshotWithRole('engineer', { unrestrictedScope: true, timezone: 'Europe/Berlin' });
+    await renderApp({ path: '/probe?service=svc-gateway&hours=1', fake: { snapshot }, boot: { loaders: probeLoaders } });
+    const dialog = await screen.findByRole('dialog');
+    expect(field(dialog, /^С(?!о)/)).toBe('02:59');
+    expect(field(dialog, /^До/)).toBe('02:59');
+    expect(within(dialog).getByText('От окна ничего не осталось: из-за перевода часов этот час нельзя указать в форме. Укажите время.')).toBeTruthy();
+    expect(within(dialog).queryByText(/Окно сокращено/)).toBeNull();
   });
 });
 
@@ -280,6 +312,36 @@ describe('a preset that arrives while the page is open (the router keeps the pag
     await app.app.router.navigate({ to: '/probe', search: { service: 'svc-gateway', hours: '1' } });
     await waitFor(() => { expect(field(screen.getByRole('dialog'), /^С(?!о)/)).toBe('15:00'); });
     expect(await within(screen.getByRole('dialog')).findByRole('checkbox', { name: 'gateway', checked: true })).toBeTruthy();
+  });
+
+  it('T-457: a preset arriving while the old form saves: the old save, done later, is reported but does not close the new form', async () => {
+    const fake = createFakeMaintenanceSource(SAMPLE_WINDOWS);
+    let release = (): void => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let started = false;
+    const source: FakeMaintenance = { ...fake, create: async (...args) => { started = true; await held; return fake.create(...args); } };
+    const { app } = await mountAt('?service=svc-gateway&hours=1', ENGINEER, source);
+    const old = await screen.findByRole('dialog');
+    await within(old).findByRole('checkbox', { name: 'gateway', checked: true });
+    await waitFor(() => { expect(app.app.router.state.location.searchStr).toBe(''); });
+    fireEvent.change(within(old).getByLabelText(/^Заголовок/), { target: { value: 'Старая форма' } });
+    fireEvent.click(within(old).getByRole('button', { name: 'Запланировать' }));
+    // the save has started and waits for its answer
+    expect(started).toBe(true);
+
+    await app.app.router.navigate({ to: '/probe', search: { service: 'svc-push', hours: '1' } });
+    await waitFor(() => { expect(within(screen.getByRole('dialog')).getByRole('checkbox', { name: 'push-notifications', checked: true })).toBeTruthy(); });
+    const fresh = screen.getByRole('dialog');
+    fireEvent.change(within(fresh).getByLabelText(/^Заголовок/), { target: { value: 'новая' } });
+    const lists = fake.calls.filter((c) => c === 'list').length;
+
+    release();
+    await waitFor(() => { expect(fake.created).toHaveLength(1); });
+    // the old save is said and the list is read again, while the new form stays open with what was typed
+    await waitFor(() => { expect(document.querySelector('.mw-notice')?.textContent).toBe('Работы «Старая форма» запланированы.'); });
+    await waitFor(() => { expect(fake.calls.filter((c) => c === 'list').length).toBeGreaterThan(lists); });
+    expect(screen.getByRole('dialog')).toBe(fresh);
+    expect(field(fresh, /^Заголовок/)).toBe('новая');
   });
 
   it('a member who may not plan: a preset arriving later opens nothing either', async () => {

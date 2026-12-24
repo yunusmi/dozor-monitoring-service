@@ -88,7 +88,7 @@ function NameCell({ s, t }: { s: OverviewService; t: T }) {
     <span className="overview-service">
       <StatusDot status={dotOf(s.state)} label={t(STATE_LABEL[s.state])} />
       <span className="overview-service-text">
-        <Link to={`/services/${encodeURIComponent(s.id)}`} className={problem ? 'overview-name overview-name-problem' : 'overview-name'}>{s.name}</Link>
+        <Link to="/services/$serviceId" params={{ serviceId: s.id }} className={problem ? 'overview-name overview-name-problem' : 'overview-name'}>{s.name}</Link>
         {where !== null && <span className="overview-where">{where}</span>}
       </span>
     </span>

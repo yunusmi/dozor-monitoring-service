@@ -27,7 +27,7 @@ export function DepsTab({ source, service }: { source: ServicesSource; service: 
                 {name === undefined ? (
                   <span className="svc-quiet">{all.isPending ? '…' : t('depsUnknown')}</span>
                 ) : (
-                  <Link to={`/services/${encodeURIComponent(d.depends_on_id)}`} className="svc-name">{name}</Link>
+                  <Link to="/services/$serviceId" params={{ serviceId: d.depends_on_id }} className="svc-name">{name}</Link>
                 )}
               </span>
               <span className="svc-list-tags">

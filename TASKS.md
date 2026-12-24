@@ -281,7 +281,6 @@
 | T-468 | Limited members see the alert rules of their environments (found during T-178 analysis, Q-58 answered 2026-12-24): today they may change alert rules they cannot read | backend |  | ⬜ TODO |  |  |
 | T-469 | On-call: a member can accept a swap of their own shift (found during T-178 analysis, Q-58 answered 2026-12-24) | backend |  | ⛔ BLOCKED |  | needs packages/core/src/config/rbac.ts (new action swaps.accept, reach self, minRole engineer, used by accept and decline) and the contracts swap accept/decline descriptors + endpoint-table.ts; rbac.… |
 | T-470 | Dependents and the service graph hide names of services outside a limited member's environments (found during T-178 analysis, Q-58 answered 2026-12-24) | backend |  | ⬜ TODO |  |  |
-| T-471 | Incidents: the on-call person alerted for an incident can see and acknowledge it even if its service left their environments (found during T-178 analysis, Q-58 answered 2026-12-24) | backend |  | 🔍 IN_REVIEW |  |  |
 | T-473 | CI red after the first push since 2026-12-14 (found during the 2026-12-24 push): setup-node v5 enables the pnpm cache from packageManager and fails without pnpm in the harness workflow; fix the remai… | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-474 | Images never fall back to Docker Hub (found during T-472 review, security): with an empty DOZOR_IMAGE_PREFIX, ./dozor.sh up pulls docker.io/dozor/<target>:<sha12> if the local image is missing; after… | backend | T-472 | ⬜ TODO |  |  |
 | T-475 | Web production build fails (found during the first release-images run, v0.1.0-rc1): the CSS-order guard in vite.config.ts refuses lazy chunks OnCallPage and services that carry kit rules .dz-dialog/.… | frontend |  | 🟡 IN_PROGRESS |  |  |
@@ -416,7 +415,7 @@
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 113 — `tasks.mjs render --scope all`
+Closed: 114 — `tasks.mjs render --scope all`
 
 ## Open questions
 

@@ -285,6 +285,7 @@
 | T-480 | Dozor proxy trusts all of infra-edge for the client address (found during T-476 review): a neighbour container on the shared server can set X-Forwarded-For for rate limits and audit; give Dozor its o… | backend | T-476 | ⬜ TODO |  |  |
 | T-481 | checks:write tokens read checks through core (found during T-178): core SCOPE_SHOWS['checks:write'] is empty, so the checks routes keep the interim checksRouteStandIn; give core a token view for chec… | backend | T-178 | ⬜ TODO |  |  |
 | T-482 | Postgres on the shared server stays unhealthy (found during the first deploy, T-476): the override set max_connections=60, postgres/health.sh requires at least 100; raise to 100 | backend |  | 🔍 IN_REVIEW |  |  |
+| T-484 | Landing dozor.run on the shared server (owner 2026-12-24, found during the first deploy: dozor.run answered Cloudflare 525): nginx server for dozor.run and www redirect, Caddy block for DOZOR_SITE_DO… | backend |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

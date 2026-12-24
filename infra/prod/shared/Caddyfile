@@ -65,6 +65,16 @@ http://{$DOZOR_STATUS_DOMAIN} {
 }
 
 # any other name (infra-nginx sends only the two above)
+# the landing (profile site) at its fixed front address .13 (shared/compose.shared.yml); without the profile this answers 502
+http://{$DOZOR_SITE_DOMAIN} {
+	encode zstd gzip
+	header >Strict-Transport-Security "max-age=31536000"
+	reverse_proxy {$DOZOR_FRONT_PREFIX}.13:8080 {
+		header_up X-Forwarded-For {client_ip}
+		header_up X-Forwarded-Proto https
+	}
+}
+
 :80 {
 	respond 421
 }

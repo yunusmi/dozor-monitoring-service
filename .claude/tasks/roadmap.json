@@ -18257,6 +18257,32 @@
       "retries": 0,
       "claimedBy": "orchestrator",
       "claimedAt": "2026-12-24T11:20:52.136Z"
+    },
+    {
+      "id": "T-484",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Landing dozor.run on the shared server (owner 2026-12-24, found during the first deploy: dozor.run answered Cloudflare 525): nginx server for dozor.run and www redirect, Caddy block for DOZOR_SITE_DOMAIN to the site at front .13, profile site",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/prod/shared/nginx/dozor.conf",
+        "infra/prod/shared/Caddyfile",
+        "infra/prod/shared/compose.shared.yml"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "https://dozor.run 200, www 301 to dozor.run",
+        "nginx -t in a temp container before the swap",
+        "README mentions DOZOR_SITE_DOMAIN and COMPOSE_PROFILES=proxy,site"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

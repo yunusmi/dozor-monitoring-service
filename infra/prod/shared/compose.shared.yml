@@ -189,6 +189,10 @@ services:
       NODE_OPTIONS: --max-old-space-size=32
     ports: !override
       - '127.0.0.1:${DOZOR_SITE_PORT:-8083}:8080'
+    # a fixed front address for Caddy (shared/Caddyfile, DOZOR_SITE_DOMAIN), like web .10 and status .11
+    networks:
+      front:
+        ipv4_address: ${DOZOR_FRONT_PREFIX:-172.29.73}.13
 
   backup:
     <<: *mem
@@ -204,6 +208,8 @@ services:
     environment:
       DOZOR_APP_DOMAIN: ${DOZOR_APP_DOMAIN:?set DOZOR_APP_DOMAIN (app.dozor.run) in the environment file}
       DOZOR_STATUS_DOMAIN: ${DOZOR_STATUS_DOMAIN:?set DOZOR_STATUS_DOMAIN (status.dozor.run) in the environment file}
+      # the landing (profile site); the default never matches a real name, so without it the block is inert
+      DOZOR_SITE_DOMAIN: ${DOZOR_SITE_DOMAIN:-site.invalid}
       # the peers whose X-Forwarded-For Caddy believes: infra-edge, where infra-nginx lives (its address there is not fixed)
       DOZOR_EDGE_TRUSTED_CIDR: ${DOZOR_EDGE_TRUSTED_CIDR:-172.21.0.0/16}
       # Caddy reaches web and status by their fixed front addresses (.10, .11), never by service name (shared/Caddyfile)

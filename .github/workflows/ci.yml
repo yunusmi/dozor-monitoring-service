@@ -19,15 +19,15 @@ concurrency:
 
 jobs:
   verify:
-    name: verify (node ${{ matrix.node }})
+    # One job on the Node of the repository (owner decision 2026-12-21, T-366: Node 26; T-473): .nvmrc, the minimum of
+    # "engines" in package.json and the images of infra/. A second entry "26" gave no newer Node: setup-node takes a cached
+    # 26.x of the runner without check-latest, in run 51552734432 26.13.1, below the minimum, where the tests of a newer
+    # node:http fail. Node 22 is below the minimum and is no longer tested.
+    name: verify
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        # Node 26 only (owner decision 2026-12-21, T-366): the minimum of "engines" in package.json (= .nvmrc and the
-        # images of infra/), and the current Node 26. Node 22 is below the minimum and is no longer tested.
-        node: ['26.15.1', '26']
+    # Measured on 26.15.1: steps before the tests 6-8 min, the tests 12 min (apps/web alone 6), then the build. 20 minutes
+    # cancelled one job in both runs 51552734432 and 51558355909 while it was still working; 30 leave room for a slower runner.
+    timeout-minutes: 30
     services:
       # Same images as dev.compose.yml; for integration tests added later.
       postgres:
@@ -79,12 +79,16 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      # pnpm/action-setup@v4 itself runs on Node 20, which GitHub has deprecated (a warning in run 51552734432); a newer
+      # major is taken only pinned and verified, not here.
       - uses: pnpm/action-setup@v4
         # the version comes from "packageManager" in package.json
       - uses: actions/setup-node@v5
         with:
-          node-version: ${{ matrix.node }}
+          node-version-file: .nvmrc
           cache: pnpm
+      - name: The Node of the job is that of .nvmrc
+        run: test "$(node --version)" = "v$(cat .nvmrc)"
       - name: Provision database roles and extensions (the SQL of dev.compose.yml, the same as the dev stand)
         # The superuser URL is used here and only here; tests connect as dozor_app, dozor_owner and dozor_system.
         # pg_roles also makes dozor_operator, dozor_stats and the one membership dozor_owner -> dozor_stats (T-197): the

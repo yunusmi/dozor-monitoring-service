@@ -30,8 +30,9 @@ export interface HttpRequest {
 export const MAX_HEADER_BYTES = 32_768;
 /**
  * Pieces of a body: 8 MiB in network segments are some 6000. A piece is what node:http hands over in one 'data' event: up
- * to Node 22 one per HTTP chunk (a million one-byte chunks are a million events), from Node 26 on the parser joins the body
- * of one socket read into one event, so only a server that sends its body in that many separate reads reaches the limit.
+ * to Node 26.13.1 at least one per HTTP chunk (a million one-byte chunks are a million events), from 26.15.1 (the minimum of
+ * engines) on the parser joins the body of one socket read into one event, on Linux as on Windows, so only a server that
+ * sends its body in that many separate reads reaches the limit. Either way the limit holds; only the outcome differs.
  */
 export const MAX_CHUNKS = 65_536;
 

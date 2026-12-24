@@ -1,6 +1,7 @@
 -- The operator roles of Q-98 (T-197), cluster-wide. Run by `sh infra/dev/db.sh roles` as the superuser in one transaction (psql -1);
--- idempotent. dev.compose.yml (pg_roles) makes only the three roles of the first start; until it carries these lines too, a new volume
--- needs `db.sh roles` once, before the first migration (0004-24 grants to both roles and fails without them).
+-- idempotent. dev.compose.yml (pg_roles) makes the same roles and membership at the first start of a NEW volume; a volume made before
+-- T-197 needs `db.sh roles` once, before migration 0004-24 (it grants to both roles and fails without them), and the postgres
+-- service recreated afterwards so that its healthcheck knows the membership (infra/dev/README.md).
 -- DEVELOPMENT PASSWORDS ONLY. Production: infra/prod/postgres/roles.sql.
 --
 --   dozor_operator  the admin API only (the operator panel). LOGIN, NO BYPASSRLS. No right on any table of a company: it reads them only

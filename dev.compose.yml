@@ -144,6 +144,8 @@ configs:
         EXISTS (SELECT FROM pg_roles WHERE rolname = 'dozor_owner' AND rolcanlogin AND NOT rolsuper AND NOT rolbypassrls)
         AND EXISTS (SELECT FROM pg_roles WHERE rolname = 'dozor_app' AND rolcanlogin AND NOT rolsuper AND NOT rolbypassrls)
         AND EXISTS (SELECT FROM pg_roles WHERE rolname = 'dozor_system' AND rolcanlogin AND NOT rolsuper AND rolbypassrls)
+        AND EXISTS (SELECT FROM pg_roles WHERE rolname = 'dozor_operator' AND rolcanlogin AND NOT rolsuper AND NOT rolbypassrls)
+        AND EXISTS (SELECT FROM pg_roles WHERE rolname = 'dozor_stats' AND NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls)
         AND (SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'dozor') = 'dozor_owner'
         AND has_database_privilege('dozor_app', 'dozor', 'CONNECT')
         AND has_database_privilege('dozor_system', 'dozor', 'CONNECT')
@@ -157,12 +159,23 @@ configs:
         AND NOT has_database_privilege('dozor_app', 'template1', 'CONNECT')
         AND NOT has_database_privilege('dozor_system', 'template1', 'CONNECT')
         AND NOT has_database_privilege('dozor_owner', 'template1', 'CONNECT')
-        -- role memberships: the three roles are in no group and have no members (a membership would let the app
-        -- role inherit the rights of dozor_system or dozor_owner, e.g. BYPASSRLS through SET ROLE)
+        AND NOT has_database_privilege('dozor_operator', 'postgres', 'CONNECT')
+        AND NOT has_database_privilege('dozor_operator', 'template1', 'CONNECT')
+        AND NOT has_database_privilege('dozor_operator', 'dozor', 'TEMPORARY')
+        AND NOT has_database_privilege('dozor_operator', 'dozor', 'CREATE')
+        AND NOT has_database_privilege('dozor_stats', 'dozor', 'CONNECT')
+        -- role memberships: the five roles are in no group and have no members (a membership would let the app
+        -- role inherit the rights of dozor_system or dozor_owner, e.g. BYPASSRLS through SET ROLE), except exactly one:
+        -- dozor_owner may SET ROLE dozor_stats, without INHERIT and ADMIN (Q-98, T-197) - and that one must exist
         AND NOT EXISTS (
           SELECT FROM pg_auth_members am
-           WHERE am.roleid IN (SELECT oid FROM pg_roles WHERE rolname IN ('dozor_owner', 'dozor_app', 'dozor_system'))
-              OR am.member IN (SELECT oid FROM pg_roles WHERE rolname IN ('dozor_owner', 'dozor_app', 'dozor_system')));
+           WHERE (am.roleid IN (SELECT oid FROM pg_roles WHERE rolname IN ('dozor_owner', 'dozor_app', 'dozor_system', 'dozor_operator', 'dozor_stats'))
+                  OR am.member IN (SELECT oid FROM pg_roles WHERE rolname IN ('dozor_owner', 'dozor_app', 'dozor_system', 'dozor_operator', 'dozor_stats')))
+             AND NOT (pg_get_userbyid(am.roleid) = 'dozor_stats' AND pg_get_userbyid(am.member) = 'dozor_owner'
+                      AND NOT am.admin_option AND NOT am.inherit_option AND am.set_option))
+        AND EXISTS (
+          SELECT FROM pg_auth_members am
+           WHERE pg_get_userbyid(am.roleid) = 'dozor_stats' AND pg_get_userbyid(am.member) = 'dozor_owner');
       -- effective value after the image's own init scripts (timescaledb-tune) ran; :min_conns comes from the caller
       SELECT 'ok' WHERE current_setting('max_connections')::int >= :min_conns;
       \c dozor
@@ -192,9 +205,9 @@ configs:
 
   pg_roles:
     content: |
-      -- Cluster-wide roles. Idempotent. Each run forces, for these three roles: login and the attributes below, the
+      -- Cluster-wide roles. Idempotent. Each run forces, for these five roles: login and the attributes below, the
       -- password, VALID UNTIL, CONNECTION LIMIT, the role-level settings (ALTER ROLE ... RESET ALL, not the
-      -- per-database ones) and revokes their role memberships. It does NOT touch rights they hold on objects,
+      -- per-database ones) and their role memberships (all revoked but the one below). It does NOT touch rights they hold on objects,
       -- and not other roles. Run as the superuser, in one transaction (psql -1). Applied ONCE, at the first start of
       -- a volume: db.sh create does not run it, so other slots are never disturbed.
       -- DEVELOPMENT PASSWORDS ONLY. Production roles and secrets are provisioned elsewhere.
@@ -203,27 +216,38 @@ configs:
       --   dozor_app     request path of API and worker. NO SUPERUSER, NO BYPASSRLS, so RLS always applies.
       --   dozor_system  cross-tenant system work (scheduler, outbox relay). BYPASSRLS, no SUPERUSER, no DDL.
       --                 Only for code that must see all organisations; every use is reviewed.
+      --   dozor_operator  the admin API only (T-197, Q-98). NO BYPASSRLS, no right on any table of a company: it reads them
+      --                   only through the aggregate functions of dozor_stats (migration 0004-25).
+      --   dozor_stats     NOLOGIN, no password: owns those SECURITY DEFINER functions. Nobody can log in as it.
+      -- The same as infra/dev/operator-roles.sql (db.sh roles, for volumes made before T-197) and infra/prod/postgres/roles.sql.
       -- Table rights of dozor_app and dozor_system are NOT granted here: migrations (T-022) grant them explicitly.
       SELECT format('CREATE ROLE %I', r.name)
-        FROM (VALUES ('dozor_owner'), ('dozor_app'), ('dozor_system')) AS r(name)
+        FROM (VALUES ('dozor_owner'), ('dozor_app'), ('dozor_system'), ('dozor_operator'), ('dozor_stats')) AS r(name)
        WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = r.name)
       \gexec
 
       ALTER ROLE dozor_owner  WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT CONNECTION LIMIT -1 PASSWORD 'dev-only-owner' VALID UNTIL 'infinity';
       ALTER ROLE dozor_app    WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT CONNECTION LIMIT -1 PASSWORD 'dev-only-app' VALID UNTIL 'infinity';
       ALTER ROLE dozor_system WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION BYPASSRLS   INHERIT CONNECTION LIMIT -1 PASSWORD 'dev-only-system' VALID UNTIL 'infinity';
+      ALTER ROLE dozor_operator WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT CONNECTION LIMIT -1 PASSWORD 'dev-only-operator' VALID UNTIL 'infinity';
+      ALTER ROLE dozor_stats  WITH NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT CONNECTION LIMIT -1 PASSWORD NULL VALID UNTIL 'infinity';
       ALTER ROLE dozor_owner  RESET ALL;
       ALTER ROLE dozor_app    RESET ALL;
       ALTER ROLE dozor_system RESET ALL;
+      ALTER ROLE dozor_operator RESET ALL;
+      ALTER ROLE dozor_stats  RESET ALL;
 
-      -- No memberships in either direction.
+      -- No memberships in either direction, except one (Q-98): dozor_owner may SET ROLE dozor_stats, so that a migration
+      -- can give it the aggregate functions (ALTER FUNCTION ... OWNER TO), but inherits nothing of it and cannot grant it
+      -- on. Revoked and granted again, so its options are exactly these (the catalog test of packages/database checks them).
       SELECT format('REVOKE %I FROM %I', g.rolname, m.rolname)
         FROM pg_auth_members am
         JOIN pg_roles g ON g.oid = am.roleid
         JOIN pg_roles m ON m.oid = am.member
-       WHERE g.rolname IN ('dozor_owner', 'dozor_app', 'dozor_system')
-          OR m.rolname IN ('dozor_owner', 'dozor_app', 'dozor_system')
+       WHERE g.rolname IN ('dozor_owner', 'dozor_app', 'dozor_system', 'dozor_operator', 'dozor_stats')
+          OR m.rolname IN ('dozor_owner', 'dozor_app', 'dozor_system', 'dozor_operator', 'dozor_stats')
       \gexec
+      GRANT dozor_stats TO dozor_owner WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
 
       -- Nobody connects to the maintenance databases through the PUBLIC pseudo-role.
       REVOKE ALL ON DATABASE postgres FROM PUBLIC;

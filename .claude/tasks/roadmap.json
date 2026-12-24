@@ -18579,7 +18579,7 @@
         "packages/contracts/src/admin/**",
         "apps/admin/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "route in contracts + api with operator audit",
         "panel section reads it",
@@ -18589,8 +18589,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "Codex",
+      "claimedAt": "2026-12-24T15:20:53.010Z"
     },
     {
       "id": "T-489",

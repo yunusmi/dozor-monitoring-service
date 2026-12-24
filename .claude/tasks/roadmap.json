@@ -17937,7 +17937,7 @@
         "packages/checkers/src/node/shared/**",
         "scripts/harness/tests/gate.cases.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "Harness tests workflow green on GitHub",
         "CI workflow green on GitHub or each remaining failure tracked as its own task"

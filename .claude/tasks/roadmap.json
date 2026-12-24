@@ -17254,6 +17254,34 @@
         ],
         "at": "2026-12-24T01:54:06.562Z"
       }
+    },
+    {
+      "id": "T-458",
+      "phase": 1,
+      "priority": "P2",
+      "title": "DB suite: the 0004-03 step test takes the later migrations back first (found during the T-449 full run)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-449"
+      ],
+      "owns": [
+        "packages/database/src/client/integration/migrations.integration.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "withLaterTakenBack is a module-level helper taking the file",
+        "the 0004-03 step test runs its down and up with the later migrations taken back and checks the catalog is unchanged afterwards",
+        "the 0004-18 test still asserts 0004-22 is among the later ones",
+        "migrations.integration.ts green on a slot pair",
+        "no migration file changes"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

@@ -17950,7 +17950,6 @@
       "deps": [],
       "owns": [
         ".github/workflows/harness.yml",
-        ".github/workflows/ci.yml",
         "packages/checkers/src/node/shared/**",
         "scripts/harness/tests/gate.cases.mjs"
       ],
@@ -18112,7 +18111,7 @@
         ".github/workflows/ci.yml",
         ".github/workflows/ci-latest-node.yml"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a scheduled weekly workflow (plus manual dispatch) runs the same verify steps as ci.yml on node-version 26 with check-latest: true, asserting the resolved Node is not below .nvmrc (no silent fallback to a cached older 26)",
         "no duplication of the verify steps if ci.yml can be reused (workflow_call with a node-version input), push/PR runs of ci.yml unchanged",
@@ -18123,8 +18122,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T10:21:50.852Z"
     }
   ]
 }

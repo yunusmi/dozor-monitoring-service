@@ -156,9 +156,13 @@ export function TemplatesView({ source }: { source: AlertingSource }) {
   // The pair is part of the variables: a save that finishes after the user moved to another pair still lands on its own pair.
   const mutation = useMutation({
     mutationFn: (v: { event: string; channel: string; body: string }) => source.putTemplate(v.event, v.channel, v.body),
-    onSuccess: (next, v) => {
+    onSuccess: async (next, v) => {
       const at = pairKey(v.event, v.channel);
-      client.setQueryData(queryKey(scope, 'templates', v.event, v.channel), next);
+      const pairQuery = queryKey(scope, 'templates', v.event, v.channel);
+      // T-462: a read of this pair still under way (the re-read after an unknown outcome is not awaited, so a retry can succeed before
+      // it answers) started before this save: cancelled first, or its older text would land on top of the saved one. setQueryData does not.
+      await client.cancelQueries({ queryKey: pairQuery });
+      client.setQueryData(pairQuery, next);
       // the draft goes only if it is still what was sent; text typed meanwhile stays
       setDrafts((d) => (d[at] === v.body ? without(d, at) : d));
       setProblems((p) => without(p, at));

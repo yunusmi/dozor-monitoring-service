@@ -113,7 +113,10 @@ export function RulesView({ source }: { source: AlertingSource }) {
 
   const mutation = useMutation({
     mutationFn: (body: ReturnType<typeof buildRequest>) => source.putRules(body),
-    onSuccess: (next) => {
+    onSuccess: async (next) => {
+      // T-462: a read still under way (the re-read after an unknown outcome is not awaited, so a retry can succeed before it answers)
+      // started before this save: cancelled first, or its older answer would land on top of the saved rules. setQueryData does not.
+      await client.cancelQueries({ queryKey: key });
       client.setQueryData(key, next);
       setEdit(null);
       setProblem(null);

@@ -248,6 +248,43 @@ describe('X1 / M5 personal rules: editing', () => {
     expect(delay.value).toBe('2');
   });
 
+  it('T-462 review: after an own save that landed, a second save without an answer that did NOT land still says "no answer"', async () => {
+    const { source } = await mount();
+    const save = source.saveRules.bind(source);
+    vi.spyOn(source, 'saveRules')
+      // A is applied and its answer is lost
+      .mockImplementationOnce(async (write) => { await save(write); throw fail('internal', 503); })
+      // B never reaches the server
+      .mockRejectedValueOnce(fail('internal', 503));
+    const section = await openEditor();
+    const delay = within(within(severity(section, 'Критичные алерты')).getByRole('group', { name: 'Шаг 2' })).getByLabelText<HTMLInputElement>('Через, мин');
+    fireEvent.change(delay, { target: { value: '1' } });
+    let release: () => void = () => undefined;
+    const shut = new Promise<void>((resolve) => { release = resolve; });
+    let answered = 0;
+    const load = source.loadRules.bind(source);
+    vi.spyOn(source, 'loadRules').mockImplementation(async (signal) => { const answer = await load(signal); await shut; answered += 1; return answer; });
+    try {
+      fireEvent.click(within(section).getByRole('button', { name: 'Сохранить правила' }));
+      expect(await within(section).findByText(/правила могли уже сохраниться/)).toBeTruthy();
+      fireEvent.change(delay, { target: { value: '2' } });
+    } finally {
+      await act(async () => { release(); await Promise.resolve(); });
+    }
+    expect(await within(section).findByText('Похоже, ваше сохранение дошло')).toBeTruthy();
+    expect(within(section).queryByText(/правила могли уже сохраниться/)).toBeNull();
+    // B: no answer again, and the server still holds A
+    const before = answered;
+    fireEvent.click(within(section).getByRole('button', { name: 'Сохранить правила' }));
+    await waitFor(() => { expect(answered).toBeGreaterThan(before); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    // the failure is B's: it is said, never read as a confirmation
+    const alert = within(section).getByText(/правила могли уже сохраниться/);
+    expect(alert.closest('[role="alert"]')).not.toBeNull();
+    expect(source.savedRules).toHaveLength(1);
+    expect(delay.value).toBe('2');
+  });
+
   it('T-460: a failed re-read while editing keeps the draft open, not the error of the list', async () => {
     let down = false;
     const { source } = await mount({ fail: (a) => (down && (a === 'saveRules' || a === 'rules') ? fail('internal', 503) : null) });

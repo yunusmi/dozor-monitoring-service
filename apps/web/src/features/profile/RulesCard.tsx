@@ -260,6 +260,10 @@ function RulesEditor({ current, source, onSaved, onStale, onCancel }: EditorProp
   const moved = !landed && !sameRules(base, current);
   const maybeMine = moved && unanswered.some((write) => holdsWrite(current, write));
   const changed = moved && !maybeMine;
+  // The "no answer" failure belongs to the LATEST unanswered save (both are set together, and any later save replaces the failure). It
+  // gives way only when the rules read hold that very save; an earlier save that landed says nothing about the latest one (T-462 review).
+  const latest = unanswered.at(-1);
+  const failureAnswered = maybeMine && failure === 'rulesFailMaybe' && latest !== undefined && holdsWrite(current, latest);
 
   const touch = (): void => {
     setErrors(null);
@@ -310,8 +314,8 @@ function RulesEditor({ current, source, onSaved, onStale, onCancel }: EditorProp
 
   return (
     <form className="profile-rules-form" onSubmit={(e) => { void submit(e); }} noValidate>
-      {/* the "no answer" text is replaced by the one below once a read shows what that save sent */}
-      {failure !== null && !landed && !(maybeMine && failure === 'rulesFailMaybe') && <Banner tone="problem" announce="assertive" title={t(failure)} />}
+      {/* the "no answer" text is replaced by the one below once a read shows what that same save sent */}
+      {failure !== null && !landed && !failureAnswered && <Banner tone="problem" announce="assertive" title={t(failure)} />}
       {(changed || maybeMine) && (
         <Banner
           tone="notice"

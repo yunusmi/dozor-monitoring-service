@@ -172,6 +172,34 @@ describe('G2 alert rules', () => {
     expect(put.mock.calls[1]?.[0].defaults.thresholds.node?.['disk']).toEqual({ warning: 76, critical: 95 });
   });
 
+  it('T-462 review: a retry that succeeds while the re-read is still under way is not overwritten by that older read', async () => {
+    const { source } = await open('rules');
+    // the first PUT never reaches the server; the retry does
+    const put = vi.spyOn(source, 'putRules').mockRejectedValueOnce(new Error('network'));
+    const disk = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Диск: Warning' });
+    type(disk, '75');
+    const gate = held();
+    const get = source.getRules.bind(source);
+    // the re-read answers with what the server held when it started (80), but only when let go
+    vi.spyOn(source, 'getRules').mockImplementation((signal) => gate.pass(get(signal)));
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+      await screen.findByText('Возможно, уже сохранено');
+      await waitFor(() => { expect(gate.asked()).toBeGreaterThan(0); });
+      fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
+      await screen.findByText('Сохранено.');
+    } finally {
+      await gate.release();
+    }
+    await waitFor(() => { expect(gate.answered()).toBeGreaterThan(0); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(put).toHaveBeenCalledTimes(2);
+    // the saved 75 stays saved: the form is clean on it, not back on the 80 of the older read
+    expect(disk.value).toBe('75');
+    expect(screen.queryByText('Есть несохранённые изменения')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Сохранить' }).hasAttribute('disabled')).toBe(true);
+  });
+
   it('a refusal (403) says it is not allowed', async () => {
     const { source } = await open('rules');
     vi.spyOn(source, 'putRules').mockRejectedValue(new ApiError({ code: 'forbidden', status: 403, message: 'no' }));
@@ -502,6 +530,34 @@ describe('a save that is still running when the user moves on', () => {
     await screen.findByText('Сохранено.');
     expect(put).toHaveBeenCalledTimes(2);
     expect(put.mock.calls[1]).toEqual(['warning', 'telegram', 'second {{cause}}']);
+  });
+
+  it('T-462 review N5: a retry that succeeds while the re-read is still under way is not overwritten by that older read', async () => {
+    const { source } = await open('templates');
+    // the first PUT never reaches the server; the retry does
+    const put = vi.spyOn(source, 'putTemplate').mockRejectedValueOnce(new Error('network'));
+    const body = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Текст шаблона' });
+    const before = body.value;
+    type(body, 'retried {{cause}}');
+    const reads = held();
+    const get = source.getTemplate.bind(source);
+    vi.spyOn(source, 'getTemplate').mockImplementation((event, channel, signal) => reads.pass(get(event, channel, signal)));
+    try {
+      fireEvent.click(saveButton());
+      await screen.findByText('Возможно, уже сохранено');
+      await waitFor(() => { expect(reads.asked()).toBeGreaterThan(0); });
+      fireEvent.click(saveButton());
+      await screen.findByText('Сохранено.');
+    } finally {
+      await reads.release();
+    }
+    await waitFor(() => { expect(reads.answered()).toBeGreaterThan(0); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(put).toHaveBeenCalledTimes(2);
+    // the saved text stays saved (no draft left), not the text the older read brought
+    expect(body.value).toBe('retried {{cause}}');
+    expect(body.value).not.toBe(before);
+    expect(screen.queryByRole('button', { name: 'Отменить изменения' })?.hasAttribute('disabled') ?? true).toBe(true);
   });
 });
 

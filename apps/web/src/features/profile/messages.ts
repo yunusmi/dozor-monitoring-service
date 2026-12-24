@@ -57,12 +57,12 @@ export const messages = defineMessages('profile', {
     rulesFailMaybe: 'Нет ответа от сервера: правила могли уже сохраниться. Ваши изменения остались в форме, сохранить их ещё раз безопасно.',
     // T-460: the rules on the server changed while the editor was open (a background read, or the re-read after a lost answer)
     rulesChangedTitle: 'Сохранённые правила изменились',
-    rulesChangedText: 'Пока редактор был открыт, правила на сервере поменялись. В форме — ваш черновик: сохранение заменит ими правила на сервере.',
+    rulesChangedText: 'Пока редактор был открыт, правила на сервере поменялись. В форме — ваш черновик: сохранение заменит им правила на сервере.',
     // T-462: the button closes the editor, so its name says the draft goes
     rulesChangedShow: 'Сбросить черновик и показать сохранённые',
     // T-462: the server holds what a save without an answer sent, and the person edited on since: most likely their own save landed
     rulesMaybeMineTitle: 'Похоже, ваше сохранение дошло',
-    rulesMaybeMineText: 'На сервере сейчас те правила, которые вы отправили, когда ответа не было. В форме — ваши правки после этого: сохранение заменит ими правила на сервере.',
+    rulesMaybeMineText: 'На сервере сейчас те правила, которые вы отправили, но ответа на них не получили. В форме — ваши правки после этого: сохранение заменит ими правила на сервере.',
     rulesFailValidation: 'Сервер не принял правила. Проверьте шаги и тихие часы.',
     rulesFailForbidden: 'Нет прав менять правила в этой компании.',
     // connected devices (T-392): GET /me/devices, DELETE /me/devices/{id}
@@ -207,7 +207,7 @@ export const messages = defineMessages('profile', {
     rulesChangedText: 'The rules on the server changed while the editor was open. The form holds your draft: saving replaces the rules on the server with it.',
     rulesChangedShow: 'Discard the draft and show the saved rules',
     rulesMaybeMineTitle: 'Your save seems to have gone through',
-    rulesMaybeMineText: 'The server now holds the rules you sent when no answer came. The form holds your edits made since: saving replaces the rules on the server with them.',
+    rulesMaybeMineText: 'The server now holds the rules you sent without getting an answer. The form holds your edits made since: saving replaces the rules on the server with them.',
     rulesFailValidation: 'The server did not accept the rules. Check the steps and the quiet hours.',
     rulesFailForbidden: 'You are not allowed to change the rules in this company.',
     devKicker: 'Connected devices',

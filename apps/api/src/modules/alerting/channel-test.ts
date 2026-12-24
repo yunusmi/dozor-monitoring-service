@@ -15,6 +15,8 @@
 //  - email (T-333): only to the addresses of the channel that are the verified sign-in email of a current member (memberSignInAddresses,
 //    read in step 1), with the fixed EMAIL_TEST_TEXT through the SMTP mailer of the process, once per channel per TEST_COOLDOWN.cooldownMs,
 //    holding at most CHANNEL_TEST_MAIL_SLOTS sends of that mailer for all tests of the process together (T-446, CHANNEL_TEST_MAIL).
+//    T-492: with PUBLIC_URL the mail has the HTML part of a real alert mail of a built-in text (the Dozor layout, T-485,
+//    testMailHtml); without it, plain text only, as before.
 //  - push (T-333): an outbox row of source `channel_test` written in step 1 (queuePushTest); the worker sends it to the caller's own
 //    phones (apps/worker/src/notifier/channel-test). `ok: true` means the test was queued.
 import { randomUUID } from 'node:crypto';
@@ -34,7 +36,9 @@ import {
   runHttpCheck,
   systemClock,
 } from '@dozor/checkers/cloud';
+import { brandedTextHtml } from '@dozor/mailer/layout';
 import type { ProbeCaps } from '../../app/index.ts';
+import { authSettingsFromEnv } from '../auth/settings.ts';
 import { cloudProbeSettings } from '../checks/probe.ts';
 import type { SmtpTransport } from '../mail/mailer.ts';
 import { CHANNEL_TEST_MAIL_SHARE } from '../mail/shares.ts';
@@ -254,6 +258,19 @@ export const EMAIL_TEST_TEXT = Object.freeze({
   text: 'Это тестовое письмо канала уведомлений Dozor. Если вы его получили, канал работает.\n\nВаш адрес указан в канале уведомлений компании, в которой вы состоите.\n',
 });
 
+/** The body limit of the process mailer (mail/mailer.ts maxBodyBytes), as for the HTML of sign-in and subscription mail. */
+const MAX_HTML_BYTES = 100_000;
+
+/**
+ * T-492: the HTML part of the test mail, the way the worker builds a real alert mail whose channel has no tenant template (worker
+ * notifier/email alertHtml: the text as escaped paragraphs inside the Dozor layout of @dozor/mailer, T-485), so the test shows what an
+ * alert looks like. The test mail is fixed and has no tenant template, so no tenant HTML (and no sanitiser) is involved. undefined
+ * without a usable origin: the mail is plain text only.
+ */
+export function testMailHtml(brandOrigin: string | null): string | undefined {
+  return brandedTextHtml({ origin: brandOrigin, lang: 'ru', title: EMAIL_TEST_TEXT.subject, text: EMAIL_TEST_TEXT.text, maxBytes: MAX_HTML_BYTES });
+}
+
 /**
  * One claim per key until `cooldownMs` has passed, on a monotonic clock (a wall clock set back would lock a channel out). Bounded: the
  * claims are kept in the order they were made, expired ones are dropped from the front; with `max` live claims a new key is refused
@@ -433,6 +450,11 @@ export interface TesterMail {
    * default CHANNEL_TEST_MAIL.slots. Not a whole number of at least 1: the tester is not made.
    */
   readonly slots?: number;
+  /**
+   * T-492: PUBLIC_URL of the web app, the origin of the brand images of the HTML part (testMailHtml); null: plain text only. Default:
+   * PUBLIC_URL of the tester's env (TesterNetwork.env) with the rules of sign-in (auth/settings.ts; a malformed value: not made).
+   */
+  readonly brandOrigin?: string | null;
 }
 
 export class ProductionChannelTester implements ChannelTester {
@@ -441,6 +463,8 @@ export class ProductionChannelTester implements ChannelTester {
   readonly #mail: SmtpTransport | null;
   readonly #cooldown: TestCooldown;
   readonly #share: TestMailShare;
+  /** The HTML part of the test mail (testMailHtml), the same for every letter; undefined: plain text only. */
+  readonly #html: string | undefined;
   /** The refusal of a webhook address, naming the ports of this tester (webhook-ports.ts webhookRefusal). */
   readonly #refused: string;
 
@@ -451,6 +475,8 @@ export class ProductionChannelTester implements ChannelTester {
     this.#share = new TestMailShare(mail.slots ?? CHANNEL_TEST_MAIL.slots);
     // NODE_ENV=production without CLOUD_PROBE_DENY_CIDRS does not start (as the test runs of checks/probe.ts)
     const env = network.env ?? process.env;
+    // only PUBLIC_URL is passed on: the other variables of the auth settings are the auth module's to judge
+    this.#html = testMailHtml(mail.brandOrigin !== undefined ? mail.brandOrigin : authSettingsFromEnv({ PUBLIC_URL: env['PUBLIC_URL'] }).publicUrl);
     const cloud = cloudProbeSettings(env);
     const ports = webhookPortsFromEnv(env);
     this.#refused = webhookRefusal(ports);
@@ -513,7 +539,14 @@ export class ProductionChannelTester implements ChannelTester {
         if (stop.aborted) return { ok: false, error: TEST_ERRORS.timedOut };
         try {
           await mail.mailer.send(
-            { to: address, subject: EMAIL_TEST_TEXT.subject, text: EMAIL_TEST_TEXT.text, messageId: `<dozor-test-${randomUUID()}@${mail.domain}>`, kind: 'notification' },
+            {
+              to: address,
+              subject: EMAIL_TEST_TEXT.subject,
+              text: EMAIL_TEST_TEXT.text,
+              ...(this.#html === undefined ? {} : { html: this.#html }),
+              messageId: `<dozor-test-${randomUUID()}@${mail.domain}>`,
+              kind: 'notification',
+            },
             { signal: stop },
           );
         } catch {

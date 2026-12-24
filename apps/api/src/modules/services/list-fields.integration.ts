@@ -312,8 +312,8 @@ describe('the list fields of S2, S3/G1 and K2 (T-413)', () => {
     expect(await graphStates('/services/graph')).toEqual({ alpha: 'ok', beta: 'critical', gamma: 'no_data', delta: 'no_data', epsilon: 'critical' });
     expect(await graphStates(`/services/graph?env=${prod}`)).toEqual({ alpha: 'ok', beta: 'warning', gamma: 'no_data', epsilon: 'critical' });
     expect(await graphStates(`/services/graph?env=${devEnv}`)).toEqual({ alpha: 'ok', beta: 'critical', delta: 'no_data', epsilon: 'no_data' });
-    // a limited member is still refused the graph centrally (Q-57/Q-58)
-    expect((await call('/services/graph', devOnly)).status).toBe(403);
+    expect(await graphStates('/services/graph', devOnly)).toEqual({ alpha: 'ok', beta: 'critical', delta: 'no_data', epsilon: 'no_data' });
+    expect((await call(`/services/graph?env=${prod}`, devOnly)).status).toBe(404);
   });
 
   it('another company: its own figures only; the readers asked in it for the services and checks of A find nothing (RLS)', async () => {

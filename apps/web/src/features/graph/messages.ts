@@ -32,6 +32,7 @@ export const messages = defineMessages('graph', {
     legendFailure: 'путь сбоя',
 
     nodeLabel: '{name}, {state}. Зависит от: {deps}. Зависят от него: {dependents}.',
+    hiddenService: 'Скрытый сервис',
     nodeNone: 'нет',
     stateOk: 'работает',
     stateWarning: 'деградация',
@@ -110,6 +111,7 @@ export const messages = defineMessages('graph', {
     legendFailure: 'failure path',
 
     nodeLabel: '{name}, {state}. Depends on: {deps}. Depended on by: {dependents}.',
+    hiddenService: 'Hidden service',
     nodeNone: 'none',
     stateOk: 'healthy',
     stateWarning: 'degraded',

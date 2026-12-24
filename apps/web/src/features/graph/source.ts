@@ -22,11 +22,12 @@ import type { useApi } from '../../app/public';
  *      or root cause is drawn until the server sends one (T-167 finding).
  *   2. The graph has no list of status page components of a service: the mockup's "and 2 status page components" is not shown.
  *   3. "Find by traffic" of the mockup (a scan by agents) has no endpoint and needs the consent of the discovery: not offered here.
- *   4. Q-58 is open: names of services outside the scope of a limited member are not filtered by the web; the server decides what it sends.
+ *   Q-58: hidden_edges name only the visible side of links across the scope. A local placeholder per link keeps the other end anonymous.
  */
 export interface GraphNode {
   readonly id: string;
   readonly name: string;
+  readonly hidden?: boolean;
   readonly type: string;
   /** As the server sent it; undefined or an unknown value is "state unknown". */
   readonly state: string | undefined;
@@ -47,11 +48,21 @@ const DEP = toClient(ServiceDep);
 
 export function parseGraph(raw: unknown): GraphData {
   const graph = GRAPH.parse(raw);
-  return {
-    nodes: graph.nodes.map((n) => ({ id: n.id, name: n.name, type: n.type, state: n.state })),
-    // an unknown `source` (a newer server) is read as `traffic`: shown dashed, never counted until confirmed
-    edges: graph.edges.map((e) => ({ from: e.from, to: e.to, source: e.source === 'manual' ? 'manual' : 'traffic', confirmed: e.confirmed })),
-  };
+  const nodes: GraphNode[] = graph.nodes.map((n) => ({ id: n.id, name: n.name, type: n.type, state: n.state }));
+  const edges: DepEdge[] = graph.edges.map((e) => ({ from: e.from, to: e.to, source: e.source === 'manual' ? 'manual' : 'traffic', confirmed: e.confirmed }));
+  const visible = new Set(nodes.map((n) => n.id));
+  for (const e of graph.hidden_edges ?? []) {
+    if (!visible.has(e.service_id)) continue;
+    const id = 'hidden-' + String(nodes.length);
+    nodes.push({ id, name: '', type: '', state: undefined, hidden: true });
+    edges.push({
+      from: e.hidden_from ? id : e.service_id,
+      to: e.hidden_from ? e.service_id : id,
+      source: e.source === 'manual' ? 'manual' : 'traffic',
+      confirmed: e.confirmed,
+    });
+  }
+  return { nodes, edges };
 }
 
 export function createHttpGraphSource(api: ReturnType<typeof useApi>): GraphSource {

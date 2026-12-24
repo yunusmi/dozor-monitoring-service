@@ -65,6 +65,23 @@ describe('layout', () => {
 });
 
 describe('source and rules', () => {
+  it('keeps hidden dependents and dependencies without details or confirmation actions', async () => {
+    const data = parseGraph({
+      nodes: [{ id: ID.web, name: 'visible', type: 'http', state: 'ok' }],
+      edges: [],
+      hidden_edges: [
+        { service_id: ID.web, hidden_from: true, source: 'manual', confirmed: true },
+        { service_id: ID.web, hidden_from: false, source: 'traffic', confirmed: false },
+      ],
+    });
+    await page(createFakeGraphSource({ data }));
+    const map = within(screen.getByRole('group', { name: /Карта зависимостей/ }));
+    expect(map.getAllByRole('button', { name: 'Скрытый сервис' })).toHaveLength(2);
+    click(map.getByRole('button', { name: /visible/ }));
+    expect(within(screen.getByRole('complementary')).getAllByText('Скрытый сервис')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /Подтвердить/ })).toBeNull();
+    expect(document.body.textContent).not.toContain('hidden-');
+  });
   it('reads the contract graph; an unknown source is treated as unconfirmed traffic', () => {
     const data = parseGraph({ nodes: [{ id: ID.web, name: 'a', type: 'http', state: 'sleepy' }], edges: [{ from: ID.web, to: ID.gw, source: 'sonar', confirmed: true }] });
     expect(data.nodes[0]?.state).toBe('sleepy');

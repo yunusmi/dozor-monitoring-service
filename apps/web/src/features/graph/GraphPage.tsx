@@ -62,9 +62,11 @@ function group(edges: readonly DepEdge[], key: 'from' | 'to'): ReadonlyMap<strin
 }
 
 /** Everything derived from the graph is computed here, once per answer (and language), never per render. */
-function useModel(data: GraphData): Model {
+function useModel(raw: GraphData): Model {
+  const hidden = messages.useT()('hiddenService');
   const { locale } = useI18n();
   return useMemo(() => {
+    const data = { edges: raw.edges, nodes: raw.nodes.map((n) => n.hidden ? { ...n, name: hidden, state: undefined } : n) };
     const collator = new Intl.Collator(locale);
     const byId = new Map(data.nodes.map((n) => [n.id, n] as const));
     // an edge to a service the graph does not list (another environment) cannot be drawn or followed
@@ -90,7 +92,7 @@ function useModel(data: GraphData): Model {
       failed,
       roots: new Set(rootCauses(edges, failed).roots),
     };
-  }, [data, locale]);
+  }, [raw, locale, hidden]);
 }
 
 // ---- the map -------------------------------------------------------------------------------------------------------------------
@@ -110,6 +112,7 @@ function DependencyMap({ model, selected, active, onSelect, onActive, failureEdg
   // the active box may be gone (a refreshed graph): the first one takes the tab stop then
   const stop = active !== null && layout.placed.has(active) ? active : (layout.rows[0]?.[0] ?? null);
   const labelOf = (n: GraphNode): string => {
+    if (n.hidden) return n.name;
     const deps = (model.depsOf.get(n.id) ?? []).map((e) => model.name(e.to));
     const by = (model.dependentsOf.get(n.id) ?? []).map((e) => model.name(e.from));
     return t('nodeLabel', { name: n.name, state: stateText(t, n.state), deps: deps.length === 0 ? t('nodeNone') : deps.join(', '), dependents: by.length === 0 ? t('nodeNone') : by.join(', ') });
@@ -199,6 +202,7 @@ function Detail({ model, id, canEdit, onConfirm, confirming }: { model: Model; i
     };
   }, [model, id, node]);
   if (node === undefined || view === null) return <aside className="graph-detail" aria-label={t('selected')}><p className="graph-note dz-text-muted">{t('selectHint')}</p></aside>;
+  if (node.hidden) return <aside className="graph-detail" aria-label={t('selected')}><h2 className="graph-h2">{node.name}</h2></aside>;
   const how = (d: { how: string; through: string | null }): string =>
     d.how === 'manual' ? t('howManual') : d.how === 'traffic' ? t('howTraffic') : t('howVia', { name: model.name(d.through ?? '') });
   return (
@@ -245,6 +249,7 @@ function Detail({ model, id, canEdit, onConfirm, confirming }: { model: Model; i
 /** The state of one link and, for an unconfirmed traffic link, the way to confirm it (refused where it would close a cycle). */
 function EdgeState({ edge, model, canEdit, confirming, onConfirm, compact = false }: { edge: DepEdge; model: Model; canEdit: boolean; confirming: boolean; onConfirm: (e: DepEdge) => void; compact?: boolean }) {
   const t = messages.useT();
+  canEdit = canEdit && !model.byId.get(edge.from)?.hidden && !model.byId.get(edge.to)?.hidden;
   const pending = edge.source === 'traffic' && !edge.confirmed;
   const cycle = pending && canEdit ? model.cycleOf(edge) : null;
   const source = <span className="dz-text-muted">{edge.source === 'manual' ? t('sourceManual') : t('sourceTraffic')}</span>;
@@ -286,7 +291,7 @@ function Lists({ model, selected, onSelect, canEdit, onConfirm, confirming }: { 
               return (
                 <tr key={n.id}>
                   <Td><Button variant="ghost" aria-pressed={selected === n.id} aria-label={t('selectFor', { name: n.name })} onClick={() => { onSelect(n.id); }}>{n.name}</Button></Td>
-                  <Td><span className="graph-state"><StatusDot status={dotOf(n.state)} label={stateText(t, n.state)} /> <span className={n.state === 'critical' ? '' : 'dz-text-muted'}>{stateText(t, n.state)}</span></span></Td>
+                  <Td>{n.hidden ? null : <span className="graph-state"><StatusDot status={dotOf(n.state)} label={stateText(t, n.state)} /> <span className={n.state === 'critical' ? '' : 'dz-text-muted'}>{stateText(t, n.state)}</span></span>}</Td>
                   <Td className="dz-text-muted">{deps.length === 0 ? t('nodeNone') : deps.join(', ')}</Td>
                 </tr>
               );

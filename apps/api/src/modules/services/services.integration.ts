@@ -180,7 +180,7 @@ describe('services', () => {
     expect(shown.map((s) => s.id)).not.toContain(prodOnly);
     expect(shown.every((s) => s.env_ids.every((id) => id === devEnv))).toBe(true);
     expect((await call(`/overview?env=${a.envId}`, { user: devOnly })).body.error?.code).toBe('not_found');
-    expect((await call('/services/graph', { user: devOnly })).body.error?.code).toBe('env_scope_denied');
+    expect((await call(`/services/graph?env=${a.envId}`, { user: devOnly })).body.error?.code).toBe('not_found');
 
     // An engineer of every environment sets an address and deletes.
     const set = await call(`/services/${prodOnly}/envs/${devEnv}`, { method: 'PUT', user: engineer, body: { base_url: 'https://dev-p.example.com', enabled: false } });
@@ -222,6 +222,14 @@ describe('dependencies', () => {
     const edges = graph.body['edges'] as { from: string; to: string; confirmed: boolean }[];
     expect(edges).toContainEqual({ from: z, to: y, source: 'traffic', confirmed: true });
     expect(edges).toContainEqual({ from: y, to: x, source: 'traffic', confirmed: false });
+    expect(graph.body).not.toHaveProperty('hidden_edges');
+    const limited = await call(`/services/graph?env=${devEnv}`, { user: devOnly });
+    expect(limited.status).toBe(200);
+    expect(limited.body['hidden_edges']).toEqual(expect.arrayContaining([
+      { service_id: x, hidden_from: true, source: 'traffic', confirmed: false },
+      { service_id: x, hidden_from: false, source: 'manual', confirmed: true },
+    ]));
+    for (const value of [y, z, 'dep-y', 'dep-z']) expect(JSON.stringify(limited.body)).not.toContain(value);
     const devGraph = await call(`/services/graph?env=${devEnv}`);
     expect((devGraph.body['nodes'] as { id: string }[]).map((n) => n.id)).toContain(x);
     expect((devGraph.body['nodes'] as { id: string }[]).map((n) => n.id)).not.toContain(y);

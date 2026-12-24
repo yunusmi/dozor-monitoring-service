@@ -79,7 +79,9 @@ export const SetDepsRequest = z.array(z.strictObject({ depends_on_id: Uuid, conf
 export const GraphQuery = z.strictObject({ env: Uuid.optional() });
 export const GraphNode = z.object({ id: Uuid, name: Name, type: ServiceType, state: ServiceState.optional() });
 export const GraphEdge = z.object({ from: Uuid, to: Uuid, source: z.enum(SERVICE_DEP_SOURCES), confirmed: z.boolean() });
-export const ServiceGraph = z.object({ nodes: list(GraphNode, 1000), edges: list(GraphEdge, 5000) });
+// Only the visible endpoint of a cross-scope link. Never a service identifier for the hidden side.
+export const HiddenGraphEdge = GraphEdge.omit({ from: true, to: true }).extend({ service_id: Uuid, hidden_from: z.boolean() });
+export const ServiceGraph = z.object({ nodes: list(GraphNode, 1000), edges: list(GraphEdge, 5000), hidden_edges: list(HiddenGraphEdge, 5000).optional() });
 
 const IdParams = z.strictObject({ id: Uuid });
 const SERVICES = userOrToken('services:write');
@@ -91,7 +93,7 @@ export const servicesList = defineEndpoint({ ...NONE, id: 'services.list', actio
 export const servicesCreate = defineEndpoint({ ...NONE, id: 'services.create', action: 'services.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/services', auth: SERVICES, body: CreateServiceRequest, response: Service, summary: 'Create a service' });
 
 /** Dependency graph of an environment */
-export const servicesGraph = defineEndpoint({ ...NONE, id: 'services.graph', action: 'view', method: 'GET', path: '/api/v1/services/graph', auth: USER, query: GraphQuery, response: ServiceGraph, summary: 'Dependency graph of an environment' });
+export const servicesGraph = defineEndpoint({ ...NONE, id: 'services.graph', action: 'services.view', method: 'GET', path: '/api/v1/services/graph', auth: USER, query: GraphQuery, response: ServiceGraph, summary: 'Dependency graph of an environment' });
 
 /** Service */
 export const servicesGet = defineEndpoint({ ...NONE, id: 'services.get', action: 'services.view', method: 'GET', path: '/api/v1/services/{id}', auth: SERVICES, params: IdParams, response: Service, summary: 'Service' });

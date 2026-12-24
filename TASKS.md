@@ -277,7 +277,6 @@
 | T-466 | Install command at get.dozor.run (owner decision 2026-12-24): curl -fsSL https://get.dozor.run \| sh installs a self-hosted Dozor (pinned release, checksums, generated secrets, docker compose up) and… | backend | T-459 | ⬜ TODO |  |  |
 | T-467 | Public demo at demo.dozor.run (owner: only if cheap): a static build of the panel in the existing demo mode (fake data, no API, no sign-in), clearly marked as a demo, that can never reach a real API | frontend | T-459 | ⬜ TODO |  |  |
 | T-468 | Limited members see the alert rules of their environments (found during T-178 analysis, Q-58 answered 2026-12-24): today they may change alert rules they cannot read | backend |  | ⬜ TODO |  |  |
-| T-469 | On-call: a member can accept a swap of their own shift (found during T-178 analysis, Q-58 answered 2026-12-24) | backend |  | 🔍 IN_REVIEW |  | needs packages/core/src/config/rbac.ts (new action swaps.accept, reach self, minRole engineer, used by accept and decline) and the contracts swap accept/decline descriptors + endpoint-table.ts; rbac.… |
 | T-470 | Dependents and the service graph hide names of services outside a limited member's environments (found during T-178 analysis, Q-58 answered 2026-12-24) | backend |  | ⬜ TODO |  |  |
 | T-474 | Images never fall back to Docker Hub (found during T-472 review, security): with an empty DOZOR_IMAGE_PREFIX, ./dozor.sh up pulls docker.io/dozor/<target>:<sha12> if the local image is missing; after… | backend | T-472 | ⬜ TODO |  |  |
 | T-477 | Log redaction misses operator credentials (found during T-198 review): packages/crypto redact pattern assumes base62 but dz_op_ credentials are base64url, so a credential with - or _ is not fully mas… | backend |  | ⬜ TODO |  |  |
@@ -418,7 +417,7 @@
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 120 — `tasks.mjs render --scope all`
+Closed: 121 — `tasks.mjs render --scope all`
 
 ## Open questions
 

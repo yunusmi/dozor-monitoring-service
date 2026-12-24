@@ -417,3 +417,4 @@ Each item: task it came from, where, what. Strike through when done.
 - T-207 note: every admin read writes an operator_audit_log row, and the health screen refreshes every 30 s while visible (~2,880 rows per tab per day) - consider not auditing health reads or a slower refresh.
 - T-476 r2 minors: README update block is not chained (cp runs even if nginx -t fails when pasted whole; add &&); cp -R never deletes files removed from the archive and the staging dir is never cleaned.
 - CI on main took 28m02s against the 30-minute timeout (run 51568611993, 2026-12-24): raise the timeout or split the job before it flakes.
+- T-469 review minors: apps/api/src/app/README.md:164 reach 'self' row does not mention swaps.accept (it writes an override into the shared schedule); swaps.controller.ts:25,59 refuseLimitedOutsider on cancel is unreachable for limited members (comment it as a safeguard); rbac.ts:29-34 split the 'self' reach if a second exception appears.

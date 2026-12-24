@@ -17830,21 +17830,30 @@
         "packages/contracts/src/endpoint-table.ts",
         "packages/contracts/src/actions.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "the on-call member whose shift is offered in a swap can accept it, also when limited to some environments",
         "others still cannot accept for them",
         "tests",
         "owner 2026-12-24: the recipient may also decline the swap with the same action (limited members included); others still cannot"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "core 1210/1210, contracts 467/467, api unit 2029/2029, oncall integration 54/55 (the failing case is T-487, unrelated: T-275 clock_timestamp), worktree gate GREEN; reviewer reran http/access/contracts/rbac tests"
+      ],
+      "review": "reviewer opus APPROVE 2026-12-24: self reach pinned to two routes by actions.test, recipient checked before the override write, no oracle, locks unchanged",
       "blockers": [
         "needs packages/core/src/config/rbac.ts (new action swaps.accept, reach self, minRole engineer, used by accept and decline) and the contracts swap accept/decline descriptors + endpoint-table.ts; rbac.ts is owned by the active T-178: resume after T-178 merges, then extend owns"
       ],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T09:35:23.011Z"
+      "claimedAt": "2026-12-24T09:35:23.011Z",
+      "verification": {
+        "gate": null,
+        "waived": "worktree gate GREEN; main gate red only from the owner's temporary ssh unblock",
+        "review": "reviewer opus APPROVE 2026-12-24: self reach pinned to two routes by actions.test, recipient checked before the override write, no oracle, locks unchanged",
+        "skipped": [],
+        "at": "2026-12-24T11:41:59.169Z"
+      }
     },
     {
       "id": "T-470",

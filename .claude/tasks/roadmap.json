@@ -18009,7 +18009,7 @@
         "apps/web/src/main.tsx",
         "apps/web/index.html"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "pnpm --filter @dozor/web build is green on main and the CSS-order guard still refuses a lazy chunk with kit rules (not weakened)",
         "the root cause (which import pulls kit CSS into the lazy chunks) is fixed",

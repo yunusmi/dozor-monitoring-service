@@ -82,17 +82,19 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
       await refresh();
       onDone(nameOf(v.envId));
     },
-    onError: async (error, v) => {
+    onError: (error, v) => {
       const next = readSetEnvProblem(error);
       setProblem(next);
       setSent(null);
       // the address may be saved: show what the server has now (the form keeps what was typed), then judge the re-read against what
-      // was SENT (not the form, which may have been edited meanwhile)
+      // was SENT (not the form, which may have been edited meanwhile). Not awaited (T-460): an awaited onError keeps the mutation
+      // pending, so the dialog would stay locked («Сохраняем…», Cancel and the fields disabled) for the whole re-read.
       if (next === 'unknown') {
         const at = edits.current;
-        await refresh();
-        // the member went on editing meanwhile: the form is theirs now, a later read must not close it
-        if (edits.current === at) setSent(v);
+        void refresh().then(() => {
+          // the member went on editing (or tried again) meanwhile: the form is theirs now, a later read must not close it
+          if (edits.current === at) setSent(v);
+        });
       }
     },
   });

@@ -764,7 +764,7 @@
         "scripts/harness/worktree-claims.mjs",
         ".claude/skills/orchestrate/SKILL.md"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "PowerShell tool goes through the guard",
         "/c/... paths resolve on Windows",
@@ -784,7 +784,7 @@
       ],
       "review": "round 2 not finished: the reviewer was stopped by the orchestrator after Windows Defender blocked its probe",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "claude",
       "claimedAt": "2026-12-01T08:27:19.309Z"
     },

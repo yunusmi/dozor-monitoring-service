@@ -22,7 +22,7 @@
 
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
-| T-002 | Guard: cover PowerShell and Git Bash drive paths | claude |  | ⛔ BLOCKED | 2026-12-02 claims round 3: everything asked was fixed (04df2e4); B1 and follow-ups recorded; the owner froze harness work, so they wait | retry budget spent (2 fix rounds: 5edc3aa5, 4d8f7c25; all original items closed, harness tests 2320/0). Review r3 found NEW bypasses outside the original list: BLOCKER mv -t forms (--target-directory… |
+| T-002 | Guard: cover PowerShell and Git Bash drive paths | claude |  | 🔍 IN_REVIEW | 2026-12-02 claims round 3: everything asked was fixed (04df2e4); B1 and follow-ups recorded; the owner froze harness work, so they wait | retry budget spent (2 fix rounds: 5edc3aa5, 4d8f7c25; all original items closed, harness tests 2320/0). Review r3 found NEW bypasses outside the original list: BLOCKER mv -t forms (--target-directory… |
 | T-007 | Gate: rename hides the source path, zero checks are green, junction start, empty --base, lookup of programs in the current directory (found during T-004) | orchestrator | T-005 | ⚙️ CONFIGURED | review round 2 ACCEPT (a259e3eb341b5aeaa); harness tests 2290 (2288 pass, 0 fail, 2 skipped) at d1432bf; main since then only tracker/docs; check-diff OK |  |
 | T-097 | Data checkers follow the reworked config contract (found during T-024) | backend |  | ⚙️ CONFIGURED | merged together with T-024 and T-098 |  |
 | T-098 | Infrastructure checkers follow the reworked config contract (found during T-024) | backend |  | ⚙️ CONFIGURED | c94b648: kafka, k8s, node follow the contract; 1294 tests of the three folders (agent's report); merged ff573d9 |  |

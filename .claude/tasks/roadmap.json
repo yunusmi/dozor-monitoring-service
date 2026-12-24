@@ -764,7 +764,7 @@
         "scripts/harness/worktree-claims.mjs",
         ".claude/skills/orchestrate/SKILL.md"
       ],
-      "status": "BLOCKED",
+      "status": "IN_REVIEW",
       "acceptance": [
         "PowerShell tool goes through the guard",
         "/c/... paths resolve on Windows",

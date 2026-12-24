@@ -1,6 +1,33 @@
 # Status
 
-## 2026-12-24 night, after midnight (read this first)
+## 2026-12-24 morning (read this first)
+- **Tracker (~08:10):** 424 done (332 CONFIGURED + 92 VERIFIED), 13 not applicable. Open: 1 in review (T-458, waiting for its
+  migrations.integration.ts run, ~09:50), 4 TODO (T-122 after the deploy; T-198/T-207 operator panel, Q-24; T-313 iOS), 5 BLOCKED
+  (T-178, T-197, T-263, T-399, T-438), and the 2 harness tasks (T-002, T-006). Nothing else is in progress.
+- **Batch full DB run after T-449: 2490 of 2491 green** (main, slots dozor_t449a/b, 04:44-07:34, 2 h 50 min). All three causes of the
+  earlier red run are gone. T-449, T-196, T-275, T-329 and T-425 are VERIFIED.
+  - The one failure was a test-order defect older than T-449: the 0004-03 step test ran that migration's down and up while 0004-20
+    was applied, so 0004-03's up put back its own outbox kind check and dropped the kinds 0004-20 adds. The rest of the file then ran
+    on that wrong slot. The 0004-18 catalog check that T-449 added caught it.
+  - T-458 fixes it: the 0004-03 step test takes the later migrations back first, as a real rollback does. Production rollbacks were
+    never affected. The review approved it, and the run of the whole migrations file is going. If it is green, T-458 becomes VERIFIED,
+    then the full gate runs on main.
+- **Review-minor batches verified overnight (owner's go-ahead):** T-453, T-454, T-455, T-456, T-457 (web: notification and
+  onboarding texts, delete refusals in Russian, on-call access screens, typed service links, the address dialog after an unknown
+  save, maintenance preset notices, checks test-run signatures, a postmortem test that failed around 00:00 UTC). Each was reviewed
+  independently. Many MINORS items were already fixed by earlier batches; each batch's line in docs/MINORS.md says which.
+- **For the owner:**
+  - Next steps: deploy (owner), then T-122. Open question Q-146 (Redis budget; recommendation: park T-438).
+  - Android emulator pass: needs an AVD, and creating one needs your OK. iOS needs a Mac.
+  - The gate flake "fetch failed / bad port" in `@dozor/api` comes from this laptop's port range: in an admin shell run
+    `netsh int ipv4 set dynamicport tcp start=49152 num=16384`.
+  - Test databases you can drop: dozor_t999a/b (left dirty by the red run) and the per-task slots dozor_t0xx…t450.
+  - Temp leftovers: `C:\Users\yunus_mil\AppData\Local\Temp\t457-mut` holds junctions into the T-457 worktree's node_modules, so
+    `rmdir` the junctions before deleting it; `C:/Users/yunus_mil/AppData/Local/Temp/t446/mut` is a detached worktree.
+  - New prod variables are listed in the section below (mail shares, NOTIFIER_WEBHOOK_PORTS for the api service). Check
+    STATUS_LINK_KEYS before the deploy.
+
+## 2026-12-24 night, after midnight (superseded by the morning section)
 - **Tracker (05:50):** 415 done (332 CONFIGURED + 83 VERIFIED), 13 not applicable. Open: 5 in review (T-449, T-196, T-275, T-329,
   T-425, all waiting only for the green full DB run that is going), 4 TODO (T-122 after the deploy; T-198/T-207 operator panel, Q-24;
   T-313 iOS), 5 BLOCKED (T-178, T-197, T-263, T-399, T-438), and the 2 harness tasks (T-002, T-006).

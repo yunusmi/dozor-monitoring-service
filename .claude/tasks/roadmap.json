@@ -17178,7 +17178,7 @@
         "apps/web/src/features/alerting/**",
         "apps/web/src/features/checks/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "T-389 a delete 404 counts as deleted only with code not_found, the service is dropped from the cached list before navigating, AddressDialog text after an applied unknown PUT is accurate",
         "T-441 first on-call load treats insufficient_scope and env_scope_denied as forbidden like isForbidden",
@@ -17190,12 +17190,26 @@
         "tests for each",
         "web lint, typecheck, test green"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "executor: web lint/typecheck clean, test 121 files 3083/3083, check-diff 6 files OK, gate GREEN (2nd run, full log gate2.log); reviewer: 3 files 151/151, typecheck+lint clean"
+      ],
+      "review": "reviewer APPROVED (opus, independent): AddressDialog applied-after-unknown text, OnCallPage first load isForbidden, default test location by CLOUD_REGIONS; each new test fails on old code; already-on-main claims verified with file:line (T-389, T-367, T-433, T-375, T-244)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-23T23:56:44.816Z"
+      "claimedAt": "2026-12-23T23:56:44.816Z",
+      "verification": {
+        "gate": null,
+        "waived": "web-only change; gate GREEN in WT; full gate on main after the DB run",
+        "review": "reviewer APPROVED (opus, independent): AddressDialog applied-after-unknown text, OnCallPage first load isForbidden, default test location by CLOUD_REGIONS; each new test fails on old code; already-on-main claims verified with file:line (T-389, T-367, T-433, T-375, T-244)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T00:38:11.644Z"
+      }
     }
   ]
 }

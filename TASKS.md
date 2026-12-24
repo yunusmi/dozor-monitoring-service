@@ -273,7 +273,6 @@
 | T-407 | @dozor/checkers under Node 26 (owner 2026-12-21: stay on Node 26; found when the laptop moved to Node 26.15): hostile HTTP and chunked tests fail (endless headers give ECONNRESET instead of HPE_HEADE… | backend |  | ⚙️ CONFIGURED | review r1 ACCEPT; edd3e75d checkers 3246/3246 twice on Node 26.15.1, gate --base main GREEN |  |
 | T-438 | Cluster-wide mail budget in Redis for auth mail (found during T-434 review): the per-process budget becomes shared across API replicas; needs a Redis connection in apps/api (Q-146) | backend | T-434 | ⛔ BLOCKED |  | parked by the owner 2026-12-24 (Q-146): one API process on the single server, so the process budget is the whole budget; resume when a second API replica appears |
 | T-459 | Production domain dozor.run and ONE production API host (owner decisions 2026-12-24): app.dozor.run serves panel, API, WebSocket and agents; ru./eu. hosts dropped; status., docs., get., demo. names; … | implementer | T-197 | ⬜ TODO |  |  |
-| T-462 | Web minors B14 (found during T-460 review, MINORS): forms not locked by an awaited re-read in alerting rules/channels/templates, environment name and policy editor; RulesCard banner and discard wordi… | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-463 | Single production region (owner decision 2026-12-24): production runs one region; sign-up, company settings and clients do not offer a region choice when one region is configured; self-hosters may co… | implementer | T-459 | ⬜ TODO |  |  |
 | T-464 | Open-source repository (owner decision 2026-12-24, after the deploy): README in English first (what, screenshots, quick start, self-hosting, links to docs.dozor.run), CONTRIBUTING, CODE_OF_CONDUCT, S… | implementer | T-459 | ⬜ TODO |  |  |
 | T-465 | Docs at docs.dozor.run and landing at dozor.run (owner decision 2026-12-24): the site build serves landing on the root host and documentation on docs.dozor.run; self-hosting docs: install, configurat… | frontend | T-459 | ⬜ TODO |  |  |
@@ -414,7 +413,7 @@
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 112 — `tasks.mjs render --scope all`
+Closed: 113 — `tasks.mjs render --scope all`
 
 ## Open questions
 

@@ -764,7 +764,7 @@
         "scripts/harness/worktree-claims.mjs",
         ".claude/skills/orchestrate/SKILL.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "BLOCKED",
       "acceptance": [
         "PowerShell tool goes through the guard",
         "/c/... paths resolve on Windows",
@@ -783,7 +783,9 @@
         "2026-12-02 claims round 3: everything asked was fixed (04df2e4); B1 and follow-ups recorded; the owner froze harness work, so they wait"
       ],
       "review": "round 2 not finished: the reviewer was stopped by the orchestrator after Windows Defender blocked its probe",
-      "blockers": [],
+      "blockers": [
+        "retry budget spent (2 fix rounds: 5edc3aa5, 4d8f7c25; all original items closed, harness tests 2320/0). Review r3 found NEW bypasses outside the original list: BLOCKER mv -t forms (--target-directory=, -tDIR, --target=) not judged; find/rimraf/shred aimed AT a foreign worktree (destructiveTargets not run through checkForeignWorktree); HOME/PWD/~ reassigned in the command still resolved to real values. IMPORTANT: xargs rm/mv targets; find -L/-P leading options; subshell (cd ..) and pipes keep the tracked dir (track a set of possible dirs). MINOR: glob over-refusals (rm -f *.log in the main checkout), N1 brace expansion and pipe into node with args, find -exec sh -c rm, CDPATH from bashrc, UNC reads in secret glob checks. Owner decides: a third round or close as is"
+      ],
       "retries": 2,
       "claimedBy": "claude",
       "claimedAt": "2026-12-01T08:27:19.309Z"

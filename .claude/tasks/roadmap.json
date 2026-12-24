@@ -350,8 +350,8 @@
     {
       "id": "Q-58",
       "text": "SECURITY: may a member limited to some environments create a check whose header or password references a company-wide secret while the host is their own (the value would be sent to that host)? Also, limited members: they may change alert rules but cannot see them; they see no company profile, channels, routes, templates, digest; an on-call engineer cannot accept a swap of their own shift; dependents and graph edges show names of services outside the scope; there is no read scope for services and checks (a Terraform token cannot read what it manages). Also: an incident whose service has left the environment is closed to limited members, so a dev-only engineer on call cannot acknowledge it (T-017, reading 1): wanted?",
-      "status": "open",
-      "answer": "Owner, 2026-12-23: recommendation accepted: secret part only: a member limited to some environments may not use a company-wide secret; only secrets with a value for their own environments. The other Q-58 items stay open."
+      "status": "answered",
+      "answer": "Owner, 2026-12-23: recommendation accepted: secret part only: a member limited to some environments may not use a company-wide secret; only secrets with a value for their own environments. The other Q-58 items stay open. Owner, 2026-12-24: the rest accepted as recommended: (1) limited members read alert rules of their environments (T-468); (2) company profile, channels, routes, templates, digest stay hidden; (3) an on-call member can accept a swap of their own shift (T-469); (4) dependents and graph edges show out-of-scope services without names (T-470); (5) services:write includes reading services within the token env scope (T-178); (6) the alerted on-call person sees and acknowledges the incident (T-471)."
     },
     {
       "id": "Q-59",
@@ -6863,9 +6863,8 @@
         "packages/core/src/config/rbac.ts",
         "packages/core/src/config/rbac.test.ts"
       ],
-      "status": "BLOCKED",
+      "status": "TODO",
       "acceptance": [
-        "only after the owner answers Q-58",
         "core tokenObjectView shows a single service to services:write within the token env scope",
         "apps/api services access.ts drops the fake member and calls tokenObjectView",
         "tests in core and in the services module",
@@ -6873,12 +6872,10 @@
       ],
       "evidence": [],
       "review": null,
-      "blockers": [
-        "waits for the owner's answer to Q-58 (read scope for services/checks); owns corrected to core config/rbac.ts; design in the T-178 report: SCOPE_SHOWS services:write -> [service], TOKEN_SHOWS mirror in tests"
-      ],
+      "blockers": [],
       "retries": 0,
-      "claimedBy": "backend",
-      "claimedAt": "2026-12-04T19:01:09.116Z"
+      "claimedBy": null,
+      "claimedAt": null
     },
     {
       "id": "T-179",
@@ -16496,7 +16493,7 @@
       "evidence": [],
       "review": null,
       "blockers": [
-        "Q-146: Redis client in apps/api is a new dependency for the package"
+        "parked by the owner 2026-12-24 (Q-146): one API process on the single server, so the process budget is the whole budget; resume when a second API replica appears"
       ],
       "retries": 0,
       "claimedBy": null,
@@ -17558,7 +17555,7 @@
         "apps/web/src/features/policies/**",
         "apps/web/src/features/profile/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "alerting/RulesPage, alerting/ChannelDialog, alerting/TemplatesPage, environments/NameDialog, policies/PolicyEditor: the re-read after an unknown outcome is not awaited in onError, the form stays usable, a late re-read cannot overwrite newer edits",
         "RulesCard: the member's own landed save is not shown as 'saved rules changed' after an edit, 'Показать сохранённые' says the draft will be dropped",
@@ -17566,9 +17563,9 @@
         "web lint, typecheck, test green"
       ],
       "evidence": [],
-      "review": null,
+      "review": "reviewer r1 CHANGES_REQUESTED: B1 RulesCard hides a later unanswered save's banner; B2 RulesPage/TemplatesPage stale re-read overwrites a newer save (cancelQueries missing)",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-24T08:15:11.941Z"
     },
@@ -17721,6 +17718,105 @@
         "the demo build has no API base and refuses network calls to /api",
         "a visible demo banner",
         "documented hosting on demo.dozor.run",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-468",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Limited members see the alert rules of their environments (found during T-178 analysis, Q-58 answered 2026-12-24): today they may change alert rules they cannot read",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/alerting/**",
+        "apps/web/src/features/alerting/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a member limited to some environments reads the alert rules that apply to their environments (API and web)",
+        "rules of other environments stay hidden",
+        "company profile, channels, routes, templates and digest stay hidden (owner kept that as is)",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-469",
+      "phase": 1,
+      "priority": "P2",
+      "title": "On-call: a member can accept a swap of their own shift (found during T-178 analysis, Q-58 answered 2026-12-24)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the on-call member whose shift is offered in a swap can accept it, also when limited to some environments",
+        "others still cannot accept for them",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-470",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Dependents and the service graph hide names of services outside a limited member's environments (found during T-178 analysis, Q-58 answered 2026-12-24)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/services/dependents.ts",
+        "apps/web/src/features/graph/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "for a member limited to some environments, dependents and graph edges keep the link but show a hidden service without its name, id slug or status details",
+        "full members see everything as before",
+        "API and web tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-471",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Incidents: the on-call person alerted for an incident can see and acknowledge it even if its service left their environments (found during T-178 analysis, Q-58 answered 2026-12-24)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a member limited to some environments who was alerted for the incident (escalation step or on-call target) reads and acknowledges it",
+        "other limited members still cannot",
         "tests"
       ],
       "evidence": [],

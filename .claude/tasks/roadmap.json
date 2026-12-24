@@ -18406,7 +18406,7 @@
         "apps/android/**",
         "apps/ios/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "owner 2026-12-24: ic_stat_dozor for all notifications (alerts too)",
         "adaptive icon fg/bg from the brand",

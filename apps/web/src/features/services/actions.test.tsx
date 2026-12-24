@@ -458,6 +458,30 @@ describe('S3: the address per environment (PUT /services/{id}/envs/{env})', () =
     expect(screen.getByRole('dialog', { name: /^Адрес сервиса/ })).toBeTruthy();
   });
 
+  it('T-457 review: the first request lands late, after the member went on typing: a background read never closes the dialog under the input', async () => {
+    // the PUT times out without being applied (yet)
+    let timesOut = true;
+    const fake = createFakeServicesSource(ROWS, { fail: (c) => (c === 'setEnv' && timesOut ? serverError(504, 'unavailable') : null) });
+    const app = await renderServices(fake, OWNER, `/probe/${GATEWAY.id}`);
+    await screen.findByRole('heading', { name: /gateway/, level: 1 });
+    fireEvent.click(screen.getByRole('button', { name: /^(Изменить адрес|Задать адрес)$/ }));
+    const box = await screen.findByRole('dialog', { name: /^Адрес сервиса/ });
+    type(field(box, 'production'), 'https://api.padelapp.club');
+    fireEvent.click(save(box));
+    const alert = await within(box).findByRole('alert');
+    await waitFor(() => { expect(alert.textContent).toContain('адрес мог уже сохраниться'); });
+    await waitFor(() => { expect(save(box).disabled).toBe(false); });
+    // the member types another address; then the backend finishes the first request and a background read brings its value
+    type(field(box, 'production'), 'https://other.padelapp.club');
+    timesOut = false;
+    await fake.setEnv(GATEWAY.id, PROD.id, { base_url: 'https://api.padelapp.club', enabled: true });
+    await act(async () => { await app.app.queryClient.refetchQueries({ type: 'all' }); });
+    await screen.findByText('https://api.padelapp.club');
+    expect(screen.getByRole('dialog', { name: /^Адрес сервиса/ })).toBe(box);
+    expect(field(box, 'production').value).toBe('https://other.padelapp.club');
+    expect(screen.queryByText('Адрес в окружении production сохранён')).toBeNull();
+  });
+
   it('another environment: its own address and switch; switching off keeps the address', async () => {
     const { source, box } = await openAddress();
     fireEvent.change(within(box).getByRole('combobox', { name: 'Окружение' }), { target: { value: STAGE.id } });

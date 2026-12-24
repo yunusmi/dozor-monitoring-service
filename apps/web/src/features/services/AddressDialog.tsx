@@ -63,6 +63,8 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
   const [problem, setProblem] = useState<SetEnvProblem | null>(null);
   // what the last save with an unknown outcome sent, set once the data is read again
   const [sent, setSent] = useState<{ envId: string; request: SetEnvRequest } | null>(null);
+  // counts the member's touches of the form (edits, environment, tries); a re-read that started before one does not judge the save
+  const edits = useRef(0);
 
   const stored = storedOf(envId);
   const clean = value.trim();
@@ -87,13 +89,17 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
       // the address may be saved: show what the server has now (the form keeps what was typed), then judge the re-read against what
       // was SENT (not the form, which may have been edited meanwhile)
       if (next === 'unknown') {
+        const at = edits.current;
         await refresh();
-        setSent(v);
+        // the member went on editing meanwhile: the form is theirs now, a later read must not close it
+        if (edits.current === at) setSent(v);
       }
     },
   });
   // T-457: the re-read after an unknown outcome holds what was sent: the save did land. The problem is over, and the dialog ends as a
   // normal save does (onDone with the environment: closed, the status line says it is saved), instead of staying open with a banner.
+  // Only until the member touches the form again (an edit, another environment, a new try): from then on a background read that brings
+  // the sent value (the first request finished late) never closes the dialog under their input or an open Terraform question.
   const landedEntry = sent === null ? undefined : storedOf(sent.envId);
   const landed = problem === 'unknown' && sent !== null && landedEntry !== undefined
     && landedEntry.base_url === sent.request.base_url && landedEntry.enabled === sent.request.enabled;
@@ -105,7 +111,13 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
     onDone(landedEnvName);
   }, [landed, landedEnvName, onDone]);
 
+  const edited = (): void => {
+    edits.current += 1;
+    setSent(null);
+  };
+
   const pickEnv = (id: string): void => {
+    edited();
     const entry = storedOf(id);
     setEnvId(id);
     setValue(entry?.base_url ?? '');
@@ -113,12 +125,13 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
     setTouched(false);
     setSubmitted(false);
     setProblem(null);
-    setSent(null);
   };
 
   const submit = (e: FormEvent): void => {
     e.preventDefault();
     setSubmitted(true);
+    // a new try (perhaps a Terraform question first) is the member's: no late read closes the dialog under it
+    edited();
     if (mutation.isPending || local !== null || unchanged) return;
     const request: SetEnvRequest = { base_url: baseUrl, enabled };
     // the contract's own schema has the last word: a request it would refuse is a client error, and nothing is sent
@@ -129,7 +142,6 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
     // Q-124: a Terraform service is saved only after the person agrees that the next apply may overwrite the change (no refusal)
     terraform.guard(() => {
       setProblem(null);
-      setSent(null);
       mutation.mutate({ envId, request });
     });
   };
@@ -173,14 +185,14 @@ export function AddressDialog({ source, service, envs, initialEnvId, onClose, on
               type={service.type}
               value={value}
               error={addressError}
-              onChange={(next) => { setValue(next); if (problem === 'field') setProblem(null); }}
+              onChange={(next) => { setValue(next); edited(); if (problem === 'field') setProblem(null); }}
               onBlur={() => { setTouched(true); }}
             />
           ) : (
             <p className="svc-quiet">{t('addressNoAddress')}</p>
           )}
           <div className="svc-switch">
-            <Toggle checked={enabled} onChange={setEnabled} label={t('addressEnabled')} disabled={mutation.isPending} aria-describedby={`${formId}-enabled`} />
+            <Toggle checked={enabled} onChange={(on) => { setEnabled(on); edited(); }} label={t('addressEnabled')} disabled={mutation.isPending} aria-describedby={`${formId}-enabled`} />
             <p id={`${formId}-enabled`} className="svc-quiet">{t('addressEnabledHint')}</p>
           </div>
           {withAddress && <p className="svc-quiet">{t('addressSslNote')}</p>}

@@ -827,8 +827,10 @@ describe('S5 the wizard', () => {
 describe('the service links use the typed route', () => {
   it.each(['src/features/services/ServicesPage.tsx', 'src/features/services/DepsTab.tsx', 'src/features/overview/OverviewPage.tsx'])('%s', (file) => {
     const source = readFileSync(join(process.cwd(), file), 'utf8');
-    expect(source).not.toMatch(/<Link\s+to=\{`\/services\/\$\{/);
-    expect(source).toMatch(/<Link to="\/services\/\$serviceId" params=\{\{ serviceId: /);
+    // whatever the wrapping of the attributes: the typed route, and no path built from a template or a concatenated string
+    expect(source).toMatch(/to="\/services\/\$serviceId"/);
+    expect(source).toMatch(/params=\{\{\s*serviceId:/);
+    expect(source).not.toMatch(/to=\{\s*[`'"]\/services\//);
   });
 });
 

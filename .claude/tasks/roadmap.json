@@ -17413,7 +17413,10 @@
         "infra/prod/environment.example",
         "packages/contracts/src/**",
         "packages/openapi/src/**",
-        "terraform/**"
+        "terraform/**",
+        "infra/prod/caddy/**",
+        "infra/prod/compose.yml",
+        "infra/prod/README.md"
       ],
       "status": "TODO",
       "acceptance": [
@@ -17422,7 +17425,8 @@
         "Android release accepts exactly https://ru.dozor.run and https://eu.dozor.run (QR pairing rule of T-403 unchanged otherwise)",
         "Android applicationId and Kotlin/Swift package names dev.dozor stay (identifiers, not hosts)",
         "tests updated and green per package",
-        "check-diff clean"
+        "check-diff clean",
+        "the production Caddy serves the regional API host (ru.dozor.run, DOZOR_API_DOMAIN or similar, empty = off) as a second name of the panel site with the same backend, so the Android release reaches the API; infra/prod README lists the DNS records: app, status, ru (A/AAAA), root and www for the landing, SPF/DKIM/DMARC for the mail sender"
       ],
       "evidence": [],
       "review": null,

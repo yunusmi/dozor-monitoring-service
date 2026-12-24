@@ -18251,7 +18251,8 @@
         "apps/api/src/modules/checks/access.ts",
         "apps/api/src/modules/checks/checks.integration.ts",
         "apps/api/src/modules/checks/checks.controller.ts",
-        "apps/api/src/modules/checks/access.test.ts"
+        "apps/api/src/modules/checks/access.test.ts",
+        "docs/DECISIONS.md"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -18347,7 +18348,13 @@
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "apps/web/**",
+        "apps/web/index.html",
+        "apps/web/public/**",
+        "apps/web/src/app/**",
+        "apps/web/src/features/auth/**",
+        "apps/web/src/features/incidents/**",
+        "apps/web/src/features/onboarding/**",
+        "apps/web/src/features/states/**",
         "apps/site/**",
         "apps/status/**",
         "packages/ui/**",
@@ -18594,12 +18601,16 @@
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "apps/api/src/modules/alerting/channel-test.ts",
-        "apps/api/src/modules/alerting/channel-test.test.ts"
+        "apps/api/src/modules/alerting/**",
+        "apps/web/src/features/alerting/**",
+        "packages/core/src/notify/sample.ts",
+        "packages/core/src/notify/index.ts",
+        "packages/contracts/src/channels/**"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
-        "the test mail has the same branded HTML as a real alert (tenant template wrapped), text part unchanged, tests"
+        "the test mail has the same branded HTML as a real alert (tenant template wrapped), text part unchanged, tests",
+        "Select a notification event, preview the saved company email template with sample values, and explicitly send the branded example. Preserve the existing test without an event."
       ],
       "evidence": [
         "0f4c8aa1: check-diff OK, gate --base main green 2047 API tests. Fixed test content in brand layout; review tenant template requirement."

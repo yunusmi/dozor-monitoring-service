@@ -18059,7 +18059,7 @@
         "infra/prod/dozor.sh",
         "infra/prod/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "an override compose file (used through dozor.sh, e.g. DOZOR_COMPOSE_OVERRIDE or COMPOSE_FILE) sets a memory limit on every Dozor service and small-RAM settings for postgres, rabbitmq and redis, with a total budget documented",
         "the proxy container (Caddy, fixed address in dozor_front so status trusts it) publishes no ports, joins the external network infra-edge under a unique container_name, serves plain HTTP behind infra-nginx and takes the client address only from infra-edge",
@@ -18067,12 +18067,21 @@
         "README section with the exact one-time steps (server-infra mount, nginx -t in a temporary container, then recreate nginx) and the update flow",
         "docker compose config validates with and without the override"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "caddy validate, compose config with/without override, nginx -t in temp container with server-infra config, override scenarios, check-diff OK; worktree gate GREEN on fc378232"
+      ],
+      "review": "reviewer opus r1 CHANGES_REQUESTED (5 items), r2 APPROVE 2026-12-24",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T10:01:11.262Z"
+      "claimedAt": "2026-12-24T10:01:11.262Z",
+      "verification": {
+        "gate": null,
+        "waived": "infra-only change; prod compose check needs a filled environment, run on the server during deploy",
+        "review": "reviewer opus r1 CHANGES_REQUESTED (5 items), r2 APPROVE 2026-12-24",
+        "skipped": [],
+        "at": "2026-12-24T11:09:54.093Z"
+      }
     },
     {
       "id": "T-477",

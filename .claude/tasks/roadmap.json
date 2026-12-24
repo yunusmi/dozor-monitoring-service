@@ -7558,7 +7558,7 @@
         "scripts/operator/**",
         "packages/contracts/src/contract.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a user with any company role or an API token gets not_found on every admin route",
         "every admin action lands in operator_audit_log",

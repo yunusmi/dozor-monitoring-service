@@ -18380,7 +18380,7 @@
         "apps/api/src/modules/auth/core.ts",
         "apps/api/src/modules/public/module.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "codes, invites, password reset, alerts, digest and status mails carry an HTML part with the header and footer by absolute https URL (no base64, no CID)",
         "tenant alert templates stay sanitised and are wrapped, not changed",

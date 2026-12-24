@@ -4,6 +4,7 @@
 import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
 import { parseKeyring } from '@dozor/crypto/keyring';
+import { BRAND_FOOTER_PATH, BRAND_HEADER_PATH } from '@dozor/mailer/layout';
 import { MailerError, type MailMessage, type SendResult } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
 import { createApi } from '../../app/bootstrap.ts';
@@ -15,7 +16,17 @@ import { CHANNEL_TEST_MAIL, ProductionChannelTester, TEST_ERRORS, type TestResul
 import { processChannelTestMailSlots } from '../alerting/module.ts';
 import { authSettingsFromEnv, PROCESS_MAILER_SLOTS as AUTH_PROCESS_MAILER_SLOTS } from '../auth/settings.ts';
 import { defineMailModule, mailerConfig, PROCESS_MAILER_SLOTS } from '../mail/mailer.ts';
-import { type AnySubscriptionMail, DROP_LOG_MS, HOUR_MS, MAIL_QUEUE, QUEUE_WAIT_MS, SmtpSubscriptionMailer, type SubscriptionMailer } from './mail.ts';
+import {
+  type AnySubscriptionMail,
+  DROP_LOG_MS,
+  HOUR_MS,
+  MAIL_QUEUE,
+  QUEUE_WAIT_MS,
+  renderSubscriptionHtml,
+  renderSubscriptionMail,
+  SmtpSubscriptionMailer,
+  type SubscriptionMailer,
+} from './mail.ts';
 import { processPublicSettings, publicModule } from './module.ts';
 import { SUBSCRIPTION_MAILER } from './public.controller.ts';
 import {
@@ -525,5 +536,46 @@ describe('drop lines (T-439)', () => {
     expect(all).not.toContain('@');
     expect(all).not.toContain('example');
     expect(all).not.toContain('Acme');
+  });
+});
+
+describe('T-485: the branded HTML part of subscription mail', () => {
+  const BRAND = 'https://app.dozor.example';
+  const HOSTILE = '<img src=x onerror=alert(1)>&"';
+
+  it('confirm and manage: the brand images on PUBLIC_URL, the page name escaped, the links links, the text unchanged', async () => {
+    const fake = fakeMailer();
+    const mailer = new SmtpSubscriptionMailer(fake.transport, logs().logger, { limits: { slots: 2, perHour: 100 }, now: () => 0, brandOrigin: BRAND });
+    const mails = [
+      { ...confirm(), pageName: HOSTILE },
+      { ...manage(), pageName: HOSTILE },
+    ];
+    for (const mail of mails) mailer.send(mail);
+    expect(fake.sent).toHaveLength(2);
+    for (const [index, mail] of mails.entries()) {
+      const sent = fake.sent[index];
+      expect(sent?.text).toBe(renderSubscriptionMail(mail).text);
+      const html = sent?.html ?? '';
+      expect(html).toContain(`<img src="${BRAND}${BRAND_HEADER_PATH}" width="600" height="100" alt="Dozor"`);
+      expect(html).toContain(`<img src="${BRAND}${BRAND_FOOTER_PATH}" width="18" height="18" alt=""`);
+      expect(html.match(/<img /g)).toHaveLength(2);
+      expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;&amp;&quot;');
+      expect(html).not.toContain('<img src=x');
+      expect(html).toContain(`<a href="${mail.unsubscribeUrl}"`);
+      expect(html).toContain('<html lang="ru">');
+    }
+    fake.finish();
+    fake.finish();
+    await flush();
+  });
+
+  it('without PUBLIC_URL the mail is plain text only, as before', async () => {
+    const fake = fakeMailer();
+    const mailer = new SmtpSubscriptionMailer(fake.transport, logs().logger, { limits: { slots: 2, perHour: 100 }, now: () => 0 });
+    mailer.send(confirm());
+    expect(fake.sent[0]?.html).toBeUndefined();
+    expect(renderSubscriptionHtml(confirm(), null)).toBeUndefined();
+    fake.finish();
+    await flush();
   });
 });

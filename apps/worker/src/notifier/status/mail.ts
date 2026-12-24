@@ -20,10 +20,11 @@
 import { webhookCanonicalString } from '@dozor/core/notify';
 import { signWebhook } from '@dozor/crypto/hmac';
 import { type Keyring, type StatusWebhookRef, statusWebhookSecret, statusWebhookSecrets } from '@dozor/crypto/keyring';
+import { brandedTextHtml } from '@dozor/mailer/layout';
 import type { Mailer } from '@dozor/mailer/mailer';
 import type { Logger } from '../../logger.ts';
 import type { DeliveryOutcome, StatusHandler, TakenStatusRow } from '../core/consumer.ts';
-import { SCOPE_TIMEOUT_MS, WEBHOOK_TIMEOUT_MS } from '../core/params.ts';
+import { EMAIL_BODY_LIMIT, SCOPE_TIMEOUT_MS, WEBHOOK_TIMEOUT_MS } from '../core/params.ts';
 import type { Query, TenantRunner } from '../core/rows.ts';
 import { mailOutcome, messageIdOf } from '../email/email.ts';
 import { callTelegram, chatProblemOf, type TelegramFetch, type TelegramResult, TELEGRAM_TIMEOUT_MS } from '../telegram/api.ts';
@@ -62,6 +63,11 @@ export interface StatusMailOptions {
   readonly mailer?: Pick<Mailer, 'send'>;
   /** Domain of the Message-IDs, as for every mail of the notifier (NOTIFIER_MESSAGE_ID_DOMAIN); needed with `mailer`. */
   readonly messageIdDomain?: string;
+  /**
+   * T-485: PUBLIC_URL of the web app (not STATUS_PUBLIC_URL), the origin of the brand images of the HTML part of a mail; absent or null:
+   * plain text only.
+   */
+  readonly brandOrigin?: string | null;
   /** T-381: Telegram subscribers; absent or null: their rows are retried for an instance that has the shared bot. */
   readonly telegram?: StatusTelegramSender | null;
   /** T-381: webhook subscribers; absent or null: their rows are retried for an instance that has the webhook settings. */
@@ -157,7 +163,10 @@ export class StatusMailSender implements StatusHandler {
     const domain = this.#o.messageIdDomain;
     if (mailer === undefined || domain === undefined) return { kind: 'retry', reason: 'status.no_sender_email' };
     try {
-      await mailer.send({ to: send.to, subject: send.texts.subject, text: send.texts.text, messageId: messageIdOf(row.id, domain), kind: 'notification' }, { signal });
+      const { subject, text: body } = send.texts;
+      // T-485: the page has no language of its own yet, the text is Russian first
+      const html = brandedTextHtml({ origin: this.#o.brandOrigin, lang: 'ru', title: subject, text: body, maxBytes: EMAIL_BODY_LIMIT });
+      await mailer.send({ to: send.to, subject, text: body, ...(html === undefined ? {} : { html }), messageId: messageIdOf(row.id, domain), kind: 'notification' }, { signal });
       return { kind: 'sent' };
     } catch (error) {
       return mailOutcome(error);

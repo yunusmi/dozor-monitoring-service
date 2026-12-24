@@ -11,6 +11,7 @@ const ERROR_CODE_SET: Readonly<Record<AdminApiErrorCode, true>> = {
   invalid_response: true,
   invalid_request: true,
   invalid_state: true,
+  conflict: true,
   rate_limited: true,
 };
 const ERROR_CODES = Object.keys(ERROR_CODE_SET);

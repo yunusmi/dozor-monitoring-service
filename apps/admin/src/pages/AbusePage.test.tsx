@@ -49,6 +49,33 @@ describe('abuse and limits: reading', () => {
     expect(within(scanner).getByRole('button', { name: `Отметить компанию ${SCANNER}: много компаний с одного адреса` })).toBeTruthy();
   });
 
+  it('flags the server did not name are a warning only: no Mark action for the panel-made signals_invalid', async () => {
+    const other = FAKE_ORG.potok;
+    const row = (org_id: string, flags: unknown) => ({ org_id, created_at: '2026-12-24T09:00:00Z', address_known: true, companies_from_address: 1, checks_in_first_window: 1, refused_targets: null, flags });
+    await openAbuse(
+      createFakeAdminApi({
+        openFlags: [],
+        signups: { items: [row(SCANNER, ['port_scan', 'new_flag']), row(other, undefined)], next_cursor: null, thresholds: {} },
+      }),
+    );
+    const signups = await signupsTable();
+    const scanner = within(signups).getByText(SCANNER).closest('tr');
+    const missing = within(signups).getByText(other).closest('tr');
+    if (scanner === null || missing === null) throw new Error('rows missing');
+    expect(scanner.textContent).toContain('подозрение: сигналы не прочитаны');
+    expect(within(scanner).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([`Отметить компанию ${SCANNER}: сканер`]);
+    expect(missing.textContent).toContain('подозрение: сигналы не прочитаны');
+    expect(missing.textContent).not.toContain('нет');
+    expect(within(missing).queryByRole('button')).toBeNull();
+  });
+
+  it('the server\'s own signals_invalid stays a flag that can be marked', async () => {
+    const row = { org_id: SCANNER, created_at: '2026-12-24T09:00:00Z', address_known: true, companies_from_address: 1, checks_in_first_window: 1, refused_targets: null, flags: ['signals_invalid'] };
+    await openAbuse(createFakeAdminApi({ openFlags: [], signups: { items: [row], next_cursor: null, thresholds: {} } }));
+    await signupsTable();
+    expect(screen.getByRole('button', { name: `Отметить компанию ${SCANNER}: сигналы не прочитаны` })).toBeTruthy();
+  });
+
   it('no open flags and no sign-ups: quiet lines, no tables', async () => {
     await openAbuse(createFakeAdminApi({ openFlags: [], signups: { items: [], next_cursor: null, thresholds: {} } }));
     expect(await screen.findByText('Открытых флагов нет.')).toBeTruthy();
@@ -185,6 +212,65 @@ describe('abuse and limits: changes are confirmed first', () => {
     fireEvent.click(screen.getByRole('button', { name: `Отметить компанию ${SCANNER}: много компаний с одного адреса` }));
     const again = await screen.findByRole('alertdialog');
     expect(within(again).queryByRole('alert')).toBeNull();
+  });
+
+  it('clear + 409 conflict (raced writes): "the state changed, lists read again, may repeat", and the lists are read again', async () => {
+    for (const code of ['conflict', 'invalid_state'] as const) {
+      const api = createFakeAdminApi();
+      const reads = vi.spyOn(api, 'abuseFlags');
+      await openAbuse({ ...api, clearFlag: () => Promise.reject(new AdminApiError(code)) });
+      await openTable();
+      const before = reads.mock.calls.length;
+      fireEvent.click(screen.getByRole('button', { name: `Снять флаг «сканер» с компании ${SCANNER}` }));
+      const dialog = await screen.findByRole('alertdialog');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Снять флаг' }));
+      const alert = await within(dialog).findByRole('alert');
+      expect(alert.textContent, code).toBe('Состояние флага успело измениться. Списки прочитаны заново: проверьте их и при необходимости повторите.');
+      expect(alert.textContent).not.toContain('другой оператор');
+      await waitFor(() => {
+        expect(reads.mock.calls.length).toBeGreaterThan(before);
+      });
+      cleanup();
+    }
+  });
+
+  it('set + 409 conflict is the neutral wording; only set + invalid_state says it is final', async () => {
+    await openAbuse({ ...createFakeAdminApi(), setFlag: () => Promise.reject(new AdminApiError('conflict')) });
+    await signupsTable();
+    fireEvent.click(screen.getByRole('button', { name: `Отметить компанию ${SCANNER}: много компаний с одного адреса` }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Отметить' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'Состояние флага успело измениться. Списки прочитаны заново: проверьте их и при необходимости повторите.',
+    );
+  });
+
+  it('while a change is in flight the dialog cannot be closed (Cancel, Escape) and no second request starts', async () => {
+    const api = createFakeAdminApi();
+    let release: (() => void) | undefined;
+    const set = vi.fn(() => new Promise<unknown>((resolve) => { release = () => { resolve({}); }; }));
+    await openAbuse({ ...api, setFlag: set });
+    await signupsTable();
+    const mark = (): void => {
+      fireEvent.click(screen.getByRole('button', { name: `Отметить компанию ${SCANNER}: много компаний с одного адреса` }));
+    };
+    mark();
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Отметить' }));
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'Отмена' }).hasAttribute('disabled')).toBe(true);
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Отметить' }));
+    expect(set).toHaveBeenCalledTimes(1);
+    release?.();
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+    expect(set).toHaveBeenCalledTimes(1);
   });
 
   it('a change without an answer may have been applied: it says so and reads the lists again', async () => {

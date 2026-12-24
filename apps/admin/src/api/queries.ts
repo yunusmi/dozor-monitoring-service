@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData, type UseQueryResult } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { useSession } from '../auth/Session';
 import { normalizeCompanies, normalizeHealth, normalizeOpenFlags, normalizeSignups } from './normalize';
@@ -26,12 +26,31 @@ function need(credential: string | null): string {
 }
 
 /**
- * The cursor of the next page, or undefined when there is none. A cursor the panel has already asked with is not followed again: a
- * server that answers the same cursor forever would otherwise make "more" loop over the same rows.
+ * The cursor of the next page, or undefined when there is none. A cursor already asked with is never followed again (second line: the
+ * page that carried it has already failed in `checkCursor`).
  */
 export function nextCursor(last: { readonly nextCursor: string | null }, asked: readonly (string | null)[]): string | undefined {
   if (last.nextCursor === null || asked.includes(last.nextCursor)) return undefined;
   return last.nextCursor;
+}
+
+/**
+ * The cursors asked with up to and including `param`: on "more" the ones of the pages so far and `param`; on a refetch of page i the
+ * ones of pages 0..i (the cursor of page i+1 is legitimately the next one).
+ */
+export function cursorsUpTo(pageParams: readonly (string | null)[] | undefined, param: string | null): (string | null)[] {
+  const params = pageParams ?? [];
+  const at = params.indexOf(param);
+  return at === -1 ? [...params, param] : params.slice(0, at + 1);
+}
+
+/**
+ * A page whose `next_cursor` is one already asked with would make "more" loop over the same rows: the answer is wrong, so the page is
+ * refused (fail closed), not quietly taken as the last one.
+ */
+export function checkCursor<P extends { readonly nextCursor: string | null }>(page: P, asked: readonly (string | null)[]): P {
+  if (page.nextCursor !== null && asked.includes(page.nextCursor)) throw new AdminApiError('invalid_response');
+  return page;
 }
 
 export function useHealth(): UseQueryResult<HealthSnapshot> {
@@ -49,12 +68,17 @@ export function useHealth(): UseQueryResult<HealthSnapshot> {
 /** Companies of a region, page by page (GET /companies; `next_cursor`). */
 export function useCompanies(region: RegionFilter) {
   const { api, credential } = useSession();
+  const client = useQueryClient();
+  const queryKey = ['admin', 'companies', region];
   const query = useInfiniteQuery({
-    queryKey: ['admin', 'companies', region],
+    queryKey,
     enabled: credential !== null,
     initialPageParam: null as string | null,
-    queryFn: async ({ signal, pageParam }) =>
-      normalizeCompanies(await api.companies({ credential: need(credential), signal }, { region, cursor: pageParam, limit: PAGE_SIZE })),
+    queryFn: async ({ signal, pageParam }) => {
+      const asked = cursorsUpTo(client.getQueryData<InfiniteData<unknown, string | null>>(queryKey)?.pageParams, pageParam);
+      const raw = await api.companies({ credential: need(credential), signal }, { region, cursor: pageParam, limit: PAGE_SIZE });
+      return checkCursor(normalizeCompanies(raw), asked);
+    },
     getNextPageParam: (last, _pages, _param, asked) => nextCursor(last, asked),
   });
   useEndSessionOnRejection(query);
@@ -79,11 +103,17 @@ export function useTotals(): UseQueryResult<PlatformTotals> {
 
 export function useSignups() {
   const { api, credential } = useSession();
+  const client = useQueryClient();
+  const queryKey = ['admin', 'signups'];
   const query = useInfiniteQuery({
-    queryKey: ['admin', 'signups'],
+    queryKey,
     enabled: credential !== null,
     initialPageParam: null as string | null,
-    queryFn: async ({ signal, pageParam }) => normalizeSignups(await api.signups({ credential: need(credential), signal }, { cursor: pageParam, limit: PAGE_SIZE })),
+    queryFn: async ({ signal, pageParam }) => {
+      const asked = cursorsUpTo(client.getQueryData<InfiniteData<unknown, string | null>>(queryKey)?.pageParams, pageParam);
+      const raw = await api.signups({ credential: need(credential), signal }, { cursor: pageParam, limit: PAGE_SIZE });
+      return checkCursor(normalizeSignups(raw), asked);
+    },
     getNextPageParam: (last, _pages, _param, asked) => nextCursor(last, asked),
   });
   useEndSessionOnRejection(query);

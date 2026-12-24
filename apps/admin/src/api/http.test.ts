@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FAKE_ORG } from './fake';
-import { codeOfStatus, createHttpAdminApi, MAX_ANSWER_CHARS } from './http';
+import { codeOfStatus, conflictCode, createHttpAdminApi, MAX_ANSWER_CHARS } from './http';
 import { AdminApiError, type AdminApiErrorCode, type SignupFlag } from './types';
 
 const KEY = `dz_op_${'A'.repeat(43)}`;
@@ -122,7 +122,7 @@ describe('answers and errors', () => {
     expect(codeOfStatus(401)).toBe('unauthenticated');
     expect(codeOfStatus(404)).toBe('not_found');
     expect(codeOfStatus(403)).toBe('not_found');
-    expect(codeOfStatus(409)).toBe('invalid_state');
+    expect(codeOfStatus(409)).toBe('conflict');
     expect(codeOfStatus(429)).toBe('rate_limited');
     expect(codeOfStatus(400)).toBe('invalid_request');
     expect(codeOfStatus(422)).toBe('invalid_request');
@@ -134,7 +134,6 @@ describe('answers and errors', () => {
       [401, { error: { code: 'unauthenticated', message: 'x' } }, 'unauthenticated'],
       [404, { error: { code: 'not_found', message: 'x' } }, 'not_found'],
       [503, { error: { code: 'unavailable', message: 'x' } }, 'unavailable'],
-      [409, { error: { code: 'invalid_state', message: 'x' } }, 'invalid_state'],
       [500, 'not json', 'unavailable'],
       // A proxy page that claims success in its body is still a failure.
       [502, { ok: true }, 'unavailable'],
@@ -142,6 +141,40 @@ describe('answers and errors', () => {
     for (const [status, body, code] of cases) {
       const api = createHttpAdminApi({ fetch: stub(() => json(body, status)).fetch });
       expect(await codeOf(api.health({ credential: KEY })), String(status)).toBe(code);
+    }
+  });
+
+  it('409: set + invalid_state (a flag another operator cleared) is final; clear + conflict (raced writes) is the neutral one', async () => {
+    const answer = (code: string) => () => json({ error: { code, message: 'the flag was cleared by another operator <b>x</b>' } }, 409);
+    const set = createHttpAdminApi({ fetch: stub(answer('invalid_state')).fetch });
+    expect(await codeOf(set.setFlag({ credential: KEY }, { org: ORG, flag: 'port_scan' }))).toBe('invalid_state');
+    const clear = createHttpAdminApi({ fetch: stub(answer('conflict')).fetch });
+    expect(await codeOf(clear.clearFlag({ credential: KEY }, { org: ORG, flag: 'port_scan' }))).toBe('conflict');
+    const setRaced = createHttpAdminApi({ fetch: stub(answer('conflict')).fetch });
+    expect(await codeOf(setRaced.setFlag({ credential: KEY }, { org: ORG, flag: 'port_scan' }))).toBe('conflict');
+  });
+
+  it('409: the code is read against a closed list; anything else is the neutral conflict; the message is never kept', async () => {
+    const bodies = ['', 'not json', '{"error":{"code":"idempotency_conflict","message":"m"}}', '{"error":"invalid_state"}', '{"code":"invalid_state"}', `{"error":{"code":"invalid_state","pad":"${'x'.repeat(20_000)}"}}`];
+    for (const body of bodies) {
+      const api = createHttpAdminApi({ fetch: stub(() => new Response(body, { status: 409 })).fetch });
+      expect(await codeOf(api.setFlag({ credential: KEY }, { org: ORG, flag: 'port_scan' })), body.slice(0, 40)).toBe('conflict');
+    }
+    expect(conflictCode('{"error":{"code":"invalid_state","message":"secret text"}}')).toBe('invalid_state');
+    try {
+      await createHttpAdminApi({ fetch: stub(() => json({ error: { code: 'invalid_state', message: 'secret text' } }, 409)).fetch }).health({ credential: KEY });
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toMatchObject({ code: 'invalid_state' });
+      expect(String(error)).not.toContain('secret text');
+      expect(JSON.stringify(error)).not.toContain('secret text');
+    }
+  });
+
+  it('only a 409 body is read: a 404 or 503 body claiming invalid_state does not change its code', async () => {
+    for (const status of [404, 503]) {
+      const api = createHttpAdminApi({ fetch: stub(() => json({ error: { code: 'invalid_state', message: 'x' } }, status)).fetch });
+      expect(await codeOf(api.health({ credential: KEY }))).toBe(codeOfStatus(status));
     }
   });
 

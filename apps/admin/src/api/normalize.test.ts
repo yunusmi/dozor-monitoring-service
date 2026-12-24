@@ -15,6 +15,8 @@ const invalid = (fn: () => unknown): void => {
 const health = (components: unknown, extra: object = {}): unknown => ({ state: 'ok', components, unmonitored: [], checked_at: '2026-12-24T09:00:00.000Z', ...extra });
 const page = (companies: unknown, extra: object = {}): unknown => ({ totals: FAKE_TOTALS, companies, next_cursor: null, window_days: 30, ...extra });
 const ORG = FAKE_ORG.padel;
+const X = '0b6f2c1e-2222-4a8e-9a51-000000000001';
+const uid = (i: number): string => `0b6f2c1e-3333-4a8e-9a51-${String(i).padStart(12, '0')}`;
 
 describe('worstState', () => {
   it('ranks down > unknown > degraded > ok', () => {
@@ -174,23 +176,23 @@ describe('normalizeCompanies (CompaniesResponse of the contract)', () => {
   });
 
   it('the old assumed names are not read: incidents30d, inactive_30d', () => {
-    const [row] = normalizeCompanies(page([{ id: 'x', name: 'X', incidents30d: 4, state: 'inactive_30d', flags: [] }])).companies;
+    const [row] = normalizeCompanies(page([{ id: X, name: 'X', incidents30d: 4, state: 'inactive_30d', flags: [] }])).companies;
     expect(row).toMatchObject({ incidents: null, state: 'unknown' });
   });
 
   it('a count we cannot read is null, never 0', () => {
-    const row = { id: 'x', name: 'X', checks: NaN, members: -1, incidents: 1.5, alerts: '3', region: 'mars', state: 'weird', deleting: 'no' };
+    const row = { id: X, name: 'X', checks: NaN, members: -1, incidents: 1.5, alerts: '3', region: 'mars', state: 'weird', deleting: 'no' };
     const [company] = normalizeCompanies(page([row])).companies;
     expect(company).toMatchObject({ checks: null, members: null, incidents: null, alerts: null, region: null, state: 'unknown', deleting: null });
   });
 
   it('zero is a real zero', () => {
-    const [company] = normalizeCompanies(page([{ id: 'x', name: 'X', checks: 0, members: 0, incidents: 0, alerts: 0 }])).companies;
+    const [company] = normalizeCompanies(page([{ id: X, name: 'X', checks: 0, members: 0, incidents: 0, alerts: 0 }])).companies;
     expect(company).toMatchObject({ checks: 0, members: 0, incidents: 0, alerts: 0 });
   });
 
   it('an unknown or malformed flag is shown as the generic mark, never as clean', () => {
-    const flagsOf = (flags: unknown): unknown => normalizeCompanies(page([{ id: 'x', name: 'X', flags }])).companies[0]?.flags;
+    const flagsOf = (flags: unknown): unknown => normalizeCompanies(page([{ id: X, name: 'X', flags }])).companies[0]?.flags;
     expect(flagsOf(['port_scan', 'new_flag'])).toEqual(['port_scan', 'signals_invalid']);
     expect(flagsOf('port_scan')).toEqual(['signals_invalid']);
     expect(flagsOf(['port_scan', 'port_scan'])).toEqual(['port_scan']);
@@ -202,7 +204,7 @@ describe('normalizeCompanies (CompaniesResponse of the contract)', () => {
 
   it('copies known aggregates only: details of checks do not pass through', () => {
     const [company] = normalizeCompanies(
-      page([{ id: 'x', name: 'X', checks: 3, checkList: [{ url: 'https://secret.example' }], address: '10.1.2.3', owner: 'a@b.c', last_seen_at: '2026-01-01T00:00:00Z' }]),
+      page([{ id: X, name: 'X', checks: 3, checkList: [{ url: 'https://secret.example' }], address: '10.1.2.3', owner: 'a@b.c', last_seen_at: '2026-01-01T00:00:00Z' }]),
     ).companies;
     expect(JSON.stringify(company)).not.toMatch(/secret|10\.1\.2\.3|a@b\.c/);
     expect(Object.keys(company ?? {}).sort()).toEqual(['alerts', 'checks', 'deleting', 'flags', 'id', 'incidents', 'members', 'name', 'region', 'slug', 'state']);
@@ -212,9 +214,13 @@ describe('normalizeCompanies (CompaniesResponse of the contract)', () => {
     invalid(() => normalizeCompanies(undefined));
     invalid(() => normalizeCompanies(page('x')));
     invalid(() => normalizeCompanies(page([{ name: 'X' }])));
-    invalid(() => normalizeCompanies(page([{ id: 'x' }])));
-    invalid(() => normalizeCompanies(page([{ id: 'x', name: '  ' }])));
-    invalid(() => normalizeCompanies(page([{ id: 'x', name: 'A' }, { id: 'x', name: 'B' }])));
+    invalid(() => normalizeCompanies(page([{ id: X }])));
+    // The id is a uuid like every other id of the operator API.
+    for (const id of ['x', '0', `${X}x`, 5]) invalid(() => normalizeCompanies(page([{ id, name: 'X' }])));
+    invalid(() => normalizeCompanies(page([{ id: X, name: 'A' }, { id: X.toUpperCase(), name: 'B' }])));
+    expect(normalizeCompanies(page([{ id: X.toUpperCase(), name: 'A' }])).companies[0]?.id).toBe(X);
+    invalid(() => normalizeCompanies(page([{ id: X, name: '  ' }])));
+    invalid(() => normalizeCompanies(page([{ id: X, name: 'A' }, { id: X, name: 'B' }])));
   });
 
   it('next_cursor: a uuid or null; missing or anything else is not read as "the last page"', () => {
@@ -224,7 +230,7 @@ describe('normalizeCompanies (CompaniesResponse of the contract)', () => {
   });
 
   it('a page above the server limit is refused; exactly at it passes', () => {
-    const rows = (n: number): unknown[] => Array.from({ length: n }, (_, i) => ({ id: String(i), name: `c${String(i)}`, flags: [] }));
+    const rows = (n: number): unknown[] => Array.from({ length: n }, (_, i) => ({ id: uid(i), name: `c${String(i)}`, flags: [] }));
     expect(normalizeCompanies(page(rows(MAX_PAGE))).companies).toHaveLength(MAX_PAGE);
     invalid(() => normalizeCompanies(page(rows(MAX_PAGE + 1))));
   });
@@ -246,6 +252,7 @@ describe('normalizeSignups (SignupsResponse of the contract)', () => {
       checksInFirstWindow: 200,
       refusedTargets: null,
       flags: ['many_companies_same_address', 'check_burst'],
+      flagsUnreadable: false,
     });
     expect(answer.thresholds).toEqual({ companiesPerAddress: 3, checksInFirstWindow: 100, refusedTargets: 20, firstWindowHours: 1, lookbackDays: 30 });
     expect(answer.nextCursor).toBeNull();
@@ -259,9 +266,23 @@ describe('normalizeSignups (SignupsResponse of the contract)', () => {
 
   it('missing flags are not clean; unreadable counts and thresholds are null', () => {
     const [row] = normalizeSignups({ items: [{ org_id: ORG, checks_in_first_window: -1, refused_targets: 'n/a' }], next_cursor: null, thresholds: { first_window_hours: 0 } }).items;
-    expect(row).toMatchObject({ flags: ['signals_invalid'], checksInFirstWindow: null, refusedTargets: null, addressKnown: null, createdAt: null });
+    expect(row).toMatchObject({ flags: [], flagsUnreadable: true, checksInFirstWindow: null, refusedTargets: null, addressKnown: null, createdAt: null });
     expect(normalizeSignups({ items: [], next_cursor: null, thresholds: { first_window_hours: 0.5 } }).thresholds.firstWindowHours).toBe(0.5);
     expect(normalizeSignups({ items: [], next_cursor: null }).thresholds.lookbackDays).toBeNull();
+  });
+
+  it('flags the server did not name are a warning (flagsUnreadable), never a flag to act on', () => {
+    const flagsOf = (flags: unknown) => {
+      const [row] = normalizeSignups({ items: [{ org_id: ORG, flags }], next_cursor: null, thresholds: {} }).items;
+      return { flags: row?.flags, unreadable: row?.flagsUnreadable };
+    };
+    expect(flagsOf(['port_scan'])).toEqual({ flags: ['port_scan'], unreadable: false });
+    expect(flagsOf([])).toEqual({ flags: [], unreadable: false });
+    // The server's own signals_invalid (malformed signals) is a real flag of the server.
+    expect(flagsOf(['signals_invalid'])).toEqual({ flags: ['signals_invalid'], unreadable: false });
+    expect(flagsOf(['port_scan', 'new_flag'])).toEqual({ flags: ['port_scan'], unreadable: true });
+    for (const flags of [undefined, null, 'port_scan', {}]) expect(flagsOf(flags)).toEqual({ flags: [], unreadable: true });
+    expect(flagsOf(Array.from({ length: 1000 }, () => 'port_scan'))).toEqual({ flags: ['port_scan'], unreadable: true });
   });
 
   it('the list, its bound and the cursor are required', () => {

@@ -29,15 +29,39 @@ export interface HttpAdminApiOptions {
   readonly timeoutMs?: number;
 }
 
-/** The HTTP status of a refused request as the panel's code. The status decides, not the body: a body may be from a proxy. */
+/**
+ * The HTTP status of a refused request as the panel's code. The status decides, not the body: a body may be from a proxy. The one
+ * exception is 409, which the API sends for two different things (see `conflictCode`); by the status alone it is the neutral `conflict`.
+ */
 export function codeOfStatus(status: number): AdminApiErrorCode {
   if (status === 401) return 'unauthenticated';
   // 403 is not an answer of the operator API; for the operator it means the same as 404: this route is not there for this key.
   if (status === 404 || status === 403) return 'not_found';
-  if (status === 409) return 'invalid_state';
+  if (status === 409) return 'conflict';
   if (status === 429) return 'rate_limited';
   if (status === 400 || status === 422) return 'invalid_request';
   return 'unavailable';
+}
+
+/** A 409 body read at most this far (an error body of the API is a few hundred characters). */
+const MAX_ERROR_CHARS = 16_000;
+
+/**
+ * The code of a 409 from its body, against a CLOSED list: `invalid_state` (final: a flag another operator cleared cannot be reopened)
+ * or `conflict` (raced writes: may be repeated). Anything else, an unreadable body included, is the neutral `conflict`. Only `error.code`
+ * is read: the server's message never reaches the screen.
+ */
+export function conflictCode(body: string): 'invalid_state' | 'conflict' {
+  if (body.length > MAX_ERROR_CHARS) return 'conflict';
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return 'conflict';
+  }
+  const error: unknown = typeof parsed === 'object' && parsed !== null ? Reflect.get(parsed, 'error') : undefined;
+  const code: unknown = typeof error === 'object' && error !== null ? Reflect.get(error, 'code') : undefined;
+  return code === 'invalid_state' ? 'invalid_state' : 'conflict';
 }
 
 const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
@@ -108,6 +132,16 @@ export function createHttpAdminApi(options: HttpAdminApiOptions = {}): AdminApi 
         if (callerCancelled && caller !== undefined) throw cancelled(caller);
         if (error instanceof AdminApiError) throw error;
         throw new AdminApiError('unavailable');
+      }
+      if (response.status === 409) {
+        let body = '';
+        try {
+          body = await response.text();
+        } catch {
+          // An unreadable body leaves the neutral `conflict`.
+          body = '';
+        }
+        throw new AdminApiError(conflictCode(body));
       }
       if (!response.ok) throw new AdminApiError(codeOfStatus(response.status));
       if (method === 'DELETE' || response.status === 204) return undefined;

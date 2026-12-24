@@ -141,8 +141,10 @@ export interface SignupSignal {
   readonly checksInFirstWindow: number | null;
   /** Not counted by this installation yet: null, never read as clean. */
   readonly refusedTargets: number | null;
-  /** Computed by the thresholds; a mark for the operator, not stored. */
+  /** The flags the server computed by the thresholds (a mark for the operator, not stored); only these can be marked. */
   readonly flags: readonly SignupFlag[];
+  /** The list of flags could not be read in full: shown as a warning, never as clean, and never offered as an action. */
+  readonly flagsUnreadable: boolean;
 }
 
 export interface SignupThresholds {
@@ -181,7 +183,10 @@ export type AdminApiErrorCode =
   | 'unavailable'
   | 'invalid_response'
   | 'invalid_request'
+  /** 409 `invalid_state`: final (e.g. a flag another operator cleared cannot be reopened). */
   | 'invalid_state'
+  /** 409 `conflict` or any other 409: the state changed meanwhile; may be repeated after a fresh read. */
+  | 'conflict'
   | 'rate_limited';
 
 export class AdminApiError extends Error {

@@ -1,7 +1,7 @@
 import { ArrowClockwise } from '@phosphor-icons/react/dist/ssr/ArrowClockwise';
 import { WarningCircle } from '@phosphor-icons/react/dist/ssr/WarningCircle';
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
 import { Dialog, DialogText } from '@dozor/ui/dialog';
@@ -15,9 +15,14 @@ import { Loading, QueryError } from './QueryError';
 
 const flagKey = (org: string, flag: SignupFlag): string => `${org}/${flag}`;
 
-/** What a refused change means to the operator. A failure without an answer may still have been applied: the lists are read again. */
+/**
+ * What a refused change means to the operator. A failure without an answer may still have been applied, and every outcome reads the
+ * lists again (useFlagChange). Of the two 409s only "set" + `invalid_state` is final (the flag was cleared by another operator and stays
+ * theirs); every other 409 says the state changed and the change may be repeated after a look at the fresh lists.
+ */
 const CHANGE_ERROR: Readonly<Record<ReturnType<typeof errorCode>, MessageKey>> = {
-  invalid_state: 'abuse.error.invalid_state',
+  invalid_state: 'abuse.error.conflict',
+  conflict: 'abuse.error.conflict',
   not_found: 'abuse.error.not_found',
   unavailable: 'abuse.error.unavailable',
   rate_limited: 'common.error.rate_limited',
@@ -25,6 +30,12 @@ const CHANGE_ERROR: Readonly<Record<ReturnType<typeof errorCode>, MessageKey>> =
   invalid_response: 'abuse.error.unavailable',
   unauthenticated: 'common.error.unauthenticated',
 };
+
+export function changeErrorKey(action: FlagChange['action'], error: unknown): MessageKey {
+  const code = errorCode(error);
+  if (action === 'set' && code === 'invalid_state') return 'abuse.error.invalid_state';
+  return CHANGE_ERROR[code];
+}
 
 function Org({ id }: { id: string }) {
   return <code className="adm-mono">{id}</code>;
@@ -119,13 +130,15 @@ function SignupRow({ row, open, onMark }: { row: SignupSignal; open: ReadonlySet
       <Td numeric>{n(row.checksInFirstWindow)}</Td>
       <Td numeric>{row.refusedTargets === null ? t('abuse.notCounted') : number(row.refusedTargets)}</Td>
       <Td>
-        {row.flags.length === 0 ? (
+        {row.flags.length === 0 && !row.flagsUnreadable ? (
           <span className="adm-state">{t('abuse.signals.none')}</span>
         ) : (
           <span className="adm-flag">
             {row.flags.map((f) => (
               <span key={f}>{t(`companies.flag.${f}`)}</span>
             ))}
+            {/* The panel's own warning, not a flag of the server: shown, never offered as an action. */}
+            {row.flagsUnreadable && !row.flags.includes('signals_invalid') && <span>{t('companies.flag.signals_invalid')}</span>}
           </span>
         )}
       </Td>
@@ -218,13 +231,15 @@ function SignupsSection({ open, onMark }: { open: ReadonlySet<string>; onMark: (
 
 function ConfirmChange({ change, mutation, onClose }: { change: FlagChange | null; mutation: ReturnType<typeof useFlagChange>; onClose: () => void }) {
   const { t } = useI18n();
-  // `isPending` comes with the next render; two clicks in one frame would both pass it. The ref holds at once.
+  // `isPending` comes with the next render; two clicks in one frame would both pass it. The ref holds at once. It is released only when
+  // the change settles (http.ts has a time limit, so it always does): while it is in flight the dialog cannot be closed (Cancel and
+  // Escape are off) and no new confirmation can reset the mutation, so a second request for the same flag cannot start.
   const busy = useRef(false);
-  // A reset of the mutation (a new confirmation was asked) drops the callbacks of `mutate`: the ref is released with it.
   const pending = mutation.isPending;
-  useEffect(() => {
-    if (!pending) busy.current = false;
-  }, [pending]);
+  const close = (): void => {
+    if (busy.current || pending) return;
+    onClose();
+  };
   const confirm = (): void => {
     if (change === null || busy.current || mutation.isPending) return;
     busy.current = true;
@@ -239,16 +254,16 @@ function ConfirmChange({ change, mutation, onClose }: { change: FlagChange | nul
   return (
     <Dialog
       open={change !== null}
-      onClose={onClose}
+      onClose={close}
       role="alertdialog"
       dismissOnBackdrop={false}
       title={t(isSet ? 'abuse.confirm.setTitle' : 'abuse.confirm.clearTitle')}
       actions={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" disabled={pending} onClick={close}>
             {t('common.cancel')}
           </Button>
-          <Button variant="primary" loading={mutation.isPending} onClick={confirm}>
+          <Button variant="primary" loading={pending} onClick={confirm}>
             {t(isSet ? 'abuse.confirm.set' : 'abuse.confirm.clear')}
           </Button>
         </>
@@ -265,7 +280,7 @@ function ConfirmChange({ change, mutation, onClose }: { change: FlagChange | nul
           <DialogText>{t('abuse.confirm.audit')}</DialogText>
           {mutation.isError && (
             <p role="alert" className="adm-error">
-              {t(CHANGE_ERROR[errorCode(mutation.error)])}
+              {t(changeErrorKey(change.action, mutation.error))}
             </p>
           )}
         </>
@@ -283,6 +298,8 @@ export function AbusePage() {
   const flags = useOpenFlags();
   const open = new Set((flags.data?.items ?? []).map((item) => flagKey(item.orgId, item.flag)));
   const ask = (next: FlagChange): void => {
+    // Never while a change is in flight: a reset would drop it from view and let the same request start again.
+    if (mutation.isPending) return;
     // A new confirmation starts clean: no error of the previous one.
     mutation.reset();
     setChange(next);

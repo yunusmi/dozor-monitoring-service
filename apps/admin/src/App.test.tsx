@@ -133,7 +133,7 @@ describe('companies (Q5)', () => {
   });
 
   it('unreadable counts are dashes, not zeros', async () => {
-    await signIn(createFakeAdminApi({ companies: { totals: {}, companies: [{ id: 'a', name: 'Alpha', checks: 'many', flags: [] }], next_cursor: null } }));
+    await signIn(createFakeAdminApi({ companies: { totals: {}, companies: [{ id: FAKE_ORG.romashka, name: 'Alpha', checks: 'many', flags: [] }], next_cursor: null } }));
     const row = (await screen.findByText('Alpha')).closest('tr');
     expect(row?.textContent).toContain('—');
     expect(row?.textContent).not.toMatch(/\b0\b/);
@@ -196,17 +196,26 @@ describe('companies (Q5)', () => {
     expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
   });
 
-  it('a server that repeats the same cursor does not make "show more" loop', async () => {
+  it('a server that repeats a cursor already asked with: that page is refused as unreadable, "more" does not loop', async () => {
+    const calls: (string | null | undefined)[] = [];
     const api: AdminApi = {
       ...createFakeAdminApi(),
-      companies: (_request, query) =>
-        Promise.resolve(companiesPage([{ id: query.cursor === null ? 'a' : 'b', name: query.cursor === null ? 'First' : 'Again', flags: [] }], { next_cursor: FAKE_ORG.padel })),
+      companies: (_request, query) => {
+        calls.push(query.cursor);
+        return Promise.resolve(
+          companiesPage([{ id: query.cursor === null ? FAKE_ORG.padel : FAKE_ORG.kinetic, name: query.cursor === null ? 'First' : 'Again', flags: [] }], {
+            next_cursor: FAKE_ORG.padel,
+          }),
+        );
+      },
     };
     await signIn(api);
     await screen.findByText('First');
     fireEvent.click(screen.getByRole('button', { name: 'Показать ещё' }));
-    await screen.findByText('Again');
-    expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
+    expect(await screen.findByText('Ответ сервера не удалось прочитать. Данные не показаны.')).toBeTruthy();
+    expect(screen.queryByText('Again')).toBeNull();
+    expect(screen.getByText('First')).toBeTruthy();
+    expect(calls).toEqual([null, FAKE_ORG.padel]);
   });
 
   it('a company asking for its deletion is tagged', async () => {
@@ -217,7 +226,7 @@ describe('companies (Q5)', () => {
   });
 
   it('a company without a flags field is marked as unreadable, not clean', async () => {
-    await signIn(createFakeAdminApi({ companies: companiesPage([{ id: 'a', name: 'Alpha', state: 'active' }]) }));
+    await signIn(createFakeAdminApi({ companies: companiesPage([{ id: FAKE_ORG.romashka, name: 'Alpha', state: 'active' }]) }));
     const row = (await screen.findByText('Alpha')).closest('tr');
     expect(row?.textContent).toContain('подозрение: сигналы не прочитаны');
   });

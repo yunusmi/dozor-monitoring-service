@@ -152,24 +152,37 @@ export function normalizeTotals(raw: unknown): PlatformTotals {
   };
 }
 
+/**
+ * The flags the server named, and whether the list itself could not be read in full (missing, not a list, a flag this panel does not
+ * know, too long). Unreadable is never "clean": the screen shows a warning for it, but it is not a flag the server gave, so nothing is
+ * offered to act on it.
+ */
+function readFlags(raw: unknown): { readonly known: readonly SignupFlag[]; readonly unreadable: boolean } {
+  if (!Array.isArray(raw)) return { known: [], unreadable: true };
+  const known = new Set<SignupFlag>();
+  let unreadable = raw.length > SIGNUP_FLAGS.length;
+  for (const item of (raw as readonly unknown[]).slice(0, SIGNUP_FLAGS.length + 1)) {
+    const name = oneOf(SIGNUP_FLAGS, item);
+    if (name === null) unreadable = true;
+    else known.add(name);
+  }
+  return { known: [...known], unreadable };
+}
+
+/** For display only: the known flags, and the generic `signals_invalid` mark when the list could not be read in full. */
 function flagsOf(raw: unknown): readonly SignupFlag[] {
-  // No `flags` at all is not "clean": an unknown is shown to the operator (fail closed, like the server's `signals_invalid`).
-  if (!Array.isArray(raw)) return ['signals_invalid'];
-  const flags = new Set<SignupFlag>();
-  // A flag this panel does not know is shown as the generic one: an unknown mark is never read as "clean".
-  for (const item of (raw as readonly unknown[]).slice(0, SIGNUP_FLAGS.length + 1)) flags.add(oneOf(SIGNUP_FLAGS, item) ?? 'signals_invalid');
-  if (raw.length > SIGNUP_FLAGS.length) flags.add('signals_invalid');
-  return [...flags];
+  const { known, unreadable } = readFlags(raw);
+  return unreadable && !known.includes('signals_invalid') ? [...known, 'signals_invalid'] : known;
 }
 
 function company(raw: unknown): CompanySummary | null {
-  const id = text(field(raw, 'id'));
+  const id = field(raw, 'id');
   const name = text(field(raw, 'name'));
-  if (id === null || name === null) return null;
+  if (!isUuid(id) || name === null) return null;
   const region: Region | null = oneOf(REGIONS, field(raw, 'region'));
   const state: CompanyState = oneOf(COMPANY_STATES, field(raw, 'state')) ?? 'unknown';
   return {
-    id,
+    id: id.toLowerCase(),
     name,
     slug: text(field(raw, 'slug')) ?? '',
     region,
@@ -201,6 +214,7 @@ function signup(raw: unknown): SignupSignal | null {
   const orgId = field(raw, 'org_id');
   // The id is what the operator acts on (it goes into a path): without a valid one the row cannot be trusted.
   if (!isUuid(orgId)) return null;
+  const { known, unreadable } = readFlags(field(raw, 'flags'));
   return {
     orgId: orgId.toLowerCase(),
     createdAt: time(field(raw, 'created_at')),
@@ -208,7 +222,8 @@ function signup(raw: unknown): SignupSignal | null {
     companiesFromAddress: count(field(raw, 'companies_from_address')),
     checksInFirstWindow: count(field(raw, 'checks_in_first_window')),
     refusedTargets: count(field(raw, 'refused_targets')),
-    flags: flagsOf(field(raw, 'flags')),
+    flags: known,
+    flagsUnreadable: unreadable,
   };
 }
 

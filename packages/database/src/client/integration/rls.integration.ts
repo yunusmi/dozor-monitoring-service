@@ -330,13 +330,13 @@ describe('tables the app cannot read (T-197)', () => {
   ];
 
   it.each(unreadable)('$table: no SELECT, UPDATE, DELETE or TRUNCATE in any context', async ({ table }) => {
+    // One transaction per statement: a refused statement ends its transaction.
+    const time = table === 'operator_audit_log' ? 'at' : 'created_at';
     for (const settings of contexts()) {
-      await asContext(app, settings, async () => {
-        for (const sql of [`SELECT 1 FROM public.${table}`, `UPDATE public.${table} SET created_at = created_at`, `DELETE FROM public.${table}`, `TRUNCATE public.${table}`]) {
-          const statement = table === 'operator_audit_log' ? sql.replace('created_at = created_at', 'at = at') : sql;
-          expect(await stateOf(() => app.query(statement)), `${table} ${JSON.stringify(settings)}: ${statement}`).toBe('42501');
-        }
-      });
+      for (const sql of [`SELECT 1 FROM public.${table}`, `UPDATE public.${table} SET ${time} = ${time}`, `DELETE FROM public.${table}`, `TRUNCATE public.${table}`]) {
+        const state = await asContext(app, settings, () => stateOf(() => app.query(sql)));
+        expect(state, `${table} ${JSON.stringify(settings)}: ${sql}`).toBe('42501');
+      }
     }
   });
 
@@ -369,16 +369,14 @@ describe('dozor_operator (T-197)', () => {
   it('has no right on any table of a company or an account, in any context', async () => {
     await withClient('dozor_operator', async (operator) => {
       for (const settings of [{}, { 'app.operator_id': a.owner.userId }, { 'app.org_id': a.orgId, 'app.user_id': a.owner.userId }]) {
-        await asContext(operator, settings, async () => {
-          for (const { table } of [...companyTables(), ...unreadable.filter((t) => !operatorTables.includes(t.table))]) {
-            for (const sql of [`SELECT 1 FROM public.${table} LIMIT 1`, `DELETE FROM public.${table}`, `TRUNCATE public.${table}`, `INSERT INTO public.${table} DEFAULT VALUES`]) {
-              expect(await stateOf(() => operator.query(sql)), `${table}: ${sql}`).toBe('42501');
-            }
+        // One transaction per statement: a refused statement ends its transaction.
+        const refused = (sql: string): Promise<string | null> => asContext(operator, settings, () => stateOf(() => operator.query(sql)));
+        for (const { table } of [...companyTables(), ...unreadable.filter((t) => !operatorTables.includes(t.table))]) {
+          for (const sql of [`SELECT 1 FROM public.${table} LIMIT 1`, `DELETE FROM public.${table}`, `TRUNCATE public.${table}`, `INSERT INTO public.${table} DEFAULT VALUES`]) {
+            expect(await refused(sql), `${table}: ${sql}`).toBe('42501');
           }
-          for (const table of Object.keys(ACCESS.withoutRls)) {
-            expect(await stateOf(() => operator.query(`SELECT 1 FROM public."${table}"`)), table).toBe('42501');
-          }
-        });
+        }
+        for (const table of Object.keys(ACCESS.withoutRls)) expect(await refused(`SELECT 1 FROM public."${table}"`), table).toBe('42501');
       }
     });
   });

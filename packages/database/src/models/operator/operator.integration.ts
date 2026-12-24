@@ -120,11 +120,10 @@ async function companyRow(orgId: string, since: Date): Promise<CompanyAggregate 
 describe('who may read what', () => {
   it('the app reads none of the four tables, in no context', async () => {
     for (const settings of [{ 'app.org_id': a.orgId }, { 'app.user_id': a.owner.userId }, { 'app.operator_id': first.id }, { 'app.lookup_hash': first.hash.toString('hex') }]) {
-      await asContext(app, settings, async () => {
-        for (const table of ['operators', 'operator_audit_log', 'abuse_flags', 'org_signups']) {
-          expect(await stateOf(() => app.query(`SELECT 1 FROM public.${table}`)), `${table} ${JSON.stringify(settings)}`).toBe('42501');
-        }
-      });
+      for (const table of ['operators', 'operator_audit_log', 'abuse_flags', 'org_signups']) {
+        const state = await asContext(app, settings, () => stateOf(() => app.query(`SELECT 1 FROM public.${table}`)));
+        expect(state, `${table} ${JSON.stringify(settings)}`).toBe('42501');
+      }
     }
     // Through the product client too: the models of the area exist, the rights do not.
     await expect(db.tenant(a.orgId, ({ models, transaction }) => operatorModel(models).findAll({ transaction }))).rejects.toMatchObject({
@@ -133,11 +132,9 @@ describe('who may read what', () => {
   });
 
   it('dozor_operator reads no table of a company directly, also not through the product client', async () => {
-    await inOperator(first.id, async () => {
-      for (const table of ['orgs', 'memberships', 'users', 'checks', 'incidents', 'audit_log', 'outbox', 'sessions', 'org_signups']) {
-        expect(await stateOf(() => op.query(`SELECT count(*) FROM public.${table}`)), table).toBe('42501');
-      }
-    });
+    for (const table of ['orgs', 'memberships', 'users', 'checks', 'incidents', 'audit_log', 'outbox', 'sessions', 'org_signups']) {
+      expect(await inOperator(first.id, () => stateOf(() => op.query(`SELECT count(*) FROM public.${table}`))), table).toBe('42501');
+    }
     await expect(operators.operator(first.id, ({ models, transaction }) => models.Org.findAll({ transaction }))).rejects.toMatchObject({ code: 'permission_denied' });
     await expect(operators.operator(first.id, ({ models, transaction }) => models.Check.findAll({ transaction }))).rejects.toMatchObject({
       code: 'permission_denied',
@@ -236,33 +233,43 @@ describe('the operator audit log', () => {
 });
 
 describe('abuse flags', () => {
+  /** One committed statement of dozor_operator in the scope of `operatorId` (or none): its SQLSTATE (null when it passed) and row count. */
+  async function committed(operatorId: string | null, sql: string, values: readonly unknown[] = []): Promise<{ state: string | null; rows: number }> {
+    await op.query('BEGIN');
+    try {
+      if (operatorId !== null) await op.query(`SELECT set_config('app.operator_id', $1, true)`, [operatorId]);
+      const result = await op.query(sql, [...values]);
+      await op.query('COMMIT');
+      return { state: null, rows: result.rowCount ?? 0 };
+    } catch (error) {
+      await op.query('ROLLBACK');
+      const code: unknown = typeof error === 'object' && error !== null ? Reflect.get(error, 'code') : undefined;
+      return { state: typeof code === 'string' ? code : 'no-code', rows: 0 };
+    }
+  }
+
   it('are set by any operator, cleared with both columns, and a flag cleared by one operator is not changed by another', async () => {
-    const flag = (orgId: string, name: string) => op.query('INSERT INTO public.abuse_flags (org_id, flag) VALUES ($1, $2)', [orgId, name]);
-    await inOperator(first.id, async () => expect(await stateOf(() => flag(b.orgId, 'check_burst'))).toBeNull());
-    await asContext(op, {}, async () => expect(await stateOf(() => flag(b.orgId, 'port_scan'))).toBe('42501'));
-    await inOperator(first.id, async () => expect(await stateOf(() => flag(b.orgId, 'sanctions'))).toBe('23514'));
-    await inOperator(first.id, async () => expect(await stateOf(() => flag(b.orgId, 'check_burst'))).toBe('23505'));
+    const flag = (who: string | null, name: string) => committed(who, 'INSERT INTO public.abuse_flags (org_id, flag) VALUES ($1, $2)', [b.orgId, name]);
+    expect((await flag(first.id, 'check_burst')).state).toBeNull();
+    expect((await flag(null, 'port_scan')).state).toBe('42501');
+    expect((await flag(first.id, 'sanctions')).state).toBe('23514');
+    expect((await flag(first.id, 'check_burst')).state).toBe('23505');
     // A flag is created open: cleared_by is not granted on INSERT.
-    await inOperator(first.id, async () => {
-      const sql = `INSERT INTO public.abuse_flags (org_id, flag, cleared_at, cleared_by) VALUES ($1, 'port_scan', now(), $2)`;
-      expect(await stateOf(() => op.query(sql, [b.orgId, first.id]))).toBe('42501');
-    });
-    const clear = (who: string, by: string | null) =>
-      inOperator(who, () => stateOf(() => op.query(`UPDATE public.abuse_flags SET cleared_at = now(), cleared_by = $1 WHERE org_id = $2`, [by, b.orgId])));
-    await inOperator(first.id, async () => {
-      expect(await stateOf(() => op.query('UPDATE public.abuse_flags SET cleared_at = now() WHERE org_id = $1', [b.orgId]))).toBe('23514');
-    });
+    const closed = `INSERT INTO public.abuse_flags (org_id, flag, cleared_at, cleared_by) VALUES ($1, 'port_scan', now(), $2)`;
+    expect((await committed(first.id, closed, [b.orgId, first.id])).state).toBe('42501');
+    const set = 'UPDATE public.abuse_flags SET cleared_at = $1, cleared_by = $2 WHERE org_id = $3';
+    expect((await committed(first.id, 'UPDATE public.abuse_flags SET cleared_at = now() WHERE org_id = $1', [b.orgId])).state).toBe('23514');
     // Clearing in the name of another operator: the row would leave what this operator may change.
-    expect(await clear(first.id, second.id)).toBe('42501');
-    expect(await clear(first.id, first.id)).toBeNull();
-    // Cleared by the first operator: the second one does not reach the row.
-    const { rowCount } = await inOperator(second.id, () => op.query('UPDATE public.abuse_flags SET cleared_at = NULL, cleared_by = NULL WHERE org_id = $1', [b.orgId]));
-    expect(rowCount).toBe(0);
-    // The first one may open it again.
-    const reopened = await inOperator(first.id, () => op.query('UPDATE public.abuse_flags SET cleared_at = NULL, cleared_by = NULL WHERE org_id = $1', [b.orgId]));
-    expect(reopened.rowCount).toBe(1);
-    await inOperator(first.id, async () => expect(await stateOf(() => op.query('DELETE FROM public.abuse_flags'))).toBe('42501'));
-    await inOperator(first.id, async () => expect(await stateOf(() => op.query('UPDATE public.abuse_flags SET flag = flag'))).toBe('42501'));
+    expect((await committed(first.id, set, [new Date(), second.id, b.orgId])).state).toBe('42501');
+    expect(await committed(first.id, set, [new Date(), first.id, b.orgId])).toEqual({ state: null, rows: 1 });
+    // Cleared by the first operator: the second one does not reach the row, nor does a scope without an operator.
+    expect(await committed(second.id, set, [null, null, b.orgId])).toEqual({ state: null, rows: 0 });
+    expect(await committed(null, set, [null, null, b.orgId])).toEqual({ state: null, rows: 0 });
+    // The first one may open it again; then anybody may clear it.
+    expect(await committed(first.id, set, [null, null, b.orgId])).toEqual({ state: null, rows: 1 });
+    expect(await committed(second.id, set, [new Date(), second.id, b.orgId])).toEqual({ state: null, rows: 1 });
+    expect((await committed(first.id, 'DELETE FROM public.abuse_flags')).state).toBe('42501');
+    expect((await committed(first.id, 'UPDATE public.abuse_flags SET flag = flag')).state).toBe('42501');
   });
 });
 

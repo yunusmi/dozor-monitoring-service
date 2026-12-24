@@ -133,7 +133,8 @@ table. I and U are for named columns: never `created_at`, `updated_at`, `at`; U 
 | agents | S I U D | S (org_id, id, status, last_seen_at), U (status) |
 | audit_log, account_audit_log | S I | |
 
-Nothing for PUBLIC, no default privileges, no SECURITY DEFINER, no executable function: trigger functions need no EXECUTE. The extensions leave
+Nothing for PUBLIC, no default privileges, no SECURITY DEFINER and no executable function outside the seven aggregates of the operator area
+(below): trigger functions need no EXECUTE. The extensions leave
 326 functions executable by PUBLIC (`src/client/extension-functions.ts`); they belong to the superuser, the owner cannot revoke them. Deletion
 of companies, accounts and most expired rows has no grant yet (T-058, Q-62); the columns it needs have an index on `expires_at`. Expired
 idempotency keys are the exception (T-358, 0004-06): dozor_system may read the key and its expiry and DELETE, and the trigger
@@ -396,6 +397,48 @@ database: the API takes the next one, a collision fails on `incidents_number_key
   `heartbeat_runs` one per signal: nothing deletes them yet; the app has DELETE on both, and the worker or the janitor must prune decided
   rounds behind the cursor and old signals. `outbox` grows by every message and cannot be purged at all: nobody has DELETE on it; the janitor
   needs that right (for sent and dead rows) when T-058 decides its role.
+
+## The operator area (T-197; Q-98, Q-24)
+
+`src/models/operator`: the data of the operator panel (apps/admin, BUSINESS_LOGIC 12, mockups Q4 and Q5). Migrations 0004-24 (tables) and
+0004-25 (aggregates). Two more roles, provisioned outside the migrations (`infra/dev/operator-roles.sql` via `db.sh roles`,
+`infra/prod/postgres/roles.sql`), before 0004-24:
+
+| Role | Attributes | Rights |
+|---|---|---|
+| `dozor_operator` | LOGIN, NO BYPASSRLS | CONNECT, USAGE; the operator tables below; EXECUTE on the seven `stats_*` functions. No right on any table of a company or an account. Client: `createOperatorDatabase` (scope `operator(operatorId)`, context `app.operator_id`; `lookup(credentialHash)`) |
+| `dozor_stats` | NOLOGIN, NO BYPASSRLS, no password | USAGE; owns the seven functions; SELECT of exactly the columns they read (`STATS_READS` of access.ts) through one policy per table, `stats_read FOR SELECT TO dozor_stats USING (true)` |
+
+The only role membership of the product: `dozor_owner` is a member of `dozor_stats` WITH ADMIN FALSE, INHERIT FALSE, SET TRUE. SET is what
+`ALTER FUNCTION ... OWNER TO dozor_stats` needs; with INHERIT FALSE the owner gets none of its rights and none of its policies (tested:
+the owner cannot run an aggregate and still sees nothing under FORCE). dozor_stats has CREATE on the schema only inside the transaction of
+0004-25. The catalog test allows exactly this membership, exactly these functions (`definers` of the area: SECURITY DEFINER, owner
+dozor_stats, EXECUTE for dozor_operator only, `search_path=pg_catalog, pg_temp` and no other setting, body recorded) and exactly these
+policies and columns; anything else is red, an undeclared SECURITY DEFINER function first of all.
+
+| Table | dozor_app | dozor_system | dozor_operator |
+|---|---|---|---|
+| operators | | | S, I (id, name, credential_hash), U (name, credential_hash, disabled_at); no D |
+| operator_audit_log | | | S, I (not `at`); only rows with `operator_id = app.operator_id`; a trigger refuses UPDATE, DELETE, TRUNCATE to everybody |
+| abuse_flags | | | S, I (org_id, flag; created open), U (cleared_at, cleared_by: both or none; only an open flag or one cleared by this operator) |
+| org_signups | I (org_id, ip), tenant; never S | S (org_id, created_at) D, rows older than 90 days only | |
+
+- **operators** is separate from users (Q-24): the credential is stored as its SHA-256 (32 bytes, unique). How an operator signs in, and
+  whether a disabled one is refused, is T-198: the database does not look at `disabled_at`. The policies guard against the wrong scope,
+  not against a stolen password: any id in `app.operator_id` may insert an operator, which is how the first one is made.
+- **operator_audit_log** has no retention and no foreign key on `org_id` (the entry outlives the company).
+- **org_signups** replaces `orgs.created_from_ip` of Q-98: every member may read every column of orgs, so the address has a table of its
+  own. The API writes it with `recordSignup(scope, remote)` in the transaction that creates the company (`signupAddress` maps
+  `::ffff:a.b.c.d` to IPv4; a CHECK refuses the mapped form and networks). Deletion: `deleteExpiredSignups(systemScope, limit)` deletes up
+  to `limit` rows older than 90 days (`SIGNUP_ADDRESS_DAYS`), and the trigger `org_signups_delete_expired_only` refuses dozor_system
+  (42501) any younger row whatever the statement says; a cascade from orgs runs as the owner and is not refused. **Calling it from the
+  janitor of the worker is a separate task**; until then the rows stay.
+- **The aggregates** (`stats.ts`, typed wrappers): `statsTotals`, `statsCompanies` (pages by id, 1 to 500), `statsCheckLoad`,
+  `statsDeliveries`, `statsOutbox`, `statsHealth`, `statsSignupSignals`. They return counts, times, and the id, name, slug, region and
+  creation time of a company; never a person, an address, a check or a payload. The meaning of each number is in the header of
+  0004-25. Not decided by the database and left to the caller (T-198, T-207): which active the panel shows (both measures are given),
+  the thresholds of noisy, inactive and suspicious, the first window of a company. Port scans and the worker's queue depth are not in
+  the database. outbox.payload is the one wide column dozor_stats reads (source and channel of a delivery).
 
 ## Deviations from DATA_MODEL
 

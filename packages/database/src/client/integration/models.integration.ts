@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type pg from 'pg';
 import { ACCESS, COLUMN_VALUES, FILLED_BY_DATABASE } from './areas.ts';
 import { uuidv7 } from '../index.ts';
+import type { CoreModels } from '../../models/core/index.ts';
 import { type App, appDatabase, type Company, connect, createAccount, createCompany, operatorDatabase, randomHash, systemDatabase } from './support.ts';
 
 interface Column {
@@ -44,6 +45,12 @@ afterAll(async () => {
   await db.close();
 });
 
+/** The model of the same name on the instance of another client: a model works only in a scope of its own instance. */
+function sameModel(models: CoreModels, model: ModelStatic<Model>): ModelStatic<Model> {
+  const own = models.User.sequelize?.models[model.name];
+  if (own === undefined) throw new Error(`no model ${model.name}`);
+  return own;
+}
 /** A row in each operator table (T-197), made and read back in the scope of a new operator by dozor_operator. */
 async function operatorRows(table: string, model: ModelStatic<Model>): Promise<Model[]> {
   const operator = operatorDatabase();
@@ -59,10 +66,13 @@ async function operatorRows(table: string, model: ModelStatic<Model>): Promise<M
         company.orgId,
         JSON.stringify({ flag: 'port_scan' }),
       ]);
-      await scope.query('INSERT INTO abuse_flags (org_id, flag) VALUES ($1, $2)', [company.orgId, 'port_scan']);
-      await scope.query('UPDATE abuse_flags SET cleared_at = now(), cleared_by = $1 WHERE org_id = $2', [operatorId, company.orgId]);
+      // one flag per company and name: made once, by the test of its own table
+      if (table === 'abuse_flags') {
+        await scope.query('INSERT INTO abuse_flags (org_id, flag) VALUES ($1, $2)', [company.orgId, 'port_scan']);
+        await scope.query('UPDATE abuse_flags SET cleared_at = now(), cleared_by = $1 WHERE org_id = $2', [operatorId, company.orgId]);
+      }
       const where = table === 'operators' ? { id: operatorId } : table === 'abuse_flags' ? { orgId: company.orgId } : { operatorId };
-      return model.findAll({ where, transaction: scope.transaction });
+      return sameModel(scope.models, model).findAll({ where, transaction: scope.transaction });
     });
   } finally {
     await operator.close();
@@ -186,9 +196,9 @@ describe.each(models)('%s', (_name, model) => {
         // Nobody reads the address but the aggregates of dozor_stats; the janitor reads the two columns it needs.
         const system = systemDatabase();
         try {
-          const seen = await system.system(({ transaction }) => model.findAll({ attributes: ['orgId', 'createdAt'], where: { orgId: company.orgId }, transaction }));
+          const seen = await system.system(({ models: m, transaction }) => sameModel(m, model).findAll({ attributes: ['orgId', 'createdAt'], where: { orgId: company.orgId }, transaction }));
           expect(seen.map((row) => row.get('createdAt'))).toEqual([expect.any(Date)]);
-          await expect(system.system(({ transaction }) => model.findAll({ transaction }))).rejects.toMatchObject({ code: 'permission_denied' });
+          await expect(system.system(({ models: m, transaction }) => sameModel(m, model).findAll({ transaction }))).rejects.toMatchObject({ code: 'permission_denied' });
         } finally {
           await system.close();
         }

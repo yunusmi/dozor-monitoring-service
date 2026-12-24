@@ -1,21 +1,28 @@
 // Swap requests after they were made (T-261): the person asked declines, the person who asked cancels, and a person lists their own
 // requests. Who may do what is core's (declineSwap, cancelSwap): only the person asked declines, only the person who asked cancels, and
 // only while the request is pending and its shift has not started. Nobody else may, an admin neither (owner question, see README).
+// Declining is `swaps.accept` like accepting (Q-58, T-469): the person asked declines also when limited to some environments; any
+// other limited member is refused as before (refuseLimitedOutsider). Cancelling stays `schedules.manage`.
 // Making and accepting a request are in schedules.controller.ts: they change the schedule; declining and cancelling do not.
 import { Controller, Inject } from '@nestjs/common';
 import { cancelSwap, declineSwap, type SwapResult } from '@dozor/core/oncall';
 import { meSwapRequests, swapRequestsCancel, swapRequestsDecline } from '@dozor/contracts/oncall';
 import { Ctx, decodeCursor, type Member, type RequestContext, Route, toPage } from '../../app/index.ts';
-import { memberOf, notFound, tenantOf, viewed } from './access.ts';
+import { memberOf, notFound, refuseLimitedOutsider, tenantOf, viewed } from './access.ts';
 import { swapAnswer } from './rules.ts';
-import type { OnCallStore, Tenant } from './store.ts';
+import type { OnCallStore, SwapRecord, Tenant } from './store.ts';
 import { coreSwapOf, swapOutboxPayload, swapRefusal } from './swaps.ts';
 import { ONCALL_STORE } from './tokens.ts';
 
-type Close = { readonly status: 'declined' | 'cancelled'; readonly decide: (req: ReturnType<typeof coreSwapOf>, actorId: string, now: number) => SwapResult };
+type Close = {
+  readonly status: 'declined' | 'cancelled';
+  readonly decide: (req: ReturnType<typeof coreSwapOf>, actorId: string, now: number) => SwapResult;
+  /** The person who may act on the request: the person asked declines, the person who asked cancels. */
+  readonly party: (req: SwapRecord) => string;
+};
 
-const DECLINE: Close = { status: 'declined', decide: declineSwap };
-const CANCEL: Close = { status: 'cancelled', decide: cancelSwap };
+const DECLINE: Close = { status: 'declined', decide: declineSwap, party: (r) => r.toUserId };
+const CANCEL: Close = { status: 'cancelled', decide: cancelSwap, party: (r) => r.fromUserId };
 
 @Controller()
 export class SwapsController {
@@ -49,6 +56,7 @@ export class SwapsController {
    */
   async #close(ctx: RequestContext, t: Tenant, member: Member, id: string, how: Close): Promise<unknown> {
     const request = await this.store.findSwap(t, id, 'no_key_update');
+    refuseLimitedOutsider(member, request === null ? null : how.party(request));
     if (request === null) throw notFound('swap request');
     const result = how.decide(coreSwapOf(request), member.userId, ctx.now.getTime());
     if (!result.ok) throw swapRefusal(result.error);

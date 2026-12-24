@@ -253,7 +253,7 @@ export class ChecksController {
     const tenant = tenantOf(ctx);
     const envIds = await companyEnvIds(tenant);
     listScope(ctx, envIds);
-    const service = assertSees(ctx, await loadService(tenant, ctx.params.id.toLowerCase()), envIds);
+    const service = await assertSees(ctx, tenant, await loadService(tenant, ctx.params.id.toLowerCase()), envIds, 'checks:write');
     const env = ctx.query.env?.toLowerCase();
     const rows: { view: Record<string, unknown>; shown: ShownCheck }[] = [];
     for (const check of await loadChecksOf(tenant, [service.id])) {
@@ -398,7 +398,7 @@ export class ChecksController {
     if (ctx.body.kind !== 'heartbeat' && subjectToLimits({ kind: ctx.body.kind, runFrom: ctx.body.run_from })) await serialiseCompany(tenant);
     else await shareCompany(tenant);
     const envIds = await companyEnvIds(tenant, true);
-    const service = assertSees(ctx, await loadService(tenant, ctx.params.id.toLowerCase(), 'change'), envIds);
+    const service = await assertSees(ctx, tenant, await loadService(tenant, ctx.params.id.toLowerCase(), 'change'), envIds, 'checks:write');
     if ((await countChecksOf(tenant, service.id)) >= MAX_CHECKS_PER_SERVICE) {
       throw new ApiError('limit_reached', `a service has at most ${String(MAX_CHECKS_PER_SERVICE)} checks`);
     }
@@ -586,7 +586,7 @@ export class ChecksController {
     const envId = draft.env_id.toLowerCase();
     if (!envIds.includes(envId)) throw new ApiError('validation_failed', 'not an environment of this company', { field: 'body.env_id' });
     let service: StoredService | null = null;
-    if (draft.service_id !== undefined) service = assertSees(ctx, await loadService(tenant, draft.service_id.toLowerCase()), envIds);
+    if (draft.service_id !== undefined) service = await assertSees(ctx, tenant, await loadService(tenant, draft.service_id.toLowerCase()), envIds, 'checks:write');
     else if (draft.kind === 'http') throw new ApiError('validation_failed', 'an HTTP check is tested against the address of its service', { field: 'body.service_id' });
     // core rbac.ts: `{ before: 'new', after: draft }`, the draft in the one environment of the run, beside the stored environments of
     // its service (or only that environment for a draft without a service).

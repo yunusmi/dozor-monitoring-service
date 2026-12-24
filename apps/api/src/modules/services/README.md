@@ -122,13 +122,21 @@ against the rules of core, field named), `conflict` (taken name or key, `prod`/`
   only: an API token gets no `summary` whatever its scopes (incident severity and results are not for a write scope, Q-58 open; review
   of T-413). Three statements per page (two for the graph; the 30 days of uptime are not read), whatever the number of services; an incident naming a service outside them costs no read. Archived environments are never shown, so their results and
   incidents count nowhere. Same limit as the overview: at most 1000 open incidents of the environments shown are read (newest first).
-- **Tokens.** `services:write` shows nothing in core (`tokenObjectView`, Q-58 open), but the contract lets the token list services:
-  one service follows the list, objectView over the environments of the token as the pipeline read it again (T-165). Changes use
-  `tokenCanChange` with `loadTokenAccess(..., 'share')`, which locks the membership before the token (T-165 order).
+- **Tokens (T-178, Q-58 answered 2026-12-24).** `services:write` reads the services it may write, within the environments of the
+  token. A list goes by `tokenViewScope`. One service (`serviceView`, `seeService`/`assertSees` with `'services:write'`) is the token row
+  and the CURRENT membership of its creator read again in the transaction (`loadTokenAccess(..., 'none')`; a change route already holds
+  them with the share lock of the pipeline) and core `tokenObjectView(..., 'services:write', ...)`: an expired token, a token without the
+  scope, a creator who lost the role, the environment or the membership see nothing (404). Changes use `tokenCanChange` with
+  `loadTokenAccess(..., 'share')`, which locks the membership before the token (T-165 order). A token never gets `summary`.
+- **Checks routes: interim stand-in.** The checks module calls `assertSees(..., 'checks:write')` for the service of a check (list and
+  create the checks of a service, POST /checks/test). Core shows nothing to `checks:write`, so on those routes only a token sees the
+  service as a viewer with the environments of the token would (`checksRouteStandIn` in `access.ts`, DECISIONS 2026-12-04 / T-032): a
+  checks:write token keeps its checks routes; it never reaches the routes of this module (`insufficient_scope`).
 
 ## Not done here
 
-- Readers outside this module skipping `archived_at`, and the janitor: T-177. Token reads in core: T-178.
+- Readers outside this module skipping `archived_at`, and the janitor: T-177.
+- Core reads for `checks:write` (the parent service of a check): the stand-in of the checks routes above stays until then.
 - An address only an agent may use (`address_via: agent`, Q-39) cannot be set through the API: the contract has no field for it.
 
 ## SSL checks that follow an address (T-200, `ssl-auto.ts`)

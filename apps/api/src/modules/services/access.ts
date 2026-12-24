@@ -1,6 +1,7 @@
-// Who sees and changes a service: a member (ctx.member) or an API token with `services:write` (ctx.principal). Both go through core:
-// viewScope / tokenViewScope for a list, objectView / tokenObjectView for one object, canChange / tokenCanChange for every change,
-// with the environments of the company read in the transaction of the request.
+// Who sees and changes a service: a member (ctx.member) or an API token (ctx.principal). Both go through core: viewScope /
+// tokenViewScope for a list, objectView / tokenObjectView for one object, canChange / tokenCanChange for every change, with the
+// environments of the company read in the transaction of the request. A token sees a service through the scope of the route it calls:
+// `services:write` on the routes of this module, `checks:write` on the routes of the checks module that name a service.
 import {
   canChange,
   type ChangedObject,
@@ -8,6 +9,7 @@ import {
   type ObjectView,
   objectView,
   tokenCanChange,
+  tokenObjectView,
 } from '@dozor/core/config';
 import { ApiError, FoundationError, type RequestContext, tokenViewScope, viewScope } from '../../app/index.ts';
 import { loadTokenAccess } from '../tokens/access.ts';
@@ -15,8 +17,17 @@ import type { StoredService, Tenant } from './store.ts';
 
 const TOKEN_SCOPE = 'services:write';
 
+/**
+ * The token scope of the route a service is seen through. `services:write`: the routes of this module (Q-58, owner 2026-12-24: such a
+ * token reads the services it may write, within its environments). `checks:write`: the routes of the checks module that name the
+ * service of a check (list and create the checks of a service, POST /checks/test).
+ */
+export type ServiceRouteScope = 'services:write' | 'checks:write';
+
 export const notFound = (): ApiError => new ApiError('not_found', 'no such service');
 export const scopeDenied = (): ApiError => new ApiError('env_scope_denied', 'not allowed with access limited to some environments');
+
+const NOT_VISIBLE: ObjectView = Object.freeze({ visible: false, envIds: Object.freeze([]) });
 
 /** The tenant of a company route. */
 export function tenantOf(ctx: RequestContext): Tenant {
@@ -39,16 +50,30 @@ export function listScope(ctx: RequestContext, companyEnvIds: readonly string[])
 export const envIdsOf = (service: StoredService): string[] => service.envs.map((env) => env.envId);
 
 /**
- * What the caller sees of a service (Q-51): `envIds` are the only environments whose data may be shown. A token: core shows nothing to
- * `services:write` (`tokenObjectView`, writes do not imply reads, Q-58 open), yet the contract lets such a token list services; the
- * single object follows the list, with the same rule as for a person over the environments of the token as the pipeline read it
- * again in this transaction (T-165, already narrowed to its creator).
+ * INTERIM STAND-IN of the checks routes (DECISIONS 2026-12-04, T-032): core shows nothing to `checks:write` (`tokenObjectView`, writes do
+ * not imply reads), yet a checks:write token lists and creates the checks of a service, so on those routes it sees the service as a
+ * viewer with the environments of the token would (as the pipeline read them again in this transaction, already narrowed to its
+ * creator; an expired token never gets here). Never used for the routes of this module.
  */
-export function serviceView(ctx: RequestContext, service: StoredService, companyEnvIds: readonly string[]): ObjectView {
+function checksRouteStandIn(envScope: readonly string[] | null, object: { readonly kind: 'service'; readonly envIds: readonly string[] }, companyEnvIds: readonly string[]): ObjectView {
+  return objectView({ role: 'viewer', envScope }, object, companyEnvIds);
+}
+
+/**
+ * What the caller sees of a service (Q-51): `envIds` are the only environments whose data may be shown. A member: objectView. A token on
+ * a route of this module: the token and the CURRENT membership of its creator read again in this transaction (`loadTokenAccess`), then
+ * `tokenObjectView` with `services:write`: an expired token, a token without the scope, one whose creator lost the role or the
+ * environment sees nothing. A token on a checks route: the stand-in above. Anybody else: nothing.
+ */
+export async function serviceView(ctx: RequestContext, tenant: Tenant, service: StoredService, companyEnvIds: readonly string[], via: ServiceRouteScope): Promise<ObjectView> {
   const object = { kind: 'service', envIds: envIdsOf(service) } as const;
   if (ctx.member !== null) return objectView(ctx.member, object, companyEnvIds);
-  if (ctx.principal.kind === 'token') return objectView({ role: 'viewer', envScope: ctx.principal.envScope }, object, companyEnvIds);
-  return { visible: false, envIds: [] };
+  if (ctx.principal.kind !== 'token') return NOT_VISIBLE;
+  if (via === 'checks:write') return checksRouteStandIn(ctx.principal.envScope, object, companyEnvIds);
+  if (via !== TOKEN_SCOPE) return NOT_VISIBLE;
+  // No lock of its own: a change route holds the token and the membership with the share lock of the pipeline already (T-165).
+  const access = await loadTokenAccess(tenant, ctx.principal, 'none');
+  return tokenObjectView(access.token, TOKEN_SCOPE, ctx.now.getTime(), object, companyEnvIds, access.creator);
 }
 
 /**
@@ -85,13 +110,36 @@ export async function assertMayChange(ctx: RequestContext, tenant: Tenant, chang
   throw new ApiError('invalid_state', 'the change would leave the service out of step with its checks or environments');
 }
 
+/** A stored service the caller sees, with what it sees of it. */
+export interface SeenService {
+  readonly service: StoredService;
+  readonly view: ObjectView;
+}
+
 /**
- * A stored service the caller is about to change: a 404 when the caller does not see it (as if it did not exist), so a limited caller
- * learns nothing about services outside its environments.
+ * A stored service the caller is about to read or change: a 404 when the caller does not see it (as if it did not exist), so a limited
+ * caller learns nothing about services outside its environments. `via` is the token scope of the route (see ServiceRouteScope).
  */
-export function assertSees(ctx: RequestContext, service: StoredService | null, companyEnvIds: readonly string[]): StoredService {
+export async function seeService(
+  ctx: RequestContext,
+  tenant: Tenant,
+  service: StoredService | null,
+  companyEnvIds: readonly string[],
+  via: ServiceRouteScope,
+): Promise<SeenService> {
   if (service === null) throw notFound();
-  const view = serviceView(ctx, service, companyEnvIds);
+  const view = await serviceView(ctx, tenant, service, companyEnvIds, via);
   if (!view.visible) throw notFound();
-  return service;
+  return { service, view };
+}
+
+/** `seeService` for a caller that needs only the service. */
+export async function assertSees(
+  ctx: RequestContext,
+  tenant: Tenant,
+  service: StoredService | null,
+  companyEnvIds: readonly string[],
+  via: ServiceRouteScope,
+): Promise<StoredService> {
+  return (await seeService(ctx, tenant, service, companyEnvIds, via)).service;
 }

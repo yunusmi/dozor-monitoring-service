@@ -18233,6 +18233,30 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-482",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Postgres on the shared server stays unhealthy (found during the first deploy, T-476): the override set max_connections=60, postgres/health.sh requires at least 100; raise to 100",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/prod/shared/compose.shared.yml",
+        "infra/prod/README.md"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "postgres healthy on the shared server",
+        "README and comment say 100 and why"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-24T11:20:52.136Z"
     }
   ]
 }

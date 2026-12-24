@@ -16,7 +16,7 @@
 #
 # Memory budget (limits; a small server with 1 vCPU and about 1.7 GB free for Dozor):
 #   service    limit  what fits inside
-#   postgres    448M  shared_buffers 128MB, effective_cache_size 256MB, work_mem 4MB, maintenance_work_mem 32MB, 60 connections
+#   postgres    448M  shared_buffers 128MB, effective_cache_size 256MB, work_mem 4MB, maintenance_work_mem 32MB, 100 connections (health.sh requires at least 100)
 #                     (API 10+10, worker 10+10, migrate, backup, health, rotate-key), 4 TimescaleDB background workers, no parallel
 #                     query, no JIT
 #   rabbitmq    320M  vm_memory_high_watermark.absolute 192MiB (publishers block above it); idle RSS about 135MB
@@ -56,7 +56,7 @@ services:
     command:
       - postgres
       - -c
-      - max_connections=60
+      - max_connections=100
       - -c
       - listen_addresses=*
       - -c

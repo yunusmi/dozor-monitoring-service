@@ -253,7 +253,7 @@ dozor-<служба>-1`. Лимиты меняйте в override вместе с
 
 | Служба | Лимит | Внутри |
 |---|---|---|
-| `postgres` | 448 МиБ | `shared_buffers` 128MB, `effective_cache_size` 256MB, `work_mem` 4MB, `maintenance_work_mem` 32MB, `max_connections` 60, 4 фоновых процесса TimescaleDB, без параллельных запросов и JIT |
+| `postgres` | 448 МиБ | `shared_buffers` 128MB, `effective_cache_size` 256MB, `work_mem` 4MB, `maintenance_work_mem` 32MB, `max_connections` 100, 4 фоновых процесса TimescaleDB, без параллельных запросов и JIT |
 | `rabbitmq` | 320 МиБ | порог `vm_memory_high_watermark.absolute` 192 МиБ (выше него публикация блокируется); в простое ~135 МБ |
 | `redis` | 64 МиБ | `maxmemory` 32mb (`DOZOR_REDIS_MAXMEMORY`, не больше 48mb) и запас на перезапись AOF |
 | `api` | 256 МиБ | `--max-old-space-size=160` |
@@ -270,7 +270,7 @@ dozor-<служба>-1`. Лимиты меняйте в override вместе с
 пока старые api и worker ещё запущены: на эту минуту сумма лимитов около 2,1 ГиБ (1680 + 160 + 320 МиБ). Реально они берут заметно
 меньше своих лимитов, но обновляйте в тихое время.
 
-`max_connections=60` покрывает пулы (API 10 + 10, worker 10 + 10), миграции, копии, healthcheck и `rotate-key`; второй процесс
+`max_connections=100` (меньше нельзя: `postgres/health.sh` требует не меньше 100) покрывает пулы (API 10 + 10, worker 10 + 10), миграции, копии, healthcheck и `rotate-key`; второй процесс
 API или worker на этой базе потребует поднять его и лимит postgres.
 
 **Через сутки после запуска (и после первого обновления) измерьте пики:** лимиты выбраны по замерам в простое, а не под нагрузкой.

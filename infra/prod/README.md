@@ -179,16 +179,20 @@ TLS там у общего контейнера `infra-nginx` (nginx 1.27) из 
 | Файл | Что делает |
 |---|---|
 | `shared/compose.shared.yml` | лимиты памяти всех служб, настройки PostgreSQL, RabbitMQ, Redis и Node.js под малую память, лёгкие healthcheck; `proxy` — мост к `infra-nginx` |
-| `shared/Caddyfile` | Caddy без TLS: оба имени по HTTP на порту 80, `X-Forwarded-For` только от сети `infra-edge` |
+| `shared/Caddyfile` | Caddy без TLS: `app.`, `status.` и лендинг (`DOZOR_SITE_DOMAIN`, профиль `site`) по HTTP на порту 80, `X-Forwarded-For` только от сети `infra-edge` |
 | `shared/rabbitmq-memory.conf` | абсолютный порог памяти RabbitMQ (192 МиБ при лимите 320 МиБ) |
-| `shared/nginx/dozor.conf` | конфиг сайта для `infra-nginx`: `app.dozor.run` и `status.dozor.run` на 443 (TLS, HTTP/2), с 80 — редирект на HTTPS |
+| `shared/nginx/dozor.conf` | конфиг сайта для `infra-nginx`: `app.dozor.run`, `status.dozor.run` и лендинг `dozor.run` на 443 (TLS, HTTP/2), `www.dozor.run` — 301 на `dozor.run`, с 80 — редирект на HTTPS |
 
 ```
 Cloudflare ─▶ infra-nginx :443 (TLS, сеть infra-edge)
                  └─▶ dozor-proxy:80 (Caddy; сети infra-edge и dozor_front, адрес <DOZOR_FRONT_PREFIX>.20)
                         ├─▶ <P>.10:8080 web    ─▶ api:3000   (app.dozor.run: панель, /api/, /public/, /ws, /agent)
-                        └─▶ <P>.11:4321 status ─▶ api:3000   (status.dozor.run)
+                        ├─▶ <P>.11:4321 status ─▶ api:3000   (status.dozor.run)
+                        └─▶ <P>.13:8080 site                 (dozor.run, профиль site)
 ```
+
+Лендинг включается двумя строками в `environment`: `COMPOSE_PROFILES=proxy,site` и `DOZOR_SITE_DOMAIN=dozor.run`. Без профиля Caddy
+отвечает на `dozor.run` 502, без переменной — 421. С `site` постоянные службы занимают по лимитам 1776 МиБ (около 1,73 ГиБ).
 
 Caddy обращается к `web` и `status` по их постоянным адресам в `dozor_front` (`<P>` = `DOZOR_FRONT_PREFIX`), а не по именам: он
 подключён и к `infra-edge`, где у других проектов могут быть свои `web` или `status`, и порядок ответов DNS Docker между сетями не
@@ -214,7 +218,7 @@ Caddy обращается к `web` и `status` по их постоянным �
   соединение до часа без трафика.
 - HSTS: ровно один заголовок `Strict-Transport-Security: max-age=31536000` (без includeSubDomains и preload) — его ставит
   `infra-nginx`, заменяя заголовок приложений. HSTS, включённый в зоне Cloudflare (SSL/TLS → Edge Certificates), добавит второй
-  заголовок: для этих имён держите его выключенным и проверьте ответ (шаг 5).
+  заголовок: для этих имён (`app.`, `status.`, `dozor.run`, `www.`) держите его выключенным и проверьте ответ (шаг 5).
 - Healthcheck `api`, `web` и `status` в override — запрос через bash `/dev/tcp` вместо второго процесса Node.js (`node -e fetch`
   каждые 15 с занимал в том же лимите памяти ещё ~22 МиБ, bash — ~2 МиБ).
 
@@ -339,9 +343,11 @@ rm /tmp/dozor-prod.tgz
 DOZOR_IMAGE_PREFIX=ghcr.io/yunusmi/dozor-
 DOZOR_VERSION=<тег выпуска>
 DOZOR_COMPOSE_OVERRIDE=shared/compose.shared.yml
-COMPOSE_PROFILES=proxy
+COMPOSE_PROFILES=proxy,site
 DOZOR_APP_DOMAIN=app.dozor.run
 DOZOR_STATUS_DOMAIN=status.dozor.run
+# лендинг (профиль site); без него не задавайте
+DOZOR_SITE_DOMAIN=dozor.run
 PUBLIC_URL=https://app.dozor.run
 STATUS_PUBLIC_URL=https://status.dozor.run
 # публичный IP сервера и сети Docker (частные сети и так закрыты встроенным списком; здесь — явно)
@@ -421,7 +427,7 @@ docker ps --filter name=infra-nginx --format '{{.Status}}'     # Up …, чер�
 
 Дальнейшие изменения `dozor.conf` — только по шагу «Обновление файлов» (шаг 1) с `nginx-reload.sh`, без пересоздания.
 
-DNS (`app.dozor.run`, `status.dozor.run` → `<IP сервера>`, проксирование Cloudflare, SSL Full (strict), HSTS зоны выключен) и
+DNS (`app.dozor.run`, `status.dozor.run`, `dozor.run`, `www.dozor.run` → `<IP сервера>`, проксирование Cloudflare, SSL Full (strict), HSTS зоны выключен) и
 адреса в `WATCHDOG_URLS` сторожа server-infra — отдельный шаг владельца.
 
 **5. Проверка напрямую, минуя Cloudflare.**
@@ -436,6 +442,8 @@ curl -sk $R --http1.1 --max-time 5 -o /dev/null -w '%{http_code}\n' -H 'Connecti
   -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' https://app.dozor.run/ws    # не 502/504
 curl -sk --resolve status.dozor.run:443:127.0.0.1 -o /dev/null -w '%{http_code}\n' https://status.dozor.run/ # 404 (своя страница)
 curl -s --resolve app.dozor.run:80:127.0.0.1 -o /dev/null -w '%{http_code}\n' http://app.dozor.run/        # 301
+curl -sk --resolve dozor.run:443:127.0.0.1 -o /dev/null -w '%{http_code}\n' https://dozor.run/               # 200 (лендинг)
+curl -sk --resolve www.dozor.run:443:127.0.0.1 -o /dev/null -w '%{http_code} %{redirect_url}\n' https://www.dozor.run/  # 301 https://dozor.run/
 # heartbeat без зоны limit_req: 150 запросов подряд с одного адреса — один и тот же ответ API на несуществующий токен
 # (обычно 404), без 429 (для сравнения тот же цикл на /public/v1/smoke-check-no-such-page даёт 429 после ~120)
 for i in $(seq 150); do curl -sk $R -o /dev/null -w '%{http_code}\n' https://app.dozor.run/api/v1/heartbeat/smoke-no-such-token; done | sort | uniq -c

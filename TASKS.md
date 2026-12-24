@@ -113,7 +113,6 @@
 | T-204 | Invite links carry the token in the URL fragment (found during T-164): invite mail builds /invite#token=..., InviteAcceptPage reads #token and strips it from history | backend | T-158, T-164 | ⚙️ CONFIGURED |  |  |
 | T-205 | verify-email tells whether the stored password was kept (found during T-164): an explicit outcome in the response instead of the web inferring it | backend | T-162, T-164 | ⚙️ CONFIGURED | reviewer APPROVED r1; contracts 18 files/329, api unit 82 files/1215, auth integration 2 files/41 on dozor_t205a/b, web auth 3 files/140, api+web tsc clean; check-diff OK 15 files |  |
 | T-206 | Admin app shell (found during T-087): apps/admin index.html, vite config mirroring apps/web, CSP and security headers, dev/build scripts | frontend | T-087 | ⚙️ CONFIGURED | admin lint, typecheck, 56/56 tests; build with meta CSP and dist/csp.txt; NODE_ENV=test build refused with no dist; dev server on 5174 served headers; check-diff OK 5 files; DECISIONS row; qa-live sm… |  |
-| T-207 | Operator panel remaining Q5 sections and real API (found during T-087): load, regions and probes, abuse and limits, announcements, admin audit; AdminApi over fetch once T-198 routes exist | frontend | T-087, T-198 | 🔍 IN_REVIEW |  |  |
 | T-208 | Runner exposes its thread count (found during T-191): main.ts takes the pool size from checkRunner instead of computing it again | backend | T-191, T-195 | ⚙️ CONFIGURED | merged main 15595e0: worker 380/380, tsc 0, lint 0; check-diff OK 2 files |  |
 | T-209 | Audited reveal of the heartbeat URL (X5, Q-42; found during T-074): GET /checks/{id}/heartbeat-url decrypts the stored copy, engineer and up, never API tokens, audited; the check read stops returning… | backend | T-074, T-201 | ⚙️ CONFIGURED | review APPROVED (no other path returns the token; RBAC, audit before decrypt, no-store, web keeps the path in state only); contracts 341, api unit 1322, web heartbeat+checks 232, api integration chec… |  |
 | T-210 | Escalation timer started by the worker (found during T-051): worker.ts creates EscalationTimer with Escalator next to RoundSweeper, starts it with the scheduler and stops it on close | backend | T-051, T-191 | ⚙️ CONFIGURED | merged main a18bdd5: worker 380/380, tsc 0, lint 0; integration worker + escalation 20/20 on t210; check-diff OK 4 files |  |
@@ -289,6 +288,9 @@
 | T-485 | Branded HTML wrapper for all Dozor emails (owner 2026-12-24, with T-483): header email-header-1200x200.png width 600 alt Dozor, footer email-footer-mark-36.png width 18, absolute https URL from PUBLI… | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-486 | New Dozor brand on mobile (owner 2026-12-24): Android adaptive launcher icon from the brand SVGs as VectorDrawable, ic_stat_dozor as the small icon of all notifications, login logo VectorDrawable; iO… | mobile |  | 🟡 IN_PROGRESS |  |  |
 | T-487 | oncall integration 'two overrides created at the same instant' fails since T-275 set schedule_overrides.created_at default clock_timestamp() (found during T-469): give the two test inserts the same c… | backend |  | ⬜ TODO |  |  |
+| T-488 | Admin API: regions and probes for the operator panel (found during T-207; Q5 menu 'Регионы и пробы'): GET /api/admin/v1/regions with per-region probe nodes (name, state ok/degraded/down/unknown, last… | backend |  | ⬜ TODO |  |  |
+| T-489 | Admin API: company limits for the operator panel (found during T-207; Q5 'Абузы и лимиты'): GET (and if the spec allows PUT) /api/admin/v1/companies/{org}/limits with the BUSINESS_LOGIC 12 limits and… | backend |  | ⬜ TODO |  |  |
+| T-490 | Admin API: operator audit log for the panel (found during T-207; Q5 'Аудит админов'): GET /api/admin/v1/audit?cursor&limit over operator_audit_log; panel section; also add company name/slug to signup… | backend |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -417,7 +419,7 @@
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 121 — `tasks.mjs render --scope all`
+Closed: 122 — `tasks.mjs render --scope all`
 
 ## Open questions
 

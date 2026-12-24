@@ -7871,7 +7871,7 @@
       "owns": [
         "apps/admin/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "every section reads the real admin routes",
         "the assumed endpoint shapes of T-087 (apps/admin/src/api/types.ts) match T-198 or are corrected",
@@ -7879,12 +7879,21 @@
         "tests",
         "T-198 differences from the T-087 panel assumptions to align (review 2026-12-24): state inactive vs inactive_30d; incidents vs incidents30d; totals names activeCompanies7d, alerts24h, checksPerMinute; next_cursor vs truncated; ?region=all is new (apps/admin/src/api/types.ts:45,56,63-65,72)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "admin vitest 137/137 on merged main (orchestrator); lint/typecheck/build clean (executor); worktree gate GREEN r1; merged afb3eb18"
+      ],
+      "review": "reviewer opus r1 CHANGES_REQUESTED (409 codes + 5 minors), r2 APPROVE 2026-12-24",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-24T10:16:44.129Z"
+      "claimedAt": "2026-12-24T10:16:44.129Z",
+      "verification": {
+        "gate": null,
+        "waived": "admin-only change; main gate red only from the owner's temporary ssh unblock",
+        "review": "reviewer opus r1 CHANGES_REQUESTED (409 codes + 5 minors), r2 APPROVE 2026-12-24",
+        "skipped": [],
+        "at": "2026-12-24T11:52:41.481Z"
+      }
     },
     {
       "id": "T-208",
@@ -18401,6 +18410,84 @@
       "status": "TODO",
       "acceptance": [
         "the test passes on its intent (same instant tie-break) twice in a row"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-488",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Admin API: regions and probes for the operator panel (found during T-207; Q5 menu 'Регионы и пробы'): GET /api/admin/v1/regions with per-region probe nodes (name, state ok/degraded/down/unknown, last_seen_at, version, checks running, queue lag) and the panel section",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/admin/**",
+        "packages/contracts/src/admin/**",
+        "apps/admin/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "route in contracts + api with operator audit",
+        "panel section reads it",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-489",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Admin API: company limits for the operator panel (found during T-207; Q5 'Абузы и лимиты'): GET (and if the spec allows PUT) /api/admin/v1/companies/{org}/limits with the BUSINESS_LOGIC 12 limits and current use; panel sub-section",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/admin/**",
+        "packages/contracts/src/admin/**",
+        "apps/admin/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "route + panel",
+        "audited",
+        "tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-490",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Admin API: operator audit log for the panel (found during T-207; Q5 'Аудит админов'): GET /api/admin/v1/audit?cursor&limit over operator_audit_log; panel section; also add company name/slug to signups and abuse-flags, inactive_days to companies, totals by ?region",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/admin/**",
+        "packages/contracts/src/admin/**",
+        "apps/admin/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "routes and fields in contracts + api",
+        "panel shows names instead of UUIDs",
+        "tests"
       ],
       "evidence": [],
       "review": null,

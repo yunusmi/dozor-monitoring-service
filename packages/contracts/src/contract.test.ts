@@ -17,6 +17,8 @@ const DOMAINS = [
   'common', 'auth', 'me', 'orgs', 'environments', 'services', 'checks', 'secrets', 'agents', 'heartbeat', 'incidents',
   'analytics', 'maintenance', 'oncall', 'policies', 'alerting', 'channels', 'routes', 'templates', 'digest', 'slo',
   'deploys', 'status-pages', 'public', 'imports', 'ws', 'agent-protocol', 'push', 'telegram', 'search',
+  // The operator API (T-198): its list is `adminEndpoints`, not `endpoints`, so the routes of companies checked here never include it.
+  'admin',
 ] as const;
 
 /**

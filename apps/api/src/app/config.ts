@@ -5,6 +5,8 @@
 // RATE_LIMIT_CALLER_PER_MINUTE, CALLER_MAX_IN_FLIGHT, MACHINE_MAX_IN_FLIGHT (limits of ONE process, see rate-limit.ts);
 // AMQP_URL (T-173: the broker of the realtime relay between API processes, the same rule as the worker: amqp:// only on this
 // machine, amqps:// for a remote host). The list with defaults: README.md here and apps/api/.env.example.
+// DATABASE_OPERATOR_URL (T-198, Q-98/Q-24): the operator database (role dozor_operator) of the operator API; unset or empty: the operator
+// routes answer `unavailable`, every other route works. Same TLS rule and DATABASE_CA_FILE as DATABASE_URL, a pool of its own (2).
 import { readFileSync, statSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { type Keyring, KeyringError, parseKeyring } from '@dozor/crypto/keyring';
@@ -19,6 +21,8 @@ export class ConfigError extends Error {
 
 export interface ApiConfig {
   readonly database: DatabaseOptions;
+  /** DATABASE_OPERATOR_URL; null: the server has no operator API (its routes answer `unavailable`). It carries a password: never logged. */
+  readonly operatorDatabase: DatabaseOptions | null;
   readonly keyring: Keyring;
   readonly host: string;
   readonly port: number;
@@ -81,20 +85,34 @@ function databaseCa(path: string): string {
   return pem;
 }
 
-function databaseOptions(url: string, caFile: string | undefined): DatabaseOptions {
+/** The pool of the operator database: a few operators, one short transaction per request. */
+export const OPERATOR_DATABASE_DEFAULTS = { ...DATABASE_DEFAULTS, poolMax: 2, applicationName: 'dozor-api-operator' } as const;
+
+function databaseOptions(
+  url: string,
+  caFile: string | undefined,
+  name = 'DATABASE_URL',
+  defaults: typeof DATABASE_DEFAULTS | typeof OPERATOR_DATABASE_DEFAULTS = DATABASE_DEFAULTS,
+): DatabaseOptions {
   let params: ReturnType<typeof parseDatabaseUrl>;
   try {
     params = parseDatabaseUrl(url);
   } catch (error) {
-    if (error instanceof DatabaseConfigError) throw new ConfigError(`DATABASE_URL: ${error.code}`);
-    throw new ConfigError('DATABASE_URL: invalid');
+    if (error instanceof DatabaseConfigError) throw new ConfigError(`${name}: ${error.code}`);
+    throw new ConfigError(`${name}: invalid`);
   }
   const local = LOCAL_HOSTS.has(params.host);
-  if (caFile === undefined || caFile.trim() === '') return { ...params, ...DATABASE_DEFAULTS, tls: local ? false : {} };
+  if (caFile === undefined || caFile.trim() === '') return { ...params, ...defaults, tls: local ? false : {} };
   // A database of this machine is reached without TLS: an authority for it is a mistake of the deployment, not something to ignore.
   if (local) throw new ConfigError('DATABASE_CA_FILE: only for a remote database (a local one is reached without TLS)');
   // The certificate is still verified (rejectUnauthorized), against this authority instead of the ones of Node.
-  return { ...params, ...DATABASE_DEFAULTS, tls: { ca: databaseCa(caFile.trim()) } };
+  return { ...params, ...defaults, tls: { ca: databaseCa(caFile.trim()) } };
+}
+
+/** DATABASE_OPERATOR_URL, optional (see the top). The role is checked at the start (bootstrap.ts), as for DATABASE_URL. */
+export function operatorDatabaseOptions(url: string | undefined, caFile: string | undefined): DatabaseOptions | null {
+  if (url === undefined || url.trim() === '') return null;
+  return databaseOptions(url, caFile, 'DATABASE_OPERATOR_URL', OPERATOR_DATABASE_DEFAULTS);
 }
 
 /**
@@ -198,6 +216,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): A
   const proxies = trustedProxies(env['TRUSTED_PROXIES']);
   return {
     database: databaseOptions(env['DATABASE_URL'] ?? '', env['DATABASE_CA_FILE']),
+    operatorDatabase: operatorDatabaseOptions(env['DATABASE_OPERATOR_URL'], env['DATABASE_CA_FILE']),
     keyring: keyring(env['ENCRYPTION_KEY'] ?? ''),
     host: listenHost,
     port: port(env['PORT']),

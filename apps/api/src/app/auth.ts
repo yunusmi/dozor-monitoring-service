@@ -2,16 +2,19 @@
 // tokens, the agent gateway, heartbeat, action tokens) recognises one way each. The guard asks them in the order of the descriptor:
 // the first that recognises the request decides. Nothing recognised: `public` lets an anonymous caller in, otherwise 401.
 // A way without an authenticator recognises nothing, so until a module brings it every such endpoint answers 401 (fail closed).
+// The operator (T-198, operator.ts) is no way of this list: a route of the operator API (`route.audience === 'operator'`) is answered
+// by the operator credential alone, and every other route answers a request that carries one `not_found` before any way is asked.
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import { type CanActivate, type ExecutionContext, Inject, Injectable } from '@nestjs/common';
 import type { ApiTokenScope, AUDIT_SOURCES, AuthMethod, Endpoint } from '@dozor/contracts/common';
 import type { TenantScope } from '@dozor/database/client';
 import type { RowLock } from '@dozor/database/models/core';
 import { ApiError, FoundationError } from './errors.ts';
+import { authenticateOperator, carriesOperatorCredential, type OperatorApiDatabase, operatorNotFound, type OperatorPrincipal } from './operator.ts';
 import type { RateLimiter } from './rate-limit.ts';
 import { stateOf } from './request-state.ts';
 import { routeOf } from './route.ts';
-import { type ApiModels, AUTHENTICATORS, CLOCK, type Clock, LIMITERS } from './tokens.ts';
+import { type ApiModels, AUTHENTICATORS, CLOCK, type Clock, LIMITERS, OPERATOR_DATABASE } from './tokens.ts';
 
 /** The audit sources an action token can carry: the channel whose message held it (T-152). */
 export const ACTION_TOKEN_SOURCES = ['push', 'telegram'] as const satisfies readonly (typeof AUDIT_SOURCES)[number][];
@@ -57,6 +60,12 @@ export type Principal =
       /** Where the token was pressed (Q-62 answer 5, T-152): the audit entry of the action carries it. */
       readonly source: ActionTokenSource;
     };
+
+/**
+ * Whoever the guard let in: a principal of the company routes, or the operator (T-198), who is kept out of `Principal` on purpose so
+ * that no handler or module of a company ever has to consider one (it only reaches the operator routes, `OperatorContext`).
+ */
+export type Caller = Principal | OperatorPrincipal;
 
 type AuthKind = Exclude<AuthMethod['kind'], 'public'>;
 
@@ -123,7 +132,7 @@ export function authRequestOf(request: IncomingMessage & { params?: Record<strin
 }
 
 /** The key of a caller for the rate limit; null for an anonymous one (the address limit covers it). */
-export function callerKey(principal: Principal): string | null {
+export function callerKey(principal: Caller): string | null {
   switch (principal.kind) {
     case 'user':
       return `user:${principal.userId}`;
@@ -135,6 +144,8 @@ export function callerKey(principal: Principal): string | null {
       return `path:${principal.objectId}`;
     case 'action_token':
       return `action:${principal.userId}`;
+    case 'operator':
+      return `operator:${principal.operatorId}`;
     default:
       return null;
   }
@@ -167,6 +178,7 @@ export class AuthGuard implements CanActivate {
     @Inject(AUTHENTICATORS) authenticators: readonly Authenticator[],
     @Inject(LIMITERS) private readonly limiters: RequestLimiters,
     @Inject(CLOCK) private readonly clock: Clock,
+    @Inject(OPERATOR_DATABASE) private readonly operators: OperatorApiDatabase | null,
   ) {
     this.#byKind = indexAuthenticators(authenticators);
   }
@@ -178,7 +190,15 @@ export class AuthGuard implements CanActivate {
     if (route === undefined) throw new FoundationError('a handler without @Route');
     const state = stateOf(request);
     state.route = route;
-    const principal = await this.#authenticate(route.endpoint.auth, authRequestOf(request));
+    let principal: Caller;
+    if (route.audience === 'operator') {
+      // The operator API: the operator credential alone; a person, a token or nobody is answered as if the route did not exist.
+      principal = await authenticateOperator(this.operators, request.headers);
+    } else {
+      // A route of a company never sees an operator credential: not offered to any way, answered as if the route did not exist.
+      if (carriesOperatorCredential(request.headers)) throw operatorNotFound();
+      principal = await this.#authenticate(route.endpoint.auth, authRequestOf(request));
+    }
     state.principal = principal;
     const key = callerKey(principal);
     if (key !== null) this.limiters.caller.check(key, this.clock().getTime());

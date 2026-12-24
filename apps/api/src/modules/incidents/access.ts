@@ -70,6 +70,75 @@ export function incidentView(ctx: RequestContext, place: IncidentPlace, companyE
   return { visible: false, envIds: [] };
 }
 
+// ---- The alerted person (T-471; Q-58 answered by the owner 2026-12-24) ----------------------------------------------------------
+
+/**
+ * The person alerted for an incident sees it and acknowledges it, even when it lies outside their environments: a dev-only engineer on
+ * call for a production incident, or an incident whose service has since left their environments (T-017, reading 1).
+ * "Alerted" is a row of incident_pages (T-380): the notifier's fan-out records one per person it planned a personal delivery for (the
+ * first notice, a repeat, an escalation step, a severity raise, the admins page; never a recovery, never a company channel), in the
+ * transaction of the deliveries. It opens, for a member limited to some environments (an unlimited member already sees and changes
+ * every incident; an API token is never paged):
+ *  - seeing the incident whole, with its events and alerts: GET one, the list, the postmortem (`incidents.view`);
+ *  - ALERTED_ACTIONS (`incidents.ack`: the ack and the snooze), asked of core for the same role without the limit;
+ * never another change (resolve, escalate, notes, postmortems): env_scope_denied as for any limited member. The environment of the
+ * incident must be live: an archived one opens nothing (Q-65).
+ */
+export interface AlertedAccessParams {
+  /**
+   * OPEN (reported with T-471). 'rung': only pages whose time has come (`at` <= the instant of the request; quiet hours move a page of a
+   * warning later, until then the person has not been alerted). 'planned': every recorded page, also one still waiting.
+   */
+  readonly pages: 'rung' | 'planned';
+}
+
+export const ALERTED_ACCESS_PARAMS: AlertedAccessParams = Object.freeze({ pages: 'rung' });
+
+/** The changes the alerted person may make. */
+const ALERTED_ACTIONS: ReadonlySet<IncidentAction> = new Set<IncidentAction>(['incidents.ack']);
+
+/** Who the alerted rule is asked for: the person of a limited membership (also of a push action token); null for anyone else. */
+export interface AlertedAsk {
+  readonly userId: string;
+  /** A page counts when it is due by then; null: every recorded page (`pages: 'planned'`). */
+  readonly dueBy: Date | null;
+}
+
+export function alertedAsk(ctx: RequestContext, params: AlertedAccessParams): AlertedAsk | null {
+  if (ctx.member === null || ctx.member.envScope === null) return null;
+  if (params.pages !== 'rung' && params.pages !== 'planned') throw new FoundationError('ALERTED_ACCESS_PARAMS.pages is rung or planned');
+  if (params.pages === 'planned') return { userId: ctx.member.userId, dueBy: null };
+  if (!Number.isFinite(ctx.now.getTime())) throw new FoundationError('the instant of the request is a time');
+  return { userId: ctx.member.userId, dueBy: ctx.now };
+}
+
+/** Whether `ask.userId` was paged about the incident (incident_pages, index (org_id, incident_id)). One statement. */
+export async function wasAlerted(query: Query, orgId: string, incidentId: string, ask: AlertedAsk): Promise<boolean> {
+  const due = ask.dueBy === null ? '' : ' AND at <= $4::timestamptz';
+  const values: unknown[] = [orgId, incidentId, ask.userId];
+  if (ask.dueBy !== null) values.push(ask.dueBy);
+  const rows = await query(`SELECT 1 AS found FROM incident_pages WHERE org_id = $1 AND incident_id = $2 AND user_id = $3${due} LIMIT 1`, values);
+  return rows.length > 0;
+}
+
+/** What the caller sees of one incident, and whether only because they were alerted for it. */
+export interface IncidentSight extends ObjectView {
+  readonly alerted: boolean;
+}
+
+/**
+ * incidentView, then the alerted rule for a limited member who does not see the incident: seen whole (`envIds`: its environment, so
+ * its events and alerts are shown) when they were paged about it and its environment is live. Asks the database only then.
+ */
+export async function sightOf(ctx: RequestContext, query: Query, orgId: string, incidentId: string, place: IncidentPlace, companyEnvIds: readonly string[], params: AlertedAccessParams): Promise<IncidentSight> {
+  const view = incidentView(ctx, place, companyEnvIds);
+  if (view.visible) return { ...view, alerted: false };
+  const ask = alertedAsk(ctx, params);
+  if (ask === null || !companyEnvIds.includes(place.envId)) return { ...view, alerted: false };
+  if (!(await wasAlerted(query, orgId, incidentId, ask))) return { ...view, alerted: false };
+  return { visible: true, envIds: [place.envId], alerted: true };
+}
+
 /** The environments a viewing route may show: null for a caller of every environment. Asks the foundation for the caller itself. */
 export function listScope(ctx: RequestContext, companyEnvIds: readonly string[]): readonly string[] | null {
   if (ctx.action === null) throw new FoundationError('a viewing route names its action');
@@ -125,13 +194,20 @@ export function assertScopeAlive(ctx: RequestContext, companyEnvIds: readonly st
  * comes as `access`, read by callerTokenAccess before the incident was locked (null for any other caller). Refused: a limited caller
  * gets `env_scope_denied`; an unlimited one `forbidden` (its role, or the rights of the creator of a token), or `invalid_state` when
  * the environment of the incident is archived or gone (Q-65).
+ * `alerted` (T-471, sightOf): the caller sees the incident only because they were paged about it. Then an action of ALERTED_ACTIONS is
+ * asked of core for the same role without the environment limit (on a live environment only); a role below it is `forbidden`.
  */
-export function assertMayChange(ctx: RequestContext, action: IncidentAction, place: IncidentPlace, companyEnvIds: readonly string[], access: LoadedTokenAccess | null): Actor {
+export function assertMayChange(ctx: RequestContext, action: IncidentAction, place: IncidentPlace, companyEnvIds: readonly string[], access: LoadedTokenAccess | null, alerted: boolean): Actor {
   const object = incidentObject(place, companyEnvIds);
   const change = { before: object, after: object };
   let actor: Actor | null = null;
   if (ctx.member !== null) {
     if (canChange(ctx.member, action, change, companyEnvIds)) actor = { eventActorId: ctx.member.userId, userId: ctx.member.userId };
+    else if (alerted && ALERTED_ACTIONS.has(action) && companyEnvIds.includes(place.envId)) {
+      // The same question core answers for an unlimited member of this role (as checkMember asks the role, app/access.ts).
+      if (!canChange({ role: ctx.member.role, envScope: null }, action, change, companyEnvIds)) throw new ApiError('forbidden', 'your role does not allow this');
+      actor = { eventActorId: ctx.member.userId, userId: ctx.member.userId };
+    }
   } else {
     const token = tokenAccessOf(ctx, access);
     if (token !== null && tokenCanChange(token.token, TOKEN_SCOPE, action, ctx.now.getTime(), change, companyEnvIds, token.creator)) {

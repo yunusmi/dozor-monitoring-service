@@ -1,14 +1,16 @@
 // The company itself: create (the creator becomes its owner), read, change the settings, leave it.
-import { Controller, Inject } from '@nestjs/common';
+import type { IncomingMessage } from 'node:http';
+import { Controller, Inject, Req } from '@nestjs/common';
 import { can, isProductionEnvironment, validateEnvironmentSet, validateMemberLeave } from '@dozor/core/config';
 import { orgsCreate, orgsGet, orgsLeave, orgsUpdate } from '@dozor/contracts/orgs';
 import { fromEnvScope, toEnvScope } from '@dozor/database/models/core';
-import { ApiError, auditSnapshot, Ctx, FoundationError, Route, type RequestContext } from '../../app/index.ts';
+import { ApiError, auditSnapshot, Ctx, FoundationError, LOGGER, type Logger, Route, type RequestContext } from '../../app/index.ts';
 import { ACCESS_CHANGES, type AccessChanges, announceAccessChange } from './access-changes.ts';
 import { loadMfaRequired, secondFactorOf } from '../auth/company-mfa.ts';
 import { findMembership, loadOrg, memberOf, memberSnapshot, orgResponse, ownerCount, storeMfaRequired, tenantOf } from './data.ts';
 import { environmentSetError, refuse } from './errors.ts';
 import { MFA_SWITCH, type MfaSwitchRule, mfaSwitchRefusal } from './mfa-policy.ts';
+import { recordCreationAddress } from './signup-address.ts';
 import { withFreeSlug } from './slug.ts';
 
 const ORG_AUDIT = ['id', 'name', 'slug', 'region', 'timezone', 'aiEnabled'] as const;
@@ -23,14 +25,16 @@ export class OrgsController {
   constructor(
     @Inject(ACCESS_CHANGES) private readonly access: AccessChanges,
     @Inject(MFA_SWITCH) private readonly mfaSwitch: MfaSwitchRule,
+    @Inject(LOGGER) private readonly logger: Logger,
   ) {}
 
   /**
-   * A new company in ONE transaction: the company with a free slug, its settings, the environments (production mandatory), the creator
-   * as its unlimited owner, and the audit entries. The pipeline opened the tenant scope of the fresh id with app.user_id.
+   * A new company in ONE transaction: the company with a free slug, the address it was created from (org_signups, T-461; skipped and
+   * logged without the address when the request names none), its settings, the environments (production mandatory), the creator as its
+   * unlimited owner, and the audit entries. The pipeline opened the tenant scope of the fresh id with app.user_id.
    */
   @Route(orgsCreate, { newOrg: true })
-  async create(@Ctx() ctx: RequestContext<typeof orgsCreate>): Promise<unknown> {
+  async create(@Ctx() ctx: RequestContext<typeof orgsCreate>, @Req() request: IncomingMessage): Promise<unknown> {
     const scope = tenantOf(ctx);
     if (ctx.principal.kind !== 'user') throw new FoundationError('a company is created by a person');
     const userId = ctx.principal.userId;
@@ -40,6 +44,8 @@ export class OrgsController {
 
     const { models, transaction, orgId } = scope;
     await withFreeSlug(scope, name, (slug) => models.Org.create({ id: orgId, name, slug, region, timezone }, { transaction }));
+    // Right after the row it refers to; never read back by the app (Q-98: dozor_app may only insert it).
+    await recordCreationAddress(scope, request, this.logger);
     await models.OrgSettings.create({ orgId }, { transaction });
     const owner = await models.Membership.create({ orgId, userId, role: 'owner', ...fromEnvScope(null) }, { transaction });
     const org = await loadOrg(scope, 'none');

@@ -51,12 +51,13 @@ export function NameDialog({ mode, source, existing, target, onClose, onDone }: 
       await refresh();
       onDone(env);
     },
-    onError: async (error) => {
+    onError: (error) => {
       action.settle(error);
       const problem = readServerProblem(error);
       setServer(problem);
-      // an unknown outcome (the change may be saved) or a renamed environment that is gone (not_found, archived elsewhere): look at the server's list instead of guessing
-      if (problem.kind === 'unknown' || (mode === 'rename' && isVanished(problem))) await refresh();
+      // an unknown outcome (the change may be saved) or a renamed environment that is gone (not_found, archived elsewhere): look at the server's list instead of guessing.
+      // Not awaited (T-462): an awaited onError keeps the mutation pending, so the dialog would stay locked («Сохраняем…», Cancel disabled) for the whole re-read.
+      if (problem.kind === 'unknown' || (mode === 'rename' && isVanished(problem))) void refresh();
     },
   });
 

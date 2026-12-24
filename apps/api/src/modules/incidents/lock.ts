@@ -12,7 +12,7 @@ import type { RequestContext } from '../../app/index.ts';
 import { invalidActionToken, type PushAction, useActionToken } from '../push/authenticator.ts';
 import { companyEnvIds } from '../services/store.ts';
 import type { LoadedTokenAccess } from '../tokens/access.ts';
-import { type Actor, assertMayChange, assertOwnIncident, assertScopeAlive, callerTokenAccess, type IncidentAction, incidentNotFound, incidentView, placeOf } from './access.ts';
+import { type Actor, ALERTED_ACCESS_PARAMS, assertMayChange, assertOwnIncident, assertScopeAlive, callerTokenAccess, type IncidentAction, incidentNotFound, placeOf, sightOf } from './access.ts';
 import { lockIncident, type LockedIncident, shareCompany } from './escalate.ts';
 import { readIncident } from './reads.ts';
 import type { Row } from './rows.ts';
@@ -63,8 +63,10 @@ export async function lockedForChange(
   const before = await readIncident(tenant.query, tenant.orgId, id);
   if (before === null) throw incidentNotFound();
   const place = await placeOf(tenant.query, tenant.orgId, locked.incident.envId, locked.incident.rootServiceId);
-  if (!incidentView(ctx, place, envIds).visible) throw incidentNotFound();
-  const actor = assertMayChange(ctx, action, place, envIds, access);
+  // The person paged about the incident sees it even outside their environments (T-471); read after the incident lock, without a lock.
+  const sight = await sightOf(ctx, tenant.query, tenant.orgId, locked.incident.id, place, envIds, ALERTED_ACCESS_PARAMS);
+  if (!sight.visible) throw incidentNotFound();
+  const actor = assertMayChange(ctx, action, place, envIds, access, sight.alerted);
   // A push/Telegram action token is used up here, in this transaction, after the incident lock (a second request with the same token
   // waits for it, then finds the token used): a refusal after this point (409, a fault) rolls it back with the action (T-239).
   if (ctx.principal.kind === 'action_token' && pushAction !== null) await useActionToken(tenant.query, tenant.orgId, ctx.principal, pushAction);

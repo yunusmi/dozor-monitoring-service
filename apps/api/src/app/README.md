@@ -17,6 +17,7 @@ names the variable and the problem, never the value. Modules read some variables
 | `RATE_LIMIT_CALLER_PER_MINUTE` | 600 | requests per minute of one caller (person, API token, agent) after authentication; 1..1000000 |
 | `CALLER_MAX_IN_FLIGHT` | 16 | requests of one caller running at once (an anonymous one by its address); 1..1000 |
 | `MACHINE_MAX_IN_FLIGHT` | 32 | requests of one agent or heartbeat URL running at once; 1..1000 |
+| `DATABASE_OPERATOR_URL` | none | the operator database (role `dozor_operator`, T-197) of the operator API under `/api/admin/v1/` (T-198; "Operator routes" below); pool of 2, same TLS rule and `DATABASE_CA_FILE` as `DATABASE_URL`; probed at the start (a wrong URL stops it). None: the operator routes answer 503 `unavailable` to an operator credential, everything else works |
 | `AMQP_URL` | none | RabbitMQ of the relays between API processes (realtime events, agent commands) and of agent results to the worker; the rule of the worker: `amqp://` only on this machine, `amqps://` for a remote host. None: one API process (refused with `NODE_ENV=production` by the agents module). Modules (the ws relay, the agents command relay and results handoff) take it from the `AMQP_URL` token, never from the environment |
 
 The limit values are Q-72 (open) parameters. **Every limit is per process**: the address and caller windows, the in-flight caps and the
@@ -131,6 +132,24 @@ Import from `app/index.ts` only, not from the files behind it.
 | `ctx.afterCommit` callbacks (only after that COMMIT), then the answer as a web `Response` with its own status | `pipeline.ts`, `context.ts` |
 | every answer: `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin` | `bootstrap.ts` |
 | any error: `{error:{code,message,field?}}`; a server fault is logged, error and request redacted separately. `ApiErrorFilter` (the global filter) passes everything to `ErrorFilter`; before routing (an error of Express itself) a 4xx status counts as the client's, after it only an `ApiError` or a Nest exception does, a bare status is a 500 | `bootstrap.ts` (`ApiErrorFilter`), `errors.ts`, `error-filter.ts`, `logger.ts` |
+
+## Operator routes (T-198; Q-24, Q-98)
+
+The descriptors of `@dozor/contracts/admin` (`audience: 'operator'`, paths under `/api/admin/v1/`) are a request target of their own;
+`route.ts` (`checkAudience`) refuses at the start an operator route outside that prefix, with an auth way of a company, a role, an
+action, an Idempotency-Key or route options, or not audited, and a route of a company under `/api/admin/`.
+
+| Step | Where |
+|---|---|
+| guard: on an operator route only `Authorization: Bearer dz_op_<43 base64url>` counts, looked up by its SHA-256 in `operators` through the operator database (`lookup`). Nothing else (a cookie, an app or API token, an agent, nobody) gets 404 `not_found`, the same answer as a path that does not exist, and no authenticator of a company is asked; a malformed, unknown or disabled operator credential is 401; without `DATABASE_OPERATOR_URL` an operator credential is 503 | `auth.ts`, `operator.ts` |
+| guard, every other route: a header that names an operator credential (`dz_op_` at the start, any scheme, any case) is 404 before any authenticator sees it | `auth.ts`, `operator.ts` |
+| ONE transaction `operator(operatorId)` (app.operator_id) on the operator database; the operator read again in it (disabled meanwhile: 401, nothing commits) | `pipeline.ts`, `operator.ts` |
+| handler with `@OperatorCtx()` (`OperatorContext`: `operator` scope, `audit`, `now`, params, query, body); it must call `ctx.audit.record` (operator_audit_log, reads too), else 500 and rollback | `context.ts`, `operator-audit.ts`, `pipeline.ts` |
+| answer checked by the contract, COMMIT | `pipeline.ts` |
+
+The operator database is given to the guard and the pipeline only (provided by the root module, not the global one): a module cannot
+inject it, and the API never changes `operators` (the credential and `disabled_at` are changed by the audited command of
+`scripts/operator/README.md` only).
 
 ## Limited members
 

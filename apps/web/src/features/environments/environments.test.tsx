@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../app/public';
 import { snapshotWithRole, takeUnexpectedErrors } from '../../app/test/helpers';
@@ -561,6 +561,38 @@ describe('an unknown outcome is not a refusal', () => {
     expect(alert.textContent).toContain('Изменение могло уже сохраниться');
     expect(alert.textContent).not.toContain('не принял');
     await waitFor(() => { expect(source.calls.list).toBeGreaterThan(before); });
+  });
+
+  it('T-462: the list re-read after a lost answer does not lock the dialog; the name typed during it stays and Cancel works', async () => {
+    const { source } = await open(OWNER, { fail: (c) => (c === 'create' ? new Error('network') : null) });
+    fireEvent.click(screen.getByRole('button', { name: 'Новое окружение' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Новое окружение' });
+    type(field('Название'), 'Sandbox');
+    // from now on every read of the list answers only when let go
+    let release: () => void = () => undefined;
+    const shut = new Promise<void>((resolve) => { release = resolve; });
+    let asked = 0;
+    let answered = 0;
+    const list = source.list.bind(source);
+    vi.spyOn(source, 'list').mockImplementation(async (signal) => { asked += 1; const answer = await list(signal); await shut; answered += 1; return answer; });
+    try {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Создать окружение' }));
+      expect((await within(dialog).findByRole('alert')).textContent).toContain('Изменение могло уже сохраниться');
+      await waitFor(() => { expect(asked).toBeGreaterThan(0); });
+      // the read is still under way: nothing in the dialog is busy or disabled
+      expect(within(dialog).queryByRole('button', { name: 'Сохраняем…' })).toBeNull();
+      expect(within(dialog).getByRole('button', { name: 'Создать окружение' }).getAttribute('aria-busy')).toBeNull();
+      expect(within(dialog).getByRole('button', { name: 'Отмена' }).hasAttribute('disabled')).toBe(false);
+      type(field('Название'), 'Sandbox 2');
+    } finally {
+      await act(async () => { release(); await Promise.resolve(); });
+    }
+    await waitFor(() => { expect(answered).toBeGreaterThan(0); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(field('Название').value).toBe('Sandbox 2');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }));
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    expect(source.calls.creates).toHaveLength(1);
   });
 
   it('copy: a 5xx on apply says the copy may exist, refreshes the list, and the retry keeps the same Idempotency-Key', async () => {

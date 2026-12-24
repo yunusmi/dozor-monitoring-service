@@ -1,28 +1,22 @@
-# admin: the operator side of Dozor (T-086, Q4 health, Q5 super-admin)
+# admin: the operator API of Dozor (T-198; T-086, T-197, Q4 health, Q5 super-admin, BUSINESS_LOGIC 12)
 
-What is here, tested without routes:
+Routes of `@dozor/contracts/admin` under `/api/admin/v1/`, for operators only (the operator target of `app/README.md`, "Operator routes").
+Every handler runs in the transaction of the operator on the operator database (`DATABASE_OPERATOR_URL`, role `dozor_operator`) and
+writes one row of `operator_audit_log` (reads too). Companies are read through the aggregate functions of dozor_stats only.
+
+| Route | What |
+|---|---|
+| `GET /health` | Q4: api, postgres, agents, scheduler, queues from `stats_health` / `stats_outbox`; `unmonitored` names the parts the API cannot see (workers, notifier, Redis, RabbitMQ, backups, disk) |
+| `GET /companies?region=&cursor=&limit=` | Q5: a page of companies (`stats_companies`, at most 500) with state and open flags, and platform totals (`stats_totals`, `stats_deliveries`, `stats_check_load`) |
+| `GET /signups?cursor=&limit=` | sign-up signals (`stats_signup_signals`) with the computed flags and the thresholds used |
+| `GET /abuse-flags`, `GET /companies/{org}/flags` | the stored flags (open ones, at most 500 and `truncated`; all of one company) |
+| `PUT` / `DELETE /companies/{org}/flags/{flag}` | open / clear a flag; a flag cleared by another operator cannot be reopened (409 `invalid_state`) |
 
 | File | What |
 |---|---|
-| `operator.ts` | The operator principal: a separate credential `dz_op_<43 base64url>`, checked by SHA-256 against a registry of operators (constant-time, every entry). `requireOperator` lets through only a principal made from such a credential: a person of any company role, an API token or a forged `{kind:'operator'}` gets `not_found`. Nothing reads memberships. |
-| `abuse.ts` | Suspicious sign-ups (BUSINESS_LOGIC 12): `flagSignup(signals, thresholds)` gives `many_companies_same_address`, `check_burst`, `port_scan`; malformed signals give `signals_invalid` (never "clean"). Thresholds have no defaults (open). Sign-ups are grouped by the key of the address rate limit (IPv4, IPv6 /64). A flag marks, it never blocks. |
-| `health.ts` | Q4: `collectHealth(probes, timeoutMs)` runs the probes of the parts side by side, one time limit, each reduced to `ok/degraded/down/unknown` and a fixed code; no error text, address or host of a probe reaches the answer. |
+| `policy.ts` | `AdminPolicy`, the ONE place of the windows and thresholds (`SHIPPED_ADMIN_POLICY`, checked by `checkAdminPolicy`; values marked OPEN wait for the owner) |
+| `companies.ts`, `signups.ts`, `flags.ts`, `health.ts`, `abuse.ts` | the reads and changes behind the routes; `abuse.ts` `flagSignup` (malformed signals give `signals_invalid`, never "clean") |
+| `controller.ts`, `module.ts` | routes; `adminModule(policy)` for tests with another policy |
+| `cli/` | the operators registry command (issue, rotate, disable, list), see `scripts/operator/README.md` |
 
-## Why there are no routes yet (outside the owns of T-086)
-
-1. **Foundation** (`apps/api/src/app`, `packages/contracts/src/common/endpoint.ts`): no `operator` auth way (`AuthMethod`), no
-   `operator` kind in `Principal` / `PRINCIPAL_OF` / `callerKey` / `actorOf`, and `RequestPipeline.#target` has no scope for an
-   operator (it must be none of tenant/account: a separate, reviewed one). `OperatorAuthenticator` here is written to become that
-   authenticator.
-2. **Database** (`packages/database`):
-   - an operators registry (or Q-24 answered: where operator credentials live; today the server gets only `DATABASE_URL` and the
-     encryption key);
-   - `operator_audit_log` (global, append-only: operator id, action, object type/id, org id or null, diff, at): `audit_log` needs an
-     org and a company actor, so "every operator action is audited" has no table;
-   - cross-company reads for the Q5 list (companies, members, checks, incidents per 30 days, region, state) and the Q5 KPIs: the API
-     role `dozor_app` sees one company per transaction (RLS); the operator needs a reviewed path (SECURITY DEFINER views/functions
-     returning aggregates only, or a separate role), never BYPASSRLS in the API;
-   - sign-up signals: the address of the request that created a company (`orgs` has none; `sessions.ip` is per account) and a
-     `signup_flags` / `abuse_flags` table the panel reads.
-3. **Health probes** (Q4): the queue depths and workers are the worker's (RabbitMQ, Redis); backups and disk are of the host. A probe
-   per part must be provided by whoever sees it (worker heartbeat rows, a management API), then `collectHealth` serves them.
+Tests: `admin.test.ts` and `http.test.ts` (no database), `admin.integration.ts` (slot databases, `test/vitest.integration.config.ts`).

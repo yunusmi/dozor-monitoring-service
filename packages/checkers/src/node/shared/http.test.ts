@@ -1,6 +1,6 @@
 // The limits of a body in pieces as node:http hands them over. How many pieces a server can cause depends on Node (one per
-// HTTP chunk up to Node 22, one per socket read from Node 26 on), so the limit itself is tested here without a server; what a
-// server in one-byte chunks gets is asserted strictly for the Node that runs the test (T-366).
+// HTTP chunk up to 26.13.1 at least, one per socket read from 26.15.1 on), so the limit itself is tested here without a
+// server; what a server in one-byte chunks gets is asserted strictly for the Node that runs the test (T-366, T-473).
 import { request as httpRequest } from 'node:http';
 import type net from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,8 +12,39 @@ import type { TestServer } from './testing/server.ts';
 const yes = (): boolean => true;
 const no = (): boolean => false;
 
-/** From Node 26 on the parser of node:http joins the body of one socket read into one 'data' event; up to Node 22 it does not. */
-const JOINS_READS = Number(process.versions.node.split('.')[0]) >= 26;
+/** Whether this Node is `minimum` or later; parts that are missing or not numbers count as 0. */
+function atLeast(version: string, minimum: readonly number[]): boolean {
+  const parts = version.split('.').map((part) => Number.parseInt(part, 10));
+  for (const [i, wanted] of minimum.entries()) {
+    const have = parts[i];
+    const part = have === undefined || Number.isNaN(have) ? 0 : have;
+    if (part !== wanted) return part > wanted;
+  }
+  return true;
+}
+
+/**
+ * Whether the parser of node:http joins the body of one socket read into one 'data' event. Seen: Node 22 and 26.13.1 do not
+ * (26.13.1 on Linux in CI run 51552734432, T-473), 26.15.1 does on Windows and on Linux. Not the platform but the release
+ * decides; the release between them that changed it is not known here, so the line is the minimum of "engines" (26.15.1),
+ * below which nothing is supported or tested in CI.
+ */
+const JOINS_READS = atLeast(process.versions.node, [26, 15, 1]);
+
+describe('the version line of the parser', () => {
+  it('compares every part as a number', () => {
+    expect(atLeast('26.15.1', [26, 15, 1])).toBe(true);
+    expect(atLeast('26.15.0', [26, 15, 1])).toBe(false);
+    expect(atLeast('26.13.1', [26, 15, 1])).toBe(false);
+    expect(atLeast('26.9.9', [26, 15, 1])).toBe(false);
+    expect(atLeast('26.100.0', [26, 15, 1])).toBe(true);
+    expect(atLeast('27.0.0', [26, 15, 1])).toBe(true);
+    expect(atLeast('22.24.0', [26, 15, 1])).toBe(false);
+    // malformed parts fail closed: they count as 0, never as "later"
+    expect(atLeast('26.x.1', [26, 15, 1])).toBe(false);
+    expect(atLeast('26', [26, 15, 1])).toBe(false);
+  });
+});
 
 const servers: TestServer[] = [];
 afterEach(async () => {
@@ -105,8 +136,8 @@ describe('a body that the parser reads up to the end of the connection although 
   });
 });
 
-// More one-byte chunks than the limit of pieces, all in one write of the server. Up to Node 22 each chunk is a piece and the
-// limit ends the run; from Node 26 on the chunks of one socket read are one piece, the limit is not reached and the body is
+// More one-byte chunks than the limit of pieces, all in one write of the server. Up to 26.13.1 at least each chunk is a piece
+// and the limit ends the run; from 26.15.1 on the chunks of one socket read are one piece, the limit is not reached and the body is
 // judged by its end. The expectation is that of this Node, never "either".
 describe('one-byte chunks, strictly for the Node that runs the test', () => {
   const count = MAX_CHUNKS + 1;

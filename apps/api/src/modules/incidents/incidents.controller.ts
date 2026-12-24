@@ -33,7 +33,23 @@ import { companyEnvIds } from '../services/store.ts';
 import { evictSnapshots } from '../public/pages.ts';
 import { REALTIME, type Realtime } from '../ws/module.ts';
 import type { PushAction } from '../push/authenticator.ts';
-import { type Actor, assertMayCreate, assertMayPublish, callerTokenAccess, assertOwnIncident, assertScopeAlive, type IncidentAction, incidentNotFound, incidentView as seeIncident, listScope, placeOf, userOf } from './access.ts';
+import {
+  type Actor,
+  ALERTED_ACCESS_PARAMS,
+  alertedAsk,
+  assertMayCreate,
+  assertMayPublish,
+  callerTokenAccess,
+  assertOwnIncident,
+  assertScopeAlive,
+  type IncidentAction,
+  incidentNotFound,
+  incidentView as seeIncident,
+  listScope,
+  placeOf,
+  sightOf,
+  userOf,
+} from './access.ts';
 import { applyAck, applyResolve, type ActionOutcome } from './actions.ts';
 import { INTERIM_MANUAL_PARAMS, type ManualOutcome, manualEscalate, type Query } from './escalate.ts';
 import { INTERIM_MANUAL_OPEN_PARAMS, openManual, readNewPlace, serialiseOpenings } from './open.ts';
@@ -61,11 +77,15 @@ export class IncidentsController {
   @Route(incidentsList)
   async list(@Ctx() ctx: RequestContext<typeof incidentsList>): Promise<unknown> {
     const tenant = tenantOf(ctx);
-    const scope = listScope(ctx, await companyEnvIds(tenant));
+    const envIds = await companyEnvIds(tenant);
+    const scope = listScope(ctx, envIds);
     const ai = await aiState(tenant.query, tenant.orgId, this.ai);
     const { query: q } = ctx;
+    // A limited member also gets the incidents of live environments they were paged about (T-471), as GET one shows them.
+    const ask = scope === null ? null : alertedAsk(ctx, ALERTED_ACCESS_PARAMS);
     const found = await listIncidents(tenant.query, tenant.orgId, {
       envIds: scope,
+      alerted: ask === null ? null : { ...ask, envIds },
       limit: q.limit,
       ...(q.cursor === undefined ? {} : { cursor: q.cursor }),
       ...(q.status === undefined ? {} : { status: q.status }),
@@ -367,13 +387,14 @@ export class IncidentsController {
     }
   }
 
-  /** A stored incident the caller sees, else a 404 (as if it did not exist); `shown`: objectView().envIds. */
+  /** A stored incident the caller sees, else a 404 (as if it did not exist); `shown`: objectView().envIds (sightOf). */
   private async seen(ctx: RequestContext, tenant: Tenant, id: string, envIds: readonly string[]): Promise<{ row: Row; shown: readonly string[] }> {
     assertOwnIncident(ctx, id);
     const row = await readIncident(tenant.query, tenant.orgId, id);
     if (row === null) throw incidentNotFound();
     const place = await placeOf(tenant.query, tenant.orgId, String(row['env_id']), typeof row['root_service_id'] === 'string' ? row['root_service_id'] : null);
-    const view = seeIncident(ctx, place, envIds);
+    // The person paged about it sees it whole, also outside their environments (T-471).
+    const view = await sightOf(ctx, tenant.query, tenant.orgId, String(row['id']), place, envIds, ALERTED_ACCESS_PARAMS);
     if (!view.visible) throw incidentNotFound();
     return { row, shown: view.envIds };
   }

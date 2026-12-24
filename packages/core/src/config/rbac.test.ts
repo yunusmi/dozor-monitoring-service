@@ -77,6 +77,8 @@ const EXPECTED: Record<Action, readonly Role[]> = {
   'org.leave': ['owner', 'admin', 'engineer', 'viewer'],
   // T-332: every member keeps their own personal settings (personal notification rules).
   'me.settings': ['owner', 'admin', 'engineer', 'viewer'],
+  // Q-58, T-469: the person asked answers a swap of shifts; a viewer not (Q-109 is open).
+  'swaps.accept': ['owner', 'admin', 'engineer'],
 };
 
 test('role x action matrix matches BUSINESS_LOGIC 1 and Q-34', () => {
@@ -132,7 +134,7 @@ const COMPANY_WIDE: readonly Action[] = [
 ];
 const SHOWN: readonly Action[] = ['policies.view', 'schedules.view', 'status_page.view', 'slo.view', 'maintenance.view', 'analytics.view'];
 const OBJECTS: readonly Action[] = ['services.view', 'checks.view', 'incidents.view'];
-const SELF: readonly Action[] = ['org.leave', 'me.settings'];
+const SELF: readonly Action[] = ['org.leave', 'me.settings', 'swaps.accept'];
 
 test('C1: company-wide actions are denied to every limited subject, whatever the context says', () => {
   assert.deepEqual([...IN_ENVIRONMENTS, ...COMPANY_WIDE, ...SHOWN, ...OBJECTS, ...SELF].sort(), [...ACTIONS].sort());
@@ -1075,6 +1077,22 @@ test('T-332: me.settings is the own personal settings: every valid scope may, li
   for (const envScope of [undefined, '', 'all', {}, [''], [1]] as unknown as EnvScope[]) assert.equal(can({ role: 'viewer', envScope }, 'me.settings'), false);
   for (const role of ['', 'ghost', null] as unknown as string[]) assert.equal(can({ role, envScope: null }, 'me.settings'), false);
   assert.equal(actionReach('me.settings'), 'self');
+});
+
+test('Q-58, T-469: swaps.accept is for an engineer or above, limited or not, also with an empty or gone scope; never a viewer, a limited owner or a malformed scope', () => {
+  for (const role of ['admin', 'engineer']) {
+    for (const scope of [null, ['dev'], ['gone'], []]) {
+      for (const ctx of [{}, envs('prod'), { envIds: 'all' as const }, { companyEnvIds: [] }]) assert.equal(can({ role, envScope: scope }, 'swaps.accept', ctx), true, `${role} ${JSON.stringify(scope)}`);
+    }
+  }
+  assert.equal(can(all('owner'), 'swaps.accept'), true);
+  assert.equal(can(limited('owner', ['dev']), 'swaps.accept'), false);
+  for (const scope of [null, ['dev']]) assert.equal(can({ role: 'viewer', envScope: scope }, 'swaps.accept', { envIds: 'all' }), false, JSON.stringify(scope));
+  for (const envScope of [undefined, '', 'all', {}, [''], [1]] as unknown as EnvScope[]) assert.equal(can({ role: 'engineer', envScope }, 'swaps.accept'), false);
+  for (const role of ['', 'ghost', null] as unknown as string[]) assert.equal(can({ role, envScope: null }, 'swaps.accept'), false);
+  assert.equal(actionReach('swaps.accept'), 'self');
+  // Asking for a swap stays company-wide: a limited member still may not.
+  assert.equal(can(limited('engineer', ['dev']), 'schedules.manage', envs('dev')), false);
 });
 
 test('a limited member never gets org-level actions', () => {

@@ -29,6 +29,9 @@ interface ActionSpec {
  * - `self`: about the subject's own membership, never about an object of the company: leaving it (Q-39 16) and the member's own
  *   personal settings (T-332). Any valid scope gets it, limited or not, also one whose environments no longer exist or an empty one:
  *   nothing of the company is shown or changed. The handler touches only the rows of the subject itself (`user_id` = the caller).
+ *   One exception, decided by the owner (Q-58, T-469): `swaps.accept`, the answer of the person asked to a swap of shifts
+ *   addressed to them. Accepting writes an override of a company-wide schedule; the handler lets nobody but the person asked
+ *   through (core oncall `acceptSwap`, `declineSwap`) and answers anybody else as the route did before.
  */
 export type ActionReach = 'company' | 'environments' | 'shown' | 'objects' | 'self';
 
@@ -54,7 +57,7 @@ const MATRIX = {
   // Everything a viewer may open that has no entry of its own. Never for a limited subject: a service, a check and an
   // incident have the `objects` actions below, the company-wide objects their own. Open: who may see members,
   // integrations and agents without changing them (Q-57); company profile, channels, routes, templates, digest, alert
-  // rules and swaps of a limited member (Q-58). Until then none of them is opened to a limited member.
+  // rules of a limited member (Q-58). Until then none of them is opened to a limited member. Swaps: `swaps.accept` below.
   view: { minRole: 'viewer', reach: 'company' },
   // Q-51: a limited member sees the company-wide objects, but does not change them.
   'policies.view': { minRole: 'viewer', reach: 'shown' },
@@ -97,6 +100,10 @@ const MATRIX = {
   // T-332: the member's own personal settings in the company (personal notification rules, DATA_MODEL user_rules). Every member,
   // a limited one too, keeps their own; nobody reaches another person's through it.
   'me.settings': { minRole: 'viewer', reach: 'self' },
+  // Q-58 (owner, 2026-12-24), T-469: the person asked accepts or declines a swap of shifts addressed to them, a limited engineer
+  // too. Only the person asked: the handler checks it with the stored request (core oncall). Asking for a swap and cancelling
+  // one stay `schedules.manage`; whether a viewer in a rotation may take part in swaps is open (Q-109).
+  'swaps.accept': { minRole: 'engineer', reach: 'self' },
 } as const satisfies Record<string, ActionSpec>;
 
 export type Action = keyof typeof MATRIX;

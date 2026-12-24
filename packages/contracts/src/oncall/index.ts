@@ -301,14 +301,17 @@ export const schedulesUpdate = defineEndpoint({ ...NONE, id: 'schedules.update',
 /** Ask a colleague to swap a shift */
 export const schedulesSwapRequestsCreate = defineEndpoint({ ...NONE, id: 'schedules.swapRequests.create', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/schedules/{id}/swap-requests', auth: USER, params: IdParams, body: SwapRequestInput, response: SwapRequest, summary: 'Ask a colleague to swap a shift' });
 
-/** Accept a swap request: only the person asked (core acceptSwap) */
-export const swapRequestsAccept = defineEndpoint({ ...NONE, id: 'swapRequests.accept', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/swap-requests/{id}/accept', auth: USER, params: IdParams, response: SwapRequest, status: 200, summary: 'Accept a swap request' });
+/**
+ * Accept a swap request: only the person asked (core acceptSwap). Action `swaps.accept` (Q-58, T-469): the person asked may answer
+ * also when limited to some environments; anybody else is answered as before (a limited member `env_scope_denied`).
+ */
+export const swapRequestsAccept = defineEndpoint({ ...NONE, id: 'swapRequests.accept', action: 'swaps.accept', minRole: 'engineer', method: 'POST', path: '/api/v1/swap-requests/{id}/accept', auth: USER, params: IdParams, response: SwapRequest, status: 200, summary: 'Accept a swap request' });
 
 /**
  * Decline a pending swap request: only the person asked (core declineSwap), before the shift starts; the person who asked is told.
- * The same action and role as accept (who may take part in swaps at all is owner question Q-109).
+ * The same action and role as accept (`swaps.accept`, T-469; whether a viewer may take part in swaps is owner question Q-109).
  */
-export const swapRequestsDecline = defineEndpoint({ ...NONE, id: 'swapRequests.decline', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/swap-requests/{id}/decline', auth: USER, params: IdParams, response: SwapRequest, status: 200, summary: 'Decline a swap request' });
+export const swapRequestsDecline = defineEndpoint({ ...NONE, id: 'swapRequests.decline', action: 'swaps.accept', minRole: 'engineer', method: 'POST', path: '/api/v1/swap-requests/{id}/decline', auth: USER, params: IdParams, response: SwapRequest, status: 200, summary: 'Decline a swap request' });
 
 /** Withdraw a pending swap request: only the person who asked (core cancelSwap), before the shift starts; the person asked is told. */
 export const swapRequestsCancel = defineEndpoint({ ...NONE, id: 'swapRequests.cancel', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/swap-requests/{id}/cancel', auth: USER, params: IdParams, response: SwapRequest, status: 200, summary: 'Cancel a swap request' });

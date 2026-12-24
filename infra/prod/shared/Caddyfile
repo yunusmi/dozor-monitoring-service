@@ -11,7 +11,7 @@
 #   - web (trusts nothing, appends this container's .20 for the API, whose TRUSTED_PROXIES name .20) and status (STATUS_TRUSTED_PROXIES
 #     = .20) both find the visitor as the nearest entry that is not a trusted proxy.
 #
-# HSTS (T-435) as in ../caddy/Caddyfile: one year for exactly the two names, no includeSubDomains, no preload; `>` replaces what the
+# HSTS (T-435) as in ../caddy/Caddyfile: one year for exactly the names below, no includeSubDomains, no preload; `>` replaces what the
 # app answered. infra-nginx replaces it again with the same value, so the visitor gets exactly one header.
 # X-Forwarded-Proto is https: the only way in from outside is HTTPS at infra-nginx. web and status set HSTS by it (status believes it
 # only from .20, this container).
@@ -64,7 +64,6 @@ http://{$DOZOR_STATUS_DOMAIN} {
 	}
 }
 
-# any other name (infra-nginx sends only the two above)
 # the landing (profile site) at its fixed front address .13 (shared/compose.shared.yml); without the profile this answers 502
 http://{$DOZOR_SITE_DOMAIN} {
 	encode zstd gzip
@@ -75,6 +74,7 @@ http://{$DOZOR_SITE_DOMAIN} {
 	}
 }
 
+# any other name (infra-nginx sends only the three above)
 :80 {
 	respond 421
 }

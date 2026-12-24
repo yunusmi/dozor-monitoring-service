@@ -1,21 +1,22 @@
 import { Buildings } from '@phosphor-icons/react/dist/ssr/Buildings';
-import { WarningCircle } from '@phosphor-icons/react/dist/ssr/WarningCircle';
 import { useState } from 'react';
-import { Banner } from '@dozor/ui/banner';
+import { Button } from '@dozor/ui/button';
 import { EmptyState } from '@dozor/ui/empty-state';
 import { KpiCard } from '@dozor/ui/kpi-card';
 import { Segmented } from '@dozor/ui/segmented';
 import { Table, Td, Th } from '@dozor/ui/table';
+import { Tag } from '@dozor/ui/tag';
 import { useCompanies } from '../api/queries';
-import type { CompaniesOverview, CompanySummary, RegionFilter } from '../api/types';
+import type { CompanySummary, PlatformTotals, RegionFilter } from '../api/types';
 import { useI18n } from '../i18n/I18n';
+import { deliveriesByChannel, percents, roundRate, runsPerMinute, sum } from './format';
+import { useLabel } from './labels';
 import { Loading, QueryError } from './QueryError';
 
 /** One status cell: a suspicion flag wins over the state; healthy is grey and quiet, only a problem uses the accent. */
 function StatusCell({ company }: { company: CompanySummary }) {
   const { t } = useI18n();
-  const flag = company.flags[0];
-  if (flag !== undefined) {
+  if (company.flags.length > 0) {
     return (
       <span className="adm-flag">
         {company.flags.map((f) => (
@@ -33,13 +34,20 @@ function Row({ company }: { company: CompanySummary }) {
   return (
     <tr>
       <Td>
-        <div>{company.name}</div>
+        <div>
+          {company.name}
+          {company.deleting === true && (
+            <Tag variant="outline" className="adm-tag-gap">
+              {t('companies.deleting')}
+            </Tag>
+          )}
+        </div>
         {company.slug !== '' && <div className="adm-muted adm-small">{company.slug}</div>}
       </Td>
       <Td numeric>{n(company.members)}</Td>
       <Td>{company.region === null ? t('common.none') : t(`companies.region.${company.region}`)}</Td>
       <Td numeric>{n(company.checks)}</Td>
-      <Td numeric>{n(company.incidents30d)}</Td>
+      <Td numeric>{n(company.incidents)}</Td>
       <Td>
         <StatusCell company={company} />
       </Td>
@@ -47,16 +55,43 @@ function Row({ company }: { company: CompanySummary }) {
   );
 }
 
-function Kpis({ overview }: { overview: CompaniesOverview }) {
+/** The four Q5 numbers. Totals are of the whole platform; the server does not filter them by region. */
+export function Kpis({ totals }: { totals: PlatformTotals }) {
   const { t, number } = useI18n();
+  const label = useLabel();
   const n = (value: number | null): string => (value === null ? t('common.none') : number(value));
-  const { totals } = overview;
+
+  const newSub =
+    totals.companiesNew !== null && totals.newDays !== null ? t('companies.kpi.newSub', { count: number(totals.companiesNew), days: totals.newDays }) : undefined;
+
+  // Which "active" Q5 means is an open product question: the server gives both measures, the panel shows both.
+  const activeLabel = totals.activeDays === null ? t('companies.kpi.activeAny') : t('companies.kpi.active', { days: totals.activeDays });
+
+  const deliveries = totals.deliveries;
+  const channelShares = deliveries === null ? null : percents(deliveriesByChannel(deliveries));
+  const deliveriesLabel = totals.deliveriesHours === null ? t('companies.kpi.alertsAny') : t('companies.kpi.alerts', { hours: totals.deliveriesHours });
+
+  const load = totals.load;
+  const regionShares = load === null ? null : percents(load.map((l) => ({ key: l.region, value: l.runsPerMinute })));
+
   return (
     <div className="adm-kpis">
-      <KpiCard label={t('companies.kpi.companies')} value={n(totals.companies)} />
-      <KpiCard label={t('companies.kpi.active')} value={n(totals.activeCompanies7d)} />
-      <KpiCard label={t('companies.kpi.alerts')} value={n(totals.alerts24h)} />
-      <KpiCard label={t('companies.kpi.checks')} value={n(totals.checksPerMinute)} />
+      <KpiCard label={t('companies.kpi.companies')} value={n(totals.companies)} sub={newSub} />
+      <KpiCard
+        label={activeLabel}
+        value={`${n(totals.activeBySessions)} · ${n(totals.activeByChanges)}`}
+        sub={t('companies.kpi.activeSub')}
+      />
+      <KpiCard
+        label={deliveriesLabel}
+        value={deliveries === null ? t('common.none') : number(sum(deliveries.map((d) => d.deliveries)))}
+        sub={channelShares?.map((s) => `${label('channel.', s.key)} ${String(s.percent)}%`).join(' · ')}
+      />
+      <KpiCard
+        label={t('companies.kpi.checks')}
+        value={load === null ? t('common.none') : number(roundRate(runsPerMinute(load)))}
+        sub={regionShares?.map((s) => `${label('companies.region.', s.key)} ${String(s.percent)}%`).join(' · ')}
+      />
     </div>
   );
 }
@@ -65,7 +100,17 @@ export function CompaniesPage() {
   const { t } = useI18n();
   const [region, setRegion] = useState<RegionFilter>('all');
   const query = useCompanies(region);
-  const data = query.data;
+  const pages = query.data?.pages;
+  const first = pages?.[0];
+  // Pages follow each other by cursor; a row that came twice is shown once.
+  const seen = new Set<string>();
+  const companies: CompanySummary[] = [];
+  for (const company of (pages ?? []).flatMap((page) => page.companies)) {
+    if (seen.has(company.id)) continue;
+    seen.add(company.id);
+    companies.push(company);
+  }
+  const windowDays = first?.windowDays ?? null;
 
   return (
     <>
@@ -82,15 +127,15 @@ export function CompaniesPage() {
           ]}
         />
       </div>
-      {query.isError && <QueryError error={query.error} onRetry={() => void query.refetch()} />}
+      {query.isError && (
+        <QueryError error={query.error} onRetry={() => void (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())} />
+      )}
       {query.isPending && <Loading />}
-      {data !== undefined && (
+      {first !== undefined && (
         <>
-          <Kpis overview={data} />
-          {data.truncated && (
-            <Banner icon={<WarningCircle size={18} />} title={t('companies.truncated')} />
-          )}
-          {data.companies.length === 0 ? (
+          <Kpis totals={first.totals} />
+          {region !== 'all' && <p className="adm-muted adm-small">{t('companies.kpi.platformWide')}</p>}
+          {companies.length === 0 ? (
             <EmptyState icon={<Buildings size={28} />} title={t('companies.empty.title')} description={t('companies.empty.text')} />
           ) : (
             <Table caption={t('companies.caption')}>
@@ -100,16 +145,23 @@ export function CompaniesPage() {
                   <Th numeric>{t('companies.col.members')}</Th>
                   <Th>{t('companies.col.region')}</Th>
                   <Th numeric>{t('companies.col.checks')}</Th>
-                  <Th numeric>{t('companies.col.incidents')}</Th>
+                  <Th numeric>{windowDays === null ? t('companies.col.incidentsAny') : t('companies.col.incidents', { days: windowDays })}</Th>
                   <Th>{t('companies.col.status')}</Th>
                 </tr>
               </thead>
               <tbody>
-                {data.companies.map((company) => (
+                {companies.map((company) => (
                   <Row key={company.id} company={company} />
                 ))}
               </tbody>
             </Table>
+          )}
+          {query.hasNextPage && (
+            <div>
+              <Button loading={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+                {t('common.more')}
+              </Button>
+            </div>
           )}
           <p className="adm-muted adm-small">{t('companies.privacy')}</p>
         </>

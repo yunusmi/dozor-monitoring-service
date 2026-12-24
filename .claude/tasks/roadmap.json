@@ -17968,17 +17968,26 @@
         "packages/checkers/src/node/shared/**",
         "scripts/harness/tests/gate.cases.mjs"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "Harness tests workflow green on GitHub",
         "CI workflow green on GitHub or each remaining failure tracked as its own task"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "GitHub CI run 51568611993 success (28m, exact .nvmrc Node), Harness tests 51568611960 success"
+      ],
+      "review": "reviewer opus APPROVE 2026-12-24",
       "blockers": [],
       "retries": 0,
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-24T09:12:27.503Z"
+      "claimedAt": "2026-12-24T09:12:27.503Z",
+      "verification": {
+        "gate": null,
+        "waived": "verified by the GitHub runs on main",
+        "review": "reviewer opus APPROVE 2026-12-24",
+        "skipped": [],
+        "at": "2026-12-24T11:14:45.414Z"
+      }
     },
     {
       "id": "T-474",
@@ -18144,19 +18153,28 @@
         ".github/workflows/ci.yml",
         ".github/workflows/ci-latest-node.yml"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "a scheduled weekly workflow (plus manual dispatch) runs the same verify steps as ci.yml on node-version 26 with check-latest: true, asserting the resolved Node is not below .nvmrc (no silent fallback to a cached older 26)",
         "no duplication of the verify steps if ci.yml can be reused (workflow_call with a node-version input), push/PR runs of ci.yml unchanged",
         "YAML parses",
         "the run summary prints the resolved Node version"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "CI latest Node run 51568921539 (workflow_dispatch) success 24m; push CI 51568611993 still on exact .nvmrc, success"
+      ],
+      "review": "reviewer opus APPROVE 2026-12-24",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2026-12-24T10:21:50.852Z"
+      "claimedAt": "2026-12-24T10:21:50.852Z",
+      "verification": {
+        "gate": null,
+        "waived": "workflow-only change, verified by the GitHub runs",
+        "review": "reviewer opus APPROVE 2026-12-24",
+        "skipped": [],
+        "at": "2026-12-24T11:14:45.626Z"
+      }
     },
     {
       "id": "T-480",

@@ -18264,17 +18264,26 @@
         "infra/prod/shared/compose.shared.yml",
         "infra/prod/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "postgres healthy on the shared server",
         "README and comment say 100 and why"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "production shared server: postgres healthy after the change, ./dozor.sh up all healthy, smoke passed; commit ebb66d0a"
+      ],
+      "review": "reviewer opus APPROVE 2026-12-24",
       "blockers": [],
       "retries": 0,
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-24T11:20:52.136Z"
+      "claimedAt": "2026-12-24T11:20:52.136Z",
+      "verification": {
+        "gate": null,
+        "waived": "infra-only; verified on the server",
+        "review": "reviewer opus APPROVE 2026-12-24",
+        "skipped": [],
+        "at": "2026-12-24T11:55:54.540Z"
+      }
     },
     {
       "id": "T-484",
@@ -18287,9 +18296,10 @@
       "owns": [
         "infra/prod/shared/nginx/dozor.conf",
         "infra/prod/shared/Caddyfile",
-        "infra/prod/shared/compose.shared.yml"
+        "infra/prod/shared/compose.shared.yml",
+        "infra/prod/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "https://dozor.run 200, www 301 to dozor.run",
         "nginx -t in a temp container before the swap",
@@ -18299,8 +18309,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2026-12-24T11:55:57.943Z"
     },
     {
       "id": "T-483",

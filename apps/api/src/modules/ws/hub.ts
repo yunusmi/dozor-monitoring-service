@@ -3,9 +3,12 @@
 // Access messages: `session` rechecks every connection of the person at once (also unsubscribed ones and those still signing in);
 // `access` of one person likewise; a company-wide `access` rechecks the company's connections spread over a random delay, and the
 // access checks themselves are limited in flight (access.ts), so a big company does not hit the database all at once.
+// An incident event refused by the environments to limited members whose page may admit it (T-478) goes to the paged delivery
+// (paged.ts) once per event, with those connections; without one (tests of other rules) it reaches nobody else, as before.
 import type { BusMessage, RealtimeBus } from './bus.ts';
 import { Connection, type ConnectionContext, type ConnectionRegistry, type Handshake, type WsClient } from './connection.ts';
 import type { Caller } from './access.ts';
+import type { PagedDelivery } from './paged.ts';
 import { CLOSE } from './protocol.ts';
 import type { RateLimiter } from '../../app/index.ts';
 
@@ -36,7 +39,7 @@ export class RealtimeHub implements ConnectionRegistry {
   #unsubscribeBus: (() => void) | null = null;
 
   constructor(
-    private readonly context: Omit<ConnectionContext, 'registry'> & { readonly callerLimiter?: RateLimiter },
+    private readonly context: Omit<ConnectionContext, 'registry'> & { readonly callerLimiter?: RateLimiter; readonly paged?: Pick<PagedDelivery, 'offer' | 'stop'> },
     bus: RealtimeBus,
   ) {
     this.#unsubscribeBus = bus.subscribe((message) => {
@@ -160,14 +163,16 @@ export class RealtimeHub implements ConnectionRegistry {
     const set = this.#byOrg.get(event.org_id.toLowerCase());
     if (set === undefined || set.size === 0) return;
     const payload = JSON.stringify(event);
+    const candidates: Connection[] = [];
     for (const connection of [...set]) {
       try {
-        connection.deliver(event, payload);
+        if (connection.deliver(event, payload)) candidates.push(connection);
       } catch (error) {
         // A socket that fails on send is closed by ws itself; one bad client never stops the others.
         this.context.logger.error('ws.deliver_failed', error);
       }
     }
+    if (candidates.length > 0) this.context.paged?.offer(event, payload, candidates);
   }
 
   /**
@@ -205,6 +210,7 @@ export class RealtimeHub implements ConnectionRegistry {
   }
 
   stop(): void {
+    this.context.paged?.stop();
     this.#unsubscribeBus?.();
     this.#unsubscribeBus = null;
     for (const timer of this.#spreadTimers.values()) clearTimeout(timer);

@@ -34,6 +34,20 @@ the session ended, 4403 no membership (also a company that does not exist, or a 
 - Delivery (`policy.ts` `mayReceive`): the company of the event must be the subscription's; an event of an environment needs that
   environment; an event without environment (`env_id: null`) goes to unlimited members, and to limited members only for
   company-wide objects (`schedule.changed`), following core `objectView` (an object in no environment is hidden from them).
+- **The paged person (T-478, the rule of T-471 `incidents/access.ts` `sightOf`, DECISIONS 2026-12-24).** A member limited to some
+  environments who was paged about an incident (a row of `incident_pages`, due as `ALERTED_ACCESS_PARAMS` says: `rung`, its `at`
+  has come) gets the `incident.*` events of that incident from a live environment outside their scope (`pagedCandidate`). Another
+  limited member, other incidents and other event types stay out; unlimited members are unchanged (they get what they subscribed
+  to); an environment of the scope the client did not ask for is not opened by a page. `paged.ts`: the hub hands such an event once,
+  with its candidate connections, to `PagedDelivery`; events are batched (one statement per company per batch:
+  `incident_id = ANY AND user_id = ANY`, index `incident_pages_incident_idx`; one batch in flight per process, at most 10 000 waiting,
+  more dropped and logged as `ws.paged_queue_full {count}`), and each connection checks its current subscription again before
+  sending. A page found is remembered by the subscription until its next recheck (at most 1 000 incidents); a negative answer is
+  asked again on the next event. A failed read is logged (`ws.paged_lookup_failed`) and delivers nothing (fail closed). Events of
+  one company keep their order per connection; those that went through a page arrive after the direct ones of the same dispatch.
+  The fan-out of the notifier sends no ws event when it records a page: the first live event the person gets is the next event of
+  the incident (they were paged on their phone already). The web client (`apps/web/src/app/api/socket.ts`) still drops events of
+  environments it did not subscribe to: it must let incident events of other environments through for this to show (follow-up).
 - Cookie origin (`originAllowed`): by default the Origin must be exactly `https://<Host header>`, scheme included (`http://` only on a
   loopback host for local stands and tests).
 - The session and every subscription are checked again every ~2 minutes (jittered), and after a commit that calls:

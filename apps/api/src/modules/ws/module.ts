@@ -17,6 +17,7 @@ import { DatabaseAccess } from './access.ts';
 import { ClusterBus, InProcessBus, type RealtimeBus } from './bus.ts';
 import { defineGateway, HUB } from './gateway.ts';
 import { RealtimeHub } from './hub.ts';
+import { DatabasePagedLookup, PagedDelivery } from './paged.ts';
 import { DEFAULT_OPTIONS, type RealtimeOptions } from './protocol.ts';
 import { REALTIME, RealtimePublisher } from './publisher.ts';
 import { RealtimeRelay, type RelayOptions } from './relay.ts';
@@ -99,8 +100,17 @@ export function defineWsModule(options: RealtimeOptions = DEFAULT_OPTIONS, relay
           bus: RealtimeBus,
         ) => {
           // The authenticators of all modules, collected and exported by the global foundation module.
+          const now = (): number => clock().getTime();
           return new RealtimeHub(
-            { access: new DatabaseAccess(authenticators, database, { maxInFlight: options.maxChecksInFlight, maxWaiting: options.maxWaitingChecks }), options, logger, now: () => clock().getTime(), callerLimiter: limiters.caller },
+            {
+              access: new DatabaseAccess(authenticators, database, { maxInFlight: options.maxChecksInFlight, maxWaiting: options.maxWaitingChecks }),
+              options,
+              logger,
+              now,
+              callerLimiter: limiters.caller,
+              // T-478: the paged person gets the events of their incident outside their environments (paged.ts).
+              paged: new PagedDelivery(new DatabasePagedLookup(database), logger, now),
+            },
             bus,
           );
         },

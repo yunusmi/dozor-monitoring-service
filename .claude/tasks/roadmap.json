@@ -18373,7 +18373,12 @@
         "apps/api/src/modules/orgs/ownership-mail.ts",
         "apps/api/src/modules/orgs/ownership-mail.test.ts",
         "apps/api/src/modules/public/mail.ts",
-        "apps/api/src/modules/public/mail.test.ts"
+        "apps/api/src/modules/public/mail.test.ts",
+        "apps/worker/src/worker.ts",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/api/src/modules/auth/core.ts",
+        "apps/api/src/modules/public/module.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

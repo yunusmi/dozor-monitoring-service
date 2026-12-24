@@ -1,8 +1,8 @@
 # Status
 
 ## 2026-12-24 night, after midnight (read this first)
-- **Tracker:** 411 done (332 CONFIGURED + 79 VERIFIED), 13 not applicable. Open: 4 in review (T-196, T-275, T-329, T-425, all
-  waiting only for a green full DB run), 1 in progress (T-449), 4 TODO (T-122 after the deploy; T-198/T-207 operator panel, Q-24;
+- **Tracker (05:50):** 415 done (332 CONFIGURED + 83 VERIFIED), 13 not applicable. Open: 5 in review (T-449, T-196, T-275, T-329,
+  T-425, all waiting only for the green full DB run that is going), 4 TODO (T-122 after the deploy; T-198/T-207 operator panel, Q-24;
   T-313 iOS), 5 BLOCKED (T-178, T-197, T-263, T-399, T-438), and the 2 harness tasks (T-002, T-006).
 - **Verified since the early-morning section:** T-440, T-441, T-442, T-443, T-444 (web minors), T-445 (Android minors: build with
   Gradle 8.13; unit tests live 704 / demo 784 green, lint 0 errors), T-446 (channel-test e-mail share), T-447 (password_changed via the
@@ -16,8 +16,18 @@
   3. The nested run of extension.integration.ts timed out at 2400 s. Full runs must set `DOZOR_IT_NESTED_TIMEOUT_MS=7200000`, and I
      forgot it. The broken teardown then cascaded.
   
-  T-449 fixes all three and is in progress. After its review, one full DB run on main; if it is green, T-196, T-275, T-329 and T-425
-  become VERIFIED.
+  T-449 fixed all three (plus a fourth red found on the way: models.integration.ts did not know the clock_timestamp() default of
+  0004-23). Two review rounds, then merged (a34dabce); its own run of extension.integration.ts passed 10/10 in 66 min. The repeat
+  full DB run on main started 2026-12-24 04:45 on slots dozor_t449a/b (log in the session scratchpad, batch-db-full2.log); if it is
+  green, T-449, T-196, T-275, T-329 and T-425 become VERIFIED. Slots dozor_t999a/b are left dirty by the red run (test databases,
+  safe to drop).
+- **More review-minor batches verified (owner's go-ahead for minors):** T-453 (notifications and onboarding texts and refusals),
+  T-454 (on-call, services, checks, incidents), T-455 (checks signatures, postmortem date flake, stale comments), T-456 (address
+  dialog, on-call access screen, default test location). Several MINORS items turned out to be fixed already by earlier batches;
+  each batch's MINORS line says which.
+- **Gate flake on this laptop:** `@dozor/api` HTTP tests can fail with "fetch failed / bad port" because the Windows dynamic port
+  range here starts at 1024, so `listen(0)` sometimes gets a port fetch refuses (6000, 10080, ...). Rerun passes. Owner fix (admin
+  shell): `netsh int ipv4 set dynamicport tcp start=49152 num=16384`. Linux CI is not affected.
 - **Full gate on main: GREEN** after the T-445/T-257 merges (gate-main9, 2026-12-24 ~01:00). Android assembleDemoDebug + assembleLiveDebug: BUILD SUCCESSFUL on main (APKs in apps/android/app/build/outputs/apk/{demo,live}/debug).
 - **Also verified after midnight:**
   - T-450, backend minors B7. A refused password change no longer costs a password try. The channel-test webhook ports follow

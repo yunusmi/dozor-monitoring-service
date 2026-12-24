@@ -6870,7 +6870,7 @@
         "apps/api/src/modules/services/history.controller.ts",
         "apps/api/src/modules/checks/checks.controller.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "core tokenObjectView shows a single service to services:write within the token env scope",
         "apps/api services access.ts drops the fake member and calls tokenObjectView",

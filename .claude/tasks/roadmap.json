@@ -920,20 +920,33 @@
         "docs/DEPENDENCIES.md",
         "docs/COVERAGE.md"
       ],
-      "status": "CHANGES_REQUESTED",
+      "status": "VERIFIED",
       "acceptance": [
         "no {{...}} placeholders left",
         "docs/STATUS.md, docs/DECISIONS.md, docs/DEPENDENCIES.md exist",
         "zones match the real layout"
       ],
       "evidence": [
-        "no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok"
+        "no placeholders left in CLAUDE.md, agents, rules; gate GREEN; tasks.mjs validate ok",
+        "5a9e51e3: map/zones match apps, packages (mailer, openapi), infra, terraform, e2e; no harness placeholders; STATUS/DECISIONS/DEPENDENCIES exist; COVERAGE EN1-EN5 audited; Q-26 answered; harness tests 2303 pass 0 fail"
       ],
-      "review": "round 1 rework is partial (dependencies and questions done); coverage of screens and rules, unowned files and task sizes are still open",
+      "review": "reviewer round 2 APPROVED (all r1 findings fixed; M4 and an infra-rule note in docs/MINORS.md)",
       "blockers": [],
-      "retries": 1,
+      "retries": 2,
       "claimedBy": "orchestrator",
-      "claimedAt": "2026-12-01T10:30:44.149Z"
+      "claimedAt": "2026-12-01T10:30:44.149Z",
+      "verification": {
+        "gate": null,
+        "waived": "docs and harness markdown only; harness tests green, full gate on main green at 08:11",
+        "review": "reviewer round 2 APPROVED (all r1 findings fixed; M4 and an infra-rule note in docs/MINORS.md)",
+        "skipped": [
+          "yaml: .github (neither ruby nor python3 with PyYAML found)",
+          "agent image and helm chart (no helm here: helm lint/template + kubeconform in CI (T-122); image checked by hand with docker run --read-only --cap-drop ALL --help (T-075))",
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)",
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-24T06:21:57.804Z"
+      }
     },
     {
       "id": "T-010",

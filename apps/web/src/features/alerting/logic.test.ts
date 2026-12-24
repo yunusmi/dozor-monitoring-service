@@ -10,6 +10,18 @@ const base = draftFromRules(rules.defaults);
 const edit = (patch: Partial<RulesDraft>, thresholds: Partial<RulesDraft['thresholds']> = {}): RulesDraft => ({ ...base, ...patch, thresholds: { ...base.thresholds, ...thresholds } });
 
 describe('G2 draft and thresholds (rules of @dozor/core, checked on the client)', () => {
+  it('a visible override replaces only its own metrics, respecting zero and explicit null', () => {
+    const effective = draftFromRules({ ...rules.defaults, max_open_days: 10 }, {
+      thresholds: { node: { disk: { warning: 42, critical: 66 } } },
+      cooldown_warning_min: 0,
+      max_open_days: null,
+    });
+    expect(effective.thresholds.disk).toEqual({ warning: '42', critical: '66' });
+    expect(effective.thresholds.memory).toEqual(base.thresholds.memory);
+    expect(effective.cooldownWarning).toBe('0');
+    expect(effective.maxOpenDays).toBe('');
+  });
+
   it('the saved rules are valid and not dirty', () => {
     expect(checkDraft(base, base).count).toBe(0);
     expect(sameDraft(base, edit({}))).toBe(true);

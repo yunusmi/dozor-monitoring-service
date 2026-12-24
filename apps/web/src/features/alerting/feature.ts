@@ -4,7 +4,7 @@ import { SlidersHorizontal } from '@phosphor-icons/react/dist/ssr/SlidersHorizon
 import { defineFeature } from '../../app/public';
 import { messages } from './messages';
 
-// Company-level settings: a member limited to some environments gets nothing here (Q-51, deny by default). Changing is gated again
+// T-468: a limited member can read rules for visible environments only. Other settings stay company-wide. Changing is gated again
 // inside each screen by the role of its PUT endpoint (rules: engineer; the others: admin, provisional Q-54). The server decides too.
 const access = { kind: 'role', minRole: 'viewer', unrestrictedScope: true } as const;
 
@@ -12,7 +12,7 @@ export default defineFeature({
   id: 'alerting',
   i18n: [messages],
   routes: [
-    { id: 'alerting.rules', path: '/settings/alert-rules', access, title: messages.ref('rulesTitle'), component: () => import('./RulesPage') },
+    { id: 'alerting.rules', path: '/settings/alert-rules', access: { kind: 'role', minRole: 'viewer' }, title: messages.ref('rulesTitle'), component: () => import('./RulesPage') },
     { id: 'alerting.notifications', path: '/settings/notifications', access, title: messages.ref('notifTitle'), component: () => import('./NotificationsPage') },
     { id: 'alerting.templates', path: '/settings/templates', access, title: messages.ref('tplTitle'), component: () => import('./TemplatesPage') },
     { id: 'alerting.integrations', path: '/settings/integrations', access, title: messages.ref('intTitle'), component: () => import('./IntegrationsPage') },

@@ -56,8 +56,8 @@ const MATRIX = {
   'status_page.manage': { minRole: 'engineer', reach: 'company' },
   // Everything a viewer may open that has no entry of its own. Never for a limited subject: a service, a check and an
   // incident have the `objects` actions below, the company-wide objects their own. Open: who may see members,
-  // integrations and agents without changing them (Q-57); company profile, channels, routes, templates, digest, alert
-  // rules of a limited member (Q-58). Until then none of them is opened to a limited member. Swaps: `swaps.accept` below.
+  // integrations and agents without changing them (Q-57); company profile, channels, routes, templates and digest of a
+  // limited member (Q-58). Until then none of them is opened to a limited member. Swaps: `swaps.accept` below.
   view: { minRole: 'viewer', reach: 'company' },
   // Q-51: a limited member sees the company-wide objects, but does not change them.
   'policies.view': { minRole: 'viewer', reach: 'shown' },
@@ -68,6 +68,8 @@ const MATRIX = {
   // T-153: incident analytics. A limited member opens the screen while one of its environments exists; every number of it
   // (counts included) is made only from the data of the environments `visibleEnvironmentIds` gives.
   'analytics.view': { minRole: 'viewer', reach: 'shown' },
+  // Q-58: defaults and the overrides of visible live environments (T-468).
+  'rules.view': { minRole: 'viewer', reach: 'shown' },
   // Q-51, T-147: lists and pages of services, checks and incidents (with their results, deploys and notes). A limited
   // member gets the route; what it shows is filtered per object by `objectView` in the handler.
   'services.view': { minRole: 'viewer', reach: 'objects' },

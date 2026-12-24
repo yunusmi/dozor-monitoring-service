@@ -14,6 +14,8 @@ const OWNER = id(1);
 const ENGINEER = id(2);
 const LIMITED = id(3);
 const VIEWER = id(4);
+const SCOPED_VIEWER = id(5);
+const ARCHIVED_VIEWER = id(6);
 const ENV1 = id(11);
 const ENV2 = id(12);
 const ARCHIVED = id(13);
@@ -23,6 +25,8 @@ const members: Record<string, TestMember> = {
   [OWNER]: { role: 'owner', envScope: null },
   [ENGINEER]: { role: 'engineer', envScope: null },
   [LIMITED]: { role: 'engineer', envScope: [ENV1] },
+  [SCOPED_VIEWER]: { role: 'viewer', envScope: [ENV1, ARCHIVED] },
+  [ARCHIVED_VIEWER]: { role: 'viewer', envScope: [ARCHIVED] },
   [VIEWER]: { role: 'viewer', envScope: null },
 };
 
@@ -78,11 +82,21 @@ beforeEach(() => {
 });
 
 describe('alert rules: reading', () => {
-  it('a company that never saved its rules reads the interim defaults; a limited member gets nothing (company view)', async () => {
+  it('a company that never saved its rules reads the interim defaults including for a member with a live environment', async () => {
     const read = await call(base, '/api/v1/alert-rules', { user: VIEWER });
     expect(read.status).toBe(200);
     expect(read.body).toEqual({ defaults: INTERIM_RULES.defaults, overrides: [] });
-    expect(errorCode(await call(base, '/api/v1/alert-rules', { user: LIMITED }))).toBe('env_scope_denied');
+    expect((await call(base, '/api/v1/alert-rules', { user: LIMITED })).body).toEqual(read.body);
+  });
+
+  it('only visible live overrides, no company digest or edit rights for a limited viewer', async () => {
+    for (const id of [ENV1, ENV2, ARCHIVED]) scene.overrides.set(id, { flap_m: 5 });
+    const read = await call(base, '/api/v1/alert-rules', { user: SCOPED_VIEWER });
+    expect(read.status).toBe(200);
+    expect(read.body).toEqual({ defaults: INTERIM_RULES.defaults, overrides: [{ env_id: ENV1, rules: { flap_m: 5 } }] });
+    expect((await put(SCOPED_VIEWER, read.body)).status).toBe(403);
+    expect((await call(base, '/api/v1/alert-rules', { user: ARCHIVED_VIEWER })).status).toBe(403);
+    expect((await call(base, '/api/v1/digest', { user: SCOPED_VIEWER })).status).toBe(403);
   });
 });
 
@@ -183,13 +197,14 @@ describe('alert rules: who may change what (rules.manage, environments reach, T-
   it('a limited member changes, adds and removes the override of their own environment only (union of before and after)', async () => {
     scene.defaults = defaults();
     scene.overrides.set(ENV2, { flap_m: 5 });
-    const own = await put(LIMITED, { defaults: defaults(), overrides: [{ env_id: ENV1, rules: { flap_m: 6 } }, { env_id: ENV2, rules: { flap_m: 5 } }] });
+    const own = await put(LIMITED, { defaults: defaults(), overrides: [{ env_id: ENV1, rules: { flap_m: 6 } }] });
+    expect(own.body).toEqual({ defaults: defaults(), overrides: [{ env_id: ENV1, rules: { flap_m: 6 } }] });
     expect(own.status).toBe(200);
     const changeOther = await put(LIMITED, { defaults: defaults(), overrides: [{ env_id: ENV1, rules: { flap_m: 6 } }, { env_id: ENV2, rules: { flap_m: 7 } }] });
     expect(errorCode(changeOther)).toBe('env_scope_denied');
-    const removeOther = await put(LIMITED, { defaults: defaults(), overrides: [{ env_id: ENV1, rules: { flap_m: 6 } }] });
+    const removeOther = await put(LIMITED, { defaults: defaults(), overrides: [{ env_id: ENV2, rules: { flap_m: 5 } }] });
     expect(errorCode(removeOther)).toBe('env_scope_denied');
-    const removeOwn = await put(LIMITED, { defaults: defaults(), overrides: [{ env_id: ENV2, rules: { flap_m: 5 } }] });
+    const removeOwn = await put(LIMITED, { defaults: defaults(), overrides: [] });
     expect(removeOwn.status).toBe(200);
     expect([...scene.overrides.keys()]).toEqual([ENV2]);
   });
@@ -197,7 +212,8 @@ describe('alert rules: who may change what (rules.manage, environments reach, T-
   it('a limited member sending the document back unchanged changes nothing and passes', async () => {
     scene.defaults = defaults();
     scene.overrides.set(ENV2, { flap_m: 5 });
-    expect((await put(LIMITED, { defaults: defaults(), overrides: [{ env_id: ENV2, rules: { flap_m: 5 } }] })).status).toBe(200);
+    expect((await put(LIMITED, { defaults: defaults(), overrides: [] })).status).toBe(200);
+    expect(scene.writes).toBe(0);
   });
 });
 

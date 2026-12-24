@@ -97,7 +97,7 @@ describe('alert rules', () => {
     const read = await call('/api/v1/alert-rules', viewer);
     expect(read).toEqual({ status: 200, body: { defaults: INTERIM_RULES.defaults, overrides: [] } });
     expect(await rows('SELECT org_id FROM alert_rules')).toEqual([]);
-    expect(errorOf(await call('/api/v1/alert-rules', limited))['code']).toBe('env_scope_denied');
+    expect((await call('/api/v1/alert-rules', limited)).body).toEqual(read.body);
   });
 
   it('saved by an engineer: the defaults row, one override row per environment with the env_id in lower case; read back; audited', async () => {
@@ -179,13 +179,16 @@ describe('alert rules: a member limited to some environments (canChange over bef
   const overridesOf = async () => (await rows('SELECT env_id, rules FROM alert_rule_overrides ORDER BY env_id', c)).map((r) => [r['env_id'], r['rules']]);
 
   it('the defaults are a rule of every environment: refused, nothing written', async () => {
-    const answer = await put([{ env_id: other, rules: { flap_m: 5 } }], { cooldown_critical_min: 1 });
+    const answer = await put([], { cooldown_critical_min: 1 });
     expect(errorOf(answer)['code']).toBe('env_scope_denied');
     expect((await rows('SELECT defaults FROM alert_rules', c))[0]?.['defaults']).toEqual(defaults());
   });
 
   it('adds and changes the override of their own environment (named in upper case too)', async () => {
-    const added = await put([{ env_id: own.toUpperCase(), rules: { min_locations: 1 } }, { env_id: other, rules: { flap_m: 5 } }]);
+    const added = await put([{ env_id: own.toUpperCase(), rules: { min_locations: 1 } }]);
+    const visible = { defaults: defaults(), overrides: [{ env_id: own, rules: { min_locations: 1 } }] };
+    expect(added.body).toEqual(visible);
+    expect((await call('/api/v1/alert-rules', member, { org: c.orgId })).body).toEqual(visible);
     expect(added.status).toBe(200);
     const expected: [string, unknown][] = [[own, { min_locations: 1 }], [other, { flap_m: 5 }]];
     expect(await overridesOf()).toEqual(expected.sort((x, y) => (x[0] < y[0] ? -1 : 1)));
@@ -194,12 +197,12 @@ describe('alert rules: a member limited to some environments (canChange over bef
   it('may not change or remove the override of another environment', async () => {
     const before = await overridesOf();
     expect(errorOf(await put([{ env_id: own, rules: { min_locations: 1 } }, { env_id: other, rules: { flap_m: 6 } }]))['code']).toBe('env_scope_denied');
-    expect(errorOf(await put([{ env_id: own, rules: { min_locations: 1 } }]))['code']).toBe('env_scope_denied');
+    expect(errorOf(await put([{ env_id: other, rules: { flap_m: 5 } }]))['code']).toBe('env_scope_denied');
     expect(await overridesOf()).toEqual(before);
   });
 
   it('removes their own override; audited per change', async () => {
-    const removed = await put([{ env_id: other, rules: { flap_m: 5 } }]);
+    const removed = await put([]);
     expect(removed.status).toBe(200);
     expect(await overridesOf()).toEqual([[other, { flap_m: 5 }]]);
     // the seed, the addition and the removal; a refused request writes no audit row

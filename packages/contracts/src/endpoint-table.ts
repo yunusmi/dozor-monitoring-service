@@ -119,7 +119,7 @@ export const ENDPOINT_TABLE: readonly string[] = [
   "policies.create POST /api/v1/escalation-policies auth=S+B resp=201:application/json role=engineer action=policies.manage flags=IRA p-q-b3b9b1f84 r9171b9b1",
   "policies.update PATCH /api/v1/escalation-policies/{id} auth=S+B resp=200:application/json role=engineer action=policies.manage flags=--A p604dbe33q-bd69711b7 r9171b9b1",
   "policies.simulate POST /api/v1/escalation-policies/{id}/simulate auth=S+B resp=200:application/json role=viewer action=policies.view flags=--- p604dbe33q-b93d3de5c r8a8471f5",
-  "alertRules.get GET /api/v1/alert-rules auth=S+B resp=200:application/json role=viewer action=view flags=--- p-q-b- r9d3759d2",
+  "alertRules.get GET /api/v1/alert-rules auth=S+B resp=200:application/json role=viewer action=rules.view flags=--- p-q-b- r9d3759d2",
   "alertRules.put PUT /api/v1/alert-rules auth=S+B resp=200:application/json role=engineer action=rules.manage flags=--A p-q-b9d3759d2 r9d3759d2",
   "integrations.get GET /api/v1/integrations auth=S+B resp=200:application/json role=viewer action=view flags=--- p-q-b- r4803d66c",
   "integrations.put PUT /api/v1/integrations auth=S+B resp=200:application/json role=admin action=integrations.manage flags=--A p-q-b4803d66c r4803d66c",

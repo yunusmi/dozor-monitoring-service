@@ -51,6 +51,7 @@ const EXPECTED: Record<Action, readonly Role[]> = {
   'status_page.view': ['owner', 'admin', 'engineer', 'viewer'],
   'slo.view': ['owner', 'admin', 'engineer', 'viewer'],
   'maintenance.view': ['owner', 'admin', 'engineer', 'viewer'],
+  'rules.view': ['owner', 'admin', 'engineer', 'viewer'],
   'analytics.view': ['owner', 'admin', 'engineer', 'viewer'],
   'services.view': ['owner', 'admin', 'engineer', 'viewer'],
   'checks.view': ['owner', 'admin', 'engineer', 'viewer'],
@@ -132,7 +133,7 @@ const COMPANY_WIDE: readonly Action[] = [
   'org.export', 'org.mfa_policy', 'environments.create', 'environments.copy', 'environments.edit', 'environments.delete', 'audit.view',
   'org.settings', 'org.ai', 'agents.manage', 'status_page.domain', 'imports.manage', 'slo.manage', 'maintenance.manage', 'view',
 ];
-const SHOWN: readonly Action[] = ['policies.view', 'schedules.view', 'status_page.view', 'slo.view', 'maintenance.view', 'analytics.view'];
+const SHOWN: readonly Action[] = ['policies.view', 'schedules.view', 'status_page.view', 'slo.view', 'maintenance.view', 'analytics.view', 'rules.view'];
 const OBJECTS: readonly Action[] = ['services.view', 'checks.view', 'incidents.view'];
 const SELF: readonly Action[] = ['org.leave', 'me.settings', 'swaps.accept'];
 
@@ -216,7 +217,7 @@ test('Q-51: a limited member sees company-wide objects and changes none of them'
   // Analytics has nothing to change: its "manage" is the company-wide `view`, which a limited member does not get either.
   const manage: Record<string, Action> = {
     'policies.view': 'policies.manage', 'schedules.view': 'schedules.manage', 'status_page.view': 'status_page.manage',
-    'slo.view': 'slo.manage', 'maintenance.view': 'maintenance.manage', 'analytics.view': 'view',
+    'slo.view': 'slo.manage', 'maintenance.view': 'maintenance.manage', 'analytics.view': 'view', 'rules.view': 'rules.manage',
   };
   assert.deepEqual(Object.keys(manage).sort(), [...SHOWN].sort());
   for (const action of SHOWN) {
@@ -228,7 +229,9 @@ test('Q-51: a limited member sees company-wide objects and changes none of them'
         for (const companyEnvIds of [['prod'], [], ['dev', 1], ['dev', ''], undefined, 'dev', [1], new Array<string>(1)] as unknown as string[][]) {
           assert.equal(can(limited(role, ['dev']), action, { ...ctx, companyEnvIds }), false, `${role} ${action} ${JSON.stringify(companyEnvIds)}`);
         }
-        assert.equal(can(limited(role, ['dev']), manage[action] ?? '', ctx), false, `${role} ${action}`);
+        // A limited engineer can edit a rule of dev, never the company-wide defaults.
+        const change = action === 'rules.view' ? { envIds: 'all' as const } : ctx;
+        assert.equal(can(limited(role, ['dev']), manage[action] ?? '', change), false, `${role} ${action}`);
       }
       // No environments at all, a corrupt scope: nothing.
       assert.equal(can(limited(role, []), action, { companyEnvIds: COMPANY }), false, `${role} ${action}`);

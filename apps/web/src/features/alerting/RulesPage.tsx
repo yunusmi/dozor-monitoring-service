@@ -94,18 +94,24 @@ function Cell({ label, value, error, disabled, onChange, placeholder }: { label:
 export function RulesView({ source }: { source: AlertingSource }) {
   const t = messages.useT();
   const rights = useRights('engineer');
-  const { company } = useSession();
+  const { company, environment } = useSession();
+  const limited = company?.unrestrictedScope !== true;
+  const selected = limited ? environment ?? company?.environments[0] : undefined;
   const client = useQueryClient();
   const navigate = useNavigate();
   const scope = useMemo(() => ({ orgId: company?.id ?? '', envId: null }), [company?.id]);
-  const key = queryKey(scope, 'alert-rules');
+  const key = limited ? queryKey(scope, 'alert-rules', company?.environments.map((e) => e.id)) : queryKey(scope, 'alert-rules');
   const query = useQuery({ queryKey: key, queryFn: ({ signal }) => source.getRules(signal), retry: (n, e) => !isAbort(e) && n < 1 });
   const saved: RulesRecord | undefined = query.data;
-  const baseline = useMemo(() => (saved === undefined ? null : draftFromRules(saved.defaults)), [saved]);
+  const baseline = useMemo(() => {
+    if (saved === undefined) return null;
+    const override = selected === undefined ? undefined : saved.overrides.find((o) => o.env_id === selected.id);
+    return draftFromRules(saved.defaults, override?.rules);
+  }, [saved, selected]);
   const [edit, setEdit] = useState<RulesDraft | null>(null);
   const [problem, setProblem] = useState<SaveProblem | null>(null);
   const [notice, setNotice] = useState('');
-  const draft = edit ?? baseline;
+  const draft = rights.canEdit ? edit ?? baseline : baseline;
   const dirty = edit !== null && baseline !== null && !sameDraft(edit, baseline);
   const errors = useMemo(() => (draft === null || baseline === null ? null : checkDraft(draft, baseline)), [draft, baseline]);
   const saveable = saved !== undefined && draft !== null && errors !== null && canSave(saved, draft, errors);
@@ -158,11 +164,11 @@ export function RulesView({ source }: { source: AlertingSource }) {
 
   return (
     <div className="al-page">
-      <PageHead title={t('rulesTitle')} lead={t('rulesLead')}>
+      <PageHead title={t('rulesTitle')} lead={selected === undefined ? t('rulesLead') : t('rulesEnvironment', { name: selected.name })}>
         {rights.canEdit && <SaveBar dirty={dirty} blockedReason={reason} saving={mutation.isPending} reasonId="al-rules-reason" onDiscard={() => { setEdit(null); setProblem(null); }} onSave={() => { mutation.mutate(buildRequest(saved, draft)); }} />}
       </PageHead>
       <div role="status" className="al-notice">{notice}</div>
-      {!rights.canEdit && <p className="al-quiet">{t('readOnlyNote')}</p>}
+      {!rights.canEdit && <p className="al-quiet">{t('rulesReadOnly')}</p>}
       {problem !== null && <SaveFailure problem={problem} />}
 
       <Card kicker={t('kThresholds')} className="al-card">
@@ -194,9 +200,9 @@ export function RulesView({ source }: { source: AlertingSource }) {
       </div>
 
       {unknownKinds > 0 && <Banner tone="notice" title={t('unknownKinds', { count: unknownKinds })}>{t('unknownKindsText')}</Banner>}
-      <Banner tone="notice" title={overrides === 0 ? t('overridesNone') : t('overridesSome', { count: overrides })}>
+      {!limited && <Banner tone="notice" title={overrides === 0 ? t('overridesNone') : t('overridesSome', { count: overrides })}>
           <Button variant="ghost" onClick={() => { void navigate({ to: '/settings/environments' }); }}>{t('toEnvironments')}</Button>
-      </Banner>
+      </Banner>}
       <LeaveDialog blocker={blocker} />
     </div>
   );

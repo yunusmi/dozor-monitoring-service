@@ -2,7 +2,7 @@
 // tests run them against an in-memory store, rules.integration.ts against the database. The incident engine reads the same documents
 // (apps/worker/src/incidents/alert-rules.ts).
 //
-// Alert rules: viewing is `view` (company reach: a limited member is refused by the foundation). A change is `rules.manage`
+// Alert rules: viewing is `rules.view` (defaults and overrides of visible live environments). A change is `rules.manage`
 // (engineer, reach `environments`, T-144): the handler asks core canChange for every part the PUT changes, over the union of the
 // environments before and after (core takes both sides): the defaults are a rule of EVERY environment (`envIds: null`, "all"), an
 // override is a rule of its one environment (added: `before: 'new'`, removed: `after: 'deleted'`). An unchanged part needs nothing.
@@ -10,14 +10,20 @@
 import { Controller, Inject } from '@nestjs/common';
 import { alertRulesGet, alertRulesPut } from '@dozor/contracts/alerting';
 import { digestGet, digestPut } from '@dozor/contracts/digest';
-import { canChange, type ChangedObject } from '@dozor/core/config';
+import { canChange, type ChangedObject, visibleEnvironmentIds } from '@dozor/core/config';
 import { DIGEST_SECTIONS, normalizeDigestSections, validateDigestSettings } from '@dozor/core/notify';
-import { ApiError, Ctx, type RequestContext, Route } from '../../app/index.ts';
+import { ApiError, Ctx, type RequestContext, Route, viewScope } from '../../app/index.ts';
 import { memberOf, tenantOf } from './access.ts';
 import { canonical, checkRules, normaliseRules, type RulesDocument, rulesAnswer, rulesChange, storedRules } from './rules.ts';
 import type { SettingsStore, StoredDigest } from './settings-store.ts';
 import type { AlertingStore } from './store.ts';
 import { ALERTING_STORE, SETTINGS_STORE } from './tokens.ts';
+
+function visibleRules(doc: RulesDocument, visible: readonly string[]): RulesDocument {
+  const ids = new Set(visible);
+  if (ids.size === 0) throw new ApiError('env_scope_denied', 'no visible environment');
+  return { defaults: doc.defaults, overrides: doc.overrides.filter((o) => ids.has(o.env_id)) };
+}
 
 const rule = (envIds: readonly string[] | null): ChangedObject => ({ kind: 'rule', envIds });
 
@@ -35,7 +41,12 @@ export class RulesController {
   async getRules(@Ctx() ctx: RequestContext<typeof alertRulesGet>): Promise<unknown> {
     const t = tenantOf(ctx);
     const read = await this.settings.readRules(t);
-    return rulesAnswer(storedRules(read.defaults, read.overrides));
+    const member = memberOf(ctx);
+    const doc = storedRules(read.defaults, read.overrides);
+    if (member.envScope === null) return rulesAnswer(doc);
+    const live = (await this.settings.environments(t)).filter((e) => !e.archived).map((e) => e.id);
+    const visible = viewScope(member, 'rules.view', live);
+    return rulesAnswer(visible === null ? doc : visibleRules(doc, visible));
   }
 
   @Route(alertRulesPut)
@@ -45,9 +56,11 @@ export class RulesController {
     const next = normaliseRules(JSON.parse(JSON.stringify(ctx.body)) as RulesDocument);
     await this.store.lockCompany(t);
     const read = await this.settings.readRules(t);
-    const before = storedRules(read.defaults, read.overrides);
+    const complete = storedRules(read.defaults, read.overrides);
     const envs = await this.settings.environments(t);
     const live = envs.filter((e) => !e.archived).map((e) => e.id);
+    // A limited PUT replaces only what GET returned. Hidden rows never participate in a diff or a validation error.
+    const before = member.envScope === null ? complete : visibleRules(complete, visibleEnvironmentIds(member, live));
     const change = rulesChange(before, next);
     // Rights first: a limited member learns nothing of the validity of a part they may not change.
     const allowed =
@@ -63,7 +76,10 @@ export class RulesController {
     const deletes = change.envs.filter((e) => !e.after).map((e) => e.envId);
     if (change.defaultsChanged || read.defaults === null || upserts.length > 0 || deletes.length > 0) await this.settings.writeRules(t, next.defaults, upserts, deletes);
     const answer = rulesAnswer(next);
-    await ctx.audit.record({ objectType: 'alert_rules', objectId: null, before: rulesAnswer(before) as unknown as Record<string, unknown>, after: answer as unknown as Record<string, unknown> });
+    // The audit still records the entire document, including the untouched overrides.
+    const hidden = complete.overrides.filter((o) => !before.overrides.includes(o));
+    const after = rulesAnswer({ defaults: next.defaults, overrides: [...next.overrides, ...hidden] });
+    await ctx.audit.record({ objectType: 'alert_rules', objectId: null, before: rulesAnswer(complete) as unknown as Record<string, unknown>, after: after as unknown as Record<string, unknown> });
     return answer;
   }
 

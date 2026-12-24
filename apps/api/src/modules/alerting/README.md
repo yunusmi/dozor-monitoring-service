@@ -12,7 +12,7 @@ notification rules, alert rules and the daily digest. Contracts: `@dozor/contrac
 | `GET/PUT /templates/{event}/{channel}` | view / integrations.manage (admin, Q-54) | documents.controller.ts |
 | `GET/PUT /me/notification-rules` | org.leave (viewer, reach `self`, INTERIM: T-311) | documents.controller.ts |
 | `GET/PUT /integrations` | view / integrations.manage (admin) | contract only, **no server** (T-311: needs a table and an owner answer) |
-| `GET/PUT /alert-rules` | view / rules.manage (engineer, environments) | rules.controller.ts |
+| `GET/PUT /alert-rules` | rules.view / rules.manage (engineer, environments) | rules.controller.ts |
 | `GET/PUT /digest` | view / org.settings (admin, Q-54) | rules.controller.ts |
 
 Every write is audited and runs in the transaction of the request. Every write but `PATCH /channels/{id}` locks the company row FOR NO
@@ -155,6 +155,8 @@ channels: see the telegram module README ("One bot token on several channels").
 rules.ts holds the logic (threshold validation, overrides, canChange over before and after); rules.http.test.ts runs it with an
 in-memory store, rules.integration.ts against the database. `RulesController` is registered with `sqlSettingsStore()`.
 
+- T-468: a limited member reads defaults and overrides of their live environments. PUT replaces only that visible subset, rejects
+  explicit references to hidden environments and changes to defaults, and returns the same projection. The audit keeps the full state.
 - An override's `env_id` is lower-cased before anything compares it (`normaliseRules`, as `requestedRoutes` does with channel ids):
   the contract takes a uuid in either case, the database answers lower case. Two overrides of one environment that differ only by case
   are refused (`body.overrides.<i>.env_id`).

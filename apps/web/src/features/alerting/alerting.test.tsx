@@ -218,7 +218,7 @@ describe('G2 alert rules', () => {
     await screen.findByRole('textbox', { name: 'Диск: Warning' });
   });
 
-  it('an engineer may edit rules; a viewer sees them without a way to change; a limited scope gets nothing', async () => {
+  it('an engineer may edit rules; a viewer sees them without a way to change; a limited scope is read-only', async () => {
     await open('rules', { role: 'engineer' });
     expect((await screen.findByRole('textbox', { name: 'Диск: Warning' })).hasAttribute('disabled')).toBe(false);
     cleanup();
@@ -237,6 +237,23 @@ describe('G2 alert rules', () => {
     await screen.findByRole('heading', { name: 'Alert rules', level: 1 });
     type(await screen.findByRole('textbox', { name: 'Disk: Warning' }), '150');
     expect(screen.getByText('From 0 to 100')).toBeTruthy();
+  });
+
+  it('a limited viewer sees effective values for the selected environment without opening company settings', async () => {
+    const id = '0190a5b0-0000-7000-8000-000000000011';
+    const { app } = await open('rules', { role: 'viewer', unrestrictedScope: false, environments: [{ id, name: 'Staging', key: 'staging' }] }, (s) => ({
+      ...s,
+      getRules: async (signal) => ({
+        ...await s.getRules(signal),
+        overrides: [{ env_id: id, rules: { thresholds: { node: { disk: { warning: 42, critical: 66 } } } } }],
+      }),
+    }));
+    expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Диск: Warning' })).value).toBe('42');
+    expect(screen.getByText(/Действующие правила для окружения «Staging»/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Сохранить' })).toBeNull();
+    const routes = app.app.registry.routes.filter((route) => route.id.startsWith('alerting.'));
+    expect(routes.find((r) => r.id === 'alerting.rules')?.access).toEqual({ kind: 'role', minRole: 'viewer' });
+    for (const route of routes.filter((r) => r.id !== 'alerting.rules')) expect(route.access).toMatchObject({ unrestrictedScope: true });
   });
 
   it('the feature adds its routes and navigation', async () => {

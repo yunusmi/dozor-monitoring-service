@@ -75,21 +75,22 @@ export function formatNumber(n: number | null | undefined): string {
 }
 const str = formatNumber;
 
-export function draftFromRules(rules: RuleSet): RulesDraft {
+/** G2 reads effective values for a limited member. Each override replaces a metric pair, not its siblings. */
+export function draftFromRules(rules: RuleSet, override?: RulesRecord['overrides'][number]['rules']): RulesDraft {
   const thresholds = {} as Record<ThresholdMetric, ThresholdDraft>;
   for (const { metric, kind } of METRICS) {
-    const t = rules.thresholds[kind]?.[metric];
+    const t = override?.thresholds?.[kind]?.[metric] ?? rules.thresholds[kind]?.[metric];
     thresholds[metric] = { warning: str(t?.warning), critical: str(t?.critical) };
   }
   return {
     thresholds,
-    flapN: str(rules.flap_n),
-    flapM: str(rules.flap_m),
-    minLocations: str(rules.min_locations),
-    cooldownWarning: str(rules.cooldown_warning_min),
-    cooldownCritical: str(rules.cooldown_critical_min),
-    orphanDays: str(rules.orphan_close_days),
-    maxOpenDays: str(rules.max_open_days),
+    flapN: str(override?.flap_n ?? rules.flap_n),
+    flapM: str(override?.flap_m ?? rules.flap_m),
+    minLocations: str(override?.min_locations ?? rules.min_locations),
+    cooldownWarning: str(override?.cooldown_warning_min ?? rules.cooldown_warning_min),
+    cooldownCritical: str(override?.cooldown_critical_min ?? rules.cooldown_critical_min),
+    orphanDays: str(override?.orphan_close_days ?? rules.orphan_close_days),
+    maxOpenDays: str(override?.max_open_days === undefined ? rules.max_open_days : override.max_open_days),
   };
 }
 

@@ -144,6 +144,7 @@ describe('X8 error pages', () => {
     await waitFor(() => { expect(path(app)).toBe('/incidents'); });
     cleanup();
     await renderProbe(<ErrorScreen kind="notFound" />, role('viewer'));
+    expect((await screen.findByText('404')).querySelector('svg')).toBeTruthy();
     expect(await screen.findByRole('heading', { name: 'Такой страницы нет' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'На главную' })).toBeTruthy();
   });

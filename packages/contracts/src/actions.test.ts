@@ -56,10 +56,10 @@ describe('the action of every descriptor (T-144)', () => {
     for (const e of objectRoutes) expect([e.method, e.audited, e.idempotent], e.id).toEqual(['GET', false, false]);
   });
 
-  it('a self action (any valid scope, limited too, passes centrally) is only on routes about the caller, each with its own action (T-332)', () => {
+  it('a self action (any valid scope, limited too, passes centrally) is only on routes about the caller (T-332) and the answer of the person asked to a swap (T-469)', () => {
     const selfRoutes = ALL.filter((e) => e.action !== undefined && e.action !== null && actionReach(e.action) === 'self');
     expect(selfRoutes.map((e) => `${e.id} ${String(e.action)}`).sort()).toEqual(
-      ['me.notificationRules.get me.settings', 'me.notificationRules.put me.settings', 'orgs.leave org.leave'],
+      ['me.notificationRules.get me.settings', 'me.notificationRules.put me.settings', 'orgs.leave org.leave', 'swapRequests.accept swaps.accept', 'swapRequests.decline swaps.accept'],
     );
   });
 
@@ -84,6 +84,11 @@ describe('the action of every descriptor (T-144)', () => {
       'incidents.ack': 'incidents.ack',
       'deploys.create': 'deploys.mark',
       'policies.simulate': 'policies.view',
+      // Q-58, T-469: the person asked answers a swap, also a limited one; asking and cancelling change the schedule.
+      'swapRequests.accept': 'swaps.accept',
+      'swapRequests.decline': 'swaps.accept',
+      'schedules.swapRequests.create': 'schedules.manage',
+      'swapRequests.cancel': 'schedules.manage',
       'statusPages.verifyDomain': 'status_page.domain',
       'orgs.create': null,
       'me.get': null,

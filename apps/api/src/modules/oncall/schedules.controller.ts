@@ -35,7 +35,7 @@ import { uuidv7 } from '@dozor/database/client';
 import type { z } from 'zod';
 import { ApiError, Ctx, FoundationError, LOGGER, type Logger, type RequestContext, Route } from '../../app/index.ts';
 import { REALTIME, type Realtime } from '../ws/publisher.ts';
-import { memberOf, notFound, tenantOf, viewed } from './access.ts';
+import { memberOf, notFound, refuseLimitedOutsider, tenantOf, viewed } from './access.ts';
 import { planHandoff } from './handoff.ts';
 import {
   SAME_PERSON_CHECK_DAYS,
@@ -488,10 +488,13 @@ export class SchedulesController {
     const member = memberOf(ctx);
     const now = ctx.now.getTime();
     const first = await this.store.findSwap(t, ctx.params.id, 'none');
+    // `swaps.accept` (T-469): a limited member gets this far; only the person asked goes on, before anything else is read.
+    refuseLimitedOutsider(member, first?.toUserId ?? null);
     if (first === null) throw notFound('swap request');
     // The schedule first, then the request: every writer of a schedule takes its row in this order.
     const loaded = await this.#load(t, first.scheduleId, 'no_key_update', { from: first.startsAt.getTime(), to: first.endsAt.getTime() });
     const request = await this.store.findSwap(t, ctx.params.id, 'no_key_update');
+    refuseLimitedOutsider(member, request?.toUserId ?? null);
     if (request === null) throw notFound('swap request');
     this.#warnings(t, loaded);
     const result = acceptSwap(loaded.converted.schedule, coreSwapOf(request), member.userId, now);

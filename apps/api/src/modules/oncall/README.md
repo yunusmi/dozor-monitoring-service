@@ -17,8 +17,9 @@ Every endpoint is a descriptor of `@dozor/contracts` (oncall, policies); since T
 | `GET /schedules/{id}/vacations` | schedules.view | yes |
 | `PATCH /schedules/{id}/layers/{kind}` (+ `expected_members`, T-367) | schedules.manage | yes |
 | `PUT /schedules/{id}/layers/{kind}/settings` (+ `expected`, T-387) | schedules.manage | yes |
-| `POST /schedules/{id}/swap-requests`, `POST /swap-requests/{id}/accept` | schedules.manage | yes |
-| `POST /swap-requests/{id}/decline`, `POST /swap-requests/{id}/cancel` (T-261, swaps.controller.ts) | schedules.manage | yes |
+| `POST /schedules/{id}/swap-requests` | schedules.manage | yes |
+| `POST /swap-requests/{id}/accept`, `POST /swap-requests/{id}/decline` (T-261, T-469) | swaps.accept (reach self) | yes |
+| `POST /swap-requests/{id}/cancel` (T-261, swaps.controller.ts) | schedules.manage | yes |
 | `GET /me/swap-requests` (T-261, swaps.controller.ts) | schedules.view | yes |
 | `GET/POST/PATCH /escalation-policies` | policies.view / .manage | yes |
 | `POST /escalation-policies/{id}/simulate` (+ cycle, level, offset_min, recipients, warnings; `severity` in the body) | policies.view | yes |
@@ -35,8 +36,9 @@ a client that parses `Schedule`, `Timeline` or `SimulateResponse` reads the new 
 
 ## Rules
 
-- Limited members (Q-51 (3)) view schedules and policies, never change them (the foundation refuses `*.manage` to them). A limited member
-  sees only the bindings of services one of whose environments is in scope.
+- Limited members (Q-51 (3)) view schedules and policies, never change them (the foundation refuses `*.manage` to them), except that
+  the person asked of a swap accepts or declines it (T-469, below). A limited member sees only the bindings of services one of whose
+  environments is in scope.
 - Vacations: there is no vacation calendar table. A member listed in a layer who left the company is on vacation for the whole question
   (as the worker's escalation reads it); `GET .../vacations` lists them with `reason: left_company`.
 - Q-40: a new schedule, a new rotation order or an override that would put one person on both layers at once in the next 120 days is
@@ -109,7 +111,14 @@ a client that parses `Schedule`, `Timeline` or `SimulateResponse` reads the new 
   pending request whose shift has not started (409 `already_handled`, `expired`); one whose shift started stays pending until the
   worker expires it (T-260). The row is read FOR NO KEY UPDATE and changed by a conditional update, so an accept, a decline, a cancel or
   the expiry on one request run one after another and only the first changes it. Audited (before/after), no `schedule.changed` (the
-  timeline does not change). The same action and role as create and accept (`schedules.manage`, engineer; Q-109 is open for all four).
+  timeline does not change). Engineer or above for all four (Q-109, whether a viewer in a rotation may take part, is open).
+- The answer of the person asked (Q-58, owner 2026-12-24, T-469): accept and decline are the action `swaps.accept` (reach `self`), so
+  the person asked answers also when limited to some environments (any valid scope, also one whose environments are gone). Asking and
+  cancelling stay `schedules.manage` (a limited member may not ask). Every other limited member gets what the foundation answered
+  before, `env_scope_denied` (403), also for a request that does not exist (no oracle of request ids); this is checked first, before
+  the schedule is read. A member of every environment who is not the person asked gets core's 403 `oncall.swap.not_recipient` and a
+  404 for a missing request, as before. A request that is no longer pending is 409 `invalid_state` (`already_handled`) for the
+  person asked, limited or not. A decline changes the request only (no override, no `schedule.changed`).
 - `GET /me/swap-requests` (T-261): the caller's requests of this company, asked and asking, newest first (`created_at`, then id), keyset
   pages of 1..200 (default 50), filters `status` and `direction` (`incoming`, `outgoing`). Viewing (`schedules.view`): a viewer and a
   limited member see their own too.

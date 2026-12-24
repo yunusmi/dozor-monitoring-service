@@ -804,6 +804,98 @@ describe('swap requests', () => {
       expect(['accepted', 'declined']).toContain((row as { status: string }).status);
     });
   });
+
+  describe('the person asked limited to some environments (Q-58, T-469)', () => {
+    // A schedule where the limited engineer is in the rotation (e1 on call in week 0); e1 asks them for single days of week 0.
+    let limitedSchedule = '';
+    let otherLimited: Person;
+    const day = (n: number): { starts_at: string; ends_at: string } => ({ starts_at: iso(week(0) + n * DAY), ends_at: iso(week(0) + (n + 1) * DAY) });
+    const ask = async (n: number): Promise<string> => {
+      const made = await call(`/api/v1/schedules/${limitedSchedule}/swap-requests`, e1, { method: 'POST', body: { to_user_id: limited.userId, ...day(n) } });
+      expect(made.status).toBe(201);
+      return (made.body as { id: string }).id;
+    };
+    const rowOf = async (id: string): Promise<unknown> => (await db.tenant(a.orgId, (s) => s.query('SELECT status, decided_at IS NOT NULL AS decided FROM swap_requests WHERE id = $1', [id])))[0];
+    const overridesOf = (id: string): Promise<Record<string, unknown>[]> =>
+      db.tenant(a.orgId, (s) => s.query('SELECT user_id, created_by, kind FROM schedule_overrides WHERE org_id = $1 AND swap_id = $2', [a.orgId, id]));
+    const auditsOf = (id: string): Promise<number> => db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.count({ where: { objectId: id }, transaction }));
+
+    beforeAll(async () => {
+      otherLimited = await createPerson(db);
+      await addMember(db, a, otherLimited, 'engineer', [a.envId]);
+      const made = await call('/api/v1/schedules', e1, { method: 'POST', body: { ...scheduleBody([e1.userId, limited.userId, otherLimited.userId]), name: 'Swaps of a limited member' } });
+      expect(made.status).toBe(201);
+      limitedSchedule = (made.body as { id: string }).id;
+    });
+
+    it('others are refused before anything happens: a limited member 403 env_scope_denied (also for no such request), an unlimited one not_recipient', async () => {
+      const id = await ask(1);
+      const missing = uuidv7();
+      for (const verb of ['accept', 'decline'] as const) {
+        const other = await call(`/api/v1/swap-requests/${id}/${verb}`, otherLimited, { method: 'POST' });
+        const none = await call(`/api/v1/swap-requests/${missing}/${verb}`, otherLimited, { method: 'POST' });
+        expect([other.status, errorOf(other)['code']], verb).toEqual([403, 'env_scope_denied']);
+        // no oracle: a request addressed to another and none at all look the same
+        expect(none, verb).toEqual(other);
+        // the limited person asked of another request learns nothing about a missing one either
+        expect(errorOf(await call(`/api/v1/swap-requests/${missing}/${verb}`, limited, { method: 'POST' }))['code'], verb).toBe('env_scope_denied');
+        const unlimited = await call(`/api/v1/swap-requests/${id}/${verb}`, e2, { method: 'POST' });
+        expect([unlimited.status, String(errorOf(unlimited)['message'])], verb).toEqual([403, expect.stringMatching(/^oncall\.swap\.not_recipient/)]);
+        expect((await call(`/api/v1/swap-requests/${missing}/${verb}`, e2, { method: 'POST' })).status, verb).toBe(404);
+      }
+      // the person asked may not cancel, a limited member may not ask (both stay schedules.manage)
+      expect(errorOf(await call(`/api/v1/swap-requests/${id}/cancel`, limited, { method: 'POST' }))['code']).toBe('env_scope_denied');
+      expect(errorOf(await call(`/api/v1/schedules/${limitedSchedule}/swap-requests`, limited, { method: 'POST', body: { to_user_id: e1.userId, ...day(9) } }))['code']).toBe('env_scope_denied');
+      expect(await rowOf(id)).toEqual({ status: 'pending', decided: false });
+      expect(await overridesOf(id)).toEqual([]);
+      expect((await outboxOf(id)).map((p) => p['event'])).toEqual(['oncall.swap.requested']);
+      expect(await auditsOf(id)).toBe(1);
+    });
+
+    it('the limited person asked accepts: accepted, an override of kind swap is theirs, both are told, audited; then it is final (409)', async () => {
+      const id = await ask(2);
+      const accepted = await call(`/api/v1/swap-requests/${id}/accept`, limited, { method: 'POST' });
+      expect(accepted).toMatchObject({ status: 200, body: { id, status: 'accepted', from_user_id: e1.userId, to_user_id: limited.userId } });
+      expect(SwapRequest.safeParse(accepted.body).success).toBe(true);
+      expect(await rowOf(id)).toEqual({ status: 'accepted', decided: true });
+      expect(await overridesOf(id)).toEqual([{ user_id: limited.userId, created_by: limited.userId, kind: 'swap' }]);
+      expect((await outboxOf(id)).map((p) => [p['event'], p['userId']])).toEqual([
+        ['oncall.swap.requested', limited.userId],
+        ['oncall.swap.accepted', e1.userId],
+        ['oncall.swap.accepted', limited.userId],
+      ]);
+      expect(await auditsOf(id)).toBe(2);
+      const t = (await call(`/api/v1/schedules/${limitedSchedule}/timeline?from=${iso(week(0) + 2 * DAY)}&to=${iso(week(0) + 3 * DAY)}`, limited)).body as TimelineBody;
+      expect(t.layers[0]?.segments.map((x) => [x.user_id, x.source])).toEqual([[limited.userId, 'override']]);
+      for (const verb of ['accept', 'decline'] as const) {
+        const again = await call(`/api/v1/swap-requests/${id}/${verb}`, limited, { method: 'POST' });
+        expect([again.status, errorOf(again)['code'], String(errorOf(again)['message'])], verb).toEqual([409, 'invalid_state', expect.stringMatching(/^oncall\.swap\.already_handled/)]);
+      }
+      expect(await outboxOf(id)).toHaveLength(3);
+      expect(await auditsOf(id)).toBe(2);
+    });
+
+    it('the limited person asked declines: declined, no override, the timeline unchanged, the person who asked is told; then it is final (409)', async () => {
+      const id = await ask(4);
+      const declined = await call(`/api/v1/swap-requests/${id}/decline`, limited, { method: 'POST' });
+      expect(declined).toMatchObject({ status: 200, body: { id, status: 'declined', to_user_id: limited.userId } });
+      expect(await rowOf(id)).toEqual({ status: 'declined', decided: true });
+      expect(await overridesOf(id)).toEqual([]);
+      const t = (await call(`/api/v1/schedules/${limitedSchedule}/timeline?from=${iso(week(0) + 4 * DAY)}&to=${iso(week(0) + 5 * DAY)}`, limited)).body as TimelineBody;
+      expect(t.layers[0]?.segments.map((x) => [x.user_id, x.source])).toEqual([[e1.userId, 'layer']]);
+      expect((await outboxOf(id)).map((p) => [p['event'], p['userId']])).toEqual([
+        ['oncall.swap.requested', limited.userId],
+        ['oncall.swap.declined', e1.userId],
+      ]);
+      expect(await auditsOf(id)).toBe(2);
+      for (const verb of ['accept', 'decline'] as const) {
+        const again = await call(`/api/v1/swap-requests/${id}/${verb}`, limited, { method: 'POST' });
+        expect([again.status, errorOf(again)['code']], verb).toEqual([409, 'invalid_state']);
+      }
+      expect(await overridesOf(id)).toEqual([]);
+      expect(await auditsOf(id)).toBe(2);
+    });
+  });
 });
 
 describe('GET /me/swap-requests (T-261)', () => {

@@ -1,9 +1,9 @@
 // Who sees and changes a check: a member (ctx.member) or an API token with `checks:write` (ctx.principal). Both go through core with
-// the environments of the company read in the transaction of the request: objectView for one check, canChange / tokenCanChange for
+// the environments of the company read in the transaction of the request: objectView / tokenObjectView for one check, canChange / tokenCanChange for
 // every change (`before` is the stored check with the stored environments of its service, read and locked in this transaction).
-import { canChange, type ChangedObject, type ObjectChange, type ObjectView, objectView, tokenCanChange } from '@dozor/core/config';
+import { canChange, type ChangedObject, type ObjectChange, type ObjectView, objectView, tokenCanChange, tokenObjectView } from '@dozor/core/config';
 import { ApiError, type RequestContext } from '../../app/index.ts';
-import { loadTokenAccess } from '../tokens/access.ts';
+import { currentRights, loadTokenAccess, type TokenAccess } from '../tokens/access.ts';
 import type { Tenant } from './store.ts';
 
 const TOKEN_SCOPE = 'checks:write';
@@ -30,17 +30,36 @@ export function checkObject(envIds: readonly string[] | null, serviceEnvIds: rea
 }
 
 /**
- * What the caller sees of a check (Q-51): `envIds` are the only environments whose data may be shown. A token: core shows nothing to
- * `checks:write` (`tokenObjectView`, writes do not imply reads, Q-58 open), yet the contract lets such a token list checks; as for
- * services (DECISIONS 2026-12-04, interim until T-178) the token sees what a viewer with its environments (as the pipeline read them
- * again in this transaction) would see. `companyEnvIds` are the live environments of the company (services/store.ts companyEnvIds):
- * the object goes through `checkObject`, so an archived or gone environment of the check or its service shows nothing and makes
- * nothing visible, whatever the caller's scope names (Q-65, T-238).
+ * The token of the caller and the CURRENT membership of its creator, read again in the transaction of the request, for `checkView`:
+ * null for anybody but an API token. Read once per request, before the checks are looked at. No lock of its own: a change route holds
+ * the token and the membership with the share lock of the pipeline already (T-165).
  */
-export function checkView(ctx: RequestContext, envIds: readonly string[] | null, serviceEnvIds: readonly string[], companyEnvIds: readonly string[]): ObjectView {
+export async function tokenAccessOf(ctx: RequestContext, tenant: Tenant): Promise<TokenAccess | null> {
+  if (ctx.member !== null || ctx.principal.kind !== 'token') return null;
+  return loadTokenAccess(tenant, ctx.principal, 'none');
+}
+
+/**
+ * What the caller sees of a check (Q-51): `envIds` are the only environments whose data may be shown. A member: objectView. A token
+ * (Q-58, T-481): core `tokenObjectView` with `checks:write` over `token`, the token and its creator as `tokenAccessOf` read them in
+ * this transaction, so an expired token, one whose creator lost the role or the environment sees nothing, and a limited creator
+ * narrows what the token sees. A token without `token` (a route that never read it, such as search, which is for people) and
+ * anybody else: nothing. `companyEnvIds` are the live environments of the company (services/store.ts companyEnvIds): the object goes
+ * through `checkObject`, so an archived or gone environment of the check or its service shows nothing and makes nothing visible,
+ * whatever the caller's scope names (Q-65, T-238).
+ */
+export function checkView(
+  ctx: RequestContext,
+  envIds: readonly string[] | null,
+  serviceEnvIds: readonly string[],
+  companyEnvIds: readonly string[],
+  token?: TokenAccess | null,
+): ObjectView {
   const object = checkObject(envIds, serviceEnvIds, companyEnvIds);
   if (ctx.member !== null) return objectView(ctx.member, object, companyEnvIds);
-  if (ctx.principal.kind === 'token') return objectView({ role: 'viewer', envScope: ctx.principal.envScope }, object, companyEnvIds);
+  if (ctx.principal.kind === 'token' && token !== undefined && token !== null) {
+    return tokenObjectView(token.token, TOKEN_SCOPE, ctx.now.getTime(), object, companyEnvIds, token.creator);
+  }
   return { visible: false, envIds: [] };
 }
 
@@ -75,8 +94,8 @@ export async function assertMayChangeCheck(
 }
 
 /** The scope of a person or a token limited to some environments; null for every environment. */
-export function callerScope(ctx: RequestContext): readonly string[] | null {
+export function callerScope(ctx: RequestContext, token?: TokenAccess | null): readonly string[] | null {
   if (ctx.member !== null) return ctx.member.envScope;
-  if (ctx.principal.kind === 'token') return ctx.principal.envScope;
+  if (ctx.principal.kind === 'token') return token ? currentRights(token).envScope : ctx.principal.envScope;
   return [];
 }

@@ -2,7 +2,8 @@
 // (services/store.ts companyEnvIds), and checkView takes the check through checkObject, so an archived environment shows nothing.
 import { describe, expect, it } from 'vitest';
 import type { Member, Principal, RequestContext } from '../../app/index.ts';
-import { checkObject, checkView } from './access.ts';
+import type { TokenAccess } from '../tokens/access.ts';
+import { callerScope, checkObject, checkView } from './access.ts';
 
 const PROD = '0190a5b0-0000-7000-8000-0000000000e1';
 const STAGE = '0190a5b0-0000-7000-8000-0000000000e2';
@@ -14,8 +15,17 @@ const LIVE = [STAGE, DEV];
 const user: Principal = { kind: 'user', userId: USER, via: 'session', sessionId: null, source: 'web' };
 const asMember = (role: Member['role'], envScope: readonly string[] | null): RequestContext =>
   ({ member: { userId: USER, role, envScope }, principal: user }) as unknown as RequestContext;
+const NOW = new Date('2026-12-24T12:00:00.000Z');
 const asToken = (envScope: readonly string[] | null): RequestContext =>
-  ({ member: null, principal: { kind: 'token', tokenId: USER, orgId: USER, scopes: ['checks:write'], envScope } }) as unknown as RequestContext;
+  ({ member: null, principal: { kind: 'token', tokenId: USER, orgId: USER, scopes: ['checks:write'], envScope }, now: NOW }) as unknown as RequestContext;
+/** The token row and its creator as tokenAccessOf reads them (T-481): an unlimited admin made it. */
+const accessOf = (envScope: readonly string[] | null): TokenAccess => ({
+  tokenId: USER,
+  token: { scopes: ['checks:write'], envScope, expiresAt: null },
+  creator: { role: 'admin', envScope: null },
+  expiresAt: null,
+  lastUsedAt: null,
+});
 
 describe('checkObject', () => {
   it('leaves archived environments out of both lists and never widens an own list', () => {
@@ -43,9 +53,22 @@ describe('checkView with an archived environment', () => {
     expect(checkView(asMember('admin', null), [PROD], [PROD, STAGE], LIVE)).toEqual({ visible: true, envIds: [] });
   });
 
-  it('a token is judged like a viewer of its environments, archived ones granting nothing', () => {
-    expect(checkView(asToken([PROD]), null, [PROD, STAGE], LIVE).visible).toBe(false);
-    expect(checkView(asToken([PROD, STAGE]), null, [PROD, STAGE], LIVE)).toEqual({ visible: true, envIds: [STAGE] });
+  it('a token is judged by core tokenObjectView over its row and creator (T-481), archived environments granting nothing', () => {
+    expect(checkView(asToken([PROD]), null, [PROD, STAGE], LIVE, accessOf([PROD])).visible).toBe(false);
+    expect(checkView(asToken([PROD, STAGE]), null, [PROD, STAGE], LIVE, accessOf([PROD, STAGE]))).toEqual({ visible: true, envIds: [STAGE] });
+    expect(checkView(asToken(null), null, [PROD, STAGE], LIVE, accessOf(null))).toEqual({ visible: true, envIds: [STAGE] });
+  });
+
+  it('uses the same narrowed scope for the response if the creator was limited after authentication', () => {
+    const ctx = asToken(null);
+    const access: TokenAccess = { ...accessOf(null), creator: { role: 'engineer', envScope: [DEV] } };
+    expect(checkView(ctx, LIVE, LIVE, LIVE, access)).toEqual({ visible: true, envIds: [DEV] });
+    expect(callerScope(ctx, access)).toEqual([DEV]);
+  });
+
+  it('a token whose row was not read sees nothing (no viewer stand-in any more)', () => {
+    expect(checkView(asToken([PROD, STAGE]), null, [PROD, STAGE], LIVE)).toEqual({ visible: false, envIds: [] });
+    expect(checkView(asToken(null), null, [PROD, STAGE], LIVE, null)).toEqual({ visible: false, envIds: [] });
   });
 
   it('nothing for a caller who is neither a member nor a token', () => {

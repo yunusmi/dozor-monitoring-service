@@ -30,7 +30,7 @@ The second command undoes and repeats all migrations on `dozor_t022` and `dozor_
 only names of that form, never `dozor`), so both must belong to the run alone: two runs at the same time need two pairs. Files run one after
 another. Without the stand, or with a slot that is not empty after undoing everything, it fails; it never skips.
 
-`DOZOR_IT_NESTED_TIMEOUT_MS`: time limit in ms for nested integration runs (defaults 2400000 for the migration suites, 600000 for other child runs); raise it on a loaded machine; a non-positive-integer value is ignored.
+`DOZOR_IT_NESTED_TIMEOUT_MS`: time limit in ms for each nested run of extension.integration.ts (defaults 3600000 for a nested integration run, 600000 for other child runs; the tests derive their own limits from it, and a child over its limit is killed with its process tree); raise it on a loaded machine; a non-positive-integer value is ignored. A full run takes about 3 h on the development laptop.
 
 Migrations: `db:migrate`, `db:rollback` (one step), `db:seed`, `db:status` with `DATABASE_MIGRATION_URL` of a local database, role
 `dozor_owner`, no extra arguments; the scripts (`vitest.workspace.ts`, T-020) parse the URL once and pass sequelize-cli a generated config. A

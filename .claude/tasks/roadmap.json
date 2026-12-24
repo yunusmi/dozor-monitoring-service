@@ -7859,7 +7859,7 @@
       "owns": [
         "apps/admin/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every section reads the real admin routes",
         "the assumed endpoint shapes of T-087 (apps/admin/src/api/types.ts) match T-198 or are corrected",
@@ -7871,8 +7871,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-24T10:16:44.129Z"
     },
     {
       "id": "T-208",

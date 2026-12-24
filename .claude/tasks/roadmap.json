@@ -7550,9 +7550,13 @@
       "owns": [
         "apps/api/src/app/**",
         "packages/contracts/src/auth/**",
-        "apps/api/src/modules/admin/**"
+        "apps/api/src/modules/admin/**",
+        "packages/contracts/src/admin/**",
+        "apps/api/src/main.ts",
+        "packages/openapi/src/**",
+        "scripts/operator/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a user with any company role or an API token gets not_found on every admin route",
         "every admin action lands in operator_audit_log",
@@ -7563,8 +7567,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T08:29:37.083Z"
     },
     {
       "id": "T-199",

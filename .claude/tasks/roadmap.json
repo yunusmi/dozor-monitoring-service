@@ -18021,7 +18021,7 @@
         "infra/prod/dozor.sh",
         "infra/prod/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "in build mode (empty prefix) up and every compose call that can pull use pull never, so a missing local image is an error",
         "the registry mode still pulls only from the configured registry",
@@ -18032,8 +18032,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T12:12:52.460Z"
     },
     {
       "id": "T-475",
@@ -18121,7 +18121,7 @@
       "owns": [
         "packages/crypto/src/redact/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every dz_<kind>_ credential of the project (base62 and base64url) is fully masked in logs, including the Bearer form",
         "tests with - and _ in the first characters and in the middle"
@@ -18130,8 +18130,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T12:12:52.234Z"
     },
     {
       "id": "T-478",
@@ -18441,7 +18441,7 @@
       "owns": [
         "apps/api/src/modules/oncall/oncall.integration.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the test passes on its intent (same instant tie-break) twice in a row"
       ],
@@ -18449,8 +18449,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2026-12-24T12:12:52.695Z"
     },
     {
       "id": "T-488",

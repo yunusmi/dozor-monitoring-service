@@ -18246,7 +18246,8 @@
         "apps/api/src/modules/services/access.test.ts",
         "apps/api/src/modules/checks/access.ts",
         "apps/api/src/modules/checks/checks.integration.ts",
-        "apps/api/src/modules/checks/checks.controller.ts"
+        "apps/api/src/modules/checks/checks.controller.ts",
+        "apps/api/src/modules/checks/access.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

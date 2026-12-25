@@ -18619,13 +18619,15 @@
         "packages/contracts/src/admin/**",
         "apps/admin/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "route in contracts + api with operator audit",
         "panel section reads it",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "a2671a2b 139 panel tests and 17 HTTP pass. No probe registry yet, telemetry unavailable. Integration stand offline."
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -18645,7 +18647,7 @@
         "packages/contracts/src/admin/**",
         "apps/admin/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "route + panel",
         "audited",
@@ -18655,8 +18657,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "Codex",
+      "claimedAt": "2026-12-25T09:37:47.750Z"
     },
     {
       "id": "T-490",

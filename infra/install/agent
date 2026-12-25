@@ -1,0 +1,15 @@
+Dozor Agent — установка на узле с доступом к сервису
+
+1. Создайте агента в панели. Сохраните выданный токен в файле dozor-agent.token с правами 0600 и владельцем 65532:65532. Не вставляйте токен в командную строку.
+2. Укажите образ агента вашей сборки по неизменяемому digest и разрешённые сети назначения. Для собственной установки замените адрес панели.
+3. Выполните в каталоге с файлом токена:
+
+docker run -d --name dozor-agent --restart=always \
+  --read-only --cap-drop=ALL --security-opt no-new-privileges \
+  -v "$PWD/dozor-agent.token:/run/secrets/dozor_token:ro" \
+  -e DOZOR_URL=https://app.dozor.run \
+  -e DOZOR_TOKEN_FILE=/run/secrets/dozor_token \
+  -e DOZOR_ALLOW_CIDRS="${DOZOR_ALLOW_CIDRS:?Укажите разрешённые сети}" \
+  -e AGENT_NAME=internal-1 "${DOZOR_AGENT_IMAGE:?Укажите проверенный образ агента}"
+
+4. Убедитесь в панели, что агент подключён. Подробности и сборка образа описаны в infra/agent/README.md.

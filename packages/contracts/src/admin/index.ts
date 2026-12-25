@@ -116,6 +116,31 @@ export const CompanyRow = z.object({
 export const DeliveryCount = z.object({ channel: z.enum(['email', 'push', 'telegram', 'webhook', 'other']), status: text(40, 1), deliveries: Count });
 export const RegionLoad = z.object({ region: text(20, 1), checks: Count, runs_per_minute: z.number().min(0) });
 
+/** Region is the data region of a company. A probe location is not a data region. */
+export const RegionProbe = z.object({
+  name: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
+  state: HealthState,
+  last_seen_at: Timestamp.nullable(),
+  version: z.string().regex(/^[a-zA-Z0-9._+-]{1,64}$/).nullable(),
+  checks_running: Count.nullable(),
+  queue_lag_ms: Count.nullable(),
+});
+export const RegionsResponse = z.object({
+  items: list(RegionLoad.extend({
+    /** null: no telemetry source. []: the reporting system confirms there are no probes. */
+    probes: list(RegionProbe, MAX_HEALTH_COMPONENTS).nullable(),
+  }), 50),
+  checked_at: Timestamp,
+});
+export const adminRegions = defineAdminEndpoint({
+  ...NO_INPUT,
+  id: 'admin.regions',
+  method: 'GET',
+  path: '/api/admin/v1/regions',
+  response: RegionsResponse,
+  summary: 'Regional check load and probe telemetry when available',
+});
+
 export const PlatformTotals = z.object({
   companies: Count,
   /** Created within `new_days`. */
@@ -242,4 +267,4 @@ export const adminFlagClear = defineAdminEndpoint({
 });
 
 /** Every route of the operator API. Not part of `endpoints` of the company API (no domain registry lists it). */
-export const adminEndpoints = [adminHealth, adminCompanies, adminSignups, adminFlagsList, adminFlagsOfCompany, adminFlagSet, adminFlagClear] as const;
+export const adminEndpoints = [adminHealth, adminRegions, adminCompanies, adminSignups, adminFlagsList, adminFlagsOfCompany, adminFlagSet, adminFlagClear] as const;

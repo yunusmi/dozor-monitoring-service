@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData, type UseQueryResult } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { useSession } from '../auth/Session';
-import { normalizeCompanies, normalizeHealth, normalizeOpenFlags, normalizeSignups } from './normalize';
+import { normalizeCompanies, normalizeHealth, normalizeRegions, normalizeOpenFlags, normalizeSignups } from './normalize';
 import { AdminApiError, PAGE_SIZE, type AdminApiErrorCode, type FlagTarget, type HealthSnapshot, type OpenFlags, type PlatformTotals, type RegionFilter } from './types';
 
 export const HEALTH_REFRESH_MS = 30_000;
@@ -51,6 +51,17 @@ export function cursorsUpTo(pageParams: readonly (string | null)[] | undefined, 
 export function checkCursor<P extends { readonly nextCursor: string | null }>(page: P, asked: readonly (string | null)[]): P {
   if (page.nextCursor !== null && asked.includes(page.nextCursor)) throw new AdminApiError('invalid_response');
   return page;
+}
+
+export function useRegions() {
+  const { api, credential } = useSession();
+  const query = useQuery({
+    queryKey: ['admin', 'regions'],
+    enabled: credential !== null,
+    queryFn: async ({ signal }) => normalizeRegions(await api.regions({ credential: need(credential), signal })),
+  });
+  useEndSessionOnRejection(query);
+  return query;
 }
 
 export function useHealth(): UseQueryResult<HealthSnapshot> {

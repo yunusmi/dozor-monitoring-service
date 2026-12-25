@@ -68,6 +68,7 @@ function fakeOperatorDatabase(): OperatorApiDatabase {
     transaction: {},
     savepoint: <T>(fn: () => Promise<T>) => fn(),
     query: (sql: string) => {
+      if (sql.includes('stats_check_load')) return Promise.resolve([{ region: 'eu', checks: '9', runs_per_minute: 3.5 }]);
       if (sql.includes('stats_health')) return Promise.resolve([{ agents: '3', agents_online: '2', checks_due_late: 0 }]);
       if (sql.includes('stats_outbox')) return Promise.resolve([{ kind: 'notify', pending: '4', late: '0' }]);
       return Promise.reject(new Error(`unexpected statement ${sql}`));
@@ -267,6 +268,14 @@ describe('a person of any role, an API token, an agent or nobody: every operator
 });
 
 describe('the operator credential', () => {
+  it('loads aggregate regions and audits the operator without asserting probe health', async () => {
+    const before = audit.length;
+    const answer = await call('/api/admin/v1/regions', bearer(`Bearer ${GOOD}`));
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({ items: [{ region: 'eu', checks: 9, runs_per_minute: 3.5, probes: null }] });
+    expect(audit.slice(before)).toEqual([expect.objectContaining({ operatorId: OP, action: 'admin.regions', objectType: 'regions' })]);
+  });
+
   it('an enabled operator reads the health in its own transaction; the call is audited in its name', async () => {
     const before = audit.length;
     const answer = await call('/api/admin/v1/health', bearer(`Bearer ${GOOD}`));

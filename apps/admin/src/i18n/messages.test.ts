@@ -46,7 +46,8 @@ describe('messages', () => {
       // apps/api admin/health.ts: databaseHealth parts and codes, UNMONITORED_PARTS.
       ...['api', 'postgres', 'agents', 'scheduler', 'workers', 'notifier', 'redis', 'rabbitmq', 'backups', 'disk'].map((p) => `health.component.${p}`),
       ...['agents_offline', 'checks_due_late', 'outbox_late', 'report_invalid', 'timeout', 'probe_failed', 'unspecified'].map((c) => `health.code.${c}`),
-      ...['regions', 'announcements', 'audit'].map((s) => `notAvailable.${s}`),
+      'regions.unavailable',
+      ...['announcements', 'audit'].map((s) => `notAvailable.${s}`),
     ];
     const snapshot = normalizeHealth(FAKE_HEALTH);
     for (const part of snapshot.components) {

@@ -131,6 +131,10 @@ export function createFakeAdminApi(options: FakeApiOptions = {}): AdminApi {
     open.set(`${target.org}/${target.flag}`, target);
   }
   return {
+    regions(request) {
+      authorize(request);
+      return Promise.resolve({ items: FAKE_TOTALS.load.map((row) => ({ ...row, probes: null })), checked_at: '2026-12-24T09:00:00.000Z' });
+    },
     health(request) {
       authorize(request);
       return Promise.resolve(health);

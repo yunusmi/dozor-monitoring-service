@@ -45,11 +45,13 @@ describe('the requests of the operator API', () => {
     const api = createHttpAdminApi({ fetch });
     const request = { credential: KEY };
     await api.health(request);
+    await api.regions(request);
     await api.companies(request, { region: 'all' });
     await api.signups(request, {});
     await api.abuseFlags(request);
     expect(seen.map((s) => `${s.init.method ?? ''} ${s.url}`)).toEqual([
       'GET /api/admin/v1/health',
+      'GET /api/admin/v1/regions',
       'GET /api/admin/v1/companies?region=all',
       'GET /api/admin/v1/signups',
       'GET /api/admin/v1/abuse-flags',

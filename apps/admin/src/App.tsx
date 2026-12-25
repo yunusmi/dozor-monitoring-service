@@ -19,6 +19,7 @@ import { CompaniesPage } from './pages/CompaniesPage';
 import { HealthPage } from './pages/HealthPage';
 import { LoadPage } from './pages/LoadPage';
 import { NotAvailablePage } from './pages/NotAvailable';
+import { RegionsPage } from './pages/RegionsPage';
 import { SignInPage } from './pages/SignInPage';
 
 export type Section = 'companies' | 'load' | 'regions' | 'abuse' | 'announcements' | 'audit' | 'health';
@@ -45,6 +46,7 @@ function Page({ section }: { section: Section }) {
     case 'health':
       return <HealthPage />;
     case 'regions':
+      return <RegionsPage />;
     case 'announcements':
     case 'audit':
       return <NotAvailablePage section={section} />;

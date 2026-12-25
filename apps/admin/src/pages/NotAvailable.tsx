@@ -1,4 +1,3 @@
-import { Globe } from '@phosphor-icons/react/dist/ssr/Globe';
 import { Megaphone } from '@phosphor-icons/react/dist/ssr/Megaphone';
 import { Plugs } from '@phosphor-icons/react/dist/ssr/Plugs';
 import { Scroll } from '@phosphor-icons/react/dist/ssr/Scroll';
@@ -16,10 +15,9 @@ export function NotAvailable({ text, compact = false, icon }: { text: string; co
   return <EmptyState icon={icon ?? <Plugs size={28} />} title={t('notAvailable.title')} description={text} />;
 }
 
-export type PendingSection = 'regions' | 'announcements' | 'audit';
+export type PendingSection = 'announcements' | 'audit';
 
 const ICON: Readonly<Record<PendingSection, ReactNode>> = {
-  regions: <Globe size={28} />,
   announcements: <Megaphone size={28} />,
   audit: <Scroll size={28} />,
 };

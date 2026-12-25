@@ -10,11 +10,13 @@ import {
   adminFlagsList,
   adminFlagsOfCompany,
   adminHealth,
+  adminRegions,
+  type RegionsResponse,
   adminSignups,
   type CompaniesResponse,
   type HealthSnapshot,
 } from '@dozor/contracts/admin';
-import { statsHealth, statsOutbox } from '@dozor/database/models/operator';
+import { statsCheckLoad, statsHealth, statsOutbox } from '@dozor/database/models/operator';
 import type { z } from 'zod';
 import { type OperatorContext, OperatorCtx, Route } from '../../app/index.ts';
 import { readCompanies } from './companies.ts';
@@ -39,6 +41,15 @@ export class AdminController {
     const components = databaseHealth({ ...counts, outbox });
     await ctx.audit.record({ objectType: 'health' });
     return { state: worstState(components.map((c) => c.state)), components, unmonitored: [...UNMONITORED_PARTS], checked_at: now.toISOString() };
+  }
+
+  @Route(adminRegions)
+  async regions(@OperatorCtx() ctx: OperatorContext<typeof adminRegions>): Promise<z.input<typeof RegionsResponse>> {
+    // The operator role can read company-region load, but no probe heartbeat source exists on this installation.
+    const load = await statsCheckLoad(ctx.operator);
+    const items = load.map((row) => ({ region: row.region, checks: row.checks, runs_per_minute: row.runsPerMinute, probes: null }));
+    await ctx.audit.record({ objectType: 'regions', after: { rows: items.length } });
+    return { items, checked_at: ctx.now.toISOString() };
   }
 
   @Route(adminCompanies)

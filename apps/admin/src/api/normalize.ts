@@ -22,6 +22,8 @@ import {
   type PlatformTotals,
   type Region,
   type RegionLoad,
+  type RegionProbe,
+  type RegionStatus,
   type SignupFlag,
   type SignupSignal,
   type SignupsPage,
@@ -122,6 +124,33 @@ function deliveries(raw: unknown): readonly DeliveryCount[] | null {
     rows.push({ channel, status, deliveries: n });
   }
   return rows;
+}
+
+function probe(raw: unknown): RegionProbe {
+  const name = text(field(raw, 'name'));
+  if (!name || !/^[a-zA-Z0-9_-]{1,64}$/.test(name)) throw new AdminApiError('invalid_response');
+  const version = text(field(raw, 'version'));
+  return {
+    name,
+    state: oneOf(HEALTH_STATES, field(raw, 'state')) ?? 'unknown',
+    lastSeenAt: time(field(raw, 'last_seen_at')),
+    version: version !== null && /^[a-zA-Z0-9._+-]{1,64}$/.test(version) ? version : null,
+    checksRunning: count(field(raw, 'checks_running')),
+    queueLagMs: count(field(raw, 'queue_lag_ms')),
+  };
+}
+
+export function normalizeRegions(raw: unknown): { items: RegionStatus[]; checkedAt: Date | null } {
+  const seen = new Set<string>();
+  const items = requiredList(raw, 'items', MAX_LOAD_ROWS).map((item) => {
+    const row = load([item])?.[0];
+    if (!row || !/^[a-z0-9_-]{1,20}$/.test(row.region) || seen.has(row.region)) throw new AdminApiError('invalid_response');
+    seen.add(row.region);
+    const probes = field(item, 'probes') === null ? null : requiredList(item, 'probes', MAX_PROBES).map(probe);
+    if (probes !== null && new Set(probes.map((p) => p.name)).size !== probes.length) throw new AdminApiError('invalid_response');
+    return { ...row, probes };
+  });
+  return { items, checkedAt: time(field(raw, 'checked_at')) };
 }
 
 function load(raw: unknown): readonly RegionLoad[] | null {

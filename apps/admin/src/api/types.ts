@@ -14,6 +14,7 @@ import type {
   adminFlagSet,
   adminFlagsList,
   adminHealth,
+  adminRegions,
   adminSignups,
 } from '@dozor/contracts/admin';
 import type { Region as ContractRegion } from '@dozor/contracts/common';
@@ -21,12 +22,14 @@ import type { Region as ContractRegion } from '@dozor/contracts/common';
 /** The routes the panel reads and changes (paths of the contract; `{org}` and `{flag}` are filled in by http.ts). */
 export const ADMIN_ROUTES = {
   health: '/api/admin/v1/health',
+  regions: '/api/admin/v1/regions',
   companies: '/api/admin/v1/companies',
   signups: '/api/admin/v1/signups',
   abuseFlags: '/api/admin/v1/abuse-flags',
   flagSet: '/api/admin/v1/companies/{org}/flags/{flag}',
   flagClear: '/api/admin/v1/companies/{org}/flags/{flag}',
 } as const satisfies {
+  readonly regions: (typeof adminRegions)['path'];
   readonly health: (typeof adminHealth)['path'];
   readonly companies: (typeof adminCompanies)['path'];
   readonly signups: (typeof adminSignups)['path'];
@@ -106,6 +109,19 @@ export interface RegionLoad {
   readonly region: string;
   readonly checks: number;
   readonly runsPerMinute: number;
+}
+
+export interface RegionProbe {
+  readonly name: string;
+  readonly state: HealthState;
+  readonly lastSeenAt: Date | null;
+  readonly version: string | null;
+  readonly checksRunning: number | null;
+  readonly queueLagMs: number | null;
+}
+
+export interface RegionStatus extends RegionLoad {
+  readonly probes: readonly RegionProbe[] | null;
 }
 
 export interface PlatformTotals {
@@ -215,6 +231,7 @@ export interface FlagTarget {
 export interface AdminApi {
   /** GET /api/admin/v1/health; raw answer. */
   health(request: AdminRequest): Promise<unknown>;
+  regions(request: AdminRequest): Promise<unknown>;
   /** GET /api/admin/v1/companies?region=&cursor=&limit=; raw answer. */
   companies(request: AdminRequest, query: PageQuery & { readonly region: RegionFilter }): Promise<unknown>;
   /** GET /api/admin/v1/signups?cursor=&limit=; raw answer. */

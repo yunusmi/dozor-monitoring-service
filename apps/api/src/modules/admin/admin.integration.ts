@@ -5,7 +5,7 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
-import { AbuseFlag, AbuseFlagsResponse, CompaniesResponse, HealthSnapshot, SignupsResponse } from '@dozor/contracts/admin';
+import { AbuseFlag, AbuseFlagsResponse, CompaniesResponse, HealthSnapshot, RegionsResponse, SignupsResponse } from '@dozor/contracts/admin';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { createOperatorDatabase, type DatabaseOptions } from '@dozor/database/client';
 import { defineOperatorModels } from '@dozor/database/models/operator';
@@ -152,6 +152,7 @@ describe('the operators registry command (audited, the credential shown once and
 describe('admin routes are a request target of their own', () => {
   const ADMIN_PATHS = (): readonly [string, string][] => [
     ['GET', '/api/admin/v1/health'],
+    ['GET', '/api/admin/v1/regions'],
     ['GET', '/api/admin/v1/companies'],
     ['GET', '/api/admin/v1/signups'],
     ['GET', '/api/admin/v1/abuse-flags'],
@@ -193,6 +194,16 @@ describe('admin routes are a request target of their own', () => {
     expect(health.components.map((c) => c.name)).toEqual(expect.arrayContaining(['api', 'postgres', 'agents', 'scheduler']));
     const last = (await auditRows()).at(-1);
     expect(last).toMatchObject({ operatorId: second.operatorId, action: 'admin.health', objectType: 'health' });
+  });
+
+  it('regions: the real operator aggregate includes the company region and the read is audited', async () => {
+    const answer = await call(base, '/api/admin/v1/regions', asOperator(first.credential));
+    expect(answer.status).toBe(200);
+    const region = RegionsResponse.parse(answer.body).items.find((r) => r.region === 'eu');
+    expect(region?.checks).toBeGreaterThanOrEqual(0);
+    expect(region?.runs_per_minute).toBeGreaterThanOrEqual(0);
+    expect(region?.probes).toBeNull();
+    expect((await auditRows()).at(-1)).toMatchObject({ operatorId: first.operatorId, action: 'admin.regions', objectType: 'regions' });
   });
 
   it('companies and sign-ups: the company of the slot with its counts; each read audited', async () => {

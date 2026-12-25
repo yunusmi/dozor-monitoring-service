@@ -8,6 +8,7 @@ import {
   HEALTH_STATES as CONTRACT_HEALTH_STATES,
   HealthKey,
   HealthSnapshot,
+  RegionsResponse,
   MAX_ADMIN_PAGE,
   MAX_HEALTH_COMPONENTS,
   MAX_OPEN_FLAGS as CONTRACT_MAX_OPEN_FLAGS,
@@ -63,6 +64,7 @@ describe('the copies of the contract constants', () => {
     expect(routes).toEqual(
       [
         `GET ${ADMIN_ROUTES.health}`,
+        `GET ${ADMIN_ROUTES.regions}`,
         `GET ${ADMIN_ROUTES.companies}`,
         `GET ${ADMIN_ROUTES.signups}`,
         `GET ${ADMIN_ROUTES.abuseFlags}`,
@@ -84,6 +86,7 @@ describe('the fake answers like the contract', () => {
 
   it('flags and their changes parse with the contract schemas', async () => {
     const api = createFakeAdminApi();
+    expect(RegionsResponse.safeParse(await api.regions({ credential: KEY })).success).toBe(true);
     expect(AbuseFlagsResponse.safeParse(await api.abuseFlags({ credential: KEY })).success).toBe(true);
     expect(AbuseFlag.safeParse(await api.setFlag({ credential: KEY }, { org: FAKE_ORG.padel, flag: 'port_scan' })).success).toBe(true);
   });

@@ -20,7 +20,7 @@ cleanup() {
   if [ -n "$tmp" ]; then rm -rf "$tmp"; fi
   rmdir .install-lock
 }
-trap cleanup EXIT
+trap cleanup 0
 trap 'exit 1' HUP INT TERM
 tmp=$(mktemp -d ./.install.XXXXXXXX)
 [ ! -L infra ] && [ ! -L infra/prod ] || die 'Refusing linked installation.'
@@ -28,7 +28,8 @@ if [ ! -d infra/prod ]; then
   [ ! -e infra ] || die 'Choose a new directory.'
   curl --proto '=https' --proto-redir '=https' -fsSL "https://get.dozor.run/releases/$version.tar" -o "$tmp/release.tar"
   printf '%s  %s\n' "$digest" "$tmp/release.tar" | sha256sum -c - >/dev/null || die 'Release checksum mismatch.'
-  tar -xf "$tmp/release.tar" -C "$tmp"
+  # The archive has verified, public bind mounts read by non-root containers. Keep secrets at 0600 below.
+  (umask 022; tar -xf "$tmp/release.tar" -C "$tmp")
   dir=$tmp/infra/prod
   chmod 700 "$dir/dozor.sh"
   printf '%s\n' "$version" > "$dir/.installed-version"

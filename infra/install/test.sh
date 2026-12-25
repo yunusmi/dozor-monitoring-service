@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp"' 0
 base=$(pwd)/infra/install
 export DOZOR_INSTALL_DIR=$tmp/home
 export archive=$tmp/release.tar
@@ -37,7 +37,7 @@ if corrupt=yes install; then exit 1; fi
 test ! -f "$file"
 if install; then exit 1; fi
 test -f "$file"
-case "$(uname -s)" in MINGW*|MSYS*) ;; *) test "$(stat -c %a "$file")" = 600 ;; esac
+case "$(uname -s)" in MINGW*|MSYS*) ;; *) test "$(stat -c %a "$file")" = 600; test "$(stat -c %a "$DOZOR_INSTALL_DIR/infra/prod/postgres/database.sql")" = 644 ;; esac
 test "$(grep -cE '^DOZOR_.*_PASSWORD=[0-9a-f]{64}$' "$file")" = 9
 if grep -Eq '[a-f0-9]{64}|k1:active:' "$tmp/log"; then exit 1; fi
 sed -i 's|^CLOUD_PROBE_DENY_CIDRS=$|&192.0.2.3/32|;s|^PUBLIC_URL=$|&https://example.test|;s|^MAIL_FROM=$|&test@example.test|;s|^SMTP_URL=$|&smtp://mail.example.test|' "$file"

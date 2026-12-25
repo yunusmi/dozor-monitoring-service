@@ -1,4 +1,5 @@
 {
+  "license": "MIT",
   "name": "@dozor/database",
   "version": "0.0.0",
   "private": true,

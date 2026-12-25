@@ -1,4 +1,5 @@
 {
+  "license": "MIT",
   "//": "e2e suite (T-120): not a workspace package; commonjs so the Playwright of apps/web resolves through NODE_PATH (e2e/run.mjs)",
   "private": true,
   "type": "commonjs"

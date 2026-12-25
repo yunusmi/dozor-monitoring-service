@@ -1,8 +1,20 @@
 # Dozor
 
-Мониторинг и on-call для команд — бесплатно, в одном инструменте.
+Dozor monitors services, routes incidents to the person on call and keeps a public status page up to date. Run checks from the server or install an outbound-only agent inside a private network. Teams can set their own schedules, escalation policies and notification channels.
 
-Закрытый код · TypeScript · Docker · Helm · iOS · Android
+[Русская документация](#русская-документация) · [Self-hosting](infra/prod/README.md) · [Documentation](https://docs.dozor.run) · [MIT license](LICENSE)
+
+## Getting started
+
+- **Try the hosted service** at [app.dozor.run](https://app.dozor.run). Register, add a service and configure an HTTP check. Set a notification channel and send a test before assigning a schedule.
+- **Run it yourself** with [Docker Compose](infra/prod/README.md). Configure DNS, SMTP and backups before onboarding a team. For internal endpoints, follow the [agent guide](infra/agent/README.md).
+- **Develop locally** with Node, pnpm and a dedicated database slot. Follow [CONTRIBUTING.md](CONTRIBUTING.md) to start the API, worker and web panel. There is no default administrator password.
+
+The API and worker use PostgreSQL with TimescaleDB, Redis and RabbitMQ. Shared TypeScript packages implement incident handling, permissions and notification rules. See the [security policy](SECURITY.md) before reporting a vulnerability.
+
+## Русская документация
+
+Мониторинг и дежурства для команд. Проект распространяется по [лицензии MIT](LICENSE).
 
 ![Панель Dozor (макет из дизайн-хендоффа)](design_handoffs/design_handoff_dozor/screenshots/19-прототип-1-веб-спокойно.png)
 
@@ -92,8 +104,6 @@ node e2e/run.mjs                           # Playwright на локальном 
 
 ## Доступ
 
-Репозиторий закрытый, доступ по приглашению.
-
 Учётной записи и пароля по умолчанию нет — ни при свежей установке, ни в демо-данных. Первый владелец появляется обычной
 регистрацией:
 
@@ -103,14 +113,11 @@ node e2e/run.mjs                           # Playwright на локальном 
 3. После подтверждения онбординг создаёт компанию (`POST /api/v1/orgs`); создатель становится её владельцем. Остальных
    приглашают из панели.
 
-Пока не закрыта T-374, панель и API расходятся в CSRF и заголовках компании, и в панели на реальном API дальше формы регистрации
-не пройти; обходной мост для тестов описан в [`e2e/README.md`](e2e/README.md).
-
 ## Деплой
 
 Ставит и обновляет сервер владелец, вручную: [`infra/prod/README.md`](infra/prod/README.md) — один сервер на Docker Compose,
 обновление, резервные копии, восстановление, откат, первая учётная запись. Агент в сети клиента (Docker, Helm, Linux-файл):
-[`infra/agent/README.md`](infra/agent/README.md). Деплой из CI и два региона (РФ и EU) из плана ещё не сделаны (T-122).
+[`infra/agent/README.md`](infra/agent/README.md).
 
 ## Документы
 

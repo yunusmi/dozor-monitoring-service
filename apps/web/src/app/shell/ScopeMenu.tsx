@@ -1,3 +1,5 @@
+import { BookOpen } from '@phosphor-icons/react/dist/ssr/BookOpen';
+import { documentationUrl } from './documentation';
 import { initialsOf } from '@dozor/ui/avatar';
 import { Menu, type MenuItem } from '@dozor/ui/menu';
 import { Buildings } from '@phosphor-icons/react/dist/ssr/Buildings';
@@ -73,10 +75,16 @@ export function Switcher() {
 
 /** Theme and language toggles as menu items (rail and narrow layouts keep them in the profile menu). */
 export function usePreferenceItems(): MenuItem[] {
+  const tShell = shellMessages.useT();
   const t = appMessages.useT();
   const { theme, toggle } = useTheme();
   const { locale, setLocale } = useI18n();
   return [
+    {
+      id: 'pref:docs',
+      label: <span className="app-menu-label"><BookOpen size={15} aria-hidden="true" />{tShell('docs')}</span>,
+      onSelect: () => { window.open(documentationUrl(locale), '_blank', 'noopener,noreferrer'); },
+    },
     {
       id: 'pref:theme',
       label: <span className="app-menu-label">{theme === 'dark' ? <Sun size={15} aria-hidden="true" /> : <Moon size={15} aria-hidden="true" />}{theme === 'dark' ? t('themeToLight') : t('themeToDark')}</span>,

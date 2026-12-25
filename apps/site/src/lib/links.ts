@@ -1,3 +1,5 @@
+import { localePath, type Locale } from '../i18n';
+
 // Public build-time settings of the static site (no secrets). Both variables are declared in turbo.json (build env) so turbo's strict
 // env mode does not drop them.
 //  - PUBLIC_APP_URL: where the product app lives; the sign-in and sign-up buttons point at it.
@@ -12,3 +14,15 @@ function origin(name: 'PUBLIC_APP_URL' | 'PUBLIC_SITE_URL'): string {
 
 export const appUrl = (): string => origin('PUBLIC_APP_URL');
 export const siteUrl = (): string => origin('PUBLIC_SITE_URL');
+
+// Keep the /docs/ tree usable under the same origin when self-hosting.
+export function docsUrl(locale: Locale, suffix = ''): string {
+  const site = siteUrl();
+  return site === DEFAULT_ORIGINS.PUBLIC_SITE_URL
+    ? 'https://docs.dozor.run' + localePath(locale, '/' + suffix)
+    : site + localePath(locale, '/docs/' + suffix);
+}
+
+export const pageUrl = (locale: Locale, path: string): string => path.startsWith('/docs/')
+  ? docsUrl(locale, path.slice('/docs/'.length))
+  : siteUrl() + localePath(locale, path);

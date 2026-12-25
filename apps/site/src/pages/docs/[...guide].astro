@@ -1,0 +1,14 @@
+---
+import GuidePage from '../../components/GuidePage.astro';
+import { guidePaths, type Guide } from '../../i18n/guides';
+
+export function getStaticPaths() {
+  return guidePaths.map((guide) => ({ params: { guide: guide || undefined }, props: { guide } }));
+}
+
+interface Props {
+  guide: Guide;
+}
+---
+
+<GuidePage locale="ru" guide={Astro.props.guide} />

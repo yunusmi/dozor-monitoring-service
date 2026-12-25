@@ -1,8 +1,11 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { allMessages, localePath, t, type MessageKey } from './index';
+import { guidePaths } from './guides';
+import { settings } from './settings';
 import { barKinds, BAR_COUNT, HERO_ROWS } from '../lib/content';
 
 // Russian values that are brand names, product names or code and so carry no Cyrillic.
@@ -74,7 +77,7 @@ describe('source hygiene', () => {
 
   it('mentions no external host: CDN fonts, icon fonts, trackers, @import, URLs inside expressions', () => {
     // dozor.run and example.com appear only in docs samples and the default origin.
-    const allowedHost = /^https?:\/\/(?:(?:app\.)?dozor\.run|(?:stage\.)?gateway\.example\.com)$/;
+    const allowedHost = /^https?:\/\/(?:(?:(?:app|docs)\.)?dozor\.run|(?:stage\.)?gateway\.example\.com)$/;
     const sources = files(srcDir, /\.(astro|ts|css)$/).filter((file) => !file.endsWith('.test.ts'));
     for (const file of sources) {
       const text = readFileSync(file, 'utf8');
@@ -87,28 +90,48 @@ describe('source hygiene', () => {
 describe('built site', () => {
   it('has lang, canonical and absolute hreflang links on every page and loads no external host', async () => {
     const { build } = await import('astro');
-    const out = mkdtempSync(join(tmpdir(), 'dozor-site-'));
+    const root = mkdtempSync(join(tmpdir(), 'dozor-site-'));
+    const out = join(root, 'dist');
     // Pin the public origins (process env wins over a local env file) so the assertions below do not depend on the machine.
     const saved = { app: process.env['PUBLIC_APP_URL'], site: process.env['PUBLIC_SITE_URL'] };
     process.env['PUBLIC_APP_URL'] = '';
     process.env['PUBLIC_SITE_URL'] = '';
     try {
       await build({ root: join(srcDir, '..'), outDir: out, logLevel: 'silent' });
-      const pages: Record<string, { lang: string; path: string }> = {
-        'index.html': { lang: 'ru', path: '/' },
-        'en/index.html': { lang: 'en', path: '/en/' },
-        'docs/api/index.html': { lang: 'ru', path: '/docs/api/' },
-        'en/docs/api/index.html': { lang: 'en', path: '/en/docs/api/' },
-      };
-      for (const [file, expected] of Object.entries(pages)) {
-        const html = readFileSync(join(out, file), 'utf8');
+      const pages = new Map<string, { lang: 'ru' | 'en'; url: string; html: string }>();
+      for (const lang of ['ru', 'en'] as const) {
+        const prefix = lang === 'ru' ? '' : 'en/';
+        const load = (file: string, url: string) => {
+          pages.set(file, { lang, url, html: readFileSync(join(out, file), 'utf8') });
+        };
+        load(prefix + 'index.html', 'https://dozor.run/' + prefix);
+        for (const key of [...guidePaths, 'api']) {
+          const suffix = key === '' ? '' : key + '/';
+          load(prefix + 'docs/' + suffix + 'index.html', 'https://docs.dozor.run/' + prefix + suffix);
+        }
+      }
+      const release = join(root, 'split');
+      execFileSync(process.execPath, [join(srcDir, '../../../infra/prod/site/split.mjs'), release, out]);
+      for (const { url, html } of pages.values()) {
+        const { host, pathname } = new URL(url);
+        expect(readFileSync(join(release, host, pathname, 'index.html'), 'utf8') === html, url).toBe(true);
+        expect(existsSync(join(release, host, 'favicon.ico'))).toBe(true);
+      }
+      const targets = new Map([...pages.values()].map(({ url, html }) => [url, html]));
+      for (const [file, { lang, url, html }] of pages) {
         expect(html, file).toContain('href="https://app.dozor.run/');
-        expect(html, file).toContain('<link rel="canonical" href="https://dozor.run/');
-        expect(html, file).toContain(`<html lang="${expected.lang}"`);
-        expect(html, file).toMatch(new RegExp(`<link rel="canonical" href="https://[^"/]+${expected.path}"`));
-        expect(html, file).toMatch(/hreflang="ru" href="https:\/\/[^"/]+\/(?:docs\/api\/)?"/);
-        expect(html, file).toMatch(/hreflang="en" href="https:\/\/[^"/]+\/en\//);
-        expect(html, file).toMatch(/hreflang="x-default" href="https:\/\//);
+        expect(html, file).toContain('<link rel="canonical" href="' + url + '"');
+        expect(html, file).toContain('<html lang="' + lang + '"');
+        expect(html, file).toContain('href="https://docs.dozor.run/' + (lang === 'en' ? 'en/' : '') + '"');
+        expect(html, file).not.toMatch(/Russia or|России или|два региона|two regions|data region/i);
+        for (const alternate of ['ru', 'en', 'x-default']) expect(html, file).toContain('hreflang="' + alternate + '"');
+        for (const [, href] of html.matchAll(/href="([^"]+)"/g)) {
+          const dest = new URL(href!, url);
+          if (!['docs.dozor.run', 'dozor.run'].includes(dest.host) || !dest.pathname.endsWith('/')) continue;
+          const target = targets.get(dest.origin + dest.pathname);
+          expect(target !== undefined, file + ' → ' + href).toBe(true);
+          if (dest.hash) expect(target, file).toContain('id="' + dest.hash.slice(1) + '"');
+        }
         // T-483: the brand's favicon and share card (absolute, from the site URL), and the logo instead of the old eye
         expect(html, file).toContain('<link rel="icon" href="/favicon.ico"');
         expect(html, file).toMatch(/<meta property="og:image" content="https:\/\/[^"/]+\/og-image-1200x630\.png"/);
@@ -117,7 +140,7 @@ describe('built site', () => {
         for (const asset of ['favicon.ico', 'apple-touch-icon.png', 'og-image-1200x630.png']) expect(existsSync(join(out, asset)), asset).toBe(true);
         // every absolute URL outside canonical/alternate links must be a dozor.run link (app and sign-in buttons)
         const rest = html.replace(/<link rel="(?:canonical|alternate)"[^>]*>/g, '');
-        for (const match of rest.matchAll(/(?:src|href|action)="(https?:\/\/[^"]+)"/g)) expect(match[1], file).toMatch(/^https:\/\/(?:app\.)?dozor\.run(?:\/|$)/);
+        for (const match of rest.matchAll(/(?:src|href|action)="(https?:\/\/[^"]+)"/g)) expect(match[1], file).toMatch(/^https:\/\/(?:(?:app|docs)\.)?dozor\.run(?:\/|$)/);
         expect(html, file).not.toMatch(/<script[^>]+src="https?:/);
       }
       for (const css of files(out, /\.css$/)) expect(readFileSync(css, 'utf8'), css).not.toMatch(/https?:\/\//);
@@ -126,7 +149,15 @@ describe('built site', () => {
         if (value === undefined) delete process.env[name];
         else process.env[name] = value;
       }
-      rmSync(out, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
   }, 120_000);
+});
+
+it('documents each example configuration setting once without loading deployed settings', () => {
+  const example = readFileSync(join(srcDir, '../../../infra/prod/environment.example'), 'utf8');
+  const expected = [...example.matchAll(/^([A-Z0-9_]+)=/gm)].map((match) => match[1]);
+  const names = settings.flatMap((section) => section.rows.flatMap((row) => row.names));
+  expect(names.sort()).toEqual(expected.sort());
+  expect(new Set(names).size).toBe(names.length);
 });

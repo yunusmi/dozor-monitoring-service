@@ -1,6 +1,7 @@
 ---
 import { CURL_SAMPLE, PUBLIC_ENDPOINTS, TERRAFORM_SAMPLE } from '../lib/content';
-import { localePath, t, type Locale } from '../i18n';
+import { docsUrl, pageUrl } from '../lib/links';
+import { t, type Locale } from '../i18n';
 
 interface Props {
   locale: Locale;
@@ -13,10 +14,11 @@ const { locale } = Astro.props;
   <nav class="docs-nav" aria-label={t(locale, 'a11y.docsNav')}>
     <span class="docs-brand">{t(locale, 'docs.brand')}</span>
     <ul>
+      <li><a href={docsUrl(locale)}>{t(locale, 'nav.docs')}</a></li>
       <li><a href="#status" aria-current="location">{t(locale, 'docs.nav.status')}</a></li>
       <li><a href="#management">{t(locale, 'docs.nav.management')}</a></li>
       <li><a href="#examples">{t(locale, 'docs.nav.terraform')}</a></li>
-      <li><a href={localePath(locale, '/')}>{t(locale, 'docs.back')}</a></li>
+      <li><a href={pageUrl(locale, '/')}>{t(locale, 'docs.back')}</a></li>
     </ul>
   </nav>
 

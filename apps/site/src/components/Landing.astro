@@ -1,6 +1,6 @@
 ---
-import { appUrl } from '../lib/links';
-import { BAR_COUNT, CHANNELS, CHECKS, FLOW, GROUPED, HERO_ROWS, REGIONS, START, STATE_KEY, STATS, barKinds } from '../lib/content';
+import { appUrl, docsUrl } from '../lib/links';
+import { BAR_COUNT, CHANNELS, CHECKS, FLOW, GROUPED, HERO_ROWS, START, STATE_KEY, STATS, barKinds } from '../lib/content';
 import { t, type Locale } from '../i18n';
 import Icon from './Icon.astro';
 
@@ -167,18 +167,11 @@ const app = appUrl();
       <h2 id="data-title" class="h-lg">{t(locale, 'data.title')}</h2>
       <p class="muted">{t(locale, 'data.text')}</p>
     </div>
-    <ul class="regions" aria-label={t(locale, 'data.regions')}>
-      {
-        REGIONS.map((region) => (
-          <li class="region">
-            <Icon name="pin" size={22} class="icon-accent" />
-            <span class="region-text">
-              <span class="region-name">{t(locale, region.name)}</span>
-              <span class="region-note">{t(locale, region.note)}</span>
-            </span>
-          </li>
-        ))
-      }
-    </ul>
+    <div class="agent-guide">
+      <Icon name="lock" size={22} class="icon-accent" />
+      <h3>{t(locale, 'data.agent')}</h3>
+      <p class="muted">{t(locale, 'data.agentText')}</p>
+      <a href={docsUrl(locale, 'agent/')}>{t(locale, 'data.guide')} →</a>
+    </div>
   </section>
 </div>

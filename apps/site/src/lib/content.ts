@@ -77,18 +77,11 @@ export const START: readonly { n: string; icon: IconName; title: MessageKey; tex
   { n: '04', icon: 'mobile', title: 'start.4.title', text: 'start.4.text' },
 ];
 
-export const REGIONS: readonly { name: MessageKey; note: MessageKey }[] = [
-  { name: 'data.ru.name', note: 'data.ru.note' },
-  { name: 'data.eu.name', note: 'data.eu.note' },
-];
-
-// The public API prefix "/api/public/v1" follows mockup Q2; API.md writes "/public/v1". The real prefix is open question Q-68
-// (decided in T-090): update these paths and CURL_SAMPLE when it is.
 export const PUBLIC_ENDPOINTS: readonly { path: string; note: MessageKey }[] = [
-  { path: '/api/public/v1/{page}/status', note: 'docs.ep.status' },
-  { path: '/api/public/v1/{page}/components', note: 'docs.ep.components' },
-  { path: '/api/public/v1/{page}/incidents', note: 'docs.ep.incidents' },
-  { path: '/api/public/v1/{page}/badge.svg', note: 'docs.ep.badge' },
+  { path: '/public/v1/{page}/status', note: 'docs.ep.status' },
+  { path: '/public/v1/{page}/components', note: 'docs.ep.components' },
+  { path: '/public/v1/{page}/incidents', note: 'docs.ep.incidents' },
+  { path: '/public/v1/{page}/badge.svg', note: 'docs.ep.badge' },
 ];
 
 // Code samples are not translated. The Terraform sample is the one drawn in mockup Q2; the curl line calls the first public method.
@@ -109,7 +102,6 @@ resource "dozor_http_check" "push_health" {
   method   = "GET"
   path     = "/push-api/health"
   interval = "30s"
-  regions  = ["fra", "hel", "msk"] # example values
 
   expect {
     status    = 200

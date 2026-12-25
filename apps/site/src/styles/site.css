@@ -120,11 +120,9 @@ main:focus { outline: none; }
 .start-card { gap: 12px; padding: 22px; }
 .start-n { font-size: 13px; color: var(--color-accent-300); }
 
-.regions { display: flex; flex-direction: column; gap: 10px; }
-.region { display: flex; align-items: center; gap: 12px; padding: 16px; border-radius: var(--radius-md); background: var(--color-surface); }
-.region-text { display: flex; flex-direction: column; gap: 2px; }
-.region-name { font-size: 15px; }
-.region-note { font-size: 13px; color: var(--color-neutral-400); }
+.agent-guide { padding: 28px; border-radius: var(--radius-md); background: var(--color-surface); display: grid; gap: 12px; }
+.agent-guide h3, .agent-guide p { margin: 0; }
+.agent-guide a, .guide-content a { color: var(--color-accent-text); text-underline-offset: 3px; }
 
 /* footer */
 .site-footer { max-width: 1200px; margin: 0 auto; padding: 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; font-size: 13px; color: var(--color-neutral-400); }
@@ -195,5 +193,23 @@ main:focus { outline: none; }
 }
 
 @media (forced-colors: active) {
-  .bar, .dot, .grouped-item, .region { forced-color-adjust: none; border: 1px solid CanvasText; }
+  .bar, .dot, .grouped-item { forced-color-adjust: none; border: 1px solid CanvasText; }
+}
+
+/* Self-hosting guides share the API reference navigation and the site theme. */
+.guide { grid-template-columns: 248px minmax(0, 860px); justify-content: center; }
+.guide-content { overflow-wrap: anywhere; padding-bottom: 56px; }
+.guide-content .docs-p { font-size: 15px; line-height: 1.65; }
+.guide-content .code-figure { margin: 0; }
+.guide-content pre { background: var(--color-surface); }
+.guide .docs-nav a[aria-current="page"] { color: var(--color-text); background: var(--color-neutral-800); }
+.guide-list { display: grid; gap: 12px; }
+.guide-list a { display: grid; gap: 8px; padding: 20px; border-radius: var(--radius-md); background: var(--color-surface); text-decoration: none; }
+.guide-list a:hover strong { text-decoration: underline; }
+.guide-settings { margin: 0; }
+.guide-settings div { padding: 16px 0; border-top: 1px solid var(--color-neutral-800); }
+.guide-settings code { font: 13px/1.65 var(--font-mono); color: var(--color-accent-text); }
+.guide-settings dd { margin: 6px 0 0; }
+@media (max-width: 767px) {
+  .guide { grid-template-columns: minmax(0, 1fr); }
 }

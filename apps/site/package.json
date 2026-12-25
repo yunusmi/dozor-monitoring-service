@@ -2,6 +2,7 @@
   "name": "@dozor/site",
   "version": "0.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "lint": "eslint . --max-warnings=0 --no-error-on-unmatched-pattern",

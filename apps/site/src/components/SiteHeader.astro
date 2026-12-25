@@ -1,5 +1,5 @@
 ---
-import { appUrl } from '../lib/links';
+import { appUrl, docsUrl, pageUrl } from '../lib/links';
 import { localePath, otherLocale, t, type Locale } from '../i18n';
 import DozorLogo from './DozorLogo.astro';
 import Icon from './Icon.astro';
@@ -13,7 +13,7 @@ interface Props {
 }
 
 const { locale, path, landing } = Astro.props;
-const home = localePath(locale, '/');
+const home = landing ? localePath(locale, '/') : pageUrl(locale, '/');
 const anchor = (hash: string): string => (landing ? hash : `${home}${hash}`);
 const app = appUrl();
 ---
@@ -27,11 +27,11 @@ const app = appUrl();
       <li><a href={anchor('#features')}>{t(locale, 'nav.features')}</a></li>
       <li><a href={anchor('#mobile')}>{t(locale, 'nav.mobile')}</a></li>
       <li><a href={anchor('#start')}>{t(locale, 'nav.start')}</a></li>
-      <li><a href={localePath(locale, '/docs/api/')}>{t(locale, 'nav.docs')}</a></li>
+      <li><a href={docsUrl(locale)}>{t(locale, 'nav.docs')}</a></li>
       <li><a href={`${app}/login`}>{t(locale, 'nav.login')}</a></li>
     </ul>
     <div class="nav-tools">
-      <a class="nav-lang" href={localePath(otherLocale(locale), path)} hreflang={otherLocale(locale)} lang={otherLocale(locale)} aria-label={t(locale, 'lang.switchLabel')}>
+      <a class="nav-lang" href={pageUrl(otherLocale(locale), path)} hreflang={otherLocale(locale)} lang={otherLocale(locale)} aria-label={t(locale, 'lang.switchLabel')}>
         {t(locale, 'lang.switch')}
       </a>
       <button

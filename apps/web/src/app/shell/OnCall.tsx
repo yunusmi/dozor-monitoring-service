@@ -1,3 +1,6 @@
+import { shellMessages } from './shell-messages';
+import { BookOpen } from '@phosphor-icons/react/dist/ssr/BookOpen';
+import { documentationUrl } from './documentation';
 import { Avatar } from '@dozor/ui/avatar';
 import { IconButton } from '@dozor/ui/button';
 import { Moon } from '@phosphor-icons/react/dist/ssr/Moon';
@@ -71,11 +74,15 @@ function OnCallBlock() {
 
 /** Theme and language buttons for the full-size sidebar and the drawer. */
 export function PreferenceButtons() {
+  const tShell = shellMessages.useT();
   const t = appMessages.useT();
   const { theme, toggle } = useTheme();
   const { locale, setLocale } = useI18n();
   return (
     <div className="app-prefs">
+      <a className="dz-btn dz-btn-ghost dz-btn-icon" href={documentationUrl(locale)} target="_blank" rel="noopener noreferrer" aria-label={tShell('docs')} title={tShell('docs')}>
+        <BookOpen size={17} aria-hidden="true" />
+      </a>
       <IconButton
         variant="ghost"
         label={theme === 'dark' ? t('themeToLight') : t('themeToDark')}

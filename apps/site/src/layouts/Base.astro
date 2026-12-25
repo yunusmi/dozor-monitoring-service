@@ -5,8 +5,8 @@ import '../../../../packages/ui/src/button/button.css';
 import '../../../../packages/ui/src/tag/tag.css';
 import '../../../../packages/ui/src/card/card.css';
 import '../styles/site.css';
-import { LOCALES, localePath, t, type Locale } from '../i18n';
-import { siteUrl } from '../lib/links';
+import { LOCALES, t, type Locale } from '../i18n';
+import { siteUrl, pageUrl } from '../lib/links';
 import SiteFooter from '../components/SiteFooter.astro';
 import SiteHeader from '../components/SiteHeader.astro';
 
@@ -21,7 +21,7 @@ interface Props {
 
 const { locale, title, description, path, landing = false } = Astro.props;
 const site = siteUrl();
-const absolute = (l: Locale): string => `${site}${localePath(l, path)}`;
+const absolute = (l: Locale): string => pageUrl(l, path);
 // T-483: brand 'Signal D' (design_handoffs/dozor-brand): favicon, touch icon and the share card, all from public/
 const ogImage = `${site}/og-image-1200x630.png`;
 ---

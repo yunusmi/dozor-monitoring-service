@@ -1,5 +1,6 @@
 ---
-import { localePath, t, type Locale } from '../i18n';
+import { docsUrl } from '../lib/links';
+import { t, type Locale } from '../i18n';
 
 interface Props {
   locale: Locale;
@@ -12,8 +13,8 @@ const { locale } = Astro.props;
   <span class="footer-brand">{t(locale, 'brand.name')}</span>
   <nav aria-label={t(locale, 'a11y.footerNav')}>
     <ul class="footer-links">
-      <li><a href={localePath(locale, '/docs/api/')}>{t(locale, 'footer.docs')}</a></li>
-      <li><a href={localePath(locale, '/docs/api/#management')}>{t(locale, 'footer.api')}</a></li>
+      <li><a href={docsUrl(locale)}>{t(locale, 'footer.docs')}</a></li>
+      <li><a href={docsUrl(locale, 'api/#management')}>{t(locale, 'footer.api')}</a></li>
     </ul>
   </nav>
 </footer>

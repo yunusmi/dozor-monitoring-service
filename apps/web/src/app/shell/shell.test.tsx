@@ -224,7 +224,7 @@ describe('compact layouts keep scope, theme and language in the profile menu', (
     await app(834);
     fireEvent.click(screen.getByRole('button', { name: /Профиль: Аня Ковалёва/ }));
     const labels = (await screen.findAllByRole('menuitem')).map((i) => i.textContent);
-    expect(labels).toEqual(['production (текущее)', 'staging', 'Acme (текущее)', 'PadelApp', 'Светлая тема', 'English']);
+    expect(labels).toEqual(['production (текущее)', 'staging', 'Acme (текущее)', 'PadelApp', 'Документация', 'Светлая тема', 'English']);
   });
 });
 
@@ -257,7 +257,9 @@ describe('theme and language controls', () => {
   it('the language button switches the whole shell and the page title to English and back', async () => {
     await app(1440);
     expect(document.title).toBe('Инциденты · Dozor');
+    expect(screen.getByRole('link', { name: 'Документация' }).getAttribute('href')).toBe('https://docs.dozor.run/');
     fireEvent.click(screen.getByRole('button', { name: 'English' }));
+    expect(screen.getByRole('link', { name: 'Documentation' }).getAttribute('href')).toBe('https://docs.dozor.run/en/');
     expect(screen.getByRole('navigation', { name: 'Main menu' })).toBeTruthy();
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Incidents');
     expect(screen.getByText('On call now')).toBeTruthy();

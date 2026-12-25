@@ -5,6 +5,7 @@ export const shellMessages = defineMessages('shell', {
   ru: {
     bottomActions: 'Действия',
     myProfile: 'Мой профиль',
+    docs: 'Документация',
     // M13: the severity word is as in the mockup ("Critical: gateway не отвечает")
     alertCritical: 'Critical: {title}',
     alertWarning: 'Warning: {title}',
@@ -16,6 +17,7 @@ export const shellMessages = defineMessages('shell', {
   en: {
     bottomActions: 'Actions',
     myProfile: 'My profile',
+    docs: 'Documentation',
     alertCritical: 'Critical: {title}',
     alertWarning: 'Warning: {title}',
     alertBody: 'INC-{number} · {env}',

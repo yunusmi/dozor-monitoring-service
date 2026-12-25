@@ -1,0 +1,71 @@
+---
+import Base from '../layouts/Base.astro';
+import { t, type Locale } from '../i18n';
+import { guides, guidePaths, type Guide } from '../i18n/guides';
+import { settings } from '../i18n/settings';
+import { docsUrl } from '../lib/links';
+
+interface Props {
+  locale: Locale;
+  guide: Guide;
+}
+
+const { guide, locale } = Astro.props;
+const article = guides[guide];
+const title = article.title[locale];
+const suffix = (key: Guide): string => key === '' ? '' : key + '/';
+const url = (key: Guide): string => docsUrl(locale, suffix(key));
+---
+
+<Base locale={locale} title={title + ' · ' + t(locale, 'docs.brand')} description={article.intro[locale]} path={'/docs/' + suffix(guide)}>
+  <div class="docs guide">
+    <nav class="docs-nav" aria-label={t(locale, 'a11y.docsNav')}>
+      <span class="docs-brand">{t(locale, 'docs.brand')}</span>
+      <ul>
+        {guidePaths.map((key) => (
+          <li><a href={url(key)} aria-current={key === guide ? 'page' : undefined}>{guides[key].title[locale]}</a></li>
+        ))}
+        <li><a href={docsUrl(locale, 'api/')}>{t(locale, 'footer.api')}</a></li>
+      </ul>
+    </nav>
+    <article class="docs-body guide-content">
+      <section>
+        <h1 class="docs-h1">{title}</h1>
+        <p class="docs-p muted">{article.intro[locale]}</p>
+      </section>
+      {guide === '' && (
+        <ul class="guide-list">
+          {guidePaths.filter((key) => key !== '').map((key) => (
+            <li>
+              <a href={url(key)}>
+                <strong>{guides[key].title[locale]} →</strong>
+                <span class="docs-p muted">{guides[key].intro[locale]}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+      {article.steps.map((step, index) => (
+        <section>
+          <h2 class="docs-h2">{index + 1}. {step.title[locale]}</h2>
+          <p class="docs-p">{step.body[locale]}</p>
+          {step.command && (
+            <figure class="code-figure">
+              <pre tabindex="0" aria-label={step.title[locale]}><code>{step.command}</code></pre>
+            </figure>
+          )}
+        </section>
+      ))}
+      {guide === 'configuration' && settings.map((section) => (
+        <section>
+          <h2 class="docs-h2">{section.title[locale]}</h2>
+          <dl class="guide-settings">
+            {section.rows.map(({ names, note }) => (
+              <div>{names.map((name) => <dt id={name}><code>{name}</code></dt>)}<dd class="docs-p muted">{note[locale]}</dd></div>
+            ))}
+          </dl>
+        </section>
+      ))}
+    </article>
+  </div>
+</Base>

@@ -168,6 +168,10 @@ export function createHttpAdminApi(options: HttpAdminApiOptions = {}): AdminApi 
 
   // Every method is async, so a refused input is a rejected promise like any other failure.
   return {
+    limits: async (request, org) => {
+      if (!isUuid(org)) throw new AdminApiError('invalid_request');
+      return call('GET', ADMIN_ROUTES.limits.replace('{org}', org), request);
+    },
     regions: async (request) => call('GET', ADMIN_ROUTES.regions, request),
     health: async (request) => call('GET', ADMIN_ROUTES.health, request),
     companies: async (request, query: PageQuery & { readonly region: RegionFilter }) => {

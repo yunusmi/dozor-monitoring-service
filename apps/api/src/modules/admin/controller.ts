@@ -5,6 +5,7 @@
 import { Controller, Inject } from '@nestjs/common';
 import {
   adminCompanies,
+  adminCompanyLimits,
   adminFlagClear,
   adminFlagSet,
   adminFlagsList,
@@ -16,9 +17,10 @@ import {
   type CompaniesResponse,
   type HealthSnapshot,
 } from '@dozor/contracts/admin';
-import { statsCheckLoad, statsHealth, statsOutbox } from '@dozor/database/models/operator';
+import { UNCONFIRMED_DOMAIN_LIMITS } from '@dozor/core/checks';
+import { statsCompanies, statsCheckLoad, statsHealth, statsOutbox } from '@dozor/database/models/operator';
 import type { z } from 'zod';
-import { type OperatorContext, OperatorCtx, Route } from '../../app/index.ts';
+import { ApiError, type OperatorContext, OperatorCtx, Route } from '../../app/index.ts';
 import { readCompanies } from './companies.ts';
 import { clearFlag, flagRow, flagsOfCompany, flagSnapshot, listOpenFlags, setFlag } from './flags.ts';
 import { databaseHealth, UNMONITORED_PARTS, worstState } from './health.ts';
@@ -58,6 +60,27 @@ export class AdminController {
     const answer = await readCompanies(ctx.operator, { region, cursor: cursor ?? null, limit }, ctx.now, this.policy.companies);
     await ctx.audit.record({ objectType: 'companies', after: { region, cursor: cursor ?? null, limit, rows: answer.companies.length } });
     return answer;
+  }
+
+  @Route(adminCompanyLimits)
+  async limits(@OperatorCtx() ctx: OperatorContext<typeof adminCompanyLimits>) {
+    const orgId = ctx.params.org.toLowerCase();
+    // stats_companies returns ascending UUIDs after an exclusive cursor. Seek to the one possible row
+    // without paging through unrelated companies. A gap must never return the following company's usage.
+    const value = BigInt('0x' + orgId.replaceAll('-', ''));
+    const after = value === 0n ? null : (value - 1n).toString(16).padStart(32, '0')
+      .replace(/^(........)(....)(....)(....)(............)$/, '$1-$2-$3-$4-$5');
+    const [company] = await statsCompanies(ctx.operator, { region: 'all', since: ctx.now, after, limit: 1 });
+    if (company?.orgId !== orgId) throw new ApiError('not_found', 'no such company');
+    await ctx.audit.record({ objectType: 'company_limits', orgId });
+    return {
+      org_id: orgId,
+      checks_total: company.checks,
+      // Operator aggregates do not reveal check targets or their proof of ownership.
+      unverified_checks: company.checks === 0 ? 0 : null,
+      max_unverified_checks: UNCONFIRMED_DOMAIN_LIMITS.maxChecksPerCompany,
+      min_interval_seconds: UNCONFIRMED_DOMAIN_LIMITS.minIntervalSeconds,
+    };
   }
 
   @Route(adminSignups)

@@ -131,6 +131,13 @@ export function createFakeAdminApi(options: FakeApiOptions = {}): AdminApi {
     open.set(`${target.org}/${target.flag}`, target);
   }
   return {
+    limits(request, org) {
+      authorize(request);
+      const rows = get(companies, 'companies');
+      const match: unknown = Array.isArray(rows) ? rows.find((item: unknown) => get(item, 'id') === org) : undefined;
+      if (!match) throw new AdminApiError('not_found');
+      return Promise.resolve({ org_id: org, checks_total: get(match, 'checks'), max_unverified_checks: 20, min_interval_seconds: 300, unverified_checks: null });
+    },
     regions(request) {
       authorize(request);
       return Promise.resolve({ items: FAKE_TOTALS.load.map((row) => ({ ...row, probes: null })), checked_at: '2026-12-24T09:00:00.000Z' });

@@ -20,5 +20,5 @@ export function open(section: string): void {
 /** An API whose every call fails with `code`, with some methods replaced. */
 export function failing(code: AdminApiErrorCode, extra: Partial<AdminApi> = {}): AdminApi {
   const fail = (): Promise<never> => Promise.reject(new AdminApiError(code));
-  return { health: fail, regions: fail, companies: fail, signups: fail, abuseFlags: fail, setFlag: fail, clearFlag: fail, ...extra };
+  return { health: fail, limits: fail, regions: fail, companies: fail, signups: fail, abuseFlags: fail, setFlag: fail, clearFlag: fail, ...extra };
 }

@@ -153,6 +153,7 @@ describe('admin routes are a request target of their own', () => {
   const ADMIN_PATHS = (): readonly [string, string][] => [
     ['GET', '/api/admin/v1/health'],
     ['GET', '/api/admin/v1/regions'],
+    ['GET', '/api/admin/v1/companies/' + company.orgId + '/limits'],
     ['GET', '/api/admin/v1/companies'],
     ['GET', '/api/admin/v1/signups'],
     ['GET', '/api/admin/v1/abuse-flags'],
@@ -194,6 +195,13 @@ describe('admin routes are a request target of their own', () => {
     expect(health.components.map((c) => c.name)).toEqual(expect.arrayContaining(['api', 'postgres', 'agents', 'scheduler']));
     const last = (await auditRows()).at(-1);
     expect(last).toMatchObject({ operatorId: second.operatorId, action: 'admin.health', objectType: 'health' });
+  });
+
+  it('reads a single company through the operator aggregate and audits limits', async () => {
+    const answer = await call(base, '/api/admin/v1/companies/' + company.orgId + '/limits', asOperator(first.credential));
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({ org_id: company.orgId, checks_total: 0, unverified_checks: 0, max_unverified_checks: 20, min_interval_seconds: 300 });
+    expect((await auditRows()).at(-1)).toMatchObject({ operatorId: first.operatorId, action: 'admin.companies.limits' });
   });
 
   it('regions: the real operator aggregate includes the company region and the read is audited', async () => {

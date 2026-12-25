@@ -140,6 +140,17 @@ function probe(raw: unknown): RegionProbe {
   };
 }
 
+export function normalizeLimits(raw: unknown, org: string) {
+  const maximum = count(field(raw, 'max_unverified_checks'));
+  const interval = count(field(raw, 'min_interval_seconds'));
+  const total = count(field(raw, 'checks_total'));
+  const used = count(field(raw, 'unverified_checks'));
+  if (field(raw, 'org_id') !== org || !maximum || !interval || total === null || (used !== null && used > total)) {
+    throw new AdminApiError('invalid_response');
+  }
+  return { maximum, interval, total, used };
+}
+
 export function normalizeRegions(raw: unknown): { items: RegionStatus[]; checkedAt: Date | null } {
   const seen = new Set<string>();
   const items = requiredList(raw, 'items', MAX_LOAD_ROWS).map((item) => {

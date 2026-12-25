@@ -9,6 +9,7 @@ writes one row of `operator_audit_log` (reads too). Companies are read through t
 | `GET /health` | Q4: api, postgres, agents, scheduler, queues from `stats_health` / `stats_outbox`; `unmonitored` names the parts the API cannot see (workers, notifier, Redis, RabbitMQ, backups, disk) |
 | `GET /regions` | Regional planned check load from `stats_check_load` (one row per data region with companies). No probe heartbeat registry yet, so `probes` is null, distinct from a confirmed empty list. |
 | `GET /companies?region=&cursor=&limit=` | Q5: a page of companies (`stats_companies`, at most 500) with state and open flags, and platform totals (`stats_totals`, `stats_deliveries`, `stats_check_load`) |
+| `GET /companies/{org}/limits` | Read-only limits for unverified domains from core. `checks_total` counts all checks from `stats_companies`. The current aggregates do not classify targets, so `unverified_checks` is null unless the total is zero. |
 | `GET /signups?cursor=&limit=` | sign-up signals (`stats_signup_signals`) with the computed flags and the thresholds used |
 | `GET /abuse-flags`, `GET /companies/{org}/flags` | the stored flags (open ones, at most 500 and `truncated`; all of one company) |
 | `PUT` / `DELETE /companies/{org}/flags/{flag}` | open / clear a flag; a flag cleared by another operator cannot be reopened (409 `invalid_state`) |

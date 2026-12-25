@@ -6,11 +6,11 @@ import { Banner } from '@dozor/ui/banner';
 import { Button } from '@dozor/ui/button';
 import { Dialog, DialogText } from '@dozor/ui/dialog';
 import { Table, Td, Th } from '@dozor/ui/table';
-import { errorCode, useFlagChange, useOpenFlags, useSignups, type FlagChange } from '../api/queries';
+import { errorCode, useCompanies, useLimits, useFlagChange, useOpenFlags, useSignups, type FlagChange } from '../api/queries';
 import type { SignupFlag, SignupSignal, SignupThresholds, StoredFlag } from '../api/types';
 import type { MessageKey } from '../i18n/messages';
 import { useI18n } from '../i18n/I18n';
-import { NotAvailable } from './NotAvailable';
+import { Select } from '@dozor/ui/select';
 import { Loading, QueryError } from './QueryError';
 
 const flagKey = (org: string, flag: SignupFlag): string => `${org}/${flag}`;
@@ -289,6 +289,38 @@ function ConfirmChange({ change, mutation, onClose }: { change: FlagChange | nul
   );
 }
 
+function CompanyLimits() {
+  const { t } = useI18n();
+  const [id, setId] = useState('');
+  const companies = useCompanies('all');
+  const choices = new Map(companies.data?.pages.flatMap((page) => page.companies.map((row) => [row.id, row] as const)));
+  const selected = choices.has(id) ? id : '';
+  const limits = useLimits(selected);
+  const data = limits.data;
+  return (
+    <>
+      {companies.isPending && <Loading />}
+      {companies.isError && <QueryError error={companies.error} onRetry={() => void companies.refetch()} />}
+      <Select aria-label={t('abuse.limits.pick')} value={selected} onChange={(e) => setId(e.target.value)}>
+        <option value="">{t('abuse.limits.pick')}</option>
+        {[...choices.values()].map(({ id: org, name, slug }) => <option key={org} value={org}>{name} ({slug})</option>)}
+      </Select>
+      {companies.hasNextPage && (
+        <Button variant="ghost" loading={companies.isFetchingNextPage} onClick={() => void companies.fetchNextPage()}>{t('common.more')}</Button>
+      )}
+      {selected && limits.isPending && <Loading />}
+      {limits.isError && <QueryError error={limits.error} onRetry={() => void limits.refetch()} />}
+      {limits.isSuccess && data !== undefined && (
+        <>
+          <p>{t('abuse.limits.rule', { maximum: data.maximum, seconds: data.interval })}</p>
+          <p>{data.used === null ? t('abuse.limits.unknown') : t('abuse.limits.used', { count: data.used })}</p>
+          <p className="adm-muted">{t('abuse.limits.total', { count: data.total })}</p>
+        </>
+      )}
+    </>
+  );
+}
+
 /** "Абузы и лимиты": sign-up signals and the stored abuse flags (GET /signups, GET /abuse-flags, PUT/DELETE a flag). */
 export function AbusePage() {
   const { t } = useI18n();
@@ -314,6 +346,8 @@ export function AbusePage() {
           icon={<ArrowClockwise size={16} />}
           loading={refreshing}
           onClick={() => {
+            void client.invalidateQueries({ queryKey: ['admin', 'limits'] });
+            void client.invalidateQueries({ queryKey: ['admin', 'companies'] });
             void client.invalidateQueries({ queryKey: ['admin', 'flags'] });
             void client.invalidateQueries({ queryKey: ['admin', 'signups'] });
           }}
@@ -336,7 +370,7 @@ export function AbusePage() {
         <h2 id="adm-limits" className="adm-subtitle">
           {t('abuse.limits.title')}
         </h2>
-        <NotAvailable compact text={t('abuse.limits.text')} />
+        <CompanyLimits />
       </section>
       <ConfirmChange
         change={change}

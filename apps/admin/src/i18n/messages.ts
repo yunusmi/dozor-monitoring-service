@@ -208,7 +208,11 @@ const ru = {
   'abuse.error.unavailable': 'Сервер не подтвердил изменение. Оно могло примениться: списки обновлены.',
   'abuse.error.invalid_request': 'Сервер не принял запрос.',
   'abuse.limits.title': 'Лимиты',
-  'abuse.limits.text': 'Лимиты компаний сервер пока не отдаёт: блок появится вместе с их маршрутами в API оператора.',
+  'abuse.limits.pick': 'Выберите компанию',
+  'abuse.limits.total': 'Всего проверок в компании: {count}',
+  'abuse.limits.rule': 'Для неподтверждённых доменов доступно до {maximum} проверок. Минимальный интервал — {seconds} с.',
+  'abuse.limits.used': 'Проверок неподтверждённых доменов: {count}',
+  'abuse.limits.unknown': 'Статистика по неподтверждённым доменам недоступна.',
 } as const;
 
 export type MessageKey = keyof typeof ru;
@@ -417,7 +421,11 @@ const en: Readonly<Record<MessageKey, string>> = {
   'abuse.error.unavailable': 'The server did not confirm the change. It may have been applied: the lists were read again.',
   'abuse.error.invalid_request': 'The server did not accept the request.',
   'abuse.limits.title': 'Limits',
-  'abuse.limits.text': 'The server does not serve company limits yet: this block comes with their routes in the operator API.',
+  'abuse.limits.pick': 'Choose a company',
+  'abuse.limits.total': 'Total company checks: {count}',
+  'abuse.limits.rule': 'Unverified domains allow up to {maximum} checks. Minimum interval: {seconds} s.',
+  'abuse.limits.used': 'Checks of unverified domains: {count}',
+  'abuse.limits.unknown': 'Usage for unverified domains is unavailable.',
 };
 
 export const MESSAGES: Readonly<Record<Locale, Readonly<Record<MessageKey, string>>>> = { ru, en };

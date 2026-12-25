@@ -237,6 +237,22 @@ export const adminFlagsList = defineAdminEndpoint({
   response: AbuseFlagsResponse,
   summary: 'Open abuse flags of all companies, newest first',
 });
+export const CompanyLimits = z.object({
+  org_id: Uuid,
+  checks_total: Count,
+  unverified_checks: Count.nullable(),
+  max_unverified_checks: z.int().positive(),
+  min_interval_seconds: z.int().positive(),
+});
+export const adminCompanyLimits = defineAdminEndpoint({
+  ...NO_INPUT,
+  id: 'admin.companies.limits',
+  method: 'GET',
+  path: '/api/admin/v1/companies/{org}/limits',
+  params: z.strictObject({ org: Uuid }),
+  response: CompanyLimits,
+  summary: 'Limits on checks of unverified domains and current company usage',
+});
 export const adminFlagsOfCompany = defineAdminEndpoint({
   ...NO_INPUT,
   id: 'admin.flags.company',
@@ -267,4 +283,4 @@ export const adminFlagClear = defineAdminEndpoint({
 });
 
 /** Every route of the operator API. Not part of `endpoints` of the company API (no domain registry lists it). */
-export const adminEndpoints = [adminHealth, adminRegions, adminCompanies, adminSignups, adminFlagsList, adminFlagsOfCompany, adminFlagSet, adminFlagClear] as const;
+export const adminEndpoints = [adminHealth, adminRegions, adminCompanies, adminCompanyLimits, adminSignups, adminFlagsList, adminFlagsOfCompany, adminFlagSet, adminFlagClear] as const;

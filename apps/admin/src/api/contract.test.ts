@@ -64,6 +64,7 @@ describe('the copies of the contract constants', () => {
     expect(routes).toEqual(
       [
         `GET ${ADMIN_ROUTES.health}`,
+        `GET ${ADMIN_ROUTES.limits}`,
         `GET ${ADMIN_ROUTES.regions}`,
         `GET ${ADMIN_ROUTES.companies}`,
         `GET ${ADMIN_ROUTES.signups}`,

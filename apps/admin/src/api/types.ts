@@ -10,6 +10,7 @@ import type {
   HealthState as ContractHealthState,
   SignupFlag as ContractSignupFlag,
   adminCompanies,
+  adminCompanyLimits,
   adminFlagClear,
   adminFlagSet,
   adminFlagsList,
@@ -21,6 +22,7 @@ import type { Region as ContractRegion } from '@dozor/contracts/common';
 
 /** The routes the panel reads and changes (paths of the contract; `{org}` and `{flag}` are filled in by http.ts). */
 export const ADMIN_ROUTES = {
+  limits: '/api/admin/v1/companies/{org}/limits',
   health: '/api/admin/v1/health',
   regions: '/api/admin/v1/regions',
   companies: '/api/admin/v1/companies',
@@ -29,6 +31,7 @@ export const ADMIN_ROUTES = {
   flagSet: '/api/admin/v1/companies/{org}/flags/{flag}',
   flagClear: '/api/admin/v1/companies/{org}/flags/{flag}',
 } as const satisfies {
+  readonly limits: (typeof adminCompanyLimits)['path'];
   readonly regions: (typeof adminRegions)['path'];
   readonly health: (typeof adminHealth)['path'];
   readonly companies: (typeof adminCompanies)['path'];
@@ -231,6 +234,7 @@ export interface FlagTarget {
 export interface AdminApi {
   /** GET /api/admin/v1/health; raw answer. */
   health(request: AdminRequest): Promise<unknown>;
+  limits(request: AdminRequest, org: string): Promise<unknown>;
   regions(request: AdminRequest): Promise<unknown>;
   /** GET /api/admin/v1/companies?region=&cursor=&limit=; raw answer. */
   companies(request: AdminRequest, query: PageQuery & { readonly region: RegionFilter }): Promise<unknown>;

@@ -68,6 +68,10 @@ function fakeOperatorDatabase(): OperatorApiDatabase {
     transaction: {},
     savepoint: <T>(fn: () => Promise<T>) => fn(),
     query: (sql: string) => {
+      if (sql.includes('stats_companies')) return Promise.resolve([{
+        org_id: OP, name: 'Example', slug: 'example', region: 'eu', created_at: new Date(0), deleting: false,
+        checks: 42, members: 1, alerts: 0, incidents: 0, last_seen_at: null, last_audit_at: null,
+      }]);
       if (sql.includes('stats_check_load')) return Promise.resolve([{ region: 'eu', checks: '9', runs_per_minute: 3.5 }]);
       if (sql.includes('stats_health')) return Promise.resolve([{ agents: '3', agents_online: '2', checks_due_late: 0 }]);
       if (sql.includes('stats_outbox')) return Promise.resolve([{ kind: 'notify', pending: '4', late: '0' }]);
@@ -268,6 +272,15 @@ describe('a person of any role, an API token, an agent or nobody: every operator
 });
 
 describe('the operator credential', () => {
+  it('reads company limits, audits the company and refuses a different company returned by a cursor', async () => {
+    const path = '/api/admin/v1/companies/';
+    const answer = await call(path + OP + '/limits', bearer('Bearer ' + GOOD));
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual({ org_id: OP, checks_total: 42, unverified_checks: null, max_unverified_checks: 20, min_interval_seconds: 300 });
+    expect(audit.at(-1)).toMatchObject({ operatorId: OP, action: 'admin.companies.limits', objectType: 'company_limits', orgId: OP });
+    expect((await call(path + OP.slice(0, -1) + '0/limits', bearer('Bearer ' + GOOD))).status).toBe(404);
+  });
+
   it('loads aggregate regions and audits the operator without asserting probe health', async () => {
     const before = audit.length;
     const answer = await call('/api/admin/v1/regions', bearer(`Bearer ${GOOD}`));

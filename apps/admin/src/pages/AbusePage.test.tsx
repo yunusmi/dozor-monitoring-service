@@ -104,10 +104,20 @@ describe('abuse and limits: reading', () => {
     expect(screen.getAllByRole('button', { name: 'Повторить' })).toHaveLength(2);
   });
 
-  it('limits: the server has no route yet; the block says so and asks nothing', async () => {
-    await openAbuse(createFakeAdminApi());
-    const limits = screen.getByRole('heading', { name: 'Лимиты' }).closest('section');
-    expect(limits?.textContent).toContain('Лимиты компаний сервер пока не отдаёт');
+  it('loads limits only for the chosen company and never counts all checks as quota usage', async () => {
+    const api = createFakeAdminApi();
+    const read = vi.spyOn(api, 'limits');
+    await openAbuse(api);
+    await screen.findByRole('option', { name: /PadelApp/ });
+    expect(read).not.toHaveBeenCalled();
+    const select = screen.getByRole('combobox', { name: 'Выберите компанию' });
+    fireEvent.change(select, { target: { value: FAKE_ORG.padel } });
+    expect(await screen.findByText('Всего проверок в компании: 41')).toBeTruthy();
+    expect(screen.getByText(/до 20 проверок.*300 с/)).toBeTruthy();
+    expect(screen.getByText(/Статистика по неподтверждённым доменам недоступна/)).toBeTruthy();
+    fireEvent.change(select, { target: { value: FAKE_ORG.kinetic } });
+    expect(await screen.findByText('Всего проверок в компании: 480')).toBeTruthy();
+    expect(screen.queryByText('Всего проверок в компании: 41')).toBeNull();
   });
 
   it('more sign-ups: "show more" follows next_cursor', async () => {

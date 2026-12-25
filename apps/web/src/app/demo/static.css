@@ -1,0 +1,12 @@
+.public-demo-label {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  padding: 6px 12px;
+  background: #d7cdfd;
+  color: #201733;
+  text-align: center;
+  font: 600 13px/1.5 system-ui, sans-serif;
+}
+.public-demo-label span { margin-inline-start: 1em; }
+#root:has(.public-demo-label) .app-sidebar { top: 32px; height: calc(100vh - 32px); }

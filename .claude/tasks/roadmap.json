@@ -17666,7 +17666,10 @@
         "apps/web/src/features/profile/**",
         "apps/web/src/features/settings/**",
         "apps/android/**",
-        "apps/ios/**"
+        "apps/ios/**",
+        "e2e/contract.spec.ts",
+        "e2e/prototype2.spec.ts",
+        "apps/web/src/features/agents/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -17701,7 +17704,22 @@
         ".github/pull_request_template.md",
         "package.json",
         ".github/ISSUE_TEMPLATE/**",
-        "docs/open-source/**"
+        "docs/open-source/**",
+        "apps/admin/package.json",
+        "apps/agent/package.json",
+        "apps/api/package.json",
+        "apps/status/package.json",
+        "apps/web/package.json",
+        "apps/worker/package.json",
+        "e2e/package.json",
+        "packages/checkers/package.json",
+        "packages/contracts/package.json",
+        "packages/core/package.json",
+        "packages/crypto/package.json",
+        "packages/database/package.json",
+        "packages/mailer/package.json",
+        "packages/openapi/package.json",
+        "packages/ui/package.json"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

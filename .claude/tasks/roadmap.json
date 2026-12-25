@@ -17669,7 +17669,10 @@
         "apps/ios/**",
         "e2e/contract.spec.ts",
         "e2e/prototype2.spec.ts",
-        "apps/web/src/features/agents/**"
+        "apps/web/src/features/agents/**",
+        "apps/web/src/app/api/contracts.ts",
+        "apps/web/src/app/public.ts",
+        "infra/agent/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -18294,7 +18297,7 @@
         "infra/prod/shared/compose.shared.yml",
         "infra/prod/shared/README.md",
         "infra/prod/shared/trust.test.mjs",
-        "infra/prod/shared/server-infra.patch"
+        "infra/prod/shared/nginx/dozor.conf"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

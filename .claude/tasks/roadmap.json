@@ -17660,9 +17660,15 @@
         "apps/web/src/features/auth/**",
         "apps/api/src/modules/orgs/**",
         "apps/api/src/modules/auth/**",
-        "packages/contracts/src/common/regions.ts"
+        "packages/contracts/src/common/regions.ts",
+        "apps/web/src/app/assumptions.ts",
+        "packages/contracts/src/orgs/**",
+        "apps/web/src/features/profile/**",
+        "apps/web/src/features/settings/**",
+        "apps/android/**",
+        "apps/ios/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "with one configured region nothing asks the user to pick a region and the API assigns it",
         "with two or more the current behaviour stays",
@@ -17673,8 +17679,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "Codex",
+      "claimedAt": "2026-12-25T09:29:13.748Z"
     },
     {
       "id": "T-464",
@@ -17692,11 +17698,12 @@
         "CODE_OF_CONDUCT.md",
         "SECURITY.md",
         "LICENSE",
-        ".github/ISSUE_TEMPLATE/**",
         ".github/pull_request_template.md",
+        "package.json",
+        ".github/ISSUE_TEMPLATE/**",
         "docs/open-source/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "README no longer says closed source",
         "English first with a Russian section or file",
@@ -17709,8 +17716,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "Codex",
+      "claimedAt": "2026-12-25T09:29:14.252Z"
     },
     {
       "id": "T-465",
@@ -17724,9 +17731,10 @@
       ],
       "owns": [
         "apps/site/**",
-        "infra/prod/site/**"
+        "infra/prod/site/**",
+        "apps/web/src/app/shell/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "docs pages reachable on docs.dozor.run and linked from the landing and the panel",
         "install/config/upgrade/backup/agent pages written from infra/prod README and the environment example (no secret values)",
@@ -17737,8 +17745,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "Codex",
+      "claimedAt": "2026-12-25T09:29:14.407Z"
     },
     {
       "id": "T-466",
@@ -17755,7 +17763,7 @@
         "infra/prod/dozor.sh",
         "infra/prod/README.md"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "POSIX sh",
         "downloads a pinned release with checksum verification",
@@ -17768,8 +17776,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "Codex",
+      "claimedAt": "2026-12-25T09:29:14.543Z"
     },
     {
       "id": "T-467",
@@ -17784,9 +17792,12 @@
       "owns": [
         "apps/web/src/app/build/**",
         "apps/web/vite.config.ts",
-        "infra/prod/demo/**"
+        "infra/prod/demo/**",
+        "apps/web/src/app/demo/**",
+        "apps/web/src/app/App.tsx",
+        "apps/web/src/app/app.css"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a separate demo build target",
         "the production build guard stays (a production build never carries the fake session)",
@@ -17799,8 +17810,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "Codex",
+      "claimedAt": "2026-12-25T09:29:14.695Z"
     },
     {
       "id": "T-468",

@@ -18647,13 +18647,15 @@
         "packages/contracts/src/admin/**",
         "apps/admin/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "CONFIGURED",
       "acceptance": [
         "route + panel",
         "audited",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "894df7b4 139 UI and 18 HTTP checks, types lint pass. Unverified domain usage data missing. Database stand offline."
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -18673,7 +18675,7 @@
         "packages/contracts/src/admin/**",
         "apps/admin/src/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "routes and fields in contracts + api",
         "panel shows names instead of UUIDs",
@@ -18683,8 +18685,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "Codex",
+      "claimedAt": "2026-12-25T15:50:29.206Z"
     },
     {
       "id": "T-491",

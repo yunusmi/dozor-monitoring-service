@@ -51,7 +51,7 @@ describe('the action of every descriptor (T-144)', () => {
   it('an object-scoped action (a limited member gets the route, filtered per object) is only on viewer-level reading routes', () => {
     const objectRoutes = ALL.filter((e) => e.action !== undefined && e.action !== null && actionReach(e.action) === 'objects');
     expect(objectRoutes.map((e) => e.id).sort()).toEqual(
-      ['checks.get', 'checks.list', 'checks.notRunning', 'checks.results', 'deploys.list', 'incidents.get', 'incidents.list', 'incidents.postmortem.get', 'overview.get', 'search.get', 'services.get', 'services.history', 'services.list', 'services.metrics'],
+      ['checks.get', 'checks.list', 'checks.notRunning', 'checks.results', 'deploys.list', 'incidents.get', 'incidents.list', 'incidents.postmortem.get', 'overview.get', 'search.get', 'services.get', 'services.graph', 'services.history', 'services.list', 'services.metrics'],
     );
     for (const e of objectRoutes) expect([e.method, e.audited, e.idempotent], e.id).toEqual(['GET', false, false]);
   });

@@ -1,5 +1,7 @@
 # Dozor на собственном сервере
 
+Установка из подготовленного архива с проверкой SHA-256 описана в [руководстве установщика](../install/README.md).
+
 Инструкция для владельца: как поставить Dozor на один сервер, обновлять, делать резервные копии, восстанавливать и откатывать.
 Все команды выполняете вы на сервере; агенты разработки ничего не разворачивают.
 
@@ -192,13 +194,13 @@ TLS там у общего контейнера `infra-nginx` (nginx 1.27) из 
 | Файл | Что делает |
 |---|---|
 | `shared/compose.shared.yml` | лимиты памяти всех служб, настройки PostgreSQL, RabbitMQ, Redis и Node.js под малую память, лёгкие healthcheck; `proxy` — мост к `infra-nginx` |
-| `shared/Caddyfile` | Caddy без TLS: `app.`, `status.` и лендинг (`DOZOR_SITE_DOMAIN`, профиль `site`) по HTTP на порту 80, `X-Forwarded-For` только от сети `infra-edge` |
+| `shared/Caddyfile` | Caddy без TLS: `app.`, `status.` и лендинг (`DOZOR_SITE_DOMAIN`, профиль `site`) по HTTP на порту 80, `X-Forwarded-For` только от `infra-nginx` (172.29.74.2/32) |
 | `shared/rabbitmq-memory.conf` | абсолютный порог памяти RabbitMQ (192 МиБ при лимите 320 МиБ) |
 | `shared/nginx/dozor.conf` | конфиг сайта для `infra-nginx`: `app.dozor.run`, `status.dozor.run` и лендинг `dozor.run` на 443 (TLS, HTTP/2), `www.dozor.run` — 301 на `dozor.run`, с 80 — редирект на HTTPS |
 
 ```
-Cloudflare ─▶ infra-nginx :443 (TLS, сеть infra-edge)
-                 └─▶ dozor-proxy:80 (Caddy; сети infra-edge и dozor_front, адрес <DOZOR_FRONT_PREFIX>.20)
+Cloudflare ─▶ infra-nginx :443 (TLS, сети infra-edge и infra-dozor)
+                 └─▶ dozor-proxy:80 (Caddy; сети infra-dozor и dozor_front, адрес <DOZOR_FRONT_PREFIX>.20)
                         ├─▶ <P>.10:8080 web    ─▶ api:3000   (app.dozor.run: панель, /api/, /public/, /ws, /agent)
                         ├─▶ <P>.11:4321 status ─▶ api:3000   (status.dozor.run)
                         └─▶ <P>.13:8080 site                 (dozor.run, профиль site)
@@ -208,14 +210,14 @@ Cloudflare ─▶ infra-nginx :443 (TLS, сеть infra-edge)
 отвечает на `dozor.run` 502, без переменной — 421. С `site` постоянные службы занимают по лимитам 1776 МиБ (около 1,73 ГиБ).
 
 Caddy обращается к `web` и `status` по их постоянным адресам в `dozor_front` (`<P>` = `DOZOR_FRONT_PREFIX`), а не по именам: он
-подключён и к `infra-edge`, где у других проектов могут быть свои `web` или `status`, и порядок ответов DNS Docker между сетями не
-определён — cookie панели не должны уйти в чужой контейнер.
+подключён к двум сетям. Адреса в сети Dozor позволяют выбирать нужный контейнер независимо от порядка ответов DNS.
+
 
 Что меняется относительно обычной установки:
 
 - `proxy` (Caddy) включён всегда: в override профиль сброшен, поэтому `COMPOSE_PROFILES` на него не влияет (пишите
   `COMPOSE_PROFILES=proxy`, чтобы файл читался однозначно; `admin` и `site` добавляются туда же при необходимости). Имя контейнера
-  `dozor-proxy`, он подключён к внешней сети `infra-edge` и сохраняет постоянный адрес `.20` в `dozor_front`, поэтому
+  `dozor-proxy`, он подключён к внешней сети `infra-dozor` и сохраняет постоянный адрес `.20` в `dozor_front`, поэтому
   `TRUSTED_PROXIES` и `STATUS_TRUSTED_PROXIES` по умолчанию остаются верными. Портов наружу у него нет, сертификатов он не получает.
 - Порты на сервере публикуются только на `127.0.0.1`: `web` (`127.0.0.1:${DOZOR_WEB_PORT:-8080}`, для `./dozor.sh smoke`), а при
   профилях — `admin` и `site`. `DOZOR_BIND` в этом режиме не действует (оставьте пустым).
@@ -244,8 +246,8 @@ Caddy обращается к `web` и `status` по их постоянным �
 2. **infra-nginx → dozor-proxy.** `dozor.conf` пишет `X-Forwarded-For: $remote_addr` — одно значение; всё, что прислали посетитель и
    Cloudflare, отбрасывается (поэтому общий `proxy-params.inc` с `$proxy_add_x_forwarded_for` здесь не подключается).
    `X-Forwarded-Proto: https`, `Host` без изменений.
-3. **dozor-proxy (Caddy).** Верит `X-Forwarded-For` только от адресов из `DOZOR_EDGE_TRUSTED_CIDR` (подсеть `infra-edge`, по умолчанию
-   `172.21.0.0/16`: адрес `infra-nginx` в ней не постоянный). Берёт правое значение, не входящее в эту подсеть
+3. **dozor-proxy (Caddy).** Верит `X-Forwarded-For` только от nginx на `172.29.74.2/32` в отдельной сети `infra-dozor`.
+   Берёт правое значение за пределами доверенного адреса
    (`trusted_proxies_strict`); от любого другого соседа — адрес соединения. Дальше передаёт **одно** значение `X-Forwarded-For` и
    `X-Forwarded-Proto: https`, `Host` без изменений.
 4. **web → API.** `web` дописывает адрес соседа (`.20`); API верит `X-Forwarded-For` от `.10` (web) и `.20` (`TRUSTED_PROXIES` по
@@ -256,11 +258,7 @@ Caddy обращается к `web` и `status` по их постоянным �
 Запрос с самого сервера (`curl --resolve … 127.0.0.1`) приходит в `infra-nginx` с адреса шлюза `infra-edge`, и Dozor увидит адрес
 `infra-nginx` — это ожидаемо.
 
-**Принятый риск (T-476):** Caddy верит `X-Forwarded-For` от всей подсети `infra-edge`, то есть и от контейнеров других проектов.
-Обратившись к `dozor-proxy` напрямую, такой контейнер может назвать любой адрес посетителя: это влияет на лимиты по адресу (API,
-страницы статуса) и на адреса в журнале аудита. Убрать риск можно, закрепив адрес `infra-nginx` в server-infra и записав его в
-`DOZOR_EDGE_TRUSTED_CIDR` как `/32`; это отдельная задача. Там же: compose даёт контейнеру в `infra-edge` и имя службы `proxy` как
-псевдоним (отключить его нельзя); `infra-nginx` обращается к нему только как `dozor-proxy`.
+**Обновление T-480.** До переключения прокси создайте сеть через [изменение server-infra](shared/README.md). Сначала обновляется nginx, затем прокси Dozor. Существующую сеть других приложений оставьте без изменений.
 
 ### Бюджет памяти
 
@@ -375,11 +373,11 @@ WORKER_PREFETCH=
 
 Если у сервера есть публичный IPv6, допишите его в `CLOUD_PROBE_DENY_CIDRS` (`<адрес>/128`).
 
-Две проверки сетей до запуска (переменные не из `environment.example`, только для этого режима):
+До запуска проверьте, что отдельная сеть nginx создана и не пересекается с сетями приложений.
 
 ```sh
-docker network inspect infra-edge --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'
-# 172.21.0.0/16 — значение по умолчанию; другое значение впишите в environment: DOZOR_EDGE_TRUSTED_CIDR=<подсеть>
+docker network inspect infra-dozor --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'
+# Ожидается 172.29.74.0/29. У nginx должен быть адрес 172.29.74.2.
 docker network ls -q | xargs docker network inspect --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}'
 # подсеть <DOZOR_FRONT_PREFIX>.0/24 (по умолчанию 172.29.73.0/24) не должна пересекаться ни с одной из них;
 # пересекается — DOZOR_FRONT_PREFIX=<другие три октета>, например 10.213.73
@@ -391,7 +389,7 @@ docker network ls -q | xargs docker network inspect --format '{{.Name}} {{range 
 ./dozor.sh check        # в том числе DOZOR_COMPOSE_OVERRIDE и сборка конфигурации
 ./dozor.sh pull && ./dozor.sh up
 ./dozor.sh smoke        # панель через 127.0.0.1:8080, статус — изнутри сети
-docker network inspect infra-edge --format '{{range .Containers}}{{.Name}} {{end}}'   # в списке есть dozor-proxy
+docker network inspect infra-dozor --format '{{range .Containers}}{{.Name}} {{end}}'   # в списке есть dozor-proxy
 docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' $(docker ps -q --filter label=com.docker.compose.project=dozor)
 ```
 
@@ -411,7 +409,7 @@ openssl x509 -noout -ext subjectAltName -in "$INFRA/certs/dozor.run/fullchain.pe
 б) В **репозитории** server-infra, в `docker-compose.yml`, в конец списка `services.nginx.volumes`:
 
 ```yaml
-      # Dozor: enable only after dozor-proxy runs in infra-edge (/opt/dozor/infra/prod, ./dozor.sh up).
+      # Dozor: enable only after dozor-proxy runs in infra-dozor (/opt/dozor/infra/prod, ./dozor.sh up).
       - /opt/dozor/infra/prod/shared/nginx:/etc/nginx/sites/dozor:ro
 ```
 

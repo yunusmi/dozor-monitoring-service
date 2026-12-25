@@ -1,8 +1,19 @@
 import { buildPath } from './endpoint.ts';
-import type { Region } from './primitives.ts';
+import { Region } from './primitives.ts';
 
 /** One hosted origin. Region remains part of the wire model for self-hosted installations. */
 export const REGION_HOSTS = { ru: 'app.dozor.run', eu: 'app.dozor.run' } as const satisfies Record<Region, string>;
+
+/** Storage regions for new companies. The legacy wire values are still valid for existing companies. */
+export function configuredRegions(value: unknown): readonly [Region, ...Region[]] {
+  if (value === undefined) return ['ru'];
+  if (typeof value !== 'string') throw new Error('DOZOR_REGIONS must be a comma-separated region list');
+  const [first, ...others] = value.split(',').map((part) => Region.parse(part.trim()));
+  if (first === undefined || new Set([first, ...others]).size !== others.length + 1) {
+    throw new Error('DOZOR_REGIONS must list distinct regions');
+  }
+  return [first, ...others];
+}
 
 export interface RegionEndpoints {
   /** `https://<host>`: join it with the PATH OF A DESCRIPTOR, which already starts with `/api/v1` or `/public/v1`. */

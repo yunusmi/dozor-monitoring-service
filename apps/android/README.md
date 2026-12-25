@@ -70,7 +70,7 @@ Cleartext HTTP is allowed only for `10.0.2.2`, by `app/src/debug/res/xml/network
 `app/src/main/res/xml/` (used by release) allows no cleartext at all. A release uses only
 `https://app.dozor.run` for both region values. For a self-hosted build pin a single DNS name at build time with
 `-Pdozor.releaseHost=monitor.example.com` (HTTPS on 443). Use separate signing keys for a different server and a fresh install
-so that stored account data cannot cross installations. The sign-in region and a scanned QR cannot change the destination.
+so that stored account data cannot cross installations. A single destination hides the region picker. Existing accounts keep their region keys and a scanned QR cannot change the destination.
 
 ## Push (FCM, T-373)
 
@@ -620,8 +620,7 @@ the server before `POST /auth/pairing`; a scanned code lives 5 min locally (the 
 
 ## Sign-out region, wrapper, one ignored test
 
-- Sign-out revokes on the region of the session that ended (captured with the refresh token before the local clear), not on the
-  sign-in picker's region: `AuthSource.logout(refreshToken, region)`.
+- Sign-out revokes on the region of the session that ended (captured with the refresh token before the local clear), independent of the current sign-in settings: `AuthSource.logout(refreshToken, region)`.
 - `gradle/wrapper/gradle-wrapper.properties` carries `distributionSha256Sum` of `gradle-8.13-bin.zip` (fetched from
   `https://services.gradle.org/distributions/gradle-8.13-bin.zip.sha256`, the official checksum file). Change it together with the version.
 - `OkHttpTransportTest` is `@Ignore`d: it was never run and may not work on the plain JVM unit-test classpath with OkHttp 5. Moving it

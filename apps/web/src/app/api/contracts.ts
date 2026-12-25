@@ -1,10 +1,15 @@
 // The shared adapter over @dozor/contracts: the types and helpers used by app/ and by more than one feature, re-exported to features
 // through app/public. Besides this file only tests and the one adapter of a feature (features/<id>/contract.ts, so its schemas stay
 // in the lazy chunk of the feature) may import the package (docs/DECISIONS.md, 2026-12-04). Enforced by contracts-boundary.test.ts.
-import { ERROR_CODES, IdempotencyKey, SecretName, SecretValue, hasControl, parseLoginSecret, toClient } from '@dozor/contracts/common';
+import { configuredRegions, type Region, ERROR_CODES, IdempotencyKey, SecretName, SecretValue, hasControl, parseLoginSecret, toClient } from '@dozor/contracts/common';
 import { Me } from '@dozor/contracts/me';
 import { Secret } from '@dozor/contracts/secrets';
 import { MAX_WS_ENVS, WS_EVENT_TYPES, parseServerEvent, type ServerEvent } from '@dozor/contracts/ws';
+
+/** Match the API's DOZOR_REGIONS when building a self-hosted web panel. */
+export function storageRegions(): readonly [Region, ...Region[]] {
+  return configuredRegions(import.meta.env['VITE_DOZOR_REGIONS']);
+}
 
 /** Closed list of machine-readable error codes of the server. */
 export const KNOWN_ERROR_CODES: readonly string[] = ERROR_CODES;

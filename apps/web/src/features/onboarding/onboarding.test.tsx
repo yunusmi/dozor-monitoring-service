@@ -11,9 +11,11 @@ import { apiError, mountWizard, WITH_COMPANY, WITHOUT_COMPANY } from './harness.
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   expect(takeUnexpectedErrors()).toEqual([]);
 });
 beforeEach(() => {
+  vi.stubEnv('VITE_DOZOR_REGIONS', undefined);
   localStorage.clear();
   sessionStorage.clear();
 });
@@ -43,23 +45,38 @@ function fillRow(n: number, name: string, url: string): void {
 }
 
 describe('O2 company and environments', () => {
-  it('blocks the step until the name and the region are given, and sends nothing meanwhile', async () => {
+  it('blocks the step until the name is given, and sends nothing meanwhile', async () => {
     const source = createFakeOnboardingSource();
     await mountWizard(source, WITHOUT_COMPANY);
     await screen.findByRole('heading', { level: 1, name: 'Расскажите о компании' });
     click(button('Дальше'));
     expect(await screen.findByText('Введите название компании')).toBeTruthy();
-    expect(screen.getByText('Выберите, где хранить данные')).toBeTruthy();
+    expect(screen.queryByText('Где хранить данные')).toBeNull();
     expect(source.calls).toEqual([]);
   });
 
-  it('there is no default region: nothing is selected until the person chooses', async () => {
+  it('lets the API choose the only region without sending a client-side default', async () => {
+    const source = createFakeOnboardingSource();
+    await mountWizard(source, WITHOUT_COMPANY);
+    type(await screen.findByLabelText(/Название компании/), 'PadelApp');
+    expect(screen.queryByRole('radiogroup', { name: 'Где хранить данные' })).toBeNull();
+    click(button('Дальше'));
+    await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
+    expect(source.bodies).toHaveLength(1);
+    expect(source.bodies[0]).not.toHaveProperty('region');
+  });
+
+  it('requires an explicit choice on a multi-region installation', async () => {
+    vi.stubEnv('VITE_DOZOR_REGIONS', 'ru,eu');
     await mountWizard(createFakeOnboardingSource(), WITHOUT_COMPANY);
     await screen.findByRole('heading', { level: 1, name: 'Расскажите о компании' });
     for (const radio of screen.getAllByRole('radio', { name: /Россия|Европа/ })) expect((radio as HTMLInputElement).checked).toBe(false);
+    click(button('Дальше'));
+    expect(screen.getByText('Выберите, где хранить данные')).toBeTruthy();
   });
 
   it('creates the company with production, the chosen environments and region, then goes to the services', async () => {
+    vi.stubEnv('VITE_DOZOR_REGIONS', 'ru,eu');
     const source = createFakeOnboardingSource();
     await mountWizard(source, WITHOUT_COMPANY);
     await screen.findByRole('heading', { level: 1, name: 'Расскажите о компании' });
@@ -94,7 +111,6 @@ describe('O2 company and environments', () => {
     await screen.findByRole('heading', { level: 1, name: 'Расскажите о компании' });
     type(screen.getByLabelText(/Название компании/), 'PadelApp');
     type(screen.getByLabelText(/Часовой пояс/), 'Europe/Moscow');
-    click(screen.getByRole('radio', { name: 'Россия' }));
     click(button('Дальше'));
     expect((await screen.findByRole('alert')).textContent).toContain('компания могла быть создана');
     click(button('Дальше'));
@@ -110,7 +126,6 @@ describe('O2 company and environments', () => {
       await screen.findByRole('heading', { level: 1, name: 'Расскажите о компании' });
       type(screen.getByLabelText(/Название компании/), 'PadelApp');
       type(screen.getByLabelText(/Часовой пояс/), 'Europe/Moscow');
-      click(screen.getByRole('radio', { name: 'Россия' }));
       click(button('Дальше'));
       expect((await screen.findByRole('alert')).textContent).toContain(text);
       cleanup();
@@ -414,7 +429,6 @@ async function fillCompany(): Promise<void> {
   await screen.findByRole('heading', { level: 1, name: 'Расскажите о компании' });
   type(screen.getByLabelText(/Название компании/), 'PadelApp');
   type(screen.getByLabelText(/Часовой пояс/), 'Europe/Moscow');
-  click(screen.getByRole('radio', { name: 'Россия' }));
 }
 
 async function agentCreated(source: FakeOnboarding, maxWaitMs?: number): Promise<void> {

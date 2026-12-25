@@ -12,9 +12,11 @@ import { createHttpCompanySource, parseUsage } from './source';
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   expect(takeUnexpectedErrors()).toEqual([]);
 });
 beforeEach(() => {
+  vi.stubEnv('VITE_DOZOR_REGIONS', undefined);
   localStorage.clear();
   sessionStorage.clear();
   document.documentElement.removeAttribute('data-theme');
@@ -31,6 +33,14 @@ async function page(source: FakeCompany, who: Who = OWNER) {
 }
 
 describe('X2 company and plan', () => {
+  it('keeps the existing storage region read-only with multiple choices', async () => {
+    vi.stubEnv('VITE_DOZOR_REGIONS', 'ru,eu');
+    await page(createFakeCompanySource());
+    const region = await screen.findByLabelText<HTMLInputElement>('Хранение данных');
+    expect(region.readOnly).toBe(true);
+    expect(region.value).toBe('ЕС (Франкфурт)');
+  });
+
   it('shows the plan, the numbers, the company card and the danger zone to an owner', async () => {
     await page(createFakeCompanySource());
     expect(await screen.findByText('Бесплатный')).toBeTruthy();
@@ -39,6 +49,7 @@ describe('X2 company and plan', () => {
     expect(screen.getByText('в 3 окружениях')).toBeTruthy();
     expect(await screen.findByDisplayValue('PadelApp')).toBeTruthy();
     expect(screen.getByDisplayValue('app.dozor.run/padelapp')).toBeTruthy();
+    expect(screen.queryByLabelText('Хранение данных')).toBeNull();
     expect(screen.getByRole('link', { name: 'Экспорт' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Выйти' })).toBeTruthy();
   });

@@ -9,7 +9,7 @@ import { WarningCircle } from '@phosphor-icons/react/dist/ssr/WarningCircle';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { isAbort, isApiError, queryKey, useActionKey, useSession, useSessionActions, useSessionState, type QueryScope } from '../../app/public';
+import { storageRegions, isAbort, isApiError, queryKey, useActionKey, useSession, useSessionActions, useSessionState, type QueryScope } from '../../app/public';
 import { messages, type CompanyT } from './messages';
 import {
   canEditCompany, canExport, canLeave, canRequireMfa, canTransferOwnership, canViewCompany, isValidZone, leaveVerdict, memberLabel, mustCountOwners, nameProblem,
@@ -145,9 +145,9 @@ function CompanyForm({ source, info, editable, mfaEditable, saved, setSaved }: {
         <Field label={t('fieldTimezone')} hint={t('timezoneHint')} error={submitted && zoneIssue !== null ? t('zoneInvalid') : null}>
           {(c) => <Input {...c} value={zone} readOnly={!editable} onChange={(e) => { setZone(e.target.value); setSaved(false); }} invalid={submitted && zoneIssue !== null} />}
         </Field>
-        <Field label={t('fieldRegion')} hint={t('regionFixed')}>
+        {storageRegions().length > 1 && <Field label={t('fieldRegion')} hint={t('regionFixed')}>
           {(c) => <Input {...c} value={region} readOnly />}
-        </Field>
+        </Field>}
       </div>
       <Toggle checked={ai} onChange={(next) => { setAi(next); setSaved(false); }} label={t('aiLabel')} disabled={!editable} />
       <div className="company-mfa">

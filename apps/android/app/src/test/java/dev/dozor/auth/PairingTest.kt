@@ -19,6 +19,13 @@ import org.junit.Test
 import java.io.File
 
 class PairingTest {
+    @Test
+    fun oneHostHasNoRegionChoiceButExistingSessionKeysRemainDistinct() {
+        assertFalse(Region.hasRegionChoice)
+        assertEquals(Region.EU, Region.fromWire("eu"))
+        assertEquals(Region.RU, Region.fromWire("ru"))
+    }
+
     /** The shape the API issues: `dz_pair_` + 49 base62 characters. */
     private val code = "dz_pair_" + "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1eF3hJ5kL7nP9rS2uV4x"
 

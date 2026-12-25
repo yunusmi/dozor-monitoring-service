@@ -59,7 +59,7 @@ test('D1: sign-up, the email code and the first company from the panel (unsafe r
 
   await test.step('the wizard creates the company with the cookie session (POST /orgs), and /me/orgs lists it', async () => {
     await page.getByRole('textbox', { name: 'Название компании' }).fill('QA Contract');
-    await page.getByRole('radiogroup', { name: 'Где хранить данные' }).getByText('Россия').click();
+    await expect(page.getByRole('radiogroup', { name: 'Где хранить данные' })).toHaveCount(0);
     const created = page.waitForResponse((r) => /\/api\/v1\/orgs$/.test(r.url()) && r.request().method() === 'POST');
     await page.getByRole('button', { name: 'Дальше' }).click();
     expect((await created).status(), 'POST /orgs').toBe(201);

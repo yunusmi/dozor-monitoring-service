@@ -202,14 +202,14 @@ async function team() {
 }
 
 describe('POST /orgs', () => {
-  const body = { name: 'Падел Клуб', region: 'eu', timezone: 'Europe/Moscow', environments: [{ name: 'Production', key: 'production' }, { name: 'Staging', key: 'staging' }] };
+  const body = { name: 'Падел Клуб', timezone: 'Europe/Moscow', environments: [{ name: 'Production', key: 'production' }, { name: 'Staging', key: 'staging' }] };
 
   it('creates the company, its environments and the creator as owner, all audited', async () => {
     const person = await createPerson(db);
     const answer = await call('/orgs', person, { method: 'POST', body, key: randomUUID() });
     expect(answer.status).toBe(201);
     const org = Org.parse(answer.body);
-    expect(org).toMatchObject({ name: body.name, region: 'eu', timezone: 'Europe/Moscow', ai_enabled: true });
+    expect(org).toMatchObject({ name: body.name, region: 'ru', timezone: 'Europe/Moscow', ai_enabled: true });
     expect(org.slug).toMatch(/^padel-klub(-\d+)?$/);
     const company: Company = { orgId: org.id, slug: org.slug, envId: '' };
     expect(await roleOf(company, person.userId)).toBe('owner');

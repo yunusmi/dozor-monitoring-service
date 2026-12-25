@@ -1,5 +1,5 @@
 // The only file of this feature that imports @dozor/contracts. Everything else imports from here.
-import { EnvKey, IanaTimeZone, LIMITS, Name, REGIONS, SERVICE_TYPES, toClient } from '@dozor/contracts/common';
+import { EnvKey, IanaTimeZone, LIMITS, Name, type REGIONS, SERVICE_TYPES, toClient } from '@dozor/contracts/common';
 import {
   Agent,
   AgentDiscoveries,
@@ -21,7 +21,6 @@ import { MAX_ROUTES } from '@dozor/contracts/routes';
 export { PRODUCTION_KEY, MAX_ENVIRONMENTS_AT_CREATE, MAX_ROUTES };
 
 export type Region = (typeof REGIONS)[number];
-export const KNOWN_REGIONS: readonly Region[] = REGIONS;
 
 /** One environment of the company at creation. */
 export interface EnvInput {
@@ -32,7 +31,7 @@ export interface EnvInput {
 /** Body of `POST /orgs`. */
 export interface CreateOrgBody {
   readonly name: string;
-  readonly region: Region;
+  readonly region?: Region;
   readonly timezone: string;
   readonly environments: readonly EnvInput[];
 }

@@ -7,8 +7,8 @@ import { Segmented } from '@dozor/ui/segmented';
 import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { X } from '@phosphor-icons/react/dist/ssr/X';
 import { useRef, useState, type FormEvent } from 'react';
-import { useActionKey, useSessionActions } from '../../app/public';
-import { KNOWN_REGIONS, PRODUCTION_KEY, type EnvInput, type Region } from './contract';
+import { storageRegions, useActionKey, useSessionActions } from '../../app/public';
+import { PRODUCTION_KEY, type EnvInput, type Region } from './contract';
 import { messages, type OnboardingT } from './messages';
 import { useFocusOnMount } from './focus';
 import { keyMayRenew, outcomeOf } from './outcome';
@@ -30,6 +30,7 @@ export function CompanyStep({ source, onDone }: { source: OnboardingSource; onDo
   const action = useActionKey();
   const [name, setName] = useState('');
   const [zone, setZone] = useState(browserZone());
+  const regions = storageRegions();
   const [region, setRegion] = useState<Region | ''>('');
   const [envs, setEnvs] = useState<readonly EnvInput[]>([PRESET_ENVS[0] as EnvInput, PRESET_ENVS[1] as EnvInput]);
   const [size, setSize] = useState<Size>('small');
@@ -46,7 +47,7 @@ export function CompanyStep({ source, onDone }: { source: OnboardingSource; onDo
 
   const nameProblem = companyNameProblem(name);
   const zoneBad = zoneProblem(zone);
-  const regionMissing = region === '';
+  const regionMissing = regions.length > 1 && region === '';
   const valid = nameProblem === null && !zoneBad && !regionMissing;
   const slug = slugPreview(name);
   const zones = knownZones();
@@ -74,7 +75,7 @@ export function CompanyStep({ source, onDone }: { source: OnboardingSource; onDo
     setError(null);
     try {
       if (!created.current) {
-        await source.createCompany({ name: name.trim(), region, timezone: zone.trim(), environments: envs }, action.key());
+        await source.createCompany({ name: name.trim(), ...(region === '' ? {} : { region }), timezone: zone.trim(), environments: envs }, action.key());
         action.settle();
         created.current = true;
       }
@@ -119,16 +120,16 @@ export function CompanyStep({ source, onDone }: { source: OnboardingSource; onDo
           </>
         )}
       </Field>
-      <Field label={t('regionLabel')} required hint={t('regionHint')} error={touched && regionMissing ? t('regionRequired') : undefined}>
+      {regions.length > 1 && <Field label={t('regionLabel')} required hint={t('regionHint')} error={touched && regionMissing ? t('regionRequired') : undefined}>
         {(control) => (
           <Segmented<Region | ''>
             {...control}
             value={region}
             onChange={setRegion}
-            options={KNOWN_REGIONS.map((r) => ({ value: r, label: r === 'ru' ? t('regionRu') : t('regionEu') }))}
+            options={regions.map((r) => ({ value: r, label: r === 'ru' ? t('regionRu') : t('regionEu') }))}
           />
         )}
-      </Field>
+      </Field>}
       <fieldset className="ob-fieldset">
         <legend className="ob-legend">{t('envsLabel')}</legend>
         <div className="ob-chips">

@@ -30,6 +30,12 @@ final class StubTransport: HTTPTransport, @unchecked Sendable {
 }
 
 final class APIClientTests: XCTestCase {
+    func testOneHostKeepsLegacyRegionsWithoutAChoice() {
+        XCTAssertFalse(Region.hasRegionChoice)
+        XCTAssertEqual(Region(rawValue: "eu"), .eu)
+        XCTAssertEqual(Region(rawValue: "ru"), .ru)
+    }
+
     private func client(_ transport: StubTransport, token: String? = nil, insecure: Bool = false) -> APIClient {
         return APIClient(
             baseURL: URL(string: "https://app.dozor.run")!,

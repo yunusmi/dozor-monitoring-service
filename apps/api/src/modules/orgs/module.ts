@@ -12,6 +12,8 @@ import { DEFAULT_INVITE_MAIL_LIMITS, INVITE_COOLDOWN, INVITE_LIMITS, InviteCoold
 import { InvitesController } from './invites.controller.ts';
 import { MembersController } from './members.controller.ts';
 import { MFA_SWITCH, MFA_SWITCH_RULES, type MfaSwitchRule } from './mfa-policy.ts';
+import { configuredRegions } from '@dozor/contracts/common';
+import { COMPANY_REGIONS } from './regions.ts';
 import { OrgsController } from './orgs.controller.ts';
 import { OWNERSHIP_MAIL, type OwnershipMail, OutboxOwnershipMail } from './ownership-mail.ts';
 import { PREVIEW_EMAIL_MODES, type PreviewEmail } from './preview.ts';
@@ -40,6 +42,7 @@ export function orgsProviders(options: OrgsModuleOptions): Provider[] {
   return [
     options.delivery === undefined ? { provide: INVITE_DELIVERY, useClass: OutboxInviteDelivery } : { provide: INVITE_DELIVERY, useValue: options.delivery },
     options.ownershipMail === undefined ? { provide: OWNERSHIP_MAIL, useClass: OutboxOwnershipMail } : { provide: OWNERSHIP_MAIL, useValue: options.ownershipMail },
+    { provide: COMPANY_REGIONS, useValue: configuredRegions(process.env['DOZOR_REGIONS']) },
     accessChangesProvider,
     { provide: ACCEPT_THROTTLE, useFactory: () => new LoginThrottle() },
     { provide: PREVIEW_EMAIL, useValue: options.previewEmail },

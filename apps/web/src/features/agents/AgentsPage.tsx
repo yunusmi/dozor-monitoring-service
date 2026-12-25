@@ -17,7 +17,7 @@ import { Plus } from '@phosphor-icons/react/dist/ssr/Plus';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
-import { ActionError, QueryState, listQueryTexts, useActionKey, useActor, useFormat, useSession, type ActionTexts } from '../../app/public';
+import { storageRegions, ActionError, QueryState, listQueryTexts, useActionKey, useActor, useFormat, useSession, type ActionTexts } from '../../app/public';
 import {
   DEFAULT_ALLOW_CIDRS,
   DISCOVERY_PRIVATE_RANGES,
@@ -28,7 +28,7 @@ import {
   type FormDiscoveryProblem,
 } from './contract';
 import { useAgents, useEnvironmentChoices, useNotRunning, useRefreshAgents } from './data';
-import { AGENT_REGIONS, DOCKER_TOKEN_STEP, HELM_TOKEN_STEP, dockerCommand, helmCommand, parseCidrs, MAX_CIDRS, type AgentRegion, type InstallInput } from './install';
+import { DOCKER_TOKEN_STEP, HELM_TOKEN_STEP, dockerCommand, helmCommand, parseCidrs, MAX_CIDRS, type AgentRegion, type InstallInput } from './install';
 import { messages, type AgentsT } from './messages';
 import { canManageAgents, canViewAgents } from './rules';
 import type { AgentRow, AgentsSource, NotRunningCheck } from './source';
@@ -209,7 +209,8 @@ function CreateAgentFlow({ source, onClose }: { source: AgentsSource; onClose: (
   const environments = useEnvironmentChoices(source);
   const [name, setName] = useState('');
   const [envIds, setEnvIds] = useState<readonly string[]>([]);
-  const [region, setRegion] = useState<AgentRegion>('ru');
+  const regions = storageRegions();
+  const [region, setRegion] = useState<AgentRegion>(regions[0]);
   const [allow, setAllow] = useState('');
   const [discovery, setDiscovery] = useState(false);
   const [scan, setScan] = useState('');
@@ -241,7 +242,7 @@ function CreateAgentFlow({ source, onClose }: { source: AgentsSource; onClose: (
     source.createAgent({ name: trimmed, envIds, discovery: discovery ? { cidrs: scanned.cidrs } : null }, key()).then(
       (answer) => {
         settle();
-        setIssued({ name: answer.agent.name, token: answer.token, install: { name: answer.agent.name, region, allowCidrs: allowed.cidrs, discoveryCidrs: discovery ? scanned.cidrs : null } });
+        setIssued({ name: answer.agent.name, token: answer.token, install: { name: answer.agent.name, ...(regions.length === 1 ? { url: `https://${window.location.host}` } : { region }), allowCidrs: allowed.cidrs, discoveryCidrs: discovery ? scanned.cidrs : null } });
         setBusy(false);
         void refresh();
       },
@@ -287,13 +288,13 @@ function CreateAgentFlow({ source, onClose }: { source: AgentsSource; onClose: (
           <p id="agents-envs-hint" className="agents-hint dz-text-muted">{t('envsHint')}</p>
           {touched && envsEmpty && <div className="dz-field-error" role="alert"><span>{t('envsError')}</span></div>}
         </fieldset>
-        <Field label={t('fieldRegion')}>
+        {regions.length > 1 && <Field label={t('fieldRegion')}>
           {(control) => (
             <Select {...control} value={region} onChange={(e) => { setRegion(e.target.value as AgentRegion); }}>
-              {AGENT_REGIONS.map((r) => <option key={r} value={r}>{t(r === 'ru' ? 'regionRu' : 'regionEu')}</option>)}
+              {regions.map((r) => <option key={r} value={r}>{t(r === 'ru' ? 'regionRu' : 'regionEu')}</option>)}
             </Select>
           )}
-        </Field>
+        </Field>}
         <Field label={t('fieldAllow')} hint={t('allowHint')} required error={touched ? listText(allowError, allowed, t('allowEmpty')) : undefined}>
           {(control) => <Textarea {...control} rows={2} spellCheck={false} autoComplete="off" value={allow} onChange={(e) => { setAllow(e.target.value); }} />}
         </Field>

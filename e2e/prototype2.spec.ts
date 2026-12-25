@@ -45,7 +45,7 @@ test('sign-up, email code and onboarding (24, 25, 26)', async ({ page, qa, compa
     await expect(page.getByRole('heading', { name: 'Расскажите о компании' })).toBeVisible();
     await qa.screen('onboarding-company');
     await page.getByRole('textbox', { name: 'Название компании' }).fill('QA Padel');
-    await page.getByRole('radiogroup', { name: 'Где хранить данные' }).getByText('Россия').click();
+    await expect(page.getByRole('radiogroup', { name: 'Где хранить данные' })).toHaveCount(0);
     await expect(page.getByRole('checkbox', { name: 'production' })).toBeChecked();
     await expect(page.getByRole('checkbox', { name: 'production' })).toBeDisabled();
     await page.getByRole('button', { name: 'Дальше' }).click();

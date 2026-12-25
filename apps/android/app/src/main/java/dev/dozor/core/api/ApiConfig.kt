@@ -12,6 +12,9 @@ enum class Region(val wire: String) {
     val host: String get() = ApiConfig.PRODUCTION_HOST
 
     companion object {
+        // Keep legacy session keys, but offer a choice only between different destinations.
+        val hasRegionChoice: Boolean get() = entries.map { it.host }.distinct().size > 1
+
         fun fromWire(value: String?): Region? = entries.firstOrNull { it.wire == value }
     }
 }

@@ -83,7 +83,7 @@ Follow-up: `dozor://` links open the app but are not routed to a tab.
   `NSAppTransportSecurity/NSAllowsLocalNetworking = true`, in any other configuration it removes the key. Check after a Release build:
   `/usr/libexec/PlistBuddy -c "Print :NSAppTransportSecurity" <Dozor.app>/Info.plist` must fail.
   The app code also refuses plain http outside debug builds (`APIClient.allowInsecureHTTP`).
-- The M1 screen lets you choose app.dozor.run (region ru/eu) or an own server address.
+- The M1 screen lets you choose app.dozor.run or an own server address. The stored region of an existing account is preserved.
 
 ## Demo mode (no backend)
 

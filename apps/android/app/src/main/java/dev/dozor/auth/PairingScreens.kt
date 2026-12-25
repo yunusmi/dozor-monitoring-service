@@ -87,7 +87,7 @@ internal fun PairConfirmScreen(step: AuthStep.PairConfirm, state: AuthUiState, c
         when (val target = pairing.target) {
             is PairingTarget.RegionServer -> {
                 Text(target.region.host, style = Dozor.type.bodyMedium, color = c.text)
-                Text(stringResource(regionName(target.region)), style = Dozor.type.caption, color = c.textSecondary)
+                if (config.showRegionPicker) Text(stringResource(regionName(target.region)), style = Dozor.type.caption, color = c.textSecondary)
             }
             PairingTarget.CurrentServer -> if (BuildConfig.LOCAL_BACKEND) {
                 // The build script allows only http(s)://10.0.2.2[:port] here.
@@ -95,7 +95,7 @@ internal fun PairConfirmScreen(step: AuthStep.PairConfirm, state: AuthUiState, c
                 Text(stringResource(R.string.pair_server_local), style = Dozor.type.caption, color = c.textSecondary)
             } else {
                 Text(config.region.host, style = Dozor.type.bodyMedium, color = c.text)
-                Text(stringResource(regionName(config.region)), style = Dozor.type.caption, color = c.textSecondary)
+                if (config.showRegionPicker) Text(stringResource(regionName(config.region)), style = Dozor.type.caption, color = c.textSecondary)
             }
         }
     }

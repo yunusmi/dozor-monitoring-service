@@ -52,12 +52,12 @@ export const MAX_ENVIRONMENTS_AT_CREATE = LIMITS.environments;
 /** The owner is never assigned by an invite or a role change: ownership is transferred (`orgsTransferOwnership`, T-383). */
 export const AssignableRole = z.enum(['admin', 'engineer', 'viewer']);
 export const OrgEnvironmentInput = z.strictObject({ name: Name, key: EnvKey });
-/** `POST /orgs`: the region is chosen once and cannot be changed afterwards (it is absent from the update body). */
+/** `POST /orgs`: only multi-region installations require a choice. The region is immutable. */
 export const PRODUCTION_KEY = 'production';
 export const CreateOrgRequest = z
   .strictObject({
     name: Name,
-    region: Region,
+    region: Region.optional(),
     timezone: IanaTimeZone,
     environments: z.array(OrgEnvironmentInput).min(1).max(MAX_ENVIRONMENTS_AT_CREATE),
   })

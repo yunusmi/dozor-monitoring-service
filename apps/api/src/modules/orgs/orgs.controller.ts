@@ -2,6 +2,8 @@
 import type { IncomingMessage } from 'node:http';
 import { Controller, Inject, Req } from '@nestjs/common';
 import { can, isProductionEnvironment, validateEnvironmentSet, validateMemberLeave } from '@dozor/core/config';
+import type { Region } from '@dozor/contracts/common';
+import { COMPANY_REGIONS, newCompanyRegion } from './regions.ts';
 import { orgsCreate, orgsGet, orgsLeave, orgsUpdate } from '@dozor/contracts/orgs';
 import { fromEnvScope, toEnvScope } from '@dozor/database/models/core';
 import { ApiError, auditSnapshot, Ctx, FoundationError, LOGGER, type Logger, Route, type RequestContext } from '../../app/index.ts';
@@ -25,6 +27,7 @@ export class OrgsController {
   constructor(
     @Inject(ACCESS_CHANGES) private readonly access: AccessChanges,
     @Inject(MFA_SWITCH) private readonly mfaSwitch: MfaSwitchRule,
+    @Inject(COMPANY_REGIONS) private readonly regions: readonly [Region, ...Region[]],
     @Inject(LOGGER) private readonly logger: Logger,
   ) {}
 
@@ -38,7 +41,8 @@ export class OrgsController {
     const scope = tenantOf(ctx);
     if (ctx.principal.kind !== 'user') throw new FoundationError('a company is created by a person');
     const userId = ctx.principal.userId;
-    const { name, region, timezone, environments } = ctx.body;
+    const { name, timezone, environments } = ctx.body;
+    const region = newCompanyRegion(this.regions, ctx.body.region);
     const invalid = environmentSetError(validateEnvironmentSet(environments));
     if (invalid !== null) throw invalid;
 

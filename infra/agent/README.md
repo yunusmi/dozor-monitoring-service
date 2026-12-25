@@ -7,7 +7,7 @@ Three ways to run it: Docker, Kubernetes (Helm), a Linux file. Settings are the 
 
 | Variable | |
 |---|---|
-| `DOZOR_URL` or `DOZOR_REGION` | exactly one: the origin of your Dozor installation, or `ru` / `eu` |
+| `DOZOR_URL` | HTTPS origin of your installation. The hosted service uses `https://app.dozor.run`. Older configurations using `DOZOR_REGION` remain valid. Set only one of these variables. |
 | `DOZOR_TOKEN_FILE` | file with the agent token `dz_agent_...` (recommended) |
 | `DOZOR_ALLOW_CIDRS` | **required, no default**: the networks the checks may reach |
 | `DOZOR_CA_FILE` | extra CA (PEM) for the Dozor server certificate |
@@ -27,11 +27,11 @@ The agent accepts `DOZOR_TOKEN` only for quick trials. The Helm chart never uses
 ( umask 077; read -rsp 'Agent token: ' token && printf '%s' "$token" > dozor-agent.token; unset token )
 sudo chown 65532:65532 dozor-agent.token   # readable by uid 65532, the user of the image; last, after the file is complete
 
-# DOZOR_URL is for self-hosted installations; with the hosted service use -e DOZOR_REGION=ru (or eu) instead of DOZOR_URL
+# For a self-hosted installation replace https://app.dozor.run with its HTTPS origin.
 docker run -d --name dozor-agent --restart=always \
   --read-only --cap-drop=ALL --security-opt no-new-privileges \
   -v "$PWD/dozor-agent.token:/run/secrets/dozor_token:ro" \
-  -e DOZOR_REGION=ru \
+  -e DOZOR_URL=https://app.dozor.run \
   -e DOZOR_TOKEN_FILE=/run/secrets/dozor_token \
   -e DOZOR_ALLOW_CIDRS=10.0.0.0/8,192.168.1.0/24 \
   -e AGENT_NAME=acme-dc-1 \
@@ -54,10 +54,10 @@ with `--read-only`), has no `EXPOSE` and no `HEALTHCHECK` (nothing listens; the 
 # the token is read without echo and goes to the Secret through stdin: no file, no shell history
 read -rsp 'Agent token: ' token && printf '%s' "$token" | kubectl create secret generic dozor-agent-token --from-file=token=/dev/stdin; unset token
 
-# region: ru or eu for the hosted service; use --set url=https://<your-host> instead for a self-hosted installation
+# Set url to the HTTPS origin of your installation.
 helm install dozor-agent ./infra/agent/helm \
   --set image.repository=<registry>/agent --set image.tag=<version> \
-  --set region=ru \
+  --set url=https://app.dozor.run \
   --set token.existingSecret=dozor-agent-token \
   --set 'allowCidrs={10.0.0.0/8,192.168.1.0/24}' \
   --set agentName=acme-dc-1

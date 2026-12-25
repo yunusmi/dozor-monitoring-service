@@ -140,3 +140,11 @@ Ownership transfer (T-383, BUSINESS_LOGIC 1; API.md names no route, the path is 
 
 Tests: `pnpm --filter @dozor/api exec vitest run src/modules/orgs` (unit) and, with two slots,
 `DOZOR_IT_DATABASES=dozor_tNNN,dozor_tNNNb pnpm exec vitest run --config test/vitest.integration.config.ts src/modules/orgs` in `apps/api`.
+
+## Company storage (T-463)
+
+The hosted deployment assigns the only region on creation. The wire code defaults to `ru` and is not a storage-location claim.
+A self-hosted API can set `DOZOR_REGIONS=eu` or `DOZOR_REGIONS=ru,eu`. Build the web panel with
+`VITE_DOZOR_REGIONS` set to the same list. With one entry the API assigns that entry even for older clients that still send
+a picker value. With several entries a valid explicit choice is required. Existing records keep their immutable region.
+This setting is independent of the locations used for monitoring checks.

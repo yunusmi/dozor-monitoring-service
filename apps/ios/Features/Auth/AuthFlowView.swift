@@ -137,7 +137,7 @@ struct ServerStepView: View {
                 }
                 .pickerStyle(.segmented)
 
-                if vm.serverKind == .cloud {
+                if vm.serverKind == .cloud && Region.hasRegionChoice {
                     VStack(alignment: .leading, spacing: DZSpace.s2) {
                         Text("auth.server.region")
                             .font(DZFont.bodySmall)
@@ -148,7 +148,7 @@ struct ServerStepView: View {
                         }
                         .pickerStyle(.segmented)
                     }
-                } else {
+                } else if vm.serverKind == .custom {
                     DZTextField(
                         label: "auth.server.address",
                         text: $vm.customAddress,

@@ -55,7 +55,7 @@ fun DozorApp(container: AppContainer) {
             SignedOutFlow(
                 vm,
                 AuthFlowConfig(
-                    showRegionPicker = container.localBackendUrl == null && !container.isDemo,
+                    showRegionPicker = Region.hasRegionChoice && container.localBackendUrl == null && !container.isDemo,
                     region = region,
                     onRegionChange = { region = it; container.region = it },
                 ),

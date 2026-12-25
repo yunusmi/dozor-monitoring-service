@@ -41,6 +41,13 @@ describe('rules (Q-51: agents are company-level)', () => {
 
 describe('install commands (infra/agent/README.md)', () => {
   const input = { name: 'acme-dc-1', region: 'ru' as const, allowCidrs: ['10.0.0.0/8', '192.168.1.0/24'], discoveryCidrs: null };
+  it('single destination uses the panel origin for Docker and Helm', () => {
+    const target = { name: input.name, allowCidrs: input.allowCidrs, discoveryCidrs: null, url: 'https://panel.example.test:8443' };
+    expect(dockerCommand(target)).toContain('-e DOZOR_URL=https://panel.example.test:8443');
+    expect(dockerCommand(target)).not.toContain('DOZOR_REGION');
+    expect(helmCommand(target)).toContain('--set url=https://panel.example.test:8443');
+    expect(helmCommand(target)).not.toContain('--set region=');
+  });
   it('docker: the token is a file, the networks are required, the region is set, no discovery without consent', () => {
     const cmd = dockerCommand(input);
     expect(cmd).toContain('-e DOZOR_TOKEN_FILE=/run/secrets/dozor_token');
@@ -198,6 +205,7 @@ describe('T3 agents', () => {
     await screen.findByRole('heading', { level: 1, name: 'Агенты' });
     click(await screen.findByRole('button', { name: 'Подключить агента' }));
     const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByLabelText('Регион Dozor')).toBeNull();
     fireEvent.change(within(dialog).getByLabelText(/Имя агента/), { target: { value: 'acme-dc-9' } });
     click(await within(dialog).findByRole('checkbox', { name: 'production' }));
     fireEvent.change(within(dialog).getByLabelText(/Доступные сети/), { target: { value: '10.0.0.0/8' } });

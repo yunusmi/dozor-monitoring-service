@@ -9,6 +9,9 @@ enum Region: String, Codable, CaseIterable, Sendable {
 
     /// REGION_HOSTS in packages/contracts/src/common/regions.ts
     var host: String { "app.dozor.run" }
+
+    /// Keep persisted region keys, even when both point at the same hosted service.
+    static var hasRegionChoice: Bool { Set(allCases.map { $0.host }).count > 1 }
 }
 
 struct SessionUser: Codable, Equatable, Sendable {

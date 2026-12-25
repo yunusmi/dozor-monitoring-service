@@ -3,24 +3,22 @@
 // What README fixes and what is built here:
 //   DOZOR_TOKEN_FILE   always (the token is a file); DOZOR_TOKEN only for quick trials and is not offered
 //   DOZOR_ALLOW_CIDRS  REQUIRED, no default: the caller must have a valid list, otherwise there is no command
-//   DOZOR_REGION       ru or eu (hosted service); a self-hosted installation uses DOZOR_URL and is not offered here
+//   DOZOR_URL          panel origin for one destination; legacy DOZOR_REGION for multi-region deployments
 //   DOZOR_DISCOVERY=consent + DOZOR_DISCOVERY_CIDRS   only with an explicit consent AND a list; never on by default
 //   <registry>/agent:<version> stays a placeholder: the registry is not decided (README)
 
 export type AgentRegion = 'ru' | 'eu';
-export const AGENT_REGIONS: readonly AgentRegion[] = ['ru', 'eu'];
 export const MAX_CIDRS = 50;
 /** A backslash, spelled so that no escaping of this file can change it. */
 const BS = String.fromCharCode(92);
 const CONT = ` ${BS}`;
 
-export interface InstallInput {
+export type InstallInput = ({ readonly region: AgentRegion } | { readonly url: string }) & {
   readonly name: string;
-  readonly region: AgentRegion;
   readonly allowCidrs: readonly string[];
   /** null: no discovery. A list means the person agreed to it. */
   readonly discoveryCidrs: readonly string[] | null;
-}
+};
 
 const V4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/;
 const V6 = /^([0-9a-fA-F:]+)\/(\d{1,3})$/;
@@ -82,7 +80,7 @@ export const HELM_TOKEN_STEP = `bash -c 'read -rs -p "Agent token: " t && printf
 
 export function dockerCommand(input: InstallInput): string {
   const env = [
-    `-e DOZOR_REGION=${input.region}`,
+    'url' in input ? `-e DOZOR_URL=${shellWord(input.url)}` : `-e DOZOR_REGION=${input.region}`,
     '-e DOZOR_TOKEN_FILE=/run/secrets/dozor_token',
     `-e DOZOR_ALLOW_CIDRS=${shellWord(input.allowCidrs.join(','))}`,
     ...(input.discoveryCidrs === null ? [] : ['-e DOZOR_DISCOVERY=consent', `-e DOZOR_DISCOVERY_CIDRS=${shellWord(input.discoveryCidrs.join(','))}`]),
@@ -100,7 +98,7 @@ export function dockerCommand(input: InstallInput): string {
 export function helmCommand(input: InstallInput): string {
   const sets = [
     '--set image.repository=<registry>/agent --set image.tag=<version>',
-    `--set region=${input.region}`,
+    'url' in input ? `--set url=${helmValue(input.url)}` : `--set region=${input.region}`,
     '--set token.existingSecret=dozor-agent-token',
     `--set ${shellWord(`allowCidrs={${input.allowCidrs.map(helmEscape).join(',')}}`)}`,
     ...(input.discoveryCidrs === null

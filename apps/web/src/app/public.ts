@@ -17,7 +17,7 @@ export type { RequestOptions } from './api/client';
 export { keyIsSettled, useActionKey } from './api/action-key';
 export { routeCoversEndpoint } from './api/roles';
 // Contract schemas and rules come only through app/api/contracts.ts (see contracts-boundary.test.ts).
-export { toClient, Secret, SecretName, SecretValue, hasControl, parseLoginSecret } from './api/contracts';
+export { storageRegions, toClient, Secret, SecretName, SecretValue, hasControl, parseLoginSecret } from './api/contracts';
 export { useApi, useSession, useSessionState } from './services';
 export { useSessionActions } from './session/actions';
 export type { SessionActions } from './session/actions';

@@ -10,7 +10,6 @@ afterEach(() => {
 // T-198 has no routes for these sections: each shows its title and a quiet "not connected yet", and asks the server nothing.
 const SECTIONS: readonly [string, RegExp][] = [
   ['Объявления', /не отдаёт объявления/],
-  ['Аудит админов', /не отдаёт этот журнал/],
 ];
 
 describe('sections without routes', () => {

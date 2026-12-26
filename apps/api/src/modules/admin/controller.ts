@@ -14,6 +14,7 @@ import {
   adminRegions,
   type RegionsResponse,
   adminSignups,
+  adminAudit,
   type CompaniesResponse,
   type HealthSnapshot,
 } from '@dozor/contracts/admin';
@@ -25,6 +26,7 @@ import { readCompanies } from './companies.ts';
 import { clearFlag, flagRow, flagsOfCompany, flagSnapshot, listOpenFlags, setFlag } from './flags.ts';
 import { databaseHealth, UNMONITORED_PARTS, worstState } from './health.ts';
 import type { AdminPolicy } from './policy.ts';
+import { companyLabels, predecessor, readAudit } from './activity.ts';
 import { readSignups } from './signups.ts';
 
 /** `AdminPolicy` (policy.ts), checked: the one place of the windows and thresholds. */
@@ -65,11 +67,7 @@ export class AdminController {
   @Route(adminCompanyLimits)
   async limits(@OperatorCtx() ctx: OperatorContext<typeof adminCompanyLimits>) {
     const orgId = ctx.params.org.toLowerCase();
-    // stats_companies returns ascending UUIDs after an exclusive cursor. Seek to the one possible row
-    // without paging through unrelated companies. A gap must never return the following company's usage.
-    const value = BigInt('0x' + orgId.replaceAll('-', ''));
-    const after = value === 0n ? null : (value - 1n).toString(16).padStart(32, '0')
-      .replace(/^(........)(....)(....)(....)(............)$/, '$1-$2-$3-$4-$5');
+    const after = predecessor(orgId);
     const [company] = await statsCompanies(ctx.operator, { region: 'all', since: ctx.now, after, limit: 1 });
     if (company?.orgId !== orgId) throw new ApiError('not_found', 'no such company');
     await ctx.audit.record({ objectType: 'company_limits', orgId });
@@ -83,19 +81,27 @@ export class AdminController {
     };
   }
 
+  @Route(adminAudit)
+  async audit(@OperatorCtx() ctx: OperatorContext<typeof adminAudit>) {
+    const { cursor, limit } = ctx.query;
+    const answer = await readAudit(ctx.operator, cursor ?? null, limit);
+    await ctx.audit.record({ objectType: 'operator_audit_log', after: { rows: answer.items.length } });
+    return { ...answer, items: await companyLabels(ctx.operator, answer.items, ctx.now) };
+  }
+
   @Route(adminSignups)
   async signups(@OperatorCtx() ctx: OperatorContext<typeof adminSignups>) {
     const { cursor, limit } = ctx.query;
     const answer = await readSignups(ctx.operator, { cursor: cursor ?? null, limit }, ctx.now, this.policy.signup);
     await ctx.audit.record({ objectType: 'signups', after: { cursor: cursor ?? null, limit, rows: answer.items.length } });
-    return answer;
+    return { ...answer, items: await companyLabels(ctx.operator, answer.items, ctx.now) };
   }
 
   @Route(adminFlagsList)
   async flags(@OperatorCtx() ctx: OperatorContext<typeof adminFlagsList>) {
     const answer = await listOpenFlags(ctx.operator);
     await ctx.audit.record({ objectType: 'abuse_flags', after: { rows: answer.items.length, truncated: answer.truncated } });
-    return answer;
+    return { ...answer, items: await companyLabels(ctx.operator, answer.items, ctx.now) };
   }
 
   @Route(adminFlagsOfCompany)
@@ -103,7 +109,7 @@ export class AdminController {
     const orgId = ctx.params.org.toLowerCase();
     const items = await flagsOfCompany(ctx.operator, orgId);
     await ctx.audit.record({ objectType: 'abuse_flags', orgId, after: { rows: items.length } });
-    return { items };
+    return { items: await companyLabels(ctx.operator, items, ctx.now) };
   }
 
   @Route(adminFlagSet)

@@ -20,6 +20,18 @@ const openTable = (): Promise<HTMLElement> => screen.findByRole('table', { name:
 const signupsTable = (): Promise<HTMLElement> => screen.findByRole('table', { name: 'Новые регистрации и их сигналы' });
 
 describe('abuse and limits: reading', () => {
+  it('shows company names and slugs for sign-ups and open flags', async () => {
+    const org = { org_id: SCANNER, name: 'Example Workspace', slug: 'example' };
+    const api = createFakeAdminApi({ signups: { items: [{ ...org, flags: [] }], next_cursor: null } });
+    vi.spyOn(api, 'abuseFlags').mockResolvedValue({ items: [{ ...org, flag: 'port_scan', cleared_at: null }], truncated: false });
+    await openAbuse(api);
+    for (const table of [await signupsTable(), await openTable()]) {
+      expect(within(table).getByText(org.name)).toBeTruthy();
+      expect(within(table).getByText(org.slug)).toBeTruthy();
+      expect(within(table).queryByText(SCANNER)).toBeNull();
+    }
+  });
+
   it('lists the open flags and the sign-ups with their computed signals and the thresholds', async () => {
     await openAbuse(createFakeAdminApi());
     const flags = await openTable();

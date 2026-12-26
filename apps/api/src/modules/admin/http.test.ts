@@ -68,6 +68,13 @@ function fakeOperatorDatabase(): OperatorApiDatabase {
     transaction: {},
     savepoint: <T>(fn: () => Promise<T>) => fn(),
     query: (sql: string) => {
+      if (sql.includes('FROM public.operator_audit_log')) {
+        const entry = {
+          id: OP, operator_id: OP, operator_name: 'Support', at: new Date(0),
+          action: 'admin.flags.set', object_type: 'abuse_flag', object_id: 'check_burst', org_id: OP, diff: { hidden: true },
+        };
+        return Promise.resolve([entry, { ...entry, id: ORG }]);
+      }
       if (sql.includes('stats_companies')) return Promise.resolve([{
         org_id: OP, name: 'Example', slug: 'example', region: 'eu', created_at: new Date(0), deleting: false,
         checks: 42, members: 1, alerts: 0, incidents: 0, last_seen_at: null, last_audit_at: null,
@@ -272,6 +279,17 @@ describe('a person of any role, an API token, an agent or nobody: every operator
 });
 
 describe('the operator credential', () => {
+  it('pages operator activity with labels, without snapshots, and audits the read', async () => {
+    const answer = await call('/api/admin/v1/audit?limit=1', bearer('Bearer ' + GOOD));
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual({ items: [{
+      id: OP, operator_id: OP, operator_name: 'Support', at: new Date(0).toISOString(),
+      action: 'admin.flags.set', object_type: 'abuse_flag', object_id: 'check_burst', org_id: OP, name: 'Example', slug: 'example',
+    }], next_cursor: OP });
+    expect(audit.at(-1)).toMatchObject({ operatorId: OP, action: 'admin.audit', objectType: 'operator_audit_log' });
+    expect((await call('/api/admin/v1/audit?cursor=bad', bearer('Bearer ' + GOOD))).status).toBe(400);
+  });
+
   it('reads company limits, audits the company and refuses a different company returned by a cursor', async () => {
     const path = '/api/admin/v1/companies/';
     const answer = await call(path + OP + '/limits', bearer('Bearer ' + GOOD));

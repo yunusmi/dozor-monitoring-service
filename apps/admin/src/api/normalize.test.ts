@@ -159,6 +159,7 @@ describe('normalizeCompanies (CompaniesResponse of the contract)', () => {
       id: FAKE_ORG.padel,
       name: 'PadelApp',
       slug: 'padelapp',
+      inactiveDays: null,
       region: 'ru',
       deleting: false,
       members: 6,
@@ -207,7 +208,7 @@ describe('normalizeCompanies (CompaniesResponse of the contract)', () => {
       page([{ id: X, name: 'X', checks: 3, checkList: [{ url: 'https://secret.example' }], address: '10.1.2.3', owner: 'a@b.c', last_seen_at: '2026-01-01T00:00:00Z' }]),
     ).companies;
     expect(JSON.stringify(company)).not.toMatch(/secret|10\.1\.2\.3|a@b\.c/);
-    expect(Object.keys(company ?? {}).sort()).toEqual(['alerts', 'checks', 'deleting', 'flags', 'id', 'incidents', 'members', 'name', 'region', 'slug', 'state']);
+    expect(Object.keys(company ?? {}).sort()).toEqual(['alerts', 'checks', 'deleting', 'flags', 'id', 'inactiveDays', 'incidents', 'members', 'name', 'region', 'slug', 'state']);
   });
 
   it('rejects rows without id or name, duplicate ids and a non-list', () => {
@@ -246,6 +247,8 @@ describe('normalizeSignups (SignupsResponse of the contract)', () => {
     expect(answer.items).toHaveLength(2);
     expect(answer.items[0]).toEqual({
       orgId: FAKE_ORG.scanner,
+      name: null,
+      slug: null,
       createdAt: new Date('2026-12-24T09:00:00.000Z'),
       addressKnown: true,
       companiesFromAddress: 4,
@@ -297,7 +300,7 @@ describe('normalizeOpenFlags (AbuseFlagsResponse of the contract)', () => {
 
   it('reads open flags and truncated', () => {
     expect(normalizeOpenFlags({ items: [item()], truncated: true })).toEqual({
-      items: [{ orgId: ORG, flag: 'port_scan', createdAt: new Date('2026-12-24T09:00:00Z') }],
+      items: [{ orgId: ORG, name: null, slug: null, flag: 'port_scan', createdAt: new Date('2026-12-24T09:00:00Z') }],
       truncated: true,
     });
     expect(normalizeOpenFlags({ items: [], truncated: false })).toEqual({ items: [], truncated: false });

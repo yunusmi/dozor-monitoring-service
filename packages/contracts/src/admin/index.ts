@@ -106,6 +106,7 @@ export const CompanyRow = z.object({
   alerts: Count,
   /** The last session seen of any member (in any of the member's companies); null without one. */
   last_seen_at: Timestamp.nullable(),
+  inactive_days: Count.nullable().optional(),
   /** The last change (audit entry) of the company; null without one. */
   last_audit_at: Timestamp.nullable(),
   state: CompanyState,
@@ -153,7 +154,7 @@ export const PlatformTotals = z.object({
   active_by_changes: Count,
   active_days: z.int().min(1),
   /** Deliveries of alerts made within `deliveries_hours`, per channel and status. */
-  deliveries: list(DeliveryCount, 200),
+  deliveries: list(DeliveryCount, 200).nullable(), // No regional breakdown in stats_deliveries.
   deliveries_hours: z.int().min(1),
   /** Planned check runs per minute per region of the companies (pauses not subtracted). */
   load: list(RegionLoad, 50),
@@ -176,11 +177,13 @@ export const adminCompanies = defineAdminEndpoint({
   path: '/api/admin/v1/companies',
   query: CompaniesQuery,
   response: CompaniesResponse,
-  summary: 'Companies as aggregates and the platform totals (Q5); never a check, a person or an address',
+  summary: 'Companies as aggregates and totals for the selected region (Q5); never a check, a person or an address',
 });
 
 // ---- sign-up signals (BUSINESS_LOGIC 12) -------------------------------------------------------------------------------------
 export const SignupSignalRow = z.object({
+  name: text(120, 1).nullable().optional(),
+  slug: text(64, 1).nullable().optional(),
   org_id: Uuid,
   created_at: Timestamp,
   /** The address the company was created from is known (it is kept 90 days). */
@@ -214,6 +217,8 @@ export const adminSignups = defineAdminEndpoint({
 
 // ---- abuse flags -------------------------------------------------------------------------------------------------------------
 export const AbuseFlag = z.object({
+  name: text(120, 1).nullable().optional(),
+  slug: text(64, 1).nullable().optional(),
   org_id: Uuid,
   flag: SignupFlag,
   created_at: Timestamp,
@@ -283,4 +288,30 @@ export const adminFlagClear = defineAdminEndpoint({
 });
 
 /** Every route of the operator API. Not part of `endpoints` of the company API (no domain registry lists it). */
-export const adminEndpoints = [adminHealth, adminRegions, adminCompanies, adminCompanyLimits, adminSignups, adminFlagsList, adminFlagsOfCompany, adminFlagSet, adminFlagClear] as const;
+export const AuditResponse = z.object({
+  items: list(z.object({
+    id: Uuid,
+    at: Timestamp,
+    operator_id: Uuid,
+    operator_name: text(120, 1),
+    name: text(120, 1).nullable().optional(),
+    slug: text(64, 1).nullable().optional(),
+    action: text(100, 1),
+    object_type: text(100, 1),
+    object_id: z.string().max(200).nullable(),
+    org_id: Uuid.nullable(),
+  }), MAX_ADMIN_PAGE),
+  next_cursor: Uuid.nullable(),
+});
+
+export const adminAudit = defineAdminEndpoint({
+  ...NO_INPUT,
+  id: 'admin.audit',
+  method: 'GET',
+  path: '/api/admin/v1/audit',
+  query: z.strictObject(adminPage),
+  response: AuditResponse,
+  summary: 'Operator activity, newest first, without snapshots',
+});
+
+export const adminEndpoints = [adminHealth, adminAudit, adminRegions, adminCompanies, adminCompanyLimits, adminSignups, adminFlagsList, adminFlagsOfCompany, adminFlagSet, adminFlagClear] as const;

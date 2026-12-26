@@ -50,12 +50,15 @@ function Row({ company }: { company: CompanySummary }) {
       <Td numeric>{n(company.incidents)}</Td>
       <Td>
         <StatusCell company={company} />
+        {company.inactiveDays !== null && (
+          <div className="adm-muted adm-small">{t('companies.inactiveDays', { days: number(company.inactiveDays) })}</div>
+        )}
       </Td>
     </tr>
   );
 }
 
-/** The four Q5 numbers. Totals are of the whole platform; the server does not filter them by region. */
+/** The four Q5 numbers. The server filters the totals by region. */
 export function Kpis({ totals }: { totals: PlatformTotals }) {
   const { t, number } = useI18n();
   const label = useLabel();

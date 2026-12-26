@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData, type UseQueryResult } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { useSession } from '../auth/Session';
-import { normalizeCompanies, normalizeLimits, normalizeHealth, normalizeRegions, normalizeOpenFlags, normalizeSignups } from './normalize';
+import { normalizeAudit, normalizeCompanies, normalizeLimits, normalizeHealth, normalizeRegions, normalizeOpenFlags, normalizeSignups } from './normalize';
 import { AdminApiError, PAGE_SIZE, type AdminApiErrorCode, type FlagTarget, type HealthSnapshot, type OpenFlags, type PlatformTotals, type RegionFilter } from './types';
 
 export const HEALTH_REFRESH_MS = 30_000;
@@ -109,7 +109,7 @@ export function useCompanies(region: RegionFilter) {
 
 /**
  * The platform totals (load per region, deliveries): the server gives them only with a page of companies, so the smallest page is
- * asked for. They do not depend on the region filter.
+ * asked for. Request all regions to include delivery totals.
  */
 export function useTotals(): UseQueryResult<PlatformTotals> {
   const { api, credential } = useSession();
@@ -118,6 +118,25 @@ export function useTotals(): UseQueryResult<PlatformTotals> {
     enabled: credential !== null,
     // The page is read in full (a malformed one is an error), though only the totals are shown.
     queryFn: async ({ signal }) => normalizeCompanies(await api.companies({ credential: need(credential), signal }, { region: 'all', limit: 1 })).totals,
+  });
+  useEndSessionOnRejection(query);
+  return query;
+}
+
+export function useAudit() {
+  const { api, credential } = useSession();
+  const client = useQueryClient();
+  const queryKey = ['admin', 'audit'];
+  const query = useInfiniteQuery({
+    queryKey,
+    enabled: credential !== null,
+    initialPageParam: null as string | null,
+    queryFn: async ({ signal, pageParam }) => {
+      const asked = cursorsUpTo(client.getQueryData<InfiniteData<unknown, string | null>>(queryKey)?.pageParams, pageParam);
+      const raw = await api.audit({ credential: need(credential), signal }, { cursor: pageParam, limit: PAGE_SIZE });
+      return checkCursor(normalizeAudit(raw), asked);
+    },
+    getNextPageParam: (last, _pages, _param, asked) => nextCursor(last, asked),
   });
   useEndSessionOnRejection(query);
   return query;

@@ -120,7 +120,7 @@ describe('companies (Q5)', () => {
     expect(screen.getByText('РФ · Москва 58% · EU · Франкфурт 42%')).toBeTruthy();
   });
 
-  it('asks the API for the chosen region, `all` included, and says the totals are platform-wide', async () => {
+  it('asks the API for the chosen region, `all` included, and explains the scope of delivery totals', async () => {
     const api = createFakeAdminApi();
     const regions: RegionFilter[] = [];
     const inner = api.companies.bind(api);

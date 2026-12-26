@@ -5,7 +5,7 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
-import { AbuseFlag, AbuseFlagsResponse, CompaniesResponse, HealthSnapshot, RegionsResponse, SignupsResponse } from '@dozor/contracts/admin';
+import { AuditResponse, AbuseFlag, AbuseFlagsResponse, CompaniesResponse, HealthSnapshot, RegionsResponse, SignupsResponse } from '@dozor/contracts/admin';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { createOperatorDatabase, type DatabaseOptions } from '@dozor/database/client';
 import { defineOperatorModels } from '@dozor/database/models/operator';
@@ -155,6 +155,7 @@ describe('admin routes are a request target of their own', () => {
     ['GET', '/api/admin/v1/regions'],
     ['GET', '/api/admin/v1/companies/' + company.orgId + '/limits'],
     ['GET', '/api/admin/v1/companies'],
+    ['GET', '/api/admin/v1/audit'],
     ['GET', '/api/admin/v1/signups'],
     ['GET', '/api/admin/v1/abuse-flags'],
     ['GET', `/api/admin/v1/companies/${company.orgId}/flags`],
@@ -227,12 +228,26 @@ describe('admin routes are a request target of their own', () => {
     expect((await auditRows()).slice(-2).map((r) => r.action)).toEqual(['admin.companies', 'admin.signups']);
   });
 
+  it('reads the operator log with an exclusive cursor, even as the read itself creates a new entry', async () => {
+    await call(base, '/api/admin/v1/regions', asOperator(first.credential));
+    await call(base, '/api/admin/v1/regions', asOperator(first.credential));
+    const url = '/api/admin/v1/audit?limit=1';
+    const page = AuditResponse.parse((await call(base, url, asOperator(first.credential))).body);
+    expect(page.next_cursor).toBeTruthy();
+    expect(page.items[0]?.id).toBe(page.next_cursor);
+    const next = AuditResponse.parse((await call(base, url + '&cursor=' + String(page.next_cursor), asOperator(first.credential))).body);
+    expect(next.items).toHaveLength(1);
+    expect(next.items[0]?.id).not.toBe(page.next_cursor);
+    expect((await auditRows()).at(-1)?.action).toBe('admin.audit');
+  });
+
   it('abuse flags: set, list, clear, each in the audit with the company; a company that does not exist commits nothing', async () => {
     const path = `/api/admin/v1/companies/${company.orgId}/flags/check_burst`;
     const set = await call(base, path, asOperator(first.credential), 'PUT');
     expect(set.status).toBe(200);
     expect(AbuseFlag.parse(set.body)).toMatchObject({ org_id: company.orgId, flag: 'check_burst', cleared_at: null });
     const open = AbuseFlagsResponse.parse((await call(base, '/api/admin/v1/abuse-flags', asOperator(first.credential))).body);
+    expect(open.items.find((item) => item.org_id === company.orgId)?.slug).toBe(company.slug);
     expect(open.items.map((f) => [f.org_id, f.flag])).toContainEqual([company.orgId, 'check_burst']);
     const listed = await call(base, '/api/admin/v1/companies?region=all&limit=500', asOperator(first.credential));
     expect(CompaniesResponse.parse(listed.body).companies.find((c) => c.id === company.orgId)?.flags).toEqual(['check_burst']);

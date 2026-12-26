@@ -37,7 +37,8 @@ export function changeErrorKey(action: FlagChange['action'], error: unknown): Me
   return CHANGE_ERROR[code];
 }
 
-function Org({ id }: { id: string }) {
+function Org({ id, company }: { id: string; company?: SignupSignal | StoredFlag }) {
+  if (company?.name) return <div title={id}>{company.name}<div className="adm-muted adm-small">{company.slug}</div></div>;
   return <code className="adm-mono">{id}</code>;
 }
 
@@ -73,7 +74,7 @@ function OpenFlagsSection({ onClear }: { onClear: (flag: StoredFlag) => void }) 
                 {data.items.map((item) => (
                   <tr key={flagKey(item.orgId, item.flag)}>
                     <Td>
-                      <Org id={item.orgId} />
+                      <Org id={item.orgId} company={item} />
                     </Td>
                     <Td>
                       <span className="adm-flag">{t(`companies.flag.${item.flag}`)}</span>
@@ -82,7 +83,7 @@ function OpenFlagsSection({ onClear }: { onClear: (flag: StoredFlag) => void }) 
                     <Td>
                       <Button
                         variant="ghost"
-                        aria-label={t('abuse.clear.aria', { flag: t(`flag.short.${item.flag}`), org: item.orgId })}
+                        aria-label={t('abuse.clear.aria', { flag: t(`flag.short.${item.flag}`), org: item.name ?? item.orgId })}
                         onClick={() => {
                           onClear(item);
                         }}
@@ -117,13 +118,13 @@ function ThresholdsLine({ thresholds }: { thresholds: SignupThresholds }) {
   );
 }
 
-function SignupRow({ row, open, onMark }: { row: SignupSignal; open: ReadonlySet<string>; onMark: (org: string, flag: SignupFlag) => void }) {
+function SignupRow({ row, open, onMark }: { row: SignupSignal; open: ReadonlySet<string>; onMark: (org: SignupSignal, flag: SignupFlag) => void }) {
   const { t, number, dateTime } = useI18n();
   const n = (value: number | null): string => (value === null ? t('common.none') : number(value));
   return (
     <tr>
       <Td>
-        <Org id={row.orgId} />
+        <Org id={row.orgId} company={row} />
       </Td>
       <Td>{row.createdAt === null ? t('common.none') : dateTime(row.createdAt)}</Td>
       <Td numeric>{row.addressKnown === false ? t('abuse.addressUnknown') : n(row.companiesFromAddress)}</Td>
@@ -153,9 +154,9 @@ function SignupRow({ row, open, onMark }: { row: SignupSignal; open: ReadonlySet
               <Button
                 key={f}
                 variant="ghost"
-                aria-label={t('abuse.mark.aria', { flag: t(`flag.short.${f}`), org: row.orgId })}
+                aria-label={t('abuse.mark.aria', { flag: t(`flag.short.${f}`), org: row.name ?? row.orgId })}
                 onClick={() => {
-                  onMark(row.orgId, f);
+                  onMark(row, f);
                 }}
               >
                 {t('abuse.mark', { flag: t(`flag.short.${f}`) })}
@@ -168,7 +169,7 @@ function SignupRow({ row, open, onMark }: { row: SignupSignal; open: ReadonlySet
   );
 }
 
-function SignupsSection({ open, onMark }: { open: ReadonlySet<string>; onMark: (org: string, flag: SignupFlag) => void }) {
+function SignupsSection({ open, onMark }: { open: ReadonlySet<string>; onMark: (org: SignupSignal, flag: SignupFlag) => void }) {
   const { t } = useI18n();
   const query = useSignups();
   const pages = query.data?.pages;
@@ -229,7 +230,9 @@ function SignupsSection({ open, onMark }: { open: ReadonlySet<string>; onMark: (
   );
 }
 
-function ConfirmChange({ change, mutation, onClose }: { change: FlagChange | null; mutation: ReturnType<typeof useFlagChange>; onClose: () => void }) {
+type Confirmation = FlagChange & { company: SignupSignal | StoredFlag };
+
+function ConfirmChange({ change, mutation, onClose }: { change: Confirmation | null; mutation: ReturnType<typeof useFlagChange>; onClose: () => void }) {
   const { t } = useI18n();
   // `isPending` comes with the next render; two clicks in one frame would both pass it. The ref holds at once. It is released only when
   // the change settles (http.ts has a time limit, so it always does): while it is in flight the dialog cannot be closed (Cancel and
@@ -243,7 +246,7 @@ function ConfirmChange({ change, mutation, onClose }: { change: FlagChange | nul
   const confirm = (): void => {
     if (change === null || busy.current || mutation.isPending) return;
     busy.current = true;
-    mutation.mutate(change, {
+    mutation.mutate({ action: change.action, target: change.target }, {
       onSuccess: onClose,
       onSettled: () => {
         busy.current = false;
@@ -275,7 +278,7 @@ function ConfirmChange({ change, mutation, onClose }: { change: FlagChange | nul
             {t(isSet ? 'abuse.confirm.setText' : 'abuse.confirm.clearText', { flag: t(`flag.short.${change.target.flag}`) })}
           </DialogText>
           <DialogText>
-            <Org id={change.target.org} />
+            <Org id={change.target.org} company={change.company} />
           </DialogText>
           <DialogText>{t('abuse.confirm.audit')}</DialogText>
           {mutation.isError && (
@@ -325,11 +328,11 @@ function CompanyLimits() {
 export function AbusePage() {
   const { t } = useI18n();
   const client = useQueryClient();
-  const [change, setChange] = useState<FlagChange | null>(null);
+  const [change, setChange] = useState<Confirmation | null>(null);
   const mutation = useFlagChange();
   const flags = useOpenFlags();
   const open = new Set((flags.data?.items ?? []).map((item) => flagKey(item.orgId, item.flag)));
-  const ask = (next: FlagChange): void => {
+  const ask = (next: Confirmation): void => {
     // Never while a change is in flight: a reset would drop it from view and let the same request start again.
     if (mutation.isPending) return;
     // A new confirmation starts clean: no error of the previous one.
@@ -357,13 +360,13 @@ export function AbusePage() {
       </div>
       <OpenFlagsSection
         onClear={(item) => {
-          ask({ action: 'clear', target: { org: item.orgId, flag: item.flag } });
+          ask({ action: 'clear', company: item, target: { org: item.orgId, flag: item.flag } });
         }}
       />
       <SignupsSection
         open={open}
         onMark={(org, flag) => {
-          ask({ action: 'set', target: { org, flag } });
+          ask({ action: 'set', company: org, target: { org: org.orgId, flag } });
         }}
       />
       <section aria-labelledby="adm-limits" className="adm-section">

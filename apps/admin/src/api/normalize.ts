@@ -224,6 +224,7 @@ function company(raw: unknown): CompanySummary | null {
   return {
     id: id.toLowerCase(),
     name,
+    inactiveDays: count(field(raw, 'inactive_days')),
     slug: text(field(raw, 'slug')) ?? '',
     region,
     deleting: flag(field(raw, 'deleting')),
@@ -256,6 +257,8 @@ function signup(raw: unknown): SignupSignal | null {
   if (!isUuid(orgId)) return null;
   const { known, unreadable } = readFlags(field(raw, 'flags'));
   return {
+    name: text(field(raw, 'name')),
+    slug: text(field(raw, 'slug')),
     orgId: orgId.toLowerCase(),
     createdAt: time(field(raw, 'created_at')),
     addressKnown: flag(field(raw, 'address_known')),
@@ -305,7 +308,25 @@ export function normalizeOpenFlags(raw: unknown): OpenFlags {
     const key = `${orgId.toLowerCase()}/${name}`;
     if (seen.has(key)) throw new AdminApiError('invalid_response');
     seen.add(key);
-    items.push({ orgId: orgId.toLowerCase(), flag: name, createdAt: time(field(item, 'created_at')) });
+    items.push({ name: text(field(item, 'name')), slug: text(field(item, 'slug')), orgId: orgId.toLowerCase(), flag: name, createdAt: time(field(item, 'created_at')) });
   }
   return { items, truncated };
+}
+
+export function normalizeAudit(raw: unknown) {
+  const seen = new Set<string>();
+  const items = requiredList(raw, 'items', MAX_PAGE).map((item) => {
+    const id = field(item, 'id');
+    const at = time(field(item, 'at'));
+    const operator = text(field(item, 'operator_name'));
+    const action = text(field(item, 'action'));
+    const objectType = text(field(item, 'object_type'));
+    const orgId = field(item, 'org_id');
+    if (!isUuid(id) || seen.has(id) || !at || !operator || !action || !objectType || (orgId !== null && !isUuid(orgId))) {
+      throw new AdminApiError('invalid_response');
+    }
+    seen.add(id);
+    return { id, at, operator, action, objectType, objectId: text(field(item, 'object_id')), orgId, name: text(field(item, 'name')) };
+  });
+  return { items, nextCursor: cursorOf(raw) };
 }

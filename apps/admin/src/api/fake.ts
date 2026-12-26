@@ -154,6 +154,10 @@ export function createFakeAdminApi(options: FakeApiOptions = {}): AdminApi {
       const answer = typeof companies === 'object' && companies !== null ? companies : {};
       return Promise.resolve({ ...answer, companies: inRegion });
     },
+    audit(request) {
+      authorize(request);
+      return Promise.resolve({ items: [], next_cursor: null });
+    },
     signups(request) {
       authorize(request);
       return Promise.resolve(signups);

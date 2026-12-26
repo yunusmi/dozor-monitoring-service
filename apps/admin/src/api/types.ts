@@ -17,6 +17,7 @@ import type {
   adminHealth,
   adminRegions,
   adminSignups,
+  adminAudit,
 } from '@dozor/contracts/admin';
 import type { Region as ContractRegion } from '@dozor/contracts/common';
 
@@ -26,6 +27,7 @@ export const ADMIN_ROUTES = {
   health: '/api/admin/v1/health',
   regions: '/api/admin/v1/regions',
   companies: '/api/admin/v1/companies',
+  audit: '/api/admin/v1/audit',
   signups: '/api/admin/v1/signups',
   abuseFlags: '/api/admin/v1/abuse-flags',
   flagSet: '/api/admin/v1/companies/{org}/flags/{flag}',
@@ -35,6 +37,7 @@ export const ADMIN_ROUTES = {
   readonly regions: (typeof adminRegions)['path'];
   readonly health: (typeof adminHealth)['path'];
   readonly companies: (typeof adminCompanies)['path'];
+  readonly audit: (typeof adminAudit)['path'];
   readonly signups: (typeof adminSignups)['path'];
   readonly abuseFlags: (typeof adminFlagsList)['path'];
   readonly flagSet: (typeof adminFlagSet)['path'];
@@ -89,6 +92,7 @@ export interface CompanySummary {
   readonly id: string;
   readonly name: string;
   readonly slug: string;
+  readonly inactiveDays: number | null;
   readonly region: Region | null;
   /** The company asked for its deletion; null when not readable. */
   readonly deleting: boolean | null;
@@ -153,6 +157,8 @@ export interface CompaniesPage {
 
 // ---- sign-ups and abuse flags (BUSINESS_LOGIC 12) ----------------------------------------------------------------------------
 export interface SignupSignal {
+  readonly name: string | null;
+  readonly slug: string | null;
   readonly orgId: string;
   readonly createdAt: Date | null;
   readonly addressKnown: boolean | null;
@@ -181,6 +187,8 @@ export interface SignupsPage {
 }
 
 export interface StoredFlag {
+  readonly name: string | null;
+  readonly slug: string | null;
   readonly orgId: string;
   readonly flag: SignupFlag;
   readonly createdAt: Date | null;
@@ -239,6 +247,7 @@ export interface AdminApi {
   /** GET /api/admin/v1/companies?region=&cursor=&limit=; raw answer. */
   companies(request: AdminRequest, query: PageQuery & { readonly region: RegionFilter }): Promise<unknown>;
   /** GET /api/admin/v1/signups?cursor=&limit=; raw answer. */
+  audit(request: AdminRequest, query: PageQuery): Promise<unknown>;
   signups(request: AdminRequest, query: PageQuery): Promise<unknown>;
   /** GET /api/admin/v1/abuse-flags; raw answer. */
   abuseFlags(request: AdminRequest): Promise<unknown>;

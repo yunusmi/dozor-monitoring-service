@@ -42,10 +42,36 @@ export interface CompaniesInput {
   readonly limit: number;
 }
 
+// stats_totals has no regional filter. Count all pages in the operator transaction, independently of the visible cursor.
+async function regionTotals(scope: OperatorApiScope, region: StatsRegion, now: Date, policy: CompanyPolicy) {
+  const totals = { companies: 0, companiesNew: 0, companiesDeleting: 0, companiesActiveMembers: 0, companiesActiveAudit: 0 };
+  const newSince = daysAgo(now, policy.newDays);
+  const activeSince = daysAgo(now, policy.activeDays);
+  let after: string | null = null;
+  for (;;) {
+    const rows: readonly CompanyAggregate[] = await statsCompanies(scope, { region, since: now, after, limit: 500 });
+    for (const row of rows) {
+      totals.companies++;
+      if (row.createdAt >= newSince) totals.companiesNew++;
+      if (row.deleting) totals.companiesDeleting++;
+      if (row.lastSeenAt && row.lastSeenAt >= activeSince) totals.companiesActiveMembers++;
+      if (row.lastAuditAt && row.lastAuditAt >= activeSince) totals.companiesActiveAudit++;
+    }
+    const last = rows.at(-1);
+    if (!last || rows.length < 500) return totals;
+    after = last.orgId;
+  }
+}
+
+function inactiveDays(row: CompanyAggregate, now: Date) {
+  const last = Math.max(row.lastSeenAt?.getTime() ?? -Infinity, row.lastAuditAt?.getTime() ?? -Infinity);
+  return Number.isFinite(last) ? Math.max(0, Math.floor((now.getTime() - last) / 86_400_000)) : null;
+}
+
 export async function readCompanies(scope: OperatorApiScope, input: CompaniesInput, now: Date, policy: CompanyPolicy): Promise<CompaniesAnswer> {
   const rows = await statsCompanies(scope, { region: input.region, since: daysAgo(now, policy.windowDays), after: input.cursor, limit: input.limit });
-  const totals = await statsTotals(scope, { newSince: daysAgo(now, policy.newDays), activeSince: daysAgo(now, policy.activeDays) });
-  const deliveries = await statsDeliveries(scope, { since: new Date(now.getTime() - policy.deliveriesHours * 3_600_000) });
+  const totals = input.region === 'all' ? await statsTotals(scope, { newSince: daysAgo(now, policy.newDays), activeSince: daysAgo(now, policy.activeDays) }) : await regionTotals(scope, input.region, now, policy);
+  const deliveries = input.region === 'all' ? await statsDeliveries(scope, { since: new Date(now.getTime() - policy.deliveriesHours * 3_600_000) }) : null;
   const load = await statsCheckLoad(scope);
   const flags = await openFlagsOf(scope, rows.map((row) => row.orgId));
   const last = rows.at(-1);
@@ -58,9 +84,9 @@ export async function readCompanies(scope: OperatorApiScope, input: CompaniesInp
       active_by_sessions: totals.companiesActiveMembers,
       active_by_changes: totals.companiesActiveAudit,
       active_days: policy.activeDays,
-      deliveries: deliveries.map((d) => ({ channel: d.channel, status: d.status, deliveries: d.deliveries })),
+      deliveries: deliveries?.map((d) => ({ channel: d.channel, status: d.status, deliveries: d.deliveries })) ?? null,
       deliveries_hours: policy.deliveriesHours,
-      load: load.map((l) => ({ region: l.region, checks: l.checks, runs_per_minute: l.runsPerMinute })),
+      load: load.filter((l) => input.region === 'all' || l.region === input.region).map((l) => ({ region: l.region, checks: l.checks, runs_per_minute: l.runsPerMinute })),
     },
     companies: rows.map((row) => ({
       id: row.orgId,
@@ -75,6 +101,7 @@ export async function readCompanies(scope: OperatorApiScope, input: CompaniesInp
       alerts: row.alerts,
       last_seen_at: row.lastSeenAt?.toISOString() ?? null,
       last_audit_at: row.lastAuditAt?.toISOString() ?? null,
+      inactive_days: inactiveDays(row, now),
       state: companyState(row, now, policy),
       flags: flags.get(row.orgId) ?? ([] as SignupFlag[]),
     })),

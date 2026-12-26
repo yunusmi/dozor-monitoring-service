@@ -67,6 +67,7 @@ describe('the copies of the contract constants', () => {
         `GET ${ADMIN_ROUTES.limits}`,
         `GET ${ADMIN_ROUTES.regions}`,
         `GET ${ADMIN_ROUTES.companies}`,
+        `GET ${ADMIN_ROUTES.audit}`,
         `GET ${ADMIN_ROUTES.signups}`,
         `GET ${ADMIN_ROUTES.abuseFlags}`,
         // Read by no section yet: the flags of one company (the abuse section lists all open flags instead).

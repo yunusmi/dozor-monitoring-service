@@ -180,6 +180,7 @@ export function createHttpAdminApi(options: HttpAdminApiOptions = {}): AdminApi 
       params.set('region', query.region);
       return call('GET', ADMIN_ROUTES.companies, request, params);
     },
+    audit: async (request, query) => call('GET', ADMIN_ROUTES.audit, request, pageParams(query)),
     signups: async (request, query) => call('GET', ADMIN_ROUTES.signups, request, pageParams(query)),
     abuseFlags: async (request) => call('GET', ADMIN_ROUTES.abuseFlags, request),
     setFlag: async (request, target) => call('PUT', flagPath(ADMIN_ROUTES.flagSet, target), request),

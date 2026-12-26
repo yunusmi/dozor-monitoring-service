@@ -18,6 +18,7 @@ import { AbusePage } from './pages/AbusePage';
 import { CompaniesPage } from './pages/CompaniesPage';
 import { HealthPage } from './pages/HealthPage';
 import { LoadPage } from './pages/LoadPage';
+import { AuditPage } from './pages/AuditPage';
 import { NotAvailablePage } from './pages/NotAvailable';
 import { RegionsPage } from './pages/RegionsPage';
 import { SignInPage } from './pages/SignInPage';
@@ -47,8 +48,9 @@ function Page({ section }: { section: Section }) {
       return <HealthPage />;
     case 'regions':
       return <RegionsPage />;
-    case 'announcements':
     case 'audit':
+      return <AuditPage />;
+    case 'announcements':
       return <NotAvailablePage section={section} />;
   }
 }

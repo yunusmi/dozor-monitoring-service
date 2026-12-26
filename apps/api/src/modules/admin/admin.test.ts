@@ -54,7 +54,7 @@ describe('the operator credential in a request', () => {
 
 describe('the contracts of the operator API', () => {
   it('every route is marked for the operator, under /api/admin/v1, audited, no way of a company, no key', () => {
-    expect(adminEndpoints.length).toBe(7);
+    expect(adminEndpoints.length).toBe(10);
     for (const e of adminEndpoints) {
       expect(isAdminEndpoint(e)).toBe(true);
       expect(e.path.startsWith('/api/admin/v1/')).toBe(true);
@@ -272,6 +272,8 @@ describe('the answers built from the aggregates', () => {
     const { scope } = scopeWith({ stats_companies: [companyRow(ORG_A)], stats_totals: totals });
     const answer = await readCompanies(scope, { region: 'ru', cursor: ORG_B, limit: 5 }, NOW, SHIPPED_ADMIN_POLICY.companies);
     expect(answer.next_cursor).toBeNull();
+    expect(answer.totals).toMatchObject({ companies: 1, active_by_sessions: 1, deliveries: null });
+    expect(answer.companies[0]?.inactive_days).toBe(1);
   });
 
   it('a count the database gives as something else fails the read, never a 0', async () => {

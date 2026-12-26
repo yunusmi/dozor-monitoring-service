@@ -1,6 +1,5 @@
 import { Megaphone } from '@phosphor-icons/react/dist/ssr/Megaphone';
 import { Plugs } from '@phosphor-icons/react/dist/ssr/Plugs';
-import { Scroll } from '@phosphor-icons/react/dist/ssr/Scroll';
 import type { ReactNode } from 'react';
 import { EmptyState } from '@dozor/ui/empty-state';
 import { useI18n } from '../i18n/I18n';
@@ -15,11 +14,10 @@ export function NotAvailable({ text, compact = false, icon }: { text: string; co
   return <EmptyState icon={icon ?? <Plugs size={28} />} title={t('notAvailable.title')} description={text} />;
 }
 
-export type PendingSection = 'announcements' | 'audit';
+export type PendingSection = 'announcements';
 
 const ICON: Readonly<Record<PendingSection, ReactNode>> = {
   announcements: <Megaphone size={28} />,
-  audit: <Scroll size={28} />,
 };
 
 /** A whole section without routes: its title and the "not available yet" state. */

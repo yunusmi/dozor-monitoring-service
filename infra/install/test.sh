@@ -3,9 +3,9 @@ set -eu
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' 0
 base=$(pwd)/infra/install
-export DOZOR_INSTALL_DIR=$tmp/home
-export archive=$tmp/release.tar
-export calls=$tmp/calls
+export DOZOR_INSTALL_DIR="$tmp/home"
+export archive="$tmp/release.tar"
+export calls="$tmp/calls"
 git -c tar.umask=0022 archive --format=tar --output="$archive" a95035d957c2560a4bc3e8e6312aea105575d769 infra/prod
 cat > "$tmp/docker" <<'STUB'
 #!/bin/sh
@@ -43,7 +43,9 @@ if grep -Eq '[a-f0-9]{64}|k1:active:' "$tmp/log"; then exit 1; fi
 sed -i 's|^CLOUD_PROBE_DENY_CIDRS=$|&192.0.2.3/32|;s|^PUBLIC_URL=$|&https://example.test|;s|^MAIL_FROM=$|&test@example.test|;s|^SMTP_URL=$|&smtp://mail.example.test|' "$file"
 mkdir "$DOZOR_INSTALL_DIR/infra/prod/backups"
 # Replace only the smoke probe in the temporary installation. The real check/pull/up dispatch runs against the stub.
-printf '%s\n' 'echo smoke >> "$calls"' > "$DOZOR_INSTALL_DIR/infra/prod/smoke.sh"
+cat > "$DOZOR_INSTALL_DIR/infra/prod/smoke.sh" <<'STUB'
+echo smoke >> "$calls"
+STUB
 before=$(sha256sum "$file")
 install
 install

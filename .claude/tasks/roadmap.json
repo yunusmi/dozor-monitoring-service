@@ -17674,14 +17674,16 @@
         "apps/web/src/app/public.ts",
         "infra/agent/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "with one configured region nothing asks the user to pick a region and the API assigns it",
         "with two or more the current behaviour stays",
         "existing companies keep their region",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "94e4b5ef single region defaults, API 6 web 279 agent 41 passed, mobile builds pending"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -17724,7 +17726,7 @@
         "packages/openapi/package.json",
         "packages/ui/package.json"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "README no longer says closed source",
         "English first with a Russian section or file",
@@ -17733,7 +17735,9 @@
         "LICENSE is MIT (owner, 2026-12-24), package.json license fields match",
         "a report of the history audit (no secrets in any commit, or the list to purge) before going public"
       ],
-      "evidence": [],
+      "evidence": [
+        "d79dfe33 MIT and contributor docs, audit found 45 test matches requiring triage, keep private"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -17755,14 +17759,16 @@
         "infra/prod/site/**",
         "apps/web/src/app/shell/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "docs pages reachable on docs.dozor.run and linked from the landing and the panel",
         "install/config/upgrade/backup/agent pages written from infra/prod README and the environment example (no secret values)",
         "a static build and a documented way to host it",
         "tests of links"
       ],
-      "evidence": [],
+      "evidence": [
+        "1ca408a2 RU/EN static docs 16 pages, site 24 shell 48 tests passed, DNS and publication pending"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -17784,7 +17790,7 @@
         "infra/prod/dozor.sh",
         "infra/prod/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "POSIX sh",
         "downloads a pinned release with checksum verification",
@@ -17793,7 +17799,9 @@
         "shellcheck-clean",
         "tests with a fake docker"
       ],
-      "evidence": [],
+      "evidence": [
+        "cb777898 a173d7e8 61a376e6 pinned installer fake Docker tests passed, ShellCheck and hosting pending"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -17818,7 +17826,7 @@
         "apps/web/src/app/App.tsx",
         "apps/web/src/app/app.css"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a separate demo build target",
         "the production build guard stays (a production build never carries the fake session)",
@@ -17827,7 +17835,9 @@
         "documented hosting on demo.dozor.run",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "fba14679 isolated demo and production builds, 19 tests passed, Edge smoke zero API calls, publication pending"
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -18676,13 +18686,15 @@
         "packages/contracts/src/admin/**",
         "apps/admin/src/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "routes and fields in contracts + api",
         "panel shows names instead of UUIDs",
         "tests"
       ],
-      "evidence": [],
+      "evidence": [
+        "65f4b225 operator audit, labels and region totals, API 45 panel 140 passed, SQL guard passed, DB integration pending. Regional deliveries unavailable."
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,

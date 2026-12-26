@@ -1,6 +1,40 @@
 # Status
 
-## 2026-12-24 evening (read this first)
+## 2026-12-26 | Production and local follow-up
+
+**Live** ? v0.1.0-rc3, origin/main a95035d9. T-474, T-478, T-481, T-483, T-487 and T-492 are VERIFIED.
+CI 51610784480 and release images 51610790572 passed. The deployment changed DOZOR_VERSION only.
+Pull, up, smoke and public checks of the panel, site, favicon and mail logo passed.
+
+**Local only** ? feat/post-rc3-integration in the T-459 worktree. Independent code reviews covered all twelve items.
+No second release or DNS change. Read this section before the historical notes below.
+
+| Task | Local implementation and checks | Remaining work |
+| --- | --- | --- |
+| T-459 | 5de851d5, 6c575f26. packages/contracts/src/common/regions.ts:5, infra/prod/README.md:61, Android build.gradle.kts:32 and Pairing.kt:125. One hosted endpoint. Go tests passed. | The Android host is pinned at build time. M1 still needs user entry with credentials, queues and background requests bound to the chosen origin. Test iOS on macOS. |
+| T-463 | 94e4b5ef, 6a2c0ef7. apps/api/src/modules/orgs/regions.ts:7 assigns the single region. API 6, web 279 and agent 41 tests passed. | Source builds support multiple regions. Stock Docker defaults to ru. Forward DOZOR_REGIONS in infra/prod/compose.yml:221 and the matching Vite build argument in infra/prod/Dockerfile:30 and dozor.sh for customized builds. |
+| T-464 | d79dfe33. LICENSE:1 and docs/open-source/README.md:7. The redacted scan of df788811 covered 4,262 commits and 36,940 objects. | Keep private. 45 matches still need classification, 74 binary bodies skipped. Rescan the final publication candidate. |
+| T-465 | 1ca408a2. infra/prod/site/split.mjs:1. Built 16 pages. Site 24 and shell 48 tests passed. | Publish and verify docs.dozor.run. |
+| T-466 | cb777898, a173d7e8, 61a376e6, 54ea29df. infra/install/install.sh:29 and test.sh:36. ShellCheck 0.12.0 and stub Docker tests passed including checksum failure and reruns. | Publish get.dozor.run, archive and agent instructions. Check image availability and rehearse a fresh install. |
+| T-467 | fba14679. apps/web/src/app/demo/static.tsx:27, offline.ts:1. 19 tests, production and demo builds, Edge smoke passed. | Publish isolated assets on demo.dozor.run. |
+| T-468 | c465aaba, 938edd3f. rules.controller.ts:48,63. 205 targeted, 13 DB and 27 menu tests passed. | menu.test.tsx is an integration correction covered by the combined scope only. |
+| T-470 | 5376d5e4, 9a3225b1, c4315a78. services/dependents.ts:14 and graph/source.ts:54 hide inaccessible endpoints. 19 web, 27 API, 45 DB and 467 contract tests passed. | Keep the regression tests for restricted members. |
+| T-480 | b6cef492, f48fd058. infra/prod/shared/Caddyfile:30 trusts only 172.29.74.2/32. Static checks passed. Companion server-infra branch feat/T-480-dozor-edge at 32fddac passed Compose config validation. | Coordinate both repos. Update server-infra first, pull on server, validate nginx and plan shared network cutover before enabling Caddy trust. Nothing applied live. |
+| T-488 | a2671a2b. admin/controller.ts:50 and RegionsPage.tsx:53. Regional check load is available. | No probe heartbeat registry yet. |
+| T-489 | 894df7b4. admin/controller.ts:67. Audited read-only limits and total check counts. | Unverified-domain usage unknown for nonzero totals. |
+| T-490 | 65f4b225. admin/activity.ts:14, admin/companies.ts:46,104 and AuditPage.tsx:7. 45 API and 140 panel tests passed. | Regional delivery counts unavailable. The region filter scans the aggregate in pages. Run admin.integration.ts:201-252 on the isolated stand when running. |
+
+**Verification** ? 12b31427 is the local integration head. All 204 changed paths are covered by the combined task scopes.
+At df788811 Turbo passed 45/45 (including 3,128 web and 2,085 API tests). Tracker validation, E2E formatting,
+Go vet and tests, and static server tests passed. The full gate is RED solely because .claude/harness.config.json
+has no coverage rule for LICENSE and infra/install/{agent,install.sh,test.sh}. Add real checks before marking VERIFIED.
+The MIT text and agent command were reviewed manually. Only the orgs README and installer test changed after that run.
+ShellCheck and the installer tests passed again at 12b31427, as did git diff --check and tracker validation.
+Individual check-diff against main includes inherited work on stacked branches. T-463 and T-466 passed against their own bases.
+Android Gradle 8.13 passed 785 demo and 705 live debug unit tests and assembled both debug APKs.
+iOS, production images, full E2E and the new admin DB tests remain unverified. The local stand was off and was left off.
+
+## 2026-12-24 evening (historical)
 - **Production is live** on the shared VPS: https://app.dozor.run, https://dozor.run (landing), status.dozor.run/<slug>; images
   v0.1.0-rc2, smoke passed. T-482 (max_connections 100) and T-484 (landing on dozor.run, www 301) are VERIFIED.
 - **Verified today:** T-475, T-473, T-479, T-476, T-178, T-469, T-207, T-482, T-484, T-486, T-485, T-477.

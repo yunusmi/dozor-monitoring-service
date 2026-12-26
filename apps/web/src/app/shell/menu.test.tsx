@@ -111,7 +111,7 @@ describe('the menu of the handoff on the real features', () => {
   it('the exact menus per role and scope (pinned: a change of the access of any feature shows up here)', () => {
     const LIMITED_APP = APP_MENU_RU.filter((l) => l !== 'Агенты');
     const VIEWER_SETTINGS = ['Все проверки', 'Правила алертов', 'Уведомления', 'Участники и роли', 'Окружения и интеграции', 'Компания'];
-    const LIMITED_SETTINGS = ['Все проверки', 'Компания'];
+    const LIMITED_SETTINGS = ['Все проверки', 'Правила алертов', 'Компания'];
     const expected: readonly (readonly [string, boolean, readonly string[], readonly string[]])[] = [
       ['owner', true, APP_MENU_RU, SETTINGS_MENU_RU],
       ['admin', true, APP_MENU_RU, SETTINGS_MENU_RU],

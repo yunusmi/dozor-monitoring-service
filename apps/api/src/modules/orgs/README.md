@@ -144,7 +144,11 @@ Tests: `pnpm --filter @dozor/api exec vitest run src/modules/orgs` (unit) and, w
 ## Company storage (T-463)
 
 The hosted deployment assigns the only region on creation. The wire code defaults to `ru` and is not a storage-location claim.
-A self-hosted API can set `DOZOR_REGIONS=eu` or `DOZOR_REGIONS=ru,eu`. Build the web panel with
+When running from source, a self-hosted API can set `DOZOR_REGIONS=eu` or `DOZOR_REGIONS=ru,eu`. Build the web panel with
 `VITE_DOZOR_REGIONS` set to the same list. With one entry the API assigns that entry even for older clients that still send
 a picker value. With several entries a valid explicit choice is required. Existing records keep their immutable region.
 This setting is independent of the locations used for monitoring checks.
+
+The stock Docker deployment uses the single default region. Its Compose file does not forward `DOZOR_REGIONS` to the API,
+and the prebuilt panel cannot read runtime overrides. For a different configuration, build the panel from source
+with the matching list and pass that list to the API process. Changing only the deployment environment file has no effect.

@@ -273,6 +273,7 @@
 | T-463 | Single production region (owner decision 2026-12-24): production runs one region; sign-up, company settings and clients do not offer a region choice when one region is configured; self-hosters may co… | implementer | T-459 | 🔍 IN_REVIEW | 94e4b5ef single region defaults, API 6 web 279 agent 41 passed, mobile builds pending |  |
 | T-464 | Open-source repository (owner decision 2026-12-24, after the deploy): README in English first (what, screenshots, quick start, self-hosting, links to docs.dozor.run), CONTRIBUTING, CODE_OF_CONDUCT, S… | implementer | T-459 | ⛔ BLOCKED | d79dfe33 MIT and contributor docs, audit found 45 test matches requiring triage, keep private | Private triage of test matches, distribution rights and publication decision pending. Redacted audit in 8d5b19f6. |
 | T-491 | iOS widgets and Live Activity still show the old eye.fill brand (found during T-486): WidgetViews.swift:16,109 and IncidentLiveActivityWidget.swift:158 LiveMark; the extensions need their own asset c… | mobile |  | ⬜ TODO |  |  |
+| T-494 | Resolve remaining migration tool advisories from T-493 | codex |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

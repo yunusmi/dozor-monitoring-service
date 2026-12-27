@@ -18920,6 +18920,32 @@
         "skipped": [],
         "at": "2026-12-27T17:00:11.393Z"
       }
+    },
+    {
+      "id": "T-494",
+      "phase": 1,
+      "priority": "P1",
+      "title": "Resolve remaining migration tool advisories from T-493",
+      "agent": "codex",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "package.json",
+        "pnpm-lock.yaml",
+        "docs/open-source/dependencies.test.mjs"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "pnpm audit clean",
+        "frozen install",
+        "Sequelize migration tests and CLI compatibility"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "codex",
+      "claimedAt": "2026-12-27T17:02:41.167Z"
     }
   ]
 }

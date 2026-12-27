@@ -287,7 +287,7 @@ func (a *fakeAPI) createCheck(w http.ResponseWriter, serviceID string, body map[
 			writeError(w, 400, "validation_failed", "required", "body.run_from")
 			return
 		}
-		for k, v := range map[string]any{"interval_s": 30, "timeout_ms": 5000, "flap_n": 2, "flap_m": 3, "min_locations": 2} {
+		for k, v := range map[string]any{"interval_s": 30, "timeout_ms": 5000, "flap_n": 2, "flap_m": 3, "min_locations": 1} {
 			c[k] = v
 		}
 	}

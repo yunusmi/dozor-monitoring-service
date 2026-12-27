@@ -40,7 +40,7 @@ func TestAnHTTPCheckIsCreatedWithTheDefaultsOfTheAPIAndConverges(t *testing.T) {
 		t.Fatal("env_ids must be sent")
 	}
 	state := goValue(inst.state).(map[string]any)
-	if state["interval_s"] != int64(30) || state["timeout_ms"] != int64(5000) || state["severity"] != "critical" || state["flap_n"] != int64(2) || state["flap_m"] != int64(3) || state["min_locations"] != int64(2) {
+	if state["interval_s"] != int64(30) || state["timeout_ms"] != int64(5000) || state["severity"] != "critical" || state["flap_n"] != int64(2) || state["flap_m"] != int64(3) || state["min_locations"] != int64(1) {
 		t.Fatalf("defaults of the API not in the state: %v", state)
 	}
 	if state["config"] != config["config"] || state["env_ids"] != nil {

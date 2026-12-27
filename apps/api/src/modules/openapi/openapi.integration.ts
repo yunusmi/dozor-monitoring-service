@@ -182,7 +182,7 @@ describe('the wire format of the Terraform provider against the real API', () =>
       run_from: ['fra', 'hel'],
     });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
-    expect(created.body).toMatchObject({ kind: 'http', service_id: serviceId, env_ids: null, interval_s: 30, timeout_ms: 5000, severity: 'critical', flap_n: 2, flap_m: 3, min_locations: 2 });
+    expect(created.body).toMatchObject({ kind: 'http', service_id: serviceId, env_ids: null, interval_s: 30, timeout_ms: 5000, severity: 'critical', flap_n: 2, flap_m: 3, min_locations: 1 });
     const checkId = String(created.body['id']);
     expect((await provider('GET', '/checks/{id}', { id: checkId })).body).toEqual(created.body);
 
@@ -199,7 +199,7 @@ describe('the wire format of the Terraform provider against the real API', () =>
       min_locations: 2,
     });
     expect(changed.status, JSON.stringify(changed.body)).toBe(200);
-    expect(changed.body).toMatchObject({ interval_s: 60, severity: 'warning', env_ids: [company.envId], config: { method: 'HEAD' } });
+    expect(changed.body).toMatchObject({ interval_s: 60, severity: 'warning', min_locations: 2, env_ids: [company.envId], config: { method: 'HEAD' } });
 
     const heartbeat = await provider('POST', '/services/{id}/checks', { id: serviceId }, { kind: 'heartbeat', config: { cron: '0 3 * * *', tz: 'Europe/Moscow' }, env_ids: null });
     expect(heartbeat.status, JSON.stringify(heartbeat.body)).toBe(201);

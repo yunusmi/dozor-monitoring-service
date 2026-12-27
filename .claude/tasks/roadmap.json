@@ -17759,7 +17759,7 @@
         "infra/prod/site/**",
         "apps/web/src/app/shell/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "docs pages reachable on docs.dozor.run and linked from the landing and the panel",
         "install/config/upgrade/backup/agent pages written from infra/prod README and the environment example (no secret values)",
@@ -17767,13 +17767,25 @@
         "tests of links"
       ],
       "evidence": [
-        "1ca408a2 RU/EN static docs 16 pages, site 24 shell 48 tests passed, DNS and publication pending"
+        "1ca408a2 RU/EN static docs 16 pages, site 24 shell 48 tests passed, DNS and publication pending",
+        "rc5 d1816af3. Gate vs rc4 GREEN (75 paths, 45/45, production Compose manual), CI 52087746597, images 52090965280 and final delta gate GREEN. 16 pages including 14 guides, 364 links/assets and anchors checked. RU/EN landing and panel links tested. Public HTTPS and server smoke passed."
       ],
-      "review": null,
+      "review": "review_site accepted static docs and separation, production rechecked after TLS deployment.",
       "blockers": [],
       "retries": 0,
       "claimedBy": "Codex",
-      "claimedAt": "2026-12-25T09:29:14.407Z"
+      "claimedAt": "2026-12-25T09:29:14.407Z",
+      "verification": {
+        "gate": {
+          "fingerprint": "f9e3ac058c89a1524501e7e95fa59ba99d0416eb805fb1718ea5bfc27baaece9",
+          "head": null,
+          "at": "2026-12-27T09:54:05.980Z"
+        },
+        "waived": null,
+        "review": "review_site accepted static docs and separation, production rechecked after TLS deployment.",
+        "skipped": [],
+        "at": "2026-12-27T09:59:33.655Z"
+      }
     },
     {
       "id": "T-466",
@@ -17790,7 +17802,7 @@
         "infra/prod/dozor.sh",
         "infra/prod/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "POSIX sh",
         "downloads a pinned release with checksum verification",
@@ -17800,13 +17812,25 @@
         "tests with a fake docker"
       ],
       "evidence": [
-        "cb777898 a173d7e8 61a376e6 pinned installer fake Docker tests passed, ShellCheck and hosting pending"
+        "cb777898 a173d7e8 61a376e6 pinned installer fake Docker tests passed, ShellCheck and hosting pending",
+        "rc5 d1816af3. Gate vs rc4 GREEN (75 paths, 45/45, production Compose manual), CI 52087746597, images 52090965280 and final delta gate GREEN. Private GHCR required. ShellCheck and fake Docker reruns, real Compose config and publicly downloaded SHA-256 verified. rc4 standalone archive contains 17 files and LICENSE. No full fresh VM install."
       ],
-      "review": null,
+      "review": "review_site second review accepted d1816af3 reduced archive, license and registry notice.",
       "blockers": [],
       "retries": 0,
       "claimedBy": "Codex",
-      "claimedAt": "2026-12-25T09:29:14.543Z"
+      "claimedAt": "2026-12-25T09:29:14.543Z",
+      "verification": {
+        "gate": {
+          "fingerprint": "f9e3ac058c89a1524501e7e95fa59ba99d0416eb805fb1718ea5bfc27baaece9",
+          "head": null,
+          "at": "2026-12-27T09:54:05.980Z"
+        },
+        "waived": null,
+        "review": "review_site second review accepted d1816af3 reduced archive, license and registry notice.",
+        "skipped": [],
+        "at": "2026-12-27T09:59:34.480Z"
+      }
     },
     {
       "id": "T-467",
@@ -17826,7 +17850,7 @@
         "apps/web/src/app/App.tsx",
         "apps/web/src/app/app.css"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "a separate demo build target",
         "the production build guard stays (a production build never carries the fake session)",
@@ -17836,13 +17860,25 @@
         "tests"
       ],
       "evidence": [
-        "fba14679 isolated demo and production builds, 19 tests passed, Edge smoke zero API calls, publication pending"
+        "fba14679 isolated demo and production builds, 19 tests passed, Edge smoke zero API calls, publication pending",
+        "rc5 d1816af3. Gate vs rc4 GREEN (75 paths, 45/45, production Compose manual), CI 52087746597, images 52090965280 and final delta gate GREEN. Isolated Vite build, Edge overview and incidents without API requests. HTTPS route works, server refuses API requests."
       ],
-      "review": null,
+      "review": "review_site accepted separate entry, banner and offline policy.",
       "blockers": [],
       "retries": 0,
       "claimedBy": "Codex",
-      "claimedAt": "2026-12-25T09:29:14.695Z"
+      "claimedAt": "2026-12-25T09:29:14.695Z",
+      "verification": {
+        "gate": {
+          "fingerprint": "f9e3ac058c89a1524501e7e95fa59ba99d0416eb805fb1718ea5bfc27baaece9",
+          "head": null,
+          "at": "2026-12-27T09:54:05.980Z"
+        },
+        "waived": null,
+        "review": "review_site accepted separate entry, banner and offline policy.",
+        "skipped": [],
+        "at": "2026-12-27T09:59:35.292Z"
+      }
     },
     {
       "id": "T-468",
@@ -18334,20 +18370,32 @@
         "infra/prod/shared/trust.test.mjs",
         "infra/prod/shared/nginx/dozor.conf"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "only infra-nginx is trusted for X-Forwarded-For",
         "server-infra change agreed with the owner",
         "README updated"
       ],
       "evidence": [
-        "Targeted checks passed; integrated gate and review pending."
+        "Targeted checks passed; integrated gate and review pending.",
+        "rc5 d1816af3. Gate vs rc4 GREEN (75 paths, 45/45, production Compose manual), CI 52087746597, images 52090965280 and final delta gate GREEN. server-infra 5f5b443, git pull --ff-only on VPS. Temporary nginx -t and Caddy validation passed. Only nginx and Dozor proxy share infra-dozor, peer pinned to 172.29.74.2/32. Neighbor HTTP checks unchanged."
       ],
-      "review": null,
+      "review": "review_access accepted network boundary, HSTS and runbook encoding corrected.",
       "blockers": [],
       "retries": 0,
       "claimedBy": "Codex",
-      "claimedAt": "2026-12-24T15:13:01.266Z"
+      "claimedAt": "2026-12-24T15:13:01.266Z",
+      "verification": {
+        "gate": {
+          "fingerprint": "f9e3ac058c89a1524501e7e95fa59ba99d0416eb805fb1718ea5bfc27baaece9",
+          "head": null,
+          "at": "2026-12-27T09:54:05.980Z"
+        },
+        "waived": null,
+        "review": "review_access accepted network boundary, HSTS and runbook encoding corrected.",
+        "skipped": [],
+        "at": "2026-12-27T09:59:36.093Z"
+      }
     },
     {
       "id": "T-481",

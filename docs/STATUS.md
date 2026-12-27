@@ -1,5 +1,33 @@
 # Status
 
+## 2026-12-27 | Production rc5
+
+Live v0.1.0-rc5 at d1816af3. CI 52087746597, Harness 52087746531 and Release images 52090965280 passed.
+The full local gate versus rc4 passed 45/45 Turbo tasks across 75 changed paths, including 3,128 web tests.
+Harness, license, installer and static checks passed. Production Compose is a manual gate item.
+Pull, up, smoke and post-deploy checks passed for API, worker, panel, status and landing. No migrations.
+The previous application image tag is v0.1.0-rc4. The optional operator profile remains off.
+
+- T-465 VERIFIED. infra/prod/site/verify.mjs checks the split build. Two landing pages, 14 documentation pages,
+  364 local links, anchors and assets checked. Both live landing languages link to https://docs.dozor.run/.
+- T-466 VERIFIED. https://get.dozor.run/ serves install.sh, /agent the plain text agent guide.
+  The public standalone archive /releases/v0.1.0-rc4.tar is intentionally pinned to rc4. SHA-256
+  a5fb72d412d029f991dac37c558cd46a5d76f8bfd3a57735290faa7780bd862e. Built by infra/install/bundle.mjs
+  from 17 selected runtime files plus LICENSE. Private GHCR pull rights are required. ShellCheck,
+  fake Docker reruns, actual Compose config and all three public download hashes passed. No clean VM install tested.
+- T-467 VERIFIED. https://demo.dozor.run/ is a static build. Local Edge rendered overview and incidents without API
+  traffic. The public deep link works and /api/v1/me returns 404. See infra/prod/demo/README.md.
+- T-480 VERIFIED. server-infra main 5f5b443, delivered to /opt/server-infra by git pull --ff-only from a verified Git
+  bundle since the VPS could not fetch GitHub. Dozor has no Git checkout on the VPS. Only the three shared config
+  files from git archive were installed. Read-only static mount /opt/dozor-public/current points to releases/d1816af3.
+  The rollout directory /opt/dozor-rollout-d1816af3/old holds the previous configs. Only infra-nginx (.2) and
+  dozor-proxy (.3) use infra-dozor (172.29.74.0/29). Caddy trusts .2/32. Temporary nginx -t, staged HTTPS tests,
+  Caddy validation, live health and five neighbouring site checks passed. Reload only via scripts/nginx-reload.sh.
+- T-464 remains IN_REVIEW. Keep the repo private. The redacted scan of d1816af3 returned 45 matches and no restricted
+  paths in 4,248 commits and 36,901 objects. 74 binary bodies were skipped. Triage before any public release.
+- Still open from rc4 are Android M1 (T-459) and Docker multi-region overrides (T-463). Review the existing dependency
+  audit findings separately. The rc4 section below is historical.
+
 ## 2026-12-27 | Production rc4
 
 Live version v0.1.0-rc4 at 75d98124 on origin/main. CI 52077187344, Harness 52077187453 and Release images 52079622211 passed.

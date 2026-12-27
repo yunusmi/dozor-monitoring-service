@@ -272,10 +272,6 @@
 | T-459 | Production domain dozor.run and ONE production API host (owner decisions 2026-12-24): app.dozor.run serves panel, API, WebSocket and agents; ru./eu. hosts dropped; status., docs., get., demo. names; … | implementer | T-197 | ⚙️ CONFIGURED | 5de851d5 6c575f26 domains and release host pinned. 419 targeted tests and Go tests pass. Android Gradle mismatch, iOS unavailable, Android own host via build setting only; interactive self-hosted sel… |  |
 | T-463 | Single production region (owner decision 2026-12-24): production runs one region; sign-up, company settings and clients do not offer a region choice when one region is configured; self-hosters may co… | implementer | T-459 | 🔍 IN_REVIEW | 94e4b5ef single region defaults, API 6 web 279 agent 41 passed, mobile builds pending |  |
 | T-464 | Open-source repository (owner decision 2026-12-24, after the deploy): README in English first (what, screenshots, quick start, self-hosting, links to docs.dozor.run), CONTRIBUTING, CODE_OF_CONDUCT, S… | implementer | T-459 | 🔍 IN_REVIEW | d79dfe33 MIT and contributor docs, audit found 45 test matches requiring triage, keep private |  |
-| T-465 | Docs at docs.dozor.run and landing at dozor.run (owner decision 2026-12-24): the site build serves landing on the root host and documentation on docs.dozor.run; self-hosting docs: install, configurat… | frontend | T-459 | 🔍 IN_REVIEW | 1ca408a2 RU/EN static docs 16 pages, site 24 shell 48 tests passed, DNS and publication pending |  |
-| T-466 | Install command at get.dozor.run (owner decision 2026-12-24): curl -fsSL https://get.dozor.run \| sh installs a self-hosted Dozor (pinned release, checksums, generated secrets, docker compose up) and… | backend | T-459 | 🔍 IN_REVIEW | cb777898 a173d7e8 61a376e6 pinned installer fake Docker tests passed, ShellCheck and hosting pending |  |
-| T-467 | Public demo at demo.dozor.run (owner: only if cheap): a static build of the panel in the existing demo mode (fake data, no API, no sign-in), clearly marked as a demo, that can never reach a real API | frontend | T-459 | 🔍 IN_REVIEW | fba14679 isolated demo and production builds, 19 tests passed, Edge smoke zero API calls, publication pending |  |
-| T-480 | Dozor proxy trusts all of infra-edge for the client address (found during T-476 review): a neighbour container on the shared server can set X-Forwarded-For for rate limits and audit; give Dozor its o… | backend | T-476 | 🔍 IN_REVIEW | Targeted checks passed; integrated gate and review pending. |  |
 | T-491 | iOS widgets and Live Activity still show the old eye.fill brand (found during T-486): WidgetViews.swift:16,109 and IncidentLiveActivityWidget.swift:158 LiveMark; the extensions need their own asset c… | mobile |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
@@ -405,7 +401,7 @@
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 138 — `tasks.mjs render --scope all`
+Closed: 142 — `tasks.mjs render --scope all`
 
 ## Open questions
 

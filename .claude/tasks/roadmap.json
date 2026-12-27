@@ -18893,19 +18893,33 @@
         "pnpm-lock.yaml",
         "docs/open-source/dependencies.test.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "production audit clean",
         "frozen lock install",
         "site and status build and tests",
         "transitive compatibility tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "337fc7c2 locked install, 0 prod advisories, both Astro builds, 364 links, 3 compatibility tests and gate GREEN 45/45",
+        "337fc7c2 frozen install and prod audit zero, gate 45/45, check-diff OK, 3 targeted tests, both builds and 364 links verified"
+      ],
+      "review": "review_site accepted, SVGO group selector behaviour reproduced identically before and after the upgrade",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2026-12-27T16:44:25.302Z"
+      "claimedAt": "2026-12-27T16:44:25.302Z",
+      "verification": {
+        "gate": {
+          "fingerprint": "c708e8bed4bea60b5d44ff1c392aca7f6ce5f531141063b9d5ed5f8f9f662c1b",
+          "head": null,
+          "at": "2026-12-27T17:00:00.381Z"
+        },
+        "waived": null,
+        "review": "review_site accepted, SVGO group selector behaviour reproduced identically before and after the upgrade",
+        "skipped": [],
+        "at": "2026-12-27T17:00:11.393Z"
+      }
     }
   ]
 }

@@ -274,6 +274,7 @@
 | T-464 | Open-source repository (owner decision 2026-12-24, after the deploy): README in English first (what, screenshots, quick start, self-hosting, links to docs.dozor.run), CONTRIBUTING, CODE_OF_CONDUCT, S… | implementer | T-459 | ⛔ BLOCKED | d79dfe33 MIT and contributor docs, audit found 45 test matches requiring triage, keep private | Private triage of test matches, distribution rights and publication decision pending. Redacted audit in 8d5b19f6. |
 | T-491 | iOS widgets and Live Activity still show the old eye.fill brand (found during T-486): WidgetViews.swift:16,109 and IncidentLiveActivityWidget.swift:158 LiveMark; the extensions need their own asset c… | mobile |  | ⬜ TODO |  |  |
 | T-494 | Resolve remaining migration tool advisories from T-493 | codex |  | 🟡 IN_PROGRESS |  |  |
+| T-495 | Prevent a Timescale refresh deadlock during repeated aggregate migration rollbacks | codex |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

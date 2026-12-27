@@ -18946,6 +18946,32 @@
       "retries": 0,
       "claimedBy": "codex",
       "claimedAt": "2026-12-27T17:02:41.167Z"
+    },
+    {
+      "id": "T-495",
+      "phase": 1,
+      "priority": "P1",
+      "title": "Prevent a Timescale refresh deadlock during repeated aggregate migration rollbacks",
+      "agent": "codex",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/database/src/client/integration/migrations.integration.ts",
+        "packages/database/src/client/integration/support.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "Reproduce DROP VIEW versus policy_refresh_continuous_aggregate on disposable slots",
+        "preserve errors and restore both slots after a failed undo",
+        "two full migration runs with background workers enabled and no skipped tests",
+        "document real rollback implications without changing released SQL"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "codex",
+      "claimedAt": "2026-12-27T20:25:28.049Z"
     }
   ]
 }

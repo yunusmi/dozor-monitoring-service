@@ -25,3 +25,15 @@ for (const app of ['site', 'status']) {
     assert.doesNotMatch(paths[1], /fill/);
   });
 }
+
+test('migration CLI formatter resolves globs and scoped editor settings', () => {
+  const cli = createRequire(workspace('packages/database').resolve('sequelize-cli/package.json'));
+  const formatter = createRequire(cli.resolve('js-beautify'));
+  const glob = formatter('glob');
+  assert.equal(glob.hasMagic('*.mjs'), true);
+  assert.deepEqual(glob.globSync('dependencies.*.mjs', { cwd: import.meta.dirname }), ['dependencies.test.mjs']);
+  const settings = formatter('editorconfig').parseFromFilesSync(import.meta.filename, [
+    { name: import.meta.dirname + '/.editorconfig', contents: Buffer.from('root = true\n[*.mjs]\nindent_size = 2\n') },
+  ]);
+  assert.equal(settings.indent_size, 2);
+});

@@ -37,7 +37,9 @@
     "overrides": {
       "sequelize@6.37.8>uuid": "11.1.1",
       "svgo@4.1.0>css-select": "7.0.0",
-      "svgo@4.1.0>css-what": "8.1.0"
+      "svgo@4.1.0>css-what": "8.1.0",
+      "js-beautify@1.15.4>glob": "14.0.6",
+      "editorconfig@1.0.7>minimatch": "11.0.10"
     }
   }
 }

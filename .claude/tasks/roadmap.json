@@ -17726,7 +17726,7 @@
         "packages/openapi/package.json",
         "packages/ui/package.json"
       ],
-      "status": "IN_REVIEW",
+      "status": "BLOCKED",
       "acceptance": [
         "README no longer says closed source",
         "English first with a Russian section or file",
@@ -17739,7 +17739,9 @@
         "d79dfe33 MIT and contributor docs, audit found 45 test matches requiring triage, keep private"
       ],
       "review": null,
-      "blockers": [],
+      "blockers": [
+        "Private triage of test matches, distribution rights and publication decision pending. Redacted audit in 8d5b19f6."
+      ],
       "retries": 0,
       "claimedBy": "Codex",
       "claimedAt": "2026-12-25T09:29:14.252Z"
@@ -18875,6 +18877,35 @@
         ],
         "at": "2026-12-24T15:03:40.060Z"
       }
+    },
+    {
+      "id": "T-493",
+      "phase": 1,
+      "priority": "P1",
+      "title": "Resolve production dependency advisories from T-464 and verify compatibility",
+      "agent": "codex",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "package.json",
+        "apps/site/package.json",
+        "apps/status/package.json",
+        "pnpm-lock.yaml",
+        "docs/open-source/dependencies.test.mjs"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "production audit clean",
+        "frozen lock install",
+        "site and status build and tests",
+        "transitive compatibility tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "codex",
+      "claimedAt": "2026-12-27T16:44:25.302Z"
     }
   ]
 }

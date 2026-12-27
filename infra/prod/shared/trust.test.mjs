@@ -13,3 +13,34 @@ test('only the pinned infra-nginx peer supplies a forwarded address', () => {
   assert.match(compose, /edge:\s+external: true\s+name: infra-dozor\s*$/);
   assert.doesNotMatch(compose, /infra-edge|DOZOR_EDGE_TRUSTED_CIDR/);
 });
+
+test('documentation and demo use separate TLS roots with no upstream or API fallback', () => {
+  const config = read('nginx/dozor.conf');
+  const blocks = config.split(/^server \{/m).slice(1);
+  for (const host of ['docs', 'demo']) {
+    const matches = blocks.filter((block) => block.includes('server_name ' + host + '.dozor.run;'));
+    assert.equal(matches.length, 1);
+    const block = matches[0];
+    assert.match(block, /listen 443 ssl;/);
+    assert.ok(block.includes('add_header Strict-Transport-Security "max-age=31536000" always;'));
+    assert.ok(block.includes('root /srv/dozor-public/current/' + host + '.dozor.run;'));
+    assert.doesNotMatch(block, /proxy_pass|fastcgi_pass|alias |autoindex on/);
+    if (host === 'demo') {
+      assert.ok(block.includes("connect-src 'none'; form-action 'none'; frame-ancestors 'none'"));
+      assert.ok(block.includes('location ~* ^/(api|ws|agent|public)(/|$) { return 404; }'));
+      assert.ok(block.includes('location / { try_files $uri /index.html; }'));
+    } else {
+      assert.ok(block.includes('try_files $uri $uri/ =404;'));
+    }
+  }
+});
+
+test('the download host never serves a fallback page as an installer', () => {
+  const block = read('nginx/dozor.conf').split('server_name get.dozor.run;')[1];
+  assert.ok(block);
+  assert.ok(block.includes('location = /agent { try_files /agent =404; }'));
+  assert.ok(block.includes('location = / { try_files /install.sh =503; }'));
+  assert.ok(block.includes('location / { return 404; }'));
+  assert.match(block, /default_type text\/plain;/);
+  assert.doesNotMatch(block, /proxy_pass|autoindex on|index\.html/);
+});

@@ -8,6 +8,7 @@
 pnpm --filter @dozor/site test
 pnpm --filter @dozor/site build
 node infra/prod/site/split.mjs ./site-release
+node infra/prod/site/verify.mjs ./site-release
 ```
 
 Последняя команда требует свободного имени каталога. Получатся два корня для статического хостинга.

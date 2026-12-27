@@ -30,7 +30,7 @@ const write = (async () => {
   child.stdin.end();
 })();
 let buffer = Buffer.alloc(0);
-let count = 0, hits = 0, binaries = 0;
+let count = 0, hits = 0, nulBodies = 0, occurrences = 0;
 for await (const chunk of child.stdout) {
   buffer = Buffer.concat([buffer,chunk]);
   while (buffer.length) {
@@ -44,9 +44,20 @@ for await (const chunk of child.stdout) {
     buffer = buffer.subarray(next);
     if (oid !== ids[count++]) throw Error('Object order mismatch');
     if (type !== 'blob' && type !== 'commit') continue;
-    if (body.includes(0)) { binaries++; continue; }
-    const text = body.toString('utf8');
+    // A NUL can be part of a source fixture. Scan embedded ASCII in binaries too.
+    const nul = body.includes(0);
+    if (nul) nulBodies++;
+    const views = [body.toString('utf8')];
+    if (nul && body.length >= 2) {
+      // Check both byte orders for UTF-16 encoded source with a byte-order mark.
+      if (body.readUInt16BE() === 0xfffe) views.push(body.subarray(2).toString('utf16le'));
+      if (body.readUInt16BE() === 0xfeff) {
+        views.push(Buffer.from(body.subarray(2, body.length - body.length % 2)).swap16().toString('utf16le'));
+      }
+    }
+    const text = views.join('\n');
     for (const [label,pattern] of rules) if (pattern.test(text)) {
+      occurrences += [...text.matchAll(new RegExp(pattern.source, 'g'))].length;
       console.log(label,oid);
       hits++;
     }
@@ -54,5 +65,5 @@ for await (const chunk of child.stdout) {
 }
 await write;
 if ((await exit)[0] !== 0 || count !== ids.length || buffer.length) throw Error('Incomplete scan');
-console.log({head,commits:git('rev-list','--count',head),objects:count,binaries,hits,restricted:objects.length-count});
+console.log({head,commits:git('rev-list','--count',head),objects:count,nulBodies,hits,occurrences,restricted:objects.length-count});
 if (hits || objects.length !== count) process.exitCode = 1;

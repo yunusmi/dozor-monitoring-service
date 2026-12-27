@@ -6,7 +6,10 @@ base=$(pwd)/infra/install
 export DOZOR_INSTALL_DIR="$tmp/home"
 export archive="$tmp/release.tar"
 export calls="$tmp/calls"
-git -c tar.umask=0022 archive --format=tar --output="$archive" 75d98124fe8692f6ad0169f06f5a91a14f3227f6 infra/prod
+node "$base/bundle.mjs" "$archive" >/dev/null
+tar -tf "$archive" > "$tmp/files"
+grep -Fxq 'infra/prod/LICENSE' "$tmp/files"
+if grep -E 'shared/|README|environment|Dockerfile|/web/' "$tmp/files"; then exit 1; fi
 cat > "$tmp/docker" <<'STUB'
 #!/bin/sh
 case " $* " in
@@ -37,6 +40,8 @@ if corrupt=yes install; then exit 1; fi
 test ! -f "$file"
 if install; then exit 1; fi
 test -f "$file"
+grep -Fq "requires GHCR read access" "$tmp/log"
+cmp "$DOZOR_INSTALL_DIR/infra/prod/LICENSE" LICENSE
 case "$(uname -s)" in MINGW*|MSYS*) ;; *) test "$(stat -c %a "$file")" = 600; test "$(stat -c %a "$DOZOR_INSTALL_DIR/infra/prod/postgres/database.sql")" = 644 ;; esac
 test "$(grep -cE '^DOZOR_.*_PASSWORD=[0-9a-f]{64}$' "$file")" = 9
 if grep -Eq '[a-f0-9]{64}|k1:active:' "$tmp/log"; then exit 1; fi

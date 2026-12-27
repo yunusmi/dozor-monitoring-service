@@ -25,9 +25,10 @@ test('the installer and release guide reference the same pinned bundle', () => {
   assert.ok(version);
   const guide = readFileSync('infra/install/README.md', 'utf8');
   assert.ok(guide.includes('/releases/' + version + '.tar'));
-  const revision = readFileSync('infra/install/test.sh', 'utf8').match(/ ([0-9a-f]{40}) infra\/prod/m)?.[1];
+  const revision = readFileSync('infra/install/bundle.mjs', 'utf8').match(/const revision = '([0-9a-f]{40})'/)?.[1];
   assert.ok(revision);
-  assert.ok(guide.includes(version + '.tar ' + revision + ' infra/prod'));
+  assert.ok(guide.includes(revision));
+  assert.ok(guide.includes('bundle.mjs ' + version + '.tar'));
 });
 
 test('installer checks the archive, protects secrets and supports reruns with fake Docker', () => {

@@ -17860,7 +17860,7 @@
         "packages/core/src/config/rbac.test.ts",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "a member limited to some environments reads the alert rules that apply to their environments (API and web)",
         "rules of other environments stay hidden",
@@ -17868,13 +17868,25 @@
         "tests"
       ],
       "evidence": [
-        "Targeted checks passed; integrated gate and review pending."
+        "Targeted checks passed; integrated gate and review pending.",
+        "rc4 75d98124, full gate GREEN vs a95035d9 (146 paths, 42/42 Turbo, mobile and compose skipped), final delta gate GREEN, 196/196 API integration tests. 90aeccf9 64fad90a. Scoped reads and updates with hidden rules preserved. Desktop and mobile Playwright settings passed."
       ],
-      "review": null,
+      "review": "review_access accepted controller and menu semantics. Integration test correction in shared menu.",
       "blockers": [],
       "retries": 0,
       "claimedBy": "Codex",
-      "claimedAt": "2026-12-24T15:13:01.141Z"
+      "claimedAt": "2026-12-24T15:13:01.141Z",
+      "verification": {
+        "gate": {
+          "fingerprint": "829b1df0abe29b513ce9df5b8543fba3cf3341ba19fd363f53937247762f9b32",
+          "head": null,
+          "at": "2026-12-27T08:03:39.208Z"
+        },
+        "waived": null,
+        "review": "review_access accepted controller and menu semantics. Integration test correction in shared menu.",
+        "skipped": [],
+        "at": "2026-12-27T08:11:31.870Z"
+      }
     },
     {
       "id": "T-469",
@@ -17936,20 +17948,32 @@
         "apps/api/src/modules/services/dependents.test.ts",
         "packages/contracts/src/actions.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "for a member limited to some environments, dependents and graph edges keep the link but show a hidden service without its name, id slug or status details",
         "full members see everything as before",
         "API and web tests"
       ],
       "evidence": [
-        "Targeted checks passed; integrated gate and review pending."
+        "Targeted checks passed; integrated gate and review pending.",
+        "rc4 75d98124, full gate GREEN vs a95035d9 (146 paths, 42/42 Turbo, mobile and compose skipped), final delta gate GREEN, 196/196 API integration tests. 3f9fbc6b 8069edee 7f38b532. Hidden edges retain visible endpoint only. DB service integration and graph tests passed."
       ],
-      "review": null,
+      "review": "review_access accepted anonymous graph and scoped dependents.",
       "blockers": [],
       "retries": 0,
       "claimedBy": "Codex",
-      "claimedAt": "2026-12-24T15:13:00.941Z"
+      "claimedAt": "2026-12-24T15:13:00.941Z",
+      "verification": {
+        "gate": {
+          "fingerprint": "829b1df0abe29b513ce9df5b8543fba3cf3341ba19fd363f53937247762f9b32",
+          "head": null,
+          "at": "2026-12-27T08:03:39.208Z"
+        },
+        "waived": null,
+        "review": "review_access accepted anonymous graph and scoped dependents.",
+        "skipped": [],
+        "at": "2026-12-27T08:11:32.549Z"
+      }
     },
     {
       "id": "T-471",
@@ -18630,20 +18654,32 @@
         "packages/contracts/src/admin/**",
         "apps/admin/src/**"
       ],
-      "status": "CONFIGURED",
+      "status": "VERIFIED",
       "acceptance": [
         "route in contracts + api with operator audit",
         "panel section reads it",
         "tests"
       ],
       "evidence": [
-        "a2671a2b 139 panel tests and 17 HTTP pass. No probe registry yet, telemetry unavailable. Integration stand offline."
+        "a2671a2b 139 panel tests and 17 HTTP pass. No probe registry yet, telemetry unavailable. Integration stand offline.",
+        "rc4 75d98124, full gate GREEN vs a95035d9 (146 paths, 42/42 Turbo, mobile and compose skipped), final delta gate GREEN, 196/196 API integration tests. 6ef181de. Audited regional loads and panel. Probes unavailable until a heartbeat registry exists."
       ],
-      "review": null,
+      "review": "review_admin accepted operator boundary and UI per tracker criteria, telemetry unavailable.",
       "blockers": [],
       "retries": 0,
       "claimedBy": "Codex",
-      "claimedAt": "2026-12-24T15:20:53.010Z"
+      "claimedAt": "2026-12-24T15:20:53.010Z",
+      "verification": {
+        "gate": {
+          "fingerprint": "829b1df0abe29b513ce9df5b8543fba3cf3341ba19fd363f53937247762f9b32",
+          "head": null,
+          "at": "2026-12-27T08:03:39.208Z"
+        },
+        "waived": null,
+        "review": "review_admin accepted operator boundary and UI per tracker criteria, telemetry unavailable.",
+        "skipped": [],
+        "at": "2026-12-27T08:11:33.264Z"
+      }
     },
     {
       "id": "T-489",
@@ -18658,20 +18694,32 @@
         "packages/contracts/src/admin/**",
         "apps/admin/src/**"
       ],
-      "status": "CONFIGURED",
+      "status": "VERIFIED",
       "acceptance": [
         "route + panel",
         "audited",
         "tests"
       ],
       "evidence": [
-        "894df7b4 139 UI and 18 HTTP checks, types lint pass. Unverified domain usage data missing. Database stand offline."
+        "894df7b4 139 UI and 18 HTTP checks, types lint pass. Unverified domain usage data missing. Database stand offline.",
+        "rc4 75d98124, full gate GREEN vs a95035d9 (146 paths, 42/42 Turbo, mobile and compose skipped), final delta gate GREEN, 196/196 API integration tests. d085890a. Audited read-only limits and usage. Nonzero totals cannot distinguish unverified domains."
       ],
-      "review": null,
+      "review": "review_admin accepted read-only aggregate and unavailable breakdown.",
       "blockers": [],
       "retries": 0,
       "claimedBy": "Codex",
-      "claimedAt": "2026-12-25T09:37:47.750Z"
+      "claimedAt": "2026-12-25T09:37:47.750Z",
+      "verification": {
+        "gate": {
+          "fingerprint": "829b1df0abe29b513ce9df5b8543fba3cf3341ba19fd363f53937247762f9b32",
+          "head": null,
+          "at": "2026-12-27T08:03:39.208Z"
+        },
+        "waived": null,
+        "review": "review_admin accepted read-only aggregate and unavailable breakdown.",
+        "skipped": [],
+        "at": "2026-12-27T08:11:33.939Z"
+      }
     },
     {
       "id": "T-490",
@@ -18686,20 +18734,32 @@
         "packages/contracts/src/admin/**",
         "apps/admin/src/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "routes and fields in contracts + api",
         "panel shows names instead of UUIDs",
         "tests"
       ],
       "evidence": [
-        "65f4b225 operator audit, labels and region totals, API 45 panel 140 passed, SQL guard passed, DB integration pending. Regional deliveries unavailable."
+        "65f4b225 operator audit, labels and region totals, API 45 panel 140 passed, SQL guard passed, DB integration pending. Regional deliveries unavailable.",
+        "rc4 75d98124, full gate GREEN vs a95035d9 (146 paths, 42/42 Turbo, mobile and compose skipped), final delta gate GREEN, 196/196 API integration tests. d7756ad9. Audit pagination, company labels and regional counts. Delivery breakdown unavailable."
       ],
-      "review": null,
+      "review": "review_admin accepted cursor and field projection. Added DB coverage passed.",
       "blockers": [],
       "retries": 0,
       "claimedBy": "Codex",
-      "claimedAt": "2026-12-25T15:50:29.206Z"
+      "claimedAt": "2026-12-25T15:50:29.206Z",
+      "verification": {
+        "gate": {
+          "fingerprint": "829b1df0abe29b513ce9df5b8543fba3cf3341ba19fd363f53937247762f9b32",
+          "head": null,
+          "at": "2026-12-27T08:03:39.208Z"
+        },
+        "waived": null,
+        "review": "review_admin accepted cursor and field projection. Added DB coverage passed.",
+        "skipped": [],
+        "at": "2026-12-27T08:11:34.614Z"
+      }
     },
     {
       "id": "T-491",

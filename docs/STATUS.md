@@ -1,5 +1,27 @@
 # Status
 
+## 2026-12-27 | Production rc4
+
+Live version v0.1.0-rc4 at 75d98124 on origin/main. CI 52077187344, Harness 52077187453 and Release images 52079622211 passed.
+Only DOZOR_VERSION changed on dozor-prod. Pull, up and smoke passed. API, worker, web, status and site run rc4.
+The optional admin profile was off and remains off. No database migrations, changes to shared infrastructure or DNS.
+External checks returned 200 for landing, panel, login and OpenAPI. Its server is https://app.dozor.run/api/v1.
+The root of status.dozor.run returned the expected 404 without a page slug. Previous image tag for rollback is v0.1.0-rc3.
+
+- T-468 90aeccf9 64fad90a and T-470 3f9fbc6b 8069edee 7f38b532 verified. Scoped rules and anonymous graph edges are live.
+- T-488 6ef181de, T-489 d085890a and T-490 d7756ad9 verified per tracker acceptance. Operator API shipped.
+  No heartbeat registry, nonzero unverified-domain breakdown or per-region delivery aggregate. The admin UI image was built only.
+- T-459 41f86cd9 d014ac1c and T-463 bc5008fb ea4a9978 shipped for the hosted service.
+  Android M1 custom host and Docker multi-region overrides remain open. No iOS testing or mobile publication in this release.
+- Corrected Terraform fake API and contract assertions for Q-20 at 75d98124. Default min_locations is 1, explicit 2 is preserved.
+- Full gate versus a95035d9 GREEN on 146 files, 42/42 Turbo, Go tests and vet, static server tests, E2E format and tracker validation.
+  Native and production Compose steps skipped by gate. Final three-file delta gate also passed. All 196 tests in 13 API integration
+  files passed in disposable slots. Seven Playwright executions passed including a desktop rerun, sign-up, company selection and
+  rule persistence on desktop and mobile. No live operator login tested. Temporary slots removed. Local dozor-dev left running.
+- Production dependency audit counted 1 low, 9 moderate and 2 high (domutils via svgo). No critical findings. No dependency changes.
+- Future work on feat/post-rc3-integration at 12b31427 includes T-464, T-465, T-466, T-467 and T-480. Select remaining changes
+  against current main. Preserve rc4 fixes. Keep repository private. See the previous checkpoint for deployment prerequisites.
+
 ## 2026-12-26 | Production and local follow-up
 
 **Live** ? v0.1.0-rc3, origin/main a95035d9. T-474, T-478, T-481, T-483, T-487 and T-492 are VERIFIED.

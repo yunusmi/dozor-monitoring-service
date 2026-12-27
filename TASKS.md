@@ -275,12 +275,7 @@
 | T-465 | Docs at docs.dozor.run and landing at dozor.run (owner decision 2026-12-24): the site build serves landing on the root host and documentation on docs.dozor.run; self-hosting docs: install, configurat… | frontend | T-459 | 🔍 IN_REVIEW | 1ca408a2 RU/EN static docs 16 pages, site 24 shell 48 tests passed, DNS and publication pending |  |
 | T-466 | Install command at get.dozor.run (owner decision 2026-12-24): curl -fsSL https://get.dozor.run \| sh installs a self-hosted Dozor (pinned release, checksums, generated secrets, docker compose up) and… | backend | T-459 | 🔍 IN_REVIEW | cb777898 a173d7e8 61a376e6 pinned installer fake Docker tests passed, ShellCheck and hosting pending |  |
 | T-467 | Public demo at demo.dozor.run (owner: only if cheap): a static build of the panel in the existing demo mode (fake data, no API, no sign-in), clearly marked as a demo, that can never reach a real API | frontend | T-459 | 🔍 IN_REVIEW | fba14679 isolated demo and production builds, 19 tests passed, Edge smoke zero API calls, publication pending |  |
-| T-468 | Limited members see the alert rules of their environments (found during T-178 analysis, Q-58 answered 2026-12-24): today they may change alert rules they cannot read | backend |  | 🔍 IN_REVIEW | Targeted checks passed; integrated gate and review pending. |  |
-| T-470 | Dependents and the service graph hide names of services outside a limited member's environments (found during T-178 analysis, Q-58 answered 2026-12-24) | backend |  | 🔍 IN_REVIEW | Targeted checks passed; integrated gate and review pending. |  |
 | T-480 | Dozor proxy trusts all of infra-edge for the client address (found during T-476 review): a neighbour container on the shared server can set X-Forwarded-For for rate limits and audit; give Dozor its o… | backend | T-476 | 🔍 IN_REVIEW | Targeted checks passed; integrated gate and review pending. |  |
-| T-488 | Admin API: regions and probes for the operator panel (found during T-207; Q5 menu 'Регионы и пробы'): GET /api/admin/v1/regions with per-region probe nodes (name, state ok/degraded/down/unknown, last… | backend |  | ⚙️ CONFIGURED | a2671a2b 139 panel tests and 17 HTTP pass. No probe registry yet, telemetry unavailable. Integration stand offline. |  |
-| T-489 | Admin API: company limits for the operator panel (found during T-207; Q5 'Абузы и лимиты'): GET (and if the spec allows PUT) /api/admin/v1/companies/{org}/limits with the BUSINESS_LOGIC 12 limits and… | backend |  | ⚙️ CONFIGURED | 894df7b4 139 UI and 18 HTTP checks, types lint pass. Unverified domain usage data missing. Database stand offline. |  |
-| T-490 | Admin API: operator audit log for the panel (found during T-207; Q5 'Аудит админов'): GET /api/admin/v1/audit?cursor&limit over operator_audit_log; panel section; also add company name/slug to signup… | backend |  | 🔍 IN_REVIEW | 65f4b225 operator audit, labels and region totals, API 45 panel 140 passed, SQL guard passed, DB integration pending. Regional deliveries unavailable. |  |
 | T-491 | iOS widgets and Live Activity still show the old eye.fill brand (found during T-486): WidgetViews.swift:16,109 and IncidentLiveActivityWidget.swift:158 LiveMark; the extensions need their own asset c… | mobile |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
@@ -410,7 +405,7 @@
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 133 — `tasks.mjs render --scope all`
+Closed: 138 — `tasks.mjs render --scope all`
 
 ## Open questions
 

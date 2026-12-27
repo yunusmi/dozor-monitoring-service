@@ -145,6 +145,33 @@
         ]
       },
       {
+        "name": "distribution: MIT license and workspace metadata",
+        "paths": [
+          "LICENSE",
+          "package.json",
+          "apps/*/package.json",
+          "packages/*/package.json",
+          "e2e/package.json",
+          "docs/open-source/license.test.mjs"
+        ],
+        "cmd": [
+          "node",
+          "--test",
+          "docs/open-source/license.test.mjs"
+        ]
+      },
+      {
+        "name": "distribution: install and agent instructions",
+        "paths": [
+          "infra/install/**"
+        ],
+        "cmd": [
+          "node",
+          "--test",
+          "infra/install/distribution.test.mjs"
+        ]
+      },
+      {
         "name": "prod: static server tests",
         "paths": [
           "infra/prod/**"

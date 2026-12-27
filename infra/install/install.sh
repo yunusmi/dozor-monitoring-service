@@ -2,8 +2,8 @@
 # Linux, Docker Compose v2. Read infra/install/README.md before running.
 set -eu
 umask 077
-version=v0.1.0-rc3
-digest=e8d2aaaa44d1035d796ec550adc88ad4a64be8b370e71ff3db8c9868289983b6
+version=v0.1.0-rc4
+digest=e1a7fea2e60c7c5d854601d21d4e0536dab140b2aa5c1bd1464b87d275cd5e2b
 root=${DOZOR_INSTALL_DIR:-"$HOME/dozor"}
 die() { printf '%s\n' "$1" >&2; exit 1; }
 case "$root" in /*) ;; *) die 'Use an absolute DOZOR_INSTALL_DIR.' ;; esac

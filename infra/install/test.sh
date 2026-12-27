@@ -6,7 +6,7 @@ base=$(pwd)/infra/install
 export DOZOR_INSTALL_DIR="$tmp/home"
 export archive="$tmp/release.tar"
 export calls="$tmp/calls"
-git -c tar.umask=0022 archive --format=tar --output="$archive" a95035d957c2560a4bc3e8e6312aea105575d769 infra/prod
+git -c tar.umask=0022 archive --format=tar --output="$archive" 75d98124fe8692f6ad0169f06f5a91a14f3227f6 infra/prod
 cat > "$tmp/docker" <<'STUB'
 #!/bin/sh
 case " $* " in

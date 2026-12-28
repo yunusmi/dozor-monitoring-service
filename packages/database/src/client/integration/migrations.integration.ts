@@ -46,6 +46,21 @@ function testMigration(file: string, steps = stepsOf(file)): ReturnType<Frame['m
   return { steps: step.steps, up: (qi) => aggregateStep(file, () => step.up(qi)), down: (qi) => aggregateStep(file, () => step.down(qi)) };
 }
 
+// An undo sequence can stop after some files are already down. Restore from SequelizeMeta
+// for the next test, but never retry the CLI undo or turn its failure into a pass.
+function rollbackSlot(database: string, undo: () => void = () => undoAll(database), migrate: () => void = () => cliOk(database, 'db:migrate')): void {
+  try {
+    undo();
+  } catch (first) {
+    try {
+      migrate();
+    } catch (second) {
+      throw new AggregateError([first, second], `${database}: rollback and recovery failed: ${messageOf(first)}`, { cause: first });
+    }
+    throw first;
+  }
+}
+
 /** A migration of the test, under a name of its own. */
 const named = (list: Steps, name = '9999-test') => frame.migration(`${name}.cjs`, list);
 /** Takes the mark of a migration of the test away, whatever became of it. */
@@ -199,7 +214,7 @@ describe.each(DATABASES.map((database) => ({ database })))('$database', ({ datab
     const relations = up1.flatMap((line) => /^relation public (\S+) /.exec(line)?.[1] ?? []);
     const declared = [ACCESS.tables, ACCESS.views ?? {}, ACCESS.sequences ?? {}].flatMap((kind) => Object.keys(kind));
     expect(relations.sort()).toEqual([...new Set([...declared, ...Object.keys(ACCESS.withoutRls)])].filter((n) => !['SequelizeMeta', 'migration_marks'].includes(n)).sort());
-    undoAll(database);
+    rollbackSlot(database);
     expect(await applied(database)).toEqual([]);
     const empty1 = await dump(database);
     await withClient('dozor_owner', async (owner) => expect((await owner.query(`SELECT to_regclass('public.migration_marks') AS t`)).rows).toEqual([{ t: null }]), database);
@@ -210,7 +225,7 @@ describe.each(DATABASES.map((database) => ({ database })))('$database', ({ datab
     cliOk(database, 'db:migrate');
     const up2 = await dump(database);
     expect(up2).toEqual(up1);
-    undoAll(database);
+    rollbackSlot(database);
     expect(await dump(database)).toEqual(empty1);
     cliOk(database, 'db:migrate');
     expect(await dump(database)).toEqual(up1);
@@ -220,7 +235,7 @@ describe.each(DATABASES.map((database) => ({ database })))('$database', ({ datab
     const full = await catalog(database);
     const levels = [full];
     while (levels.length <= migrationFiles().length) {
-      cliOk(database, 'db:migrate:undo');
+      rollbackSlot(database, () => cliOk(database, 'db:migrate:undo'));
       levels.push(await catalog(database));
     }
     // Every step changes the contents of the catalog, not just the number of its lines.
@@ -231,7 +246,7 @@ describe.each(DATABASES.map((database) => ({ database })))('$database', ({ datab
 
   it('every migration: down restores the catalog of the step before, up again gives the same catalog', async () => {
     const files = migrationFiles();
-    undoAll(database);
+    rollbackSlot(database);
     const fresh = [await catalog(database)];
     const migrations = files.map((file) => testMigration(file));
     const qi = queryInterface('dozor_owner', database);
@@ -442,6 +457,29 @@ describe('the step test itself', () => {
   });
 });
 
+describe('CLI rollback recovery', () => {
+  it('leaves a successful undo in place', () => {
+    const migrate = vi.fn();
+    rollbackSlot('slot', vi.fn(), migrate);
+    expect(migrate).not.toHaveBeenCalled();
+  });
+  it('restores a partial rollback once and keeps the original failure', () => {
+    const first = new Error('undo failed');
+    const undo = vi.fn(() => { throw first; });
+    const migrate = vi.fn();
+    expect(() => rollbackSlot('slot', undo, migrate)).toThrow(first);
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(migrate).toHaveBeenCalledTimes(1);
+  });
+  it('preserves both failures in order', () => {
+    const first = new Error('undo failed');
+    const second = new Error('recovery failed');
+    expect(() => rollbackSlot('slot', () => { throw first; }, () => { throw second; })).toThrow(
+      expect.objectContaining({ cause: first, errors: [first, second] }),
+    );
+  });
+});
+
 describe('transactional aggregate retries', () => {
   const file = '0003-98-latency-histogram-nulls.cjs';
   const deadlock = new Error('migration failed, nothing was changed (SQLSTATE 40P01)');
@@ -564,7 +602,7 @@ describe('a failed migration', () => {
   });
 
   it.each(migrationFiles())('%s failing at its last statement leaves nothing', async (file) => {
-    undoAll(MAIN);
+    rollbackSlot(MAIN);
     const files = migrationFiles();
     const left: Applied[] = [];
     await restoring(MAIN, async () => {
@@ -2690,13 +2728,13 @@ describe('seeders', () => {
 
   beforeAll(async () => {
     // Companies of other test files would make the seeder refuse (tested below): start from an empty schema.
-    undoAll(MAIN);
+    rollbackSlot(MAIN);
     cliOk(MAIN, 'db:migrate');
     app = await connect('dozor_app');
   });
   afterAll(async () => {
     await app.end();
-    undoAll(MAIN);
+    rollbackSlot(MAIN);
     cliOk(MAIN, 'db:migrate');
   });
 

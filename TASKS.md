@@ -273,8 +273,6 @@
 | T-463 | Single production region (owner decision 2026-12-24): production runs one region; sign-up, company settings and clients do not offer a region choice when one region is configured; self-hosters may co… | implementer | T-459 | 🔍 IN_REVIEW | 94e4b5ef single region defaults, API 6 web 279 agent 41 passed, mobile builds pending |  |
 | T-464 | Open-source repository (owner decision 2026-12-24, after the deploy): README in English first (what, screenshots, quick start, self-hosting, links to docs.dozor.run), CONTRIBUTING, CODE_OF_CONDUCT, S… | implementer | T-459 | ⛔ BLOCKED | d79dfe33 MIT and contributor docs, audit found 45 test matches requiring triage, keep private | Private triage of test matches, distribution rights and publication decision pending. Redacted audit in 8d5b19f6. |
 | T-491 | iOS widgets and Live Activity still show the old eye.fill brand (found during T-486): WidgetViews.swift:16,109 and IncidentLiveActivityWidget.swift:158 LiveMark; the extensions need their own asset c… | mobile |  | ⬜ TODO |  |  |
-| T-494 | Resolve remaining migration tool advisories from T-493 | codex |  | 🟡 IN_PROGRESS |  |  |
-| T-495 | Prevent a Timescale refresh deadlock during repeated aggregate migration rollbacks | codex |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 
@@ -403,7 +401,7 @@
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-122 | Production hardening after the first deploy (T-406): two regional contours, signing, Helm, CI (deploy is run by the owner) | implementer | T-120, T-121, T-406 | ⬜ TODO |  |  |
 
-Closed: 143 — `tasks.mjs render --scope all`
+Closed: 145 — `tasks.mjs render --scope all`
 
 ## Open questions
 

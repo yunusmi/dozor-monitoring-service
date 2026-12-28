@@ -1,5 +1,23 @@
 # Status
 
+## 2026-12-28 | Production rc6
+
+Live v0.1.0-rc6 at 2ec95c16. CI 52144807484, Harness 52144807441 and Release images 52273626259 passed.
+Pull, up and smoke passed. API, worker, panel, status and landing run rc6. Previous version v0.1.0-rc5.
+HTTPS checks returned 200 for landing, login, OpenAPI, docs, demo, get and get/agent. Status root returned the expected 404.
+No new migrations, shared proxy changes or Compose changes. The private standalone installer archive remains pinned to rc4.
+
+- T-493 and T-494 VERIFIED. Frozen install, four compatibility tests, both pnpm audits clean and 45/45 Turbo tasks passed.
+- T-495 VERIFIED after the tag. Test-only fixes 7e366e0c and 58d46f70. Initially 38 failures and 5 skips, then one
+  SQLSTATE 40P01 on a fresh stand. Timescale refresh and DROP VIEW can deadlock during aggregate rollback.
+  Two final runs with workers enabled passed 307/307 each. Both disposable slots ended with 76 public tables.
+  Production rollback behaviour is unchanged. For a real failed undo, inspect migration status before proceeding.
+  The test recovery helper does not run in production. No production rollback was performed.
+- T-466 local rehearsal used isolated Compose with images built from rc4 and an empty database. Smoke passed.
+  Linux rerun checked file permissions with simulated Docker. Private GHCR download was not exercised end to end.
+- Open work includes Android custom server selection, multi-region self-hosted configuration and publication review.
+  Keep the repository private. See T-464 for the audit findings.
+
 ## 2026-12-27 | Production rc5
 
 Live v0.1.0-rc5 at d1816af3. CI 52087746597, Harness 52087746531 and Release images 52090965280 passed.

@@ -18934,18 +18934,32 @@
         "pnpm-lock.yaml",
         "docs/open-source/dependencies.test.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "pnpm audit clean",
         "frozen install",
         "Sequelize migration tests and CLI compatibility"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "2ec95c16 frozen install, both audits clean, CLI compatibility 4/4, full gate 45/45, CI 52144807484. After T-495 two runs 307/307.",
+        "CI and Harness green, audit zero, two full real migration runs passed, live rc6 smoke passed."
+      ],
+      "review": "review_site accepted 2ec95c16",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2026-12-27T17:02:41.167Z"
+      "claimedAt": "2026-12-27T17:02:41.167Z",
+      "verification": {
+        "gate": {
+          "fingerprint": "c18d60c63b96f05407814e8c2c1b3d2645027094a854095ffd659402e7e91ae4",
+          "head": "58d46f701642446bf20d01efa7c16ef263b9f3ea",
+          "at": "2026-12-28T10:19:38.366Z"
+        },
+        "waived": null,
+        "review": "review_site accepted 2ec95c16",
+        "skipped": [],
+        "at": "2026-12-28T14:15:18.204Z"
+      }
     },
     {
       "id": "T-495",
@@ -18959,19 +18973,33 @@
         "packages/database/src/client/integration/migrations.integration.ts",
         "packages/database/src/client/integration/support.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "Reproduce DROP VIEW versus policy_refresh_continuous_aggregate on disposable slots",
         "preserve errors and restore both slots after a failed undo",
         "two full migration runs with background workers enabled and no skipped tests",
         "document real rollback implications without changing released SQL"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "7e366e0c 58d46f70. Two consecutive 307/307 migration runs with background workers and 76 tables per slot. Local gate 9/9.",
+        "check-diff OK, full migration integration twice green 7086s and 7295s. No changes to released SQL."
+      ],
+      "review": "review_site accepted after CLI recovery fix 58d46f70",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2026-12-27T20:25:28.049Z"
+      "claimedAt": "2026-12-27T20:25:28.049Z",
+      "verification": {
+        "gate": {
+          "fingerprint": "c18d60c63b96f05407814e8c2c1b3d2645027094a854095ffd659402e7e91ae4",
+          "head": "58d46f701642446bf20d01efa7c16ef263b9f3ea",
+          "at": "2026-12-28T10:19:38.366Z"
+        },
+        "waived": null,
+        "review": "review_site accepted after CLI recovery fix 58d46f70",
+        "skipped": [],
+        "at": "2026-12-28T14:15:17.732Z"
+      }
     }
   ]
 }

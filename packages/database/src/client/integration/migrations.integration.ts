@@ -29,6 +29,23 @@ const load = createRequire(import.meta.url);
 const frame = load(path.join(PACKAGE, 'config', 'migration.cjs')) as Frame;
 const stepsOf = (file: string) => (load(path.join(PACKAGE, 'migrations', file)) as ReturnType<Frame['migration']>).steps;
 
+// A Timescale refresh can race DROP VIEW on these two aggregate migrations. Retry the whole
+// transaction only after the migration frame confirms that PostgreSQL aborted it. Never replay a CLI batch.
+async function aggregateStep(file: string, run: () => Promise<void>): Promise<void> {
+  try {
+    await run();
+  } catch (error) {
+    if (!['0002-01-results.cjs', '0003-98-latency-histogram-nulls.cjs'].includes(file) ||
+        !(error instanceof Error) || error.message !== 'migration failed, nothing was changed (SQLSTATE 40P01)') throw error;
+    await run();
+  }
+}
+
+function testMigration(file: string, steps = stepsOf(file)): ReturnType<Frame['migration']> {
+  const step = frame.migration(file, steps);
+  return { steps: step.steps, up: (qi) => aggregateStep(file, () => step.up(qi)), down: (qi) => aggregateStep(file, () => step.down(qi)) };
+}
+
 /** A migration of the test, under a name of its own. */
 const named = (list: Steps, name = '9999-test') => frame.migration(`${name}.cjs`, list);
 /** Takes the mark of a migration of the test away, whatever became of it. */
@@ -139,7 +156,7 @@ const laterThan = (file: string): string[] => {
  * the restore: the ones after it need it.
  */
 async function withLaterTakenBack(file: string, qi: ReturnType<typeof queryInterface>, work: () => Promise<void>): Promise<void> {
-  const later = laterThan(file).map((name) => ({ name, migration: frame.migration(name, stepsOf(name)) }));
+  const later = laterThan(file).map((name) => ({ name, migration: testMigration(name) }));
   const errors: unknown[] = [];
   let taken = 0;
   try {
@@ -216,7 +233,7 @@ describe.each(DATABASES.map((database) => ({ database })))('$database', ({ datab
     const files = migrationFiles();
     undoAll(database);
     const fresh = [await catalog(database)];
-    const migrations = files.map((file) => frame.migration(file, stepsOf(file)));
+    const migrations = files.map((file) => testMigration(file));
     const qi = queryInterface('dozor_owner', database);
     // How many of the migrations are up now (the first ones): a failure of an expectation must not leave the slot half migrated.
     let top = 0;
@@ -425,6 +442,28 @@ describe('the step test itself', () => {
   });
 });
 
+describe('transactional aggregate retries', () => {
+  const file = '0003-98-latency-histogram-nulls.cjs';
+  const deadlock = new Error('migration failed, nothing was changed (SQLSTATE 40P01)');
+  it('replays a rolled back aggregate step once', async () => {
+    const run = vi.fn<() => Promise<void>>().mockRejectedValueOnce(deadlock).mockResolvedValue(undefined);
+    await aggregateStep(file, run);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+  it('reports the second failure without another retry', async () => {
+    const run = vi.fn<() => Promise<void>>().mockRejectedValue(deadlock);
+    await expect(aggregateStep(file, run)).rejects.toBe(deadlock);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+  it('keeps other errors and other migrations intact', async () => {
+    const other = new Error('SQLSTATE 40P01');
+    const run = vi.fn<() => Promise<void>>().mockRejectedValueOnce(other).mockRejectedValue(deadlock);
+    await expect(aggregateStep(file, run)).rejects.toBe(other);
+    await expect(aggregateStep('9999-test.cjs', run)).rejects.toBe(deadlock);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('the cleanup of the step test', () => {
   const SLOT = 'dozor_t000';
   const ran: string[] = [];
@@ -527,13 +566,18 @@ describe('a failed migration', () => {
   it.each(migrationFiles())('%s failing at its last statement leaves nothing', async (file) => {
     undoAll(MAIN);
     const files = migrationFiles();
-    for (const earlier of files.slice(0, files.indexOf(file))) await frame.migration(earlier, stepsOf(earlier)).up(queryInterface());
-    const before = await dump();
-    const { up } = frame.migration(file, { up: [...stepsOf(file).up, 'SELECT 1 / 0'], down: [] });
-    await expect(up(queryInterface())).rejects.toThrow(/22012/);
-    expect(await dump()).toEqual(before);
-    for (const earlier of files.slice(0, files.indexOf(file)).reverse()) await frame.migration(earlier, stepsOf(earlier)).down(queryInterface());
-    cliOk(MAIN, 'db:migrate');
+    const left: Applied[] = [];
+    await restoring(MAIN, async () => {
+      for (const earlier of files.slice(0, files.indexOf(file))) {
+        const migration = testMigration(earlier);
+        await migration.up(queryInterface());
+        left.push({ file: earlier, down: () => migration.down(queryInterface()) });
+      }
+      const before = await dump();
+      const { up } = testMigration(file, { up: [...stepsOf(file).up, 'SELECT 1 / 0'], down: [] });
+      await expect(up(queryInterface())).rejects.toThrow(/22012/);
+      expect(await dump()).toEqual(before);
+    }, () => left, () => { cliOk(MAIN, 'db:migrate'); });
   });
 
   it('a failing down leaves everything', async () => {
@@ -887,7 +931,7 @@ describe('0003-94: outbox_pending_idx holds only what the notify poll of T-287 r
 
 describe('0003-98: the latency histograms of hours and days without the results that have no latency (T-323)', () => {
   const FILE = '0003-98-latency-histogram-nulls.cjs';
-  const migration = () => frame.migration(FILE, stepsOf(FILE));
+  const migration = () => testMigration(FILE);
   const org = '00000000-0000-4000-8000-000000000323';
   /**
    * One hour of one check in two environments: one has an answer at 5000 ms and 10 timeouts, the other 9 timeouts and a no_data row and

@@ -69,10 +69,17 @@ restore() {
   fi
   # --list reads only the table of contents. Decode every block before replacing a database.
   pg_restore --file=/dev/null "$DIR/$file"
-  if [ "$target" = "$DB" ] && [ -n "$(psql -X -Atq -c "SELECT 1 FROM pg_database WHERE datname = '$DB'")" ]; then
-    # the live database is replaced: a copy of it first, so a wrong file or a failed restore is never the end of it
-    echo "backup: safety copy of $DB before the restore"
-    backup_once
+  if [ "$target" = "$DB" ]; then
+    # A connection or query failure must never be treated as an absent database.
+    exists=$(psql -X -Atq -v ON_ERROR_STOP=1 -c "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = '$DB')") || exit 1
+    case "$exists" in
+      t)
+        echo "backup: safety copy of $DB before the restore"
+        backup_once || exit 1
+        ;;
+      f) ;;
+      *) echo "backup: cannot determine whether $DB exists" >&2; exit 1 ;;
+    esac
   fi
   echo "backup: restoring $file into $target"
   psql -X -q -v ON_ERROR_STOP=1 -v target="$target" <<'SQL'

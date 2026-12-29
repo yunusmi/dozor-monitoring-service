@@ -2,7 +2,8 @@
 # Only run by rehearse.mjs inside a new container. No host paths are writable.
 set -eu
 [ "$(id -u)" = 70 ]
-[ "$PGDATA" = /tmp/rehearsal ] && [ ! -e "$PGDATA" ]
+[ "$PGDATA" = /tmp/rehearsal ]
+[ ! -e "$PGDATA" ]
 export PGUSER=postgres PGHOST=127.0.0.1 PGDATABASE=postgres
 initdb -U postgres --auth=trust --encoding=UTF8 --locale=C >/dev/null
 pg_ctl -D "$PGDATA" -l /tmp/postgres.log -o "-c shared_preload_libraries=timescaledb -c timescaledb.telemetry_level=off -k /tmp" -w start >/dev/null
@@ -43,6 +44,32 @@ reject() {
 reject "$file" dozor
 [ "$(sql -d dozor -c 'SELECT count(*) FROM probes')" = 1999 ]
 STAMP=20260101T020000Z
+
+# Neither a failed query nor a missing or unexpected answer authorises DROP.
+(
+  mkdir /tmp/probe
+  cat >/tmp/probe/psql <<'SH'
+#!/bin/sh
+case "$*" in
+  *ON_ERROR_STOP=1*"SELECT EXISTS"*) echo call >>/tmp/probe/calls; echo "$ANSWER"; exit "$STATUS" ;;
+  *) echo unexpected >>/tmp/probe/calls; exit 1 ;;
+esac
+SH
+  chmod +x /tmp/probe/psql
+  export PATH="/tmp/probe:$PATH"
+  for mode in failed empty unexpected; do
+    case "$mode" in
+      failed) export ANSWER=f STATUS=1 ;;
+      empty) export ANSWER='' STATUS=0 ;;
+      unexpected) export ANSWER=unknown STATUS=0 ;;
+    esac
+    : >/tmp/probe/calls
+    reject "$file" dozor
+    [ "$(cat /tmp/probe/calls)" = call ]
+    [ ! -e "/backups/dozor-$STAMP.dump" ]
+  done
+)
+[ "$(sql -d dozor -c 'SELECT count(*) FROM probes')" = 1999 ]
 bad=dozor-20260101T030000Z.dump
 head -c 40000 "/backups/$file" >"/backups/$bad"
 pg_restore --list "/backups/$bad" >/dev/null

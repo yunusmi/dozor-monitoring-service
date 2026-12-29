@@ -146,6 +146,41 @@ if [ -f "$envfile" ]; then
   export DOZOR_IMAGE_PREFIX
 fi
 
+# The API and panel are built for the same region set. Keep custom builds of the same commit side by side.
+regions=$( [ -f "$envfile" ] && value DOZOR_REGIONS || true)
+regions=${regions:-ru}
+region_suffix() {
+  case "$regions" in
+    ru) ;;
+    eu) printf '%s' '-eu' ;;
+    ru,eu) printf '%s' '-ru-eu' ;;
+    eu,ru) printf '%s' '-eu-ru' ;;
+    *) echo "DOZOR_REGIONS: expected ru, eu, ru,eu or eu,ru" >&2; return 1 ;;
+  esac
+}
+
+check_regions() {
+  suffix=$(region_suffix) || exit 1
+  if registry_prefix; then
+    if [ -n "$suffix" ]; then
+      echo "CI images use DOZOR_REGIONS=ru. Empty DOZOR_IMAGE_PREFIX and run ./dozor.sh build from a checkout for other regions." >&2
+      exit 1
+    fi
+    return 0
+  fi
+  version=${DOZOR_VERSION:-$(value DOZOR_VERSION)}
+  case "$version" in
+    *-ru-eu) built_for=-ru-eu ;;
+    *-eu-ru) built_for=-eu-ru ;;
+    *-eu) built_for=-eu ;;
+    *) built_for= ;;
+  esac
+  if [ "$built_for" != "$suffix" ]; then
+    echo "DOZOR_VERSION does not match DOZOR_REGIONS. Run ./dozor.sh build and set the tag it prints." >&2
+    exit 1
+  fi
+}
+
 # Build mode (DOZOR_IMAGE_PREFIX empty or dozor/): the Dozor images exist only where `build` made them. Their names dozor/<target>
 # are Docker Hub names, and the tag is a public commit, so whoever holds the namespace dozor there could serve a missing one. Every
 # compose call (up, run, create, the one-shot migrate, the dependencies of `run`, also `./dozor.sh compose ...`) therefore gets one
@@ -168,6 +203,7 @@ fi
 # server, with a message naming `build` instead of the bare "No such image" of compose; in both modes every other image is pinned
 # by digest, so pulling a missing one can never fetch something else.
 images() {
+  check_regions
   list=$(dc config --images) || exit 1
   bad=0
   for image in $list; do
@@ -206,16 +242,19 @@ case "${1:-}" in
       echo "the working tree has changes: commit or reset them, an image tag must name exactly one commit" >&2
       exit 1
     fi
+    suffix=$(region_suffix) || exit 1
+    tag="$tag$suffix"
     app_url=$( [ -f "$envfile" ] && value PUBLIC_APP_URL || true)
     site_url=$( [ -f "$envfile" ] && value PUBLIC_SITE_URL || true)
     for target in api worker status web admin site migrate; do
       docker build -f "$here/Dockerfile" --target "$target" --build-arg "PUBLIC_APP_URL=$app_url" --build-arg "PUBLIC_SITE_URL=$site_url" \
-        -t "dozor/$target:$tag" "$repo"
+        --build-arg "DOZOR_REGIONS=$regions" -t "dozor/$target:$tag" "$repo"
     done
     echo "built dozor/*:$tag. Set DOZOR_VERSION=$tag in $envfile, then ./dozor.sh up"
     ;;
   pull)
     check
+    check_regions
     if ! registry_prefix; then
       echo "DOZOR_IMAGE_PREFIX is empty: the images dozor/<target> are built on this server (./dozor.sh build), not pulled." \
         "For the images of CI set DOZOR_IMAGE_PREFIX=ghcr.io/<owner>/dozor- (README.md, \"Образы из CI\")" >&2
@@ -238,6 +277,7 @@ case "${1:-}" in
     ;;
   check)
     check
+    check_regions
     echo "environment file looks complete"
     ;;
   up)

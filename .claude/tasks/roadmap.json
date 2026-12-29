@@ -3994,7 +3994,7 @@
       "owns": [
         "infra/prod/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no secrets in images",
         "backup and restore rehearsed locally",
@@ -4011,8 +4011,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2026-12-29T09:27:57.955Z"
     },
     {
       "id": "T-019",
@@ -17726,7 +17726,7 @@
         "packages/openapi/package.json",
         "packages/ui/package.json"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "README no longer says closed source",
         "English first with a Russian section or file",
@@ -17743,8 +17743,8 @@
         "Private triage of test matches, distribution rights and publication decision pending. Redacted audit in 8d5b19f6."
       ],
       "retries": 0,
-      "claimedBy": "Codex",
-      "claimedAt": "2026-12-25T09:29:14.252Z"
+      "claimedBy": "codex",
+      "claimedAt": "2026-12-29T09:28:10.139Z"
     },
     {
       "id": "T-465",

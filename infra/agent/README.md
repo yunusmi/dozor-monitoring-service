@@ -22,9 +22,13 @@ The agent accepts `DOZOR_TOKEN` only for quick trials. The Helm chart never uses
 
 ## Docker
 
-```sh
-# the token goes into a file, never into the command line or the shell history: `read -s` does not echo or record it
-( umask 077; read -rsp 'Agent token: ' token && printf '%s' "$token" > dozor-agent.token; unset token )
+```bash
+bash -c 'set -eC; umask 077; read -rsp "Agent token: " token; test -n "$token"; printf "%s" "$token" > dozor-agent.token'
+```
+
+Run the line above on its own in Bash or Zsh. Continue only on success with a new token file.
+
+```bash
 sudo chown 65532:65532 dozor-agent.token   # readable by uid 65532, the user of the image; last, after the file is complete
 
 # For a self-hosted installation replace https://app.dozor.run with its HTTPS origin.
@@ -35,28 +39,31 @@ docker run -d --name dozor-agent --restart=always \
   -e DOZOR_TOKEN_FILE=/run/secrets/dozor_token \
   -e DOZOR_ALLOW_CIDRS=10.0.0.0/8,192.168.1.0/24 \
   -e AGENT_NAME=acme-dc-1 \
-  <registry>/agent:<version>
+  ghcr.io/yunusmi/dozor-agent:0.1.0-rc7
 ```
 
-`<registry>/agent:<version>` is a placeholder: the registry is not decided yet. Use an exact version (or a digest), not `latest`.
-With Docker Swarm or Compose use a `secrets:` entry instead of the bind mount. Add `-v ca.pem:/run/secrets/dozor_ca:ro -e
+`ghcr.io/yunusmi/dozor-agent:0.1.0-rc7` is a private image. Authenticate to GHCR first. Use an exact version (or a digest), not `latest`.
+With Docker Swarm or Compose use a `secrets:` entry instead of the bind mount. Add `-v "$PWD/ca.pem":/run/secrets/dozor_ca:ro -e
 DOZOR_CA_FILE=/run/secrets/dozor_ca` for a private CA.
 
 The image only packages the signed release file (see "Producing a release"); nothing is built or downloaded inside the build:
-`docker build -f infra/agent/Dockerfile --build-arg VERSION=X.Y.Z -t <registry>/agent:X.Y.Z release` (the context is the
+`docker build -f infra/agent/Dockerfile --build-arg VERSION=X.Y.Z -t ghcr.io/yunusmi/dozor-agent:X.Y.Z release` (the context is the
 `release` directory holding `dozor-agent-X.Y.Z.cjs`). It is one stage on distroless `nodejs26-debian13` (Node 26.15.1, no shell) pinned by digest
 (refresh it in the release pipeline, `--build-arg RUN_IMAGE=...@sha256:...`), runs as `65532:65532`, writes nothing to disk (works
 with `--read-only`), has no `EXPOSE` and no `HEALTHCHECK` (nothing listens; the restart policy is the liveness check).
 
 ## Kubernetes (Helm)
 
-```sh
-# the token is read without echo and goes to the Secret through stdin: no file, no shell history
-read -rsp 'Agent token: ' token && printf '%s' "$token" | kubectl create secret generic dozor-agent-token --from-file=token=/dev/stdin; unset token
+```bash
+bash -c 'set -eo pipefail; read -rsp "Agent token: " token; test -n "$token"; printf "%s" "$token" | kubectl create secret generic dozor-agent-token --from-file=token=/dev/stdin'
+```
 
+Run that command separately from Bash or Zsh. After success, authenticate Helm to ghcr.io and configure registry pull access in the namespace (the example uses an existing pull secret called ghcr-read).
+
+```bash
 # Set url to the HTTPS origin of your installation.
-helm install dozor-agent ./infra/agent/helm \
-  --set image.repository=<registry>/agent --set image.tag=<version> \
+helm install dozor-agent oci://ghcr.io/yunusmi/charts/dozor-agent --version 0.1.0-rc7 \
+  --set 'imagePullSecrets[0].name=ghcr-read' \
   --set url=https://app.dozor.run \
   --set token.existingSecret=dozor-agent-token \
   --set 'allowCidrs={10.0.0.0/8,192.168.1.0/24}' \
@@ -73,32 +80,34 @@ connection to Dozor).
 
 ## Linux file and how to verify a download
 
-A release is three files: `dozor-agent-X.Y.Z.cjs` (the bundle; needs Node.js 22.12 or newer), `.sha256` (`sha256sum` format) and
-`.sig` (detached Ed25519 signature over the bytes of the file, base64). The public key `dozor-release.pub.pem` is published
-separately from the downloads.
+The agent release track is independent of the server. Use the private GitHub release `agent-v0.1.0-rc7` or a later verified agent tag. Download the assets into an empty directory. You need repository access and a trusted installation of Cosign 3. The Ed25519 public key changes per build. Authenticate the manifest first to establish trust in that key, the bundle, the chart and the image digest.
 
-```sh
-sha256sum -c dozor-agent-X.Y.Z.cjs.sha256                      # integrity only: a file and its hash can be replaced together
-openssl pkeyutl -verify -pubin -inkey dozor-release.pub.pem -rawin \
-  -in dozor-agent-X.Y.Z.cjs -sigfile <(base64 -d dozor-agent-X.Y.Z.cjs.sig)   # needs OpenSSL 3
-# or, from a checkout of this repository, both checks in one:
-node --experimental-strip-types apps/agent/build/verify.ts dozor-agent-X.Y.Z.cjs --pubkey dozor-release.pub.pem
+```bash
+set -euo pipefail
+version=0.1.0-rc7
+tag="agent-v$version"
+gh release download "$tag" --repo yunusmi/dozor-monitoring-service
+identity="https://github.com/yunusmi/dozor-monitoring-service/.github/workflows/agent-release.yml@refs/tags/$tag"
+issuer=https://token.actions.githubusercontent.com
+cosign verify-blob --bundle manifest.sigstore.json --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" SHA256SUMS
+sha256sum --check SHA256SUMS
+name="dozor-agent-$version.cjs"
+base64 -d "$name.sig" > signature.bin
+openssl pkeyutl -verify -pubin -inkey dozor-release.pub.pem -rawin -in "$name" -sigfile signature.bin
+cosign verify --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$(cat image.txt)"
 ```
 
-Run it only after the signature is valid: `DOZOR_URL=... DOZOR_TOKEN_FILE=... DOZOR_ALLOW_CIDRS=... ./dozor-agent-X.Y.Z.cjs`.
-Run it under a systemd unit with `User=` a dedicated account, `NoNewPrivileges=yes`, `ProtectSystem=strict`.
+OpenSSL 3 verifies the detached signature. The last command requires GHCR read access. Inspect `sbom.json` for the image contents. Pin Docker to the verified digest in `image.txt` and use the verified local chart archive instead of the registry URL for an offline chart install.
+
+Run the verified file with Node.js 26.15.1 or later under a dedicated account. Use the token file owned by that account with mode 0600. The legacy region value below points to the hosted service. For self-hosting replace it with `DOZOR_URL=https://your-host`, never set both.
+
+```bash
+DOZOR_REGION=ru DOZOR_TOKEN_FILE=/run/secrets/dozor_token DOZOR_ALLOW_CIDRS=10.0.0.0/8 node dozor-agent-0.1.0-rc7.cjs
+```
 
 ### Producing a release (maintainers)
 
-```sh
-pnpm --filter @dozor/agent build
-openssl genpkey -algorithm ed25519 -out release.key     # once; keep it outside the repository, never commit it
-openssl pkey -in release.key -pubout -out dozor-release.pub.pem
-DOZOR_SIGNING_KEY_FILE=/secure/path/release.key \
-  node --experimental-strip-types apps/agent/build/package.ts --version X.Y.Z [--out release]
-node --experimental-strip-types apps/agent/build/verify.ts release/dozor-agent-X.Y.Z.cjs --pubkey dozor-release.pub.pem
-docker build -f infra/agent/Dockerfile --build-arg VERSION=X.Y.Z -t <registry>/agent:X.Y.Z release   # same signed bits
-```
+After the agent checks pass on the intended main commit, push a dedicated `agent-vX.Y.Z` tag (prereleases allowed). The release workflow checks the chart, packages the actual bundle with an ephemeral Ed25519 key, verifies it with Node and OpenSSL, and runs the container with a read-only filesystem. It publishes the image with a BuildKit SBOM, signs its digest and the asset manifest with keyless Cosign, and verifies both identities before publishing the chart and private GitHub prerelease. The public transparency log contains the workflow identity and digests. The private key never enters the build context. A partial failure may leave a published image or chart. Use a fresh version after inspection and only install a complete, verified release.
 
 ## Name resolution: two resolvers, one difference
 

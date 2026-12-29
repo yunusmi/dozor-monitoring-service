@@ -1,6 +1,6 @@
 image:
-  # the registry name is not decided yet (open question for the owner); set it explicitly
-  repository: dozor/agent
+  # Private GHCR image. Configure imagePullSecrets for the namespace.
+  repository: ghcr.io/yunusmi/dozor-agent
   # tag is ignored when digest is set; pin by digest in production
   tag: ""
   digest: ""
@@ -52,6 +52,9 @@ networkPolicy:
   enabled: false
   # CIDRs of the Dozor server and of anything else the agent connects to
   egressCidrs: []
+  # OpenShift DNS can require port 5353 and different namespace and pod labels.
+  # NodeLocal DNSCache uses a node-local IP. Check your CNI and add a dedicated DNS rule if needed.
+  # Empty label maps widen the rule to every matching namespace or pod.
   dnsPort: 53
   # where DNS lives (port 53 is open only to these pods); the defaults fit kube-dns and CoreDNS
   dns:

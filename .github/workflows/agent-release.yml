@@ -1,0 +1,62 @@
+name: Release signed agent
+on:
+  push:
+    tags: ['agent-v*']
+permissions: {}
+concurrency:
+  group: agent-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'yunusmi/dozor-monitoring-service'
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @dozor/agent build
+      - run: bash infra/agent/ci/tools.sh release
+      - run: bash infra/agent/ci/chart.sh
+      - name: Build and verify signed files and runtime
+        run: |
+          version=${GITHUB_REF_NAME#agent-v}
+          bash infra/agent/ci/package.sh "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Publish image, SBOM, signatures and chart
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          repo=ghcr.io/yunusmi/dozor-agent
+          docker buildx create --driver docker-container --use
+          docker buildx build --push --sbom=true --provenance=mode=min --metadata-file "$RUNNER_TEMP/meta.json" \
+            -t "$repo:$VERSION" -f infra/agent/Dockerfile --build-arg "VERSION=$VERSION" release
+          digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/meta.json")
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools inspect "$repo@$digest" --format '{{ json .SBOM }}' | jq -e 'select(. != null and . != {})' > release/sbom.json
+          identity="https://github.com/$GITHUB_REPOSITORY/.github/workflows/agent-release.yml@$GITHUB_REF"
+          issuer=https://token.actions.githubusercontent.com
+          cosign sign --yes "$repo@$digest"
+          cosign verify --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$repo@$digest"
+          chart="dozor-agent-$VERSION.tgz"
+          echo "$repo@$digest" > release/image.txt
+          (cd release && sha256sum "$chart" sbom.json image.txt >> SHA256SUMS)
+          cosign sign-blob --yes --bundle release/manifest.sigstore.json release/SHA256SUMS
+          cosign verify-blob --bundle release/manifest.sigstore.json --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" release/SHA256SUMS
+          helm push "release/$chart" oci://ghcr.io/yunusmi/charts
+          helm pull oci://ghcr.io/yunusmi/charts/dozor-agent --version "$VERSION" -d "$RUNNER_TEMP"
+          cmp "$RUNNER_TEMP/$chart" "release/$chart"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false --title "Dozor agent $VERSION" --notes "Signed Linux bundle, image digest, SBOM and Helm chart." release/*

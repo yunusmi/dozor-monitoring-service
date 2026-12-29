@@ -17674,7 +17674,7 @@
         "apps/web/src/app/public.ts",
         "infra/agent/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "with one configured region nothing asks the user to pick a region and the API assigns it",
         "with two or more the current behaviour stays",
@@ -17684,9 +17684,9 @@
       "evidence": [
         "94e4b5ef single region defaults, API 6 web 279 agent 41 passed, mobile builds pending"
       ],
-      "review": null,
+      "review": "Stock Docker deployment lacks opt-in self-hosted region forwarding",
       "blockers": [],
-      "retries": 0,
+      "retries": 1,
       "claimedBy": "Codex",
       "claimedAt": "2026-12-25T09:29:13.748Z"
     },

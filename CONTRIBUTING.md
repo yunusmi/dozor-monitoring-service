@@ -4,7 +4,7 @@ Start from an up-to-date main branch. Make a topic branch for one change. Before
 
 ## Local development
 
-Use the Node version in `.nvmrc`, pnpm 9.15 and Docker Compose. From the repository root on a workstation you control, run:
+Use the Node version in `.nvmrc`, pnpm 9.15.0 and Docker Compose. From the repository root on a workstation you control, run:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -12,7 +12,7 @@ docker compose -p dozor-dev -f dev.compose.yml up -d --wait
 sh infra/dev/db.sh create local
 ```
 
-On an existing shared stand, skip starting the stack. Choose an unused slot instead of `local`. Follow the [dev stand guide](infra/dev/README.md) to connect to its database and RabbitMQ vhost. Copy the root environment example to a local, ignored configuration file and add the API and worker settings from their examples. Generate your own encryption key. Configure Mailpit for verification mail and use the panel URL for links. Use the slot owner's migration URL in the shell for the migration command.
+On an existing shared stand, skip starting the stack. Choose an unused slot instead of `local`. Follow the [dev stand guide](infra/dev/README.md) to connect to its database and RabbitMQ vhost. Copy the root environment example to the ignored `.env` file at the repository root and add the API and worker settings from their examples. Generate your own encryption key. Configure Mailpit for verification mail and use the panel URL for links. Use the slot owner's migration URL in the shell for the migration command.
 
 ```sh
 pnpm --filter @dozor/database db:migrate
@@ -31,6 +31,8 @@ pnpm typecheck
 pnpm test
 pnpm build
 ```
+
+For documentation changes, run `node --test docs/open-source/license.test.mjs docs/open-source/audit.test.mjs`. For changes to the site, build and check both languages using the [static site guide](infra/prod/site/README.md).
 
 For changes to storage or permissions, follow the [database test guide](packages/database/README.md) with disposable slots. For browser flows see [e2e](e2e/README.md). Include Russian and English UI strings and check both themes.
 

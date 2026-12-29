@@ -4,13 +4,31 @@ Dozor monitors services, routes incidents to the person on call and keeps a publ
 
 [Русская документация](#русская-документация) · [Self-hosting](infra/prod/README.md) · [Documentation](https://docs.dozor.run) · [MIT license](LICENSE)
 
+[Explore the read-only demo](https://demo.dozor.run/) · [Installation](https://docs.dozor.run/en/install/) · [API schema](https://app.dozor.run/api/v1/openapi.json)
+
 ## Getting started
 
 - **Try the hosted service** at [app.dozor.run](https://app.dozor.run). Register, add a service and configure an HTTP check. Set a notification channel and send a test before assigning a schedule.
 - **Run it yourself** with [Docker Compose](infra/prod/README.md). Configure DNS, SMTP and backups before onboarding a team. For internal endpoints, follow the [agent guide](infra/agent/README.md).
 - **Develop locally** with Node, pnpm and a dedicated database slot. Follow [CONTRIBUTING.md](CONTRIBUTING.md) to start the API, worker and web panel. There is no default administrator password.
 
+### Choose an installation method
+
+| What you have | Where to start |
+| --- | --- |
+| A source checkout and Docker | Follow the [local image build](infra/prod/README.md) with an empty `DOZOR_IMAGE_PREFIX`. |
+| Access to Dozor images in GitHub Container Registry (GHCR) | Authenticate with `docker login ghcr.io` and select the image tag matching your deployment files. The [Linux installer](infra/install/README.md) at [get.dozor.run](https://get.dozor.run/) is pinned to **v0.1.0-rc4**. |
+| No source or registry access | Use the hosted app or try the read-only demo. |
+
+For a local build, see [storage region settings](infra/prod/regions/README.md). Rebuild the API and web panel together. Region labels do not move data or create independent databases.
+
+The installer script and archive are public. The images require separate read access. Review the script before running it. For upgrades use the [upgrade guide](https://docs.dozor.run/en/upgrade/).
+
 The API and worker use PostgreSQL with TimescaleDB, Redis and RabbitMQ. Shared TypeScript packages implement incident handling, permissions and notification rules. See the [security policy](SECURITY.md) before reporting a vulnerability.
+
+## Contributing and licenses
+
+See the [contribution guide](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md). The MIT license covers Dozor code, the project owner’s original design mockups under `design_handoffs/` and the Dozor logo. Third-party components retain their own licenses. The bundled Android font and icon assets have separate notices for [Inter](docs/open-source/Inter-LICENSE.txt) and [Phosphor](docs/open-source/Phosphor-LICENSE.txt).
 
 ## Русская документация
 
@@ -114,6 +132,10 @@ node e2e/run.mjs                           # Playwright на локальном 
    приглашают из панели.
 
 ## Деплой
+
+[Демо](https://demo.dozor.run/) · [Веб-документация](https://docs.dozor.run/) · [Установка](https://docs.dozor.run/install/) · [Обновление и откат](https://docs.dozor.run/upgrade/)
+
+[Установщик Linux](infra/install/README.md) на [get.dozor.run](https://get.dozor.run/) устанавливает **v0.1.0-rc4**. Скрипт и архив доступны всем, для скачивания образов нужны отдельные права чтения в GHCR и вход через `docker login ghcr.io`. Если у вас есть исходники, можно собрать образы локально с пустым `DOZOR_IMAGE_PREFIX`.
 
 Ставит и обновляет сервер владелец, вручную: [`infra/prod/README.md`](infra/prod/README.md) — один сервер на Docker Compose,
 обновление, резервные копии, восстановление, откат, первая учётная запись. Агент в сети клиента (Docker, Helm, Linux-файл):

@@ -2,10 +2,12 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 const ref = process.argv[2] ?? 'HEAD';
-if (!/^(HEAD|[0-9a-f]{7,40})$/.test(ref)) throw Error('Expected HEAD or commit hash');
+const allRefs = ref === '--all-refs';
+if (!allRefs && !/^(HEAD|[0-9a-f]{7,40})$/.test(ref)) throw Error('Expected HEAD, commit hash or --all-refs');
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 }).trim();
-const head = git('rev-parse', '--verify', ref + '^{commit}');
-const objects = git('rev-list', '--objects', head).split('\n');
+const head = git('rev-parse', '--verify', (allRefs ? 'HEAD' : ref) + '^{commit}');
+const revisions = allRefs ? [head, '--branches', '--remotes', '--tags'] : [head];
+const objects = git('rev-list', '--objects', ...revisions).split('\n');
 const suspicious = /(?:^|\/)(?:\.env(?:\..*)?|id_(?:rsa|ed25519)|[^/]*\.(?:pem|p12|pfx|key)|environment)$/i;
 const rules = [
   ['private-key', /-----BEGIN (?:OPENSSH |RSA |EC |DSA |ENCRYPTED )?PRIVATE KEY-----/],
@@ -43,7 +45,7 @@ for await (const chunk of child.stdout) {
     const body = buffer.subarray(end+1,next-1);
     buffer = buffer.subarray(next);
     if (oid !== ids[count++]) throw Error('Object order mismatch');
-    if (type !== 'blob' && type !== 'commit') continue;
+    if (type !== 'blob' && type !== 'commit' && type !== 'tag') continue;
     // A NUL can be part of a source fixture. Scan embedded ASCII in binaries too.
     const nul = body.includes(0);
     if (nul) nulBodies++;
@@ -65,5 +67,5 @@ for await (const chunk of child.stdout) {
 }
 await write;
 if ((await exit)[0] !== 0 || count !== ids.length || buffer.length) throw Error('Incomplete scan');
-console.log({head,commits:git('rev-list','--count',head),objects:count,nulBodies,hits,occurrences,restricted:objects.length-count});
+console.log({head,allRefs,commits:git('rev-list','--count',...revisions),objects:count,nulBodies,hits,occurrences,restricted:objects.length-count});
 if (hits || objects.length !== count) process.exitCode = 1;

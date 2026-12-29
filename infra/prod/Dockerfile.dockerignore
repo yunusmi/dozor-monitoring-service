@@ -37,5 +37,7 @@ infra/prod/backups
 **/environment
 **/environment.*
 !**/environment.example
+!packages/core/src/config/environment.ts
+!packages/database/src/client/integration/environment.integration.ts
 **/.npmrc
 !/.npmrc

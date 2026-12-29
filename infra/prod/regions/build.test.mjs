@@ -15,6 +15,7 @@ test('API and Vite inherit a single build argument with the hosted default', () 
 
 test('the build context excludes backups, keys and local credentials', () => {
   const rules = file('Dockerfile.dockerignore').split(/\r?\n/);
+  assert.ok(rules.indexOf('!packages/core/src/config/environment.ts') > rules.indexOf('**/environment.*'));
   for (const pattern of ['**/.env', '**/.git', '**/.aws', '**/.ssh', '**/*.dump', '**/*.dump.partial*', '**/*.pfx', '**/environment', '**/environment.*', '**/.npmrc']) {
     assert.ok(rules.includes(pattern), pattern);
   }

@@ -1,7 +1,6 @@
 #!/bin/sh
 # Backups of the database `dozor` (compose service `backup`, timescale image, network namespace of postgres, superuser over
-# 127.0.0.1). Files: /backups/dozor-<UTC time>.dump (pg_dump custom format), written as .partial and renamed only after
-# `pg_restore --list` has read the whole file back.
+# 127.0.0.1). Files: /backups/dozor-<UTC time>.dump (pg_dump custom format), linked only after pg_restore reads the data.
 #   loop      every DOZOR_BACKUP_INTERVAL_HOURS (default 24) a backup, then files older than DOZOR_BACKUP_KEEP_DAYS (default 14) go;
 #             the first one right at the start
 #   once      one backup now
@@ -11,6 +10,7 @@
 #             which stops the apps and the backup loop first for the database `dozor` and asks for a confirmation. Before it
 #             replaces `dozor`, a safety backup of the current database is written (a usual dozor-<time>.dump).
 set -eu
+umask 077
 export PGHOST=127.0.0.1 PGUSER=postgres PGDATABASE=postgres
 DIR=/backups
 DB=dozor
@@ -25,21 +25,33 @@ positive() {
 }
 
 backup_once() {
-  name="dozor-$(date -u +%Y%m%dT%H%M%SZ).dump"
-  pg_dump --format=custom --compress=6 --dbname="$DB" --file="$DIR/$name.partial"
-  pg_restore --list "$DIR/$name.partial" >/dev/null
-  mv "$DIR/$name.partial" "$DIR/$name"
+  # In the loop the caller tests this function with "if", so errexit alone is not enough.
+  stamp=$(date -u +%Y%m%dT%H%M%SZ) || return 1
+  name="dozor-$stamp.dump"
+  partial=$(mktemp "$DIR/$name.partial.XXXXXX") || return 1
+  # Link, never replace: a simultaneous run (including a safety copy) cannot overwrite an existing archive.
+  if ! pg_dump --format=custom --compress=6 --dbname="$DB" --file="$partial" ||
+     ! pg_restore --file=/dev/null "$partial" ||
+     ! ln -T "$partial" "$DIR/$name"; then
+    rm -f "$partial"
+    return 1
+  fi
+  rm -f "$partial" || return 1
   echo "backup: $name ($(wc -c <"$DIR/$name") bytes)"
 }
 
 prune() {
   find "$DIR" -maxdepth 1 -type f -name 'dozor-*.dump' -mtime +"$1" -print -exec rm -f {} + | sed 's|^.*/|backup: removed |'
-  find "$DIR" -maxdepth 1 -type f -name 'dozor-*.dump.partial' -mmin +720 -exec rm -f {} +
+  find "$DIR" -maxdepth 1 -type f \( -name 'dozor-*.dump.partial' -o -name 'dozor-*.dump.partial.??????' \) -mmin +720 -exec rm -f {} +
 }
 
 restore() {
   file=$1
   target=$2
+  case "$file$target" in
+    *'
+'*) echo "backup: invalid line break" >&2; exit 2 ;;
+  esac
   if ! printf '%s' "$file" | grep -Eqx 'dozor-[0-9]{8}T[0-9]{6}Z\.dump'; then
     echo "backup: a file name from $DIR such as dozor-20261221T030000Z.dump" >&2
     exit 2
@@ -48,11 +60,15 @@ restore() {
     echo "backup: the database name is [a-z][a-z0-9_]{0,40}" >&2
     exit 2
   fi
-  if [ ! -f "$DIR/$file" ]; then
+  case "$target" in
+    postgres | template0 | template1) echo "backup: protected database" >&2; exit 2 ;;
+  esac
+  if [ ! -f "$DIR/$file" ] || [ -L "$DIR/$file" ]; then
     echo "backup: $file is not in $DIR" >&2
     exit 1
   fi
-  pg_restore --list "$DIR/$file" >/dev/null
+  # --list reads only the table of contents. Decode every block before replacing a database.
+  pg_restore --file=/dev/null "$DIR/$file"
   if [ "$target" = "$DB" ] && [ -n "$(psql -X -Atq -c "SELECT 1 FROM pg_database WHERE datname = '$DB'")" ]; then
     # the live database is replaced: a copy of it first, so a wrong file or a failed restore is never the end of it
     echo "backup: safety copy of $DB before the restore"

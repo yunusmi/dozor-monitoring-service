@@ -29,3 +29,13 @@ apps/android
 infra/prod/environment
 infra/prod/backups
 **/*.dump
+**/*.dump.partial*
+**/.git
+**/*.pfx
+**/.ssh
+**/.aws
+**/environment
+**/environment.*
+!**/environment.example
+**/.npmrc
+!/.npmrc

@@ -17,6 +17,7 @@
 ARG NODE_IMAGE=node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
 
 # ---- build: the whole workspace, frozen lockfile, every app built ---------------------------------------------------------------
+ARG DOZOR_REGIONS=ru
 FROM ${NODE_IMAGE} AS build
 ENV CI=1
 # Node 26 ships without corepack: pnpm of packageManager (package.json) from the npm registry, exact version.
@@ -27,7 +28,9 @@ RUN pnpm install --frozen-lockfile
 # Build-time settings of the landing site (public, no secrets): where the product app and the site live.
 ARG PUBLIC_APP_URL=
 ARG PUBLIC_SITE_URL=
-RUN pnpm --filter @dozor/api --filter @dozor/worker --filter @dozor/web --filter @dozor/admin --filter @dozor/status build \
+ARG DOZOR_REGIONS
+RUN case "$DOZOR_REGIONS" in ru|eu|ru,eu|eu,ru) ;; *) echo "Invalid DOZOR_REGIONS" >&2; exit 1 ;; esac
+RUN VITE_DOZOR_REGIONS="$DOZOR_REGIONS" pnpm --filter @dozor/api --filter @dozor/worker --filter @dozor/web --filter @dozor/admin --filter @dozor/status build \
  && PUBLIC_APP_URL="${PUBLIC_APP_URL}" PUBLIC_SITE_URL="${PUBLIC_SITE_URL}" pnpm --filter @dozor/site build \
  && test -f apps/api/dist/main.cjs && test -f apps/worker/dist/main.cjs && test -f apps/worker/dist/check-child.cjs \
  && test -f apps/web/dist/index.html && test -f apps/web/dist/csp.txt \
@@ -49,6 +52,8 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack 
 USER node
 
 FROM run AS api
+ARG DOZOR_REGIONS
+ENV DOZOR_REGIONS=${DOZOR_REGIONS}
 COPY --from=build --chown=root:root /out/native/node_modules /app/node_modules
 COPY --from=build --chown=root:root /repo/apps/api/dist /app/dist
 EXPOSE 3000

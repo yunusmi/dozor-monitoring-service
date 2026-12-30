@@ -15,6 +15,8 @@ DOZOR_VERSION=
 # Тогда ./dozor.sh pull скачивает их, а ./dozor.sh build отказывается. Вход в реестр (docker login ghcr.io) — разовый шаг на
 # сервере; токен в этот файл не пишите.
 DOZOR_IMAGE_PREFIX=
+# Только для локальной сборки. Готовые образы используют ru. См. regions/README.md.
+DOZOR_REGIONS=ru
 # Включённые профили через запятую: admin, site, proxy. ./dozor.sh up запускает и обновляет только их. Пусто: ни одного.
 COMPOSE_PROFILES=
 # Адрес, на котором публикуются web, admin и site для вашего reverse proxy (status не публикуется, см. STATUS_TRUSTED_PROXIES). По умолчанию 127.0.0.1 (только с этого сервера).

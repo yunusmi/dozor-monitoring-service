@@ -17657,7 +17657,8 @@
         "infra/prod/compose.yml",
         "infra/prod/environment.example",
         "infra/prod/Dockerfile",
-        "infra/prod/regions/**"
+        "infra/prod/regions/**",
+        "infra/prod/Dockerfile.dockerignore"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

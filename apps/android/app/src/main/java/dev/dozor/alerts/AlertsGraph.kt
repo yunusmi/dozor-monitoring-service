@@ -8,9 +8,7 @@ import dev.dozor.DozorApplication
 import dev.dozor.auth.SessionObserver
 import dev.dozor.auth.SessionState
 import dev.dozor.core.api.ApiClient
-import dev.dozor.core.api.ApiConfig
 import dev.dozor.core.api.OkHttpTransport
-import dev.dozor.core.api.Region
 import dev.dozor.core.log.DozorLog
 import dev.dozor.incidents.ActionOutcome
 import kotlinx.coroutines.CancellationException
@@ -61,6 +59,8 @@ class AlertsGraph(
      * read (a push started the process), the account of the last session start ([AlertPrefs.sessionUser]).
      */
     private val pageUser: () -> String? = userId,
+    // FCM is tied to this APK's project. The wire payload carries no trusted installation identity.
+    private val acceptPush: Boolean = true,
     /** The FCM token, asked once per session start ([PushTokenSource]). */
     private val tokenSource: PushTokenSource = PushTokenSource.NONE,
     /** Fixed lines only (outcome codes): never an id, a token or a text. */
@@ -90,6 +90,7 @@ class AlertsGraph(
      * Only a page addressed to the signed-in account is drawn; any other one becomes the sign-in notice ([PageIntake]).
      */
     override fun onPage(push: AlertPush) {
+        if (!acceptPush) return
         when (PageIntake.of(push, pageUser(), spent)) {
             PageIntake.SIGN_IN_NOTICE -> {
                 log("push not_for_this_account")
@@ -104,10 +105,11 @@ class AlertsGraph(
     }
 
     /** May D1 show (and act on) [push] now? The same rule as for drawing it: only for the account it was sent to. */
-    fun isForThisAccount(push: AlertPush): Boolean = RecipientGuard.mine(push.recipient, pageUser())
+    fun isForThisAccount(push: AlertPush): Boolean = acceptPush && RecipientGuard.mine(push.recipient, pageUser())
 
     /** A new FCM registration token: stored, then the device registration runs for the signed-in account. */
     override fun onNewPushToken(token: String) {
+        if (!acceptPush) return
         store.pushToken = token.trim().takeIf { it.isNotEmpty() }
         scope.launch { syncRegistration() }
     }
@@ -153,7 +155,7 @@ class AlertsGraph(
      * ([RegistrationSync]). [user] comes from the caller when it knows it: a session start fires before the session state says SignedIn.
      */
     suspend fun syncRegistration(user: String? = userId()) {
-        registration.sync(user)
+        if (acceptPush) registration.sync(user)
     }
 
     /** Whom the device is registered to: the session fallback acts only for this owner ([FallbackGuard]). */
@@ -214,8 +216,8 @@ class AlertsGraph(
          * observer list holds [sessionObserver]. The demo flavor gets senders that do nothing: no network.
          */
         fun from(app: Context, c: AppContainer): AlertsGraph {
-            val config = { ApiConfig.of(Region.fromWire(c.session.activeRegion) ?: c.region, c.localBackendUrl) }
-            val prefs = AlertPrefs(app.getSharedPreferences(AlertPrefs.FILE, Context.MODE_PRIVATE))
+            val config = { c.server }
+            val prefs = AlertPrefs(app.getSharedPreferences(AlertPrefs.FILE + c.suffix, Context.MODE_PRIVATE))
             val spent = HashedSpentTokens(load = { prefs.spentHashes }, save = { prefs.spentHashes = it })
 
             val tokens: TokenActionSender
@@ -250,7 +252,7 @@ class AlertsGraph(
                         language = language,
                         accessToken = { c.session.accessToken() },
                         onUnauthorized = { rejected -> c.session.onUnauthorized(rejected) },
-                        regionConfig = { ApiConfig.of(it, c.localBackendUrl) },
+                        regionConfig = { c.server },
                     ),
                 )
             }
@@ -281,7 +283,8 @@ class AlertsGraph(
                         SessionState.Loading -> prefs.sessionUser
                     }
                 },
-                tokenSource = if (c.isDemo) PushTokenSource.NONE else FirebasePushTokenSource(log),
+                acceptPush = !c.server.isCustom,
+                tokenSource = if (c.isDemo || c.server.isCustom) PushTokenSource.NONE else FirebasePushTokenSource(log),
                 log = log,
             )
             // Every time the session is known to be signed out (a restore that found nothing included): see onSignedOut. Runs on the

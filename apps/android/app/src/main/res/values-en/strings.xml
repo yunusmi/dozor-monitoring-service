@@ -524,4 +524,14 @@
     <string name="calendar_description">Dozor shift, schedule \"%1$s\", time zone %2$s. The server decides who is on call: the event is not updated if the shift is swapped.</string>
     <string name="calendar_no_app">No calendar app can take the event</string>
     <string name="calendar_share_title">Add the shift to a calendar</string>
+    <string name="server_change">Server · %1$s</string>
+    <string name="server_title">Choose a server</string>
+    <string name="server_hint">Enter the address of your Dozor installation, such as https://monitor.example.org.</string>
+    <string name="server_address">HTTPS address</string>
+    <string name="server_default">Use app.dozor.run</string>
+    <string name="server_warning">Confirm this address with your administrator. Your credentials will be sent to this server. Push notifications are unavailable for custom servers.</string>
+    <string name="server_use">Use server</string>
+    <string name="server_invalid">Enter an HTTPS origin without a path, query or login details.</string>
+    <string name="server_failed">Unable to save the server. Try again.</string>
+    <string name="server_push_unavailable">Push notifications are unavailable for custom servers. Choose another alert channel.</string>
 </resources>

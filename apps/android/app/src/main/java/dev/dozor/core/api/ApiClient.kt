@@ -29,8 +29,8 @@ class ApiClient(
     private val accessToken: suspend () -> String? = { null },
     /** Called with the token that was rejected; true means "the session now has a newer token, re-send". */
     private val onUnauthorized: suspend (rejectedToken: String?) -> Boolean = { false },
-    /** Config for an explicit region (a sign-out revoke goes to the region of the session that is ending, not to the picker's). */
-    private val regionConfig: (Region) -> ApiConfig = { ApiConfig.forRegion(it) },
+    /** A legacy region must never move a self-hosted session or logout to another origin. */
+    private val regionConfig: (Region) -> ApiConfig = { config() },
     /**
      * The company of the session (its id) for `X-Dozor-Org`, read once when a request starts (the re-send after a refresh keeps it).
      * It goes on company routes only ([CompanyRoutes.carriesHeader]); a company route while it answers null is refused before anything

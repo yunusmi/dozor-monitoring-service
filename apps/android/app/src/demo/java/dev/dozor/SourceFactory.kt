@@ -25,7 +25,7 @@ import dev.dozor.core.storage.TokenStore
 object SourceFactory {
     const val IS_DEMO = true
 
-    fun tokenStore(context: Context): TokenStore = InMemoryTokenStore()
+    fun tokenStore(context: Context, suffix: String): TokenStore = InMemoryTokenStore()
 
     fun incidentsSource(api: ApiClient): IncidentsSource = FakeIncidentsSource(clock = System::currentTimeMillis, latencyMillis = 300)
 

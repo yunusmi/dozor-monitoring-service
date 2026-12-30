@@ -19,8 +19,8 @@ interface WidgetPrefs {
     fun clear()
 }
 
-class SharedWidgetPrefs(context: Context) : WidgetPrefs {
-    private val prefs = context.applicationContext.getSharedPreferences("dozor_widgets", Context.MODE_PRIVATE)
+class SharedWidgetPrefs(context: Context, suffix: String = (context.applicationContext as dev.dozor.DozorApplication).container.suffix) : WidgetPrefs {
+    private val prefs = context.applicationContext.getSharedPreferences("dozor_widgets" + suffix, Context.MODE_PRIVATE)
 
     override fun get(key: String): String? = prefs.getString(key, null)
 

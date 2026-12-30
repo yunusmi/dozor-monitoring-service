@@ -34,14 +34,15 @@ import java.io.File
 import java.util.Locale
 
 /**
- * Hand-wired dependencies, one per process (no DI framework yet). The wiring decides what the build talks to:
+ * Hand-wired dependencies, one per selected origin (no DI framework yet). The wiring decides what the build talks to:
  *  - `demo` flavor: the fake source and in-memory tokens (src/demo/.../SourceFactory.kt; the live flavor contains no demo code), no network, no Keystore;
  *  - `live` + debug: the LOCAL backend only (BuildConfig.API_BASE_URL, 10.0.2.2), cleartext allowed by the debug config;
- *  - `live` + release: https://<region host> only.
+ *  - `live` + release: the built-in or explicitly confirmed HTTPS origin.
  */
-class AppContainer(context: Context) {
+class AppContainer(context: Context, val server: ApiConfig) {
+    val suffix = "_" + server.storageId
     private val app = context.applicationContext
-    private val prefs = app.getSharedPreferences("dozor_settings", Context.MODE_PRIVATE)
+    private val prefs = app.getSharedPreferences("dozor_settings" + suffix, Context.MODE_PRIVATE)
 
     /** Non-secret setting: which regional contour the account lives in. */
     var region: Region
@@ -55,18 +56,18 @@ class AppContainer(context: Context) {
 
     val isDemo: Boolean = SourceFactory.IS_DEMO
 
-    val tokenStore: TokenStore by lazy { SourceFactory.tokenStore(app) }
+    val tokenStore: TokenStore by lazy { SourceFactory.tokenStore(app, suffix) }
 
     private val api: ApiClient by lazy {
         ApiClient(
-            config = { ApiConfig.of(Region.fromWire(session.activeRegion) ?: region, localBackendUrl) },
+            config = { server },
             transport = OkHttpTransport(OkHttpTransport.defaultClient(allowCleartext = localBackendUrl != null)),
             clientHeader = "android/${BuildConfig.VERSION_NAME}",
             // The account's language (Q-62) once it is known, else the device's.
             language = { viewer.me.value?.locale ?: if (Locale.getDefault().language == "ru") "ru" else "en" },
             accessToken = { session.accessToken() },
             onUnauthorized = { rejected -> session.onUnauthorized(rejected) },
-            regionConfig = { ApiConfig.of(it, localBackendUrl) },
+            regionConfig = { server },
             // X-Dozor-Org on company routes (T-394, Q-46); account routes and /orgs/{org} paths never carry it.
             company = { companies.currentId() },
         )
@@ -91,7 +92,7 @@ class AppContainer(context: Context) {
                 }
             },
             // T-397: the lists of the session's company, kept across a restart in the app-private files directory.
-            offline = OfflineCache(FileOfflineStorage(File(app.filesDir, "dozor_offline"))),
+            offline = OfflineCache(FileOfflineStorage(File(app.filesDir, "dozor_offline" + suffix))),
         )
     }
 
@@ -107,7 +108,7 @@ class AppContainer(context: Context) {
 
     /** Actions taken offline, in the app-private files directory; bound to the session owner by [QueueSessionObserver]. */
     private val actionQueue: OfflineQueue by lazy { OfflineQueue(
-            FileQueueStorage(File(app.filesDir, "dozor_action_queue.json")),
+            FileQueueStorage(File(app.filesDir, "dozor_action_queue$suffix.json")),
             sessionActive = { session.state.value is SessionState.SignedIn },
         ) }
 
@@ -117,7 +118,7 @@ class AppContainer(context: Context) {
     val viewer: ViewerProfile by lazy { ViewerProfile() }
 
     /** Data for the home-screen widgets (D6), bound to the session owner and wiped at sign-out. */
-    val widgetStore: WidgetStore by lazy { WidgetStore(SharedWidgetPrefs(app), onChanged = { DozorWidgets.updateAll(app) }) }
+    val widgetStore: WidgetStore by lazy { WidgetStore(SharedWidgetPrefs(app, suffix), onChanged = { DozorWidgets.updateAll(app) }) }
 
     private val servicesSource: ServicesSource by lazy { SourceFactory.servicesSource(api) }
     private val onCallSource: OnCallSource by lazy { SourceFactory.onCallSource(api, members) }

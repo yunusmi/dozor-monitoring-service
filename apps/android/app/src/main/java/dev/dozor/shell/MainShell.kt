@@ -105,7 +105,7 @@ fun MainShell(
     /** M5 "Сервер": the host of the session's API; null hides the row. */
     serverHost: String? = null,
     /** M5 "Тестовый алерт": opens M8. */
-    onOpenTestAlert: () -> Unit = {},
+    onOpenTestAlert: (() -> Unit)? = {},
 ) {
     val c = Dozor.colors
     var tabName by rememberSaveable { mutableStateOf(MainTab.Incidents.name) }

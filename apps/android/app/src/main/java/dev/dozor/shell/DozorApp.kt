@@ -41,7 +41,7 @@ import kotlinx.coroutines.launch
 
 /** Root: splash while the store is read, the signed-out flow, or the signed-in shell. */
 @Composable
-fun DozorApp(container: AppContainer) {
+fun DozorApp(container: AppContainer, onServer: (ApiConfig) -> Boolean) {
     val sessionState by container.session.state.collectAsState()
     LaunchedEffect(Unit) { container.session.restore() }
     val scope = rememberCoroutineScope()
@@ -50,11 +50,13 @@ fun DozorApp(container: AppContainer) {
     when (val s = sessionState) {
         SessionState.Loading -> Box(Modifier.fillMaxSize().background(Dozor.colors.bg))
         SessionState.SignedOut -> {
-            val vm = viewModel<AuthViewModel>(factory = factory { AuthViewModel(container.authSource, container.session) { container.region.wire } })
+            val vm = viewModel<AuthViewModel>(factory = factory { AuthViewModel(container.authSource, container.session, server = container.server) { container.region.wire } })
             var region by rememberSaveable { mutableStateOf(container.region) }
             SignedOutFlow(
                 vm,
                 AuthFlowConfig(
+                    server = container.server,
+                    onServer = if (container.isDemo || container.server.isLocal) null else onServer,
                     showRegionPicker = Region.hasRegionChoice && container.localBackendUrl == null && !container.isDemo,
                     region = region,
                     onRegionChange = { region = it; container.region = it },
@@ -68,18 +70,18 @@ fun DozorApp(container: AppContainer) {
             var testAlertOpen by rememberSaveable { mutableStateOf(false) }
             // M7/M8 after sign-in, once per account on this phone (T-395).
             val onboardingStore = remember(context) {
-                OnboardingStore(context.getSharedPreferences(OnboardingStore.FILE, Context.MODE_PRIVATE))
+                OnboardingStore(context.getSharedPreferences(OnboardingStore.FILE + container.suffix, Context.MODE_PRIVATE))
             }
             val onboardingKey = PermissionOnboarding.key(container.session.activeRegion, s.user.id)
             var onboarding by rememberSaveable(onboardingKey) {
-                mutableStateOf(PermissionOnboarding.firstStage(onboardingStore.done(onboardingKey)))
+                mutableStateOf(if (container.server.isCustom) OnboardingStage.DONE else PermissionOnboarding.firstStage(onboardingStore.done(onboardingKey)))
             }
             val finishOnboarding = { next: OnboardingStage ->
                 onboardingStore.markDone(onboardingKey)
                 onboarding = next
             }
             // M5 "Сервер": the host of the session's API (the local backend in debug builds).
-            val serverHost = remember(s.user.id) { serverHostOf(container.session.activeRegion, container.region, container.localBackendUrl) }
+            val serverHost = ServerLabel.of(container.server.origin)
             val companies = container.shellDeps.companies
             val companyState by companies.state.collectAsState()
             val notice by companies.notice.collectAsState()
@@ -157,10 +159,10 @@ fun DozorApp(container: AppContainer) {
                                             onOpenMfaSetup = { mfaSetupRun += 1 },
                                             onSignOut = signOut,
                                             serverHost = serverHost,
-                                            onOpenTestAlert = {
+                                            onOpenTestAlert = if (container.server.isCustom) null else ({
                                                 testAlertRun += 1
                                                 testAlertOpen = true
-                                            },
+                                            }),
                                         )
                                     }
                                 }

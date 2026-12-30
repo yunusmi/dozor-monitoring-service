@@ -94,7 +94,7 @@ internal fun PairConfirmScreen(step: AuthStep.PairConfirm, state: AuthUiState, c
                 Text(BuildConfig.API_BASE_URL.substringAfter("://").trimEnd('/'), style = Dozor.type.bodyMedium, color = c.text)
                 Text(stringResource(R.string.pair_server_local), style = Dozor.type.caption, color = c.textSecondary)
             } else {
-                Text(config.region.host, style = Dozor.type.bodyMedium, color = c.text)
+                Text(config.server.origin.substringAfter("://"), style = Dozor.type.bodyMedium, color = c.text)
                 if (config.showRegionPicker) Text(stringResource(regionName(config.region)), style = Dozor.type.caption, color = c.textSecondary)
             }
         }

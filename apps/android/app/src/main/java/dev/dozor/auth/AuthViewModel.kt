@@ -53,6 +53,7 @@ class AuthViewModel(
     private val localBackend: Boolean = dev.dozor.BuildConfig.LOCAL_BACKEND,
     /** Wall clock for the life of a scanned code. */
     private val clock: () -> Long = System::currentTimeMillis,
+    private val server: dev.dozor.core.api.ApiConfig = dev.dozor.core.api.ApiConfig.forRegion(Region.RU),
     /** Wire name of the region picked on the sign-in screen; stored with the session. Last, so callers can pass it as a trailing lambda. */
     private val region: () -> String? = { null },
 ) : ViewModel() {
@@ -120,7 +121,7 @@ class AuthViewModel(
     fun onScanned(raw: String?) {
         val current = _state.value
         if (current.busy || current.step != AuthStep.SignIn) return
-        _state.value = current.scanned(PairingPayload.parse(raw, localBackend), clock())
+        _state.value = current.scanned(PairingPayload.parse(raw, localBackend, server), clock())
     }
 
     /** The scanner could not start (no Google Play services, the module failed to load). */

@@ -181,6 +181,15 @@ class HttpAuthSourceTest {
     }
 
     @Test
+    fun legacyRegionOnLogoutKeepsTheOriginalInstallation() = runBlocking {
+        val t = FakeTransport { reply(204) }
+        val server = ApiConfig.https("https://team.example.org:8443")
+        val source = HttpAuthSource(ApiClient(config = { server }, transport = t))
+        source.logout("r1", "eu")
+        assertEquals("https://team.example.org:8443/api/v1/auth/logout", t.requests.single().url)
+    }
+
+    @Test
     fun logoutWithoutARegionUsesTheDefaultConfig() = runBlocking {
         val t = FakeTransport { reply(204) }
         source(t).logout("r1")

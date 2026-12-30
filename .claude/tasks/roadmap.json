@@ -4000,7 +4000,7 @@
         ".github/workflows/agent-release.yml",
         ".github/workflows/agent-checks.yml"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no secrets in images",
         "backup and restore rehearsed locally",
@@ -4013,7 +4013,9 @@
         "Document and check minimum RabbitMQ vhost permissions including the API relay and agent commands required by T-188, T-253 and T-215; broker max_message_size bounds realtime messages",
         "from the 2026-12-21 re-audit: the agent Helm chart is published (OCI or chart repo) and the install commands point at it"
       ],
-      "evidence": [],
+      "evidence": [
+        "Reviewed by review_site. Timescale restore 2000 rows, safety errors, Helm render and kubeconform, package verification, Docker checks green 52768588855. Pending signed release."
+      ],
       "review": null,
       "blockers": [],
       "retries": 0,
@@ -17479,7 +17481,7 @@
       "owns": [
         "apps/android/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "no dozor.dev host left outside design_handoffs and history docs (git grep)",
         "one production API host: app.dozor.run (panel, /api, /ws, /agent); no ru./eu. hosts in clients or configs; the region model in code stays for self-hosting",
@@ -17489,13 +17491,24 @@
         "tests updated and green per package; check-diff clean"
       ],
       "evidence": [
-        "5de851d5 6c575f26 domains and release host pinned. 419 targeted tests and Go tests pass. Android Gradle mismatch, iOS unavailable, Android own host via build setting only; interactive self-hosted selection outstanding."
+        "5de851d5 6c575f26 domains and release host pinned. 419 targeted tests and Go tests pass. Android Gradle mismatch, iOS unavailable, Android own host via build setting only; interactive self-hosted selection outstanding.",
+        "05fc8b27 ce9985a6 076985c8 pinned custom HTTPS origins, scoped storage, QR, FCM and stale multi-window callbacks, 2222 tests, Gradle demoDebug/liveDebug/liveRelease R8",
+        "Gate green and check-diff OK, Android release unsigned, no physical device or iOS run"
       ],
-      "review": "Android needs a pinned user-selected HTTPS server for M1",
+      "review": "review_site accepted after ServerScope multi-window isolation 076985c8",
       "blockers": [],
       "retries": 1,
       "claimedBy": "Codex",
-      "claimedAt": "2026-12-24T15:13:01.041Z"
+      "claimedAt": "2026-12-24T15:13:01.041Z",
+      "verification": {
+        "gate": null,
+        "waived": "Manual Android item completed separately on 076985c8: Gradle XML 794+714+714 green, 3 APKs incl R8. Gate green, CI 52768126537 checked both region images.",
+        "review": "review_site accepted after ServerScope multi-window isolation 076985c8",
+        "skipped": [
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)"
+        ],
+        "at": "2026-12-30T14:25:09.887Z"
+      }
     },
     {
       "id": "T-460",
@@ -17660,7 +17673,7 @@
         "infra/prod/regions/**",
         "infra/prod/Dockerfile.dockerignore"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "with one configured region nothing asks the user to pick a region and the API assigns it",
         "with two or more the current behaviour stays",
@@ -17668,13 +17681,24 @@
         "tests"
       ],
       "evidence": [
-        "94e4b5ef single region defaults, API 6 web 279 agent 41 passed, mobile builds pending"
+        "94e4b5ef single region defaults, API 6 web 279 agent 41 passed, mobile builds pending",
+        "2a279d6f 884d4629 e990e2c4. 6 API 122 UI and 2 build checks passed, both images verified in CI 52768126537",
+        "Both API and web built with eu,ru in CI; existing companies unchanged"
       ],
-      "review": "Stock Docker deployment lacks opt-in self-hosted region forwarding",
+      "review": "review_site accepted one hosted region and self-hosted paired builds",
       "blockers": [],
       "retries": 1,
       "claimedBy": "Codex",
-      "claimedAt": "2026-12-25T09:29:13.748Z"
+      "claimedAt": "2026-12-25T09:29:13.748Z",
+      "verification": {
+        "gate": null,
+        "waived": "Manual Android item completed separately on 076985c8: Gradle XML 794+714+714 green, 3 APKs incl R8. Gate green, CI 52768126537 checked both region images.",
+        "review": "review_site accepted one hosted region and self-hosted paired builds",
+        "skipped": [
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)"
+        ],
+        "at": "2026-12-30T14:25:10.124Z"
+      }
     },
     {
       "id": "T-464",
@@ -17714,7 +17738,7 @@
         "apps/site/src/**",
         "infra/prod/site/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "BLOCKED",
       "acceptance": [
         "README no longer says closed source",
         "English first with a Russian section or file",
@@ -17724,11 +17748,13 @@
         "a report of the history audit (no secrets in any commit, or the list to purge) before going public"
       ],
       "evidence": [
-        "d79dfe33 MIT and contributor docs, audit found 45 test matches requiring triage, keep private"
+        "d79dfe33 MIT and contributor docs, audit found 45 test matches requiring triage, keep private",
+        "78d4accb 4a36bf19 05bae875 reviewed by readiness, 10 doc tests 25 site tests, 16 pages 364 links. e21f8fea audit 233591 tree entries, 0 restricted, 45 object pairs and 32 Gitleaks hits."
       ],
       "review": null,
       "blockers": [
-        "Private triage of test matches, distribution rights and publication decision pending. Redacted audit in 8d5b19f6."
+        "Private triage of test matches, distribution rights and publication decision pending. Redacted audit in 8d5b19f6.",
+        "Private only. Owner requires verified GitHub Private Vulnerability Reporting before publication. Review fixture provenance, mockup personal data and third-party rights before any visibility change."
       ],
       "retries": 0,
       "claimedBy": "codex",

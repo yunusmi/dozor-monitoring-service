@@ -19,6 +19,7 @@ interface SecretBox {
 class SessionCodec(
     private val box: SecretBox,
     private val json: kotlinx.serialization.json.Json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true },
+    scope: String = "",
 ) {
     fun encode(session: StoredSession): String {
         val plain = json.encodeToString(StoredSession.serializer(), session).toByteArray(Charsets.UTF_8)
@@ -35,9 +36,7 @@ class SessionCodec(
         }
     }
 
-    private companion object {
-        val AAD = "dozor.session.v1".toByteArray(Charsets.UTF_8)
-    }
+    private val AAD = "dozor.session.v1$scope".toByteArray(Charsets.UTF_8)
 }
 
 /**

@@ -18,6 +18,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,6 +37,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.collectAsState
 import dev.dozor.R
+import dev.dozor.core.api.ApiConfig
 import dev.dozor.core.api.Region
 import dev.dozor.core.design.Dozor
 import dev.dozor.core.design.DozorButton
@@ -48,6 +50,8 @@ import dev.dozor.core.design.contentWidth
 
 /** What the shell tells the signed-out flow about the build. */
 class AuthFlowConfig(
+    val server: ApiConfig,
+    val onServer: ((ApiConfig) -> Boolean)?,
     /** Release builds let the user pick the data region; debug talks to the one local backend. */
     val showRegionPicker: Boolean,
     val region: Region,
@@ -132,6 +136,7 @@ private fun SignInScreen(
 ) {
     var password by remember { mutableStateOf("") }
     Heading(stringResource(R.string.signin_kicker), stringResource(R.string.signin_title))
+    config.onServer?.let { ServerPicker(config.server, !state.busy, it) }
     DemoHint() // flavor-specific: empty in live
     if (config.showRegionPicker) RegionPicker(config.region, config.onRegionChange, enabled = !state.busy)
     state.error?.let { ErrorNotice(stringResource(it.messageRes())) }
@@ -150,6 +155,48 @@ private fun SignInScreen(
         Text(stringResource(R.string.signin_no_account), style = Dozor.type.body, color = Dozor.colors.textSecondary)
         DozorTextButton(stringResource(R.string.signin_to_signup), onClick = { vm.goTo(AuthStep.SignUp) }, enabled = !state.busy)
     }
+}
+
+@Composable
+private fun ServerPicker(current: ApiConfig, enabled: Boolean, change: (ApiConfig) -> Boolean) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    DozorTextButton(stringResource(R.string.server_change, current.origin), onClick = { open = true }, enabled = enabled)
+    if (!open) return
+    var value by remember { mutableStateOf(if (current.isCustom) current.origin else "https://") }
+    var error by remember { mutableStateOf<Int?>(null) }
+    val candidate = remember(value) { runCatching { ApiConfig.https(value) }.getOrNull() }
+    AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(stringResource(R.string.server_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(DozorSpacing.s2)) {
+                Text(stringResource(R.string.server_hint))
+                DozorTextField(
+                    value = value, onValueChange = { value = it; error = null },
+                    label = stringResource(R.string.server_address), keyboardType = KeyboardType.Uri,
+                    error = error?.let { stringResource(it) },
+                )
+                DozorTextButton(stringResource(R.string.server_default), onClick = {
+                    value = ApiConfig.forRegion(Region.RU).origin
+                    error = null
+                })
+                if (candidate != null) {
+                    Text(candidate.origin, style = Dozor.type.bodyMedium)
+                    if (candidate.isCustom) Text(stringResource(R.string.server_warning), style = Dozor.type.caption)
+                }
+            }
+        },
+        confirmButton = {
+            DozorTextButton(stringResource(R.string.server_use), enabled = enabled, onClick = {
+                when {
+                    candidate == null -> error = R.string.server_invalid
+                    candidate.origin == current.origin || change(candidate) -> open = false
+                    else -> error = R.string.server_failed
+                }
+            })
+        },
+        dismissButton = { DozorTextButton(stringResource(R.string.cancel), onClick = { open = false }) },
+    )
 }
 
 @Composable

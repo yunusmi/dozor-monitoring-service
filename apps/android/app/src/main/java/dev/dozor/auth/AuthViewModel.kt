@@ -53,6 +53,8 @@ class AuthViewModel(
     private val localBackend: Boolean = dev.dozor.BuildConfig.LOCAL_BACKEND,
     /** Wall clock for the life of a scanned code. */
     private val clock: () -> Long = System::currentTimeMillis,
+    private val server: dev.dozor.core.api.ApiConfig = dev.dozor.core.api.ApiConfig.forRegion(Region.RU),
+    private val scope: dev.dozor.ServerScope = dev.dozor.ServerScope(),
     /** Wire name of the region picked on the sign-in screen; stored with the session. Last, so callers can pass it as a trailing lambda. */
     private val region: () -> String? = { null },
 ) : ViewModel() {
@@ -119,14 +121,14 @@ class AuthViewModel(
     /** The code scanner returned [raw] (untrusted). Taken only on the sign-in screen and when nothing runs; nothing is sent here. */
     fun onScanned(raw: String?) {
         val current = _state.value
-        if (current.busy || current.step != AuthStep.SignIn) return
-        _state.value = current.scanned(PairingPayload.parse(raw, localBackend), clock())
+        if (!scope.active || current.busy || current.step != AuthStep.SignIn) return
+        _state.value = current.scanned(PairingPayload.parse(raw, localBackend, server), clock())
     }
 
     /** The scanner could not start (no Google Play services, the module failed to load). */
     fun onScannerUnavailable() {
         val current = _state.value
-        if (current.busy || current.step != AuthStep.SignIn) return
+        if (!scope.active || current.busy || current.step != AuthStep.SignIn) return
         _state.value = current.copy(issues = emptyMap(), error = null, attemptsLeft = null, pairingIssue = PairingIssue.ScannerUnavailable)
     }
 
@@ -142,7 +144,7 @@ class AuthViewModel(
     fun confirmPairing(selectRegion: (Region) -> Unit) {
         val current = _state.value
         val step = current.step as? AuthStep.PairConfirm ?: return
-        if (current.busy) return
+        if (!scope.active || current.busy) return
         val due = current.pairingDue(clock())
         if (due !== current) {
             _state.value = due
@@ -169,7 +171,7 @@ class AuthViewModel(
         onRefused: AuthUiState.(ApiException) -> AuthUiState = { failedWith(it) },
         block: suspend () -> Unit,
     ) {
-        if (_state.value.busy) return
+        if (_state.value.busy || !scope.startAuth()) return
         _state.update { it.started() }
         viewModelScope.launch {
             try {
@@ -182,7 +184,7 @@ class AuthViewModel(
             } catch (e: Exception) {
                 _state.update { it.copy(busy = false, error = ApiErrorCode.UNKNOWN, attemptsLeft = null) }
             }
-        }
+        }.invokeOnCompletion { scope.finishAuth() }
     }
 }
 

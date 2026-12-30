@@ -34,6 +34,18 @@ class PairingTest {
     private fun debug(raw: String?) = PairingPayload.parse(raw, localBackend = true)
     private fun enc(server: String) = java.net.URLEncoder.encode(server, "UTF-8")
 
+    @Test
+    fun aQrCannotSelectOrReplaceTheExplicitSelfHostedServer() {
+        val server = ApiConfig.https("https://team.example.org:8443")
+        fun scan(origin: String) = PairingPayload.parse(payload("code=$code", "server=" + enc(origin)), false, server)
+        assertSame(PairingTarget.CurrentServer, target(scan("https://TEAM.example.org:8443/")))
+        for (other in listOf("https://app.dozor.run", "https://team.example.org", "https://other.example.org:8443", "http://team.example.org:8443")) {
+            assertTrue(scan(other) is PairingScan.ForeignServer)
+        }
+        assertSame(PairingScan.NotDozor, PairingPayload.parse(payload("code=$code"), false, server))
+        assertTrue(release(payload("code=$code", "server=" + enc(server.origin))) is PairingScan.ForeignServer)
+    }
+
     private fun target(scan: PairingScan): PairingTarget {
         assertTrue("expected Ready, got $scan", scan is PairingScan.Ready)
         val ready = scan as PairingScan.Ready

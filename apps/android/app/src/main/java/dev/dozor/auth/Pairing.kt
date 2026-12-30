@@ -22,7 +22,7 @@ sealed interface PairingTarget {
     /** The payload names the server of [region] (release builds): the sign-in picker switches to it before the request. */
     data class RegionServer(val region: Region) : PairingTarget
 
-    /** The payload names no server or the pinned server of this build: the request goes to the server this build already uses. */
+    /** Pairing can only use the current origin. A self-hosted server must always be named. */
     data object CurrentServer : PairingTarget
 }
 
@@ -56,9 +56,9 @@ object PairingPayload {
 
     /**
      * [localBackend]: the build talks only to the local backend (debug). Then a `server` must be a loopback or emulator host
-     * (the API's PUBLIC_URL on a developer machine); in release it must be `https://<pinned host>` exactly.
+     * (the API's PUBLIC_URL on a developer machine); in release it must match the explicitly selected HTTPS origin.
      */
-    fun parse(raw: String?, localBackend: Boolean): PairingScan {
+    fun parse(raw: String?, localBackend: Boolean, current: ApiConfig = ApiConfig.forRegion(Region.RU)): PairingScan {
         if (raw == null || raw.isEmpty() || raw.length > MAX_LENGTH) return PairingScan.NotDozor
         // URLSearchParams percent-encodes everything outside printable ASCII: white space, control or non-ASCII characters are foreign.
         if (raw.any { it.code !in 0x21..0x7E }) return PairingScan.NotDozor
@@ -69,8 +69,8 @@ object PairingPayload {
         val params = queryOf(uri.rawQuery) ?: return PairingScan.NotDozor
         val code = params[KEY_CODE] ?: return PairingScan.NotDozor
         if (!CODE.matches(code)) return PairingScan.NotDozor
-        val server = params[KEY_SERVER] ?: return PairingScan.Ready(code, PairingTarget.CurrentServer)
-        return serverOf(server, code, localBackend)
+        val server = params[KEY_SERVER] ?: return if (current.isCustom) PairingScan.NotDozor else PairingScan.Ready(code, PairingTarget.CurrentServer)
+        return serverOf(server, code, localBackend, current)
     }
 
     private const val KEY_CODE = "code"
@@ -109,7 +109,7 @@ object PairingPayload {
             null
         }
 
-    private fun serverOf(server: String, code: String, localBackend: Boolean): PairingScan {
+    private fun serverOf(server: String, code: String, localBackend: Boolean, current: ApiConfig): PairingScan {
         if (server.length > MAX_LENGTH || server.any { it.code !in 0x21..0x7E }) return PairingScan.NotDozor
         val uri = uriOf(server) ?: return PairingScan.NotDozor
         val scheme = uri.scheme?.lowercase() ?: return PairingScan.NotDozor
@@ -120,9 +120,8 @@ object PairingPayload {
         if (uri.port < -1 || uri.port > 65535) return PairingScan.NotDozor
         if (localBackend) {
             if (host in LOCAL_HOSTS) return PairingScan.Ready(code, PairingTarget.CurrentServer)
-        } else if (scheme == "https" && (uri.port == -1 || uri.port == 443)) {
-            // Only the pinned host. Keep the account region selected by the user.
-            if (host == ApiConfig.PRODUCTION_HOST) return PairingScan.Ready(code, PairingTarget.CurrentServer)
+        } else if (scheme == "https" && runCatching { ApiConfig.https(server).origin }.getOrNull() == current.origin) {
+            return PairingScan.Ready(code, PairingTarget.CurrentServer)
         }
         return PairingScan.ForeignServer(shownHost(host, uri.port))
     }

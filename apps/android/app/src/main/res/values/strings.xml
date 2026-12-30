@@ -546,4 +546,14 @@
     <string name="calendar_description">Смена в Dozor, расписание «%1$s», часовой пояс %2$s. Кто дежурит, решает сервер: при замене смены событие не обновится.</string>
     <string name="calendar_no_app">Нет приложения календаря, которое примет событие</string>
     <string name="calendar_share_title">Добавить смену в календарь</string>
+    <string name="server_change">Сервер · %1$s</string>
+    <string name="server_title">Выберите сервер</string>
+    <string name="server_hint">Введите адрес своей установки Дозора, например https://monitor.example.org.</string>
+    <string name="server_address">Адрес HTTPS</string>
+    <string name="server_default">Вернуть app.dozor.run</string>
+    <string name="server_warning">Проверьте адрес у администратора. Данные входа будут отправлены на этот сервер. Push-уведомления для своего сервера недоступны.</string>
+    <string name="server_use">Подключиться</string>
+    <string name="server_invalid">Введите HTTPS-адрес без пути, параметров и данных входа.</string>
+    <string name="server_failed">Не удалось сохранить сервер. Повторите попытку.</string>
+    <string name="server_push_unavailable">Push-уведомления для своего сервера недоступны. Выберите другой канал оповещений.</string>
 </resources>

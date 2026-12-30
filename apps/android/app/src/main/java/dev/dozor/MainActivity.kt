@@ -5,7 +5,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.runtime.key
 import dev.dozor.alerts.IncidentLinks
 import dev.dozor.auth.SessionState
 import dev.dozor.core.design.DozorTheme
@@ -19,15 +23,24 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // An alert asked to open an incident. A recreated activity (rotation) already handled its intent.
         if (savedInstanceState == null) offerIncidentLink(intent)
-        val c = container
         setContent {
+            val c = container
             // A link offered while the stored session was still being read is dropped if it turns out nobody is signed in:
             // it must not open for whoever signs in next.
-            LaunchedEffect(Unit) {
+            LaunchedEffect(c) {
                 c.session.state.collect { if (it is SessionState.SignedOut) IncidentLinks.clear() }
             }
             DozorTheme {
-                DozorApp(c)
+                val models = viewModel<ServerModels>()
+                key(c.serverScope) {
+                    CompositionLocalProvider(LocalViewModelStoreOwner provides models.forServer(c.serverScope)) {
+                        DozorApp(c) { next ->
+                            val switched = (application as DozorApplication).selectServer(c, next)
+                            if (switched) IncidentLinks.clear()
+                            switched
+                        }
+                    }
+                }
             }
         }
     }
@@ -41,7 +54,7 @@ class MainActivity : ComponentActivity() {
 
     /** Signed out: the incident id is dropped (it is removed from the intent either way). */
     private fun offerIncidentLink(intent: Intent?) {
-        if (container.session.state.value is SessionState.SignedOut) {
+        if (container.server.isCustom || container.session.state.value is SessionState.SignedOut) {
             IncidentLinks.discard(intent)
         } else {
             IncidentLinks.offer(intent)

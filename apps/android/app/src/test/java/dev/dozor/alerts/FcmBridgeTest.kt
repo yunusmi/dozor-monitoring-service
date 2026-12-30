@@ -240,7 +240,7 @@ class FcmBridgeTest {
     }
 
     /** [sessionLoading]: the session is still being read, so pages are judged by the account of the last session start (as on a cold start). */
-    internal class Graph(signedIn: String?, tokenSource: PushTokenSource = PushTokenSource.NONE, sessionLoading: Boolean = false) {
+    internal class Graph(signedIn: String?, tokenSource: PushTokenSource = PushTokenSource.NONE, sessionLoading: Boolean = false, acceptPush: Boolean = true) {
         val registered = mutableListOf<RegisterDeviceBody>()
         val prefs = AlertPrefs(MemoryPrefs())
         var user: String? = signedIn
@@ -272,10 +272,23 @@ class FcmBridgeTest {
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
                 criticalAllowed = { true },
                 tokenSource = tokenSource,
+                acceptPush = acceptPush,
                 pageUser = if (sessionLoading) ({ prefs.sessionUser }) else ({ user }),
                 cancelNotifications = { shadeCleared++ },
             )
         }
+    }
+
+    @Test
+    fun aCustomInstallationCannotRegisterOrActOnAnUnscopedCloudPush() = runBlocking {
+        val push = requireNotNull(PushParser.parseIncoming(page(), now))
+        val g = Graph(signedIn = push.recipient, acceptPush = false)
+        g.graph.onNewPushToken(fcmToken)
+        assertNull(g.prefs.pushToken)
+        g.graph.syncRegistration()
+        assertTrue(g.registered.isEmpty())
+        assertFalse(g.graph.isForThisAccount(push))
+        g.graph.onPage(push)
     }
 
     @Test

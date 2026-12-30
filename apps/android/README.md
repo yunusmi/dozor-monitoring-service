@@ -9,9 +9,8 @@ countdown and the offline action queue. T-113 adds the Services, On call and Pro
 Demo code never ships in release: the `live` flavor contains no `FakeAuthSource` (it exists only in `src/demo`).
 `AppContainer` gets its source and token store from the flavor-specific `SourceFactory`.
 
-> **First compiled in T-373 (2026-12-21, Windows, JDK 21 of Android Studio, Gradle 8.13):** `:app:assembleDemoDebug` builds and
-> `:app:testDemoDebugUnitTest` passes. Nothing has run on an emulator or a device yet, and no release build was tried, so the
-> runtime risks listed in "What was never compiled" below still stand.
+> **Android build (Windows, 2026-12-29):** JDK from Android Studio, Gradle 8.13, SDK 36. The live release
+> compiles with R8 and produces an unsigned APK. Device sign-in, notifications and Keystore recovery still need a signed device run.
 
 ## Requirements
 
@@ -67,10 +66,24 @@ dozor.debugApiBaseUrl=http://10.0.2.2:4000
 
 The build refuses any other value (the script checks it), and `ApiConfig.local` refuses any other host at runtime.
 Cleartext HTTP is allowed only for `10.0.2.2`, by `app/src/debug/res/xml/network_security_config.xml`. The file in
-`app/src/main/res/xml/` (used by release) allows no cleartext at all. A release uses only
-`https://app.dozor.run` for both region values. For a self-hosted build pin a single DNS name at build time with
-`-Pdozor.releaseHost=monitor.example.com` (HTTPS on 443). Use separate signing keys for a different server and a fresh install
-so that stored account data cannot cross installations. A single destination hides the region picker. Existing accounts keep their region keys and a scanned QR cannot change the destination.
+`app/src/main/res/xml/` (used by release) allows no cleartext at all. The release APK defaults to
+`https://app.dozor.run` for both legacy region values and hides the region picker.
+
+### Use a self-hosted server (M1)
+
+In the **live release** sign out, tap **Server** on the sign-in screen and enter the HTTPS origin your administrator provided
+(for example `https://monitor.example.org:8443`). Use a plain ASCII host, an optional port and no path, query, credentials or
+fragment. Check the displayed destination before choosing **Use server**. The app remembers it after restart. To go back,
+sign out and choose **Use app.dozor.run**, then **Use server**. The old build-time `dozor.releaseHost` override is retired.
+
+Changing servers creates a new application graph with a fixed origin. A sign-out request in flight stays on its original server.
+Session encryption, queue files, saved company choices, widget snapshots, offline cache and alert registration are scoped to
+that origin, including its port. Pre-upgrade sessions have no trustworthy origin and require a new sign-in. Sync any pending
+offline actions before upgrading. The app will not replay an old unscoped queue on another installation.
+
+The hosted APK's Firebase project cannot authenticate which installation sent a push. For a custom origin, device registration
+and cloud push actions are disabled. Configure another notification channel. The release accepts a QR for a custom server
+only when it explicitly names the same HTTPS origin. A QR cannot choose a server or change the address.
 
 ## Push (FCM, T-373)
 
@@ -122,7 +135,7 @@ bound, rejection reported once, attempt cap, age cap, FIFO per incident, classif
 format, the injectable clock, ages), `IncidentMappingTest` (wire to types, unknown enum values, paths, bodies, the
 `android` action source, 2xx with a garbage body, the Q-40 action rules), and in `testDemo` `IncidentsRepositoryTest`
 (send or queue, same key on retry, enqueue behind, refusal returned at once) plus the new session manager tests (observer,
-region of the revoke, a really concurrent refresh). `OkHttpTransportTest` is `@Ignore`d (see the T-110 notes below). What the T-110 tests cover: API error mapping (`ErrorMapperTest`), the API client
+region of the revoke, a really concurrent refresh). `OkHttpTransportTest` runs on the JVM with an interceptor. What the T-110 tests cover: API error mapping (`ErrorMapperTest`), the API client
 (`ApiClientTest`: idempotency keys, refresh on 401, timeouts, oversize, malformed answers), the base URL rules
 (`ApiConfigTest`), token storage and its encryption wrapper (`SessionCodecTest`), the session manager (refresh,
 sign-out), validation rules (`AuthValidationTest`), the fake source (`FakeAuthSourceTest`), the HTTP auth source
@@ -600,8 +613,8 @@ reported once like the unreadable ones; the per-incident order test now gates th
 the unused `Job` import of the repository is gone.
 
 ## QR sign-in (T-403, Q-126)
-`auth/Pairing.kt` checks the scanned `dozor://pair?code=…&server=…` (exact code shape, 1024 chars, 8 params; release takes only
-https://app.dozor.run, debug only loopback/10.0.2.2; another server is refused with its host shown). `auth/QrScanner.kt` runs the
+`auth/Pairing.kt` checks the scanned `dozor://pair?code=…&server=…` (exact code shape, 1024 chars, 8 params; release checks the selected
+HTTPS origin, debug only loopback/10.0.2.2; another server is refused with its host shown). `auth/QrScanner.kt` runs the
 Google code scanner (`play-services-code-scanner`, no camera permission, the manifest removes one). The confirmation screen shows
 the server before `POST /auth/pairing`; a scanned code lives 5 min locally (the payload has no `expires_at`). Tests:
 `test/.../auth/PairingTest`.
@@ -618,43 +631,19 @@ the server before `POST /auth/pairing`; a scanned code lives 5 min locally (the 
 - Keystore, Tink and DataStore work runs on `Dispatchers.IO`.
 - The `demoRelease` variant is disabled in `app/build.gradle.kts`; the fake backend can only be built as debug.
 
-## Sign-out region, wrapper, one ignored test
+## Sign-out region and wrapper
 
 - Sign-out revokes on the region of the session that ended (captured with the refresh token before the local clear), independent of the current sign-in settings: `AuthSource.logout(refreshToken, region)`.
 - `gradle/wrapper/gradle-wrapper.properties` carries `distributionSha256Sum` of `gradle-8.13-bin.zip` (fetched from
   `https://services.gradle.org/distributions/gradle-8.13-bin.zip.sha256`, the official checksum file). Change it together with the version.
-- `OkHttpTransportTest` is `@Ignore`d: it was never run and may not work on the plain JVM unit-test classpath with OkHttp 5. Moving it
-  to `androidTest` needs the AndroidX test libraries (a new dependency), so that waits for the owner. Try it on the Mac, remove the
-  annotation if it passes.
+- The transport tests use an interceptor and a JVM fake response without network access.
 
-## What was never compiled
+## Device checks before distribution
 
-Everything. The riskiest spots, in the order they are likely to break:
-
-1. `gradle/libs.versions.toml` and `app/build.gradle.kts`: versions were chosen from Maven metadata, not from a
-   resolved build. AGP 8.13.2 with Kotlin 2.2.21 and Gradle 8.13 is a supported combination; androidx versions are
-   pinned to the ones that work with `compileSdk 35`.
-2. `core/storage/EncryptedTokenStore.kt`: Tink API (`AndroidKeysetManager`, `RegistryConfiguration`) and DataStore.
-3. `core/api/HttpTransport.kt`: OkHttp 5 API (`response.body` non-null, `source.buffer`).
-4. `core/design/Type.kt`: variable font with `FontVariation` (needs API 26+, which is the minSdk).
-5. `core/design/Components.kt`: Material 3 `OutlinedTextField` colors, `KeyboardOptions(autoCorrectEnabled)`.
-6. Compose screens in `auth/`, `shell/` and `incidents/` (imports, experimental opt-ins such as `ModalBottomSheet`; whether a
-   `BackHandler` inside the sheet's window is called, otherwise Back just closes the sheet).
-7. R8 rules for release (`proguard-rules.pro`): a release build has not been tried. The new `@Serializable` types
-   (`ApiIncident...`, `QueuedAction`, `QueueSnapshot`) are read by kotlinx.serialization: check them on a release build too.
-8. `incidents/queue/OfflineQueue.kt`: nested `withLock` lambdas with labelled returns (`return@withLock`), non-local `return` from
-   `lock.withLock` in `open`.
-9. `widgets/` (RemoteViews, `AppWidgetManager`, the `layout/widget_*.xml` files, the vector tint through `setInt("setColorFilter")`),
-   `profile/ProfileScreen.kt` (zone dialog, `Settings.ACTION_APP_NOTIFICATION_SETTINGS`), `oncall/OnCallScreen.kt` (`return@Column`
-   inside the sheet's column), `services/ServicesScreen.kt`.
-10. New icons `ph_check`, `ph_warning`, `ph_check_circle`, `ph_arrow_up`, `ph_clock`, `ph_chat_text`, `ph_list` are stroke outlines drawn on
-   the Phosphor grid, not the exact Phosphor exports; swap them for the real files when convenient.
-
-## What the owner must check first on the Mac
-
-1. Open `apps/android` in Android Studio, let it create the wrapper, sync. Fix version-resolution errors first (see 1).
+1. Open `apps/android` in Android Studio, let it create the wrapper, sync. Use JDK 21 and Gradle 8.13.
 2. `./gradlew :app:testLiveDebugUnitTest` - the pure-Kotlin tests should run without an emulator.
 3. Run `demoDebug` on an emulator: sign in as `anna@acme.test`, then as `boris@acme.test` with TOTP and backup code;
    Profile > Two-factor authentication (screenshots must be blocked there); sign out; rotate the phone; switch dark/light.
 4. Run `liveDebug` against the local API stand (port in `dozor.debugApiBaseUrl`); check that a sign-in reaches it.
-5. `./gradlew :app:assembleLiveRelease` to see that R8 keeps the serializers (check by signing in on a release build).
+5. Sign a live release APK outside the repository. Check sign-in, restarts, QR rejection for a different server and logout on
+   two test installations with distinct HTTPS origins. Verify that cached incidents and queue entries never move between them.

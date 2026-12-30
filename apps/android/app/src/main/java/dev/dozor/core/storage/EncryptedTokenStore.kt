@@ -77,10 +77,11 @@ object TinkSecretBox {
 class EncryptedTokenStore(
     private val dataStore: DataStore<Preferences>,
     private val codec: SessionCodec,
+    private val key: Preferences.Key<String> = stringPreferencesKey("session"),
 ) : TokenStore {
 
     override suspend fun read(): StoredSession? = withContext(Dispatchers.IO) {
-        val raw = dataStore.data.first()[KEY]
+        val raw = dataStore.data.first()[key]
         val session = codec.decode(raw)
         if (raw != null && session == null) clear() // unreadable blob: drop it so it is not retried forever
         session
@@ -88,23 +89,24 @@ class EncryptedTokenStore(
 
     override suspend fun write(session: StoredSession) = withContext(Dispatchers.IO) {
         val encoded = codec.encode(session)
-        dataStore.edit { it[KEY] = encoded }
+        dataStore.edit { it[key] = encoded }
         Unit
     }
 
     override suspend fun clear() = withContext(Dispatchers.IO) {
-        dataStore.edit { it.remove(KEY) }
+        dataStore.edit { it.remove(key) }
         Unit
     }
 
     companion object {
-        private val KEY = stringPreferencesKey("session")
+        private var store: DataStore<Preferences>? = null
 
-        /** One instance per process: call once from the Application. */
-        fun create(context: Context): EncryptedTokenStore {
+        /** Android permits only one DataStore instance per file, including after server switches. */
+        @Synchronized
+        fun create(context: Context, suffix: String): EncryptedTokenStore {
             val app = context.applicationContext
-            val store = PreferenceDataStoreFactory.create(produceFile = { app.preferencesDataStoreFile("dozor_session") })
-            return EncryptedTokenStore(store, SessionCodec(TinkSecretBox.create(app)))
+            val shared = store ?: PreferenceDataStoreFactory.create(produceFile = { app.preferencesDataStoreFile("dozor_session") }).also { store = it }
+            return EncryptedTokenStore(shared, SessionCodec(TinkSecretBox.create(app), scope = suffix), stringPreferencesKey("session$suffix"))
         }
     }
 }

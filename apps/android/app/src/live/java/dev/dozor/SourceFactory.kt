@@ -23,7 +23,7 @@ import dev.dozor.core.storage.TokenStore
 object SourceFactory {
     const val IS_DEMO = false
 
-    fun tokenStore(context: Context): TokenStore = EncryptedTokenStore.create(context)
+    fun tokenStore(context: Context, suffix: String): TokenStore = EncryptedTokenStore.create(context, suffix)
 
     fun incidentsSource(api: ApiClient): IncidentsSource = HttpIncidentsSource(api)
 

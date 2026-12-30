@@ -1,8 +1,10 @@
 package dev.dozor.core.api
 
 import dev.dozor.BuildConfig
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 import java.net.URLEncoder
+import java.security.MessageDigest
 
 /** The region stays in account and queue keys. It no longer selects a network destination. */
 enum class Region(val wire: String) {
@@ -21,11 +23,17 @@ enum class Region(val wire: String) {
 
 /**
  * The origin all requests go to. Two legal shapes only:
- *  - `https://<pinned host>`: release and every real build;
+ *  - `https://<confirmed host>[:port]`: release and every real build;
  *  - `http://10.0.2.2:<port>`: the local backend as seen from the Android emulator (debug builds).
  * Anything else is rejected at construction, so a mistyped URL can never send tokens over cleartext to a foreign host.
  */
 class ApiConfig private constructor(val origin: String, val isLocal: Boolean) {
+
+    /** Separate storage even for the built-in host. Older sessions did not record their origin. */
+    val storageId: String by lazy {
+        MessageDigest.getInstance("SHA-256").digest(origin.toByteArray()).joinToString("") { "%02x".format(it) }
+    }
+    val isCustom: Boolean get() = !isLocal && origin != "https://$PRODUCTION_HOST"
 
     /** Full URL of a path that already starts with `/api/v1` (the descriptor paths of the contracts). */
     fun url(path: String, query: Map<String, String> = emptyMap()): String {
@@ -42,6 +50,24 @@ class ApiConfig private constructor(val origin: String, val isLocal: Boolean) {
         const val LOCAL_EMULATOR_HOST = "10.0.2.2"
 
         fun forRegion(region: Region): ApiConfig = ApiConfig("https://${region.host}", isLocal = false)
+
+        /** Require both URI and the actual HTTP client to agree on the destination. */
+        fun https(value: String): ApiConfig {
+            val text = value.trim()
+            require(text.length in 1..300 && text.all { it.code in 33..126 })
+            val uri = parse(text)
+            require(uri.scheme.equals("https", ignoreCase = true))
+            requireBare(uri)
+            require(uri.rawPath.isNullOrEmpty() || uri.rawPath == "/")
+            val host = requireNotNull(uri.host).lowercase()
+            require(host.length <= 253 && !host.endsWith('.') && host.split('.').all { it.length <= 63 })
+            val port = uri.port
+            require(port == -1 || port in 1..65535)
+            require(uri.rawAuthority.equals(host + if (port == -1) "" else ":$port", ignoreCase = true))
+            val url = requireNotNull(text.toHttpUrlOrNull())
+            require(url.host == host.removeSurrounding("[", "]") && url.port == (if (port == -1) 443 else port))
+            return ApiConfig(url.toString().removeSuffix("/"), isLocal = false)
+        }
 
         /** Only `http(s)://10.0.2.2[:port]` with no path, query or user info. */
         fun local(baseUrl: String): ApiConfig {

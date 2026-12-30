@@ -9,6 +9,33 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class ApiConfigTest {
+    @Test
+    fun selfHostedOriginsAreCanonicalAndScopeEveryPortSeparately() {
+        val server = ApiConfig.https(" https://Monitor.Example.org:8443/ ")
+        assertEquals("https://monitor.example.org:8443/api/v1/me", server.url("/api/v1/me"))
+        assertTrue(server.isCustom)
+        assertFalse(server.isLocal)
+        val standard = ApiConfig.https("https://monitor.example.org")
+        assertEquals(standard.storageId, ApiConfig.https("https://MONITOR.example.org:443/").storageId)
+        assertFalse(standard.storageId == server.storageId)
+        val hosted = ApiConfig.forRegion(Region.RU)
+        assertFalse(hosted.isCustom)
+        assertFalse(hosted.storageId == standard.storageId)
+        assertEquals(hosted.storageId, ApiConfig.https("https://APP.DOZOR.RUN:443").storageId)
+        assertTrue(ApiConfig.https("https://192.168.10.1").isCustom)
+    }
+
+    @Test
+    fun selfHostedServersRequireAnUnambiguousHttpsOrigin() {
+        listOf("", "monitor.example.org", "http://10.0.2.2", "https://", "https://user:pass@host",
+            "https://host/path", "https://host/%2E", "https://host//", "https://host?", "https://host#",
+            "https://host:", "https://host:0", "https://host:65536", "https://bad host", "https://a\\@b",
+            "https://example.org.", "https://\u0430pp.dozor.run", "https://host:00080",
+        ).forEach { input ->
+            assertTrue(input, runCatching { ApiConfig.https(input) }.exceptionOrNull() is IllegalArgumentException)
+        }
+    }
+
     private fun rejects(url: String) {
         try {
             ApiConfig.local(url)

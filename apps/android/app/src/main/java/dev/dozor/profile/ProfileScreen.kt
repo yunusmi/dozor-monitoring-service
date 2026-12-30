@@ -77,7 +77,7 @@ fun ProfileScreen(
     /** M5 "Сервер": the host this session talks to; null hides the row. */
     serverHost: String? = null,
     /** M5 "Тестовый алерт · Отправить себе": opens M8. */
-    onOpenTestAlert: () -> Unit = {},
+    onOpenTestAlert: (() -> Unit)? = {},
 ) {
     val c = Dozor.colors
     val state by vm.state.collectAsState()
@@ -95,7 +95,8 @@ fun ProfileScreen(
 
         // M5 in the mockup's order: switches, test alert, Telegram and server.
         NotificationSwitchesSection(rulesVm)
-        TestAlertCard(onOpenTestAlert)
+        if (onOpenTestAlert != null) TestAlertCard(onOpenTestAlert)
+        else Text(stringResource(R.string.server_push_unavailable), style = Dozor.type.caption, color = c.textSecondary)
         ContactRows(vm, state, serverHost)
 
         Column(

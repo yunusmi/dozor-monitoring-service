@@ -28,12 +28,6 @@ check(Regex("""^https?://10\.0\.2\.2(:\d{1,5})?/?$""").matches(debugApiBaseUrl))
     "dozor.debugApiBaseUrl must be http://10.0.2.2[:port] (the local backend as seen from the emulator), got: $debugApiBaseUrl"
 }
 
-// An installer may pin a single self-hosted DNS name. Never accept a URL or a value from a QR as configuration.
-val productionHost = providers.gradleProperty("dozor.releaseHost").orElse("app.dozor.run").get()
-check(productionHost.length <= 253 && productionHost.contains('.') && productionHost.split('.').all {
-    Regex("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?").matches(it)
-}) { "dozor.releaseHost must be a lowercase DNS name without a scheme, port or path" }
-
 android {
     namespace = "dev.dozor"
     // 36 (T-373): the SDK of the build machine has platform 36 and build tools 36.0.0, not 35. targetSdk stays 35 (behaviour).
@@ -41,7 +35,7 @@ android {
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
-        buildConfigField("String", "PRODUCTION_HOST", "\"$productionHost\"")
+        buildConfigField("String", "PRODUCTION_HOST", "\"app.dozor.run\"")
         applicationId = "dev.dozor.app"
         minSdk = 26
         targetSdk = 35
@@ -73,7 +67,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Release uses HTTPS and the host pinned at build time, never the debug URL.
+            // Release uses the hosted or an explicitly confirmed HTTPS origin, never the debug URL.
             buildConfigField("String", "API_BASE_URL", "\"\"")
             buildConfigField("boolean", "LOCAL_BACKEND", "false")
             // No signing config: signing keys never live in the repository.

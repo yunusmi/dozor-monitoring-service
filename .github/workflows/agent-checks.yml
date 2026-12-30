@@ -23,6 +23,7 @@ jobs:
       - run: pnpm --filter @dozor/agent build
       - run: bash infra/agent/ci/tools.sh
       - run: bash infra/agent/ci/chart.sh
+      - run: bash infra/agent/ci/unused.test.sh
       - run: bash infra/agent/ci/package.sh 0.0.0-check
       - run: sh infra/prod/backup/operations.test.sh
       - name: Restore a disposable Timescale database

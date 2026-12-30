@@ -54,4 +54,3 @@ jobs:
               name.endsWith('.js') && fs.readFileSync(root + name, 'utf8').includes('eu,ru'));
             require('node:assert/strict').ok(found, 'missing region list in static application');
           "
-

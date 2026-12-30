@@ -40,6 +40,7 @@ import java.util.Locale
  *  - `live` + release: the built-in or explicitly confirmed HTTPS origin.
  */
 class AppContainer(context: Context, val server: ApiConfig) {
+    val serverScope = ServerScope()
     val suffix = "_" + server.storageId
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("dozor_settings" + suffix, Context.MODE_PRIVATE)

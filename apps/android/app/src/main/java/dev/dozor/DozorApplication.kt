@@ -22,7 +22,7 @@ class DozorApplication : Application() {
     fun selectServer(current: AppContainer, next: ApiConfig): Boolean {
         if (current !== container || current.session.state.value !is SessionState.SignedOut ||
             current.localBackendUrl != null || current.isDemo || next.isLocal) return false
-        if (!settings.edit().putString("origin", next.origin).commit()) return false
+        if (!current.serverScope.retire { settings.edit().putString("origin", next.origin).commit() }) return false
         current.alerts.scope.cancel()
         selected = AppContainer(this, next)
         DozorWidgets.updateAll(this)

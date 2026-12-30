@@ -5,7 +5,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.key
 import dev.dozor.alerts.IncidentLinks
 import dev.dozor.auth.SessionState
@@ -28,14 +31,14 @@ class MainActivity : ComponentActivity() {
                 c.session.state.collect { if (it is SessionState.SignedOut) IncidentLinks.clear() }
             }
             DozorTheme {
-                key(c.server.origin) {
-                    DozorApp(c) { next ->
-                        val switched = (application as DozorApplication).selectServer(c, next)
-                        if (switched) {
-                            viewModelStore.clear()
-                            IncidentLinks.clear()
+                val models = viewModel<ServerModels>()
+                key(c.serverScope) {
+                    CompositionLocalProvider(LocalViewModelStoreOwner provides models.forServer(c.serverScope)) {
+                        DozorApp(c) { next ->
+                            val switched = (application as DozorApplication).selectServer(c, next)
+                            if (switched) IncidentLinks.clear()
+                            switched
                         }
-                        switched
                     }
                 }
             }

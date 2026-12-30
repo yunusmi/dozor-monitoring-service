@@ -223,7 +223,9 @@ services:
     networks:
       front:
         ipv4_address: ${DOZOR_FRONT_PREFIX:-172.29.73}.20
-      edge: {}
+      # Keep the nginx address free even when Docker starts the proxy first.
+      edge:
+        ipv4_address: 172.29.74.3
 
 networks:
   # the network of infra-nginx, made by server-infra (docker-compose.yml there: infra-dozor)

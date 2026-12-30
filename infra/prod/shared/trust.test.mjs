@@ -14,6 +14,14 @@ test('only the pinned infra-nginx peer supplies a forwarded address', () => {
   assert.doesNotMatch(compose, /infra-edge|DOZOR_EDGE_TRUSTED_CIDR/);
 });
 
+test('the proxy never auto-allocates the trusted nginx address after a reboot', () => {
+  const compose = read('compose.shared.yml').replaceAll('\r\n', '\n');
+  const proxy = compose.split('\n  proxy:\n')[1]?.split('\nnetworks:')[0];
+  assert.ok(proxy);
+  assert.match(proxy, /^      edge:\n        ipv4_address: 172\.29\.74\.3$/m);
+  assert.doesNotMatch(proxy, /ipv4_address: 172\.29\.74\.2\b/);
+});
+
 test('documentation and demo use separate TLS roots with no upstream or API fallback', () => {
   const config = read('nginx/dozor.conf');
   const blocks = config.split(/^server \{/m).slice(1);

@@ -4000,7 +4000,7 @@
         ".github/workflows/agent-release.yml",
         ".github/workflows/agent-checks.yml"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "no secrets in images",
         "backup and restore rehearsed locally",
@@ -4014,13 +4014,23 @@
         "from the 2026-12-21 re-audit: the agent Helm chart is published (OCI or chart repo) and the install commands point at it"
       ],
       "evidence": [
-        "Reviewed by review_site. Timescale restore 2000 rows, safety errors, Helm render and kubeconform, package verification, Docker checks green 52768588855. Pending signed release."
+        "Reviewed by review_site. Timescale restore 2000 rows, safety errors, Helm render and kubeconform, package verification, Docker checks green 52768588855. Pending signed release.",
+        "CI 52770014700, Harness 52770014747, agent and recovery checks 52770014721, signed release 52773508612, protected GHCR pulls, production backup and smoke passed."
       ],
-      "review": null,
+      "review": "review_site accepted after fail-closed backup probe and release collision checks",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2026-12-29T09:27:57.955Z"
+      "claimedAt": "2026-12-29T09:27:57.955Z",
+      "verification": {
+        "gate": null,
+        "waived": "Manual Helm, image and backup checks exercised in Actions 52770014721 and verified release 52773508612; server compose config quiet and smoke passed.",
+        "review": "review_site accepted after fail-closed backup probe and release collision checks",
+        "skipped": [
+          "Android app build on this laptop (by hand on this Windows laptop (no Mac; T-373): JAVA_HOME = Android Studio1 jbr, ANDROID_HOME = %LOCALAPPDATA%/Android/Sdk, Gradle 8.13 (wrapper scripts not committed): gradle :app:testDemoDebugUnitTest :app:assembleDemoDebug and :app:testLiveDebugUnitTest :app:assembleLiveDebug with -Pandroid.builder.sdkDownload=false; release build and CI later)"
+        ],
+        "at": "2026-12-30T14:53:59.635Z"
+      }
     },
     {
       "id": "T-019",
@@ -19014,6 +19024,32 @@
         "skipped": [],
         "at": "2026-12-28T14:15:17.732Z"
       }
+    },
+    {
+      "id": "T-496",
+      "phase": 10,
+      "priority": "P1",
+      "title": "Pin dozor-proxy independently of infra-nginx after a host reboot (found during T-122)",
+      "agent": "codex",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/prod/shared/compose.shared.yml",
+        "infra/prod/shared/README.md",
+        "infra/prod/shared/trust.test.mjs"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "Pin proxy to 172.29.74.3 while retaining nginx at .2",
+        "verify configured addresses on both repositories and live Docker network",
+        "verify Dozor and neighbouring sites"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "codex",
+      "claimedAt": "2026-12-30T14:54:17.340Z"
     }
   ]
 }

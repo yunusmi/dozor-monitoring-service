@@ -397,9 +397,9 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
-| T-122 | Production hardening after the first deploy: single hosted region, signing, Helm, CI, backup and recovery | implementer | T-120, T-121, T-406 | 🔍 IN_REVIEW | Reviewed by review_site. Timescale restore 2000 rows, safety errors, Helm render and kubeconform, package verification, Docker checks green 52768588855. Pending signed release. |  |
+| T-496 | Pin dozor-proxy independently of infra-nginx after a host reboot (found during T-122) | codex |  | 🟡 IN_PROGRESS |  |  |
 
-Closed: 147 — `tasks.mjs render --scope all`
+Closed: 148 — `tasks.mjs render --scope all`
 
 ## Open questions
 

@@ -6,6 +6,25 @@ The repository remains private. Publishing code and changing the repository visi
 
 Publication remains on hold. The owner requires GitHub Private Vulnerability Reporting. The repository API returned private visibility and the reporting settings endpoint returned HTTP 404. [GitHub documents this feature for public repositories](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository). The owner must resolve this ordering constraint before any visibility change. The project has no verified public reporting link today.
 
+### Follow-up review on 2026-12-30
+
+The updated scanner reads the entry names in each unique Git tree, including aliases for the same object. It checks basenames before requesting blob contents. The same subtree can occur in many commits. The counts below cover distinct tree entries, not a sum across checkouts. Restricted counts refer to distinct object IDs, including any object with a restricted alias.
+
+| Scope | Commits | Objects | Tree entries | Restricted | Pattern hits / occurrences |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `4a36bf19` | 4,266 | 37,048 | 232,551 | 0 | 45 / 77 |
+| HEAD, local and remote-tracking branches and tags at review | 4,333 | 37,510 | 236,909 | 0 | 46 / 78 |
+
+Both scans exited 1 because the content patterns still matched. The first bot-shaped value entered worker API and settings tests in `2b712fc1`. The sender tests in `82240412` introduced a second. Configuration and audience tests in `fe085a3a`, then wiring integration tests in `839e09d6`, reused this pair. This establishes reuse across tests. The original source of the strings still requires maintainer confirmation.
+
+### Design export and personal data
+
+Static inspection of 125 tracked files at `4a36bf19` identified the following items. No mockup scripts were executed, no remote assets were fetched, and no contact details are recorded here.
+
+- The 25 files in the exported designs contain 21 occurrences of 11 distinct email-like addresses across three domains. Only two occurrences used common example-style domain labels. A Russian full-name heuristic also matched 24 times. Many values occur in profile, invitation and email fields. Confirm all identities are fictitious or replace them with synthetic data before release. Inspect earlier versions too. A pattern match alone does not identify a real person.
+- The 32 screenshots and 41 other PNGs had no tEXt, zTXt, iTXt or eXIf metadata chunks. This does not cover visible text, faces, avatars or other identifying pixels. Review the rendered screenshots privately before publication. Include the image used by the root README.
+- The design exports reference UNPKG resources for Phosphor, React, React DOM and Babel, and Google Fonts CSS. No inline image, font or application data URI was detected in the scanned text. Do not treat the owner's MIT grant as clearance for the remote resources. Review the support scripts and design-system bundle independently and retain notices for any redistributed third-party material.
+
 ### History and fixture triage
 
 | Revision or scope | Commits | Objects | Object-pattern pairs | Occurrences | Restricted paths |

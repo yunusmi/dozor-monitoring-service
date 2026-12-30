@@ -43,3 +43,22 @@ test('scan NUL and UTF-16 fixtures without printing matches or paths', (t) => {
   assert.ok(!all.stdout.includes(marker));
   assert.doesNotMatch(result.stdout, /fixture\.ts|le\.bin|be\.bin/);
 });
+
+test('a shared blob under a second, restricted basename fails before content scanning', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'dozor-t464-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd, stdio: 'pipe' });
+  git('init', '-q');
+  const marker = 'dz_ak_' + 'X'.repeat(43);
+  writeFileSync(join(cwd, 'a.txt'), marker);
+  git('add', 'a.txt');
+  const id = git('rev-parse', ':a.txt').toString().trim();
+  for (const alias of ['.env.example', 'nested/z fixture.key']) git('update-index', '--add', '--cacheinfo', '100644', id, alias);
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'alias');
+  const result = spawnSync(process.execPath, [scanner], { cwd, encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /restricted: 1\b/);
+  assert.match(result.stdout, /hits: 0\b/);
+  assert.doesNotMatch(result.stdout, /fixture|\.key|\.env|a\.txt/);
+  assert.ok(!result.stdout.includes(marker));
+});

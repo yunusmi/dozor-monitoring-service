@@ -19,6 +19,14 @@ export const guides: Record<Guide, Article> = {
     intro: text('Подготовьте Linux x86_64 или arm64, Docker Engine 26+, Compose 2.30+, git, curl и openssl. Для пробного запуска хватит 2 vCPU, 4 ГБ памяти и 40 ГБ на SSD.', 'Use Linux x86_64 or arm64, Docker Engine 26+, Compose 2.30+, git, curl and openssl. Start a trial with 2 vCPUs, 4 GB of memory and 40 GB of SSD space.'),
     steps: [
       {
+        title: text('Выберите способ установки', 'Choose an installation method'),
+        body: text('Далее описана установка из исходников. Если у вас есть доступ к закрытым образам в GHCR, можно вместо неё использовать установщик get.dozor.run для v0.1.0-rc4. Сначала скачайте и проверьте скрипт, затем выполните docker login ghcr.io. Скрипт и архив общедоступны, образы требуют права на чтение.', 'The steps below use a source checkout. If you have read access to private GHCR images, you can instead use the installer at get.dozor.run for v0.1.0-rc4. Download and review the script first, then run docker login ghcr.io. The script and archive are public. Image access is separate.'),
+      },
+      {
+        title: text('Если выбрали установщик', 'If using the installer'),
+        body: text('Запустите скачанный скрипт под отдельным пользователем с доступом к Docker. Первый запуск создаёт каталог $HOME/dozor и останавливается для настройки. Заполните CLOUD_PROBE_DENY_CIDRS, PUBLIC_URL, MAIL_FROM и SMTP_URL в infra/prod/environment внутри этого каталога. Подготовьте infra/prod/backups с владельцем 70:70 и правами 0700. Повторите запуск того же скрипта. По умолчанию доступ локальный. Для внешнего доступа настройте DNS, прокси и TLS отдельно. Дальнейшие шаги относятся к установке из исходников.', 'Run the downloaded script as a dedicated user with Docker access. The first run creates $HOME/dozor and stops for configuration. In that directory, fill in CLOUD_PROBE_DENY_CIDRS, PUBLIC_URL, MAIL_FROM and SMTP_URL in infra/prod/environment. Create infra/prod/backups with owner 70:70 and mode 0700. Run the same script again. Access defaults to loopback. Configure DNS, a proxy and TLS separately for external access. The remaining steps apply to source installations.'),
+      },
+      {
         title: text('Подготовьте домены и рабочий каталог', 'Prepare DNS and the working directory'),
         body: text('Направьте имена панели и статуса на сервер. Для встроенного Caddy освободите порты 80 и 443. В проверенной копии исходников выбранного выпуска выполните команды ниже один раз.', 'Point the dashboard and status hostnames at the server. Free ports 80 and 443 for the bundled Caddy proxy. Run these commands once in a verified checkout of the chosen release.'),
         command: 'cd infra/prod\numask 077\ncp -n environment.example environment\nchmod 600 environment\nmkdir -p backups\nsudo chown 70:70 backups\nsudo chmod 700 backups',
@@ -29,7 +37,7 @@ export const guides: Record<Guide, Article> = {
       },
       {
         title: text('Получите образы', 'Prepare images'),
-        body: text('Для локальной сборки оставьте DOZOR_IMAGE_PREFIX пустым и запустите ./dozor.sh build в чистой рабочей копии. Запишите напечатанный тег в DOZOR_VERSION. Для готовых образов укажите префикс своего реестра и тег выпуска, войдите в реестр и выполните ./dozor.sh pull.', 'To build locally leave DOZOR_IMAGE_PREFIX empty, run ./dozor.sh build in a clean checkout and set DOZOR_VERSION to the printed tag. For prebuilt images set the registry prefix and release tag, authenticate with the registry and run ./dozor.sh pull.'),
+        body: text('Если нужны свои регионы, задайте DOZOR_REGIONS до сборки. Для локальной сборки оставьте DOZOR_IMAGE_PREFIX пустым и запустите ./dozor.sh build в чистой рабочей копии. Запишите напечатанный тег в DOZOR_VERSION. Для готовых образов укажите префикс своего реестра и тег выпуска, войдите в реестр и выполните ./dozor.sh pull.', 'Set DOZOR_REGIONS before building if you need custom regions. To build locally leave DOZOR_IMAGE_PREFIX empty, run ./dozor.sh build in a clean checkout and set DOZOR_VERSION to the printed tag. For prebuilt images set the registry prefix and release tag, authenticate with the registry and run ./dozor.sh pull.'),
       },
       {
         title: text('Запустите службы', 'Start the services'),
@@ -90,7 +98,7 @@ export const guides: Record<Guide, Article> = {
       },
       {
         title: text('Запустите проверенный образ', 'Run a verified image'),
-        body: text('Задайте AGENT_IMAGE с точным тегом или дайджестом вашего образа. Замените адрес панели и пример подсети. В DOZOR_ALLOW_CIDRS перечислите только сети, которые нужно проверять.', 'Set AGENT_IMAGE to your image with a pinned version or digest. Replace the sample dashboard address and subnet. Limit DOZOR_ALLOW_CIDRS to the networks that checks actually need.'),
+        body: text('Инструкция get.dozor.run/agent доступна без авторизации. Для закрытого образа нужны права чтения и вход в реестр. Задайте AGENT_IMAGE с точным тегом или дайджестом вашего образа. Замените адрес панели и пример подсети. В DOZOR_ALLOW_CIDRS перечислите только сети, которые нужно проверять.', 'The guide at get.dozor.run/agent is public. Private images require registry sign-in and read access. Set AGENT_IMAGE to your image with a pinned version or digest. Replace the sample dashboard address and subnet. Limit DOZOR_ALLOW_CIDRS to the networks that checks actually need.'),
         command: ['docker run -d --name dozor-agent --restart=always', '  --read-only --cap-drop=ALL --security-opt no-new-privileges', '  -v "$PWD/dozor-agent.token:/run/secrets/dozor_token:ro"', '  -e DOZOR_URL=https://app.dozor.run', '  -e DOZOR_TOKEN_FILE=/run/secrets/dozor_token', '  -e DOZOR_ALLOW_CIDRS=10.10.1.0/24', '  "$AGENT_IMAGE"'].join(' \\' + '\n'),
       },
       {

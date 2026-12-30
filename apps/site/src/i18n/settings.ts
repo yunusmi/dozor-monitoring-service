@@ -13,6 +13,7 @@ export const settings: readonly SettingGroup[] = [
     title: text('Запуск и адреса', 'Startup and addresses'),
     rows: [
       row('DOZOR_VERSION', 'Тег выпуска или 12 символов хеша сборки.', 'Release tag or 12-character build hash.'),
+      row('DOZOR_REGIONS', 'Готовые образы используют ru. Для локальной сборки выберите ru, eu, ru,eu или eu,ru. При одном регионе выбора в интерфейсе нет. Пересоберите API и панель вместе. Параметр не перемещает данные и не создаёт независимых хранилищ.', 'Prebuilt images use ru. For local builds choose ru, eu, ru,eu or eu,ru. A single region hides the selector. Rebuild the API and panel together. This does not move data or create separate storage.'),
       row('DOZOR_IMAGE_PREFIX', 'Для сборки на сервере оставьте пустым. Для реестра укажите домен и путь до имени службы.', 'Leave empty for local builds. For a registry, specify its host and path before the service name.'),
       row('COMPOSE_PROFILES', 'Профили admin, site и proxy через запятую. Пустое значение отключает все дополнительные профили.', 'Comma-separated admin, site and proxy profiles. Leave empty to disable optional profiles.'),
       row('DOZOR_BIND', 'Привязка веб-портов. По умолчанию 127.0.0.1. Для удалённого прокси используйте частный интерфейс.', 'Web bind address. Defaults to 127.0.0.1. Use a private interface for a remote proxy.'),

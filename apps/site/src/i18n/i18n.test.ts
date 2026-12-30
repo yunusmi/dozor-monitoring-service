@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { allMessages, localePath, t, type MessageKey } from './index';
-import { guidePaths } from './guides';
+import { guidePaths, guides } from './guides';
 import { settings } from './settings';
 import { barKinds, BAR_COUNT, HERO_ROWS } from '../lib/content';
 
@@ -160,4 +160,20 @@ it('documents each example configuration setting once without loading deployed s
   const names = settings.flatMap((section) => section.rows.flatMap((row) => row.names));
   expect(names.sort()).toEqual(expected.sort());
   expect(new Set(names).size).toBe(names.length);
+});
+
+it('distinguishes the pinned installer, registry access and local image builds in both languages', () => {
+  const script = readFileSync(join(srcDir, '../../../infra/install/install.sh'), 'utf8');
+  const version = /^version=(v[0-9a-z.-]+)$/m.exec(script)?.[1];
+  expect(version).toBeTruthy();
+  for (const locale of ['ru', 'en'] as const) {
+    const install = guides.install.steps.map((step) => step.body[locale]).join(' ');
+    for (const term of [version!, 'get.dozor.run', 'GHCR', 'docker login ghcr.io', 'DOZOR_IMAGE_PREFIX', 'DOZOR_REGIONS', 'CLOUD_PROBE_DENY_CIDRS', 'SMTP_URL', 'MAIL_FROM', 'PUBLIC_URL']) {
+      expect(install).toContain(term);
+    }
+    const regions = settings.flatMap((group) => group.rows).find((row) => row.names.includes('DOZOR_REGIONS'));
+    expect(regions?.note[locale]).toContain('ru,eu');
+    expect(regions?.note[locale]).toContain('eu,ru');
+    expect(guides.agent.steps.some((step) => step.body[locale].includes('get.dozor.run/agent'))).toBe(true);
+  }
 });

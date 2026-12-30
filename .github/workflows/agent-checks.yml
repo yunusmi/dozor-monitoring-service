@@ -32,3 +32,26 @@ jobs:
           [[ "$image" =~ ^timescale/timescaledb:[a-zA-Z0-9.-]+@sha256:[0-9a-f]{64}$ ]]
           docker pull "$image"
           node infra/prod/backup/rehearse.mjs
+  region-images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check self-hosted API and static panel together
+        run: |
+          set -euo pipefail
+          node --test infra/prod/regions/build.test.mjs
+          for target in api web; do
+            docker build --target "$target" --build-arg DOZOR_REGIONS=eu,ru -f infra/prod/Dockerfile -t "test-$target:regions" .
+          done
+          docker run --rm --network none --read-only --entrypoint node test-api:regions -e "require('node:assert/strict').equal(process.env.DOZOR_REGIONS, 'eu,ru')"
+          docker run --rm --network none --read-only --entrypoint node test-web:regions -e "
+            const fs = require('node:fs');
+            const root = '/srv/www/';
+            const found = fs.readdirSync(root, {recursive:true}).some(name =>
+              name.endsWith('.js') && fs.readFileSync(root + name, 'utf8').includes('eu,ru'));
+            require('node:assert/strict').ok(found, 'missing region list in static application');
+          "
+

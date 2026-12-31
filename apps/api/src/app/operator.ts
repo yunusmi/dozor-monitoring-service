@@ -10,6 +10,7 @@
 // Issuing, rotating and disabling credentials is the server command of modules/admin/cli (audited), never a route.
 import { createHash } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
+import { isIPv4 } from 'node:net';
 import { OPERATOR_CREDENTIAL_PATTERN } from '@dozor/contracts/admin';
 import type { OperatorDatabase, OperatorScope } from '@dozor/database/client';
 import type { OperatorModels } from '@dozor/database/models/operator';
@@ -17,6 +18,19 @@ import { ApiError } from './errors.ts';
 
 export type OperatorApiDatabase = OperatorDatabase<OperatorModels>;
 export type OperatorApiScope = OperatorScope<OperatorModels>;
+
+/**
+ * The admin panel is a separate reverse proxy with a fixed IPv4 address. Match the TCP peer, never Host, Origin,
+ * X-Forwarded-For or Express's derived client address. Even a valid operator key on the tenant proxy must yield 404.
+ * The source checkout uses loopback for Vite and tests. An unconfigured production deployment stays closed.
+ */
+export function operatorPeerAllowed(peer: string | undefined, env: Readonly<Record<string, string | undefined>>): boolean {
+  if (peer === undefined) return false;
+  const ip = peer.startsWith('::ffff:') ? peer.slice(7) : peer;
+  const configured = env['OPERATOR_PROXY_IP'];
+  if (configured !== undefined) return isIPv4(configured) && ip === configured;
+  return env['NODE_ENV'] !== 'production' && (ip === '127.0.0.1' || ip === '::1');
+}
 
 export interface OperatorPrincipal {
   readonly kind: 'operator';

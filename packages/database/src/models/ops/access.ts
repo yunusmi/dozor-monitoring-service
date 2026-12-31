@@ -86,6 +86,7 @@ export const access: AreaAccess = {
         ['kind', 'rotation_days', 'members', 'offset_days', 'restrictions'],
       ),
     ),
+    oncall_vacations: tenant(siud(['org_id', 'id', 'user_id', 'starts_at', 'ends_at'], ['user_id', 'starts_at', 'ends_at'])),
     schedule_overrides: tenant(sid(['org_id', 'id', 'schedule_id', 'kind', 'user_id', 'starts_at', 'ends_at', 'created_by', 'swap_id'])),
     swap_requests: tenant(
       siud(['org_id', 'id', 'schedule_id', 'from_user_id', 'to_user_id', 'starts_at', 'ends_at'], ['status', 'decided_at']),

@@ -131,6 +131,10 @@ export const recorded: Recorded = {
       "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
       "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
     },
+    "oncall_vacations.tenant": {
+      "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
+      "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
+    },
     "schedule_overrides.tenant": {
       "using": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))",
       "check": "(org_id = ( SELECT (NULLIF(current_setting('app.org_id'::text, true), ''::text))::uuid AS \"nullif\"))"
@@ -278,5 +282,6 @@ export const migrations: Readonly<Record<string, string>> = {
   "0004-20-outbox-account-mail.cjs": "0212022158ea073227a97d5294221ebebc2cd2cb2111a706de76cb86f29c20d4",
   "0004-21-incident-events-engine-clock.cjs": "27a020df0866fa12ccfe6639b630477e9f339966bbb4f22428bcb7bfcf85c784",
   "0004-22-telegram-moved-mail.cjs": "992e56ffa3ad540340311856a0bd101695d9c68651f59829c56b50bca3c5eaf1",
-  "0004-23-override-created-clock.cjs": "ede37fb6bf1d1d806fa680c27c2b7ac36a1264fba25c9a4c87b4f9b7fe43be57"
+  "0004-23-override-created-clock.cjs": "ede37fb6bf1d1d806fa680c27c2b7ac36a1264fba25c9a4c87b4f9b7fe43be57",
+  "0004-26-oncall-vacations.cjs": "8a20dc953f3baec872b48160a79f79ab2dc92aa813c2f8b2f46cdd59f3b7a32b"
 };

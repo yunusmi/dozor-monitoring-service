@@ -87,6 +87,21 @@ export function defineScheduleLayer(sequelize: Sequelize) {
   return ScheduleLayer;
 }
 
+export function defineOnCallVacation(sequelize: Sequelize) {
+  class OnCallVacation extends Model<InferAttributes<OnCallVacation>, InferCreationAttributes<OnCallVacation>> {
+    declare orgId: string;
+    declare id: CreationOptional<string>;
+    declare userId: string;
+    declare startsAt: Date;
+    declare endsAt: Date;
+  }
+  OnCallVacation.init(
+    { orgId: uuid('org_id'), id: id(), userId: uuid('user_id'), startsAt: time('starts_at'), endsAt: time('ends_at') },
+    { sequelize, tableName: 'oncall_vacations' },
+  );
+  return OnCallVacation;
+}
+
 export function defineScheduleOverride(sequelize: Sequelize) {
   class ScheduleOverride extends Model<InferAttributes<ScheduleOverride>, InferCreationAttributes<ScheduleOverride>> {
     declare orgId: string;

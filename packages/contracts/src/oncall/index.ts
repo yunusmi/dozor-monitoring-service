@@ -149,15 +149,19 @@ export const OverrideItem = Override.extend({
   swap_request_id: Uuid.nullable(),
 });
 
-export const VACATION_REASONS = ['left_company'] as const;
-/**
- * A vacation of a layer member over the asked range. There is no vacation calendar yet (T-263, owner question Q-106): the only vacation
- * today is a member listed in a layer who is no longer a member of the company (`left_company`, as the escalation of the worker reads
- * it); core skips them and the next member covers, the rotation does not shift (Q-40). A new reason may come with the calendar.
- */
+export const VACATION_REASONS = ['left_company', 'vacation'] as const;
+/** Employee absences clipped to the schedule range. A departed layer member is away for the entire range. */
 export const VacationItem = z.object({ user_id: Uuid, starts_at: Timestamp, ends_at: Timestamp, reason: z.enum(VACATION_REASONS) });
-/** Every member of both layers at most once. */
-export const MAX_LISTED_VACATIONS = 2 * LIMITS.layerMembers;
+/** Leave room for one synthetic departure per layer member in core's MAX_VACATIONS. */
+export const MAX_LISTED_VACATIONS = 2000;
+export const MAX_CALENDAR_VACATIONS = MAX_LISTED_VACATIONS - 2 * LIMITS.layerMembers;
+/** Exact, half-open instants, independent of the currently displayed schedule and its zone. */
+export const VacationRequest = z.strictObject({ user_id: Uuid, ...slot }).check(
+  z.refine((v) => isAfter(v.starts_at, v.ends_at), slotOrder),
+  z.refine((v) => Date.parse(v.ends_at) - Date.parse(v.starts_at) <= LIMITS.timelineRangeDays * 86_400_000, { message: 'range is at most 731 days', path: ['ends_at'] }),
+);
+export const Vacation = z.object({ id: Uuid, user_id: Uuid, ...slot });
+
 
 /**
  * The new rotation order of one layer; members may repeat (one person, two shifts of a rotation).
@@ -279,6 +283,12 @@ export const schedulesOverridesCreate = defineEndpoint({ ...NONE, id: 'schedules
  */
 export const schedulesOverridesDelete = defineEndpoint({ ...NONE, id: 'schedules.overrides.delete', action: 'schedules.manage', minRole: 'engineer', method: 'DELETE', path: '/api/v1/schedules/{id}/overrides/{override_id}', auth: USER, params: z.strictObject({ id: Uuid, override_id: Uuid }), response: NoContent, status: 204, summary: 'Delete an override' });
 
+/** Company-wide vacation calendar. Reads return the uncut intervals that touch the requested window. */
+export const vacationsList = defineEndpoint({ ...NONE, id: 'vacations.list', action: 'schedules.view', method: 'GET', path: '/api/v1/vacations', auth: USER, query: TimelineQuery, response: list(Vacation, MAX_CALENDAR_VACATIONS), summary: 'List company vacations in a range' });
+export const vacationsCreate = defineEndpoint({ ...NONE, id: 'vacations.create', action: 'schedules.manage', minRole: 'engineer', method: 'POST', path: '/api/v1/vacations', auth: USER, body: VacationRequest, response: Vacation, summary: 'Create a vacation' });
+export const vacationsUpdate = defineEndpoint({ ...NONE, id: 'vacations.update', action: 'schedules.manage', minRole: 'engineer', method: 'PATCH', path: '/api/v1/vacations/{id}', auth: USER, params: IdParams, body: VacationRequest, response: Vacation, summary: 'Change a vacation' });
+export const vacationsDelete = defineEndpoint({ ...NONE, id: 'vacations.delete', action: 'schedules.manage', minRole: 'engineer', method: 'DELETE', path: '/api/v1/vacations/{id}', auth: USER, params: IdParams, response: NoContent, status: 204, summary: 'Delete a vacation' });
+
 /** Vacations of the members of a schedule in a range (see VacationItem) */
 export const schedulesVacations = defineEndpoint({ ...NONE, id: 'schedules.vacations', action: 'schedules.view', method: 'GET', path: '/api/v1/schedules/{id}/vacations', auth: USER, params: IdParams, query: TimelineQuery, response: list(VacationItem, MAX_LISTED_VACATIONS), summary: 'Vacations of the members of a schedule in a range' });
 
@@ -342,4 +352,8 @@ export const endpoints = [
   schedulesOverridesDelete,
   schedulesLayersSettings,
   schedulesUpdate,
+  vacationsList,
+  vacationsCreate,
+  vacationsUpdate,
+  vacationsDelete,
 ] as const;

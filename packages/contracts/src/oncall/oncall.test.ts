@@ -27,6 +27,11 @@ import {
   Timeline,
   TimelineSegment,
   TimelineView,
+  VacationRequest,
+  vacationsList,
+  vacationsCreate,
+  vacationsUpdate,
+  vacationsDelete,
   VacationItem,
   endpoints,
   meSwapRequests,
@@ -155,8 +160,18 @@ describe('T-261: the timeline warnings, overrides, vacations, rotation order', (
     expect([schedulesOverridesList.method, schedulesOverridesList.path, schedulesOverridesList.action, schedulesOverridesList.minRole]).toEqual(['GET', '/api/v1/schedules/{id}/overrides', 'schedules.view', 'viewer']);
   });
 
-  it('vacations: only left_company today (no calendar, Q-106); at most every member of both layers', () => {
+  it('vacations: departures and stored absences have separate reasons and bounded responses', () => {
     const v = { user_id: ID, starts_at: AT, ends_at: LATER, reason: 'left_company' };
+    expect(VacationItem.safeParse({ ...v, reason: 'vacation' }).success).toBe(true);
+    expect([vacationsList.action, vacationsCreate.idempotent, vacationsUpdate.method, vacationsDelete.status]).toEqual(['schedules.view', true, 'PATCH', 204]);
+    for (const endpoint of [vacationsCreate, vacationsUpdate, vacationsDelete]) {
+      expect([endpoint.action, endpoint.audited, endpoint.minRole]).toEqual(['schedules.manage', true, 'engineer']);
+    }
+    const input = { user_id: ID, starts_at: AT, ends_at: LATER };
+    expect(VacationRequest.safeParse(input).success).toBe(true);
+    expect(VacationRequest.safeParse({ ...input, ends_at: AT }).success).toBe(false);
+    expect(VacationRequest.safeParse({ ...input, ends_at: '2099-12-01T00:00:00Z' }).success).toBe(false);
+    expect(VacationRequest.safeParse({ ...input, org_id: ID }).success).toBe(false);
     expect(VacationItem.safeParse(v).success).toBe(true);
     expect(VacationItem.safeParse({ ...v, reason: 'holiday' }).success).toBe(false);
     expect(z.safeParse(schedulesVacations.response, Array.from({ length: MAX_LISTED_VACATIONS }, () => v)).success).toBe(true);

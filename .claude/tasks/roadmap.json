@@ -19038,18 +19038,30 @@
         "infra/prod/shared/README.md",
         "infra/prod/shared/trust.test.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "Pin proxy to 172.29.74.3 while retaining nginx at .2",
         "verify configured addresses on both repositories and live Docker network",
         "verify Dozor and neighbouring sites"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "33a7a153, server-infra 20e71c8. 4/4 trust tests, CLI test for dynamic and mismatched addresses, config and dry-run.",
+        "Both running and configured addresses verified in prod. nginx healthy, smoke OK, 14 docs and 10 public URLs passed. No VPS reboot."
+      ],
+      "review": "review_site accepted pinned peers and read-only Docker check",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2026-12-30T14:54:17.340Z"
+      "claimedAt": "2026-12-30T14:54:17.340Z",
+      "verification": {
+        "gate": null,
+        "waived": "Manual prod Compose check done: server config, dry run and pinned state after proxy recreation, CI 52775418103 passed on retry.",
+        "review": "review_site accepted pinned peers and read-only Docker check",
+        "skipped": [
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-31T09:48:15.715Z"
+      }
     }
   ]
 }

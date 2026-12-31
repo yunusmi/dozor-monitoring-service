@@ -1,5 +1,42 @@
 # Status
 
+## 2026-12-31 | Android, self-hosting and private agent release
+
+The hosted service still runs v0.1.0-rc6 with one region. No new application images or schema changes were applied to it.
+Main 0383b4d4 passed CI 52770014700, Harness 52770014747 and agent/recovery 52770014721. The earlier d486445d
+site test failed on the missing DOZOR_REGIONS entry, resolved by merging the matching site changes.
+
+- T-459 VERIFIED. 05fc8b27, ce9985a6, 076985c8. Android supports an explicit custom HTTPS server.
+  QR cannot select an unrelated server. Session, storage, pending callbacks and windows are isolated.
+  Existing unbound sessions require a new login. Cloud FCM is disabled for custom origins.
+  Gradle 794 demoDebug + 714 liveDebug + 714 liveRelease tests, no failures or skips. Three APKs built.
+  Release is unsigned. No Android device, store publication or iOS build in this pass.
+- T-463 VERIFIED. 2a279d6f, 884d4629, e990e2c4. Build both images for non-default DOZOR_REGIONS.
+  CI verified eu,ru in the API and panel. The setting does not provision infrastructure or migrate data.
+- T-464 BLOCKED for public release by owner decision. README, contributor guidance, security policy,
+  attribution and bilingual site updated. 10 documentation checks, 25 site tests, 16 pages and 364 internal links.
+  Live documentation root /opt/dozor-public/releases/605e44a1. Demo and get unchanged, installer still pinned to rc4.
+  On e21f8fea the scanner checked 233591 tree entries, 0 restricted paths, 45 object-pattern pairs, 77 occurrences.
+  Gitleaks reported 32 findings. Both exited 1. See docs/open-source/README.md for outstanding provenance,
+  mockup privacy and private vulnerability reporting requirements. Re-audit all candidate refs before publication.
+- T-122 VERIFIED. 06f842ef, e990e2c4, 54f43af5, 3aebc08d, 1f5376da, 09778755.
+  Signed agent release agent-v0.1.0-rc7 on 0383b4d4, Actions 52773508612. Cosign, OpenSSL, SBOM, Helm and pull-back
+  verification passed. Registry manifests denied anonymous access. GitHub package visibility API returned 403.
+  TimescaleDB restore rehearsed on 2000 synthetic rows including failed safety probes. Production dozor.sh and
+  backup/backup.sh deployed from d486445d. Only the backup scheduler was restarted for this change. Backup and smoke passed.
+  Previous scripts in /opt/dozor-rollout-d486445d/old. No real restore. Existing API broker permissions retained for relay
+  and agent commands. The owner selected one hosted region and self-hosted instructions for a second.
+
+### Shared HTTPS recovery (T-496)
+
+After the VPS restarted, dozor-proxy acquired the nginx address. infra-nginx failed to start, affecting all sites.
+Starting nginx before the proxy restored access. Permanent fix 33a7a153 pins dozor-proxy to 172.29.74.3 while
+infra-nginx stays on 172.29.74.2. server-infra 20e71c8 arrived by git pull --ff-only from the verified Git bundle.
+Only the Dozor proxy was recreated for the permanent fix. Previous override in /opt/dozor-rollout-33a7a153/previous.yml.
+One transient 502 during proxy startup cleared on retry. Live checks verified both reservations, nginx -t and health,
+smoke, 14 documentation pages, six hosted URLs and four neighbouring URLs. No deliberate host reboot.
+CI 52775418103 passed on rerun after cancellation. Harness 52775418069 and agent/recovery 52775418095 passed.
+
 ## 2026-12-28 | Production rc6
 
 Live v0.1.0-rc6 at 2ec95c16. CI 52144807484, Harness 52144807441 and Release images 52273626259 passed.

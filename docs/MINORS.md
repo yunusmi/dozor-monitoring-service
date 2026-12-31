@@ -427,3 +427,16 @@ Each item: task it came from, where, what. Strike through when done.
 - Bearer rule in packages/crypto/src/redact/values.ts:11 stops at `_`, so a non-dz_ bearer token leaks after its first underscore (pre-existing).
 - Unprefixed base64url secrets not masked by value: Telegram webhook HMAC (hmac/telegram.ts:42), Telegram link codes, callback data.
 - dz_ snake_case metric names (dz_check_results_total) now masked in full; readability cost only.
+
+## T-497 (review 2026-12-31)
+- telegram.mjs --inspect / post --apply say "verified" without looking at last_error_date/last_error_message of getWebhookInfo.
+- notifications/README: say how to pass secrets (node --env-file=<protected file>), mention the Android .demo client in google-services.json, warn that the first WORKER_SHIFT_REMINDERS=on sends reminders for every shift starting in the next 24 h.
+- worker.started `scheduledSends` now means "at least one job"; WorkerConfig shiftReminders/sloBurnAlerts lack JSDoc on inheritance.
+- compose.yml admin port hard-wired to 127.0.0.1 (breaking for self-hosts that used DOZOR_BIND with a remote proxy); document it.
+- Pre-existing: notifier/push/config.ts:68 APNS_ENVIRONMENT= (empty) errors instead of defaulting to production.
+
+## T-498 (review 2026-12-31)
+- apps/api/src/app/operator.ts:32 allows loopback whenever NODE_ENV != production; allow it only for explicit development/test.
+- infra/prod/Dockerfile:35 checks main.cjs but not dist/operator.cjs.
+- Dead admin code: pages/NotAvailable.tsx, i18n keys nav.announcements / notAvailable.announcements; NotAvailable.test.tsx now tests the menu.
+- After rollout, check manually: https://app.dozor.run/api/admin/v1/health with Bearer dz_op_invalid must answer 404.

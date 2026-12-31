@@ -400,6 +400,7 @@
 | T-497 | Prepare Telegram, APNs and FCM delivery, shift reminders and SLO alerts without enabling digest or sending live messages | codex |  | 🟡 IN_PROGRESS |  |  |
 | T-498 | Operator panel readiness and private access | codex |  | 🟡 IN_PROGRESS |  |  |
 | T-499 | Manage vacations in the on-call web calendar | codex |  | 🟡 IN_PROGRESS |  |  |
+| T-500 | Prepare a private dry run for open-source publication without changing repository visibility (T-464) | codex |  | 🟡 IN_PROGRESS |  |  |
 
 Closed: 149 — `tasks.mjs render --scope all`
 

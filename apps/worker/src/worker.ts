@@ -2,7 +2,7 @@
 // janitor (T-260; dozor_system finds the work, dozor_app does it in the scope of the company; with it the scope janitor of archived
 // environments, T-238, and the re-verification of confirmed domains, T-277; all of them need no leader), run consumers and the consumer of agent results (dozor_app, T-215) and the notifier (outbox relay and delivery consumer, T-052, wired by T-221) on one
 // reconnecting AMQP connection. The result writer runs the incident engine. startWorker owns the check runner it is given: it closes it after
-// the consumers stopped (and when the start fails). With WORKER_SCHEDULED_SENDS=on the jobs of the scheduled sends (T-328: digest, shift
+// the consumers stopped (and when the start fails). When enabled the jobs of the scheduled sends (T-328: digest, shift
 // reminders, SLO burn alerts) run next to the relay (T-340); the notifier delivers their rows and the swap notices (notifier/oncall). With
 // NOTIFIER_TELEGRAM=on the Telegram sender (T-300) delivers telegram rows.
 import { type CloudProbeSettings, cloudDnsTransport, cloudProbeSettings, createNetworkPolicy, type DnsTransport, nodeDnsTransport } from '@dozor/checkers/cloud';
@@ -238,7 +238,7 @@ export interface RunningWorker {
   readonly notifier: RunningNotifier | null;
   /**
    * The jobs of the scheduled sends (T-328, wired by T-340): the daily digest, the shift reminders and the SLO burn alerts, with the
-   * INTERIM policies of notifier/digest/params.ts. null: WORKER_SCHEDULED_SENDS=off. Every job is safe on several instances (once-only rows).
+   * INTERIM policies of notifier/digest/params.ts. null if all three are off. Every job is safe on several instances (once-only rows).
    */
   readonly scheduledSends: ScheduledSends | null;
   /**
@@ -257,9 +257,9 @@ export interface RunningWorker {
 const noModels = (): Record<string, never> => ({});
 
 export interface ScheduledSends {
-  readonly digest: DigestJob;
-  readonly reminders: ShiftReminderJob;
-  readonly burn: SloBurnJob;
+  readonly digest: DigestJob | null;
+  readonly reminders: ShiftReminderJob | null;
+  readonly burn: SloBurnJob | null;
 }
 
 /**
@@ -374,10 +374,10 @@ function senders(
   return { channels: handlers, statusMail, inviteMail, accountMail };
 }
 
-/** Stops the three jobs together (each waits for the company in flight); the first failure is thrown after all of them stopped. */
+/** Stops the enabled jobs together (each waits for the company in flight); the first failure is thrown after all of them stopped. */
 async function stopScheduled(jobs: ScheduledSends | null): Promise<void> {
   if (jobs === null) return;
-  await settleAll([jobs.digest.stop(), jobs.reminders.stop(), jobs.burn.stop()]);
+  await settleAll([jobs.digest?.stop(), jobs.reminders?.stop(), jobs.burn?.stop()]);
 }
 
 /** Waits for all, then throws the first failure: one stop that fails never leaves the others running. */
@@ -515,16 +515,19 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
     realtime.start();
     // Where the relay runs (notifier/digest/README.md); config.ts refuses the switch without the notifier. The open choices of the jobs
     // are passed explicitly: the INTERIM policies until the owner answers.
-    if (config.notifier !== null && config.scheduledSends === true) {
+    const digest = config.scheduledSends === true;
+    const reminders = config.shiftReminders ?? digest;
+    const burn = config.sloBurnAlerts ?? digest;
+    if (config.notifier !== null && (digest || reminders || burn)) {
       const walk = { system: system(), app: app(), logger, ...(deps.scheduledTickMs === undefined ? {} : { tickMs: deps.scheduledTickMs }) };
       scheduledSends = {
-        digest: new DigestJob({ ...walk, policy: INTERIM_DIGEST_POLICY, burnPolicy: INTERIM_BURN_POLICY }),
-        reminders: new ShiftReminderJob(walk),
-        burn: new SloBurnJob({ ...walk, policy: INTERIM_BURN_POLICY }),
+        digest: digest ? new DigestJob({ ...walk, policy: INTERIM_DIGEST_POLICY, burnPolicy: INTERIM_BURN_POLICY }) : null,
+        reminders: reminders ? new ShiftReminderJob(walk) : null,
+        burn: burn ? new SloBurnJob({ ...walk, policy: INTERIM_BURN_POLICY }) : null,
       };
-      scheduledSends.digest.start();
-      scheduledSends.reminders.start();
-      scheduledSends.burn.start();
+      scheduledSends.digest?.start();
+      scheduledSends.reminders?.start();
+      scheduledSends.burn?.start();
     }
     if (config.scheduler) {
       scheduler = new Scheduler({
@@ -666,7 +669,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   // With the shared bot allowed but no TELEGRAM_BOT_TOKEN, confirmed chats and personal contacts fail (telegram.no_shared_bot): said once.
   if (telegram !== null && SHARED_BOT_INTERIM_Q114 === 'all' && telegram.settings.expose().sharedBotToken === null) logger.warn('notifier.telegram_shared_bot_missing', {});
   // The scheduled sends are off unless switched on: said once at every start of a notifier, so a deployment never misses them silently.
-  if (config.notifier !== null && config.scheduledSends !== true) logger.warn('notifier.scheduled_sends_off', {});
+  if (config.notifier !== null && scheduledSends === null) logger.warn('notifier.scheduled_sends_off', {});
   // Without the status links this instance sends no status page mail: said once at every start (those rows wait for another instance).
   if (config.notifier !== null && config.notifier.email !== null && (config.notifier.statusLinks ?? null) === null) logger.warn('notifier.status_email_off', {});
   // The janitor's windows are said at every start: the heartbeat window is an interim answer (Q-120), never a silent default.
@@ -682,6 +685,9 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
     janitor: janitorInfo,
     domainReverify: reverifyInfo,
     scheduledSends: scheduledSends !== null,
+    dailyDigest: Boolean(scheduledSends?.digest),
+    shiftReminders: Boolean(scheduledSends?.reminders),
+    sloBurnAlerts: Boolean(scheduledSends?.burn),
     aiSummaries: aiSummaries !== null,
   });
   const started = {

@@ -65,6 +65,8 @@
 //                               and the SLO burn alerts, notifier/digest/README.md). They run where the relay runs, so 'on' needs
 //                               WORKER_NOTIFIER=on; one instance is enough, several are safe (each send is written once). Needs the
 //                               migration of scheduled_sends (0003-93) applied.
+//   WORKER_SHIFT_REMINDERS      optional 'on' or 'off', inherits WORKER_SCHEDULED_SENDS if unset or empty
+//   WORKER_SLO_BURN_ALERTS      optional 'on' or 'off', inherits WORKER_SCHEDULED_SENDS if unset or empty
 //
 // Status page mail (T-271, notifier/status). With NOTIFIER_EMAIL=on, never required: on when both are set, off when neither is, one
 // without the other is a start error. Off: the mails to subscribers wait for an instance that has them (they expire after 60 min).
@@ -159,10 +161,12 @@ export interface WorkerConfig {
    */
   readonly domainReverify?: DomainReverifyConfig | null;
   /**
-   * The jobs of the scheduled sends (T-328) run in this process (WORKER_SCHEDULED_SENDS=on, only with the notifier). loadConfig always
+   * Daily digest and fallback for reminders and SLO alerts (only with the notifier). loadConfig always
    * sets it; absent is false (configurations built before T-340).
    */
   readonly scheduledSends?: boolean;
+  readonly shiftReminders?: boolean;
+  readonly sloBurnAlerts?: boolean;
   /**
    * CLOUD_PROBE_RESOLVERS and CLOUD_PROBE_DENY_CIDRS (T-355). loadConfig always sets it; absent is the settings of an empty
    * environment (configurations built before T-355): the default public resolvers, no deny list of Dozor's own addresses.
@@ -609,8 +613,12 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
   const cloud = cloudProbe(env);
   const reverify = domainReverify(env, cloud);
   const scheduledSends = flag('WORKER_SCHEDULED_SENDS', env['WORKER_SCHEDULED_SENDS'], false);
+  const shiftReminders = flag('WORKER_SHIFT_REMINDERS', env['WORKER_SHIFT_REMINDERS'], scheduledSends);
+  const sloBurnAlerts = flag('WORKER_SLO_BURN_ALERTS', env['WORKER_SLO_BURN_ALERTS'], scheduledSends);
   // the jobs run where the relay runs (notifier/digest/README.md): a switch that would write rows nobody here relays is refused
   if (scheduledSends && !notifierOn) throw new ConfigError('WORKER_SCHEDULED_SENDS: on needs WORKER_NOTIFIER=on');
+  if (shiftReminders && !notifierOn) throw new ConfigError('WORKER_SHIFT_REMINDERS: on needs WORKER_NOTIFIER=on');
+  if (sloBurnAlerts && !notifierOn) throw new ConfigError('WORKER_SLO_BURN_ALERTS: on needs WORKER_NOTIFIER=on');
   const config: WorkerConfig = {
     appDatabase: database('DATABASE_URL', env['DATABASE_URL'], 'dozor-worker'),
     systemDatabase: database('DATABASE_SYSTEM_URL', env['DATABASE_SYSTEM_URL'], 'dozor-scheduler'),
@@ -624,6 +632,8 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
     janitor: scheduler ? cleaning : null,
     domainReverify: scheduler ? reverify : null,
     scheduledSends,
+    shiftReminders,
+    sloBurnAlerts,
     cloudProbe: cloud,
     ai: aiSettingsFromEnv(env),
   };

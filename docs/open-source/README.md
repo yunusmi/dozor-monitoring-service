@@ -4,13 +4,17 @@ The repository remains private. Publishing code and changing the repository visi
 
 ## Fresh-tree dry run on 2026-12-31 (T-500)
 
-Nothing was published, pushed or made public. This run reviews the files of a possible fresh single-commit public tree, apart from the Git history. Source revision: `d40ee49e`, main at review time. The commit that adds this section changes only excluded files, so the candidate is identical; re-run the script to confirm. `candidate.mjs` classifies every tracked path. It exports the candidate outside the repository and reports `rule path:line` without matched values. In a scratch directory, the export was committed once under a synthetic identity. Each exported blob matched its source blob byte for byte. Both scanners and the license test then ran against that commit. No provider, remote or other network service was contacted.
+Nothing was published, pushed or made public. This run reviews the files of a possible fresh single-commit public tree, apart from the Git history. The first pass used `d40ee49e`, main at review time. After review r1, the run was repeated on `8320d8be` with the fail-closed classifier, on a fresh export. That revision adds only excluded files, and the included set and its bytes are unchanged.
+
+`candidate.mjs` classifies every tracked path and fails closed. Credential-shaped names are excluded first, mirroring `audit.mjs` and adding key stores and local databases. The private areas follow. Then an allow-list of roots, root files and named `docs/open-source/` files decides what ships. A path that matches nothing is `unclassified`. It is excluded and always listed, and the script exits 1. The run found no unclassified or credential-shaped path.
+
+The script exports the candidate outside every checkout of the repository and reports `rule path:line` without matched values. In a scratch directory, the export was committed once under a synthetic identity. All 2,984 exported files matched the included blobs byte for byte. Both scanners and the license test then ran against that commit. No provider, remote or other network service was contacted.
 
 ### Candidate set
 
 | | Files | Why |
 | --- | ---: | --- |
-| Source tree | 3,183 | Every tracked path at `d40ee49e` |
+| Source tree | 3,185 | Every tracked path at `8320d8be` (3,183 at `d40ee49e`) |
 | Included | 2,984 | `apps/` 2,054, `packages/` 802, `infra/` 63, `terraform/` 20, `e2e/` 10, `.github/` 8, 6 files in `docs/open-source/`, `scripts/operator/`, root build and community files, `.env.example` |
 | `private-handoff` | 125 | `design_handoffs/`: product spec, mockups with personal-looking data and remote third-party resources, the brand kit |
 | `agent-harness` | 56 | `.claude/`, `scripts/harness/`, the `harness` and `claude-review` workflows |
@@ -18,7 +22,8 @@ Nothing was published, pushed or made public. This run reviews the files of a po
 | `tracker-snapshot` | 1 | `TASKS.md` |
 | `internal-notes` | 12 | `docs/` status, decisions, owner questions, minors, coverage, dependency approvals, `docs/handoff/` |
 | `internal-security-review` | 1 | `docs/security/` |
-| `prepublication-review` | 1 | This file. Later revisions also exclude `candidate.mjs` and its test, which list the private paths |
+| `prepublication-review` | 3 | This file, plus `candidate.mjs` and its test, which list the private paths (1 at `d40ee49e`) |
+| `credential-file`, `unclassified` | 0 | Not shipped, always listed |
 
 A fresh tree carries no earlier commits, authors or emails. The single commit needs a neutral author and committer. That choice belongs to the owner.
 
@@ -40,11 +45,17 @@ The object scanner returned 1 for 14 objects with 25 occurrences and no restrict
 | gitleaks `generic-api-key`, 4 | `packages/crypto/src/keyring/keyring.test.ts:192-195` | test fixture | Known-answer subkeys derived from the hash of a fixed fixture phrase |
 | gitleaks `generic-api-key`, 3 | `packages/crypto/src/totp/totp.test.ts:16`, `totp/injected.test.ts:51,52` | test fixture | RFC 6238 appendix B secret |
 
-The privacy review checks text files only. It found no home-directory paths. The 18 binary files in the candidate have no PNG text or EXIF chunks and no JPEG EXIF segment. Visible pixels were not reviewed.
+The privacy review skips the text rules only for known media extensions. Any other file is read as text, even one with a NUL byte. The candidate has no such file. The review found no home-directory paths. The 18 media files have no PNG text or EXIF chunks and no JPEG EXIF segment. Visible pixels were not reviewed.
 
 - **Email-like values.** The review flagged 270 lines in 58 files, mostly test fixtures. They use real registrable domains instead of reserved example names. One demo tenant domain looks like a real product of the owner. Counting hostnames as well, it occurs 445 times in 68 candidate files. It came from the mockups, which use it in 16 files. Another real-looking domain appears in status-page tests. Replace these with RFC 2606 names, or record the owner's consent.
 - **Public IPv4.** The review flagged 334 lines in 64 files. Most are intended: public resolvers in DNS checks, cloud metadata addresses in SSRF deny lists, range-boundary vectors, historical example.com addresses and X.509 OIDs. Two groups need a decision. Demo sessions in `apps/web/src/features/auth/fake.ts:53-77` carry real allocated addresses. A cloud-provider address taken from the mockups is a DNS answer in seven checker and contract files. Use RFC 5737 addresses unless the owner confirms them.
-- **Personal identifiers.** The owner's GitHub account is the registry and release namespace, with 25 occurrences in 12 files. This becomes public with the repository; the owner should confirm. The owner's first name is a fixture in `apps/api/src/modules/admin/admin.test.ts:306`. Replace it with a synthetic name.
+- **Public IPv6.** The review flagged 63 lines in 16 files. It ignores loopback, mapped, link-local, unique-local and multicast addresses and the documentation prefixes 2001:db8::/32 and 3fff::/20. All 63 lines are intended:
+  - Special-purpose prefix constants (NAT64, 6to4, Teredo and others) in `packages/checkers/src/cloud/ip.ts`, `dns.ts`, `apps/status/src/lib/visitor.ts` and `apps/status/README.md`.
+  - Public resolver addresses in DNS checks.
+  - Range-boundary vectors next to reserved blocks, and addresses of large public providers, in checker, status, API, worker and contract tests.
+
+  None resembles a deployment address.
+- **Personal identifiers.** The owner's GitHub account is the registry and release namespace. It appears 26 times on 25 lines in 16 files: 9 in `terraform/`, 5 in `infra/`, `.github/workflows/agent-release.yml` and `SECURITY.md`. This becomes public with the repository; the owner should confirm. The owner's first name is a fixture in `apps/api/src/modules/admin/admin.test.ts:306`. Replace it with a synthetic name.
 - **Internal infrastructure.** `infra/prod/shared/` and the shared-server sections of `infra/prod/README.md` describe the owner's shared host. They cover the edge proxy, private networks, the trust chain and the separate infrastructure repository: 41 and 43 occurrences of its two names in 8 files. They contain no public address or real hostname. `dozor.sh` uses the overlay. The owner should decide to publish it as a generic example or to move it to the infrastructure repository.
 - **References to excluded files.** 54 lines in 38 files. Ignore rules are harmless. Provenance comments in Android, iOS, site, status, web and `packages/ui` name the brand kit. Several things break:
   - `README.md` links the mockup screenshot, the spec, status, decisions, owner questions, `TASKS.md` and `CLAUDE.md`. Its `scripts/harness` commands do not exist in the candidate.
@@ -121,7 +132,7 @@ Run from the root. The two object scans fail closed on any matching object. Use 
 
 ```sh
 node --test docs/open-source/audit.test.mjs docs/open-source/license.test.mjs docs/open-source/candidate.test.mjs
-node docs/open-source/candidate.mjs HEAD --manifest --export <empty directory outside the repository>
+node docs/open-source/candidate.mjs HEAD --manifest --export <empty directory outside every checkout>
 # in that directory: git init, commit once, then run audit.mjs HEAD, both gitleaks modes and the license test
 node docs/open-source/audit.mjs HEAD
 node docs/open-source/audit.mjs --all-refs

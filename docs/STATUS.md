@@ -1,5 +1,17 @@
 # Status
 
+## 2026-12-31 evening | paused by the owner (Claude session took over from Codex)
+- VERIFIED and merged today: T-497 (bfc7479f), T-498 (fd087f31), T-500 (4bbe2d9a). Q-106 resumption recorded in DECISIONS.
+- **T-499** (web vacation calendar): review APPROVE, fixes fe8f2e03 on feat/T-499-vacation-ui (worktree T-463), 230 tests, build
+  in budget (initial JS 198.9/200 KB). Merge together with T-263; then e2e/oncall-vacations.spec.ts or a qa-live pass.
+- **T-263** (vacation server): paused mid-run on feat/T-263-vacations (worktree T-481, clean, head d9e1af93 incl. 9fab644a
+  "vacation locks and bounded reads, one calendar pass in core, boundary tests"). Was about to run the API oncall integration on
+  slots dozor_t263a/b. Left: that integration run, migration up/down/up, gate, independent review, merge. Resume the same agent
+  (worktree claim) via SendMessage.
+- Main is RED in @dozor/contracts (endpoint table 170 vs 166) until T-263 lands; harness red only from the owner's uncommitted
+  .claude/settings.json + policy.mjs (ssh open).
+- Then: owner pushes main, tags v0.1.0-rc7; rollout with the vacation migration needs the owner's explicit yes.
+
 ## 2026-12-31 | Android, self-hosting and private agent release
 
 The hosted service still runs v0.1.0-rc6 with one region. No new application images or schema changes were applied to it.

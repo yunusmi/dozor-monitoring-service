@@ -9825,13 +9825,23 @@
         "apps/api/src/modules/oncall/**",
         "apps/worker/src/oncall/**",
         "apps/worker/src/escalation/**",
-        "apps/worker/src/notifier/digest/**",
         "apps/worker/src/integration/**",
         "apps/api/src/modules/alerting/**",
         "apps/api/src/modules/openapi/**",
         "packages/contracts/src/index.ts",
         "packages/contracts/src/catalog/**",
-        "packages/core/src/config/**"
+        "packages/core/src/config/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "apps/api/src/app/**",
+        "packages/contracts/src/actions.test.ts",
+        "packages/contracts/src/contract.test.ts",
+        "packages/contracts/src/protocols.test.ts",
+        "packages/contracts/src/review.test.ts",
+        "packages/contracts/src/round2.test.ts",
+        "packages/contracts/src/round4.test.ts",
+        "apps/worker/src/jobs/reminders/**",
+        "apps/worker/src/notifier/oncall/plan.ts",
+        "apps/worker/src/notifier/oncall/plan.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -19098,7 +19108,11 @@
         "infra/prod/compose.yml",
         "apps/site/src/i18n/settings.ts",
         "apps/site/src/i18n/i18n.test.ts",
-        "apps/site/src/i18n/guides.ts"
+        "apps/site/src/i18n/guides.ts",
+        "apps/worker/src/notifier/oncall/wiring.test.ts",
+        "apps/worker/src/notifier/oncall/config.test.ts",
+        "apps/worker/README.md",
+        "apps/worker/src/notifier/digest/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

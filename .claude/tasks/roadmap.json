@@ -19129,7 +19129,7 @@
         "apps/worker/README.md",
         "apps/worker/src/notifier/digest/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "Independent shift reminder and SLO switches preserving defaults",
         "verified delivery wiring for Telegram and mobile",
@@ -19163,7 +19163,7 @@
         "infra/prod/README.md",
         "apps/api/build/bundle.test.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "Private admin access path",
         "authenticated usable API and UI",

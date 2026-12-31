@@ -78,8 +78,10 @@ Fixed by the spec or by core: the rules (`DEFAULT_BURN_RULES`), the 24 h lead (`
 
 ## Wiring into worker.ts (done in T-340)
 
-`worker.ts` starts the three jobs when `WORKER_SCHEDULED_SENDS=on` (default off, needs `WORKER_NOTIFIER=on`; `config.ts`) and stops
-them on shutdown together with the other producers, before the broker and the databases close. The pattern:
+The legacy switch `WORKER_SCHEDULED_SENDS` (default off) controls the digest and provides the default for both other jobs.
+`WORKER_SHIFT_REMINDERS` and `WORKER_SLO_BURN_ALERTS` independently override that default with on or off. Empty values inherit.
+Every enabled job requires `WORKER_NOTIFIER=on`. The worker stops only the jobs it started before closing the broker and databases.
+The pattern when all three are enabled:
 
 ```ts
 import { DigestJob, INTERIM_BURN_POLICY, INTERIM_DIGEST_POLICY, ShiftReminderJob, SloBurnJob } from './notifier/digest/index.ts';

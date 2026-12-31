@@ -19319,6 +19319,109 @@
       "retries": 0,
       "claimedBy": "frontend",
       "claimedAt": "2026-12-31T16:34:49.106Z"
+    },
+    {
+      "id": "T-502",
+      "phase": 1,
+      "priority": "P2",
+      "title": "OWNER: Telegram bot credentials for production alerts (T-497). Never paste values in chat; type them into the server environment file yourself",
+      "agent": "owner",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/prod/notifications/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "bot created in @BotFather, avatar set from design_handoffs/dozor-brand/png/social/telegram-bot-avatar-640.png",
+        "worker env: TELEGRAM_BOT_TOKEN, NOTIFIER_TELEGRAM=on (PUBLIC_URL and ENCRYPTION_KEY already set)",
+        "API env: TELEGRAM_BOT_USERNAME, TELEGRAM_WEBHOOK_SECRET (32-256 chars of A-Za-z0-9_-, e.g. openssl rand -hex 32), TELEGRAM_CALLBACK_KEYS left empty",
+        "webhook registered with the T-497 script infra/prod/notifications/telegram.mjs (--check, then --apply, secrets passed with node --env-file from a protected file)",
+        "Cloudflare and infra-nginx let Telegram POST /api/v1/telegram/webhook/shared with the X-Telegram-Bot-Api-Secret-Token header",
+        "then tell Claude to restart api+worker and verify"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-503",
+      "phase": 1,
+      "priority": "P2",
+      "title": "OWNER: Firebase (FCM) for Android push (T-497)",
+      "agent": "owner",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/android/app/build.gradle.kts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "Firebase project created",
+        "Android apps dev.dozor.app plus .debug and .demo registered",
+        "the Firebase Android config file for the build handed over (ask Claude where it goes, it is not committed)",
+        "service account with FCM send rights, its JSON put on the server as FCM_SERVICE_ACCOUNT for the worker",
+        "then Claude restarts the worker and checks a test push from the Android app"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-504",
+      "phase": 1,
+      "priority": "P2",
+      "title": "OWNER: Apple Push (APNs) for iOS push and Live Activity (T-497, needs a Mac and an Apple Developer account)",
+      "agent": "owner",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/ios/project.yml"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "Apple Developer account",
+        "APNs auth key created",
+        "worker env: APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID, APNS_PRIVATE_KEY, APNS_ENVIRONMENT=production (set it explicitly, empty fails)",
+        "Push Notifications entitlement and provisioning profile for the iOS build",
+        "blocked until a Mac is available (T-399, T-313, T-491)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-505",
+      "phase": 1,
+      "priority": "P2",
+      "title": "OWNER: switch on shift reminders and SLO burn alerts in production (T-497, no credentials needed)",
+      "agent": "owner",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/prod/compose.yml"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "server env: WORKER_NOTIFIER=on, WORKER_SHIFT_REMINDERS=on, WORKER_SLO_BURN_ALERTS=on, WORKER_SCHEDULED_SENDS=off (digest stays off), NOTIFIER_EMAIL/NOTIFIER_WEBHOOK/NOTIFIER_TELEGRAM set explicitly",
+        "note: the first switch-on sends reminders for every shift starting in the next 24 h at once",
+        "Claude restarts the worker and checks worker.started flags"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

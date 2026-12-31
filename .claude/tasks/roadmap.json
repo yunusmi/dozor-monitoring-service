@@ -19129,18 +19129,27 @@
         "apps/worker/README.md",
         "apps/worker/src/notifier/digest/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "Independent shift reminder and SLO switches preserving defaults",
         "verified delivery wiring for Telegram and mobile",
         "offline checks and operator instructions"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "commits 69275d88 0c05a5f8 20a08ba7, merge bfc7479f; telegram 5/5, worker config+wiring 13/13, site i18n 11/11, regions+trust 6/6; worker typecheck clean; check-diff OK 11 files"
+      ],
+      "review": "independent reviewer APPROVE (Claude, 2026-12-31): defaults preserved, no live sends by default, webhook hijack refused, token only from env",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2026-12-31T10:53:35.552Z"
+      "claimedAt": "2026-12-31T10:53:35.552Z",
+      "verification": {
+        "gate": null,
+        "waived": "main gate runs after the batch merge",
+        "review": "independent reviewer APPROVE (Claude, 2026-12-31): defaults preserved, no live sends by default, webhook hijack refused, token only from env",
+        "skipped": [],
+        "at": "2026-12-31T16:00:08.882Z"
+      }
     },
     {
       "id": "T-498",
@@ -19163,18 +19172,27 @@
         "infra/prod/README.md",
         "apps/api/build/bundle.test.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "Private admin access path",
         "authenticated usable API and UI",
         "tests and safe startup instructions"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "commits 87c4d857 a7aa1ffb, merge fd087f31; api 29/29, admin 140/140; operator check.test.sh passed; check-diff OK 15 files; merge-tree with T-497 clean"
+      ],
+      "review": "independent security reviewer APPROVE (Claude, 2026-12-31): operator routes checked by socket peer only, 404 for foreign peers, merged together with T-497 compose",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2026-12-31T10:53:35.669Z"
+      "claimedAt": "2026-12-31T10:53:35.669Z",
+      "verification": {
+        "gate": null,
+        "waived": "main gate runs after the batch merge",
+        "review": "independent security reviewer APPROVE (Claude, 2026-12-31): operator routes checked by socket peer only, 404 for foreign peers, merged together with T-497 compose",
+        "skipped": [],
+        "at": "2026-12-31T16:00:09.077Z"
+      }
     },
     {
       "id": "T-499",
@@ -19217,7 +19235,7 @@
         "CONTRIBUTING.md",
         "README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "Review candidate distribution files separately from Git history",
         "exclude private handoffs, personal metadata, credentials and internal tooling",

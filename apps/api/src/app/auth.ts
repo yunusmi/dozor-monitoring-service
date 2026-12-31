@@ -10,7 +10,7 @@ import type { ApiTokenScope, AUDIT_SOURCES, AuthMethod, Endpoint } from '@dozor/
 import type { TenantScope } from '@dozor/database/client';
 import type { RowLock } from '@dozor/database/models/core';
 import { ApiError, FoundationError } from './errors.ts';
-import { authenticateOperator, carriesOperatorCredential, type OperatorApiDatabase, operatorNotFound, type OperatorPrincipal } from './operator.ts';
+import { authenticateOperator, carriesOperatorCredential, type OperatorApiDatabase, operatorNotFound, operatorPeerAllowed, type OperatorPrincipal } from './operator.ts';
 import type { RateLimiter } from './rate-limit.ts';
 import { stateOf } from './request-state.ts';
 import { routeOf } from './route.ts';
@@ -193,6 +193,7 @@ export class AuthGuard implements CanActivate {
     let principal: Caller;
     if (route.audience === 'operator') {
       // The operator API: the operator credential alone; a person, a token or nobody is answered as if the route did not exist.
+      if (!operatorPeerAllowed(request.socket.remoteAddress, process.env)) throw operatorNotFound();
       principal = await authenticateOperator(this.operators, request.headers);
     } else {
       // A route of a company never sees an operator credential: not offered to any way, answered as if the route did not exist.

@@ -85,7 +85,7 @@ describe('navigation', () => {
     await signIn(createFakeAdminApi());
     const nav = screen.getByRole('navigation', { name: 'Разделы оператора' });
     const labels = within(nav).getAllByRole('button').map((b) => b.textContent);
-    expect(labels.slice(0, 7)).toEqual(['Компании', 'Нагрузка', 'Регионы и пробы', 'Абузы и лимиты', 'Объявления', 'Аудит админов', 'Здоровье Dozor']);
+    expect(labels.slice(0, 6)).toEqual(['Компании', 'Нагрузка', 'Регионы и пробы', 'Абузы и лимиты', 'Аудит админов', 'Здоровье Dozor']);
     expect(within(nav).getByRole('button', { name: 'Компании' }).getAttribute('aria-current')).toBe('page');
   });
 });

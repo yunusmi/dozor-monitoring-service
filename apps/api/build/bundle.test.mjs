@@ -1,4 +1,5 @@
 // The production bundle lists the modules itself (T-143): a module directory that does not get into the bundle fails the build.
+import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { discoverModules } from '../src/app/modules.ts';
-import { buildBundle, GENERATED_INPUT, verifyBundle } from './bundle.mjs';
+import { buildBundle, buildOperatorCli, GENERATED_INPUT, verifyBundle } from './bundle.mjs';
 
 const work = mkdtempSync(join(tmpdir(), 'dozor-bundle-'));
 afterAll(() => rmSync(work, { recursive: true, force: true }));
@@ -32,6 +33,20 @@ describe('API bundle', () => {
     expect(result.warnings).toBe(0);
     expect(readFileSync(outfile, 'utf8')).toContain('apiModule');
   }, 180_000);
+
+  it('packages the operator CLI as a non-server command and refuses a missing database', async () => {
+    const outfile = join(work, 'operator.cjs');
+    await buildOperatorCli(outfile);
+    const run = spawnSync(process.execPath, [outfile, 'issue', '--name', 'local-test'], {
+      env: { NODE_ENV: 'production' },
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    expect(run.error).toBeUndefined();
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain('DATABASE_OPERATOR_URL: not set');
+    expect(run.stdout).toBe('');
+  }, 60_000);
 
   it('fails the build when a module directory has no module.ts', async () => {
     const dir = join(work, 'broken');

@@ -7,7 +7,7 @@ import { Controller, Injectable, type INestApplication, Module } from '@nestjs/c
 import { adminEndpoints, adminHealth } from '@dozor/contracts/admin';
 import { defineEndpoint, ErrorResponse, NONE, PUBLIC, USER, userOrToken } from '@dozor/contracts/common';
 import { parseKeyring } from '@dozor/crypto/keyring';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { AuthRequest, Authenticator, Principal } from '../../app/auth.ts';
 import { collectRoutes, createApi } from '../../app/bootstrap.ts';
@@ -305,6 +305,20 @@ describe('the operator credential', () => {
     expect(answer.status).toBe(200);
     expect(answer.body).toMatchObject({ items: [{ region: 'eu', checks: 9, runs_per_minute: 3.5, probes: null }] });
     expect(audit.slice(before)).toEqual([expect.objectContaining({ operatorId: OP, action: 'admin.regions', objectType: 'regions' })]);
+  });
+
+  it('refuses a valid operator key from a different proxy before any lookup, even with trusted-looking headers', async () => {
+    vi.stubEnv('OPERATOR_PROXY_IP', '172.29.73.12');
+    try {
+      const result = await call('/api/admin/v1/health', {
+        headers: { authorization: `Bearer ${GOOD}`, 'x-forwarded-for': '172.29.73.12', 'x-real-ip': '172.29.73.12' },
+      });
+      expect(result.status).toBe(404);
+      expect(errorOf(result.body).code).toBe('not_found');
+      expect(operatorLog).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('an enabled operator reads the health in its own transaction; the call is audited in its name', async () => {

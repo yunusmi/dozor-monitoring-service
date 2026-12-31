@@ -1,11 +1,13 @@
 # admin: the operator API of Dozor (T-198; T-086, T-197, Q4 health, Q5 super-admin, BUSINESS_LOGIC 12)
 
 Routes of `@dozor/contracts/admin` under `/api/admin/v1/`, for operators only (the operator target of `app/README.md`, "Operator routes").
+Production routes require the direct peer configured by `OPERATOR_PROXY_IP` ([private deployment](../../../../../infra/prod/operator/README.md)).
 Every handler runs in the transaction of the operator on the operator database (`DATABASE_OPERATOR_URL`, role `dozor_operator`) and
 writes one row of `operator_audit_log` (reads too). Companies are read through the aggregate functions of dozor_stats only.
 
 | Route | What |
 |---|---|
+| `GET /audit` | Operator audit log |
 | `GET /health` | Q4: api, postgres, agents, scheduler, queues from `stats_health` / `stats_outbox`; `unmonitored` names the parts the API cannot see (workers, notifier, Redis, RabbitMQ, backups, disk) |
 | `GET /regions` | Regional planned check load from `stats_check_load` (one row per data region with companies). No probe heartbeat registry yet, so `probes` is null, distinct from a confirmed empty list. |
 | `GET /companies?region=&cursor=&limit=` | Q5: a page of companies (`stats_companies`, at most 500) with state and open flags, and platform totals (`stats_totals`, `stats_deliveries`, `stats_check_load`) |

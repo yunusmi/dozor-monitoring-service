@@ -9832,7 +9832,6 @@
         "packages/contracts/src/catalog/**",
         "packages/core/src/config/**",
         "packages/contracts/src/endpoint-table.ts",
-        "apps/api/src/app/**",
         "packages/contracts/src/actions.test.ts",
         "packages/contracts/src/contract.test.ts",
         "packages/contracts/src/protocols.test.ts",
@@ -9841,7 +9840,23 @@
         "packages/contracts/src/round4.test.ts",
         "apps/worker/src/jobs/reminders/**",
         "apps/worker/src/notifier/oncall/plan.ts",
-        "apps/worker/src/notifier/oncall/plan.test.ts"
+        "apps/worker/src/notifier/oncall/plan.test.ts",
+        "apps/worker/src/notifier/core/**",
+        "apps/worker/src/notifier/oncall/instants.ts",
+        "apps/worker/src/notifier/oncall/params.ts",
+        "apps/worker/src/notifier/oncall/planner.ts",
+        "apps/worker/src/notifier/oncall/planner.test.ts",
+        "apps/worker/src/notifier/oncall/router.test.ts",
+        "apps/worker/src/notifier/oncall/worker.integration.ts",
+        "apps/api/src/app/access-objects.test.ts",
+        "apps/api/src/app/access.test.ts",
+        "apps/api/src/app/body-policy.test.ts",
+        "apps/api/src/app/http.test.ts",
+        "apps/api/src/app/modules.test.ts",
+        "apps/api/src/app/modules.ts",
+        "apps/api/src/app/route.ts",
+        "apps/api/src/app/idempotency.test.ts",
+        "apps/api/src/app/fixtures/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -19139,7 +19154,13 @@
         "apps/admin/**",
         "apps/api/src/modules/admin/**",
         "infra/prod/operator/**",
-        "packages/contracts/src/admin/**"
+        "packages/contracts/src/admin/**",
+        "apps/api/build/bundle.mjs",
+        "apps/api/src/app/auth.ts",
+        "apps/api/src/app/operator.ts",
+        "apps/api/src/app/operator.test.ts",
+        "scripts/operator/README.md",
+        "infra/prod/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

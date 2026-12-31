@@ -19422,6 +19422,669 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-506",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-01] Web: the way back from settings (\"Назад в Dozor\"), three groups in the settings menu, a list of sections on a phone (mockup Z4). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/app/shell/**",
+        "apps/web/src/app/features/**",
+        "apps/web/src/app/i18n/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "from an incident to settings and back returns to the same incident with its filters",
+        "a direct link to settings goes back to the overview",
+        "changing the company or environment drops the remembered address",
+        "rail and phone layouts have the arrow with an accessible name",
+        "keyboard and screen reader pass, ru and en"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-507",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-02] API: public_url of a status page and a check whether its address is free. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/status/**",
+        "packages/contracts/src/status-pages/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "public_url = STATUS_PUBLIC_URL + slug, or https on a verified custom domain, null when STATUS_PUBLIC_URL is empty",
+        "the address check needs the right to manage status pages and is rate limited",
+        "a taken address is still refused on create",
+        "contract, unit and integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-508",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-03] Web: create a status page with a visible link, copy and open it, editor in plain words (mockups Z2, Z3). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-507"
+      ],
+      "owns": [
+        "apps/web/src/features/status/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the link is visible while typing, after creation and always in the editor",
+        "a Cyrillic name gives a Latin address (core slugify)",
+        "copy is announced and has a fallback without clipboard access",
+        "the custom domain is a separate step by step block",
+        "texts from TEXTS.md, ru and en"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-509",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-04] Web: remove the integration switches of G4 that do nothing (closes Q-122). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/alerting/IntegrationsPage.tsx",
+        "apps/web/src/features/alerting/source.ts",
+        "apps/web/src/features/alerting/fake.ts",
+        "packages/contracts/src/alerting/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no switch on G4 without a feature behind it",
+        "integrations.get and integrations.put are gone from contracts and OpenAPI",
+        "environments and deploys blocks stay",
+        "the answer to Q-122 is in docs/DECISIONS.md"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-510",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-05] Site: the new landing in Russian and English with the live phone and animations (mockups landing 2). Spec: design_handoffs/design_handoff_dozor/LANDING.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/site/src/components/Landing.astro",
+        "apps/site/src/components/SiteHeader.astro",
+        "apps/site/src/components/SiteFooter.astro",
+        "apps/site/src/components/icon-data.ts",
+        "apps/site/src/pages/index.astro",
+        "apps/site/src/pages/en/index.astro",
+        "apps/site/src/i18n/ru.ts",
+        "apps/site/src/i18n/en.ts",
+        "apps/site/public/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "/ and /en/ match the mockups on 1280 and 390 px",
+        "the phone works by swipe, button and keyboard: take, escalate, mute, automatic escalation",
+        "animations run once in view, prefers-reduced-motion and no JavaScript show the final state",
+        "no external fonts or scripts",
+        "texts exactly as in TEXTS.md",
+        "title, description and social preview in both languages"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-511",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-06] Site: privacy policy and terms pages in Russian and English, footer links (draft W3). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-510"
+      ],
+      "owns": [
+        "apps/site/src/pages/privacy.astro",
+        "apps/site/src/pages/terms.astro",
+        "apps/site/src/pages/en/privacy.astro",
+        "apps/site/src/pages/en/terms.astro",
+        "apps/site/src/i18n/legal.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every statement about retention, encryption and access is checked against the code",
+        "self-hosted installs are named separately",
+        "not published before the owner approves the text"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-512",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-07] Web: red for failures and yellow for degradation instead of the brand accent (mockup U9). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/ui/src/**",
+        "apps/status/src/styles/**",
+        "apps/web/src/features/overview/**",
+        "apps/admin/src/app.css"
+      ],
+      "status": "TODO",
+      "acceptance": [],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-513",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-08] Mobile: the same status colours on iOS and Android. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-512"
+      ],
+      "owns": [
+        "apps/ios/Core/Design/**",
+        "apps/ios/Features/**",
+        "apps/android/app/src/main/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the values match packages/ui",
+        "alert, incident list, incident, widgets and Live Activity",
+        "light and dark themes"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-514",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-09] API: connect a Telegram group without typing a chat id, tests through the shared bot. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/telegram/**",
+        "apps/api/src/modules/alerting/**",
+        "apps/worker/src/notifier/**",
+        "packages/contracts/src/telegram/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a code can be issued before the channel exists and the channel appears when the chat is confirmed",
+        "chat id and title come only from the Telegram update",
+        "no empty channel is left after an expired code",
+        "the security rules of T-372 are kept: one time code, expiry, attempts, company and person",
+        "a test reaches a confirmed chat, at most 1 per minute per channel",
+        "integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-515",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-10] API: what happens tonight (who is woken, where, who is next) and a test of the whole chain. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/oncall/**",
+        "packages/contracts/src/oncall/**",
+        "packages/core/src/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the answer comes from the schedule, policy, personal rules and routes, computed in core",
+        "gaps are named: nobody on call, critical goes nowhere",
+        "the chain test asks for confirmation, never starts an escalation and reports each recipient",
+        "rights and rate limits"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-516",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-11] Web: the new Notifications page (mockup Z1). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-506",
+        "T-514",
+        "T-515"
+      ],
+      "owns": [
+        "apps/web/src/features/alerting/**",
+        "apps/web/src/features/profile/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the page answers who and where, no chat id on the first screen",
+        "personal and team parts are separate, a member without admin rights edits only the personal part",
+        "presets map to rules and routes as in SETTINGS_UX.md, existing custom rules are shown as custom and never overwritten",
+        "the matrix, delivery log, templates and own bot are under Additional",
+        "ru and en, keyboard, screen reader"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-517",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-12] Checks: compare a number of the JSON answer (gte, lte) in HTTP checks. Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/core/src/checks/**",
+        "packages/contracts/src/common/check-config.ts",
+        "packages/checkers/src/cloud/**",
+        "apps/api/src/modules/checks/**",
+        "apps/api/src/modules/agents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "gte and lte need json_path and exclude equals",
+        "numeric strings pass, NaN, null and empty text are a clear failure",
+        "toHttpConfig passes the new fields",
+        "an agent older than this feature never answers ok for such a check: no_data with a text to update the agent",
+        "the incident says the value and the expectation in words"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-518",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-13] Checks: active window (schedule of a check). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-517"
+      ],
+      "owns": [
+        "packages/core/src/checks/**",
+        "packages/core/src/incidents/**",
+        "packages/database/migrations/**",
+        "packages/database/src/**",
+        "packages/contracts/src/checks/**",
+        "apps/worker/src/schedule/**",
+        "apps/worker/src/incidents/**",
+        "apps/agent/src/runtime/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one pure function in core decides, tests over midnight and DST",
+        "scheduler, agent and engine respect the window, an old agent cannot wake anybody at night",
+        "failures are not counted in a row across a closed window",
+        "an open incident stays open when the window ends",
+        "migration with a working down"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-519",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-14] Web: the form Business metric (mockup U4). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-518"
+      ],
+      "owns": [
+        "apps/web/src/features/checks/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a click on a number of the test answer fills json_path",
+        "duration is turned into failures in a row, at most 20, with a hint when it does not fit",
+        "the hint about starting the window later",
+        "a schedule is shown as such, not as no data",
+        "ru and en"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-520",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-15] Checks: kind prometheus (a PromQL query). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-518"
+      ],
+      "owns": [
+        "packages/checkers/src/prometheus/**",
+        "packages/contracts/src/**",
+        "packages/database/migrations/**",
+        "packages/openapi/**",
+        "apps/api/src/modules/checks/**",
+        "apps/worker/src/checks/**",
+        "apps/agent/src/checks/**",
+        "terraform/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "an unavailable Prometheus, an empty answer and NaN are no_data",
+        "more than one series is a configuration error with a hint",
+        "network rules of the other checks, answers up to 1 MB, tokens never in logs or incidents",
+        "preview over 24 hours, no table for numbers",
+        "released mobile apps do not crash on the unknown kind"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-521",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-16] Web: the form of a Prometheus check with a preview (mockup U4a). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-519",
+        "T-520"
+      ],
+      "owns": [
+        "apps/web/src/features/checks/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the preview shows when the rule would have fired yesterday",
+        "the hint about or vector(0)",
+        "states: empty, loading, error, many series"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-522",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-17] Checks: traceparent in HTTP checks and the trace link setting of a company. Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-509"
+      ],
+      "owns": [
+        "packages/checkers/src/cloud/**",
+        "packages/contracts/src/orgs/**",
+        "packages/contracts/src/checks/**",
+        "packages/contracts/src/agent-protocol/**",
+        "packages/database/migrations/**",
+        "apps/api/src/modules/orgs/**",
+        "apps/worker/src/checks/**",
+        "apps/agent/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "off while trace_url is empty",
+        "the id in the header, the result and the link is the same",
+        "only http and https, one {trace_id}, no credentials, the server never opens the address",
+        "no header to another origin on a redirect, an own traceparent header is kept"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-523",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-18] Web: Open the trace in an incident and the trace link field (mockups U5, G4). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-522"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/**",
+        "apps/web/src/features/alerting/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the button is in the last error card, a new tab with noopener noreferrer, the host is shown",
+        "no button without an id or an address",
+        "ru and en"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-524",
+      "phase": 1,
+      "priority": "P3",
+      "title": "[DZ-19] Web: do not mix up production (mockup U8). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-506"
+      ],
+      "owns": [
+        "apps/web/src/app/shell/ScopeMenu.tsx",
+        "apps/web/src/features/environments/**",
+        "packages/ui/src/dialog/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a caution stripe in the switcher and in dangerous dialogs",
+        "typing the environment name only for deletion and bulk changes",
+        "the mark does not rely on colour alone"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-525",
+      "phase": 1,
+      "priority": "P3",
+      "title": "[DZ-20] Web: the last step of onboarding says what already works (mockup U7). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-514"
+      ],
+      "owns": [
+        "apps/web/src/features/onboarding/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the numbers and defaults come from the server, not from the mockup",
+        "a test alert from this step",
+        "no promise of several locations when there is one"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-526",
+      "phase": 1,
+      "priority": "P3",
+      "title": "[DZ-21] Web: move from an own monitoring by pasting an .env (mockup U6). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-514"
+      ],
+      "owns": [
+        "apps/web/src/features/imports/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the file is parsed in the browser, passwords are never shown or logged",
+        "a preview before anything is created, what was not moved is listed",
+        "a repeated import makes no duplicates"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-527",
+      "phase": 1,
+      "priority": "P3",
+      "title": "[DZ-22] Status: a friendly root of status.dozor.run. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/status/src/pages/index.astro",
+        "apps/status/src/i18n/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the root explains what the address is and links to dozor.run",
+        "the answer does not reveal the list of pages",
+        "ru and en"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-528",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-23] Docs: the repository is public now. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "README.md",
+        "docs/open-source/**",
+        "docs/STATUS.md",
+        "docs/DECISIONS.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no text says the repository must stay private",
+        "README opens with what Dozor is and a filled screenshot",
+        "T-464 has an up to date status with what the owner has done",
+        "the decisions of 2026-12-31 are recorded"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

@@ -45,7 +45,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
             </div>
           </sc-for>
           <button class="btn btn-primary" style="height:50px; margin-top:auto; font-size:15px;">Разрешить критичные алерты</button>
-          <span style="font-size:12px; color:var(--color-neutral-500); text-align:center;">Можно изменить позже в Профиле</span>
+          <span style="font-size:12px; color:var(--color-neutral-400); text-align:center;">Можно изменить позже в Профиле</span>
         </div>
       </div>
     </div>
@@ -75,7 +75,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
         <div style="display:flex; flex-direction:column; align-items:center; padding:20px 0 30px;"><span style="font-size:84px; font-weight:500; letter-spacing:-.03em; line-height:1;">03:12</span></div>
         <div style="padding:0 14px; display:flex; flex-direction:column; gap:10px;">
           <div style="border-radius:22px; background:color-mix(in srgb,var(--color-surface) 92%,transparent); padding:14px 16px; display:flex; flex-direction:column; gap:6px; box-shadow:0 0 0 1px var(--color-accent-700);">
-            <div style="display:flex; align-items:center; gap:8px; font-size:12px; color:var(--color-neutral-300);"><span style="width:20px; height:20px; border-radius:6px; border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph-fill ph-eye" style="font-size:11px; color:var(--color-accent);"></i></span>DOZOR · КРИТИЧНО<span style="margin-left:auto;">сейчас</span></div>
+            <div style="display:flex; align-items:center; gap:8px; font-size:12px; color:var(--color-neutral-300);"><span style="width:20px; height:20px; display:grid; place-items:center; flex:none; "><svg width="20" height="20" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:7; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent);"/></svg></span>DOZOR · КРИТИЧНО<span style="margin-left:auto;">сейчас</span></div>
             <span style="font-size:15px; font-weight:500;">gateway: push API не отвечает</span>
             <span style="font-size:13px; color:var(--color-neutral-300);">503 из 3 регионов · вероятно, квота FCM</span>
           </div>
@@ -97,7 +97,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
         <div style="height:50px; display:flex; align-items:center; justify-content:space-between; padding:0 30px; font-size:14px; font-weight:500;"><span>11:20</span><span style="display:flex; gap:6px;"><i class="ph-fill ph-cell-signal-full"></i><i class="ph-fill ph-battery-high"></i></span></div>
         <div style="padding:20px 22px; display:grid; grid-template-columns:1fr 1fr; gap:18px;">
           <div style="grid-column:1 / -1; border-radius:22px; background:var(--color-surface); padding:16px; display:flex; flex-direction:column; gap:10px;">
-            <div style="display:flex; align-items:center; gap:8px; font-size:12px; color:var(--color-neutral-400);"><i class="ph-fill ph-eye" style="color:var(--color-accent);"></i>PadelApp · production</div>
+            <div style="display:flex; align-items:center; gap:8px; font-size:12px; color:var(--color-neutral-400);"><svg width="16" height="16" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:7; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent);"/></svg>Company · production</div>
             <span style="font-size:20px; font-weight:500;">15 из 16 в норме</span>
             <sc-for list="{{ widgetRows }}" as="w" hint-placeholder-count="3"><div style="display:flex; align-items:center; gap:10px; font-size:13px;"><span style="width:7px; height:7px; border-radius:50%; background:{{ w.dot }};"></span><span style="flex:1;">{{ w.name }}</span><span style="color:{{ w.c }};">{{ w.v }}</span></div></sc-for>
           </div>
@@ -160,7 +160,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
         <div style="position:absolute; top:24px; right:24px; width:380px; display:flex; flex-direction:column; gap:10px;">
           <sc-for list="{{ desk }}" as="d" hint-placeholder-count="3">
             <div style="border-radius:16px; background:var(--color-surface); box-shadow:var(--shadow-lg); padding:14px 16px; display:flex; gap:12px; border:1px solid {{ d.bd }};">
-              <span style="width:36px; height:36px; border-radius:10px; border:1px solid var(--color-accent); display:grid; place-items:center; flex:none;"><i class="ph-fill ph-eye" style="color:var(--color-accent);"></i></span>
+              <span style="width:36px; height:36px; display:grid; place-items:center; flex:none; flex:none;"><svg width="36" height="36" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:5; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent); filter:drop-shadow(0 0 4px var(--color-accent));"/></svg></span>
               <span style="display:flex; flex-direction:column; gap:3px; flex:1;"><span style="display:flex; font-size:12px; color:var(--color-neutral-400);">{{ d.k }}<span style="margin-left:auto;">{{ d.t }}</span></span><span style="font-size:14px; font-weight:500;">{{ d.title }}</span><span style="font-size:12px; color:var(--color-neutral-300);">{{ d.sub }}</span>
                 <span style="display:{{ d.act }}; gap:8px; padding-top:6px;"><span class="btn btn-secondary" style="font-size:12px; min-height:28px;">Беру</span><span class="btn btn-ghost" style="font-size:12px; min-height:28px;">Открыть</span></span>
               </span>
@@ -196,7 +196,7 @@ class Component extends DCLogic {
       quick: [
         { icon: 'ph-check', l: 'Беру', c: 'var(--color-accent-200)' },
         { icon: 'ph-arrow-fat-line-up', l: 'Эскалировать', c: 'var(--color-text)' },
-        { icon: 'ph-bell-slash', l: 'Отложить 10 мин', c: 'var(--color-text)' },
+        { icon: 'ph-bell-slash', l: 'Тишина мне 10 мин', c: 'var(--color-text)' },
       ],
       widgetRows: [
         { name: 'gateway', v: '503', dot: 'var(--color-accent)', c: 'var(--color-accent-200)' },
@@ -210,7 +210,7 @@ class Component extends DCLogic {
       ],
       tabInc: [
         { meta: 'CRITICAL · 14 мин', title: 'gateway: /push-api/health → 503', bg: 'var(--color-bg)', ring: 'inset 0 0 0 1px var(--color-accent-700)' },
-        { meta: 'WARNING · 9 ч', title: 'SSL auth.padelapp.club — 9 дней', bg: 'transparent', ring: 'none' },
+        { meta: 'WARNING · 9 ч', title: 'SSL auth.company.io — 9 дней', bg: 'transparent', ring: 'none' },
         { meta: 'Решён · вчера', title: 'mailer: timeout 5000 ms', bg: 'transparent', ring: 'none' },
         { meta: 'Решён · 27 нояб', title: 'Диск / на main — 91%', bg: 'transparent', ring: 'none' },
       ],
@@ -218,7 +218,7 @@ class Component extends DCLogic {
       tabTimeline: [{ t: '03:11', w: 'Первые 503 на /push-api/health' }, { t: '03:12', w: 'Алерт вам: push + Telegram' }, { t: '03:13', w: 'Вы подтвердили с часов' }, { t: '03:14', w: 'Статус-страница обновлена' }],
       desk: [
         { k: 'Dozor · production', t: 'сейчас', title: 'Critical: gateway не отвечает', sub: '/push-api/health → 503 из 3 регионов', act: 'flex', bd: 'var(--color-accent-700)' },
-        { k: 'Dozor · production', t: '9 ч назад', title: 'Warning: SSL auth.padelapp.club', sub: 'истекает через 9 дней', act: 'none', bd: 'transparent' },
+        { k: 'Dozor · production', t: '9 ч назад', title: 'Warning: SSL auth.company.io', sub: 'истекает через 9 дней', act: 'none', bd: 'transparent' },
       ],
     };
   }

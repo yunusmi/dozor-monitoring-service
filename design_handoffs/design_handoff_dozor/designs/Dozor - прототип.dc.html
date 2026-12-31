@@ -25,7 +25,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
 
   <!-- ПАНЕЛЬ СЦЕНАРИЯ -->
   <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
-    <span style="display:flex; align-items:center; gap:10px; font-size:15px; font-weight:500;"><span style="width:26px; height:26px; border-radius:var(--radius-md); border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:14px;"></i></span>Dozor · прототип</span>
+    <span style="display:flex; align-items:center; gap:10px; font-size:15px; font-weight:500;"><span style="width:26px; height:26px; display:grid; place-items:center; flex:none; "><svg width="26" height="26" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:6; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent);"/></svg></span>Dozor · прототип</span>
     <span style="font-size:13px; color:var(--color-neutral-400);">Сценарий:</span>
     <div style="display:flex; gap:8px; flex-wrap:wrap;">
       <sc-for list="{{ steps }}" as="s" hint-placeholder-count="4">
@@ -41,8 +41,8 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
     <!-- ВЕБ-ПАНЕЛЬ -->
     <div id="proto-web" style="width:1120px; height:780px; flex:none; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:220px minmax(0,1fr); background:var(--color-bg); position:relative;">
       <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:2px;">
-        <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 14px;"><div style="width:28px; height:28px; border-radius:var(--radius-md); border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:15px;"></i></div><span style="font-size:16px; font-weight:500;">Dozor</span></div>
-        <div style="display:flex; flex-direction:column; gap:1px; padding:8px 10px; border-radius:var(--radius-md); background:var(--color-neutral-800); font-size:13px; margin-bottom:12px;"><span>PadelApp</span><span style="font-size:11px; color:var(--color-accent-200);">{{ env }}</span></div>
+        <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 14px;"><div style="width:28px; height:28px; display:grid; place-items:center; flex:none; "><svg width="28" height="28" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:5; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent); filter:drop-shadow(0 0 3px var(--color-accent));"/></svg></div><span style="font-size:16px; font-weight:500;">Dozor</span></div>
+        <div style="display:flex; flex-direction:column; gap:1px; padding:8px 10px; border-radius:var(--radius-md); background:var(--color-neutral-800); font-size:13px; margin-bottom:12px;"><span>Company</span><span style="font-size:11px; color:var(--color-accent-200);">{{ env }}</span></div>
         <sc-for list="{{ nav }}" as="n" hint-placeholder-count="5">
           <div onClick="{{ n.go }}" style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; cursor:pointer; background:{{ n.bg }}; color:{{ n.color }};" style-hover="background:var(--color-neutral-800)"><i class="ph {{ n.icon }}" style="font-size:17px;"></i><span style="flex:1;">{{ n.label }}</span><span style="font-size:11px; color:var(--color-accent-200);">{{ n.badge }}</span></div>
         </sc-for>
@@ -91,7 +91,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
             <div style="display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px;">
               <sc-for list="{{ rows }}" as="s" hint-placeholder-count="9">
                 <div onClick="{{ s.open }}" class="card" style="gap:8px; cursor:pointer; border:1px solid {{ s.cardBd }};" style-hover="border-color:var(--color-accent-600)">
-                  <div style="display:flex; align-items:center; gap:8px;"><span style="width:8px; height:8px; border-radius:50%; background:{{ s.dot }}; box-shadow:{{ s.glow }};"></span><i class="ph {{ s.icon }}" style="color:var(--color-neutral-400);"></i><span style="font-size:15px; color:{{ s.nc }};">{{ s.name }}</span><i class="ph ph-caret-right" style="margin-left:auto; color:var(--color-neutral-500);"></i></div>
+                  <div style="display:flex; align-items:center; gap:8px;"><span style="width:8px; height:8px; border-radius:50%; background:{{ s.dot }}; box-shadow:{{ s.glow }};"></span><i class="ph {{ s.icon }}" style="color:var(--color-neutral-400);"></i><span style="font-size:15px; color:{{ s.nc }};">{{ s.name }}</span><i class="ph ph-caret-right" style="margin-left:auto; color:var(--color-neutral-400);"></i></div>
                   <span style="font-size:12px; color:var(--color-neutral-400); font-family:ui-monospace,Menlo,monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{{ s.base }}</span>
                   <span style="font-size:12px; color:var(--color-neutral-300);">{{ s.epCount }} · {{ s.owner }}</span>
                 </div>
@@ -169,7 +169,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
                   </div>
                   <div style="display:flex; flex-direction:column; gap:12px;">
                     <div class="card" style="gap:8px; border:1px solid {{ escBd }};"><span class="card-kicker">Эскалация</span><span style="font-size:20px; font-variant-numeric:tabular-nums;">{{ escLabel }}</span><span style="font-size:12px; color:var(--color-neutral-400);">{{ escSub }}</span></div>
-                    <div class="card" style="gap:8px;"><span class="card-kicker">Статус-страница</span><span style="font-size:14px;">{{ pubLabel }}</span><span style="font-size:12px; color:var(--color-neutral-400);">status.padelapp.club · компонент «API»</span></div>
+                    <div class="card" style="gap:8px;"><span class="card-kicker">Статус-страница</span><span style="font-size:14px;">{{ pubLabel }}</span><span style="font-size:12px; color:var(--color-neutral-400);">status.company.io · компонент «API»</span></div>
                     <div class="card" style="gap:8px;"><span class="card-kicker" style="display:flex; gap:6px; align-items:center;"><i class="ph ph-sparkle"></i>Сводка</span><span style="font-size:13px; line-height:1.5; color:var(--color-neutral-200);">Сбой через 2 ч после деплоя 1.4.2. В ответе «fcm: quota exceeded». Похоже на INC-121.</span></div>
                   </div>
                 </div>
@@ -240,7 +240,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
             <button onClick="{{ ackPhone }}" style="height:64px; border-radius:32px; border:1px solid var(--color-accent); background:transparent; display:flex; align-items:center; padding:6px; gap:14px; cursor:pointer; font:inherit; box-shadow:0 0 28px color-mix(in srgb,var(--color-accent) 30%,transparent);" style-hover="background:color-mix(in srgb,var(--color-accent) 12%,transparent)" style-active="background:color-mix(in srgb,var(--color-accent) 24%,transparent)">
               <span style="width:52px; height:52px; border-radius:50%; background:var(--color-accent-700); display:grid; place-items:center;"><i class="ph ph-check" style="font-size:22px; color:var(--color-accent-100);"></i></span><span style="font-size:16px; color:var(--color-accent-100);">Беру инцидент</span>
             </button>
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;"><button class="btn btn-secondary" onClick="{{ escalateNow }}" style="height:48px;"><i class="ph ph-arrow-fat-line-up"></i>Эскалировать</button><button class="btn btn-ghost" onClick="{{ snooze }}" style="height:48px;"><i class="ph ph-bell-slash"></i>Отложить</button></div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;"><button class="btn btn-secondary" onClick="{{ escalateNow }}" style="height:48px;"><i class="ph ph-arrow-fat-line-up"></i>Эскалировать</button><button class="btn btn-ghost" onClick="{{ snooze }}" style="height:48px;"><i class="ph ph-bell-slash"></i>Тишина мне</button></div>
           </div>
         </div>
       </sc-if>
@@ -295,11 +295,11 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props="{&quot;theme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;dark&quot;,&quot;light&quot;],&quot;default&quot;:&quot;dark&quot;,&quot;tsType&quot;:&quot;'dark'|'light'&quot;}}">
 const SVCS = [
-  { key: 'gateway', name: 'gateway', host: 'gateway.padelapp.club', owner: 'Backend', icon: 'ph-globe', p95: '92 мс', uptime: '99,93%', deps: 'auth, rabbitmq, redis' },
-  { key: 'auth', name: 'auth', host: 'auth.padelapp.club', owner: 'Backend', icon: 'ph-globe', p95: '74 мс', uptime: '99,98%', deps: 'postgresql, redis' },
-  { key: 'sso', name: 'sso', host: 'sso.padelapp.club', owner: 'Backend', icon: 'ph-globe', p95: '68 мс', uptime: '100%', deps: 'auth' },
-  { key: 'external', name: 'external', host: 'external.padelapp.club', owner: 'Integrations', icon: 'ph-globe', p95: '130 мс', uptime: '99,97%', deps: 'postgresql' },
-  { key: 'openai', name: 'openai', host: 'openai.padelapp.club', owner: 'ML', icon: 'ph-globe', p95: '210 мс', uptime: '99,90%', deps: '' },
+  { key: 'gateway', name: 'gateway', host: 'gateway.company.io', owner: 'Backend', icon: 'ph-globe', p95: '92 мс', uptime: '99,93%', deps: 'auth, rabbitmq, redis' },
+  { key: 'auth', name: 'auth', host: 'auth.company.io', owner: 'Backend', icon: 'ph-globe', p95: '74 мс', uptime: '99,98%', deps: 'postgresql, redis' },
+  { key: 'sso', name: 'sso', host: 'sso.company.io', owner: 'Backend', icon: 'ph-globe', p95: '68 мс', uptime: '100%', deps: 'auth' },
+  { key: 'external', name: 'external', host: 'external.company.io', owner: 'Integrations', icon: 'ph-globe', p95: '130 мс', uptime: '99,97%', deps: 'postgresql' },
+  { key: 'openai', name: 'openai', host: 'openai.company.io', owner: 'ML', icon: 'ph-globe', p95: '210 мс', uptime: '99,90%', deps: '' },
   { key: 'postgresql', name: 'postgresql', host: 'rc1a-pg.mdb.yandexcloud.net:6432', owner: 'Platform', icon: 'ph-database', p95: '18 мс', uptime: '99,99%', deps: '' },
   { key: 'redis', name: 'redis', host: 'redis.internal:6379', owner: 'Platform', icon: 'ph-lightning', p95: '2 мс', uptime: '100%', deps: '' },
   { key: 'rabbitmq', name: 'rabbitmq', host: 'rabbit.internal:15672', owner: 'Platform', icon: 'ph-tray', p95: '6 мс', uptime: '100%', deps: '' },
@@ -418,7 +418,7 @@ class Component extends DCLogic {
     const timeline = inc ? inc.timeline.map((t, i, a) => ({ ...t, tShort: t.t.slice(0, 5), dot: i === a.length - 1 ? 'var(--color-accent)' : 'var(--color-bg)', ring: i === a.length - 1 ? 'var(--color-accent)' : 'var(--color-neutral-500)' })) : [];
     const escActive = inc && inc.status === 'triggered' && !inc.escalated;
     const past = [
-      { id: 'INC-147', title: 'SSL auth.padelapp.club — 9 дней', status: 'Открыт', cls: 'tag-outline', dur: '9 ч', dot: 'var(--color-accent-600)' },
+      { id: 'INC-147', title: 'SSL auth.company.io — 9 дней', status: 'Открыт', cls: 'tag-outline', dur: '9 ч', dot: 'var(--color-accent-600)' },
       { id: 'INC-145', title: 'mailer: timeout 5000 ms', status: 'Решён', cls: 'tag-neutral', dur: '2 мин', dot: 'var(--color-neutral-600)' },
       { id: 'INC-144', title: 'Диск / на main — 91%', status: 'Решён', cls: 'tag-neutral', dur: '48 мин', dot: 'var(--color-neutral-600)' },
       { id: 'INC-143', title: 'postgresql: connection refused', status: 'Решён', cls: 'tag-neutral', dur: '22 мин', dot: 'var(--color-neutral-600)' },

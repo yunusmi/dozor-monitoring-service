@@ -34,7 +34,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
       <span style="font-size:13px; color:var(--color-neutral-400);">Q1 · Подписка на статус-страницу и письмо подписчику</span>
       <div data-screen-label="Q1 Подписка" style="width:1280px; height:720px; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:28px;">
         <div style="border-radius:var(--radius-lg); box-shadow:var(--shadow-md); background:var(--color-bg); position:relative; overflow:hidden;">
-          <div style="padding:32px; display:flex; flex-direction:column; gap:16px; opacity:.35;"><span style="font-size:18px; font-weight:500;">PadelApp Status</span><div class="card" style="height:80px;"></div><div class="card" style="height:300px;"></div></div>
+          <div style="padding:32px; display:flex; flex-direction:column; gap:16px; opacity:.35;"><span style="font-size:18px; font-weight:500;">Company Status</span><div class="card" style="height:80px;"></div><div class="card" style="height:300px;"></div></div>
           <div style="position:absolute; inset:0; background:color-mix(in srgb,var(--color-bg) 55%,transparent); display:grid; place-items:center;">
             <div class="dialog" style="width:440px; gap:14px;">
               <div class="dialog-title">Узнавать о сбоях первым</div>
@@ -49,11 +49,11 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
           </div>
         </div>
         <div style="border-radius:var(--radius-lg); box-shadow:var(--shadow-md); background:var(--color-surface); padding:32px; display:flex; flex-direction:column; gap:16px;">
-          <span style="font-size:12px; color:var(--color-neutral-400);">Письмо · от status@padelapp.club · тема «Частичный сбой: Push-уведомления»</span>
+          <span style="font-size:12px; color:var(--color-neutral-400);">Письмо · от status@company.io · тема «Частичный сбой: Push-уведомления»</span>
           <div style="flex:1; border-radius:var(--radius-md); background:var(--color-bg); padding:28px 32px; display:flex; flex-direction:column; gap:16px;">
-            <span style="font-size:13px; color:var(--color-neutral-400);">PadelApp Status</span>
+            <span style="font-size:13px; color:var(--color-neutral-400);">Company Status</span>
             <span style="font-size:22px; font-weight:500;">Частичный сбой: Push-уведомления</span>
-            <span style="font-size:14px; line-height:1.6; color:var(--color-neutral-200);">03:14 — Мы обнаружили задержки push-уведомлений. Бронирования и оплата работают. Следующее обновление — в течение 30 минут.</span>
+            <span style="font-size:14px; line-height:1.6; color:var(--color-neutral-200);">03:14 — Мы обнаружили задержки push-уведомлений. Заказы и оплата работают. Следующее обновление — в течение 30 минут.</span>
             <sc-for list="{{ mailUpdates }}" as="u" hint-placeholder-count="2"><div style="display:flex; gap:12px; font-size:13px;"><span style="color:var(--color-neutral-400); width:44px;">{{ u.t }}</span><span style="color:var(--color-neutral-300); line-height:1.5;">{{ u.w }}</span></div></sc-for>
             <span class="btn btn-secondary" style="align-self:flex-start;">Открыть статус-страницу</span>
             <span style="margin-top:auto; font-size:11px; color:var(--color-neutral-500);">Вы подписаны на «Push-уведомления» и «API» · Отписаться</span>
@@ -95,7 +95,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
             <sc-for list="{{ sources }}" as="s" hint-placeholder-count="4"><div style="display:flex; flex-direction:column; gap:6px; padding:14px; border-radius:var(--radius-md); border:1px solid {{ s.bd }};"><i class="ph {{ s.icon }}" style="font-size:22px; color:{{ s.ic }};"></i><span style="font-size:14px; font-weight:500;">{{ s.name }}</span><span style="font-size:12px; color:var(--color-neutral-400); line-height:1.4;">{{ s.how }}</span></div></sc-for>
           </div>
-          <div class="field"><label>Grafana URL</label><input class="input" value="https://monitoring.padelapp.club"></div>
+          <div class="field"><label>Grafana URL</label><input class="input" value="https://monitoring.company.io"></div>
           <div class="field"><label>Сервисный токен Grafana</label><input class="input" value="{secret: grafana-api-key}"></div>
           <button class="btn btn-primary" style="align-self:flex-start;">Прочитать конфигурацию</button>
         </div>
@@ -139,11 +139,11 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
           <sc-for list="{{ adminNav }}" as="n" hint-placeholder-count="7"><div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; background:{{ n.bg }}; color:{{ n.color }};"><i class="ph {{ n.icon }}" style="font-size:16px;"></i>{{ n.label }}</div></sc-for>
         </aside>
         <main style="padding:24px 32px; display:flex; flex-direction:column; gap:18px; min-width:0;">
-          <div style="display:flex; align-items:center; gap:12px;"><span style="font-size:22px; font-weight:500;">Компании</span><div class="seg" style="margin-left:12px;"><label class="seg-opt"><input type="radio" name="rg" checked>Все регионы</label><label class="seg-opt"><input type="radio" name="rg">РФ · Москва</label><label class="seg-opt"><input type="radio" name="rg">EU · Франкфурт</label></div></div>
+          <div style="display:flex; align-items:center; gap:12px;"><span style="font-size:22px; font-weight:500;">Компании</span><span class="tag tag-neutral" style="margin-left:12px;">dozor.run · Франкфурт</span></div>
           <div style="display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px;">
             <sc-for list="{{ adminKpis }}" as="k" hint-placeholder-count="4"><div class="card" style="gap:4px;"><span style="font-size:12px; color:var(--color-neutral-400);">{{ k.l }}</span><span style="font-size:24px; font-weight:500;">{{ k.v }}</span><span style="font-size:11px; color:var(--color-neutral-400);">{{ k.s }}</span></div></sc-for>
           </div>
-          <div style="display:grid; grid-template-columns:minmax(0,1fr) 90px 80px 90px 90px 110px; gap:12px; padding:0 8px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--color-neutral-400);"><span>Компания</span><span>Участн.</span><span>Регион</span><span>Проверок</span><span>Инцид./30д</span><span>Статус</span></div>
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) 90px 80px 90px 90px 110px; gap:12px; padding:0 8px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--color-neutral-400);"><span>Компания</span><span>Участн.</span><span>Создана</span><span>Проверок</span><span>Инцид./30д</span><span>Статус</span></div>
           <sc-for list="{{ orgs }}" as="o" hint-placeholder-count="7">
             <div style="display:grid; grid-template-columns:minmax(0,1fr) 90px 80px 90px 90px 110px; gap:12px; align-items:center; padding:9px 8px; background:linear-gradient(to right,transparent,var(--color-divider) 48px,var(--color-divider) calc(100% - 48px),transparent) no-repeat bottom / 100% 1px;">
               <span style="display:flex; flex-direction:column; gap:1px;"><span style="font-size:13px;">{{ o.name }}</span><span style="font-size:11px; color:var(--color-neutral-400);">{{ o.meta }}</span></span>
@@ -178,7 +178,7 @@ class Component extends DCLogic {
         { m: 'GET', cls: 'tag-accent', path: '/api/public/v1/{page}/incidents', d: 'история с обновлениями' },
         { m: 'GET', cls: 'tag-accent', path: '/api/public/v1/{page}/badge.svg', d: 'бейдж для README и сайта' },
       ],
-      tf: 'resource "dozor_service" "gateway" {\n  name  = "gateway"\n  owner = "Backend"\n\n  base_url = {\n    production  = "https://gateway.padelapp.club"\n    staging     = "https://stage.gateway.padelapp.club"\n  }\n\n  depends_on_services = [dozor_service.auth.id]\n}\n\nresource "dozor_http_check" "push_health" {\n  service  = dozor_service.gateway.id\n  method   = "GET"\n  path     = "/push-api/health"\n  interval = "30s"\n  regions  = ["fra", "hel", "msk"]\n\n  expect {\n    status    = 200\n    json_path = "$.status"\n    equals    = "ok"\n  }\n}',
+      tf: 'resource "dozor_service" "gateway" {\n  name  = "gateway"\n  owner = "Backend"\n\n  base_url = {\n    production  = "https://gateway.company.io"\n    staging     = "https://stage.gateway.company.io"\n  }\n\n  depends_on_services = [dozor_service.auth.id]\n}\n\nresource "dozor_http_check" "push_health" {\n  service  = dozor_service.gateway.id\n  method   = "GET"\n  path     = "/push-api/health"\n  interval = "30s"\n  regions  = ["fra", "hel", "msk"]\n\n  expect {\n    status    = 200\n    json_path = "$.status"\n    equals    = "ok"\n  }\n}',
       sources: [
         { icon: 'ph-chart-line-up', name: 'Grafana', how: 'alert rules, contact points, дашборды → проверки и правила', bd: 'var(--color-accent)', ic: 'var(--color-accent)' },
         { icon: 'ph-heartbeat', name: 'Uptime Kuma', how: 'экспорт JSON бэкапа → мониторы и статус-страницы', bd: 'var(--color-neutral-700)', ic: 'var(--color-neutral-300)' },
@@ -186,13 +186,13 @@ class Component extends DCLogic {
         { icon: 'ph-bell-ringing', name: 'PagerDuty / Opsgenie', how: 'расписания и политики эскалации', bd: 'var(--color-neutral-700)', ic: 'var(--color-neutral-300)' },
       ],
       found: [
-        { icon: 'ph-check-circle', c: 'var(--color-accent)', name: 'Service Down', from: 'padelapp_service_up == 0 · 2m', to: '→ HTTP-проверки' },
+        { icon: 'ph-check-circle', c: 'var(--color-accent)', name: 'Service Down', from: 'company_service_up == 0 · 2m', to: '→ HTTP-проверки' },
         { icon: 'ph-check-circle', c: 'var(--color-accent)', name: 'High Latency p95 > 2s', from: 'histogram_quantile(0.95…) · 5m', to: '→ порог p95' },
         { icon: 'ph-check-circle', c: 'var(--color-accent)', name: 'High Error Rate (5xx)', from: 'rate(http_requests_total…) · 5m', to: '→ порог 5xx' },
         { icon: 'ph-check-circle', c: 'var(--color-accent)', name: 'Disk Usage > 90%', from: 'node_filesystem… · 1m', to: '→ порог диска' },
         { icon: 'ph-check-circle', c: 'var(--color-accent)', name: 'SSL < 7 days', from: 'ssl_days_until_expiry · 1m', to: '→ SSL-проверки' },
         { icon: 'ph-check-circle', c: 'var(--color-accent)', name: 'RabbitMQ Backlog > 1000', from: 'rabbitmq_queue_messages · 5m', to: '→ RabbitMQ' },
-        { icon: 'ph-warning', c: 'var(--color-accent-300)', name: 'Бизнес: бронирования/час', from: 'custom PromQL', to: 'оставить в Grafana' },
+        { icon: 'ph-warning', c: 'var(--color-accent-300)', name: 'Бизнес: заказы/час', from: 'custom PromQL', to: 'оставить в Grafana' },
       ],
       components: [
         { name: 'API', v: '18 мс', s: 'p95 запросов', dot: ok, bd: 'transparent' },
@@ -206,15 +206,15 @@ class Component extends DCLogic {
       ],
       queues: [{ n: 'queue', w: 'ждут', a: 'в работе', f: 'ошибки', c: 'var(--color-neutral-400)' }, { n: 'checks', w: '0', a: '12', f: '0', c: 'var(--color-neutral-300)' }, { n: 'notifications', w: '0', a: '0', f: '0', c: 'var(--color-neutral-300)' }, { n: 'escalations', w: '1', a: '0', f: '0', c: 'var(--color-neutral-300)' }, { n: 'webhooks', w: '3', a: '1', f: '2', c: 'var(--color-accent-200)' }],
       storage: [{ icon: 'ph-cloud-arrow-up', l: 'Последний бэкап', v: 'сегодня 03:00 · S3', c: 'var(--color-neutral-300)' }, { icon: 'ph-clock-counter-clockwise', l: 'Хранить бэкапы', v: '14 дней', c: 'var(--color-neutral-300)' }, { icon: 'ph-hard-drives', l: 'Диск сервера', v: '38% занято', c: 'var(--color-neutral-300)' }, { icon: 'ph-key', l: 'Ключ шифрования секретов', v: 'задан · не в бэкапе', c: 'var(--color-accent-300)' }],
-      adminNav: [['ph-buildings', 'Компании', 1], ['ph-chart-bar', 'Нагрузка', 0], ['ph-globe', 'Регионы и пробы', 0], ['ph-warning-octagon', 'Абузы и лимиты', 0], ['ph-megaphone', 'Объявления', 0], ['ph-scroll', 'Аудит админов', 0]].map(([icon, label, a]) => ({ icon, label, bg: a ? 'var(--color-neutral-800)' : 'transparent', color: a ? 'var(--color-text)' : 'var(--color-neutral-300)' })),
-      adminKpis: [{ l: 'Компаний', v: '1 284', s: '+86 за месяц' }, { l: 'Активных за 7 дней', v: '812', s: '63% от всех' }, { l: 'Алертов за сутки', v: '3 920', s: 'push 61% · Telegram 34% · email 5%' }, { l: 'Проверок/мин', v: '41k', s: 'РФ 58% · EU 42%' }],
+      adminNav: [['ph-buildings', 'Компании', 1], ['ph-chart-bar', 'Нагрузка', 0], ['ph-globe', 'Точки проверок', 0], ['ph-warning-octagon', 'Абузы и лимиты', 0], ['ph-megaphone', 'Объявления', 0], ['ph-scroll', 'Аудит админов', 0]].map(([icon, label, a]) => ({ icon, label, bg: a ? 'var(--color-neutral-800)' : 'transparent', color: a ? 'var(--color-text)' : 'var(--color-neutral-300)' })),
+      adminKpis: [{ l: 'Компаний', v: '1 284', s: '+86 за месяц' }, { l: 'Активных за 7 дней', v: '812', s: '63% от всех' }, { l: 'Алертов за сутки', v: '3 920', s: 'push 61% · Telegram 34% · email 5%' }, { l: 'Проверок/мин', v: '41k', s: 'пик 52k в 10:00' }],
       orgs: [
-        { name: 'PadelApp', meta: 'padelapp', plan: '6', region: 'РФ', checks: '41', mrr: '4', st: 'активна', c: 'var(--color-neutral-300)' },
-        { name: 'Kinetic Labs', meta: 'kinetic', plan: '24', region: 'EU', checks: '480', mrr: '19', st: 'активна', c: 'var(--color-neutral-300)' },
-        { name: 'Сервис-Поток', meta: 'servpotok', plan: '9', region: 'РФ', checks: '96', mrr: '7', st: 'шумные алерты', c: 'var(--color-accent-300)' },
-        { name: 'nomad-dev', meta: 'nomad', plan: '1', region: 'EU', checks: '20', mrr: '0', st: 'неактивна 30 дн', c: 'var(--color-neutral-400)' },
-        { name: 'Ромашка Ритейл', meta: 'romashka', plan: '14', region: 'РФ', checks: '88', mrr: '2', st: 'активна', c: 'var(--color-neutral-300)' },
-        { name: 'scan-bot-4471', meta: 'регистрация час назад', plan: '1', region: 'EU', checks: '200', mrr: '0', st: 'подозрение: сканер', c: 'var(--color-accent-200)' },
+        { name: 'Company', meta: 'company', plan: '6', region: '2 сент', checks: '41', mrr: '4', st: 'активна', c: 'var(--color-neutral-300)' },
+        { name: 'Kinetic Labs', meta: 'kinetic', plan: '24', region: '14 окт', checks: '480', mrr: '19', st: 'активна', c: 'var(--color-neutral-300)' },
+        { name: 'Сервис-Поток', meta: 'servpotok', plan: '9', region: '3 нояб', checks: '96', mrr: '7', st: 'шумные алерты', c: 'var(--color-accent-300)' },
+        { name: 'nomad-dev', meta: 'nomad', plan: '1', region: '18 нояб', checks: '20', mrr: '0', st: 'неактивна 30 дн', c: 'var(--color-neutral-400)' },
+        { name: 'Ромашка Ритейл', meta: 'romashka', plan: '14', region: '1 дек', checks: '88', mrr: '2', st: 'активна', c: 'var(--color-neutral-300)' },
+        { name: 'scan-bot-4471', meta: 'регистрация час назад', plan: '1', region: 'сегодня', checks: '200', mrr: '0', st: 'подозрение: сканер', c: 'var(--color-accent-200)' },
       ],
     };
   }

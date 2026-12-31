@@ -1,5 +1,17 @@
 # Status
 
+## 2026-12-31 night | owner package 2026-12-31 taken in
+- The package (made on 066e4cb) is copied into design_handoffs/design_handoff_dozor; its 23 tasks DZ-01..DZ-23 are T-506..T-528
+  (waves in START_HERE.md). Decisions are in docs/DECISIONS.md. The archive itself stays untracked in
+  design_handoffs/dozor-claude-code (local .git/info/exclude): owner-only/ holds the former client's name and must never be committed.
+- GitHub shows the repository PUBLIC. Anything pushed is published.
+- T-510 (DZ-05, new landing) started now at the owner's request; the rest of the waves start 2027-01-01.
+- Waiting for the owner: link to the monitoring case in the first landing card; were the two Telegram-token-like strings in tests
+  ever real (reissue in BotFather if unsure); are all names and emails in the mockups fictional; approve privacy and terms texts
+  (T-511) before publishing; enable GitHub private vulnerability reporting; fill the repository About; GHCR images public or not;
+  remove the former client's name (owner-only/dozor-cleanup, history rewrite and force-push by the owner); old screenshots in
+  design_handoffs/design_handoff_dozor/screenshots are still tracked (the package keeps only 19-...png) - deleting them needs the owner.
+
 ## 2026-12-31 evening | paused by the owner (Claude session took over from Codex)
 - VERIFIED and merged today: T-497 (bfc7479f), T-498 (fd087f31), T-500 (4bbe2d9a). Q-106 resumption recorded in DECISIONS.
 - **T-499** (web vacation calendar): review APPROVE, fixes fe8f2e03 on feat/T-499-vacation-ui (worktree T-463), 230 tests, build

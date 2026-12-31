@@ -157,6 +157,23 @@ describe('the scheduled sends in startWorker (T-340)', () => {
     expect(h.state.calls).toEqual(expect.arrayContaining(['digest.stop', 'reminders.stop', 'burn.stop', 'app.close', 'system.close']));
   });
 
+  it.each([
+    { digest: false, reminders: true, burn: false, enabled: ['reminders'] },
+    { digest: false, reminders: false, burn: true, enabled: ['burn'] },
+    { digest: false, reminders: true, burn: true, enabled: ['reminders', 'burn'] },
+    { digest: true, reminders: false, burn: false, enabled: ['digest'] },
+  ])('starts and closes just $enabled', async ({ digest, reminders, burn, enabled }) => {
+    const log = logger();
+    const worker = await startWorker({ ...config(digest), shiftReminders: reminders, sloBurnAlerts: burn }, { logger: log, runner: null });
+    expect(log.started[0]).toMatchObject({ scheduledSends: true, dailyDigest: digest, shiftReminders: reminders, sloBurnAlerts: burn });
+    expect(log.warned).not.toContain('notifier.scheduled_sends_off');
+    expect(Object.keys(h.state.options).filter((name) => JOBS.includes(name))).toEqual(enabled);
+    await worker.close(10);
+    for (const phase of ['start', 'stop']) {
+      expect(h.state.calls.filter((call) => JOBS.some((job) => call === job + '.' + phase))).toEqual(enabled.map((job) => job + '.' + phase));
+    }
+  });
+
   it('off (or absent, a configuration from before T-340): no job, and the start says so', async () => {
     for (const value of [false, undefined]) {
       h.state.calls.length = 0;

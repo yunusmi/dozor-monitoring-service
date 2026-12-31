@@ -126,8 +126,14 @@ WORKER_SCHEDULER=
 WORKER_PREFETCH=
 # Доставка оповещений (outbox и потребитель): on или off, обязательно (без значения worker не запускается). Для одного сервера: on.
 WORKER_NOTIFIER=
+# Пошаговая настройка бота, push и расписаний — notifications/README.md в репозитории.
 # Плановые отправки (дайджест, напоминания о сменах, SLO): on или off. Пусто: off. Нужен WORKER_NOTIFIER=on.
 WORKER_SCHEDULED_SENDS=
+# Пустые значения наследуют WORKER_SCHEDULED_SENDS. Для напоминаний и SLO без дайджеста задайте выше off, ниже дважды on.
+# Напоминание за 24 часа до дежурства. Требует WORKER_NOTIFIER=on.
+WORKER_SHIFT_REMINDERS=
+# Критические предупреждения о расходе бюджета SLO. Требует WORKER_NOTIFIER=on.
+WORKER_SLO_BURN_ALERTS=
 # Отправка email этим worker: on или off, обязательно при WORKER_NOTIFIER=on (on требует SMTP_* выше).
 NOTIFIER_EMAIL=
 # Отправка вебхуков этим worker: on или off, обязательно при WORKER_NOTIFIER=on.

@@ -601,7 +601,7 @@
       "id": "Q-106",
       "status": "answered",
       "text": "On-call vacations (T-060): the spec says \"vacations from the calendar -> member skipped\", but there is no vacation data. Today a vacation means only \"a member listed in a layer who has left the company\". Which calendar is meant: dated vacation entries kept in Dozor per member (a new table and a profile/on-call screen), or an external calendar (iCal/Google/Outlook)? T-263 waits for this.",
-      "answer": "Owner, 2026-12-20: deferred: no vacation calendar for now; T-263 waits until the owner returns to it."
+      "answer": "Owner resumed on 2026-12-31: implement a vacation calendar for on-call. Earlier deferral lifted."
     },
     {
       "id": "Q-107",
@@ -9811,19 +9811,31 @@
       "id": "T-263",
       "phase": 1,
       "priority": "P2",
-      "title": "Vacation calendar for on-call (found during T-060; blocked by Q-106): vacations as dated entries per member that the timeline, resolver and simulate skip",
+      "title": "Vacation calendar for on-call: dated member absences, timeline, worker resolver and simulation",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
         "T-060"
       ],
       "owns": [
-        "packages/database/migrations/**",
-        "apps/api/src/modules/oncall/**"
+        "packages/database/**",
+        "packages/core/src/oncall/**",
+        "packages/contracts/src/oncall/**",
+        "packages/openapi/**",
+        "apps/api/src/modules/oncall/**",
+        "apps/worker/src/oncall/**",
+        "apps/worker/src/escalation/**",
+        "apps/worker/src/notifier/digest/**",
+        "apps/worker/src/integration/**",
+        "apps/api/src/modules/alerting/**",
+        "apps/api/src/modules/openapi/**",
+        "packages/contracts/src/index.ts",
+        "packages/contracts/src/catalog/**",
+        "packages/core/src/config/**"
       ],
-      "status": "BLOCKED",
+      "status": "IN_PROGRESS",
       "acceptance": [
-        "blocked by Q-106",
+        "Owner resumed Q-106 on 2026-12-31. Authorized management, org isolation, precise time boundaries and deterministic coverage",
         "reversible migration",
         "timeline, worker resolver and simulate skip a member on vacation",
         "tests"
@@ -9834,8 +9846,8 @@
         "Deferred by the owner (Q-106, 2026-12-20): no vacation calendar for now"
       ],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2026-12-31T10:53:35.451Z"
     },
     {
       "id": "T-264",
@@ -19062,6 +19074,98 @@
         ],
         "at": "2026-12-31T09:48:15.715Z"
       }
+    },
+    {
+      "id": "T-497",
+      "phase": 10,
+      "priority": "P1",
+      "title": "Prepare Telegram, APNs and FCM delivery, shift reminders and SLO alerts without enabling digest or sending live messages",
+      "agent": "codex",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/worker/src/config.ts",
+        "apps/worker/src/config.test.ts",
+        "apps/worker/src/worker*",
+        "apps/worker/src/notifier/push/**",
+        "apps/worker/src/notifier/telegram/**",
+        "apps/api/src/modules/push/**",
+        "apps/api/src/modules/telegram/**",
+        "apps/android/**",
+        "apps/ios/**",
+        "infra/prod/notifications/**",
+        "infra/prod/environment.example",
+        "infra/prod/compose.yml",
+        "apps/site/src/i18n/settings.ts",
+        "apps/site/src/i18n/i18n.test.ts",
+        "apps/site/src/i18n/guides.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "Independent shift reminder and SLO switches preserving defaults",
+        "verified delivery wiring for Telegram and mobile",
+        "offline checks and operator instructions"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "codex",
+      "claimedAt": "2026-12-31T10:53:35.552Z"
+    },
+    {
+      "id": "T-498",
+      "phase": 10,
+      "priority": "P1",
+      "title": "Operator panel readiness and private access",
+      "agent": "codex",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/admin/**",
+        "apps/api/src/modules/admin/**",
+        "infra/prod/operator/**",
+        "packages/contracts/src/admin/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "Private admin access path",
+        "authenticated usable API and UI",
+        "tests and safe startup instructions"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "codex",
+      "claimedAt": "2026-12-31T10:53:35.669Z"
+    },
+    {
+      "id": "T-499",
+      "phase": 10,
+      "priority": "P1",
+      "title": "Manage vacations in the on-call web calendar",
+      "agent": "codex",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/oncall/**",
+        "apps/web/src/app/api/**",
+        "apps/web/src/app/public.ts",
+        "e2e/oncall-vacations.spec.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "Create and remove absence intervals through real API",
+        "Russian and English",
+        "tests and permissions"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "codex",
+      "claimedAt": "2026-12-31T10:53:35.768Z"
     }
   ]
 }

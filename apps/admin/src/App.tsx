@@ -3,7 +3,6 @@ import { Buildings } from '@phosphor-icons/react/dist/ssr/Buildings';
 import { ChartBar } from '@phosphor-icons/react/dist/ssr/ChartBar';
 import { Globe } from '@phosphor-icons/react/dist/ssr/Globe';
 import { Heartbeat } from '@phosphor-icons/react/dist/ssr/Heartbeat';
-import { Megaphone } from '@phosphor-icons/react/dist/ssr/Megaphone';
 import { Scroll } from '@phosphor-icons/react/dist/ssr/Scroll';
 import { DozorMark } from '@dozor/ui/brand';
 import { WarningOctagon } from '@phosphor-icons/react/dist/ssr/WarningOctagon';
@@ -19,19 +18,17 @@ import { CompaniesPage } from './pages/CompaniesPage';
 import { HealthPage } from './pages/HealthPage';
 import { LoadPage } from './pages/LoadPage';
 import { AuditPage } from './pages/AuditPage';
-import { NotAvailablePage } from './pages/NotAvailable';
 import { RegionsPage } from './pages/RegionsPage';
 import { SignInPage } from './pages/SignInPage';
 
-export type Section = 'companies' | 'load' | 'regions' | 'abuse' | 'announcements' | 'audit' | 'health';
+export type Section = 'companies' | 'load' | 'regions' | 'abuse' | 'audit' | 'health';
 
-/** The sections of the Q5 sidebar in its order, and Q4 (health) after them. */
+/** Only connected sections of the Q5 sidebar in its order, and Q4 (health) after them. */
 const SECTIONS: readonly { readonly id: Section; readonly label: MessageKey; readonly icon: ReactNode }[] = [
   { id: 'companies', label: 'nav.companies', icon: <Buildings size={16} /> },
   { id: 'load', label: 'nav.load', icon: <ChartBar size={16} /> },
   { id: 'regions', label: 'nav.regions', icon: <Globe size={16} /> },
   { id: 'abuse', label: 'nav.abuse', icon: <WarningOctagon size={16} /> },
-  { id: 'announcements', label: 'nav.announcements', icon: <Megaphone size={16} /> },
   { id: 'audit', label: 'nav.audit', icon: <Scroll size={16} /> },
   { id: 'health', label: 'nav.health', icon: <Heartbeat size={16} /> },
 ];
@@ -50,8 +47,6 @@ function Page({ section }: { section: Section }) {
       return <RegionsPage />;
     case 'audit':
       return <AuditPage />;
-    case 'announcements':
-      return <NotAvailablePage section={section} />;
   }
 }
 

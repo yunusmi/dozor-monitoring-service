@@ -271,6 +271,7 @@
 | T-438 | Cluster-wide mail budget in Redis for auth mail (found during T-434 review): the per-process budget becomes shared across API replicas; needs a Redis connection in apps/api (Q-146) | backend | T-434 | ⛔ BLOCKED |  | parked by the owner 2026-12-24 (Q-146): one API process on the single server, so the process budget is the whole budget; resume when a second API replica appears |
 | T-464 | Open-source repository (owner decision 2026-12-24, after the deploy): README in English first (what, screenshots, quick start, self-hosting, links to docs.dozor.run), CONTRIBUTING, CODE_OF_CONDUCT, S… | implementer | T-459 | ⛔ BLOCKED | 78d4accb 4a36bf19 05bae875 reviewed by readiness, 10 doc tests 25 site tests, 16 pages 364 links. e21f8fea audit 233591 tree entries, 0 restricted, 45 object pairs and 32 Gitleaks hits. | Private only. Owner requires verified GitHub Private Vulnerability Reporting before publication. Review fixture provenance, mockup personal data and third-party rights before any visibility change. |
 | T-491 | iOS widgets and Live Activity still show the old eye.fill brand (found during T-486): WidgetViews.swift:16,109 and IncidentLiveActivityWidget.swift:158 LiveMark; the extensions need their own asset c… | mobile |  | ⬜ TODO |  |  |
+| T-501 | Public demo shows the real panel screens on sample data (found by the owner on demo.dozor.run after T-467): the static demo build (apps/web/src/app/build/public-demo.ts -> app/demo/static.tsx) loads … | frontend |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

@@ -19259,6 +19259,37 @@
         ],
         "at": "2026-12-31T16:21:52.521Z"
       }
+    },
+    {
+      "id": "T-501",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Public demo shows the real panel screens on sample data (found by the owner on demo.dozor.run after T-467): the static demo build (apps/web/src/app/build/public-demo.ts -> app/demo/static.tsx) loads only the early demo pages (overview, incidents, sections), so 14 menu items say 'Раздел появится позже'. The real features already ship fake sources, but their switch is import.meta.env.DEV && MODE==='demo', which is false in the static build.",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/app/demo",
+        "apps/web/src/app/build/public-demo.ts",
+        "apps/web/src/app/build/demo-guard.ts",
+        "apps/web/src/features"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the public demo build loads the real feature loaders with their fake sources through one build-time flag set only by public-demo.ts",
+        "every menu item of the mockups shows its real screen with sample data, no 'Раздел появится позже' left (search and states included or explained)",
+        "the production build still refuses any demo marker or fake module (demo-guard test)",
+        "the demo stays offline: connect-src none, offlineFetch, no session, no WebSocket",
+        "budgets of the demo build recorded",
+        "Playwright pass over every menu item of the demo build in ru and en (qa-live), console clean",
+        "rollout to demo.dozor.run only with the owner's yes"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

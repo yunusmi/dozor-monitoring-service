@@ -28,6 +28,11 @@ import {
   schedulesSwapRequestsCreate,
   schedulesTimeline,
   schedulesUpdate,
+  MAX_CALENDAR_VACATIONS,
+  vacationsList,
+  vacationsCreate,
+  vacationsUpdate,
+  vacationsDelete,
   schedulesVacations,
   swapRequestsAccept,
 } from '@dozor/contracts/oncall';
@@ -61,7 +66,7 @@ import {
   type Window,
 } from './rules.ts';
 import { ONCALL_STORE } from './tokens.ts';
-import type { LayerRecord, LayerSettings, NewLayer, OnCallStore, OverrideRecord, ScheduleRecord, Tenant } from './store.ts';
+import type { VacationRecord, LayerRecord, LayerSettings, NewLayer, OnCallStore, OverrideRecord, ScheduleRecord, Tenant } from './store.ts';
 import { coreSwapOf, swapOutboxPayload, swapRefusal } from './swaps.ts';
 
 type TimelineWarningAnswer = z.input<typeof TimelineWarning>;
@@ -81,6 +86,7 @@ interface Loaded {
   readonly overrides: readonly OverrideRecord[];
   /** More than MAX_OVERRIDES overrides touch the window: only the newest were read. */
   readonly truncated: boolean;
+  readonly calendar: readonly VacationRecord[];
   readonly converted: CoreScheduleOf;
 }
 
@@ -92,7 +98,7 @@ interface Loaded {
 function refuseOutranked(loaded: Loaded, stored: OverrideRecord): void {
   const from = stored.startsAt.getTime();
   const to = stored.endsAt.getTime();
-  const { schedule } = coreScheduleOf(loaded.rec, [...loaded.overrides, stored], departedOf(loaded.rec, loaded.members), { from, to });
+  const { schedule } = coreScheduleOf(loaded.rec, [...loaded.overrides, stored], departedOf(loaded.rec, loaded.members), { from, to }, loaded.calendar);
   if (!finalTimeline(schedule, from, to).every((seg) => seg.userId === stored.userId)) {
     throw new ApiError('conflict', 'a concurrent override of this schedule is newer; try again');
   }
@@ -144,6 +150,10 @@ function rangeOf(query: { readonly from: string; readonly to: string }): Window 
   return { from: instantOf(query.from, 'query.from'), to: instantOf(query.to, 'query.to') };
 }
 
+function vacationAnswer(v: VacationRecord) {
+  return { id: v.id, user_id: v.userId, starts_at: new Date(v.startsAt).toISOString(), ends_at: new Date(v.endsAt).toISOString() };
+}
+
 @Controller()
 export class SchedulesController {
   constructor(
@@ -188,7 +198,7 @@ export class SchedulesController {
     };
     const members = await this.store.membersAmong(t, layers.flatMap((l) => l.members));
     const window = { from: now, to: now + SAME_PERSON_CHECK_DAYS * DAY_MS };
-    const { schedule } = coreScheduleOf(draft, [], [], window);
+    const { schedule } = coreScheduleOf(draft, [], [], window, await this.store.vacationsIn(t, window.from, window.to));
     // core: one layer of each kind, members of the company, a zone, a handoff and an anchor on the handoff day (Q-32), usable restrictions
     // a layer that sent a list of restrictions gets the index of the refused element in the field
     const listed = new Set(body.layers.flatMap((l, i) => (Array.isArray(l.restrictions) ? [i] : [])));
@@ -236,10 +246,77 @@ export class SchedulesController {
     const rec = await this.store.findSchedule(t, ctx.params.id, 'none');
     if (rec === null) throw notFound('schedule');
     const departed = departedOf(rec, await this.store.membersAmong(t, rec.layers.flatMap((l) => l.members)));
-    // No vacation calendar is stored yet: who left the company is away for the whole range (the worker reads them the same way).
-    const startsAt = new Date(range.from).toISOString();
-    const endsAt = new Date(range.to).toISOString();
-    return departed.map((userId) => ({ user_id: userId, starts_at: startsAt, ends_at: endsAt, reason: 'left_company' as const }));
+    const listed = new Set(rec.layers.flatMap((l) => l.members));
+    const calendar = await this.store.vacationsIn(t, range.from, range.to);
+    return [
+      ...departed.map((user_id) => ({ user_id, starts_at: new Date(range.from).toISOString(), ends_at: new Date(range.to).toISOString(), reason: 'left_company' })),
+      ...calendar.filter((v) => listed.has(v.userId)).map((v) => ({
+        user_id: v.userId,
+        starts_at: new Date(Math.max(range.from, v.startsAt)).toISOString(),
+        ends_at: new Date(Math.min(range.to, v.endsAt)).toISOString(),
+        reason: 'vacation',
+      })),
+    ];
+  }
+
+  @Route(vacationsList)
+  async calendar(@Ctx() ctx: RequestContext<typeof vacationsList>): Promise<unknown> {
+    const t = tenantOf(ctx);
+    await viewed(ctx, this.store, t);
+    const { from, to } = rangeOf(ctx.query);
+    return (await this.store.vacationsIn(t, from, to)).map(vacationAnswer);
+  }
+
+  @Route(vacationsCreate)
+  async createVacation(@Ctx() ctx: RequestContext<typeof vacationsCreate>): Promise<unknown> {
+    return this.#writeVacation(ctx, null);
+  }
+
+  @Route(vacationsUpdate)
+  async updateVacation(@Ctx() ctx: RequestContext<typeof vacationsUpdate>): Promise<unknown> {
+    return this.#writeVacation(ctx, ctx.params.id);
+  }
+
+  async #writeVacation(ctx: RequestContext<typeof vacationsCreate> | RequestContext<typeof vacationsUpdate>, id: string | null) {
+    const t = tenantOf(ctx);
+    memberOf(ctx);
+    const row = {
+      id: id ?? uuidv7(ctx.now.getTime()),
+      userId: ctx.body.user_id,
+      startsAt: instantOf(ctx.body.starts_at, 'body.starts_at'),
+      endsAt: instantOf(ctx.body.ends_at, 'body.ends_at'),
+    };
+    // Lock before checking overlaps: two concurrent inserts for the same member cannot both pass.
+    await this.store.lockCompany(t);
+    const previous = id === null ? null : await this.store.lockVacation(t, id);
+    if (id !== null && !previous) throw notFound('vacation');
+    if (!(await this.store.membersAmong(t, [row.userId])).has(row.userId)) {
+      throw new ApiError('validation_failed', 'not accepted: unknown_user', { field: 'body.user_id' });
+    }
+    // Any allowed timeline touching this vacation lies inside this larger window.
+    const nearby = (await this.store.vacationsIn(t, row.startsAt - MAX_RANGE_MS, row.endsAt + MAX_RANGE_MS)).filter((v) => v.id !== row.id);
+    if (nearby.some((v) => v.userId === row.userId && v.startsAt < row.endsAt && v.endsAt > row.startsAt)) {
+      throw new ApiError('conflict', 'the member already has a vacation in this range');
+    }
+    if (nearby.length >= MAX_CALENDAR_VACATIONS) throw new ApiError('limit_reached', 'too many vacations near this range');
+    await this.store.saveVacation(t, row, id === null);
+    const after = vacationAnswer(row);
+    await ctx.audit.record({ objectType: 'oncall_vacation', objectId: row.id, ...(previous ? { before: vacationAnswer(previous) } : {}), after });
+    for (const sid of await this.store.affectedSchedules(t, previous ? [previous.userId, row.userId] : [row.userId])) this.#changed(ctx, t, sid);
+    return after;
+  }
+
+  @Route(vacationsDelete)
+  async deleteVacation(@Ctx() ctx: RequestContext<typeof vacationsDelete>): Promise<unknown> {
+    const t = tenantOf(ctx);
+    memberOf(ctx);
+    await this.store.lockCompany(t);
+    const row = await this.store.lockVacation(t, ctx.params.id);
+    if (!row) throw notFound('vacation');
+    await this.store.deleteVacation(t, row.id);
+    await ctx.audit.record({ objectType: 'oncall_vacation', objectId: row.id, before: vacationAnswer(row) });
+    for (const sid of await this.store.affectedSchedules(t, [row.userId])) this.#changed(ctx, t, sid);
+    return undefined;
   }
 
   @Route(schedulesLayersUpdate)
@@ -267,7 +344,7 @@ export class SchedulesController {
     if (truncated) this.logger.warn('oncall.overrides_truncated', { orgId: t.orgId, scheduleId: before.id, limit: MAX_OVERRIDES });
     // Q-40 is never judged on a cut window: more overrides in the next SAME_PERSON_CHECK_DAYS than are read is refused (409).
     refuseTruncated(truncated, MAX_OVERRIDES, 'body.members');
-    const { schedule } = coreScheduleOf(next, overrides, departedOf(next, members), window);
+    const { schedule } = coreScheduleOf(next, overrides, departedOf(next, members), window, await this.store.vacationsIn(t, window.from, window.to));
     refuseSamePerson(schedule, window.from, window.to, 'body.members');
     await this.store.updateLayerMembers(t, layer.id, ctx.body.members);
     await ctx.audit.record({
@@ -318,7 +395,7 @@ export class SchedulesController {
     if (truncated) this.logger.warn('oncall.overrides_truncated', { orgId: t.orgId, scheduleId: before.id, limit: MAX_OVERRIDES });
     // Q-40 is never judged on a cut window, and it is judged on every change of the settings (as on a new order)
     refuseTruncated(truncated, MAX_OVERRIDES, field);
-    const { schedule } = coreScheduleOf(next, overrides, departedOf(next, members), window);
+    const { schedule } = coreScheduleOf(next, overrides, departedOf(next, members), window, await this.store.vacationsIn(t, window.from, window.to));
     refuseSamePerson(schedule, window.from, window.to, field);
     await this.store.updateLayerSettings(t, layer.id, settings);
     // under the kind of the layer: the diff keeps only the keys that changed, and the layer must still be named
@@ -372,7 +449,7 @@ export class SchedulesController {
     if (truncated) this.logger.warn('oncall.overrides_truncated', { orgId: t.orgId, scheduleId: before.id, limit: MAX_OVERRIDES });
     // Q-40 is never judged on a cut window; the turned lists may pair the layers anew, so it is judged on every change
     refuseTruncated(truncated, MAX_OVERRIDES, field);
-    const { schedule } = coreScheduleOf(next, overrides, departedOf(next, members), window);
+    const { schedule } = coreScheduleOf(next, overrides, departedOf(next, members), window, await this.store.vacationsIn(t, window.from, window.to));
     if (scheduleConfigProblems(schedule).length > 0) throw new ApiError('invalid_state', 'the schedule cannot be computed');
     refuseSamePerson(schedule, window.from, window.to, field);
     await this.store.updateHandoff(t, before.id, { handoffDow: next.handoffDow, handoffTime: body.handoff_time, anchorDate: next.anchorDate });
@@ -394,6 +471,7 @@ export class SchedulesController {
     if (endsAt - startsAt > MAX_RANGE_MS) throw new ApiError('validation_failed', 'an override is at most 731 days long', { field: 'body.ends_at' });
     const loaded = await this.#load(t, ctx.params.id, 'no_key_update', { from: startsAt, to: endsAt }, [userId]);
     if (!loaded.members.has(userId)) throw new ApiError('validation_failed', 'not accepted: unknown_user', { field: 'body.user_id' });
+    if (loaded.calendar.some((v) => v.userId === userId)) throw new ApiError('conflict', 'the member is on vacation in this range');
     if ((await this.store.countOverridesEndingAfter(t, loaded.rec.id, ctx.now)) >= MAX_OVERRIDES) {
       throw new ApiError('limit_reached', `a schedule has at most ${MAX_OVERRIDES} overrides that have not ended`);
     }
@@ -446,7 +524,7 @@ export class SchedulesController {
     const loaded = await this.#load(t, rec.id, 'none', { from, to });
     refuseTruncated(loaded.truncated, MAX_OVERRIDES, 'params.override_id');
     const rest = loaded.overrides.filter((o) => o.id !== target.id);
-    const { schedule } = coreScheduleOf(loaded.rec, rest, departedOf(loaded.rec, loaded.members), { from, to });
+    const { schedule } = coreScheduleOf(loaded.rec, rest, departedOf(loaded.rec, loaded.members), { from, to }, loaded.calendar);
     refuseSamePerson(schedule, from, to, 'params.override_id');
     if (!(await this.store.deleteOverride(t, rec.id, target.id))) throw notFound('override');
     await ctx.audit.record({ objectType: 'schedule_override', objectId: target.id, before: overrideItem(target) });
@@ -532,7 +610,8 @@ export class SchedulesController {
     const members = await this.store.membersAmong(t, [...rec.layers.flatMap((l) => l.members), ...alsoMembers]);
     const to = Math.max(window.to, window.from + 1);
     const { rows: overrides, truncated } = capped(await this.store.overridesIn(t, id, new Date(window.from), new Date(to), MAX_OVERRIDES + 1), MAX_OVERRIDES);
-    return { rec, members, overrides, truncated, converted: coreScheduleOf(rec, overrides, departedOf(rec, members), { from: window.from, to }) };
+    const calendar = await this.store.vacationsIn(t, window.from, to);
+    return { rec, members, overrides, calendar, truncated, converted: coreScheduleOf(rec, overrides, departedOf(rec, members), { from: window.from, to }, calendar) };
   }
 
   /** The ignored_entries warning of core and the truncation of the overrides: logged (paths and counts, never values) and answered. */

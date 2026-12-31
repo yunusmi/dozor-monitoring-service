@@ -198,6 +198,10 @@ export class OnCallResolver {
       [orgId, scheduleIds],
     );
     // Only the overrides that cover `at` can decide who is on call at `at`.
+    const vacations = await query(
+      'SELECT user_id, starts_at, ends_at FROM oncall_vacations WHERE org_id = $1 AND ends_at > $2 AND starts_at <= $2 ORDER BY starts_at, id',
+      [orgId, new Date(at)],
+    );
     const overrides = await query(
       `SELECT schedule_id, id, kind, user_id, starts_at, ends_at, created_by, created_at FROM schedule_overrides
         WHERE org_id = $1 AND schedule_id = ANY ($2::uuid[]) AND starts_at <= $3 AND ends_at > $3
@@ -210,7 +214,7 @@ export class OnCallResolver {
     for (const head of heads) {
       const id = String(head['id']);
       if (!isSnapshotId(id)) continue;
-      const converted = toCoreSchedule({ schedule: head, layers: of(layers, id), overrides: of(overrides, id) }, members, at);
+      const converted = toCoreSchedule({ schedule: head, vacations, layers: of(layers, id), overrides: of(overrides, id) }, members, at);
       if (converted.problems.length > 0) this.#logger.warn('oncall.schedule_problems', { orgId, scheduleId: id, problems: converted.problems });
       if (converted.schedule !== null) out[id] = converted.schedule;
     }

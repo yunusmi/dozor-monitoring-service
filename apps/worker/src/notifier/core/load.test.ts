@@ -43,6 +43,7 @@ function stored(s: Stored): Answer {
   return (sql, values) => {
     if (sql.includes('FROM schedules')) return [...(s.heads ?? [head()])];
     if (sql.includes('FROM schedule_layers')) return [...(s.layers ?? [layer()])];
+    if (sql.includes('FROM oncall_vacations')) return [];
     if (sql.includes('FROM schedule_overrides')) return [...(s.overrides ?? [])];
     if (sql.includes('FROM memberships')) return (s.members ?? [COVER, THIRD, RESERVE]).filter((id) => asked(values[1]).includes(id)).map((user_id) => ({ user_id }));
     return undefined;

@@ -172,6 +172,18 @@ export type OutboxPayload = Readonly<Record<string, unknown>>;
 
 export type Lock = 'none' | 'no_key_update';
 
+export interface VacationRecord {
+  readonly id: string;
+  readonly userId: string;
+  readonly startsAt: number;
+  readonly endsAt: number;
+}
+
+function readVacation(row: Row): VacationRecord {
+  const table = 'oncall_vacations';
+  return { id: str(row, 'id', table), userId: str(row, 'user_id', table), startsAt: date(row, 'starts_at', table).getTime(), endsAt: date(row, 'ends_at', table).getTime() };
+}
+
 export interface OnCallStore {
   /** FOR NO KEY UPDATE on the company row: creations of one company one after another (the counts below). */
   lockCompany(t: Tenant): Promise<void>;
@@ -185,6 +197,12 @@ export interface OnCallStore {
   updateLayerSettings(t: Tenant, layerId: string, settings: LayerSettings): Promise<void>;
   /** The handover day, time and anchor of a schedule (T-429), in one statement. */
   updateHandoff(t: Tenant, scheduleId: string, handoff: ScheduleHandoff): Promise<void>;
+  /** Company vacations intersecting [from, to), full instants in chronological order. */
+  vacationsIn(t: Tenant, from: number, to: number): Promise<VacationRecord[]>;
+  lockVacation(t: Tenant, id: string): Promise<VacationRecord | null>;
+  saveVacation(t: Tenant, row: VacationRecord, create: boolean): Promise<void>;
+  deleteVacation(t: Tenant, id: string): Promise<void>;
+  affectedSchedules(t: Tenant, users: string[]): Promise<string[]>;
   /** Overrides of the schedule that touch [from, to), newest first (created_at DESC, id: the order of the worker), at most `limit`. */
   overridesIn(t: Tenant, scheduleId: string, from: Date, to: Date, limit: number): Promise<OverrideRecord[]>;
   /** Overrides of the schedule that end after `at`. */
@@ -462,6 +480,41 @@ export function sqlOnCallStore(newId: () => string): OnCallStore {
         [t.orgId, scheduleId, h.handoffDow, h.handoffTime, h.anchorDate],
       );
       if (rows.length !== 1) throw new StoredDataError('schedules: the locked row is gone');
+    },
+
+    async vacationsIn(t, from, to) {
+      const rows = await t.query(
+        'SELECT id, user_id, starts_at, ends_at FROM oncall_vacations WHERE org_id = $1 AND starts_at < $3 AND ends_at > $2 ORDER BY starts_at, id',
+        [t.orgId, new Date(from), new Date(to)],
+      );
+      return rows.map(readVacation);
+    },
+
+    async lockVacation(t, id) {
+      const rows = await t.query('SELECT id, user_id, starts_at, ends_at FROM oncall_vacations WHERE org_id = $1 AND id = $2 FOR UPDATE', [t.orgId, id]);
+      return rows[0] ? readVacation(rows[0]) : null;
+    },
+
+    async saveVacation(t, row, create) {
+      const args = [t.orgId, row.id, row.userId, new Date(row.startsAt), new Date(row.endsAt)];
+      if (create) {
+        await t.query('INSERT INTO oncall_vacations (org_id, id, user_id, starts_at, ends_at) VALUES ($1, $2, $3, $4, $5)', args);
+      } else {
+        await t.query('UPDATE oncall_vacations SET user_id = $3, starts_at = $4, ends_at = $5 WHERE org_id = $1 AND id = $2', args);
+      }
+    },
+
+    async deleteVacation(t, id) {
+      await t.query('DELETE FROM oncall_vacations WHERE org_id = $1 AND id = $2', [t.orgId, id]);
+    },
+
+    async affectedSchedules(t, users) {
+      const rows = await t.query(
+        `SELECT schedule_id FROM schedule_layers WHERE org_id = $1 AND members && $2::uuid[]
+         UNION SELECT schedule_id FROM schedule_overrides WHERE org_id = $1 AND user_id = ANY ($2::uuid[])`,
+        [t.orgId, users],
+      );
+      return rows.map((row) => str(row, 'schedule_id', 'schedule_layers'));
     },
 
     async overridesIn(t, scheduleId, from, to, limit) {

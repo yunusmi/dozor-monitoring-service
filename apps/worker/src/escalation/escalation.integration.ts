@@ -521,6 +521,16 @@ describe('on-call resolver against the stored schedules', () => {
       warnings: [],
       departed: [],
     });
+    const start = Date.UTC(2026, 11, 1, 10);
+    await app.tenant(c.orgId, ({ query }) => query(
+      'INSERT INTO oncall_vacations (org_id, id, user_id, starts_at, ends_at) VALUES ($1, $2, $3, $4, $5)',
+      [c.orgId, uuidv7(), onCall, new Date(start), new Date(start + 60_000)],
+    ));
+    const at = (time: number) => app.tenant(c.orgId, ({ query }) =>
+      new OnCallResolver().resolve({ query, orgId: c.orgId }, { incidentId: id, audience: 'step0' }, time),
+    );
+    expect(await at(start)).toMatchObject({ kind: 'people', recipients: expect.arrayContaining([expect.objectContaining({ userId: owner, fallback: { to: 'admins', reason: 'all_on_vacation' } })]) });
+    expect(await at(start + 60_000)).toMatchObject({ kind: 'people', recipients: [{ userId: onCall }] });
     const nobody = await resolve('escalation', 1);
     expect(nobody).toMatchObject({ kind: 'people', index: 1 });
     const paged = nobody.kind === 'people' ? nobody.recipients : [];

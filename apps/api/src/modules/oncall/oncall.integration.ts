@@ -216,6 +216,36 @@ describe('timeline, overrides, vacations', () => {
     expect(vacations).toEqual({ status: 200, body: [{ user_id: leaver.userId, starts_at: iso(week(0)), ends_at: iso(week(4)), reason: 'left_company' }] });
   });
 
+  it('company vacations are authorised, isolated and clipped only in schedule views, with the original rotation restored at the end', async () => {
+    const path = '/api/v1/vacations';
+    const body = { user_id: e1.userId, starts_at: iso(monday), ends_at: iso(monday + DAY) };
+    const request = { method: 'POST', body };
+    expect((await call(path, viewer, request)).status).toBe(403);
+    expect(errorOf(await call(path, limited, request))['code']).toBe('env_scope_denied');
+    expect(errorOf(await call(path, e1, { ...request, body: { ...body, user_id: bOwner.userId } }))['code']).toBe('validation_failed');
+    const attempts = await Promise.all([call(path, e1, request), call(path, e2, request)]);
+    expect(attempts.map((r) => r.status).sort()).toEqual([201, 409]);
+    const created = attempts.find((r) => r.status === 201)?.body as { id: string };
+    const item = path + '/' + created.id;
+    const range = '?from=' + iso(monday + 1) + '&to=' + iso(monday + 2 * DAY);
+    expect((await call(path + range, viewer)).body).toEqual([{ id: created.id, ...body }]);
+    expect((await call(path + range, bOwner, { org: b.orgId })).body).toEqual([]);
+    expect((await call(item, bOwner, { method: 'DELETE', org: b.orgId })).status).toBe(404);
+    const schedule = '/api/v1/schedules/' + scheduleId;
+    expect((await call(schedule + '/vacations' + range, limited)).body).toContainEqual({ ...body, starts_at: iso(monday + 1), reason: 'vacation' });
+    const answer = (await call(schedule + '/timeline' + range, viewer)).body as TimelineBody;
+    expect(answer.layers[0]?.segments.map((s) => [s.user_id, s.starts_at])).toEqual([[e2.userId, iso(monday + 1)], [e1.userId, body.ends_at]]);
+    const next = { ...body, starts_at: body.ends_at, ends_at: iso(monday + 2 * DAY) };
+    const adjacent = await call(path, e1, { method: 'POST', body: next });
+    expect(adjacent.status).toBe(201);
+    expect((await call(item, e1, { method: 'PATCH', body: next })).status).toBe(409);
+    expect((await call(item, e1, { method: 'PATCH', body: { ...body, user_id: e2.userId } })).status).toBe(200);
+    expect((await call(item, e1, { method: 'DELETE' })).status).toBe(204);
+    expect((await call(path + '/' + (adjacent.body as { id: string }).id, e1, { method: 'DELETE' })).status).toBe(204);
+    expect((await call(path + range, viewer)).body).toEqual([]);
+    expect(await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.count({ where: { objectId: created.id }, transaction }))).toBe(3);
+  });
+
   it('an override replaces the primary, newer wins (Q-44), is listed, audited, and is not for viewers or limited members', async () => {
     const range = { user_id: e2.userId, starts_at: iso(week(0) + DAY), ends_at: iso(week(0) + 2 * DAY) };
     expect((await call(`/api/v1/schedules/${scheduleId}/overrides`, viewer, { method: 'POST', body: range })).status).toBe(403);
@@ -1195,6 +1225,17 @@ describe('escalation policies and simulate', () => {
     const audit = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.count({ where: { objectId: policyId }, transaction }));
     expect(audit).toBe(4);
     await call(`/api/v1/escalation-policies/${policyId}`, e1, { method: 'PATCH', body: { steps: policyBody()['steps'] } });
+  });
+
+  it('simulation substitutes a vacationing schedule member only for affected steps', async () => {
+    const made = await call('/api/v1/vacations', e1, { method: 'POST', body: { user_id: e1.userId, starts_at: iso(monday), ends_at: iso(monday + 15 * 60_000) } });
+    expect(made.status).toBe(201);
+    const answer = await call('/api/v1/escalation-policies/' + policyId + '/simulate', viewer, { method: 'POST', body: { start_at: iso(monday) } });
+    expect(answer.body).toMatchObject([
+      { recipients: [{ user_id: e2.userId }] }, { recipients: [{ user_id: owner.userId }] },
+      { recipients: [{ user_id: e1.userId }] }, { recipients: [{ user_id: owner.userId }] },
+    ]);
+    await call('/api/v1/vacations/' + (made.body as { id: string }).id, e1, { method: 'DELETE' });
   });
 
   it('simulate: when and who, the shape the web R2 reads, critical by default; a limited member may ask; another company gets 404', async () => {

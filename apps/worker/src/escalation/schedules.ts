@@ -13,6 +13,7 @@ import { DAY, MAX_INSTANT } from '@dozor/core/oncall';
 type Row = Readonly<Record<string, unknown>>;
 
 export interface ScheduleRows {
+  readonly vacations?: readonly Row[];
   readonly schedule: Row;
   readonly layers: readonly Row[];
   readonly overrides: readonly Row[];
@@ -96,6 +97,11 @@ export function toCoreSchedule(rows: ScheduleRows, members: ReadonlySet<string>,
   const from = Math.max(0, at - DAY);
   const to = Math.min(MAX_INSTANT, at + DAY);
   const vacations: Vacation[] = [...listed].filter((userId) => !members.has(userId)).map((userId) => ({ userId, startsAt: from, endsAt: to }));
+  const relevant = new Set([...listed, ...overrides.map((o) => o.userId)]);
+  for (const row of rows.vacations ?? []) {
+    const userId = text(row['user_id']);
+    if (relevant.has(userId)) vacations.push({ userId, startsAt: instant(row['starts_at']), endsAt: instant(row['ends_at']) });
+  }
   const same = s['same_person_both_layers'];
   // Q-40: false is 'forbid'. A value that is not a boolean is no rule: the schedule is not used (its targets page the admins).
   if (typeof same !== 'boolean') return { schedule: null, problems: [...problems, 'same_person_both_layers'] };

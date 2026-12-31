@@ -118,6 +118,11 @@ const store: OnCallStore = {
     scene.handoffs.push({ scheduleId, ...handoff });
     return Promise.resolve();
   },
+  vacationsIn: () => Promise.resolve([]),
+  lockVacation: unused,
+  saveVacation: unused,
+  deleteVacation: unused,
+  affectedSchedules: unused,
   overridesIn: () => Promise.resolve([...scene.stored]),
   countOverridesEndingAfter: () => Promise.resolve(scene.notEnded ?? scene.stored.length),
   insertOverride: (_t, o) => {

@@ -42,6 +42,7 @@ function db(o: Db = {}) {
           : [{ id: SCHEDULE, timezone: 'Europe/Berlin', handoff_dow: 1, handoff_time: '10:00:00', anchor_date: '2026-11-30', same_person_both_layers: false }],
     ],
     [/FROM schedule_layers/, () => [{ schedule_id: SCHEDULE, kind: 'primary', rotation_days: 7, members: [USER_A], offset_days: 0, restrictions: null }]],
+    [/FROM oncall_vacations/, () => []],
     [/FROM schedule_overrides/, () => []],
     [/FROM memberships WHERE org_id = \$1 AND user_id = ANY/, (values) => (values[1] as string[]).filter((u) => members.has(u)).map((user_id) => ({ user_id }))],
   ]);

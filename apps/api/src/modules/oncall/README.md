@@ -14,6 +14,8 @@ Every endpoint is a descriptor of `@dozor/contracts` (oncall, policies); since T
 | `GET /schedules/{id}/timeline` (+ `warnings`) | schedules.view | yes |
 | `GET /schedules/{id}/overrides`, `POST .../overrides` | view / manage | yes |
 | `DELETE /schedules/{id}/overrides/{override_id}` (T-367) | schedules.manage | yes |
+| `GET /vacations` | schedules.view | yes |
+| `POST /vacations`, `PATCH /vacations/{id}`, `DELETE /vacations/{id}` | schedules.manage | no |
 | `GET /schedules/{id}/vacations` | schedules.view | yes |
 | `PATCH /schedules/{id}/layers/{kind}` (+ `expected_members`, T-367) | schedules.manage | yes |
 | `PUT /schedules/{id}/layers/{kind}/settings` (+ `expected`, T-387) | schedules.manage | yes |
@@ -39,8 +41,11 @@ a client that parses `Schedule`, `Timeline` or `SimulateResponse` reads the new 
 - Limited members (Q-51 (3)) view schedules and policies, never change them (the foundation refuses `*.manage` to them), except that
   the person asked of a swap accepts or declines it (T-469, below). A limited member sees only the bindings of services one of whose
   environments is in scope.
-- Vacations: there is no vacation calendar table. A member listed in a layer who left the company is on vacation for the whole question
-  (as the worker's escalation reads it); `GET .../vacations` lists them with `reason: left_company`.
+- Vacations are company-wide. POST and PATCH take `user_id`, `starts_at`, `ends_at` as a full replacement.
+  The half-open range lasts at most 731 days. Overlaps for the same person return 409, adjacent entries are allowed.
+  GET /vacations returns the complete intersecting entries. GET /schedules/{id}/vacations clips layer members' entries to the
+  query range (`reason: vacation`) and includes departed members for the whole range (`reason: left_company`). Membership
+  deletion removes stored vacations. Absence suspends overrides, including accepted swaps, without moving the rotation anchor.
 - Q-40: a new schedule, a new rotation order or an override that would put one person on both layers at once in the next 120 days is
   refused (409 invalid_state), as the web R1 checks it.
 - Overrides: newer wins (Q-44, `created_at` of the database; of two with the same instant the greater id, swaps included: the row id is

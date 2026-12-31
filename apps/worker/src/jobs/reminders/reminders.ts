@@ -74,6 +74,10 @@ async function loadSchedules(query: Query, orgId: string, nowMs: number, once: O
     [orgId, ids],
   );
   // The overrides that touch (now, now + 24 h]: the newest MAX_OVERRIDES of each schedule (core's bound per schedule).
+  const vacations = await query(
+    'SELECT user_id, starts_at, ends_at FROM oncall_vacations WHERE org_id = $1 AND ends_at > $2 AND starts_at <= $3 ORDER BY starts_at, id',
+    [orgId, new Date(nowMs), new Date(nowMs + REMINDER_LEAD_MS + 1)],
+  );
   const overrides = await query(
     `SELECT schedule_id, id, kind, user_id, starts_at, ends_at, created_by, created_at FROM (
        SELECT schedule_id::text AS schedule_id, id::text AS id, kind, user_id::text AS user_id, starts_at, ends_at, created_by::text AS created_by,
@@ -98,7 +102,7 @@ async function loadSchedules(query: Query, orgId: string, nowMs: number, once: O
       continue;
     }
     const version = versionOf(head['updated_at']);
-    const converted = toCoreSchedule({ schedule: head, layers: of(layers, id), overrides: of(overrides, id) }, members, at);
+    const converted = toCoreSchedule({ schedule: head, vacations, layers: of(layers, id), overrides: of(overrides, id) }, members, at);
     // A permanent problem of the stored schedule: once per schedule, version and problem list, not on every pass. The list is part of the
     // key because a layer or an override can break without changing schedules.updated_at.
     if (converted.problems.length > 0) {

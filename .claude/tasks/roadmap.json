@@ -19235,7 +19235,7 @@
         "CONTRIBUTING.md",
         "README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "Review candidate distribution files separately from Git history",
         "exclude private handoffs, personal metadata, credentials and internal tooling",

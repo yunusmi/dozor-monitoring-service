@@ -398,7 +398,7 @@
 |---|---|---|---|---|---|---|
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 | T-499 | Manage vacations in the on-call web calendar | codex |  | 🟡 IN_PROGRESS |  |  |
-| T-500 | Prepare a private dry run for open-source publication without changing repository visibility (T-464) | codex |  | 🟡 IN_PROGRESS |  |  |
+| T-500 | Prepare a private dry run for open-source publication without changing repository visibility (T-464) | codex |  | 🔍 IN_REVIEW |  |  |
 
 Closed: 151 — `tasks.mjs render --scope all`
 

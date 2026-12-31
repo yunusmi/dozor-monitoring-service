@@ -19552,7 +19552,7 @@
         "apps/site/src/i18n/en.ts",
         "apps/site/public/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "/ and /en/ match the mockups on 1280 and 390 px",
         "the phone works by swipe, button and keyboard: take, escalate, mute, automatic escalation",
@@ -19565,8 +19565,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-31T17:10:27.731Z"
     },
     {
       "id": "T-511",

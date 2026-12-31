@@ -440,3 +440,7 @@ Each item: task it came from, where, what. Strike through when done.
 - infra/prod/Dockerfile:35 checks main.cjs but not dist/operator.cjs.
 - Dead admin code: pages/NotAvailable.tsx, i18n keys nav.announcements / notAvailable.announcements; NotAvailable.test.tsx now tests the menu.
 - After rollout, check manually: https://app.dozor.run/api/admin/v1/health with Bearer dz_op_invalid must answer 404.
+
+## T-500 (review 2026-12-31)
+- credential-file does not match .envrc or .env-foo; add them.
+- Reviewer could not run candidate.mjs or gitleaks (guard); README numbers for IPv6 (63 lines / 16 files) and gitleaks (32) come from the executor run only.

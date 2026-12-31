@@ -19235,19 +19235,30 @@
         "CONTRIBUTING.md",
         "README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "Review candidate distribution files separately from Git history",
         "exclude private handoffs, personal metadata, credentials and internal tooling",
         "document evidence and release blockers",
         "do not publish"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "commits 8320d8be b6a078cd; candidate/audit/license tests 10/10; 2984 included, 0 unclassified, 0 credential-file; gitleaks 32 findings classified, nothing published; gate GREEN in worktree"
+      ],
+      "review": "independent reviewer r2 APPROVE (r1 CHANGES_REQUESTED: deny-list classify -> fail-closed allow-list)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2026-12-31T10:56:47.531Z"
+      "claimedAt": "2026-12-31T10:56:47.531Z",
+      "verification": {
+        "gate": null,
+        "waived": "docs-only; worktree gate GREEN",
+        "review": "independent reviewer r2 APPROVE (r1 CHANGES_REQUESTED: deny-list classify -> fail-closed allow-list)",
+        "skipped": [
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-31T16:21:52.521Z"
+      }
     }
   ]
 }

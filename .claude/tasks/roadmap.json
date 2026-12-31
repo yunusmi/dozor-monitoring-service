@@ -19160,7 +19160,8 @@
         "apps/api/src/app/operator.ts",
         "apps/api/src/app/operator.test.ts",
         "scripts/operator/README.md",
-        "infra/prod/README.md"
+        "infra/prod/README.md",
+        "apps/api/build/bundle.test.mjs"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -19201,6 +19202,34 @@
       "retries": 0,
       "claimedBy": "codex",
       "claimedAt": "2026-12-31T10:53:35.768Z"
+    },
+    {
+      "id": "T-500",
+      "phase": 10,
+      "priority": "P1",
+      "title": "Prepare a private dry run for open-source publication without changing repository visibility (T-464)",
+      "agent": "codex",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "docs/open-source/**",
+        "SECURITY.md",
+        "CONTRIBUTING.md",
+        "README.md"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "Review candidate distribution files separately from Git history",
+        "exclude private handoffs, personal metadata, credentials and internal tooling",
+        "document evidence and release blockers",
+        "do not publish"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "codex",
+      "claimedAt": "2026-12-31T10:56:47.531Z"
     }
   ]
 }

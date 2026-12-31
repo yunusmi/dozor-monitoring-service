@@ -10,7 +10,10 @@
   (worktree claim) via SendMessage.
 - Main is RED in @dozor/contracts (endpoint table 170 vs 166) until T-263 lands; harness red only from the owner's uncommitted
   .claude/settings.json + policy.mjs (ssh open).
-- Then: owner pushes main, tags v0.1.0-rc7; rollout with the vacation migration needs the owner's explicit yes.
+- Then: owner pushes main, tags v0.1.0-rc7. **Owner said yes (2026-12-31, chat) to the production vacation migration (T-263) in
+  the rc7 rollout**, and to rolling out the full demo (T-501) to demo.dozor.run with it. Backup before migrate, smoke after.
+- 2026-12-31 later: T-263 resumed; T-501 (public demo with every real screen on sample data) in progress, owns without
+  features/oncall until T-499 merges.
 
 ## 2026-12-31 | Android, self-hosting and private agent release
 

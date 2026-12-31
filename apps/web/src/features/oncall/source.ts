@@ -160,7 +160,8 @@ function calendarEntry(raw: unknown): CalendarEntry {
   return { id: item.id, userId: item.user_id, startsAt, endsAt };
 }
 
-function calendarList(raw: unknown): CalendarEntry[] {
+/** `GET /vacations`: at most MAX_CALENDAR_VACATIONS rows (the contract); a longer answer is not read. */
+export function calendarList(raw: unknown): CalendarEntry[] {
   if (!Array.isArray(raw) || raw.length > MAX_CALENDAR_VACATIONS) throw new TypeError('invalid vacation list');
   return raw.map(calendarEntry).sort((a, b) => a.startsAt - b.startsAt);
 }

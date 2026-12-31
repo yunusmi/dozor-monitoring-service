@@ -6,7 +6,7 @@
 # `dozor.sh build`; ghcr.io/<owner>/dozor- = the images of CI (environment.example).
 # Start order: certs -> postgres, redis, rabbitmq -> rabbitmq-init, migrate -> api -> worker; web and status after api.
 # One-shot jobs (certs, rabbitmq-init, migrate) run again at every `up`; each is idempotent.
-# Backends talk TLS with a private CA (certs job); web (and the optional admin and site) are published on DOZOR_BIND (127.0.0.1 by
+# Backends talk TLS with a private CA (certs job); web and site use DOZOR_BIND (admin always uses loopback; 127.0.0.1 by
 # default) for the owner's reverse proxy, which terminates TLS. The status app is NOT published: only a reverse proxy container on the
 # front network with a fixed address reaches it (profile `proxy`, Caddy, at .20), so its X-Forwarded-For can be trusted (T-408).
 # Secrets come only from the environment file (environment.example lists every variable); each service gets only the ones it needs.
@@ -220,6 +220,7 @@ services:
     volumes: [*ca]
     environment:
       - DATABASE_URL=postgresql://dozor_app:${DOZOR_PG_APP_PASSWORD}@postgres:5432/dozor
+      - OPERATOR_PROXY_IP=${DOZOR_FRONT_PREFIX:-172.29.73}.12
       # The admin API only (T-197, Q-98): dozor_operator, no BYPASSRLS, the aggregates of dozor_stats. Read by the code of T-198.
       - DATABASE_OPERATOR_URL=postgresql://dozor_operator:${DOZOR_PG_OPERATOR_PASSWORD}@postgres:5432/dozor
       - DATABASE_CA_FILE=/certs/ca/ca.crt
@@ -298,6 +299,8 @@ services:
       - WORKER_PREFETCH
       - WORKER_NOTIFIER
       - WORKER_SCHEDULED_SENDS
+      - WORKER_SHIFT_REMINDERS
+      - WORKER_SLO_BURN_ALERTS
       - NOTIFIER_EMAIL
       - NOTIFIER_WEBHOOK
       - NOTIFIER_TELEGRAM
@@ -371,7 +374,7 @@ services:
       timeout: 5s
       retries: 5
 
-  # ---- optional: the operator panel (its API routes are not built yet, apps/api/src/modules/admin/README.md) ---------------------
+  # ---- optional: the operator panel (loopback only; /api/admin/ accepts the operator proxy address) ---------------------
   admin:
     <<: *app
     profiles: [admin]
@@ -387,7 +390,7 @@ services:
       front:
         ipv4_address: ${DOZOR_FRONT_PREFIX:-172.29.73}.12
     ports:
-      - '${DOZOR_BIND:-127.0.0.1}:${DOZOR_ADMIN_PORT:-8082}:8080'
+      - '127.0.0.1:${DOZOR_ADMIN_PORT:-8082}:8080'
 
   # ---- optional: the landing and docs site (static) ------------------------------------------------------------------------------
   site:

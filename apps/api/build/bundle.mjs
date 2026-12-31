@@ -108,13 +108,35 @@ export async function buildBundle(options = {}) {
   return { modules: names, outfile, warnings: result.warnings.length };
 }
 
+// The same API image supplies the audited registry command for a private server shell. Separate entry point:
+// HTTP requests can never issue credentials, and the CLI never starts a listener.
+export async function buildOperatorCli(outfile = join(root, 'dist', 'operator.cjs')) {
+  await build({
+    entryPoints: [join(root, 'src', 'modules', 'admin', 'cli', 'main.ts')],
+    bundle: true,
+    platform: 'node',
+    target: 'node22',
+    format: 'cjs',
+    outfile,
+    external: EXTERNAL,
+    define: { 'import.meta.dirname': '"/bundled"', 'import.meta.url': '__bundleUrl' },
+    banner: { js: "const __bundleUrl = require('node:url').pathToFileURL(__filename).href;" },
+    logLevel: 'error',
+    logOverride: { 'empty-import-meta': 'error' },
+  });
+}
+
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const flag = (name) => {
     const at = process.argv.indexOf(name);
     return at === -1 ? undefined : process.argv[at + 1];
   };
-  buildBundle({ modulesDir: flag('--modules-dir'), outfile: flag('--outfile') }).then(
-    ({ modules }) => console.log(`bundle: ${modules.length} module(s) ${modules.join(' ')}`),
+  const outfile = flag('--outfile');
+  const modulesDir = flag('--modules-dir');
+  const bundle = buildBundle({ modulesDir, outfile });
+  // Custom paths are for module-discovery fixtures. A normal release always includes both binaries.
+  Promise.all([bundle, outfile === undefined && modulesDir === undefined ? buildOperatorCli() : undefined]).then(
+    ([{ modules }]) => console.log(`bundle: ${modules.length} module(s) ${modules.join(' ')}`),
     (error) => {
       console.error(error instanceof Error ? error.message : error);
       process.exit(1);

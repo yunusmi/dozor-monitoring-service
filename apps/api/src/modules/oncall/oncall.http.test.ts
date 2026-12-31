@@ -120,6 +120,7 @@ const store: OnCallStore = {
   },
   vacationsIn: () => Promise.resolve([]),
   lockVacation: unused,
+  shareMember: unused,
   saveVacation: unused,
   deleteVacation: unused,
   affectedSchedules: unused,

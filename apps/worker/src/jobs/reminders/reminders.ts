@@ -73,11 +73,13 @@ async function loadSchedules(query: Query, orgId: string, nowMs: number, once: O
       WHERE org_id = $1 AND schedule_id = ANY ($2::uuid[]) ORDER BY schedule_id, kind, id`,
     [orgId, ids],
   );
-  // The overrides that touch (now, now + 24 h]: the newest MAX_OVERRIDES of each schedule (core's bound per schedule).
+  // The calendar vacations (T-263) that touch (now, now + 24 h], once for the page: core skips a member away at the handover, so the
+  // reminder goes to who really takes the shift. Bounded: the API keeps fewer than MAX_CALENDAR_VACATIONS within 731 days of any vacation.
   const vacations = await query(
     'SELECT user_id, starts_at, ends_at FROM oncall_vacations WHERE org_id = $1 AND ends_at > $2 AND starts_at <= $3 ORDER BY starts_at, id',
     [orgId, new Date(nowMs), new Date(nowMs + REMINDER_LEAD_MS + 1)],
   );
+  // The overrides that touch (now, now + 24 h]: the newest MAX_OVERRIDES of each schedule (core's bound per schedule).
   const overrides = await query(
     `SELECT schedule_id, id, kind, user_id, starts_at, ends_at, created_by, created_at FROM (
        SELECT schedule_id::text AS schedule_id, id::text AS id, kind, user_id::text AS user_id, starts_at, ends_at, created_by::text AS created_by,

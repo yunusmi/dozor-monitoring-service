@@ -286,13 +286,15 @@ export class SchedulesController {
       startsAt: instantOf(ctx.body.starts_at, 'body.starts_at'),
       endsAt: instantOf(ctx.body.ends_at, 'body.ends_at'),
     };
-    // Lock before checking overlaps: two concurrent inserts for the same member cannot both pass.
+    // Locks, in the order of a member removal (company row first, members.controller.ts): the company row (NO KEY UPDATE) serialises
+    // the writers of the calendar, so two overlapping vacations of one member never both pass the check below; then the membership the
+    // row references (KEY SHARE), then the vacation itself (NO KEY UPDATE).
     await this.store.lockCompany(t);
-    const previous = id === null ? null : await this.store.lockVacation(t, id);
-    if (id !== null && !previous) throw notFound('vacation');
-    if (!(await this.store.membersAmong(t, [row.userId])).has(row.userId)) {
+    if (!(await this.store.shareMember(t, row.userId))) {
       throw new ApiError('validation_failed', 'not accepted: unknown_user', { field: 'body.user_id' });
     }
+    const previous = id === null ? null : await this.store.lockVacation(t, id, 'change');
+    if (id !== null && !previous) throw notFound('vacation');
     // Any allowed timeline touching this vacation lies inside this larger window.
     const nearby = (await this.store.vacationsIn(t, row.startsAt - MAX_RANGE_MS, row.endsAt + MAX_RANGE_MS)).filter((v) => v.id !== row.id);
     if (nearby.some((v) => v.userId === row.userId && v.startsAt < row.endsAt && v.endsAt > row.startsAt)) {
@@ -311,7 +313,7 @@ export class SchedulesController {
     const t = tenantOf(ctx);
     memberOf(ctx);
     await this.store.lockCompany(t);
-    const row = await this.store.lockVacation(t, ctx.params.id);
+    const row = await this.store.lockVacation(t, ctx.params.id, 'delete');
     if (!row) throw notFound('vacation');
     await this.store.deleteVacation(t, row.id);
     await ctx.audit.record({ objectType: 'oncall_vacation', objectId: row.id, before: vacationAnswer(row) });

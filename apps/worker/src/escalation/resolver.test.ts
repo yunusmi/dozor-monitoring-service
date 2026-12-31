@@ -26,6 +26,8 @@ interface Db {
   readonly members?: readonly string[];
   readonly admins?: readonly string[];
   readonly schedules?: boolean;
+  /** Calendar vacations (T-263) as the database answers the query of the instant asked. */
+  readonly vacations?: readonly Row[];
 }
 
 function db(o: Db = {}) {
@@ -42,7 +44,7 @@ function db(o: Db = {}) {
           : [{ id: SCHEDULE, timezone: 'Europe/Berlin', handoff_dow: 1, handoff_time: '10:00:00', anchor_date: '2026-11-30', same_person_both_layers: false }],
     ],
     [/FROM schedule_layers/, () => [{ schedule_id: SCHEDULE, kind: 'primary', rotation_days: 7, members: [USER_A], offset_days: 0, restrictions: null }]],
-    [/FROM oncall_vacations/, () => []],
+    [/FROM oncall_vacations/, (values) => (o.vacations ?? []).filter((v) => (v['starts_at'] as Date) <= (values[1] as Date) && (v['ends_at'] as Date) > (values[1] as Date))],
     [/FROM schedule_overrides/, () => []],
     [/FROM memberships WHERE org_id = \$1 AND user_id = ANY/, (values) => (values[1] as string[]).filter((u) => members.has(u)).map((user_id) => ({ user_id }))],
   ]);
@@ -86,6 +88,21 @@ describe('OnCallResolver', () => {
     expect(admins?.sql).toMatch(/scope_kind = 'all' OR \$2::uuid = ANY \(env_scope\)/);
     expect(admins?.sql).toMatch(/ORDER BY role = 'owner' DESC/);
     expect(admins?.values).toEqual([ORG, ENV, MAX_ADMINS + 1]);
+  });
+
+  it('T-263: a calendar vacation of the one on call pages the admins from its first instant to its exclusive end, read once', async () => {
+    const vacations = [{ user_id: USER_A, starts_at: new Date(T0), ends_at: new Date(T0 + 60_000) }];
+    const at = async (time: number) => {
+      const { query, calls } = db({ vacations });
+      const resolved = await resolver.resolve({ query, orgId: ORG }, { incidentId: INCIDENT, audience: 'step0' }, time);
+      expect(calls.filter((c) => c.sql.includes('FROM oncall_vacations'))).toHaveLength(1);
+      return resolved;
+    };
+    const away = { type: 'user', userId: OWNER, fallback: { to: 'admins', reason: 'all_on_vacation' } };
+    expect(await at(T0)).toMatchObject({ kind: 'people', recipients: [away, { userId: ADMIN }] });
+    expect(await at(T0 + 59_999)).toMatchObject({ kind: 'people', recipients: [away, { userId: ADMIN }] });
+    expect(await at(T0 + 60_000)).toMatchObject({ kind: 'people', recipients: [{ type: 'user', userId: USER_A }] });
+    expect(await at(T0 - 1)).toMatchObject({ kind: 'people', recipients: [{ type: 'user', userId: USER_A }] });
   });
 
   it('an unknown schedule pages the admins too; without any admin an explicit nobody stays', async () => {

@@ -246,6 +246,26 @@ describe('timeline, overrides, vacations', () => {
     expect(await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.count({ where: { objectId: created.id }, transaction }))).toBe(3);
   });
 
+  it('T-263: an override for a member away is refused; a member who leaves takes their vacations along; an unknown id is 404', async () => {
+    const temp = await createPerson(db);
+    await addMember(db, a, temp, 'engineer');
+    const away = { user_id: temp.userId, starts_at: iso(week(6)), ends_at: iso(week(6) + DAY) };
+    const made = await call('/api/v1/vacations', e1, { method: 'POST', body: away });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const over = await call(`/api/v1/schedules/${scheduleId}/overrides`, e1, { method: 'POST', body: { ...away, starts_at: iso(week(6) + DAY - 1) } });
+    expect([over.status, errorOf(over)['code']]).toEqual([409, 'conflict']);
+    // Adjacent to the end (exclusive) is free.
+    const after = await call(`/api/v1/schedules/${scheduleId}/overrides`, e1, { method: 'POST', body: { ...away, starts_at: away.ends_at, ends_at: iso(week(6) + 2 * DAY) } });
+    expect(after.status, JSON.stringify(after.body)).toBe(201);
+    await call(`/api/v1/schedules/${scheduleId}/overrides/${(after.body as { id: string }).id}`, e1, { method: 'DELETE' });
+    const unknown = randomUUID();
+    expect((await call(`/api/v1/vacations/${unknown}`, e1, { method: 'PATCH', body: away })).status).toBe(404);
+    expect((await call(`/api/v1/vacations/${unknown}`, e1, { method: 'DELETE' })).status).toBe(404);
+    await db.tenant(a.orgId, ({ models, transaction }) => models.Membership.destroy({ where: { userId: temp.userId }, transaction }));
+    const range = `?from=${iso(week(6))}&to=${iso(week(7))}`;
+    expect((await call(`/api/v1/vacations${range}`, viewer)).body).toEqual([]);
+  });
+
   it('an override replaces the primary, newer wins (Q-44), is listed, audited, and is not for viewers or limited members', async () => {
     const range = { user_id: e2.userId, starts_at: iso(week(0) + DAY), ends_at: iso(week(0) + 2 * DAY) };
     expect((await call(`/api/v1/schedules/${scheduleId}/overrides`, viewer, { method: 'POST', body: range })).status).toBe(403);

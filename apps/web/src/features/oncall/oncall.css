@@ -59,6 +59,9 @@
 .oncall-chip-tools { display: flex; align-items: center; gap: 2px; }
 .oncall-chip-btn { min-width: 28px; padding: 2px; }
 .oncall-grip { display: flex; color: var(--color-neutral-500); }
+.oncall-calendar-list { list-style: none; padding: 0; margin: 0; }
+.oncall-calendar-list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 0; border-top: 1px solid var(--color-neutral-700); overflow-wrap: anywhere; }
+@media (max-width: 600px) { .oncall-form .oncall-calendar-dates { grid-template-columns: minmax(0, 1fr); } }
 .oncall-form { display: flex; flex-direction: column; gap: 14px; }
 .oncall-form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 

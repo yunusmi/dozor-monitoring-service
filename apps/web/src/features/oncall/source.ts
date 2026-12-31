@@ -3,7 +3,7 @@ import { Override as OverrideContract, Schedule as ScheduleContract, Timeline } 
 import { Member } from '@dozor/contracts/orgs';
 import type { LayerKind, NobodyReason, Restriction } from '@dozor/core/oncall';
 import type { useApi } from '../../app/public';
-import { MAX_LISTED_OVERRIDES, MAX_RESTRICTIONS, OverrideItem } from './contract';
+import { MAX_LISTED_OVERRIDES, MAX_RESTRICTIONS, OverrideItem, Vacation, MAX_LISTED_VACATIONS, MAX_CALENDAR_VACATIONS } from './contract';
 
 /**
  * API of R1 = `packages/contracts/src/oncall` (GET and POST /schedules, GET /schedules/{id}/timeline, GET, POST and DELETE
@@ -28,8 +28,8 @@ import { MAX_LISTED_OVERRIDES, MAX_RESTRICTIONS, OverrideItem } from './contract
  *    version (the day and time as read). Refusals: 409 `conflict` (`field` `body.expected`, checked first), 409 `invalid_state` (Q-40
  *    within the next 120 days, more than 2000 overrides there, or a schedule core cannot compute), 400, 404, 403. See `handoffFailure`
  *    (handoff.ts). This client does not pre-check Q-40 for it: the plan of the new rotation is the server's.
- *  - `GET /schedules/{id}/vacations?from=&to=` -> [{user_id, starts_at, ends_at, reason}] (at most 200). There is no vacation calendar
- *    yet: the only reason is `left_company` (a member listed in a layer who left; away for the whole asked range, as the worker reads it).
+ *  - `GET /schedules/{id}/vacations?from=&to=` -> [{user_id, starts_at, ends_at, reason}] (vacation or left_company).
+ *    Only the company calendar at GET /vacations returns the original unclipped intervals and editable ids.
  *  - `GET /schedules/{id}/overrides?from=&to=` -> OverrideItem[] (at most 2000, winning order): the list of overrides of the shown days,
  *    the only place that knows their ids. `DELETE /schedules/{id}/overrides/{override_id}` (T-367, engineer and above without an
  *    environment limit, as creating one) -> 204. Refusals: 404 `not_found` (gone, also deleted by somebody else), 409 `invalid_state`
@@ -138,7 +138,7 @@ export interface VacationRow {
 }
 
 /** Reasons of `GET .../vacations` this client knows; anything else from a newer server reads as `other`. */
-export const VACATION_REASONS = ['left_company'] as const;
+export const VACATION_REASONS = ['left_company', 'vacation'] as const;
 export type VacationReason = (typeof VACATION_REASONS)[number] | 'other';
 
 /** A vacation as `GET /schedules/{id}/vacations` lists it. */
@@ -146,8 +146,26 @@ export interface VacationItem extends VacationRow {
   readonly reason: VacationReason;
 }
 
-/** The API answers at most 2 x 100 rows (`list(VacationItem, 2 * LIMITS.layerMembers)`); a longer answer is not read. */
-export const MAX_VACATIONS = 200;
+export const MAX_VACATIONS = MAX_LISTED_VACATIONS;
+
+export interface CalendarEntry extends VacationRow {
+  readonly id: string;
+}
+
+function calendarEntry(raw: unknown): CalendarEntry {
+  const item = Vacation.parse(raw);
+  const startsAt = Date.parse(item.starts_at);
+  const endsAt = Date.parse(item.ends_at);
+  if (!(endsAt > startsAt)) throw new TypeError('invalid vacation interval');
+  return { id: item.id, userId: item.user_id, startsAt, endsAt };
+}
+
+function calendarList(raw: unknown): CalendarEntry[] {
+  if (!Array.isArray(raw) || raw.length > MAX_CALENDAR_VACATIONS) throw new TypeError('invalid vacation list');
+  return raw.map(calendarEntry).sort((a, b) => a.startsAt - b.startsAt);
+}
+
+const calendarBody = (row: VacationRow) => ({ user_id: row.userId, starts_at: iso(row.startsAt), ends_at: iso(row.endsAt) });
 
 export interface PersonRow {
   readonly id: string;
@@ -221,6 +239,10 @@ export function createScheduleBody(input: NewScheduleInput): Record<string, unkn
 }
 
 export interface OnCallSource {
+  calendar(from: number, to: number, signal: AbortSignal): Promise<readonly CalendarEntry[]>;
+  addVacation(row: VacationRow, key: string): Promise<CalendarEntry>;
+  updateVacation(id: string, row: VacationRow): Promise<CalendarEntry>;
+  removeVacation(id: string): Promise<void>;
   list(signal: AbortSignal): Promise<readonly ScheduleRow[]>;
   /**
    * `POST /schedules` (engineer and above without an environment limit, schedules.manage); answers the schedule as stored. The
@@ -443,6 +465,10 @@ export function createHttpOnCallSource(api: ReturnType<typeof useApi>, orgId: st
       api.request({ path: `/schedules/${id(scheduleId)}/overrides`, query: { from: iso(from), to: iso(to) }, signal, parse: parseOverrideList }),
     deleteOverride: (scheduleId, overrideId) =>
       api.request({ method: 'DELETE', path: `/schedules/${id(scheduleId)}/overrides/${id(overrideId)}`, parse: () => undefined }),
+    calendar: (from, to, signal) => api.request({ path: '/vacations', query: { from: iso(from), to: iso(to) }, signal, parse: calendarList }),
+    addVacation: (row, idempotencyKey) => api.request({ method: 'POST', path: '/vacations', body: calendarBody(row), idempotencyKey, parse: calendarEntry }),
+    updateVacation: (entryId, row) => api.request({ method: 'PATCH', path: `/vacations/${id(entryId)}`, body: calendarBody(row), parse: calendarEntry }),
+    removeVacation: (entryId) => api.request({ method: 'DELETE', path: `/vacations/${id(entryId)}`, parse: () => undefined }),
     vacations: (scheduleId, from, to, signal) =>
       api.request({ path: `/schedules/${id(scheduleId)}/vacations`, query: { from: iso(from), to: iso(to) }, signal, parse: parseVacations }),
   };

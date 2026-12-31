@@ -19160,7 +19160,8 @@
         "apps/api/src/app/operator.ts",
         "apps/api/src/app/operator.test.ts",
         "scripts/operator/README.md",
-        "infra/prod/README.md"
+        "infra/prod/README.md",
+        "apps/api/build/bundle.test.mjs"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

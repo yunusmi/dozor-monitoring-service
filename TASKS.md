@@ -299,6 +299,7 @@
 | T-530 | All checks table scrolls horizontally on a phone (found during T-506 by Codex): apps/web/src/features/checks/checks.css:96 | frontend |  | ⬜ TODO |  |  |
 | T-531 | Cloud region label says Russia for the Frankfurt server (found during T-511 review): released images default DOZOR_REGIONS to ru (infra/prod/environment.example:18-19), so companies of dozor.run show… | backend |  | ⬜ TODO |  |  |
 | T-532 | Incidents list: the row link overlay (.inc-link::after) covers the header Analytics link, so Resolved/All cannot be clicked (found during T-501; fix ships in the T-501 branch, incidents.css) | frontend | T-501 | ⬜ TODO |  |  |
+| T-533 | Offsite copies of the Dozor database backups: dozor-backup-1 writes only to /opt/dozor/infra/prod/backups on the same server; infra-backup-sync (server-infra, mc to the bucket) syncs only server-infr… | backend |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

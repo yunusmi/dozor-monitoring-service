@@ -1,5 +1,13 @@
 # Status
 
+## 2027-01-01 | Production rc7
+Live v0.1.0-rc7 at ba2e8fa1 (main pushed by the owner, Release images 53125960355 passed). Backup dozor-20270101T103214Z.dump taken first.
+compose.yml on the server replaced with the rc7 one (old kept as compose.yml.rc6; environment.rc6 is the pre-deploy copy of the environment file, same permissions, delete when rc7 is settled). Pull, up, smoke passed; migration 0004-26-oncall-vacations applied (owner yes).
+Public release /opt/dozor-public/releases/ba2e8fa1 (new docs, demo and get copied from 605e44a1); current switched, previous 605e44a1 kept.
+HTTPS 200: dozor.run (ru/en, privacy, terms, author photo), docs.dozor.run, demo, get, app login, /api/v1/openapi.json; docs.dozor.run/privacy/ 404 as intended; admin health with an invalid operator token 404.
+In rc7: T-263, T-499, T-506, T-510, T-511. Paused: T-501 (WIP c56585c4 in worktree T-501, follow-ups unchecked; then review; T-532 ships with it). Codex trailers were reworded out of main before the push.
+Found: Dozor backups never leave the server (T-533, needs the owner yes for server-infra).
+
 ## 2027-01-01 | rc7 batch
 - Merged and VERIFIED: T-263 vacations server (capacity 9000/10000, migration 0004-26), T-499 vacations web, T-506 settings way back (done in Codex, reviewed here). Contracts endpoint table green on main again (468/468).
 - In flight: T-511 legal pages (r2 review), T-510 landing (approved, merges after T-511: en.ts comment, legal pages in the built-site test), T-501 full demo (follow-ups: oncall demo switch, smoke.mjs, session fake name, DesktopAlerts; then review). T-532 (incidents row overlay) ships with T-501.

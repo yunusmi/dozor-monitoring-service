@@ -317,5 +317,6 @@
 | 2027-01-01 | Opening loader on Dozor sites: 3.5 s on dozor.run, app and demo, 2.3 s on docs, status and a customer domain; smooth; never delays a link to an alert or incident, nor a status page during a failure (LOADER.md; T-537). | Owner package 2027-01-01 | owner |
 | 2027-01-01 | The loader and the "Powered by Dozor" line also show on a customer status domain, on by default; the customer turns both off with one switch (LOADER.md; T-538). | Owner package 2027-01-01 | owner |
 | 2027-01-01 | Every error has its own page in the Dozor style on every host; the response code is kept; the API, /ws, /agent, heartbeat and get.dozor.run get no pages; the status.dozor.run root stays with T-527 (ERRORS.md; T-539 panel and shared packages/ui/src/error-page, then T-540 site, docs, demo, status, nginx, Caddy). | Bare Not Found and nginx pages today | owner |
+| 2027-01-01 | The web server 5xx page on a customer status domain shows the Dozor logo (overrides ERRORS.md "Домен клиента"), also when the customer turned the status branding off: the web server does not know the T-538 switch (T-540). | Owner decision | owner |
 
 Open product questions are not decided here: see `questions` in `.claude/tasks/roadmap.json` (Q-01 ... Q-62).

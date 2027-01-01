@@ -1,3 +1,5 @@
+// T-557: every mail moves to renderMail (mail.ts, the layout of design_handoffs/dozor-next/mails: no header image); brandedHtml is the
+// older layout of T-485, kept while a caller still uses it.
 // The branded HTML part of every Dozor mail (T-485, owner decision 2026-12-24). One small email-safe layout: tables and inline styles,
 // at most 600 px wide, dark text on a light card. Header: the image email-header-1200x200.png shown 600 wide (alt "Dozor"); footer:
 // email-footer-mark-36.png shown 18 wide and the word "Dozor". The images are absolute HTTPS URLs on PUBLIC_URL (published by T-483):
@@ -147,3 +149,6 @@ export function brandedHtml(input: BrandedHtmlInput): string | null {
 export function brandedTextHtml(input: Omit<BrandedHtmlInput, 'bodyHtml'> & { readonly text: string }): string | undefined {
   return brandedHtml({ ...input, bodyHtml: textToHtml(input.text) }) ?? undefined;
 }
+
+// T-557: the layout of design_handoffs/dozor-next/mails (renderMail, mailText). brandedHtml above stays for the callers not yet moved.
+export * from './mail.ts';

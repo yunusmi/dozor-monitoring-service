@@ -419,7 +419,8 @@ describe('notifier and the incident engine', () => {
       });
       expect(sent.map((m) => m.to).sort()).toEqual(['cto@example.test', 'ops@example.test']);
       expect(new Set(sent.map((m) => m.messageId)).size).toBe(2);
-      for (const m of sent) expect(m.subject).toContain('#1');
+      // T-557: the subject says what happened (no incident number); the text part carries the facts
+      for (const m of sent) expect(m.subject).toBe('Не отвечает: gateway, Production');
       const children = (await rows()).slice(1).map((row) => row['payload']);
       expect(children).toEqual([
         expect.objectContaining({ source: 'delivery', parent: String(parents[0]?.['id']), channel: 'email' }),

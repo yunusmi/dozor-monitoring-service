@@ -1,12 +1,12 @@
 import { checkSubject, type MailMessage, MailerError } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
 import type { TakenRow } from '../core/consumer.ts';
-import { expectBranded, HOSTILE, HOSTILE_ESCAPED } from '../core/brand.test-support.ts';
+import { expectMailLayout, HOSTILE, HOSTILE_ESCAPED } from '../core/brand.test-support.ts';
 import { fakeQuery, fakeTenant, memoryLogger } from '../core/fakes.test-support.ts';
 import { EMAIL_BODY_LIMIT } from '../core/params.ts';
 import { type Notice, oncallSwapPayload } from '../core/payload.ts';
 import { digestPayload } from '../digest/payload.ts';
-import { alertHtml, EmailSender, mailOutcome, messageIdOf } from './email.ts';
+import { alertMail, EmailSender, incidentUrl, mailAudienceOf, mailOutcome, messageIdOf } from './email.ts';
 
 const BRAND = 'https://app.dozor.example';
 
@@ -141,7 +141,7 @@ describe('EmailSender', () => {
     expect(t.sent[0]?.to).toBe('b@example.test');
     expect(t.sent[0]?.messageId).toBe('<dozor-77@notify.dozor.example>');
     expect(checkSubject(t.sent[0]?.subject ?? '')).toBeNull();
-    expect(t.sent[0]?.subject).toContain('#12');
+    expect(t.sent[0]?.subject).toBe('Не отвечает: API, Prod');
   });
 
   it('a broken policy copy page has its built-in text and never reads a tenant template', async () => {
@@ -158,21 +158,21 @@ describe('EmailSender', () => {
   it('a person gets the subject and text in their language: en is English, ru and anything else Russian', async () => {
     const english = setup({ addresses: [], locale: 'en' });
     expect(await english.sender.handle(personRow(), signal)).toEqual({ kind: 'sent' });
-    expect(english.sent[0]?.subject).toBe('Critical incident #12: API down');
-    expect(english.sent[0]?.text).toContain('Service: API');
+    expect(english.sent[0]?.subject).toBe('Down: API, Prod');
+    expect(english.sent[0]?.text).toContain('API is down');
     expect(english.statements.filter((s) => s.sql.includes('FROM users u'))).toHaveLength(1);
     for (const locale of ['ru', null, undefined, 'de', 5, 'EN']) {
       const t = setup({ addresses: [], locale });
       await t.sender.handle(personRow(), signal);
-      expect(t.sent[0]?.subject).toBe('Критический инцидент #12: API down');
-      expect(t.sent[0]?.text).toContain('Сервис: API');
+      expect(t.sent[0]?.subject).toBe('Не отвечает: API, Prod');
+      expect(t.sent[0]?.text).toContain('API не отвечает');
     }
   });
 
   it('a company channel has no language: Russian, and the locale of a user is not even read', async () => {
     const t = setup({ addresses: ['a@example.test'], locale: 'en' });
     await t.sender.handle(row('a@example.test'), signal);
-    expect(t.sent[0]?.subject).toBe('Критический инцидент #12: API down');
+    expect(t.sent[0]?.subject).toBe('Не отвечает: API, Prod');
     expect(t.statements.some((s) => s.sql.includes('FROM users u'))).toBe(false);
   });
 
@@ -181,7 +181,10 @@ describe('EmailSender', () => {
     const english = setup({ addresses: [], locale: 'en' });
     expect(await english.sender.handle(roundRow('person'), signal)).toEqual({ kind: 'sent' });
     expect(english.sent[0]?.subject).toBe('Check is not working: invalid round data: gateway');
-    expect(english.sent[0]?.text).toBe('Check is not working: invalid round data: gateway\nService: gateway\nEnvironment: Prod\nStarted: 2026-12-05T12:00:00.000Z');
+    // T-557: the page of the admins in the layout of mails/: no incident, so no button; the start in the zone of the company (Moscow)
+    expect(english.sent[0]?.text).toBe(
+      'Needs attention\nCheck is not working: invalid round data: gateway\n\nService: gateway\nStarted: today at 15:00\nEnvironment: Prod\n\n--\nYou got this because you are an admin of this environment',
+    );
     const russian = setup({ addresses: [], locale: 'ru' });
     await russian.sender.handle(roundRow('person'), signal);
     expect(russian.sent[0]?.subject).toBe('Проверка не работает: неверные данные раунда: gateway');
@@ -202,7 +205,7 @@ describe('EmailSender', () => {
     const order = sent.statements.map((s) => s.sql);
     expect(order.filter((sql) => sql.includes('FROM users u'))).toHaveLength(1);
     expect(order.findIndex((sql) => sql.includes('FROM users u'))).toBeGreaterThan(order.findIndex((sql) => sql.includes('FROM incidents i')));
-    expect(sent.sent[0]?.subject).toBe('Critical incident #12: API down');
+    expect(sent.sent[0]?.subject).toBe('Down: API, Prod');
   });
 
   // T-431: the last failure comes with the incident (one statement) and fills {{check.error}} of the tenant's template
@@ -229,39 +232,143 @@ describe('EmailSender', () => {
     expect(JSON.stringify([english.logger.lines, stored.logger.lines])).not.toMatch(/HTTP 503|auth_failed|access denied/);
   });
 
-  it('T-485: an alert with a tenant template: the sanitised template inside the layout, values escaped, the built-in text unchanged', async () => {
+  it('T-557: an alert with a tenant template: the sanitised template in the layout with the same button under it, values escaped', async () => {
     const template = '<p><b>{{check.title}}</b></p>';
     const plain = setup({ addresses: ['a@example.test'], title: HOSTILE, template });
     await plain.sender.handle(row('a@example.test'), signal);
     const t = setup({ addresses: ['a@example.test'], title: HOSTILE, template, brandOrigin: BRAND });
     expect(await t.sender.handle(row('a@example.test'), signal)).toEqual({ kind: 'sent' });
-    expect(t.sent[0]?.text).toBe(plain.sent[0]?.text);
-    // without a brand origin the template goes as its own HTML part, as before
+    // without PUBLIC_URL the template goes as its own HTML part, as before, and no part has a link
     const tenant = plain.sent[0]?.html ?? '';
-    expect(tenant).toContain(HOSTILE_ESCAPED);
-    const html = expectBranded(t.sent[0]?.html, BRAND);
+    expect(tenant).toBe(`<p><b>${HOSTILE_ESCAPED}</b></p>`);
+    expect(plain.sent[0]?.text).not.toContain('http');
+    const html = expectMailLayout(t.sent[0]?.html, BRAND);
     expect(html).toContain(`\n${tenant}\n`);
     expect(html).toContain('<html lang="ru">');
     expect(html).not.toContain('<img src=x');
+    // the template takes the place of the heading and the facts; the button, the note and the footer stay
+    expect(html).not.toContain('<h1');
+    expect(html).toContain(`<a href="${BRAND}/incidents/${INCIDENT}"`);
+    expect(html).toContain('>Открыть инцидент</a>');
+    expect(html).toContain('Взять инцидент можно на этой странице, в приложении или в Telegram');
+    // the text part is the built-in one with the link, and the title in it is plain text
+    expect(t.sent[0]?.text).toContain(`Открыть инцидент: ${BRAND}/incidents/${INCIDENT}`);
+    expect(t.sent[0]?.text).toContain(`Проверка: ${HOSTILE}`);
   });
 
-  it('T-485: an alert without a template: the built-in text as paragraphs in the layout, in the language of the person', async () => {
-    const t = setup({ addresses: [], locale: 'en', title: HOSTILE, brandOrigin: BRAND });
+  it('T-557: an alert without a template: the layout of mails/down in the language of the person, the link in both parts', async () => {
+    const t = setup({ addresses: [], locale: 'en', title: HOSTILE, brandOrigin: BRAND, failure: { check_error: 'HTTP 503 <b>', check_kind: 'http' } });
     expect(await t.sender.handle(personRow(), signal)).toEqual({ kind: 'sent' });
-    const plain = setup({ addresses: [], locale: 'en', title: HOSTILE });
-    await plain.sender.handle(personRow(), signal);
-    expect(t.sent[0]?.text).toBe(plain.sent[0]?.text);
-    expect(plain.sent[0]?.html).toBeUndefined();
-    const html = expectBranded(t.sent[0]?.html, BRAND);
+    const html = expectMailLayout(t.sent[0]?.html, BRAND);
     expect(html).toContain('<html lang="en">');
+    expect(html).toContain('<title>Down: API, Prod</title>');
+    expect(html).toContain('>Outage</span>');
+    expect(html).toContain('>API is down</h1>');
+    expect(html).toContain('>HTTP 503 &lt;b&gt;</p>');
     expect(html).toContain(HOSTILE_ESCAPED);
     expect(html).not.toContain('<img src=x');
+    expect(html).not.toContain('<b>');
+    expect(html).toContain(`<a href="${BRAND}/incidents/${INCIDENT}" style="display:inline-block;padding:13px 22px;`);
+    expect(html).toContain(`<a href="${BRAND}/profile"`);
+    // no "Take it" in a mail (owner decision: mail filters open links on their own)
+    expect(html).not.toMatch(/\/ack|Take it|Беру/);
+    expect(t.sent[0]?.text).toBe(
+      [
+        'Outage\nAPI is down',
+        'HTTP 503 <b>',
+        `Started: today at 15:00\nEnvironment: Prod\nCheck: ${HOSTILE}`,
+        `Open the incident: ${BRAND}/incidents/${INCIDENT}`,
+        'You can take the incident on that page, in the app or in Telegram',
+        `--\nYou got this because you are on call now\nEmail settings: ${BRAND}/profile`,
+      ].join('\n\n'),
+    );
   });
 
-  it('T-485: a tenant template too large for the layout still goes, as its own HTML part', () => {
-    const texts = { subject: 's', text: 't', html: `<p>${'x'.repeat(EMAIL_BODY_LIMIT - 10)}</p>`, problems: [] };
-    expect(alertHtml(texts, BRAND, 'ru')).toBe(texts.html);
-    expect(alertHtml({ subject: 's', text: 't', problems: [] }, null, 'ru')).toBeUndefined();
+  it('T-557: the times are in the zone of the person; an address of a channel and a person without a known zone read the zone of the company', async () => {
+    const zoned = (timezone: unknown) =>
+      fakeQuery(
+        () => NOW,
+        (sql) => {
+          if (sql.includes('FROM user_contacts')) return [{ id: CONTACT, type: 'email', value: 'person@example.test', verified_at: new Date(NOW - 1000) }];
+          if (sql.includes('FROM users u')) return [{ locale: 'en', timezone }];
+          if (sql.includes('SELECT timezone FROM orgs')) return [{ timezone: 'Europe/Moscow' }];
+          if (sql.includes('FROM message_templates')) return [];
+          if (sql.includes('FROM incidents i'))
+            return [{ id: INCIDENT, number: 12, title: 'API down', status: 'triggered', severity: 'critical', env_id: ENV, env_name: 'Prod', service_name: 'API', started_at: new Date(NOW - 60_000) }];
+          return undefined;
+        },
+      );
+    const sendWith = async (timezone: unknown): Promise<string> => {
+      const { query } = zoned(timezone);
+      const sent: MailMessage[] = [];
+      const sender = new EmailSender({
+        app: fakeTenant(query),
+        logger: memoryLogger(),
+        messageIdDomain: 'notify.dozor.example',
+        mailer: { send: (m) => (sent.push(m), Promise.resolve({ status: 'sent', messageId: '', kind: 'notification' })) },
+      });
+      await sender.handle(personRow(), signal);
+      return sent[0]?.text ?? '';
+    };
+    expect(await sendWith('Asia/Tokyo')).toContain('Started: today at 20:59');
+    expect(await sendWith('Mars/Olympus')).toContain('Started: today at 14:59');
+    expect(await sendWith(null)).toContain('Started: today at 14:59');
+  });
+
+  it('T-557: a reason and the cause the engine grouped it under; escalation and recovery have their own words', () => {
+    const texts = { subject: 's', text: 't', problems: [] };
+    const facts = { event: 'critical', incidentNumber: 12, title: 'payments-api · http', severity: 'critical', envName: 'production', serviceName: 'payments-api', startedAtMs: NOW, timeZone: 'UTC', locale: 'ru', checkError: 'Приходит 503 вместо 200', checkKind: 'http' } as const;
+    const mail = { audience: 'on_call', incidentId: INCIDENT, nowMs: NOW + 5 * 60_000, resolvedAtMs: null, likelyCause: 'postgres-main', handledBy: null, alsoAffected: 0, timeZone: 'UTC', person: true } as const;
+    const down = alertMail(texts, facts, mail, BRAND);
+    expect(down.subject).toBe('Не отвечает: payments-api, production');
+    expect(down.text).toContain('Приходит 503 вместо 200. Похоже, из-за postgres-main');
+    expect(down.html).toContain('Приходит 503 вместо 200, с 12:00');
+    // without a cause the engine knows: no "Похоже" at all
+    expect(alertMail(texts, facts, { ...mail, likelyCause: null }, BRAND).text).not.toContain('Похоже');
+    const esc = alertMail(texts, { ...facts, event: 'escalation' }, { ...mail, audience: 'escalation' }, BRAND);
+    expect(esc.subject).toBe('Никто не взял: payments-api не отвечает 5 минут');
+    expect(esc.text).toContain('Вы получили письмо, потому что вы следующий в очереди');
+    const up = alertMail(texts, { ...facts, event: 'recovery' }, { ...mail, audience: 'recovery', resolvedAtMs: NOW + 14 * 60_000, handledBy: 'Аня Ковалёва', alsoAffected: 2 }, BRAND);
+    expect(up.subject).toBe('Снова работает: payments-api, не отвечал 14 минут');
+    expect(up.text).toContain('Не отвечал 14 минут, с 12:00 до 12:14');
+    expect(up.text).toContain('Кто чинил: Аня Ковалёва\nЗатронуло: ещё 2 сервиса');
+    expect(up.text).toContain(`Посмотреть, что было: ${BRAND}/incidents/${INCIDENT}`);
+    // an address of a company channel: why it came, and no personal settings
+    const channel = alertMail(texts, facts, { ...mail, audience: 'channel', person: false }, BRAND);
+    expect(channel.text).toContain('Письмо пришло, потому что этот адрес получает алерты компании');
+    expect(channel.text).not.toContain('/profile');
+  });
+
+  it('T-557: without PUBLIC_URL there is no button, no link and no layout; a tenant template too large for the layout goes as it is', () => {
+    const facts = { event: 'critical', incidentNumber: 12, title: 'API down', severity: 'critical', envName: 'Prod', serviceName: 'API', startedAtMs: NOW, timeZone: 'UTC' } as const;
+    const mail = { audience: 'on_call', incidentId: INCIDENT, nowMs: NOW, resolvedAtMs: null, likelyCause: null, handledBy: null, alsoAffected: 0, timeZone: 'UTC', person: true } as const;
+    for (const origin of [null, undefined, '', 'http://app.dozor.example', 'https://app.dozor.example/path']) {
+      const plain = alertMail({ subject: 's', text: 't', problems: [] }, facts, mail, origin);
+      expect(plain.html).toBeUndefined();
+      expect(plain.text).not.toMatch(/https?:|Открыть инцидент|Настроить письма/);
+      expect(plain.text).toContain('API не отвечает');
+      expect(incidentUrl(origin, INCIDENT)).toBeNull();
+    }
+    const big = { subject: 's', text: 't', html: `<p>${'x'.repeat(EMAIL_BODY_LIMIT - 10)}</p>`, problems: [] };
+    expect(alertMail(big, facts, mail, BRAND).html).toBe(big.html);
+    expect(alertMail(big, facts, mail, BRAND).text).toContain(`${BRAND}/incidents/${INCIDENT}`);
+  });
+
+  it('T-557: why the mail came follows the target and the audience', () => {
+    const channel = row('a@example.test');
+    const person = personRow();
+    if (channel.message.kind !== 'delivery' || person.message.kind !== 'delivery') throw new Error('a delivery was expected');
+    expect(mailAudienceOf(channel.message.payload)).toBe('channel');
+    expect(mailAudienceOf(person.message.payload)).toBe('on_call');
+    const withAudience = (audience: 'escalation' | 'recovery' | 'admins') => {
+      if (person.message.kind !== 'delivery') throw new Error('a delivery was expected');
+      const payload = person.message.payload;
+      if (payload.subject.type !== 'incident') throw new Error('an incident was expected');
+      return mailAudienceOf({ ...payload, subject: { ...payload.subject, audience } });
+    };
+    expect(withAudience('escalation')).toBe('escalation');
+    expect(withAudience('recovery')).toBe('recovery');
+    expect(withAudience('admins')).toBe('admins');
   });
 
   it('an address removed from the channel meanwhile gets nothing', async () => {
@@ -373,16 +480,32 @@ describe('EmailSender notices', () => {
     expect(checkSubject(sent[0]?.subject ?? '')).toBeNull();
   });
 
-  it('T-485: a notice (here the digest) gets the branded HTML part of its unchanged text, without a lang (the texts carry none)', async () => {
+  it('T-557: a notice (here the digest) in the layout of mails/, with the button to the overview in both parts', async () => {
     const plain = noticeSetup();
     await plain.sender.handle(noticeRow(toChannel(digest)), new AbortController().signal);
     const { sender, sent } = noticeSetup({ brandOrigin: BRAND });
     expect(await sender.handle(noticeRow(toChannel(digest)), new AbortController().signal)).toEqual({ kind: 'sent' });
-    expect(sent[0]?.text).toBe(plain.sent[0]?.text);
+    expect(sent[0]?.text).toBe(`${plain.sent[0]?.text ?? ''}\n\nОткрыть обзор: ${BRAND}/`);
     expect(plain.sent[0]?.html).toBeUndefined();
-    const html = expectBranded(sent[0]?.html, BRAND);
-    expect(html).toContain('<html>\n');
-    expect(html).toContain('Дайджест Dozor за 09.12.2026');
+    const html = expectMailLayout(sent[0]?.html, BRAND);
+    expect(html).toContain('<html lang="ru">');
+    expect(html).toContain('>Дайджест Dozor за 09.12.2026</h1>');
+    expect(html).toContain(`<a href="${BRAND}/" style="display:inline-block;`);
+    // an address of a company channel: why it came, no personal settings
+    expect(html).toContain('Письмо пришло, потому что этот адрес получает письма компании');
+    expect(html).not.toContain('/profile');
+  });
+
+  it('T-557: a swap notice to a person: the facts of the swap, the button to on-call and the settings link, in their language', async () => {
+    const { sender, sent } = noticeSetup({ locale: 'en', brandOrigin: BRAND });
+    expect(await sender.handle(noticeRow(toPerson(swap)), new AbortController().signal)).toEqual({ kind: 'sent' });
+    const html = expectMailLayout(sent[0]?.html, BRAND);
+    expect(html).toContain('>Shift swap request from Anna</h1>');
+    expect(html).toContain('>Schedule</td>');
+    expect(html).toContain('>Backend</td>');
+    expect(html).toContain(`<a href="${BRAND}/oncall" style="display:inline-block;`);
+    expect(html).toContain(`<a href="${BRAND}/profile"`);
+    expect(sent[0]?.text).toContain(`Open on-call: ${BRAND}/oncall`);
   });
 
   it('mails the digest to an address of the channel, in Russian', async () => {

@@ -10,6 +10,14 @@ export const LEGAL_CONTACT = 'contact@dozor.run';
 /** The date the current text took effect, ISO (for the time element) and as printed. */
 export const LEGAL_EFFECTIVE = '2027-01-01';
 
+function effectiveDate(locale: 'ru-RU' | 'en-GB'): string {
+  const format = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  return format.formatToParts(new Date(LEGAL_EFFECTIVE))
+    .filter(({ type }) => type !== 'literal')
+    .map(({ value }) => value)
+    .join(' ');
+}
+
 export type LegalBlock =
   | { readonly kind: 'p'; readonly text: Localized }
   | { readonly kind: 'dl'; readonly rows: readonly { readonly term: Localized; readonly value: Localized }[] };
@@ -31,7 +39,7 @@ const p = (ru: string, en: string): LegalBlock => ({ kind: 'p', text: text(ru, e
 const row = (termRu: string, termEn: string, valueRu: string, valueEn: string) => ({ term: text(termRu, termEn), value: text(valueRu, valueEn) });
 
 export const legalUi = {
-  draft: text('Черновик, действует с 1 января 2027', 'Draft, effective 1 January 2027'),
+  draft: text(`Черновик, действует с ${effectiveDate('ru-RU')}`, `Draft, effective ${effectiveDate('en-GB')}`),
   nav: text('Правовые документы', 'Legal documents'),
   contents: text('Содержание', 'Contents'),
   links: {
@@ -84,8 +92,8 @@ export const legal: Record<LegalDoc, LegalPageText> = {
         title: text('Где хранятся данные', 'Where data is stored'),
         body: [
           p(
-            'Сервер dozor.run находится во Франкфурте (Германия). На нём же хранятся база данных и её резервные копии. Запросы к сайтам Dozor проходят через Cloudflare, см. раздел о сторонних сервисах.',
-            'The dozor.run server is in Frankfurt, Germany. The database and its backups are kept on the same server. Requests to the Dozor sites pass through Cloudflare, see the section on third-party services.',
+            'Сервер dozor.run находится во Франкфурте (Германия). На этом сервере хранятся база данных и локальные резервные копии. Каждые 30 минут резервные копии базы также копируются в закрытый бакет Cloudflare R2, где хранятся 14 дней. Запросы к сайтам Dozor проходят через Cloudflare, см. раздел о сторонних сервисах.',
+            'The dozor.run server is in Frankfurt, Germany. The server hosts the database and local backups. Every 30 minutes, database backups are also copied to a private Cloudflare R2 bucket, where they are kept for 14 days. Requests to the Dozor sites pass through Cloudflare, see the section on third-party services.',
           ),
         ],
       },
@@ -139,8 +147,8 @@ export const legal: Record<LegalDoc, LegalPageText> = {
               row(
                 'Результаты проверок и поминутные агрегаты',
                 'Check results and per-minute aggregates',
-                '30 дней; последние 60 раундов каждой проверки в каждом окружении хранятся, пока существует проверка',
-                '30 days; the last 60 rounds of each check in each environment are kept while the check exists',
+                '30 дней. После этого остаются только вердикты последних 60 раундов каждой проверки в каждом окружении, пока существует проверка',
+                '30 days. After that, only the verdicts of the last 60 rounds of each check in each environment are retained for as long as the check exists',
               ),
               row('Почасовые и суточные агрегаты для графиков и доступности', 'Hourly and daily aggregates for charts and availability', '400 дней', '400 days'),
               row(
@@ -172,8 +180,8 @@ export const legal: Record<LegalDoc, LegalPageText> = {
               row(
                 'Резервные копии базы',
                 'Database backups',
-                'раз в сутки, каждая хранится около двух недель (до 16 дней)',
-                'daily, each kept for about two weeks (up to 16 days)',
+                'На сервере — раз в сутки, хранение около двух недель (до 16 дней при успешном ежедневном копировании). В закрытый бакет Cloudflare R2 копии отправляются каждые 30 минут и хранятся там 14 дней',
+                'Local backups are made daily and kept for about two weeks (up to 16 days if daily backups succeed). Backups are copied to a private Cloudflare R2 bucket every 30 minutes and kept there for 14 days',
               ),
               row('Журнал оператора облака', 'Cloud operator log', 'без срока', 'no time limit'),
             ],
@@ -193,8 +201,8 @@ export const legal: Record<LegalDoc, LegalPageText> = {
             'You cannot delete a company or an account in the service yet. To have them deleted, write to {contact} from the account email address. Deleted data remains in backups until they expire.',
           ),
           p(
-            'Владелец компании может выгрузить в настройках компании архив с её конфигурацией и журналом действий: компания и её настройки, окружения, участники, приглашения, токены API без хешей, агенты, подтверждения доменов, сервисы с окружениями и зависимостями, проверки, только названия секретов и журнал действий. Размер выгрузки ограничен 64 МБ. Инциденты, постмортемы, дежурства, каналы уведомлений, статус-страницы, подписчики и результаты проверок в неё не входят.',
-            'The company owner can download an archive with its configuration and activity log in the company settings: the company and its settings, environments, members, invitations, API tokens without hashes, agents, domain verifications, services with their environments and dependencies, checks, secret names only, and the activity log. The export is limited to 64 MB. Incidents, postmortems, on-call schedules, notification channels, status pages, subscribers and check results are not included.',
+            'Владелец компании может выгрузить в настройках компании архив с её конфигурацией и журналом действий: компания и её настройки, окружения, участники, приглашения, токены API без хешей, агенты, подтверждения доменов, сервисы с окружениями и зависимостями, проверки, только названия секретов и журнал действий. Размер выгрузки ограничен 64 МБ. Остальные данные в выгрузку не входят.',
+            'The company owner can download an archive with its configuration and activity log in the company settings: the company and its settings, environments, members, invitations, API tokens without hashes, agents, domain verifications, services with their environments and dependencies, checks, secret names only, and the activity log. The export is limited to 64 MB. No other data is exported.',
           ),
         ],
       },
@@ -241,8 +249,8 @@ export const legal: Record<LegalDoc, LegalPageText> = {
         title: text('Cookie и хранилище браузера', 'Cookies and browser storage'),
         body: [
           p(
-            'Панель ставит один cookie сеанса (HttpOnly, Secure, SameSite=Lax) и временный cookie на время входа через GitHub или Google. В браузере она запоминает тему, язык, выбранную компанию и настройки интерфейса, а на время регистрации — введённую почту до ввода кода подтверждения (в хранилище вкладки, не дольше, чем открыта вкладка).',
-            'The dashboard sets one session cookie (HttpOnly, Secure, SameSite=Lax) and a temporary cookie while you sign in with GitHub or Google. In the browser it remembers the theme, language, selected company and interface preferences, and during sign-up the email address you entered until you enter the confirmation code (in the tab’s session storage, no longer than the tab stays open).',
+            'Панель ставит один cookie сеанса (HttpOnly, Secure, SameSite=Lax) и временный cookie на время входа через GitHub или Google. В браузере она запоминает тему, язык, выбранную компанию и настройки интерфейса. В хранилище вкладки (sessionStorage) панель временно сохраняет адрес почты при регистрации и входе по коду, а при входе через GitHub или Google — отметку о начале входа через OAuth.',
+            'The dashboard sets one session cookie (HttpOnly, Secure, SameSite=Lax) and a temporary cookie while you sign in with GitHub or Google. In the browser it remembers the theme, language, selected company and interface preferences. In the tab’s sessionStorage, the dashboard temporarily stores your email address during sign-up and code-based sign-in, and an OAuth sign-in marker when you sign in with GitHub or Google.',
           ),
           p(
             'Код этого сайта cookie не ставит и запоминает только выбранную тему. Код Dozor не содержит рекламы, счётчиков посещений и сторонних трекеров. Cloudflare, через который проходят запросы, может ставить свои технические cookie.',
@@ -269,8 +277,8 @@ export const legal: Record<LegalDoc, LegalPageText> = {
             'You can install Dozor on your own server. Then the data stays only there, and whoever installed and operates that installation is responsible for it. The installation sends no data to the author of Dozor.',
           ),
           p(
-            'Почту, push-уведомления, Telegram, ИИ и DNS-серверы подключает администратор установки. Провайдер ИИ зависит от региона, заданного при установке: YandexGPT (Yandex Cloud) для ru, Claude (Anthropic) для eu; без ключей провайдера ИИ выключен. Эта политика описывает только облако dozor.run.',
-            'Email, push notifications, Telegram, AI and DNS servers are configured by the administrator of the installation. The AI provider depends on the region set for the installation: YandexGPT (Yandex Cloud) for ru, Claude (Anthropic) for eu; without provider keys AI is off. This policy covers only the dozor.run cloud.',
+            'Почту, push-уведомления, Telegram, ИИ и DNS-серверы подключает администратор установки. Провайдер ИИ зависит от региона компании: YandexGPT (Yandex Cloud) для ru, Claude (Anthropic) для eu. Для Claude администратор может задать другой адрес API через ANTHROPIC_BASE_URL. Без ключей провайдера ИИ выключен. Эта политика описывает только облако dozor.run.',
+            'Email, push notifications, Telegram, AI and DNS servers are configured by the administrator of the installation. The AI provider depends on the company’s region: YandexGPT (Yandex Cloud) for ru, Claude (Anthropic) for eu. For Claude, the administrator can specify a different API endpoint using ANTHROPIC_BASE_URL. Without provider keys, AI is off. This policy covers only the dozor.run cloud.',
           ),
         ],
       },

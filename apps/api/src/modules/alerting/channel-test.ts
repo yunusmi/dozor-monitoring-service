@@ -36,7 +36,7 @@ import {
   runHttpCheck,
   systemClock,
 } from '@dozor/checkers/cloud';
-import { brandedHtml, brandedTextHtml, textToHtml } from '@dozor/mailer/layout';
+import { type MailContent, renderMail, textParts, textToHtml } from '@dozor/mailer/layout';
 import type { ProbeCaps } from '../../app/index.ts';
 import { authSettingsFromEnv } from '../auth/settings.ts';
 import { cloudProbeSettings } from '../checks/probe.ts';
@@ -268,18 +268,25 @@ export function renderTestPreview(source: string): string | null {
 const MAX_HTML_BYTES = 100_000;
 
 /**
- * T-492: the HTML part of the test mail, the way the worker builds a real alert mail whose channel has no tenant template (worker
- * notifier/email alertHtml: the text as escaped paragraphs inside the Dozor layout of @dozor/mailer, T-485), so the test shows what an
- * alert looks like. Without an event, undefined
- * without a usable origin: the mail is plain text only.
+ * T-492, T-557: the HTML part of the test mail in the one layout of every mail (renderMail of @dozor/mailer, design_handoffs/dozor-next
+ * mails/): the mark, the heading, the paragraphs of the text, and the rendered template of the chosen event under them (the way a real
+ * alert carries a tenant template), so the test shows what an alert looks like. Without an event, undefined without a usable origin:
+ * the mail is plain text only. With an event and no usable origin, the text and the preview go as bare HTML, as before.
  */
 export function testMailHtml(brandOrigin: string | null, preview?: string): string | undefined {
-  if (preview !== undefined) {
-    // The test notice stays visible even if the branding is unavailable. Only core-rendered HTML may follow it.
-    const bodyHtml = textToHtml(EMAIL_TEST_TEXT.text) + preview;
-    return brandedHtml({ origin: brandOrigin, lang: 'ru', title: EMAIL_TEST_TEXT.subject, bodyHtml, maxBytes: MAX_HTML_BYTES }) ?? bodyHtml;
-  }
-  return brandedTextHtml({ origin: brandOrigin, lang: 'ru', title: EMAIL_TEST_TEXT.subject, text: EMAIL_TEST_TEXT.text, maxBytes: MAX_HTML_BYTES });
+  const content: MailContent = {
+    lang: 'ru',
+    subject: EMAIL_TEST_TEXT.subject,
+    preheader: 'Если вы его получили, канал работает',
+    heading: 'Тестовое письмо',
+    lead: textParts(EMAIL_TEST_TEXT.text).lead,
+    // only core-rendered HTML (renderTestPreview) goes in as it is
+    ...(preview === undefined ? {} : { bodyHtml: preview }),
+  };
+  const html = renderMail(content, { origin: brandOrigin, maxBytes: MAX_HTML_BYTES });
+  if (html !== null) return html;
+  // The test notice stays visible even without the layout.
+  return preview === undefined ? undefined : textToHtml(EMAIL_TEST_TEXT.text) + preview;
 }
 
 /**

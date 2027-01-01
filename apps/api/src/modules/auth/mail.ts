@@ -3,7 +3,7 @@
 // (no account enumeration, the time of the SMTP dialogue is not part of the answer). A failure is logged with its code only; the
 // address, the code and the link never reach a log.
 import { randomUUID } from 'node:crypto';
-import { brandedTextHtml } from '@dozor/mailer/layout';
+import { type MailContent, renderMail } from '@dozor/mailer/layout';
 import { isPlainAddress, MailerError } from '@dozor/mailer/mailer';
 import type { Logger } from '../../app/index.ts';
 import type { SmtpTransport } from '../mail/mailer.ts';
@@ -53,13 +53,60 @@ export function renderAuthMail(mail: AuthMail): { subject: string; text: string 
 /** The largest HTML part of a sign-in mail (the body limit of the process mailer, mail/mailer.ts mailerConfig). */
 const MAX_HTML_BYTES = 100_000;
 
+/** The words of the HTML part (design_handoffs/dozor-next/mails code and reset); the text part stays renderAuthMail's. */
+function authContent(mail: AuthMail): MailContent {
+  const ru = mail.locale === 'ru';
+  const { subject, text } = renderAuthMail(mail);
+  const base = { lang: mail.locale, subject };
+  switch (mail.kind) {
+    case 'verify_code':
+      return {
+        ...base,
+        preheader: ru ? 'Работает 15 минут. Никому его не говорите' : 'Works for 15 minutes. Do not share it',
+        heading: ru ? 'Ваш код' : 'Your code',
+        lead: [ru ? 'Введите его на странице, где вы регистрируетесь' : 'Enter it on the page where you are signing up'],
+        code: mail.code,
+        footer: [ru ? 'Код работает 15 минут. Не регистрировались? Просто удалите письмо' : 'The code works for 15 minutes. Did not sign up? Just delete the email'],
+      };
+    case 'password_reset':
+      return {
+        ...base,
+        preheader: ru ? 'Работает один час' : 'Works for one hour',
+        heading: ru ? 'Придумайте новый пароль' : 'Set a new password',
+        lead: [
+          ru ? 'Старый пароль перестанет работать, а на других устройствах нужно будет войти заново' : 'The old password will stop working, and you will need to sign in again on other devices',
+          // without PUBLIC_URL there is no link: the token itself, as in the text part
+          ...(mail.resetUrl === null ? [ru ? `Код для сброса: ${mail.token}` : `Reset token: ${mail.token}`] : []),
+        ],
+        button: { label: ru ? 'Задать новый пароль' : 'Set a new password', href: mail.resetUrl },
+        footer: [ru ? 'Ссылка работает один час. Не просили? Ничего не делайте, пароль останется прежним' : 'The link works for one hour. Did not ask? Do nothing, the password stays the same'],
+      };
+    case 'signup_existing':
+      return {
+        ...base,
+        preheader: ru ? 'Аккаунт с этим адресом уже есть' : 'An account already uses this address',
+        heading: subject,
+        lead: [
+          ru
+            ? 'Кто-то пытался зарегистрироваться в Dozor с этим адресом, но аккаунт с ним уже есть. Если это были вы, просто войдите'
+            : 'Someone tried to sign up for Dozor with this address, but an account already uses it. If it was you, just sign in',
+        ],
+        button: { label: ru ? 'Восстановить пароль' : 'Reset the password', href: mail.resetUrl },
+        footer: [ru ? 'Если это были не вы, ничего делать не нужно' : 'If it was not you, no action is needed'],
+      };
+    case 'password_changed':
+      return { ...base, preheader: text, heading: subject, lead: [text] };
+    default:
+      return { ...base, heading: subject };
+  }
+}
+
 /**
- * T-485: the HTML part of a mail, its text (renderAuthMail, unchanged) as escaped paragraphs in the Dozor layout with the brand images
- * on `brandOrigin`; undefined without a usable origin (the mail is plain text only).
+ * The HTML part of a mail in the layout of mails/ (T-557; T-485 before): the mark on `brandOrigin`, the heading, the code or the one
+ * button, why it came; undefined without a usable origin (the mail is plain text only). The text part (renderAuthMail) is unchanged.
  */
 export function renderAuthHtml(mail: AuthMail, brandOrigin: string | null): string | undefined {
-  const { subject, text } = renderAuthMail(mail);
-  return brandedTextHtml({ origin: brandOrigin, lang: mail.locale, title: subject, text, maxBytes: MAX_HTML_BYTES });
+  return renderMail(authContent(mail), { origin: brandOrigin, maxBytes: MAX_HTML_BYTES }) ?? undefined;
 }
 
 /** A sender that also tells when a send has settled: the send slots of mail-gate.ts count with it (T-434). */

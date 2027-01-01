@@ -5,7 +5,7 @@
 // no longer a member of the company gets nothing. Texts are built-in only (no tenant template exists for these messages).
 import { digestTexts, shiftReminderTexts, sloBurnTexts } from '../digest/render.ts';
 import type { Notice, NoticeAbout } from '../core/payload.ts';
-import { swapNoticeTexts } from '../core/render.ts';
+import { swapNoticeTexts, type TextLocale, textLocaleOf } from '../core/render.ts';
 import type { Query } from '../core/rows.ts';
 
 export interface NoticeTexts {
@@ -19,6 +19,8 @@ export interface NoticeTexts {
   readonly event: string;
   /** A burn alert is critical; every other notice is an ordinary message. */
   readonly severity: 'warning' | 'critical';
+  /** T-557: the language of the texts (the recipient's; a company channel: Russian), for the words around them in a mail. */
+  readonly locale?: TextLocale;
 }
 
 export type NoticeTextsResult = NoticeTexts | { readonly status: 'cancel'; readonly reason: string };
@@ -66,7 +68,8 @@ export async function noticeTexts(query: Query, orgId: string, notice: Notice): 
     locale = undefined;
     timeZone = await orgTimeZone(query, orgId);
   }
-  return textsOf(query, orgId, notice.about, { locale, timeZone });
+  const texts = await textsOf(query, orgId, notice.about, { locale, timeZone });
+  return texts.status === 'send' ? { ...texts, locale: textLocaleOf(locale) } : texts;
 }
 
 /** Subject, body and text from built-in texts whose first line is the subject (swap, reminder, burn). */

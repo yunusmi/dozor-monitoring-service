@@ -344,17 +344,3 @@ describe('T-261: swap requests: every status, decline, cancel, my requests', () 
     expect(z.safeParse(meSwapRequests.response, { items: [swap] }).success).toBe(false);
   });
 });
-
-describe('integrations of G4 (T-311, no server yet)', () => {
-  it('one item per known integration, a bounded history; unknown keys refused on the way in', async () => {
-    const { IntegrationsRequest, IntegrationsResponse } = await import('../alerting/index.ts');
-    const ok = { items: [{ id: 'prometheus', enabled: true }, { id: 'github', enabled: false }], alert_history_days: 30 };
-    expect(IntegrationsRequest.safeParse(ok).success).toBe(true);
-    expect(IntegrationsRequest.safeParse({ ...ok, items: [{ id: 'grafana', enabled: true }, { id: 'grafana', enabled: false }] }).success).toBe(false);
-    expect(IntegrationsRequest.safeParse({ ...ok, items: [{ id: 'datadog', enabled: true }] }).success).toBe(false);
-    expect(IntegrationsRequest.safeParse({ ...ok, alert_history_days: 0 }).success).toBe(false);
-    expect(IntegrationsRequest.safeParse({ ...ok, alert_history_days: 3651 }).success).toBe(false);
-    expect(IntegrationsRequest.safeParse({ ...ok, extra: 1 }).success).toBe(false);
-    expect(IntegrationsResponse.safeParse({ ...ok, extra: 1 }).success).toBe(true);
-  });
-});

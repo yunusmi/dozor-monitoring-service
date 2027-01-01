@@ -1,5 +1,5 @@
-// T-167: G2, G3, G4 and N5 through the real client against the contract (features/services/wire.test-utils.ts) and the API as it is
-// served (apps/api/src/modules/alerting: rules, documents and channels controllers; /integrations is in the contract but not served).
+// T-167: G2, G3 and N5 through the real client against the contract (features/services/wire.test-utils.ts) and the API as it is
+// served (apps/api/src/modules/alerting: rules, documents and channels controllers). G4 reads nothing from the API since its switches went away (T-509).
 import { endpoints as alertingEndpoints } from '@dozor/contracts/alerting';
 import { endpoints as channelEndpoints } from '@dozor/contracts/channels';
 import { ErrorResponse } from '@dozor/contracts/common';
@@ -145,11 +145,5 @@ describe('the alerting screens speak the contract', () => {
   it('G3 (T-433): a 503 of a server without the shared bot is read by its code', async () => {
     const { source } = open(() => ({ status: 503, error: { code: 'unavailable', message: 'the shared Telegram bot is not configured on this server' } }));
     await expect(source.issueChatProof('00000000-0000-4000-8000-000000000002', signal())).rejects.toMatchObject({ code: 'unavailable', status: 503 });
-  });
-
-  it('G4: the API does not serve /integrations yet (Q-122): a GET is 404 not_found', async () => {
-    const { source, calls } = open(() => ({ status: 404, error: { code: 'not_found', message: 'no such endpoint' } }));
-    await expect(source.getIntegrations(signal())).rejects.toMatchObject({ code: 'not_found', status: 404 });
-    expect(calls.map((c) => c.endpoint)).toEqual(['integrations.get']);
   });
 });

@@ -3,7 +3,7 @@ import { parseRules, rulesBodyIsValid } from './contract';
 import { fakeRules } from './fake';
 import { buildPreview, checkBody, insertVariable, lineColumn, nodesText, toPreviewNodes, MAX_TEMPLATE_LENGTH, PREVIEW_LIMIT, PREVIEW_MAX_VALUE, SAMPLE_CONTEXT } from './preview';
 import { buildRequest, buildRuleSet, formatNumber, unknownKindCount, canSave, checkDraft, draftFromRules, parseDecimal, parseInteger, sameDraft, type RulesDraft } from './rules';
-import { hostOf, parseChannelList, parseIntegrations } from './source';
+import { hostOf, parseChannelList } from './source';
 
 const rules = fakeRules();
 const base = draftFromRules(rules.defaults);
@@ -182,11 +182,6 @@ describe('source parsing', () => {
     expect(JSON.stringify(ok)).not.toContain('SECRET');
   });
 
-  it('integrations: malformed answers are errors', () => {
-    expect(() => parseIntegrations({ items: [{ id: 'x' }], alert_history_days: 30 })).toThrow();
-    expect(() => parseIntegrations({ items: [], alert_history_days: 0 })).toThrow();
-    expect(parseIntegrations({ items: [{ id: 'github', enabled: true }], alert_history_days: 30 }).alertHistoryDays).toBe(30);
-  });
 });
 
 describe('the feature never writes markup into the page', () => {

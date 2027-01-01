@@ -302,7 +302,7 @@
 | T-550 | [DZ-34] Web: agents explained, a three step connection that sees the agent come online, an agent page. Spec: design_handoffs/dozor-next/AGENTS.md | frontend | T-549 | ⬜ TODO |  |  |
 | T-551 | [DZ-35] Opening loader: new ending, the mark flies into the header or the whole screen fades, the circle is removed. Spec: design_handoffs/dozor-next/LOADER_ENDING.md | frontend |  | ⬜ TODO |  |  |
 | T-552 | [DZ-36] Web: the new check form in plain words, refusals with a button that fixes them, domain confirmation. Spec: design_handoffs/dozor-next/CHECK_FORM.md | frontend | T-546 | ⬜ TODO |  |  |
-| T-553 | [DZ-37] API: what the services list and page need in one request: certificate days, usual response time, reason and who took it. Spec: design_handoffs/dozor-next/SERVICES.md | backend |  | ⬜ TODO |  |  |
+| T-553 | [DZ-37] API: what the services list and page need in one request: certificate days, usual response time, reason and who took it. Spec: design_handoffs/dozor-next/SERVICES.md | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-554 | [DZ-38] Web: services list with broken ones first, the service page with six tabs, one field to add a service, shared hints. Spec: design_handoffs/dozor-next/SERVICES.md | frontend | T-552, T-553 | ⬜ TODO |  |  |
 | T-555 | [DZ-39] Where a failure is seen from: the last results per location with a verdict in words. Spec: design_handoffs/dozor-next/CAUSE.md | frontend | T-546, T-550, T-554 | ⬜ TODO |  |  |
 | T-556 | [DZ-40] Outage rehearsal and an incident that shows its cause first. Spec: design_handoffs/dozor-next/CAUSE.md | frontend | T-547, T-554, T-555 | ⬜ TODO |  |  |

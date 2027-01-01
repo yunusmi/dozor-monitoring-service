@@ -21138,7 +21138,7 @@
         "apps/api/src/modules/services/**",
         "packages/contracts/src/orgs/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the list needs one request, no request per row",
         "certificate days and usual response time are added to the overview",
@@ -21150,8 +21150,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2027-01-01T20:11:46.935Z"
     },
     {
       "id": "T-554",

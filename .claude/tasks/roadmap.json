@@ -20642,7 +20642,16 @@
         "apps/web/src/features/states/**",
         "apps/web/src/app/router/**",
         "apps/web/src/main.tsx",
-        "apps/web/src/features/auth/**"
+        "apps/web/src/features/auth/**",
+        "apps/web/src/app/features/registry.real.test.ts",
+        "apps/web/src/app/shell/shell.test.tsx",
+        "apps/web/src/app/shell/round2.test.tsx",
+        "apps/web/src/app/shell/round3.test.tsx",
+        "apps/web/src/app/shell/scope.test.tsx",
+        "apps/web/src/features/postmortem/postmortem.test.tsx",
+        "apps/web/src/features/services/services.test.tsx",
+        "packages/ui/src/kit.test.tsx",
+        "apps/web/src/App.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -20884,9 +20893,11 @@
         "apps/worker/src/domains/**",
         "apps/worker/src/amqp/**",
         "apps/worker/src/integration/**",
-        "apps/worker/src/worker.ts"
+        "apps/worker/src/worker.ts",
+        "infra/prod/compose.yml",
+        "apps/worker/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a test on the whole engine (queue and database) first reproduces the hel wait: a fra+hel check waits to the round deadline and never gets an ok round",
         "the engine never waits for a location that is not in the installation list of working locations (server setting); old checks with hel/msk work without a data change",
@@ -21348,7 +21359,8 @@
         "new checks use the working locations by default in the form, onboarding and import",
         "a check with a location that has no probe is refused with the reason",
         "outage and recovery on one location, a second location lost during an outage, a location added later",
-        "the migration of old checks is ready and is not applied to production without the owner's yes"
+        "the migration of old checks is ready and is not applied to production without the owner's yes",
+        "found during T-546: a check whose min_locations is the column default 2 falls back to the company rule (default 2); with only fra working such a check never confirms a failure. The migration and the save path must clamp min_locations to the number of working locations; production read-only count first (owner runs the query)"
       ],
       "blockers": [],
       "retries": 0,

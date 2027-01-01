@@ -12,6 +12,8 @@ const LANDING_PAGES = ['', 'privacy', 'terms'];
 const LANGS = ['', 'en'];
 const SHARED_DIRS = ['_astro'];
 const SHARED_FILES = ['favicon.ico', 'apple-touch-icon.png', 'og-image-1200x630.png'];
+// Root files only the landing uses (T-510: the author's photo)
+const LANDING_FILES = ['yunus-ashyrov-600.jpg', 'yunus-ashyrov-600.webp'];
 
 const dist = resolve(process.argv[3] ?? fileURLToPath(new URL('../../../apps/site/dist/', import.meta.url)));
 const target = process.argv[2];
@@ -28,7 +30,7 @@ const placed = new Set(['index.html', 'docs', ...LANDING_PAGES.filter(Boolean)])
 const shared = new Set([...SHARED_DIRS, ...SHARED_FILES]);
 for (const lang of LANGS) {
   for (const entry of readdirSync(join(dist, lang))) {
-    if (placed.has(entry) || (lang === '' && (entry === 'en' || shared.has(entry)))) continue;
+    if (placed.has(entry) || (lang === '' && (entry === 'en' || shared.has(entry) || LANDING_FILES.includes(entry)))) continue;
     throw new Error('No host for ' + join(lang, entry) + ': place it in infra/prod/site/split.mjs and verify.mjs');
   }
 }
@@ -42,6 +44,7 @@ for (const host of ['dozor.run', 'docs.dozor.run']) {
   }
   for (const lang of LANGS) {
     if (host === 'dozor.run') {
+      if (lang === '') for (const file of LANDING_FILES) if (existsSync(join(dist, file))) cpSync(join(dist, file), join(base, file));
       for (const name of LANDING_PAGES) {
         mkdirSync(join(base, lang, name), { recursive: true });
         cpSync(join(dist, page(lang, name)), join(base, page(lang, name)));

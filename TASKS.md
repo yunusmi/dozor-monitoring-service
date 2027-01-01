@@ -295,7 +295,7 @@
 | T-526 | [DZ-21] Web: move from an own monitoring by pasting an .env (mockup U6). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend | T-514 | ⬜ TODO |  |  |
 | T-527 | [DZ-22] Status: a friendly root of status.dozor.run. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend |  | ⬜ TODO |  |  |
 | T-529 | Signup email hint you@company.ru -> company.io (found during T-510; owner package: no .ru zone in examples) | frontend |  | ⬜ TODO |  |  |
-| T-530 | All checks table scrolls horizontally on a phone (found during T-506 by Codex): apps/web/src/features/checks/checks.css:96 | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-530 | All checks table scrolls horizontally on a phone (found during T-506 by Codex): apps/web/src/features/checks/checks.css:96 | frontend |  | 🔍 IN_REVIEW |  |  |
 | T-531 | Cloud region label says Russia for the Frankfurt server (found during T-511 review): released images default DOZOR_REGIONS to ru (infra/prod/environment.example:18-19), so companies of dozor.run show… | backend |  | ⬜ TODO |  |  |
 | T-532 | Incidents list: the row link overlay (.inc-link::after) covers the header Analytics link, so Resolved/All cannot be clicked (found during T-501; fix ships in the T-501 branch, incidents.css) | frontend | T-501 | ⬜ TODO |  |  |
 | T-533 | Offsite copies of the Dozor database backups: dozor-backup-1 writes only to /opt/dozor/infra/prod/backups on the same server; infra-backup-sync (server-infra, mc to the bucket) syncs only server-infr… | backend |  | ⬜ TODO |  | owner: start only on the owner's command; server-infra change needs the owner yes |

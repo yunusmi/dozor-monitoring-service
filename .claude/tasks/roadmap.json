@@ -20241,7 +20241,7 @@
       "owns": [
         "apps/web/src/features/checks/checks.css"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no horizontal scroll of the page at 390 and 360 px on /settings/checks (the table adapts or scrolls inside its own container with a visible affordance)",
         "desktop layout unchanged",

@@ -10,7 +10,6 @@ import {
   type AlertingSource,
   type ChannelView,
   type ChatType,
-  type IntegrationsRecord,
   type RouteEntry,
   type SecretOption,
 } from './source';
@@ -122,15 +121,6 @@ export function createFakeAlertingSource(options: FakeOptions = {}): FakeAlertin
   ];
   let digest = parseDigest({ enabled: true, time: '09:00', timezone: 'Europe/Moscow', sections: ['services', 'infrastructure', 'ssl', 'alerts'] });
   const templates = new Map<string, string>();
-  let integrations: IntegrationsRecord = {
-    items: [
-      { id: 'prometheus', enabled: true },
-      { id: 'grafana', enabled: true },
-      { id: 'opentelemetry', enabled: false },
-      { id: 'github', enabled: false },
-    ],
-    alertHistoryDays: 30,
-  };
   const later = async <T>(value: T): Promise<T> => {
     if (options.delayMs !== undefined && options.delayMs > 0) await new Promise((r) => setTimeout(r, options.delayMs));
     return structuredClone(value);
@@ -286,11 +276,6 @@ export function createFakeAlertingSource(options: FakeOptions = {}): FakeAlertin
       const parsed = parseTemplate({ event, channel, body, updated_at: '2026-12-03T00:00:00Z' });
       if (parsed === null) throw new TypeError('fake: the template does not match the contract');
       return later(parsed);
-    },
-    getIntegrations: () => later(integrations),
-    putIntegrations: async (next) => {
-      integrations = next;
-      return later(integrations);
     },
   };
 }

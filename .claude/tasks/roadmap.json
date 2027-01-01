@@ -19599,7 +19599,15 @@
         "apps/web/src/features/alerting/IntegrationsPage.tsx",
         "apps/web/src/features/alerting/source.ts",
         "apps/web/src/features/alerting/fake.ts",
-        "packages/contracts/src/alerting/**"
+        "packages/contracts/src/alerting/**",
+        "packages/contracts/src/endpoint-table.ts",
+        "packages/contracts/src/*.test.ts",
+        "packages/openapi/**",
+        "apps/web/src/features/alerting/*.test.tsx",
+        "apps/web/src/features/alerting/*.test.ts",
+        "apps/web/src/features/alerting/harness.test-utils.tsx",
+        "apps/web/src/features/alerting/messages.ts",
+        "apps/web/src/features/services/services.test.tsx"
       ],
       "status": "TODO",
       "acceptance": [

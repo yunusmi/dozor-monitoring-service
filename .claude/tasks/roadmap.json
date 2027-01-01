@@ -19374,7 +19374,7 @@
         "e2e/README.md",
         "infra/prod/demo/smoke.mjs"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "the public demo build loads the real feature loaders with their fake sources through one build-time flag set only by public-demo.ts",
         "every menu item of the mockups shows its real screen with sample data, no 'Раздел появится позже' left (search and states included or explained)",
@@ -19384,12 +19384,21 @@
         "Playwright pass over every menu item of the demo build in ru and en (qa-live), console clean",
         "rollout to demo.dozor.run only with the owner's yes"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "gate --base main green on the branch; prod build 0 fake chunks, budget plugin passed (vite reports 200.1 kB, same as main); demo build initial JS 204.1 kB, CSS 9.0 kB, 31 fake chunks; infra/prod/demo/smoke.mjs 0 network requests; e2e/demo/menu.mjs 82 pages ru+en, 0 problems"
+      ],
+      "review": "independent reviewer APPROVE 2027-01-01, 6 minors in docs/MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-31T16:34:49.106Z"
+      "claimedAt": "2026-12-31T16:34:49.106Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate ran green on the branch before the merge",
+        "review": "independent reviewer APPROVE 2027-01-01, 6 minors in docs/MINORS.md",
+        "skipped": [],
+        "at": "2027-01-01T16:28:56.915Z"
+      }
     },
     {
       "id": "T-502",
@@ -20332,17 +20341,26 @@
       "owns": [
         "apps/web/src/features/incidents/incidents.css"
       ],
-      "status": "TODO",
+      "status": "VERIFIED",
       "acceptance": [
         "header links clickable over the list",
         "covered by the T-501 review"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "shipped in the T-501 merge"
+      ],
+      "review": "reviewed with T-501: .inc-link::after no longer covers the header Analytics link",
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "verification": {
+        "gate": null,
+        "waived": "shipped with T-501",
+        "review": "reviewed with T-501: .inc-link::after no longer covers the header Analytics link",
+        "skipped": [],
+        "at": "2027-01-01T16:29:00.670Z"
+      }
     },
     {
       "id": "T-533",

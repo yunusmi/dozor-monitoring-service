@@ -487,3 +487,11 @@ Each item: task it came from, where, what. Strike through when done.
 - T-527: root.test.ts renders through the Astro container, so CSP and cache-control of / are not asserted.
 - T-543: owner question, where the R2 bucket is located (the privacy text names only Frankfurt for storage).
 - T-544: App.test.tsx:88 compares only labels.slice(0, 6); an extra menu item would not fail it (outside T-544 owns).
+
+## T-501 (review 2027-01-01)
+- overview/fake.ts:96-168 and search/fake.ts:37-61 (demo sources) have no unit tests; only e2e/demo/menu.mjs, outside the gate.
+- overview/fake.ts:88 copies STATES instead of SERVICE_STATES from contracts.
+- public-demo.test.ts:151-161 checks static.tsx by source substrings.
+- search/useSearchSource.ts:6 comment says loaded on first search; it loads on mount.
+- public-demo.ts has no budgetPlugin; demo budgets are only in the task evidence.
+- padelapp left in environments.test.tsx, onboarding.test.tsx, onboarding/rules.test.ts.

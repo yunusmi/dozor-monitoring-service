@@ -1,7 +1,7 @@
 import { Button, ButtonLink } from '@dozor/ui/button';
 import { ERROR_PAGE_CODE, ERROR_PAGE_CONTACT, ERROR_PAGE_TEXTS, ErrorPage, formatCountdown, parseRetryAfter, type ErrorPageKind } from '@dozor/ui/error-page';
 import { useRouter, useRouterState } from '@tanstack/react-router';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ApiError } from '../../app/api/errors';
 import { useI18n } from '../../app/i18n/context';
 import { defineMessages } from '../../app/i18n/messages';
@@ -52,6 +52,42 @@ function useSignInHref(): string | null {
   return next === null || next === login.path || next.startsWith(`${login.path}?`) ? login.path : `${login.path}?next=${encodeURIComponent(next)}`;
 }
 
+/**
+ * The 500 page of the whole window when the router itself went down (App.tsx): no router, no session, no menu. "Повторить" reloads the
+ * page; the tab title is set here, the router's title hook is gone with the router.
+ */
+export function CrashScreen() {
+  const t = pageMessages.useT();
+  const { locale, setLocale } = useI18n();
+  const tab = t('tabServer');
+  useEffect(() => { document.title = `${tab} · Dozor`; }, [tab]);
+  const other = locale === 'ru' ? 'en' : 'ru';
+  return (
+    <main className="app-bare" id="main" tabIndex={-1}>
+      <ErrorPage
+        kind="server"
+        title={t('serverTitle')}
+        text={t('serverText')}
+        actions={
+          <>
+            <Button variant="primary" onClick={() => { window.location.reload(); }}>{t('actionRetry')}</Button>
+            <ButtonLink variant="secondary" href={`mailto:${ERROR_PAGE_CONTACT}`}>{t('actionContact')}</ButtonLink>
+          </>
+        }
+        placement="screen"
+        headingLevel={1}
+        footStart={t('errorCode', { code: 500 })}
+        footEnd={<a href={`mailto:${ERROR_PAGE_CONTACT}`}>{ERROR_PAGE_CONTACT}</a>}
+        topEnd={
+          <button type="button" className="dze-lang" lang={other} onClick={() => { setLocale(other); }}>
+            {t('otherLanguage')}
+          </button>
+        }
+      />
+    </main>
+  );
+}
+
 export default function ErrorScreenOf({ kind, entity = 'page', backTo, onRetry, headingLevel, placement, error, retryAfter, until, requestNewTo }: ErrorScreenProps) {
   const t = pageMessages.useT();
   const st = messages.useT();
@@ -64,7 +100,8 @@ export default function ErrorScreenOf({ kind, entity = 'page', backTo, onRetry, 
   const where = placement ?? (inShell ? 'panel' : 'screen');
   const level = headingLevel ?? (where === 'panel' ? 2 : 1);
   const incident = kind === 'notFound' && entity === 'incident';
-  useErrorTitle(level <= 2 ? (incident ? 'tabIncidentNotFound' : TAB_TITLE[kind]) : null);
+  const tab = incident ? 'tabIncidentNotFound' : TAB_TITLE[kind];
+  useErrorTitle(level > 2 ? null : tab === 'noCompanyTitle' ? st(tab) : t(tab));
 
   const go = (href: string) => () => { void router.navigate({ href }); };
   const home = go(backTo ?? (incident ? '/incidents' : '/'));

@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, NetworkError } from '../../app/api/errors';
+import { App } from '../../app/App';
 import { defineFeature } from '../../app/features/contract';
 import { defineMessages, validateBundle } from '../../app/i18n/messages';
 import { fixtureLoaders, renderApp, snapshotWithRole, takeUnexpectedErrors } from '../../app/test/helpers';
@@ -144,6 +145,15 @@ describe('X8 error pages (ERRORS.md)', () => {
     const { pageMessages } = await import('./ErrorScreenView');
     expect(validateBundle(pageMessages)).toEqual([]);
     expect(validateBundle(messages)).toEqual([]);
+  });
+
+  it('the route titles of the bare pages are the same words as the tab titles of the shared table (a copy kept out of the first load)', async () => {
+    const { ERROR_PAGE_TAB_TEXTS } = await import('@dozor/ui/error-page');
+    for (const locale of ['ru', 'en'] as const) {
+      for (const key of ['tabOffline', 'tabMaintenance', 'tabUnavailable'] as const) {
+        expect(messages[locale][key], `${locale}.${key}`).toBe(ERROR_PAGE_TAB_TEXTS[locale][key]);
+      }
+    }
   });
 
   it('404 of an incident: its own words, "К инцидентам" leads to the list, the picture is hidden and the heading has the focus', async () => {
@@ -298,6 +308,28 @@ describe('X8 error pages (ERRORS.md)', () => {
     expect(app.router.state.location.pathname).toBe('/no/such/page');
     expect(screen.queryByRole('navigation', { name: 'Основное меню' })).toBeNull();
     await waitFor(() => { expect(document.title).toBe('Страница не найдена · Dozor'); });
+  });
+
+  it('the router itself going down is the branded 500 on the whole window: reported, no menu, "Повторить" reloads', async () => {
+    const { app } = await renderApp({ path: '/incidents', fake: { snapshot: snapshotWithRole('owner') } });
+    cleanup();
+    const reload = vi.fn();
+    vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, reload });
+    const silence = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // a router that cannot render: RouterProvider throws, the boundary of App catches it
+    const broken = {} as typeof app.router;
+    render(<App services={app.services} queryClient={app.queryClient} router={broken} realtime={null} timeZonePolicy="profile-first" strictI18n />);
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Что-то сломалось у нас' });
+    expect(screen.getByText('Вы ни при чём. Проверки и алерты работают отдельно от этой страницы. Попробуйте ещё раз')).toBeTruthy();
+    expect(screen.getByText('Ошибка 500')).toBeTruthy();
+    expect(screen.queryByRole('navigation')).toBeNull();
+    await waitFor(() => { expect(document.activeElement).toBe(heading); });
+    await waitFor(() => { expect(document.title).toBe('Ошибка сервера · Dozor'); });
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    expect(reload).toHaveBeenCalledTimes(1);
+    silence.mockRestore();
+    // the failure was reported, as every crash is
+    expect(takeUnexpectedErrors().length).toBeGreaterThan(0);
   });
 });
 

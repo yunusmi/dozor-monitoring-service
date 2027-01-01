@@ -1,6 +1,5 @@
 // Imports the app foundation by its internal paths, not through app/public: public re-exports this feature's components, and a cycle
 // through it would make the order of module evaluation matter.
-import { ERROR_PAGE_TAB_TEXTS } from '@dozor/ui/error-page/tab-texts';
 import { defineMessages } from '../../app/i18n/messages';
 
 /** X7 (empty states) and X8 (errors and degradation of Dozor itself). Texts of the mockups, Russian first. */
@@ -25,9 +24,12 @@ export const messages = defineMessages('states', {
     emptyChannelsTitle: 'Некуда отправлять алерты',
     emptyChannelsText: 'Подключите Telegram, email или приложение — иначе о сбое никто не узнает.',
     emptyChannelsCta: 'Настроить уведомления',
-    // X8: pages (ERRORS.md). The tab titles here, for the title of the tab at start; the words of the pages load with them
-    // (ErrorScreenView.tsx, packages/ui/src/error-page/texts.ts, shared with the static pages of T-540).
-    ...ERROR_PAGE_TAB_TEXTS.ru,
+    // X8: pages (ERRORS.md). Only the titles of the routes of the bare pages here; the words of the pages and their tab titles load with
+    // them (ErrorScreenView.tsx, packages/ui/src/error-page/texts.ts, shared with the static pages of T-540). A copy, not an import, to keep
+    // the table out of the first load; states.test.tsx holds it equal to ERROR_PAGE_TAB_TEXTS.
+    tabOffline: 'Нет интернета',
+    tabMaintenance: 'Плановые работы',
+    tabUnavailable: 'Dozor не отвечает',
     errorRetry: 'Повторить',
     noCompanyTitle: 'У вас пока нет компании',
     noCompanyText: 'Создайте компанию или примите приглашение, чтобы начать.',
@@ -134,7 +136,9 @@ export const messages = defineMessages('states', {
     emptyChannelsTitle: 'Nowhere to send alerts',
     emptyChannelsText: 'Connect Telegram, email or the app, otherwise nobody learns about an outage.',
     emptyChannelsCta: 'Set up notifications',
-    ...ERROR_PAGE_TAB_TEXTS.en,
+    tabOffline: 'You’re offline',
+    tabMaintenance: 'Planned maintenance',
+    tabUnavailable: 'Dozor isn’t responding',
     errorRetry: 'Try again',
     noCompanyTitle: 'You have no company yet',
     noCompanyText: 'Create a company or accept an invitation to get started.',

@@ -1,7 +1,7 @@
 // Texts of the error pages, word for word from design_handoffs/design_handoff_dozor/ERRORS.md (Russian first, English second).
 // Data, not components: the web panel puts them into its i18n layer (features/states/messages.ts), and the static pages of the web
 // server and the status page (T-540) are built from the same table, so nobody keeps a hand-made copy. `{t}` is the live countdown,
-// `{time}` the planned end of maintenance, `{code}` the HTTP code. The tab titles live in tab-texts.ts (the panel needs them at start).
+// `{time}` the planned end of maintenance, `{code}` the HTTP code. The tab titles live in tab-texts.ts.
 
 import { ERROR_PAGE_TAB_TEXTS } from './tab-texts';
 

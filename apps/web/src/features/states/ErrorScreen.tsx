@@ -1,6 +1,7 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 // Internal paths, not app/public: public re-exports this component (see messages.ts).
 import { ApiError, NetworkError, TimeoutError } from '../../app/api/errors';
+import { Boundary } from '../../app/Boundary';
 import { isChunkLoadError } from './update';
 import './states.css';
 
@@ -53,6 +54,22 @@ const View = lazy(loadView);
  */
 export function preloadErrorScreen(): void {
   void loadView().catch(() => undefined);
+}
+
+const Crash = lazy(() => loadView().then((m) => ({ default: m.CrashScreen })));
+
+/**
+ * The 500 page of the whole window for App.tsx, when the router itself failed: the same chunk as the other pages (already preloaded).
+ * `fallback` is shown only if even that chunk cannot be had (the files of the release are gone and the network with them).
+ */
+export function CrashScreen({ fallback }: { fallback: ReactNode }) {
+  return (
+    <Boundary fallback={fallback}>
+      <Suspense fallback={null}>
+        <Crash />
+      </Suspense>
+    </Boundary>
+  );
 }
 
 export function ErrorScreen(props: ErrorScreenProps) {

@@ -245,6 +245,8 @@ export const ru = {
   // docs pages
   'footer.api': 'API',
   'nav.docs': 'Документация',
+  'nav.getStarted': 'Как начать',
+  'nav.signup': 'Создать аккаунт',
 
   'docs.brand': 'Dozor Docs',
   'docs.back': 'На главную',

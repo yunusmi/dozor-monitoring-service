@@ -46,7 +46,8 @@ export const en: Record<MessageKey, string> = {
   'phone.cause': 'Looks like postgres-main: connection refused',
   'phone.bars': '/health responses: the latest checks failed',
   'phone.affected': '3 services affected',
-  // owner decision 2027-01-01: the same claim as the Russian line (one cloud probe point, Q-20), not TEXTS.md's '503 in 2 of 3 checks'
+  // Owner decision 2027-01-01 replaces TEXTS.md's '503 in 2 of 3 checks' (one cloud probe point, Q-20) with '503 confirmed by a second
+  // check'; shortened here to match the Russian line and fit the phone row. The short wording awaits the owner's confirmation.
   'phone.confirmed': '503 confirmed',
   'phone.escIn': 'Goes to Jake in',
   'phone.swipe': 'Swipe to take it',
@@ -245,6 +246,8 @@ export const en: Record<MessageKey, string> = {
   // docs pages
   'footer.api': 'API',
   'nav.docs': 'Docs',
+  'nav.getStarted': 'Get started',
+  'nav.signup': 'Create account',
 
   'docs.brand': 'Dozor Docs',
   'docs.back': 'Home',

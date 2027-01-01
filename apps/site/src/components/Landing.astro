@@ -142,7 +142,7 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
       <span class="lp-note">{k('hero.note')} <a href="#selfhost">{k('hero.selfhost')}</a></span>
     </div>
 
-    <div class="lp-phone-col" data-phone-root data-locale={locale} data-strings={JSON.stringify(phoneStrings)}>
+    <div class="lp-phone-col" data-loop data-phone-root data-locale={locale} data-strings={JSON.stringify(phoneStrings)}>
       <div class="lp-phone" data-phone data-phase="ring">
         <span class="lp-notch" aria-hidden="true"></span>
 
@@ -238,11 +238,18 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
         </div>
       </div>
       <script is:inline>
-        // JavaScript is on: start from the lock screen before the first paint (without it the alert screen stays visible)
+        // JavaScript is on: start from the lock screen before the first paint (without it the alert screen stays visible). If the phone
+        // module has not started in 3 s (blocked or failed), go back to the alert screen instead of a dead lock screen.
         (function (phone) {
-          phone.setAttribute('data-phase', 'lock');
-          phone.querySelector('[data-screen="lock"]').hidden = false;
-          phone.querySelector('[data-screen="ring"]').hidden = true;
+          function show(phase) {
+            phone.setAttribute('data-phase', phase);
+            phone.querySelector('[data-screen="lock"]').hidden = phase !== 'lock';
+            phone.querySelector('[data-screen="ring"]').hidden = phase !== 'ring';
+          }
+          show('lock');
+          setTimeout(function () {
+            if (!phone.hasAttribute('data-ready')) show('ring');
+          }, 3000);
         })(document.currentScript.previousElementSibling);
       </script>
       <span class="lp-hint" aria-live="polite" data-hint></span>
@@ -304,7 +311,7 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
   </section>
 
   <!-- 3. The same night, with Dozor -->
-  <section id="how" class="lp-wrap lp-how" aria-labelledby="lp-how-title">
+  <section id="how" class="lp-wrap lp-how" data-loop aria-labelledby="lp-how-title">
     <div class="lp-how-head">
       <h2 id="lp-how-title" class="lp-h2">{k('night.title')}</h2>
       <button type="button" class="lp-again" data-again="night" hidden><Icon name="replay" size={16} />{k('night.again')}</button>
@@ -384,7 +391,7 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
   </section>
 
   <!-- 4. Three cards of trust -->
-  <section class="lp-wrap lp-proof">
+  <section class="lp-wrap lp-proof" data-loop>
     <div class="lp-proof-card">
       <div class="lp-proof-pic">
         <svg width="100%" height="100%" viewBox="0 0 350 197" fill="none" role="img" aria-label={k('proof.1.label')}>
@@ -458,7 +465,7 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
   </section>
 
   <!-- 5. What it checks: the network map -->
-  <section class="lp-wrap lp-map" aria-labelledby="lp-map-title">
+  <section class="lp-wrap lp-map" data-loop aria-labelledby="lp-map-title">
     <h2 id="lp-map-title" class="lp-h2 lp-map-title">{k('map.title')}</h2>
     <div class="lp-net" data-anim="net">
       <div class="lp-zone lp-zone-cloud">
@@ -501,7 +508,7 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
   </section>
 
   <!-- 7. First alert in 5 minutes and your own server -->
-  <section id="start" class="lp-wrap lp-start" aria-labelledby="lp-start-title">
+  <section id="start" class="lp-wrap lp-start" data-loop aria-labelledby="lp-start-title">
     <div class="lp-start-card">
       <div class="lp-start-head">
         <div class="lp-start-copy">
@@ -622,7 +629,6 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
   }
 
   const ESC_SECONDS = 45;
-  const DRAG_MAX = 202;
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   function startPhone(root: HTMLElement): void {
@@ -643,9 +649,46 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
     let drag = 0;
     let dragging = false;
     let startX = 0;
+    // the knob travels the track minus its own width and the 4px insets (202px on the 304px phone, less on a 320px screen)
+    let dragMax = 202;
     let moved = false;
-    let ringTimer = 0;
-    let igorTimer = 0;
+    // Timers stop while the phone is off screen or the tab is hidden and resume where they were
+    interface Pending { fn: () => void; left: number; start: number; id: number }
+    const pending = new Map<'ring' | 'igor', Pending>();
+    let running = true;
+    let interval = 0;
+    function arm(name: 'ring' | 'igor', item: Pending): void {
+      item.start = performance.now();
+      item.id = window.setTimeout(() => {
+        pending.delete(name);
+        item.fn();
+      }, item.left);
+    }
+    function later(name: 'ring' | 'igor', ms: number, fn: () => void): void {
+      cancel(name);
+      const item = { fn, left: ms, start: 0, id: 0 };
+      pending.set(name, item);
+      if (running) arm(name, item);
+    }
+    function cancel(name: 'ring' | 'igor'): void {
+      const item = pending.get(name);
+      if (item) window.clearTimeout(item.id);
+      pending.delete(name);
+    }
+    function setRunning(on: boolean): void {
+      if (on === running) return;
+      running = on;
+      if (on) {
+        for (const [name, item] of pending) arm(name, item);
+        interval = window.setInterval(tick, 1000);
+        return;
+      }
+      window.clearInterval(interval);
+      for (const item of pending.values()) {
+        window.clearTimeout(item.id);
+        item.left = Math.max(0, item.left - (performance.now() - item.start));
+      }
+    }
 
     function seconds(n: number): string {
       const category = plural.select(n);
@@ -698,33 +741,32 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
     }
 
     function ringSoon(ms: number): void {
-      window.clearTimeout(ringTimer);
-      ringTimer = window.setTimeout(() => {
+      later('ring', ms, () => {
         const refocus = phone!.contains(document.activeElement);
         phase = 'ring';
         render();
         if (refocus) knob!.focus();
-      }, ms);
+      });
     }
 
     function toIgor(reason: 'manual' | 'timeout'): void {
-      window.clearTimeout(igorTimer);
+      cancel('igor');
       phase = 'escalated';
       how = reason;
       igor = false;
       drag = 0;
       dragging = false;
       render();
-      igorTimer = window.setTimeout(() => {
+      later('igor', 3200, () => {
         if (phase !== 'escalated') return;
         igor = true;
         render();
-      }, 3200);
+      });
     }
 
     function ack(): void {
       if (phase !== 'ring' && phase !== 'snoozed' && phase !== 'escalated') return;
-      window.clearTimeout(igorTimer);
+      cancel('igor');
       phase = 'acked';
       drag = 0;
       dragging = false;
@@ -743,7 +785,7 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
     }
 
     function replay(): void {
-      window.clearTimeout(igorTimer);
+      cancel('igor');
       moved = false;
       phase = 'lock';
       esc = ESC_SECONDS;
@@ -759,18 +801,19 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
       moved = false;
       knob.setPointerCapture(event.pointerId);
       dragging = true;
+      dragMax = Math.max(0, (knob.parentElement?.clientWidth ?? 262) - knob.offsetWidth - 8);
       startX = event.clientX - drag;
       paintKnob();
     });
     knob.addEventListener('pointermove', (event) => {
       if (!dragging) return;
-      drag = Math.min(DRAG_MAX, Math.max(0, event.clientX - startX));
+      drag = Math.min(dragMax, Math.max(0, event.clientX - startX));
       if (drag > 6) moved = true;
       paintKnob();
     });
     knob.addEventListener('pointerup', () => {
       if (!dragging) return;
-      if (drag > DRAG_MAX * 0.75) {
+      if (drag > dragMax * 0.75) {
         ack();
         return;
       }
@@ -819,9 +862,29 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
     });
 
     phone.tabIndex = -1;
+    phone.dataset['ready'] = '';
     render();
     ringSoon(1400);
-    window.setInterval(tick, 1000);
+    interval = window.setInterval(tick, 1000);
+
+    let onScreen = true;
+    const sync = (): void => setRunning(onScreen && !document.hidden);
+    document.addEventListener('visibilitychange', sync);
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver((entries) => {
+        for (const entry of entries) onScreen = entry.isIntersecting;
+        sync();
+      }).observe(root);
+    }
+  }
+
+  // Endless decorative loops (pulse, waves, signal, heartbeat, caret) pause while their block is off screen
+  function pauseOffscreen(): void {
+    if (!('IntersectionObserver' in window)) return;
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) entry.target.classList.toggle('lp-off', !entry.isIntersecting);
+    });
+    for (const block of document.querySelectorAll<HTMLElement>('[data-loop]')) observer.observe(block);
   }
 
   // Block animations: once, when the block comes into view. Without the script or with reduced motion the final frame is shown.
@@ -856,6 +919,7 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
   const phoneRoot = document.querySelector<HTMLElement>('[data-phone-root]');
   if (phoneRoot) startPhone(phoneRoot);
   startBlocks();
+  pauseOffscreen();
 </script>
 
 <style is:global>
@@ -898,10 +962,11 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
 
   .lp-phone-col { flex: 1 1 320px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
   .lp-phone {
-    width: 304px; height: 612px; border-radius: 46px; overflow: hidden; position: relative; background: var(--color-bg);
+    width: 304px; max-width: calc(100% - 20px); height: 612px; border-radius: 46px; overflow: hidden; position: relative; background: var(--color-bg);
     box-shadow: 0 0 0 1px var(--color-neutral-600), 0 0 0 9px #0c0d15, 0 0 0 10px var(--color-neutral-700), 0 40px 90px rgba(0, 0, 0, .55);
   }
   .lp-phone:focus { outline: none; }
+  .lp-phone:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 4px; }
   .lp-phone[data-phase="ring"] { background: radial-gradient(130% 60% at 50% 0%, color-mix(in srgb, var(--color-danger) 34%, var(--color-bg)) 0%, var(--color-bg) 70%); }
   .lp-phone[data-phase="lock"] { background: linear-gradient(180deg, var(--color-section), var(--color-bg) 70%); }
   .lp-notch { position: absolute; top: 11px; left: 50%; transform: translateX(-50%); width: 92px; height: 25px; border-radius: 14px; background: #000; z-index: 2; }
@@ -1260,6 +1325,7 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
   .dz-anim .lp-tap::after { animation: lp-tap-glow .7s calc(var(--d) + 1.7s) ease-in-out; }
   .dz-anim .lp-line { transform-origin: left; animation: lp-growx .4s calc(var(--i) * .11s) ease-out both; }
   .dz-anim .lp-chk { animation: lp-calm .4s calc(var(--i) * .07s) ease-out both; }
+  .lp-off *, .lp-off *::before, .lp-off *::after, .lp-off::before { animation-play-state: paused !important; }
   .dz-anim:not(.dz-run)::before, .dz-anim:not(.dz-run) *, .dz-anim:not(.dz-run) *::after { animation-play-state: paused !important; }
 
   @media (max-width: 900px) {

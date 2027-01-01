@@ -6,8 +6,8 @@ interface Props {
   locale: Locale;
 }
 
-// Footer of landing L2 (TEXTS.md, author and footer). The author's name is shown on the landing only (owner decision 2026-12-31).
-// Privacy and Terms point at the pages of T-511 (/privacy/, /terms/ and their /en/ versions).
+// The landing has the footer of landing L2 (TEXTS.md, author and footer): the author's name only there (owner decision 2026-12-31),
+// Privacy and Terms point at the pages of T-511 (/privacy/, /terms/ and their /en/ versions). The docs pages keep their footer.
 const { locale } = Astro.props;
 const other = otherLocale(locale);
 const landing = Astro.url.pathname === localePath(locale, '/');
@@ -15,33 +15,41 @@ const landing = Astro.url.pathname === localePath(locale, '/');
 const [signBefore = '', signName = '', signAfter = ''] = t(locale, 'footer.sign').split(/\[|\]/);
 ---
 
-<footer class="site-footer">
-  {
-    landing ? (
+{
+  landing ? (
+    <footer class="site-footer site-footer-landing">
       <span class="footer-brand">
         {signBefore}
         <a class="footer-author" href={authorUrl(locale)}>{signName}</a>
         {signAfter}
       </span>
-    ) : (
+      <nav aria-label={t(locale, 'a11y.footerNav')}>
+        <ul class="footer-links">
+          <li><a href="mailto:contact@dozor.run">{t(locale, 'footer.bugs')}</a></li>
+          <li><a href={docsUrl(locale)}>{t(locale, 'footer.docs')}</a></li>
+          <li><a href={pageUrl(locale, '/privacy/')}>{t(locale, 'footer.privacy')}</a></li>
+          <li><a href={pageUrl(locale, '/terms/')}>{t(locale, 'footer.terms')}</a></li>
+          <li><a href={pageUrl(other, '/')} hreflang={other} lang={other}>{t(locale, 'lang.switch')}</a></li>
+        </ul>
+      </nav>
+    </footer>
+  ) : (
+    <footer class="site-footer">
       <span class="footer-brand">{t(locale, 'brand.name')}</span>
-    )
-  }
-  <nav aria-label={t(locale, 'a11y.footerNav')}>
-    <ul class="footer-links">
-      <li><a href="mailto:contact@dozor.run">{t(locale, 'footer.bugs')}</a></li>
-      <li><a href={docsUrl(locale)}>{t(locale, 'footer.docs')}</a></li>
-      {landing && <li><a href={pageUrl(locale, '/privacy/')}>{t(locale, 'footer.privacy')}</a></li>}
-      {landing && <li><a href={pageUrl(locale, '/terms/')}>{t(locale, 'footer.terms')}</a></li>}
-      {landing && <li><a href={pageUrl(other, '/')} hreflang={other} lang={other}>{t(locale, 'lang.switch')}</a></li>}
-    </ul>
-  </nav>
-</footer>
+      <nav aria-label={t(locale, 'a11y.footerNav')}>
+        <ul class="footer-links">
+          <li><a href={docsUrl(locale)}>{t(locale, 'footer.docs')}</a></li>
+          <li><a href={docsUrl(locale, 'api/#management')}>{t(locale, 'footer.api')}</a></li>
+        </ul>
+      </nav>
+    </footer>
+  )
+}
 
 <style>
-  .site-footer { padding-top: 28px; padding-bottom: 32px; font-size: 14px; }
+  .site-footer-landing { padding-top: 28px; padding-bottom: 32px; font-size: 14px; }
   .footer-author { color: var(--color-text); text-decoration: none; }
   .footer-author:hover { text-decoration: underline; }
-  .footer-links { flex-wrap: wrap; gap: 0 24px; }
-  .footer-links a { color: var(--color-neutral-300); }
+  .site-footer-landing .footer-links { flex-wrap: wrap; gap: 0 24px; }
+  .site-footer-landing .footer-links a { color: var(--color-neutral-300); }
 </style>

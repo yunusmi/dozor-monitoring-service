@@ -1,5 +1,5 @@
 ---
-import { appUrl, pageUrl, REPO_URL } from '../lib/links';
+import { appUrl, docsUrl, pageUrl, REPO_URL } from '../lib/links';
 import { localePath, otherLocale, t, type Locale } from '../i18n';
 import DozorLogo from './DozorLogo.astro';
 import Icon from './Icon.astro';
@@ -8,14 +8,13 @@ interface Props {
   locale: Locale;
   /** Page path without locale prefix, e.g. "/" or "/docs/api/": the language switch and anchors point at it. */
   path: string;
-  /** Anchors of the landing only make sense on the landing itself. */
+  /** The landing has the menu of landing L2 (TEXTS.md, landing menu); the docs pages keep their own links. */
   landing: boolean;
 }
 
-// Menu of landing L2 (TEXTS.md, landing menu). The theme switch of the site stays: the docs pages and the landing have a light theme.
+// The theme switch stays on both: the docs pages and the landing have a light theme.
 const { locale, path, landing } = Astro.props;
 const home = landing ? localePath(locale, '/') : pageUrl(locale, '/');
-const anchor = (hash: string): string => (landing ? hash : `${home}${hash}`);
 const app = appUrl();
 const other = otherLocale(locale);
 ---
@@ -25,20 +24,38 @@ const other = otherLocale(locale);
     <a class="brand" href={home} aria-label={t(locale, 'brand.home')}>
       <DozorLogo id="site-logo" height={28} />
     </a>
-    <ul class="nav-links">
-      <li><a href={anchor('#how')}>{t(locale, 'nav.how')}</a></li>
-      <li><a href={anchor('#faq')}>{t(locale, 'nav.faq')}</a></li>
-      <li><a href={anchor('#author')}>{t(locale, 'nav.author')}</a></li>
-      <li><a href={REPO_URL}><Icon name="github" size={16} />GitHub</a></li>
-    </ul>
+    {
+      landing ? (
+        <ul class="nav-links">
+          <li><a href="#how">{t(locale, 'nav.how')}</a></li>
+          <li><a href="#faq">{t(locale, 'nav.faq')}</a></li>
+          <li><a href="#author">{t(locale, 'nav.author')}</a></li>
+          <li><a href={REPO_URL}><Icon name="github" size={16} />GitHub</a></li>
+        </ul>
+      ) : (
+        <ul class="nav-links">
+          <li><a href={`${home}#start`}>{t(locale, 'nav.getStarted')}</a></li>
+          <li><a href={docsUrl(locale)}>{t(locale, 'nav.docs')}</a></li>
+          <li><a href={`${app}/login`}>{t(locale, 'nav.login')}</a></li>
+        </ul>
+      )
+    }
     <div class="nav-tools">
-      <a class="nav-lang" href={pageUrl(other, path)} hreflang={other} lang={other}>
-        {other.toUpperCase()}<span class="dz-sr-only">{' · '}{t(locale, 'lang.switchLabel')}</span>
-      </a>
-      <a class="nav-login" href={`${app}/login`}>{t(locale, 'nav.login')}</a>
+      {
+        landing ? (
+          <a class="nav-lang" href={pageUrl(other, path)} hreflang={other} lang={other}>
+            {other.toUpperCase()}<span class="dz-sr-only">{' · '}{t(locale, 'lang.switchLabel')}</span>
+          </a>
+        ) : (
+          <a class="nav-lang" href={pageUrl(other, path)} hreflang={other} lang={other} aria-label={t(locale, 'lang.switchLabel')}>
+            {t(locale, 'lang.switch')}
+          </a>
+        )
+      }
+      {landing && <a class="nav-login" href={`${app}/login`}>{t(locale, 'nav.login')}</a>}
       <button
         type="button"
-        class="dz-btn dz-btn-secondary dz-btn-icon theme-toggle"
+        class:list={['dz-btn dz-btn-secondary dz-btn-icon theme-toggle', { 'dz-btn-touch': !landing }]}
         data-theme-toggle
         aria-label={t(locale, 'a11y.themeLight')}
         aria-pressed="false"
@@ -46,33 +63,43 @@ const other = otherLocale(locale);
         <Icon name="sun" size={18} class="theme-icon-sun" />
         <Icon name="moon" size={18} class="theme-icon-moon" />
       </button>
-      <a class="dz-btn dz-btn-primary nav-start" href={anchor('#start')}>{t(locale, 'nav.start')}</a>
+      {
+        landing ? (
+          <a class="dz-btn dz-btn-primary nav-start" href="#start">{t(locale, 'nav.start')}</a>
+        ) : (
+          <a class="dz-btn dz-btn-primary dz-btn-touch" href={`${app}/signup`}>{t(locale, 'nav.signup')}</a>
+        )
+      }
     </div>
   </nav>
 </header>
 
 <style>
-  /* Mockup L2: one row, 14px grey links, the logo pushes the rest to the right. The landing header has no own background: the page
-     gradient of the landing runs under it. */
+  /* Landing L2: one row, 14px grey links, the logo pushes the rest to the right. No own background: the page gradient of the landing
+     runs under it. The docs pages keep the layout of site.css. */
   .site-header-landing { background: none; }
-  .site-nav { padding-block: 20px; gap: 12px 26px; flex-wrap: nowrap; }
-  .nav-links { flex-wrap: nowrap; gap: 4px 26px; }
-  .nav-links a { gap: 6px; white-space: nowrap; }
-  .nav-tools { gap: 20px; }
+  .site-header-landing .site-nav { padding-block: 20px; gap: 12px 26px; flex-wrap: nowrap; }
+  .site-header-landing .nav-links { flex-wrap: nowrap; gap: 4px 26px; }
+  .site-header-landing .nav-links a { gap: 6px; white-space: nowrap; }
+  .site-header-landing .nav-tools { gap: 20px; }
   .nav-login { color: var(--color-neutral-300); font-size: 14px; text-decoration: none; display: inline-flex; align-items: center; min-height: 44px; white-space: nowrap; }
   .nav-login:hover { color: var(--color-text); text-decoration: underline; }
-  .nav-lang { min-width: 24px; justify-content: center; }
+  .site-header-landing .nav-lang { min-width: 24px; justify-content: center; }
   .nav-start { height: 36px; padding: 0 14px; white-space: nowrap; }
   @media (max-width: 900px) {
-    .nav-links { display: none; }
+    .site-header-landing .nav-links { display: none; }
   }
   @media (max-width: 767px) {
-    .site-nav { gap: 12px; }
-    .nav-tools { gap: 12px; }
+    .site-header-landing .site-nav { gap: 12px; }
+    .site-header-landing .nav-tools { gap: 12px; }
   }
+  /* 320..400: everything still fits in one row */
   @media (max-width: 400px) {
-    .nav-tools { gap: 10px; }
-    .theme-toggle { width: 32px; height: 32px; }
+    .site-header-landing .site-nav { padding-inline: 16px; gap: 8px; }
+    .site-header-landing .nav-tools { gap: 8px; }
+    .site-header-landing .brand :global(svg) { width: 81px; height: 22px; }
+    .site-header-landing .theme-toggle { width: 32px; height: 32px; }
+    .nav-start { padding: 0 10px; }
   }
 </style>
 

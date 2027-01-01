@@ -20651,9 +20651,10 @@
         "apps/web/src/features/postmortem/postmortem.test.tsx",
         "apps/web/src/features/services/services.test.tsx",
         "packages/ui/src/kit.test.tsx",
-        "apps/web/src/App.tsx"
+        "apps/web/src/app/App.tsx",
+        "apps/web/src/features/states/failedChecks.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "every page of ERRORS.md in ru and en, dark and light, at 1280 and 390",
         "an unknown address shows 404 to a guest too, not the sign-in form",
@@ -20668,12 +20669,21 @@
         "the heading gets focus, the picture is aria-hidden, the countdown is announced once, the tab title names the reason (Страница не найдена · Dozor)",
         "the shared part in packages/ui/src/error-page has no router or fetch dependency (T-540 builds the static pages from it); danger and warning tokens are reused, no second set (T-512)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web 3182 tests, ui 626, lint, typecheck, budgeted build, gate green in the worktree before the fix; after the fix states/router/shell 323, check-diff OK 38 files; screenshots ru/en light/dark 1280/390 vs ER1-ER8"
+      ],
+      "review": "independent reviewer r1 CHANGES (503 counter reset on remount, empty negative test); fixed in 31096f82 and 6aedb256 with a renderApp test that failed before; screens without error moved to T-563; subscription 410 to T-540",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2027-01-01T16:59:26.410Z"
+      "claimedAt": "2027-01-01T16:59:26.410Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate green in the worktree; full gate on main before the push",
+        "review": "independent reviewer r1 CHANGES (503 counter reset on remount, empty negative test); fixed in 31096f82 and 6aedb256 with a renderApp test that failed before; screens without error moved to T-563; subscription 410 to T-540",
+        "skipped": [],
+        "at": "2027-01-01T20:35:20.202Z"
+      }
     },
     {
       "id": "T-540",
@@ -20695,7 +20705,7 @@
         "infra/prod/caddy/**",
         "infra/prod/site/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "dozor.run, docs, demo and status answer an unknown address with the branded page and the code 404",
         "502, 503 and 504 show a self-contained page without scripts while the application is down, and keep their code",
@@ -20707,14 +20717,15 @@
         "language by /en/ in the path, otherwise Accept-Language; 503 refreshes with meta refresh 10; Cache-Control no-store on 5xx; noindex on all",
         "the nginx error interception applies only to HTML pages; API, /ws, /agent, heartbeat and get.dozor.run answers compared before and after",
         "status page 404 variants: a foreign status address (What is Dozor) and an unknown path on a customer domain (To service status); the status.dozor.run root is left to T-527",
-        "shows locally the code and the look of: an unknown address on every site, a stopped application, a 429; live server config changes and deploy only with the owner yes (infra-nginx goes through server-infra)"
+        "shows locally the code and the look of: an unknown address on every site, a stopped application, a 429; live server config changes and deploy only with the owner yes (infra-nginx goes through server-infra)",
+        "the 410 page for used or expired status subscription links lives in apps/status (moved from T-539)"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2027-01-01T20:35:26.185Z"
     },
     {
       "id": "T-541",
@@ -21272,7 +21283,11 @@
         "packages/core/src/notify/**",
         "apps/worker/src/notifier/**",
         "apps/api/src/modules/auth/mail.ts",
-        "apps/api/src/modules/public/mail.ts"
+        "apps/api/src/modules/public/mail.ts",
+        "apps/api/src/modules/auth/mail.test.ts",
+        "apps/api/src/modules/public/mail.test.ts",
+        "apps/api/src/modules/alerting/channel-test.ts",
+        "apps/api/src/modules/alerting/channel-test.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -21439,6 +21454,35 @@
       "blockers": [
         "owner: read:packages scope, visibility switch, agent release tag"
       ],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-563",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Panel screens pass the real error to ErrorScreen (found during T-539): about 25 screens (IncidentsPage.tsx:66, ServicesPage.tsx:44, OverviewPage.tsx:173 and others) call ErrorScreen kind=server without error, so 502-504, 429 and offline show 500 with the checks-and-alerts phrase that ERRORS.md forbids on 503",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-539"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/IncidentsPage.tsx",
+        "apps/web/src/features/services/ServicesPage.tsx",
+        "apps/web/src/features/overview/OverviewPage.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every ErrorScreen call passes the error or a kind derived from it",
+        "503 screens never show the checks-and-alerts phrase",
+        "a test per kind through one screen",
+        "grep finds no ErrorScreen kind=server without error"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null

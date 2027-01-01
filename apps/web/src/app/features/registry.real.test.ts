@@ -85,8 +85,8 @@ describe('the real feature set', () => {
 
 describe('the states pages render inside the real app', () => {
   const pages = [
-    ['/offline', 'Нет связи', 'Нет связи'],
-    ['/server-error', 'Dozor не отвечает', 'Ошибка сервера'],
+    ['/offline', 'Нет интернета', 'Нет интернета'],
+    ['/server-error', 'Dozor сейчас не отвечает', 'Dozor не отвечает'],
     ['/down-for-maintenance', 'Плановые работы', 'Плановые работы'],
   ] as const;
 
@@ -94,8 +94,9 @@ describe('the states pages render inside the real app', () => {
     for (const signedOut of [false, true]) {
       it(`${path} ${signedOut ? 'without a session' : 'for a signed-in member'}`, async () => {
         await renderApp({ path, fake: signedOut ? { signedOut: true } : { snapshot: snapshotWithRole('viewer') }, boot: { loaders: featureLoaders } });
-        expect(await screen.findByRole('heading', { level: 2, name: heading })).toBeTruthy();
-        expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+        // a whole-window error page: its title is the one h1 of the document
+        const h1 = await screen.findByRole('heading', { level: 1, name: heading });
+        expect(screen.getAllByRole('heading', { level: 1 })).toEqual([h1]);
         await waitFor(() => { expect(document.title).toContain(title); });
       });
     }

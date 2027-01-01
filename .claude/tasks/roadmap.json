@@ -20252,7 +20252,8 @@
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "apps/web/src/features/auth/**"
+        "apps/web/src/features/auth/**",
+        "apps/web/src/features/team/team.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

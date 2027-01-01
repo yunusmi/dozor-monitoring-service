@@ -20654,7 +20654,7 @@
         "apps/web/src/app/App.tsx",
         "apps/web/src/features/states/failedChecks.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "every page of ERRORS.md in ru and en, dark and light, at 1280 and 390",
         "an unknown address shows 404 to a guest too, not the sign-in form",
@@ -20669,12 +20669,21 @@
         "the heading gets focus, the picture is aria-hidden, the countdown is announced once, the tab title names the reason (Страница не найдена · Dozor)",
         "the shared part in packages/ui/src/error-page has no router or fetch dependency (T-540 builds the static pages from it); danger and warning tokens are reused, no second set (T-512)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web 3182 tests, ui 626, lint, typecheck, budgeted build, gate green in the worktree before the fix; after the fix states/router/shell 323, check-diff OK 38 files; screenshots ru/en light/dark 1280/390 vs ER1-ER8"
+      ],
+      "review": "independent reviewer r1 CHANGES (503 counter reset on remount, empty negative test); fixed in 31096f82 and 6aedb256 with a renderApp test that failed before; screens without error moved to T-563; subscription 410 to T-540",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2027-01-01T16:59:26.410Z"
+      "claimedAt": "2027-01-01T16:59:26.410Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate green in the worktree; full gate on main before the push",
+        "review": "independent reviewer r1 CHANGES (503 counter reset on remount, empty negative test); fixed in 31096f82 and 6aedb256 with a renderApp test that failed before; screens without error moved to T-563; subscription 410 to T-540",
+        "skipped": [],
+        "at": "2027-01-01T20:35:20.202Z"
+      }
     },
     {
       "id": "T-540",

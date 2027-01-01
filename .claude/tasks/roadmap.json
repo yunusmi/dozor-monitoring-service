@@ -21264,7 +21264,7 @@
         "apps/api/src/modules/auth/mail.ts",
         "apps/api/src/modules/public/mail.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "an incident email has a working link in the HTML and in the text part",
         "the reason and the time in the zone of the recipient are in the email",
@@ -21278,8 +21278,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2027-01-01T19:49:40.139Z"
     },
     {
       "id": "T-558",

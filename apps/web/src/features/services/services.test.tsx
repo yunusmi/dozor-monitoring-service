@@ -100,7 +100,7 @@ describe('S2 the list in groups', () => {
   it('a 403 shows the forbidden screen and is not retried', async () => {
     const source = make({ fail: (c) => (c === 'list' ? new ApiError({ code: 'forbidden', status: 403, message: 'no' }) : null) });
     await renderServices(source, OWNER, '/probe');
-    await screen.findByText(/доступа/i);
+    expect(await screen.findByRole('heading', { name: 'Нет доступа' })).toBeTruthy();
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(source.calls.list).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
@@ -521,7 +521,8 @@ describe('S3 a service and its tabs', () => {
 
   it('a missing service is a 404 screen; a 403 is the forbidden screen', async () => {
     await renderServices(make(), OWNER, '/probe/00000000-0000-4000-8000-0000000000ff');
-    expect(await screen.findByText('404')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Такой страницы нет' })).toBeTruthy();
+    expect(screen.getByText('Ошибка 404')).toBeTruthy();
     cleanup();
     await renderServices(make({ fail: (c) => (c === 'get' ? new ApiError({ code: 'forbidden', status: 403, message: 'no' }) : null) }), OWNER, `/probe/${GATEWAY?.id ?? ''}`);
     await screen.findByText(/доступа/i);

@@ -507,3 +507,8 @@ Each item: task it came from, where, what. Strike through when done.
 - source.Dockerfile installs pnpm by version, not by integrity hash; environment.example sets the agent image by tag without digest (install.ts parses repo:tag, T-549).
 - Actions pinned by major tag, as in the rest of the repo.
 - Owner: remove the test container t548-systemd and images dozor-agent-t548:* and dozor-agent:0.1.0-rc7-source (guard blocks agents).
+
+## T-539 (review 2027-01-02)
+- defaultPreload intent: a lost chunk on mere hover reloads the page without a click (dirty forms are protected).
+- OnCallPage.tsx:476: one block error at level 2 changes the tab title of the whole screen and draws a full page inside the block.
+- A guest at an unknown address sees 404, not unavailable, when the bootstrap failed (acceptable).

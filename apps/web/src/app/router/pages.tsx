@@ -1,20 +1,24 @@
-import { EmptyState } from '@dozor/ui/empty-state';
-import { Button } from '@dozor/ui/button';
-import { Lock } from '@phosphor-icons/react/dist/ssr/Lock';
-import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useRouter } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { ErrorScreen } from '../../features/states/ErrorScreen';
+import { UpdateRequiredError } from '../../features/states/update';
 import { appMessages } from '../i18n/app-messages';
 import { reportError } from '../report';
 import { useServices, useSessionState } from '../services';
-import { ForbiddenError, ONBOARDING_PATH, SessionLoadError, SignedOutError, safeNextPath } from './guards';
+import { ForbiddenError, ONBOARDING_PATH, SessionLoadError, SignedOutError } from './guards';
 
-/** X8: the boundaries. They sit INSIDE the shell when a screen fails (the rest of the app keeps working). */
-
-// The wording and the look of both come from the one X8 screen (features/states/ErrorScreen); the app only picks which one.
+/**
+ * X8: the boundaries. Inside the shell when a screen fails (the menu stays and the rest of the app keeps working), on the whole window
+ * when there is no shell to show. The words and the look come from the one set of error pages (features/states/ErrorScreen, ERRORS.md);
+ * the app only picks which one.
+ */
 export function NotFoundPage() {
   return <ErrorScreen kind="notFound" />;
+}
+
+/** The not-found page on the whole window: an unknown address without a session, or outside every layout. */
+export function NotFoundScreen() {
+  return <ErrorScreen kind="notFound" placement="screen" />;
 }
 
 export function ForbiddenPage() {
@@ -32,25 +36,12 @@ export function ForbiddenPage() {
   return <ErrorScreen kind={noCompany ? 'noCompany' : 'forbidden'} />;
 }
 
+/**
+ * 401: the session is over and the screen cannot be shown. The guard redirects to a sign-in route by itself; this page is for when it
+ * was told not to (or the route is not at the usual path). "Войти" brings the person back to this address (safeNextPath).
+ */
 export function SignedOutPage() {
-  const t = appMessages.useT();
-  const router = useRouter();
-  const { registry } = useServices();
-  // The guard redirects to a sign-in route by itself; this screen is for when it was told not to (or the route is not at the usual
-  // path). A public sign-in route that exists is offered, so the user is never left without a way forward.
-  const login = registry.routes.find((r) => r.access.kind === 'public' && r.path === '/login');
-  // The page the user was on comes back after sign-in, checked the way the router guard checks it (same origin, no loops).
-  const next = safeNextPath(router.state.location.href);
-  const target = login === undefined ? null : next === null || next === login.path ? login.path : `${login.path}?next=${encodeURIComponent(next)}`;
-  return (
-    <EmptyState
-      icon={<Lock size={28} />}
-      titleLevel={2}
-      title={t('signedOutTitle')}
-      description={t('signedOutText')}
-      {...(target === null ? {} : { action: <Button variant="primary" onClick={() => { void router.navigate({ href: target }); }}>{t('signIn')}</Button> })}
-    />
-  );
+  return <ErrorScreen kind="signedOut" placement="screen" />;
 }
 
 export function PendingPage() {
@@ -58,11 +49,11 @@ export function PendingPage() {
   return <p role="status" className="dz-text-muted app-pending">{t('loading')}</p>;
 }
 
-export function ErrorPage({ error, reset }: { error: unknown; reset?: () => void }) {
-  const t = appMessages.useT();
+export function ErrorPage({ error, reset, placement }: { error: unknown; reset?: () => void; placement?: 'screen' | 'panel' }) {
   const router = useRouter();
   const { session } = useServices();
-  const expected = error instanceof ForbiddenError || error instanceof SignedOutError;
+  // a release that removed the code of this screen is expected too: the page asks to refresh, nothing is broken
+  const expected = error instanceof ForbiddenError || error instanceof SignedOutError || error instanceof UpdateRequiredError;
   useEffect(() => {
     // Denials are normal answers; anything else is a bug or an outage and must reach the error monitoring.
     if (!expected) reportError(error);
@@ -76,13 +67,8 @@ export function ErrorPage({ error, reset }: { error: unknown; reset?: () => void
     reset?.();
     void router.invalidate();
   };
-  return (
-    <EmptyState
-      icon={<Warning size={28} />}
-      titleLevel={2}
-      title={t(isSession ? 'sessionErrorTitle' : 'errorTitle')}
-      description={t(isSession ? 'sessionErrorText' : 'errorText')}
-      action={<Button variant="secondary" onClick={retry}>{t('retry')}</Button>}
-    />
-  );
+  // A failed session load is read by its cause: a 429 waits for Retry-After, a 502-504 or a lost link checks by itself. Details of the
+  // failure never reach the page (ERRORS.md).
+  const cause = isSession ? (error.cause ?? error) : error;
+  return <ErrorScreen kind="server" error={cause} onRetry={retry} {...(placement === undefined ? {} : { placement })} />;
 }

@@ -20711,17 +20711,26 @@
         "apps/web/src/app/shell/menu.test.tsx",
         "docs/images/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "one Настройки item in the demo and the real panel, ru and en; menu.test.tsx also covers demo features",
         "README screenshot retaken from the demo build after T-501"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "vitest src/app/shell 177 tests, lint clean, check-diff OK 2 files; screenshot from the demo build shows one Настройки"
+      ],
+      "review": "independent reviewer APPROVE 2027-01-01",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2027-01-01T16:29:11.897Z"
+      "claimedAt": "2027-01-01T16:29:11.897Z",
+      "verification": {
+        "gate": null,
+        "waived": "test and image only; full gate on main before the rc10 push",
+        "review": "independent reviewer APPROVE 2027-01-01",
+        "skipped": [],
+        "at": "2027-01-01T16:36:59.318Z"
+      }
     },
     {
       "id": "T-542",

@@ -20252,9 +20252,9 @@
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "apps/web/src/features/auth"
+        "apps/web/src/features/auth/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "signup and sign-in placeholders use company.io in ru and en",
         "no .ru example domain left in apps/web (git grep)",
@@ -20264,8 +20264,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2027-01-01T16:29:37.525Z"
     },
     {
       "id": "T-530",

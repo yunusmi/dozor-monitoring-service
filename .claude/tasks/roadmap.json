@@ -19601,13 +19601,14 @@
         "apps/web/src/features/alerting/fake.ts",
         "packages/contracts/src/alerting/**",
         "packages/contracts/src/endpoint-table.ts",
-        "packages/contracts/src/*.test.ts",
         "packages/openapi/**",
-        "apps/web/src/features/alerting/*.test.tsx",
-        "apps/web/src/features/alerting/*.test.ts",
         "apps/web/src/features/alerting/harness.test-utils.tsx",
         "apps/web/src/features/alerting/messages.ts",
-        "apps/web/src/features/services/services.test.tsx"
+        "apps/web/src/features/services/services.test.tsx",
+        "apps/web/src/features/alerting/alerting.test.tsx",
+        "apps/web/src/features/alerting/wire.test.ts",
+        "packages/contracts/src/contract.test.ts",
+        "packages/contracts/src/review.test.ts"
       ],
       "status": "TODO",
       "acceptance": [

@@ -20241,18 +20241,29 @@
       "owns": [
         "apps/web/src/features/checks/checks.css"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "no horizontal scroll of the page at 390 and 360 px on /settings/checks (the table adapts or scrolls inside its own container with a visible affordance)",
         "desktop layout unchanged",
         "checked in a browser"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "checks 322/322, lint, typecheck, CSS chunk 9.4 KB; executor browser check 360/390/1280 dark and light"
+      ],
+      "review": "independent reviewer APPROVE; minor 1 (position on every width) applied",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2027-01-01T14:27:14.617Z"
+      "claimedAt": "2027-01-01T14:27:14.617Z",
+      "verification": {
+        "gate": null,
+        "waived": "single CSS file; full gate on main follows the batch",
+        "review": "independent reviewer APPROVE; minor 1 (position on every width) applied",
+        "skipped": [
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2027-01-01T14:47:27.517Z"
+      }
     },
     {
       "id": "T-531",

@@ -468,3 +468,8 @@ Each item: task it came from, where, what. Strike through when done.
 - README.md:21: the "local image build" link opens the top of infra/prod/README.md, not the server build section.
 - docs/open-source/README.md:82,193: dated history headings were renamed (acceptable; the facts are restored).
 - Owner: confirm that security reports go to contact@dozor.run until GitHub Private Vulnerability Reporting is enabled.
+
+## T-530 (review 2027-01-01)
+- checks.css:135: the scroll hint shadow uses --color-divider (14-16% opacity) and is easy to miss on a bright screen.
+- ChecksPage.tsx:140: the scroll container has no role="region", aria-label or tabindex; overflow may clip the focus ring of the right-edge edit link.
+- forced-colors may drop the gradient hint.

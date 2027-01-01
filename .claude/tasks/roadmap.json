@@ -19604,13 +19604,12 @@
         "packages/openapi/**",
         "apps/web/src/features/alerting/harness.test-utils.tsx",
         "apps/web/src/features/alerting/messages.ts",
-        "apps/web/src/features/services/services.test.tsx",
         "apps/web/src/features/alerting/alerting.test.tsx",
         "apps/web/src/features/alerting/wire.test.ts",
         "packages/contracts/src/contract.test.ts",
         "packages/contracts/src/review.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "no switch on G4 without a feature behind it",
         "integrations.get and integrations.put are gone from contracts and OpenAPI",
@@ -19621,8 +19620,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "implementer",
+      "claimedAt": "2027-01-01T15:53:14.499Z"
     },
     {
       "id": "T-510",

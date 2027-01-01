@@ -7,9 +7,9 @@ Each item: task it came from, where, what. Strike through when done.
 - m1 `apps/api/src/modules/oncall/shift.controller.ts:31-41`: /me/shift reads every schedule and up to 2001 overrides per schedule on each poll; narrow to schedules where the caller is a layer member or has an override, group overrides once (fix before /me/shift sees real load).
 - m2 `apps/api/src/modules/oncall/shift.test.ts`: tests only in UTC; add a DST crossing, reserve layer with samePersonBothLayers=forbid, a departed member covered by the caller.
 - m3 `apps/api/src/modules/oncall/oncall.integration.ts`: no test for a limited member whose environments are all gone (env_scope_denied).
-- m5 `packages/contracts/src/alerting/index.ts:78,83`: IntegrationId closed enum and items cap in response mode reject a future fifth integration; settle with Q-122.
-- m6 `packages/contracts/src/oncall/oncall.test.ts:30-41`: the integrations contract test belongs in an alerting contracts test.
-- m7 `packages/contracts/src/alerting/index.ts:79-80`: AlertHistoryDays up to 3650 is not tied to retention; settle with Q-122.
+- m5 (resolved by T-509: code removed) `packages/contracts/src/alerting/index.ts:78,83`: IntegrationId closed enum and items cap in response mode reject a future fifth integration; settle with Q-122.
+- m6 (resolved by T-509: code removed) `packages/contracts/src/oncall/oncall.test.ts:30-41`: the integrations contract test belongs in an alerting contracts test.
+- m7 (resolved by T-509: code removed) `packages/contracts/src/alerting/index.ts:79-80`: AlertHistoryDays up to 3650 is not tied to retention; settle with Q-122.
 
 ## T-336 (web route clash)
 - ~~`apps/web/src/features/search/actions.ts:36`: the "silence" action goes to `/maintenance/new`, which X4 does not register (only `/maintenance`); the search test checks only the pathname. Other action targets there are assumed paths too (Q-46); fix with the menu task.~~ superseded (triage 2026-12-23)
@@ -481,3 +481,9 @@ Each item: task it came from, where, what. Strike through when done.
 - Loader captions live in markup.ts/startup.ts outside i18n (runs before the app); note the exception.
 - Vary: Sec-Fetch-Site is ignored by CDNs such as Cloudflare (cosmetic).
 - Demo is detected by the connect-src 'none' substring in csp.ts (fragile).
+
+## T-534, T-527, T-543, T-544 (batch review 2027-01-01)
+- T-534: SiteFooter.astro:60 dropped the .site-footer-landing scope, so flex-wrap and gap apply to every non-landing footer (harmless).
+- T-527: root.test.ts renders through the Astro container, so CSP and cache-control of / are not asserted.
+- T-543: owner question, where the R2 bucket is located (the privacy text names only Frankfurt for storage).
+- T-544: App.test.tsx:88 compares only labels.slice(0, 6); an extra menu item would not fail it (outside T-544 owns).

@@ -6,6 +6,9 @@ export const en: Record<MessageKey, string> = {
   'meta.description': 'Current state, 90-day history and past incidents of {name}.',
   'meta.subscribeTitle': '{name}: subscribe to updates',
   'meta.subscriptionTitle': '{name}: subscription',
+  'root.title': 'Public status pages for companies using Dozor',
+  'root.text': 'Check the address: it looks like status.company.io or status.dozor.run/company',
+  'root.link': 'What is Dozor',
   'meta.notFoundTitle': 'Status page not found',
   'meta.errorTitle': 'Status temporarily unavailable',
 

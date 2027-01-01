@@ -270,20 +270,19 @@
 | T-438 | Cluster-wide mail budget in Redis for auth mail (found during T-434 review): the per-process budget becomes shared across API replicas; needs a Redis connection in apps/api (Q-146) | backend | T-434 | ⛔ BLOCKED |  | parked by the owner 2026-12-24 (Q-146): one API process on the single server, so the process budget is the whole budget; resume when a second API replica appears |
 | T-464 | Open-source repository (owner decision 2026-12-24, after the deploy): README in English first (what, screenshots, quick start, self-hosting, links to docs.dozor.run), CONTRIBUTING, CODE_OF_CONDUCT, S… | implementer | T-459 | ⛔ BLOCKED | 78d4accb 4a36bf19 05bae875 reviewed by readiness, 10 doc tests 25 site tests, 16 pages 364 links. e21f8fea audit 233591 tree entries, 0 restricted, 45 object pairs and 32 Gitleaks hits. | Private only. Owner requires verified GitHub Private Vulnerability Reporting before publication. Review fixture provenance, mockup personal data and third-party rights before any visibility change. |
 | T-491 | iOS widgets and Live Activity still show the old eye.fill brand (found during T-486): WidgetViews.swift:16,109 and IncidentLiveActivityWidget.swift:158 LiveMark; the extensions need their own asset c… | mobile |  | ⬜ TODO |  |  |
-| T-501 | Public demo shows the real panel screens on sample data (found by the owner on demo.dozor.run after T-467): the static demo build (apps/web/src/app/build/public-demo.ts -> app/demo/static.tsx) loads … | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-501 | Public demo shows the real panel screens on sample data (found by the owner on demo.dozor.run after T-467): the static demo build (apps/web/src/app/build/public-demo.ts -> app/demo/static.tsx) loads … | frontend |  | 🔍 IN_REVIEW |  |  |
 | T-502 | OWNER: Telegram bot credentials for production alerts (T-497). Never paste values in chat; type them into the server environment file yourself | owner |  | ⬜ TODO |  |  |
 | T-503 | OWNER: Firebase (FCM) for Android push (T-497) | owner |  | ⬜ TODO |  |  |
 | T-504 | OWNER: Apple Push (APNs) for iOS push and Live Activity (T-497, needs a Mac and an Apple Developer account) | owner |  | ⬜ TODO |  |  |
 | T-505 | OWNER: switch on shift reminders and SLO burn alerts in production (T-497, no credentials needed) | owner |  | ⬜ TODO |  |  |
-| T-507 | [DZ-02] API: public_url of a status page and a check whether its address is free. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | ⬜ TODO |  |  |
+| T-507 | [DZ-02] API: public_url of a status page and a check whether its address is free. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-508 | [DZ-03] Web: create a status page with a visible link, copy and open it, editor in plain words (mockups Z2, Z3). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | frontend | T-507 | ⬜ TODO |  |  |
-| T-509 | [DZ-04] Web: remove the integration switches of G4 that do nothing (closes Q-122). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | frontend |  | ⬜ TODO |  |  |
 | T-512 | [DZ-07] Web: red for failures and yellow for degradation instead of the brand accent (mockup U9). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend |  | ⬜ TODO |  |  |
 | T-513 | [DZ-08] Mobile: the same status colours on iOS and Android. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | mobile | T-512 | ⬜ TODO |  |  |
 | T-514 | [DZ-09] API: connect a Telegram group without typing a chat id, tests through the shared bot. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | ⬜ TODO |  |  |
 | T-515 | [DZ-10] API: what happens tonight (who is woken, where, who is next) and a test of the whole chain. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | ⬜ TODO |  |  |
 | T-516 | [DZ-11] Web: the new Notifications page (mockup Z1). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | frontend | T-506, T-514, T-515 | ⬜ TODO |  |  |
-| T-517 | [DZ-12] Checks: compare a number of the JSON answer (gte, lte) in HTTP checks. Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | backend |  | ⬜ TODO |  |  |
+| T-517 | [DZ-12] Checks: compare a number of the JSON answer (gte, lte) in HTTP checks. Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-518 | [DZ-13] Checks: active window (schedule of a check). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | backend | T-517 | ⬜ TODO |  |  |
 | T-519 | [DZ-14] Web: the form Business metric (mockup U4). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | frontend | T-518 | ⬜ TODO |  |  |
 | T-520 | [DZ-15] Checks: kind prometheus (a PromQL query). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | backend | T-518 | ⬜ TODO |  |  |
@@ -293,16 +292,15 @@
 | T-524 | [DZ-19] Web: do not mix up production (mockup U8). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend | T-506 | ⬜ TODO |  |  |
 | T-525 | [DZ-20] Web: the last step of onboarding says what already works (mockup U7). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend | T-514 | ⬜ TODO |  |  |
 | T-526 | [DZ-21] Web: move from an own monitoring by pasting an .env (mockup U6). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend | T-514 | ⬜ TODO |  |  |
-| T-527 | [DZ-22] Status: a friendly root of status.dozor.run. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-529 | Signup email hint you@company.ru -> company.io (found during T-510; owner package: no .ru zone in examples) | frontend |  | ⬜ TODO |  |  |
 | T-531 | Cloud region label says Russia for the Frankfurt server (found during T-511 review): released images default DOZOR_REGIONS to ru (infra/prod/environment.example:18-19), so companies of dozor.run show… | backend |  | ⬜ TODO |  |  |
 | T-532 | Incidents list: the row link overlay (.inc-link::after) covers the header Analytics link, so Resolved/All cannot be clicked (found during T-501; fix ships in the T-501 branch, incidents.css) | frontend | T-501 | ⬜ TODO |  |  |
-| T-533 | Offsite copies of the Dozor database backups: dozor-backup-1 writes only to /opt/dozor/infra/prod/backups on the same server; infra-backup-sync (server-infra, mc to the bucket) syncs only server-infr… | backend |  | ⬜ TODO |  | owner: start only on the owner's command; server-infra change needs the owner yes |
-| T-534 | Docs pages (docs.dozor.run, ru/en) have no links to Privacy and Terms: add absolute links to https://dozor.run/privacy/ and /terms/ (en: /en/...) in the docs footer (found after the rc7 deploy) | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-538 | [DZ-26] Status page: one switch for the Dozor loader and the "Powered by Dozor" line, on by default (mockup Z3). Spec: design_handoffs/design_handoff_dozor/LOADER.md | implementer | T-507, T-508, T-537 | ⬜ TODO |  |  |
 | T-539 | [DZ-28] Web: ten branded error pages instead of the icon card, with the panel menu kept (mockups ER1-ER8). Spec: design_handoffs/design_handoff_dozor/ERRORS.md | frontend | T-536, T-501 | ⬜ TODO |  |  |
 | T-540 | [DZ-29] Site, docs, status page and web server: the same branded error pages instead of bare nginx text (mockups ER2, ER3, ER5). Spec: design_handoffs/design_handoff_dozor/ERRORS.md | implementer | T-539 | ⬜ TODO |  |  |
 | T-541 | Demo panel shows Настройки twice: the demo stub apps/web/src/app/demo/features/sections/feature.ts:56 adds a second settings nav item (T-501 deletes the stub); then retake docs/images/dozor-overview.… | frontend | T-501 | ⬜ TODO |  |  |
+| T-542 | OWNER: make the GHCR images public (dozor-api, worker, web, status, site, migrate, admin, agent, charts/dozor-agent) so self-hosters pull without a token; then update infra/prod/README.md and infra/i… | owner |  | ⬜ TODO |  |  |
+| T-545 | Yandex Metrica on dozor.run and docs.dozor.run (owner gives the counter ID) | frontend |  | ⛔ BLOCKED |  | owner: Metrica counter ID; confirm scope (site+docs only? Webvisor off?) |
 
 ## Phase 2 — Foundation
 
@@ -430,7 +428,7 @@
 |---|---|---|---|---|---|---|
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 
-Closed: 162 — `tasks.mjs render --scope all`
+Closed: 168 — `tasks.mjs render --scope all`
 
 ## Open questions
 

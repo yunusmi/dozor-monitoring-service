@@ -19,17 +19,15 @@ import {
 } from './contract';
 
 /**
- * API of G2, G3, G4 and N5 = `packages/contracts/src/{alerting,channels,routes,digest,templates}`; paths are relative to the api base.
- * Served by the API (rules, documents and channels controllers); `wire.test.ts` checks every call against the contract (T-167), except
- * `/integrations`: in the contract, not served yet (Q-122), so G4 shows a quiet note on its 404 instead of an error. ASSUMED, not in the
- * contract, one place to change when the backend decides:
+ * API of G2, G3 and N5 = `packages/contracts/src/{alerting,channels,routes,digest,templates}`; paths are relative to the api base.
+ * Served by the API (rules, documents and channels controllers); `wire.test.ts` checks every call against the contract (T-167). G4 reads
+ * nothing from the API (T-509). ASSUMED, not in the contract, one place to change when the backend decides:
  *
  *   1. `GET /channels` answers an array of Channel (the contract's `list(Channel, 500)`), not an envelope.
  *   2. A webhook URL may carry a token in its path or query: the screen shows only its host. A secret is never shown (SecretRef only).
  *   3. `POST /channels/{id}/test` answers 200 `{ok, error?}`; `ok: false` is a failed delivery, not a failed request. Not idempotent by
  *      design, but the client API wants a key on a POST: a fresh one per click.
- *   4. Integrations (G4; the contract's shape, no server yet, Q-122): `GET|PUT /integrations` with `{items: [{id, enabled}], alert_history_days}`. `id` is one of
- *      prometheus | grafana | opentelemetry | github; an id this client does not know is kept and sent back as it came.
+ *   4. (Gone, T-509: the G4 integration switches and `/integrations` were removed, Q-122 closed.)
  *   5. Thresholds (Q-25 is open): which check kind carries which metric is `METRICS` of rules.ts. The HTTP check reports latency in
  *      MILLISECONDS, so p95 is shown and saved in ms; it has no share of 5xx, so `errors_5xx` is marked in the screen as a Prometheus
  *      metric pending Q-25 (it is stored under kind `http` meanwhile). Per-environment overrides are not edited here (they are sent back
@@ -167,15 +165,6 @@ export interface RouteEntry {
   readonly channelId: string;
 }
 
-export interface IntegrationItem {
-  readonly id: string;
-  readonly enabled: boolean;
-}
-export interface IntegrationsRecord {
-  readonly items: readonly IntegrationItem[];
-  readonly alertHistoryDays: number;
-}
-
 export interface DigestInput {
   readonly enabled: boolean;
   readonly time: string;
@@ -210,8 +199,6 @@ export interface AlertingSource {
   putDigest(digest: DigestInput): Promise<DigestRecord>;
   getTemplate(event: string, channel: string, signal: AbortSignal): Promise<TemplateRecord>;
   putTemplate(event: string, channel: string, body: string): Promise<TemplateRecord>;
-  getIntegrations(signal: AbortSignal): Promise<IntegrationsRecord>;
-  putIntegrations(value: IntegrationsRecord): Promise<IntegrationsRecord>;
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -369,17 +356,6 @@ export function parseRouteList(raw: unknown): RouteEntry[] {
   return parsed.routes.map((r) => ({ event: r.event, channelId: r.channel_id }));
 }
 
-export function parseIntegrations(raw: unknown): IntegrationsRecord {
-  if (!isRecord(raw) || !Array.isArray(raw['items'])) throw new TypeError('alerting: the integrations answer is malformed');
-  const days = raw['alert_history_days'];
-  if (typeof days !== 'number' || !Number.isInteger(days) || days < 1) throw new TypeError('alerting: alert_history_days is malformed');
-  const items = (raw['items'] as unknown[]).map((i): IntegrationItem => {
-    if (!isRecord(i) || typeof i['id'] !== 'string' || typeof i['enabled'] !== 'boolean') throw new TypeError('alerting: an integration is malformed');
-    return { id: i['id'], enabled: i['enabled'] };
-  });
-  return { items, alertHistoryDays: days };
-}
-
 const enc = encodeURIComponent;
 
 export function createHttpAlertingSource(api: ReturnType<typeof useApi>): AlertingSource {
@@ -407,8 +383,5 @@ export function createHttpAlertingSource(api: ReturnType<typeof useApi>): Alerti
     putDigest: (digest) => api.request({ method: 'PUT', path: '/digest', body: digest, parse: (r) => need(parseDigest(r), 'the digest') }),
     getTemplate: (event, channel, signal) => api.request({ path: template(event, channel), signal, parse: (r) => need(parseTemplate(r), 'the template') }),
     putTemplate: (event, channel, body) => api.request({ method: 'PUT', path: template(event, channel), body: { body }, parse: (r) => need(parseTemplate(r), 'the template') }),
-    getIntegrations: (signal) => api.request({ path: '/integrations', signal, parse: parseIntegrations }),
-    putIntegrations: (value) =>
-      api.request({ method: 'PUT', path: '/integrations', body: { items: value.items, alert_history_days: value.alertHistoryDays }, parse: parseIntegrations }),
   };
 }

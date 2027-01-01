@@ -98,6 +98,32 @@ function line(value: string): string {
 
 const present = (value: string | null | undefined): value is string => typeof value === 'string' && line(value) !== '';
 
+/** The lines of a paragraph of the lead: a line break stays one (LF, CRLF or CR), blank lines are left out. */
+function paragraphLines(value: string): string[] {
+  return value.split(/\r\n?|\n/).map(line).filter((l) => l !== '');
+}
+
+const FACT = /^([^:\p{Cc}]{1,40}): (\S.*)$/u;
+
+/**
+ * A plain text of fixed lines as the parts of the layout: a single block whose every line is `Label: value` (a notice: schedule, shift,
+ * threshold) becomes facts; anything else stays paragraphs, one per block, its line breaks kept. A line with a link stays text.
+ */
+export function textParts(body: string): { lead: string[]; facts: MailFact[] } {
+  const blocks = body
+    .replace(/\r\n?/g, '\n')
+    .split(/\n[ \t]*\n/)
+    .map((b) => b.trim())
+    .filter((b) => b !== '');
+  const [only] = blocks;
+  if (blocks.length === 1 && only !== undefined) {
+    const lines = paragraphLines(only);
+    const facts = lines.map((l) => FACT.exec(l)).map((m) => (m === null || /https?:/i.test(m[0]) ? null : { label: m[1] ?? '', value: m[2] ?? '' }));
+    if (facts.every((f) => f !== null)) return { lead: [], facts };
+  }
+  return { lead: blocks, facts: [] };
+}
+
 function text(value: string): string {
   return escapeHtml(line(value));
 }
@@ -131,7 +157,7 @@ function mainCell(content: MailContent): string {
     parts.push(`<h1 style="margin:0 0 9px;font-size:25px;line-height:1.28;font-weight:600;letter-spacing:-.01em;color:${MAIL_COLOURS.text};">${text(content.heading)}</h1>`);
   }
   for (const paragraph of (content.lead ?? []).filter(present)) {
-    parts.push(`<p style="margin:0 0 18px;font-size:16px;line-height:1.5;font-weight:400;color:${MAIL_COLOURS.text};">${text(paragraph)}</p>`);
+    parts.push(`<p style="margin:0 0 18px;font-size:16px;line-height:1.5;font-weight:400;color:${MAIL_COLOURS.text};">${paragraphLines(paragraph).map(text).join('<br>')}</p>`);
   }
   if (present(content.bodyHtml)) {
     parts.push(`<div style="margin:0 0 18px;font-size:16px;line-height:1.5;color:${MAIL_COLOURS.text};">\n${content.bodyHtml}\n</div>`);
@@ -215,7 +241,7 @@ export function mailText(content: MailContent): string {
   const blocks: string[] = [];
   const head = [content.badge?.text, content.heading].filter(present).map(line);
   if (head.length > 0) blocks.push(head.join('\n'));
-  for (const paragraph of (content.lead ?? []).filter(present)) blocks.push(line(paragraph));
+  for (const paragraph of (content.lead ?? []).filter(present)) blocks.push(paragraphLines(paragraph).join('\n'));
   if (present(content.code)) blocks.push(line(content.code));
   const facts = (content.facts ?? []).filter((f) => present(f.label) && present(f.value));
   if (facts.length > 0) blocks.push(facts.map((f) => `${line(f.label)}: ${line(f.value)}`).join('\n'));

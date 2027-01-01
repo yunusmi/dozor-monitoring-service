@@ -1,7 +1,7 @@
 import { checkSubject, type MailMessage, MailerError } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
 import type { TakenRow } from '../core/consumer.ts';
-import { expectBranded, expectMailLayout, HOSTILE, HOSTILE_ESCAPED } from '../core/brand.test-support.ts';
+import { expectMailLayout, HOSTILE, HOSTILE_ESCAPED } from '../core/brand.test-support.ts';
 import { fakeQuery, fakeTenant, memoryLogger } from '../core/fakes.test-support.ts';
 import { EMAIL_BODY_LIMIT } from '../core/params.ts';
 import { type Notice, oncallSwapPayload } from '../core/payload.ts';
@@ -480,16 +480,32 @@ describe('EmailSender notices', () => {
     expect(checkSubject(sent[0]?.subject ?? '')).toBeNull();
   });
 
-  it('T-485: a notice (here the digest) gets the branded HTML part of its unchanged text, without a lang (the texts carry none)', async () => {
+  it('T-557: a notice (here the digest) in the layout of mails/, with the button to the overview in both parts', async () => {
     const plain = noticeSetup();
     await plain.sender.handle(noticeRow(toChannel(digest)), new AbortController().signal);
     const { sender, sent } = noticeSetup({ brandOrigin: BRAND });
     expect(await sender.handle(noticeRow(toChannel(digest)), new AbortController().signal)).toEqual({ kind: 'sent' });
-    expect(sent[0]?.text).toBe(plain.sent[0]?.text);
+    expect(sent[0]?.text).toBe(`${plain.sent[0]?.text ?? ''}\n\nОткрыть обзор: ${BRAND}/`);
     expect(plain.sent[0]?.html).toBeUndefined();
-    const html = expectBranded(sent[0]?.html, BRAND);
-    expect(html).toContain('<html>\n');
-    expect(html).toContain('Дайджест Dozor за 09.12.2026');
+    const html = expectMailLayout(sent[0]?.html, BRAND);
+    expect(html).toContain('<html lang="ru">');
+    expect(html).toContain('>Дайджест Dozor за 09.12.2026</h1>');
+    expect(html).toContain(`<a href="${BRAND}/" style="display:inline-block;`);
+    // an address of a company channel: why it came, no personal settings
+    expect(html).toContain('Письмо пришло, потому что этот адрес получает письма компании');
+    expect(html).not.toContain('/profile');
+  });
+
+  it('T-557: a swap notice to a person: the facts of the swap, the button to on-call and the settings link, in their language', async () => {
+    const { sender, sent } = noticeSetup({ locale: 'en', brandOrigin: BRAND });
+    expect(await sender.handle(noticeRow(toPerson(swap)), new AbortController().signal)).toEqual({ kind: 'sent' });
+    const html = expectMailLayout(sent[0]?.html, BRAND);
+    expect(html).toContain('>Shift swap request from Anna</h1>');
+    expect(html).toContain('>Schedule</td>');
+    expect(html).toContain('>Backend</td>');
+    expect(html).toContain(`<a href="${BRAND}/oncall" style="display:inline-block;`);
+    expect(html).toContain(`<a href="${BRAND}/profile"`);
+    expect(sent[0]?.text).toContain(`Open on-call: ${BRAND}/oncall`);
   });
 
   it('mails the digest to an address of the channel, in Russian', async () => {

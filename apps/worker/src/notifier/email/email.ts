@@ -9,7 +9,7 @@
 // Notices (T-340: swap notices, digests, shift reminders, SLO burn alerts; source notice) are mailed the same way, with the plain built-in
 // text of notifier/oncall texts.ts in the recipient's language; an `unknown` result leaves no note (there is no incident).
 import { type IncidentMailAudience, incidentMailWords, zoneOr } from '@dozor/core/notify';
-import { type BrandLang, brandedTextHtml, brandOrigin, type MailContent, mailText, renderMail } from '@dozor/mailer/layout';
+import { type BrandLang, brandOrigin, type MailContent, mailText, renderMail } from '@dozor/mailer/layout';
 import { type Mailer, MailerError } from '@dozor/mailer/mailer';
 import { uuidv7 } from '@dozor/database/client';
 import { personErrorText } from '../../checks/result.ts';
@@ -23,6 +23,7 @@ import type { Delivery, Notice, Target } from '../core/payload.ts';
 import { emailTexts, type EmailTexts, type MessageFacts, textLocaleOf } from '../core/render.ts';
 import type { Query, TenantRunner } from '../core/rows.ts';
 import { noticeTexts } from '../oncall/texts.ts';
+import { noticeMail, type NoticeMailInput } from './notice-mail.ts';
 
 export interface EmailOptions {
   readonly app: TenantRunner;
@@ -134,8 +135,8 @@ type Prepared =
   | { readonly status: 'send'; readonly to: string; readonly texts: EmailTexts; readonly facts: MessageFacts; readonly mail: AlertMailFacts }
   | { readonly status: 'cancel'; readonly reason: string };
 
-/** What a notice mail needs: the address and the plain text. */
-type PreparedNotice = { readonly status: 'send'; readonly to: string; readonly subject: string; readonly text: string } | { readonly status: 'cancel'; readonly reason: string };
+/** What a notice mail needs: the address and the texts. */
+type PreparedNotice = ({ readonly status: 'send'; readonly to: string } & NoticeMailInput) | { readonly status: 'cancel'; readonly reason: string };
 
 export class EmailSender implements MessageHandler {
   readonly #o: EmailOptions;
@@ -183,15 +184,15 @@ export class EmailSender implements MessageHandler {
   async #notice(row: TakenRow, notice: Notice, signal: AbortSignal): Promise<DeliveryOutcome> {
     const prepared = await this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) => prepareNotice(query, row.orgId, notice));
     if (prepared.status === 'cancel') return { kind: 'cancelled', reason: prepared.reason };
-    // the language of a notice is not part of its texts: the document carries no lang attribute
-    const html = brandedTextHtml({ origin: this.#o.brandOrigin, title: prepared.subject, text: prepared.text, maxBytes: EMAIL_BODY_LIMIT });
+    // T-557: the layout of mails/ with the button to the page of the notice; the text keeps its words and gets the link under them
+    const mail = noticeMail(prepared, this.#o.brandOrigin);
     try {
       await this.#o.mailer.send(
         {
           to: prepared.to,
           subject: prepared.subject,
-          text: prepared.text,
-          ...(html === undefined ? {} : { html }),
+          text: mail.text,
+          ...(mail.html === undefined ? {} : { html: mail.html }),
           messageId: messageIdOf(row.id, this.#o.messageIdDomain),
           kind: 'notification',
         },
@@ -209,7 +210,17 @@ async function prepareNotice(query: Query, orgId: string, notice: Notice): Promi
   if (to === null) return { status: 'cancel', reason: 'recipient_gone' };
   const texts = await noticeTexts(query, orgId, notice);
   if (texts.status === 'cancel') return texts;
-  return { status: 'send', to, subject: texts.subject, text: texts.text };
+  return {
+    status: 'send',
+    to,
+    subject: texts.subject,
+    body: texts.body,
+    text: texts.text,
+    event: texts.event,
+    severity: texts.severity,
+    locale: texts.locale,
+    person: notice.target.type === 'contact',
+  };
 }
 
 /** A system note on the incident: this mail may or may not have arrived. Keys only. */

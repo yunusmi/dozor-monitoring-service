@@ -19595,7 +19595,7 @@
         "apps/site/src/styles/site.css",
         "infra/prod/site/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "/ and /en/ match the mockups on 1280 and 390 px",
         "the phone works by swipe, button and keyboard: take, escalate, mute, automatic escalation",
@@ -19604,12 +19604,23 @@
         "texts exactly as in TEXTS.md",
         "title, description and social preview in both languages"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "site tests 24/24 with the legal pages, infra/prod/site 7/7, Playwright smoke 58/58, phone/animation 20/20"
+      ],
+      "review": "reviewer APPROVE; six minors fixed",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2026-12-31T17:10:27.731Z"
+      "claimedAt": "2026-12-31T17:10:27.731Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate on main follows the batch",
+        "review": "reviewer APPROVE; six minors fixed",
+        "skipped": [
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2027-01-01T10:10:31.386Z"
+      }
     },
     {
       "id": "T-511",

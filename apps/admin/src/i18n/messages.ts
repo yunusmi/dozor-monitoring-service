@@ -13,7 +13,6 @@ const ru = {
   'nav.load': 'Нагрузка',
   'nav.regions': 'Регионы и пробы',
   'nav.abuse': 'Абузы и лимиты',
-  'nav.announcements': 'Объявления',
   'nav.audit': 'Аудит админов',
   'nav.health': 'Здоровье Dozor',
 
@@ -40,7 +39,6 @@ const ru = {
   'common.error.not_found': 'Раздел недоступен для этого ключа.',
   'common.error.unauthenticated': 'Сессия оператора закончилась.',
 
-  'notAvailable.title': 'Раздел ещё не подключён',
   'regions.empty': 'Нет регионов с компаниями.',
   'regions.unavailable': 'Данные о состоянии узлов пока не поступают.',
   'regions.noProbes': 'В регионе нет узлов.',
@@ -53,7 +51,6 @@ const ru = {
   'regions.version': 'Версия',
   'regions.running': 'В работе',
   'regions.lag': 'Задержка очереди, мс',
-  'notAvailable.announcements': 'Сервер пока не отдаёт объявления: раздел появится вместе с их маршрутами в API оператора.',
   'audit.empty': 'В журнале пока нет записей.',
   'audit.time': 'Время',
   'audit.operator': 'Оператор',
@@ -232,7 +229,6 @@ const en: Readonly<Record<MessageKey, string>> = {
   'nav.load': 'Load',
   'nav.regions': 'Regions and probes',
   'nav.abuse': 'Abuse and limits',
-  'nav.announcements': 'Announcements',
   'nav.audit': 'Admin audit',
   'nav.health': 'Dozor health',
 
@@ -259,7 +255,6 @@ const en: Readonly<Record<MessageKey, string>> = {
   'common.error.not_found': 'This section is not available for this key.',
   'common.error.unauthenticated': 'The operator session has ended.',
 
-  'notAvailable.title': 'This section is not connected yet',
   'regions.empty': 'No regions with companies.',
   'regions.unavailable': 'Probe telemetry is unavailable.',
   'regions.noProbes': 'No probes in this region.',
@@ -272,7 +267,6 @@ const en: Readonly<Record<MessageKey, string>> = {
   'regions.version': 'Version',
   'regions.running': 'Checks running',
   'regions.lag': 'Queue lag, ms',
-  'notAvailable.announcements': 'The server does not serve announcements yet: the section comes with their routes in the operator API.',
   'audit.empty': 'The log has no entries yet.',
   'audit.time': 'Time',
   'audit.operator': 'Operator',

@@ -1,0 +1,20 @@
+---
+// A 404 of the status page (T-540; ERRORS.md, mockup ER5) in one of its two variants (error-screen.ts). The page sets the code and the
+// cache header itself.
+import ErrorScreen from './ErrorScreen.astro';
+import { notFoundAction, notFoundWords, type NotFoundVariant } from './error-screen';
+import type { ViewState } from '../lib/view-state';
+
+interface Props {
+  view: ViewState;
+  variant: NotFoundVariant;
+}
+
+const { view, variant } = Astro.props;
+const words = notFoundWords(variant, view.locale);
+const action = notFoundAction(variant, view);
+---
+
+<ErrorScreen view={view} kind="notFound" code={404} title={words.title} text={words.text} tab={words.tab}>
+  <a class="dz-btn dz-btn-primary" href={action.href}>{action.label}</a>
+</ErrorScreen>

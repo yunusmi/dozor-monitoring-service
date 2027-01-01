@@ -40,7 +40,8 @@ describe('a failed background probe', () => {
       fireEvent.change(await screen.findByLabelText('Draft'), { target: { value: 'unsaved text' } });
       fake.state.error = new NetworkError(new Error('offline'));
       await act(async () => { await app.services.session.load(); });
-      expect(screen.queryByRole('heading', { name: 'Что-то сломалось у нас' })).toBeNull();
+      // no error page of any kind (a lost link would be the 503 page, not the 500 one)
+      expect(document.querySelector('.dze')).toBeNull();
       expect(screen.getByRole('navigation', { name: 'Настройки' })).toBeTruthy();
       expect(screen.getByDisplayValue('unsaved text')).toBeTruthy();
       expect(reported.some((e) => e instanceof NetworkError)).toBe(true);

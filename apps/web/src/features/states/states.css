@@ -8,7 +8,7 @@
 /* Error pages (ERRORS.md, packages/ui error-page). When the page IS the screen it fills the place of the screen: inside the panel the
    menu stays and the page takes the content area to its edges (ER4); without a session it takes the whole window. An error inside a
    part of a screen keeps its own size. */
-.app-main:has(> .dze), .app-bare:has(> .dze) { display: flex; flex-direction: column; padding: 0; }
-.app-main > .dze { flex: 1 0 auto; min-height: 100dvh; }
-.app-bare > .dze { flex: 1 0 auto; min-height: 100dvh; }
+/* (the shell prefix outweighs the padding of the rail and narrow layouts in app.css, which loads last) */
+.app-shell .app-main:has(> .dze), .app-bare:has(> .dze) { display: flex; flex-direction: column; padding: 0; }
+.app-main > .dze, .app-bare > .dze { flex: 1 0 auto; }
 .app-main:has(> .dze) > .dz-banner { margin: 16px 24px 0; }

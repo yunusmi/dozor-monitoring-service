@@ -18,7 +18,7 @@ node infra/prod/site/verify.mjs ./site-release
 | dozor.run | site-release/dozor.run | /, /en/, /privacy/, /terms/, /en/privacy/, /en/terms/ |
 | docs.dozor.run | site-release/docs.dozor.run | /install/, /en/backup/, /api/ |
 
-Правовые страницы живут только на dozor.run. Любой другой каталог страницы в сборке split.mjs отклоняет: новую страницу нужно явно разместить в split.mjs и verify.mjs. Проверка раскладки: `node --test infra/prod/site/`.
+Правовые страницы живут только на dozor.run. Каждый домен получает свою копию `_astro` и файлов favicon.ico, apple-touch-icon.png и og-image-1200x630.png из корня сборки. Любой другой каталог или файл в сборке split.mjs отклоняет, например 404.html, карту сайта или robots.txt: их нужно явно разместить для нужного домена в split.mjs и verify.mjs. Проверка раскладки: `node --test infra/prod/site/`.
 
 Оба каталога содержат собственные копии стилей, шрифтов и иконок. Раздавайте `index.html` для каталога и возвращайте HTTP 404 для неизвестных путей. Сохраняйте обе языковые версии и завершающий слеш. Включите HTTPS для обоих доменов. HTML нужно перепроверять при обновлении, а файлы с хешем в `_astro` можно кешировать надолго.
 

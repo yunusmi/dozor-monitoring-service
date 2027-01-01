@@ -61,8 +61,8 @@ export const legal: Record<LegalDoc, LegalPageText> = {
         title: text('Какие данные мы храним', 'What data we store'),
         body: [
           p(
-            'Аккаунт: почта, имя, язык и часовой пояс. Пароль хранится только в виде хеша argon2id. При входе через GitHub или Google мы храним идентификатор аккаунта у этого провайдера.',
-            'Account: email address, name, language and time zone. The password is stored only as an argon2id hash. If you sign in with GitHub or Google, we store your account identifier at that provider.',
+            'Аккаунт: почта, имя, язык и часовой пояс. Пароль хранится только в виде хеша argon2id. Секрет второго фактора (TOTP) хранится зашифрованным AES-256-GCM, коды восстановления — только в виде HMAC-SHA256 с ключом сервера. При входе через GitHub или Google мы храним идентификатор аккаунта у этого провайдера.',
+            'Account: email address, name, language and time zone. The password is stored only as an argon2id hash. The second-factor (TOTP) secret is stored encrypted with AES-256-GCM, and recovery codes only as HMAC-SHA256 values keyed by the server. If you sign in with GitHub or Google, we store your account identifier at that provider.',
           ),
           p(
             'Сеансы входа: адрес IP, браузер или устройство и время последнего действия. Адрес IP, с которого создана компания, хранится отдельно для защиты от злоупотреблений.',
@@ -84,8 +84,8 @@ export const legal: Record<LegalDoc, LegalPageText> = {
         title: text('Где хранятся данные', 'Where data is stored'),
         body: [
           p(
-            'Облако dozor.run работает на сервере во Франкфурте (Германия). Там же хранятся база данных и её резервные копии.',
-            'The dozor.run cloud runs on a server in Frankfurt, Germany. The database and its backups are kept there as well.',
+            'Сервер dozor.run находится во Франкфурте (Германия). На нём же хранятся база данных и её резервные копии. Запросы к сайтам Dozor проходят через Cloudflare, см. раздел о сторонних сервисах.',
+            'The dozor.run server is in Frankfurt, Germany. The database and its backups are kept on the same server. Requests to the Dozor sites pass through Cloudflare, see the section on third-party services.',
           ),
         ],
       },
@@ -120,8 +120,8 @@ export const legal: Record<LegalDoc, LegalPageText> = {
             'A public status page is visible to anyone with the link. It shows only what the company chose to publish.',
           ),
           p(
-            'Панель оператора облака показывает только сводные числа: сколько компаний, участников, проверок, инцидентов и отправленных уведомлений. О компании в ней видны название, короткий адрес, регион и дата создания. Проверок, людей, адресов, сообщений и содержимого уведомлений в панели нет. Каждое обращение к панели, включая просмотр, записывается в журнал оператора, который нельзя изменить или удалить.',
-            'The cloud operator panel shows aggregate numbers only: how many companies, members, checks, incidents and sent notifications there are. For a company it shows the name, short address, region and creation date. It shows no checks, people, addresses, messages or notification contents. Every request to the panel, viewing included, is written to the operator log, which cannot be changed or deleted.',
+            'Панель оператора облака показывает только сводные числа: сколько компаний, участников, проверок, инцидентов и отправленных уведомлений. О компании в ней видны название, короткий адрес, регион и дата создания. Проверок, людей, адресов, сообщений и содержимого уведомлений в панели нет. Каждый запрос оператора, который возвращает данные, записывается в журнал оператора. Приложение не может изменить или удалить этот журнал, он хранится без срока, в том числе после удаления компании.',
+            'The cloud operator panel shows aggregate numbers only: how many companies, members, checks, incidents and sent notifications there are. For a company it shows the name, short address, region and creation date. It shows no checks, people, addresses, messages or notification contents. Every operator request that returns data is written to the operator log. The application cannot change or delete this log, and it is kept with no time limit, also after a company is deleted.',
           ),
           p(
             'У администратора сервера есть технический доступ к базе данных и резервным копиям. Такой доступ в журнал оператора не записывается.',
@@ -136,10 +136,25 @@ export const legal: Record<LegalDoc, LegalPageText> = {
           {
             kind: 'dl',
             rows: [
-              row('Результаты проверок и поминутные агрегаты', 'Check results and per-minute aggregates', '30 дней', '30 days'),
+              row(
+                'Результаты проверок и поминутные агрегаты',
+                'Check results and per-minute aggregates',
+                '30 дней; последние 60 раундов каждой проверки в каждом окружении хранятся, пока существует проверка',
+                '30 days; the last 60 rounds of each check in each environment are kept while the check exists',
+              ),
               row('Почасовые и суточные агрегаты для графиков и доступности', 'Hourly and daily aggregates for charts and availability', '400 дней', '400 days'),
-              row('Сигналы heartbeat', 'Heartbeat signals', '30 дней', '30 days'),
-              row('Журнал действий компании', 'Company activity log', '365 дней', '365 days'),
+              row(
+                'Сигналы heartbeat',
+                'Heartbeat signals',
+                '30 дней; последние сигналы каждой проверки хранятся, пока существует проверка',
+                '30 days; the latest signals of each check are kept while the check exists',
+              ),
+              row(
+                'Журнал действий компании',
+                'Company activity log',
+                '365 дней; последняя запись о скрытой подсказке зависимости от агента хранится дольше',
+                '365 days; the latest entry about a dismissed agent dependency suggestion is kept longer',
+              ),
               row(
                 'Завершённые сеансы, коды входа, ссылки для сброса пароля, приглашения и одноразовые ссылки действий',
                 'Ended sessions, sign-in codes, password reset links, invitations and one-time action links',
@@ -154,7 +169,13 @@ export const legal: Record<LegalDoc, LegalPageText> = {
                 'без срока, пока существует компания или аккаунт',
                 'no time limit while the company or account exists',
               ),
-              row('Резервные копии базы', 'Database backups', 'раз в сутки, каждая хранится 14 дней', 'daily, each kept for 14 days'),
+              row(
+                'Резервные копии базы',
+                'Database backups',
+                'раз в сутки, каждая хранится около двух недель (до 16 дней)',
+                'daily, each kept for about two weeks (up to 16 days)',
+              ),
+              row('Журнал оператора облака', 'Cloud operator log', 'без срока', 'no time limit'),
             ],
           },
         ],
@@ -172,8 +193,8 @@ export const legal: Record<LegalDoc, LegalPageText> = {
             'You cannot delete a company or an account in the service yet. To have them deleted, write to {contact} from the account email address. Deleted data remains in backups until they expire.',
           ),
           p(
-            'Владелец компании может выгрузить все её данные одним архивом в настройках компании. Зашифрованные значения секретов и хеши токенов в выгрузку не входят.',
-            'The company owner can export all its data as one archive in the company settings. Encrypted secret values and token hashes are not included.',
+            'Владелец компании может выгрузить в настройках компании архив с её конфигурацией и журналом действий: компания и её настройки, окружения, участники, приглашения, токены API без хешей, агенты, подтверждения доменов, сервисы с окружениями и зависимостями, проверки, только названия секретов и журнал действий. Размер выгрузки ограничен 64 МБ. Инциденты, постмортемы, дежурства, каналы уведомлений, статус-страницы, подписчики и результаты проверок в неё не входят.',
+            'The company owner can download an archive with its configuration and activity log in the company settings: the company and its settings, environments, members, invitations, API tokens without hashes, agents, domain verifications, services with their environments and dependencies, checks, secret names only, and the activity log. The export is limited to 64 MB. Incidents, postmortems, on-call schedules, notification channels, status pages, subscribers and check results are not included.',
           ),
         ],
       },
@@ -182,8 +203,12 @@ export const legal: Record<LegalDoc, LegalPageText> = {
         title: text('Сторонние сервисы', 'Third-party services'),
         body: [
           p(
-            'Почта. Коды входа, приглашения и уведомления отправляются через почтовый сервер (SMTP), подключённый к облаку. Он получает адрес получателя и текст письма.',
-            'Email. Sign-in codes, invitations and notifications are sent through the mail server (SMTP) connected to the cloud. It receives the recipient address and the message text.',
+            'Cloudflare. Все адреса Dozor (dozor.run, app.dozor.run и другие) работают за обратным прокси Cloudflare. Он расшифровывает TLS, поэтому видит запросы и ответы, включая адрес IP посетителя, и может ставить свои технические cookie.',
+            'Cloudflare. All Dozor hosts (dozor.run, app.dozor.run and others) sit behind the Cloudflare reverse proxy. It terminates TLS, so it sees requests and responses, including the visitor’s IP address, and may set its own technical cookies.',
+          ),
+          p(
+            'Почта. Коды входа, приглашения и уведомления отправляются через почтовый сервис Brevo. Он получает адрес получателя и текст письма.',
+            'Email. Sign-in codes, invitations and notifications are sent through the Brevo mail service. It receives the recipient address and the message text.',
           ),
           p(
             'Push-уведомления. Apple Push Notification service для iOS и Firebase Cloud Messaging от Google для Android получают токен устройства и текст уведомления.',
@@ -198,8 +223,8 @@ export const legal: Record<LegalDoc, LegalPageText> = {
             'Sign-in with GitHub or Google. If you choose it, the provider sends us your email address and account identifier.',
           ),
           p(
-            'ИИ-сводка. Сводку инцидента и черновик постмортема пишет внешняя языковая модель, если её провайдер подключён на сервере: YandexGPT (Yandex Cloud) или Claude (Anthropic), в зависимости от региона установки. Модель получает данные только одного инцидента. Имена и идентификаторы людей в них не передаются, а адреса почты, телефоны, адреса IP и ключи в тексте скрываются. Администратор компании может выключить ИИ в настройках компании. По умолчанию ИИ включён.',
-            'AI summary. An incident summary and a postmortem draft are written by an external language model when its provider is connected on the server: YandexGPT (Yandex Cloud) or Claude (Anthropic), depending on the installation region. The model receives the data of one incident only. Names and identifiers of people are not included, and email addresses, phone numbers, IP addresses and keys in the text are masked. A company admin can switch AI off in the company settings. AI is on by default.',
+            'ИИ-сводка. В облаке dozor.run сводка инцидента и черновик постмортема с помощью ИИ сейчас выключены. Перед включением здесь будет назван провайдер модели. Когда ИИ работает, модель получает данные только одного инцидента. Имена и идентификаторы людей мы в эти данные не добавляем, а в свободном тексте (заметки, сообщения статуса, ошибки) скрываются адреса почты, телефоны, адреса IP и ключи. Администратор компании может выключить ИИ в настройках компании.',
+            'AI summary. In the dozor.run cloud, the AI incident summary and postmortem draft are currently off. Before they are switched on, the model provider will be named here. When AI is on, the model receives the data of one incident only. We do not add names or identifiers of people to that data, and in free text (notes, status messages, errors) email addresses, phone numbers, IP addresses and keys are masked. A company admin can switch AI off in the company settings.',
           ),
           p(
             'DNS. Имена хостов облачных проверок и вебхуков разрешаются через публичные DNS-серверы. Если на сервере не указаны другие, это 1.1.1.1 и 1.0.0.1 (Cloudflare).',
@@ -216,12 +241,12 @@ export const legal: Record<LegalDoc, LegalPageText> = {
         title: text('Cookie и хранилище браузера', 'Cookies and browser storage'),
         body: [
           p(
-            'Панель ставит один cookie сеанса (HttpOnly, Secure, SameSite=Lax) и временный cookie на время входа через GitHub или Google. В браузере она запоминает тему, язык, выбранную компанию и настройки интерфейса.',
-            'The dashboard sets one session cookie (HttpOnly, Secure, SameSite=Lax) and a temporary cookie while you sign in with GitHub or Google. In the browser it remembers the theme, language, selected company and interface preferences.',
+            'Панель ставит один cookie сеанса (HttpOnly, Secure, SameSite=Lax) и временный cookie на время входа через GitHub или Google. В браузере она запоминает тему, язык, выбранную компанию и настройки интерфейса, а на время регистрации — введённую почту до ввода кода подтверждения (в хранилище вкладки, не дольше, чем открыта вкладка).',
+            'The dashboard sets one session cookie (HttpOnly, Secure, SameSite=Lax) and a temporary cookie while you sign in with GitHub or Google. In the browser it remembers the theme, language, selected company and interface preferences, and during sign-up the email address you entered until you enter the confirmation code (in the tab’s session storage, no longer than the tab stays open).',
           ),
           p(
-            'Этот сайт cookie не ставит и запоминает только выбранную тему. В сервисе нет рекламы, счётчиков посещений и сторонних трекеров.',
-            'This site sets no cookies and remembers only the selected theme. The service has no ads, visitor counters or third-party trackers.',
+            'Код этого сайта cookie не ставит и запоминает только выбранную тему. Код Dozor не содержит рекламы, счётчиков посещений и сторонних трекеров. Cloudflare, через который проходят запросы, может ставить свои технические cookie.',
+            'The code of this site sets no cookies and remembers only the selected theme. Dozor’s code contains no ads, visitor counters or third-party trackers. Cloudflare, which requests pass through, may set its own technical cookies.',
           ),
         ],
       },
@@ -230,8 +255,8 @@ export const legal: Record<LegalDoc, LegalPageText> = {
         title: text('Журналы сервера', 'Server logs'),
         body: [
           p(
-            'Журнал доступа на прокси выключен. Журналы приложения не содержат адресов запросов, их тел, заголовков и адресов IP клиентов, а значения, похожие на пароли и ключи, из них вычищаются. Журнал каждой службы ограничен 50 МБ, старые записи перезаписываются.',
-            'The proxy access log is off. Application logs contain no request URLs, bodies, headers or client IP addresses, and values that look like passwords or keys are scrubbed. Each service keeps at most 50 MB of logs, and older entries are overwritten.',
+            'Журнал доступа на прокси сервера Dozor выключен, журналы Cloudflare ведутся по его правилам. Журналы приложения не содержат адресов запросов, их тел, заголовков и адресов IP клиентов, а значения, похожие на пароли и ключи, из них вычищаются. Журнал каждой службы ограничен 50 МБ, старые записи перезаписываются.',
+            'The access log of the Dozor server proxy is off; Cloudflare keeps its logs under its own rules. Application logs contain no request URLs, bodies, headers or client IP addresses, and values that look like passwords or keys are scrubbed. Each service keeps at most 50 MB of logs, and older entries are overwritten.',
           ),
         ],
       },
@@ -244,8 +269,8 @@ export const legal: Record<LegalDoc, LegalPageText> = {
             'You can install Dozor on your own server. Then the data stays only there, and whoever installed and operates that installation is responsible for it. The installation sends no data to the author of Dozor.',
           ),
           p(
-            'Почту, push-уведомления, Telegram, ИИ и DNS-серверы подключает администратор установки. Эта политика описывает только облако dozor.run.',
-            'Email, push notifications, Telegram, AI and DNS servers are configured by the administrator of the installation. This policy covers only the dozor.run cloud.',
+            'Почту, push-уведомления, Telegram, ИИ и DNS-серверы подключает администратор установки. Провайдер ИИ зависит от региона, заданного при установке: YandexGPT (Yandex Cloud) для ru, Claude (Anthropic) для eu; без ключей провайдера ИИ выключен. Эта политика описывает только облако dozor.run.',
+            'Email, push notifications, Telegram, AI and DNS servers are configured by the administrator of the installation. The AI provider depends on the region set for the installation: YandexGPT (Yandex Cloud) for ru, Claude (Anthropic) for eu; without provider keys AI is off. This policy covers only the dozor.run cloud.',
           ),
         ],
       },

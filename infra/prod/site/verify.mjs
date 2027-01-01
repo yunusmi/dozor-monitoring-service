@@ -8,10 +8,16 @@ const hosts = ['dozor.run', 'docs.dozor.run'];
 // dozor.run serves exactly the landing and the legal pages (T-511) in both languages; docs.dozor.run never serves a legal page.
 const LANDING_PAGES = ['', 'privacy', 'terms'].flatMap((name) => ['', 'en'].map((lang) => join(lang, name, 'index.html'))).sort();
 const LEGAL = new Set(['privacy', 'terms']);
+// Besides pages, a host holds only the hashed assets and the shared root files that split.mjs lists.
+const SHARED_FILES = new Set(['favicon.ico', 'apple-touch-icon.png', 'og-image-1200x630.png']);
 let checked = 0;
 for (const host of hosts) {
   const dir = join(root, host);
-  const pages = readdirSync(dir, { recursive: true }).filter((p) => p.endsWith('.html'));
+  const files = readdirSync(dir, { recursive: true }).filter((p) => statSync(join(dir, p)).isFile());
+  for (const file of files) {
+    assert.ok(file.endsWith('.html') || file.split(sep)[0] === '_astro' || SHARED_FILES.has(file), 'unexpected file on ' + host + ': ' + file);
+  }
+  const pages = files.filter((p) => p.endsWith('.html'));
   assert.ok(pages.includes('index.html') && pages.includes(join('en', 'index.html')), host);
   if (host === 'dozor.run') assert.deepEqual([...pages].sort(), LANDING_PAGES, 'pages of dozor.run');
   for (const page of pages) {

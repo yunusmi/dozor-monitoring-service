@@ -67,6 +67,24 @@ test('split refuses a page directory it has no host for, before writing anything
   assert.match(fails('split.mjs', join(work, 'release'), dist), /No host for en[\\/]pricing/);
 });
 
+test('split refuses root files it has no host for (404 page, sitemap, robots.txt) and files under en/', () => {
+  for (const file of ['404.html', 'sitemap-index.xml', 'robots.txt']) {
+    writeFileSync(join(dist, file), '');
+    assert.match(fails('split.mjs', join(work, 'release'), dist), new RegExp('No host for ' + file.replace('.', '\\.')));
+    rmSync(join(dist, file));
+  }
+  writeFileSync(join(dist, 'en', 'robots.txt'), '');
+  assert.match(fails('split.mjs', join(work, 'release'), dist), /No host for en[\\/]robots\.txt/);
+  assert.ok(!existsSync(join(work, 'release')));
+});
+
+test('verify refuses a file outside the pages, the hashed assets and the shared root files', () => {
+  const out = join(work, 'release');
+  run('split.mjs', out, dist);
+  writeFileSync(join(out, 'docs.dozor.run', 'robots.txt'), '');
+  assert.match(fails('verify.mjs', out), /unexpected file on docs\.dozor\.run: robots\.txt/);
+});
+
 test('split refuses a build without a legal page', () => {
   rmSync(join(dist, 'en', 'terms'), { recursive: true });
   assert.match(fails('split.mjs', join(work, 'release'), dist), /missing en[\\/]terms[\\/]index\.html/);

@@ -3,7 +3,7 @@ import { ApiError, type useApi } from '../../app/public';
 import { createFakeAuthSource } from './fake';
 import { createHttpAuthSource } from './source';
 
-const USER = { id: '11111111-1111-4111-8111-111111111111', email: 'you@padelapp.club', name: 'Аня', locale: 'ru', timezone: 'Europe/Moscow' };
+const USER = { id: '11111111-1111-4111-8111-111111111111', email: 'you@acme.test', name: 'Аня', locale: 'ru', timezone: 'Europe/Moscow' };
 
 interface Call { method?: string; path: string; body?: unknown; idempotencyKey?: string; skipUnauthenticatedHandler?: boolean }
 
@@ -22,7 +22,7 @@ function stubApi(answer: unknown) {
 describe('HTTP source', () => {
   it('sign-in: a session answer and an MFA answer, on a public call with its Idempotency-Key', async () => {
     const ok = stubApi({ user: USER });
-    await expect(ok.source.login({ email: 'you@padelapp.club', password: 'pw' }, 'key-00001')).resolves.toEqual({ kind: 'session', user: USER });
+    await expect(ok.source.login({ email: 'you@acme.test', password: 'pw' }, 'key-00001')).resolves.toEqual({ kind: 'session', user: USER });
     expect(ok.calls[0]).toMatchObject({ method: 'POST', path: '/auth/login', idempotencyKey: 'key-00001', skipUnauthenticatedHandler: true });
 
     const mfa = stubApi({ mfa_required: true, mfa_ticket: 'tkt' });
@@ -88,9 +88,9 @@ describe('HTTP source', () => {
   });
 
   it('reads the assumed invite preview defensively', async () => {
-    const good = stubApi({ org_name: 'PadelApp', email: 'd@p.club', role: 'engineer', env_scope: ['production', 7], teams: ['Backend'], member_count: 6, service_count: -1, expires_at: '2026-12-09T14:00:00Z' });
+    const good = stubApi({ org_name: 'Acme', email: 'd@p.club', role: 'engineer', env_scope: ['production', 7], teams: ['Backend'], member_count: 6, service_count: -1, expires_at: '2026-12-09T14:00:00Z' });
     await expect(good.source.getInvitePreview('tok')).resolves.toEqual({
-      orgName: 'PadelApp', email: 'd@p.club', role: 'engineer', envScope: ['production'], inviterName: null, teams: ['Backend'], memberCount: 6, serviceCount: null, expiresAt: '2026-12-09T14:00:00Z',
+      orgName: 'Acme', email: 'd@p.club', role: 'engineer', envScope: ['production'], inviterName: null, teams: ['Backend'], memberCount: 6, serviceCount: null, expiresAt: '2026-12-09T14:00:00Z',
     });
     expect(good.calls[0]?.path).toBe('/invites/tok');
     const named = stubApi({ org_name: 'x', email: 'e@e.ru', role: 'viewer', env_scope: [], inviter_name: 'Аня', expires_at: 'z' });

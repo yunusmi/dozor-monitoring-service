@@ -148,9 +148,9 @@ export const SAMPLE_PREVIEW: PreviewFeed = {
 export const SAMPLE_PAGES: readonly PageRow[] = [
   {
     id: 'sp-padel',
-    name: 'PadelApp Status',
-    slug: 'padelapp',
-    customDomain: 'status.padelapp.club',
+    name: 'Acme Status',
+    slug: 'acme',
+    customDomain: 'status.acme.test',
     domainVerifiedAt: '2026-11-20T10:00:00Z',
     options: { auto_status: true, critical_template: true, critical_message: 'Мы расследуем сбой и скоро сообщим подробности.', subscriptions: true, show_response_time: false },
     components: [
@@ -160,6 +160,6 @@ export const SAMPLE_PAGES: readonly PageRow[] = [
       { id: 'cmp-chats', name: 'Чаты', serviceIds: ['svc-chats'] },
       { id: 'cmp-mail', name: 'Почта', serviceIds: ['svc-mailer'] },
     ],
-    domainChallenge: challengeFor('status.padelapp.club'),
+    domainChallenge: challengeFor('status.acme.test'),
   },
 ];

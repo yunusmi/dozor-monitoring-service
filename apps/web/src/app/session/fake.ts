@@ -25,8 +25,8 @@ export const FAKE_SNAPSHOT: SessionSnapshot = {
     },
     {
       id: '00000000-0000-4000-8000-0000000000a2',
-      name: 'PadelApp',
-      slug: 'padelapp',
+      name: 'Northwind Labs',
+      slug: 'northwind',
       timezone: 'Europe/Berlin',
       role: 'viewer',
       unrestrictedScope: false,

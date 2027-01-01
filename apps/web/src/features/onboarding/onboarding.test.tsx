@@ -151,22 +151,22 @@ describe('O3 first services', () => {
     const source = await services();
     const next = addBtn;
     expect(next().disabled).toBe(true);
-    fillRow(1, 'mailer', 'http://external.padelapp.club/mailer-api');
+    fillRow(1, 'mailer', 'http://external.acme.test/mailer-api');
     expect(await screen.findByText('нужен https')).toBeTruthy();
     // an address that is refused is never sent to be checked
     expect((button('Проверить все') as HTMLButtonElement).disabled).toBe(true);
     expect(source.calls).toEqual([]);
     expect(next().disabled).toBe(true);
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('Проверить все'));
     expect(await screen.findByText('отвечает · 40 мс')).toBeTruthy();
-    expect(source.calls).toContain('probe auth.padelapp.club:443');
+    expect(source.calls).toContain('probe auth.acme.test:443');
     expect(next().disabled).toBe(false);
   });
 
   it('an address that does not answer keeps Next blocked and is not saved', async () => {
-    const source = await services({ down: ['dead.padelapp.club'] });
-    fillRow(1, 'dead', 'https://dead.padelapp.club/api');
+    const source = await services({ down: ['dead.acme.test'] });
+    fillRow(1, 'dead', 'https://dead.acme.test/api');
     click(button('Проверить все'));
     expect(await screen.findByText('не отвечает')).toBeTruthy();
     expect(addBtn().disabled).toBe(true);
@@ -175,27 +175,27 @@ describe('O3 first services', () => {
 
   it('editing an answered address makes the answer stale and blocks Next again', async () => {
     await services();
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('Проверить все'));
     await screen.findByText('отвечает · 40 мс');
-    type(screen.getByLabelText('Адрес, строка 1'), 'https://auth.padelapp.club/other');
+    type(screen.getByLabelText('Адрес, строка 1'), 'https://auth.acme.test/other');
     expect(await screen.findByText('не проверено')).toBeTruthy();
     expect(addBtn().disabled).toBe(true);
   });
 
   it('a transport failure of the probe is "could not check", never "answers"', async () => {
     await services({ fail: (call) => (call.startsWith('probe') ? new NetworkError(new Error('down')) : null) });
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('Проверить все'));
     expect(await screen.findByText('не удалось проверить')).toBeTruthy();
     expect(addBtn().disabled).toBe(true);
   });
 
   it('saves only the answering rows: a service and an http check each, in production', async () => {
-    const source = await services({ down: ['dead.padelapp.club'] });
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    const source = await services({ down: ['dead.acme.test'] });
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('+ строка'));
-    fillRow(2, 'dead', 'https://dead.padelapp.club/api');
+    fillRow(2, 'dead', 'https://dead.acme.test/api');
     click(button('Проверить все'));
     await screen.findByText('не отвечает');
     await screen.findByText('отвечает · 40 мс');
@@ -203,7 +203,7 @@ describe('O3 first services', () => {
     click(button('Добавить 1 сервис'));
     await nextAfterSave();
     expect(source.bodies).toHaveLength(2);
-    expect(source.bodies[0]).toEqual({ name: 'auth', type: 'http', envs: [{ env_id: anyString, base_url: 'https://auth.padelapp.club', enabled: true }] });
+    expect(source.bodies[0]).toEqual({ name: 'auth', type: 'http', envs: [{ env_id: anyString, base_url: 'https://auth.acme.test', enabled: true }] });
     // min_locations 1 (Q-20, T-428): with one probe location in v1 a check needing 2 failing locations never confirms a failure
     expect(source.bodies[1]).toEqual({ kind: 'http', config: { method: 'GET', path: '/api', expect: { status: '2xx' } }, run_from: ['fra', 'hel'], min_locations: 1 });
     expect(source.calls.filter((c) => c.startsWith('createService'))).toEqual(['createService auth']);
@@ -214,11 +214,11 @@ describe('O3 first services', () => {
     const probes: unknown[] = [];
     await mountWizard({ ...fake, probe: (body, signal) => { probes.push(body); return fake.probe(body, signal); } }, WITH_COMPANY);
     await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('Проверить все'));
     await screen.findByText('отвечает · 40 мс');
     // before the service exists the API runs no http test (T-201: service_id is required for http)
-    expect(probes).toEqual([{ kind: 'tcp', config: { host: 'auth.padelapp.club', port: 443 }, env_id: anyString, run_from: 'fra' }]);
+    expect(probes).toEqual([{ kind: 'tcp', config: { host: 'auth.acme.test', port: 443 }, env_id: anyString, run_from: 'fra' }]);
     click(button('Добавить 1 сервис'));
     expect(await screen.findByText('добавлен · 200 · 90 мс')).toBeTruthy();
     const serviceId = '00000000-0000-4000-8000-000000001001';
@@ -231,7 +231,7 @@ describe('O3 first services', () => {
 
   it('a non-2xx answer is shown with its status and a note; the saved service and check stay', async () => {
     const source = await services({ http: { '/api': { status: 503, latencyMs: 80.4 } } });
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('Проверить все'));
     await screen.findByText('отвечает · 40 мс');
     click(button('Добавить 1 сервис'));
@@ -247,11 +247,11 @@ describe('O3 first services', () => {
       http: { '/a': { status: null, latencyMs: null }, '/b': { status: 204, latencyMs: null } },
       fail: (call) => (call.startsWith('probeHttp') && call.endsWith(' /c') ? new NetworkError(new Error('down')) : null),
     });
-    fillRow(1, 'a', 'https://a.padelapp.club/a');
+    fillRow(1, 'a', 'https://a.acme.test/a');
     click(button('+ строка'));
-    fillRow(2, 'b', 'https://b.padelapp.club/b');
+    fillRow(2, 'b', 'https://b.acme.test/b');
     click(button('+ строка'));
-    fillRow(3, 'c', 'https://c.padelapp.club/c');
+    fillRow(3, 'c', 'https://c.acme.test/c');
     click(button('Проверить все'));
     await waitFor(() => { expect(screen.getAllByText('отвечает · 40 мс')).toHaveLength(3); });
     click(button('Добавить 3 сервиса'));
@@ -266,7 +266,7 @@ describe('O3 first services', () => {
     const hosts = ['a', 'b', 'c', 'd', 'e'];
     hosts.forEach((h, i) => {
       if (i > 0) click(button('+ строка'));
-      fillRow(i + 1, h, `https://${h}.padelapp.club/${h}`);
+      fillRow(i + 1, h, `https://${h}.acme.test/${h}`);
     });
     click(button('Проверить все'));
     await waitFor(() => { expect(screen.getAllByText('отвечает · 40 мс')).toHaveLength(5); });
@@ -281,15 +281,15 @@ describe('O3 first services', () => {
     let refusals = 0;
     const busy = (): ApiError => new ApiError({ code: 'rate_limited', status: 429, message: 'busy' });
     const source = await services({ fail: (call) => (call.startsWith('probe') && (refusals += 1) <= 2 ? busy() : null) });
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('Проверить все'));
     expect(await screen.findByText('отвечает · 40 мс')).toBeTruthy();
-    expect(source.calls.filter((c) => c === 'probe auth.padelapp.club:443')).toHaveLength(3);
+    expect(source.calls.filter((c) => c === 'probe auth.acme.test:443')).toHaveLength(3);
   });
 
   it('the retries after 429 are bounded: then the row says "could not check" and stays unsaveable', async () => {
     const source = await services({ fail: (call) => (call.startsWith('probe') ? new ApiError({ code: 'rate_limited', status: 429, message: 'busy' }) : null) });
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('Проверить все'));
     expect(await screen.findByText('не удалось проверить')).toBeTruthy();
     // the first try and 3 retries (RATE_LIMIT_RETRIES); the API client's own single retry is below this source
@@ -301,7 +301,7 @@ describe('O3 first services', () => {
     const source = createFakeOnboardingSource({ fail: (call) => (call.startsWith('probe') ? new ApiError({ code: 'rate_limited', status: 429, message: 'busy' }) : null) });
     await mountWizard(source, WITH_COMPANY, undefined, undefined, undefined, 60_000);
     await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('Проверить все'));
     await waitFor(() => { expect(source.calls.filter((c) => c.startsWith('probe'))).toHaveLength(1); });
     click(button('Пропустить'));
@@ -313,9 +313,9 @@ describe('O3 first services', () => {
   it('a failed save keeps what was saved and retries only the rest', async () => {
     let failOnce = true;
     const source = await services({ fail: (call) => { if (call === 'createService b' && failOnce) { failOnce = false; return apiError(409, 'conflict'); } return null; } });
-    fillRow(1, 'a', 'https://a.padelapp.club');
+    fillRow(1, 'a', 'https://a.acme.test');
     click(button('+ строка'));
-    fillRow(2, 'b', 'https://b.padelapp.club');
+    fillRow(2, 'b', 'https://b.acme.test');
     click(button('Проверить все'));
     await waitFor(() => { expect(screen.getAllByText('отвечает · 40 мс')).toHaveLength(2); });
     click(button('Добавить 2 сервиса'));
@@ -334,7 +334,7 @@ describe('O3 first services', () => {
   it('pasting a list fills one row per line with names from the hosts', async () => {
     await services();
     const field = screen.getByLabelText('Адрес, строка 1');
-    fireEvent.paste(field, { clipboardData: { getData: () => 'https://auth.padelapp.club/api\nhttps://sso.padelapp.club/api\n' } });
+    fireEvent.paste(field, { clipboardData: { getData: () => 'https://auth.acme.test/api\nhttps://sso.acme.test/api\n' } });
     expect(await screen.findByLabelText('Адрес, строка 2')).toBeTruthy();
     expect(screen.getByLabelText<HTMLInputElement>('Название сервиса, строка 1').value).toBe('auth');
     expect(screen.getByLabelText<HTMLInputElement>('Название сервиса, строка 2').value).toBe('sso');
@@ -444,7 +444,7 @@ describe('anti-duplicate paths', () => {
   it('the service is saved but its check fails: the row is frozen and the retry attaches the check to the SAME service', async () => {
     let failOnce = true;
     const source = await services({ fail: (call) => { if (call.startsWith('createCheck') && failOnce) { failOnce = false; return apiError(409, 'conflict'); } return null; } });
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('Проверить все'));
     await screen.findByText('отвечает · 40 мс');
     click(addBtn());
@@ -463,7 +463,7 @@ describe('anti-duplicate paths', () => {
   it('an unknown outcome of createService is retried with the SAME key', async () => {
     let failOnce = true;
     const source = await services({ fail: (call) => { if (call.startsWith('createService') && failOnce) { failOnce = false; return maybe(); } return null; } });
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('Проверить все'));
     await screen.findByText('отвечает · 40 мс');
     click(addBtn());
@@ -569,7 +569,7 @@ describe('details', () => {
     const source = { ...createFakeOnboardingSource(), probe: () => new Promise<never>(() => undefined) };
     await mountWizard(source, WITH_COMPANY);
     await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('Проверить все'));
     await screen.findByText('проверяем…');
     expect((button('Проверить все') as HTMLButtonElement).disabled).toBe(true);
@@ -604,7 +604,7 @@ describe('follow-ups', () => {
   it('after an unknown createService outcome the row stays locked, so an edit cannot create a second service', async () => {
     let failOnce = true;
     const source = await services({ fail: (call) => { if (call.startsWith('createService') && failOnce) { failOnce = false; return maybe(); } return null; } });
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('Проверить все'));
     await screen.findByText('отвечает · 40 мс');
     click(addBtn());
@@ -620,7 +620,7 @@ describe('follow-ups', () => {
 
   it('skipping with a service that has no check warns first, the second press skips', async () => {
     const source = await services({ fail: (call) => (call.startsWith('createCheck') ? apiError(409, 'conflict') : null) });
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('Проверить все'));
     await screen.findByText('отвечает · 40 мс');
     click(addBtn());
@@ -635,7 +635,7 @@ describe('follow-ups', () => {
 
   it('a row whose check failed has no live region of its own: the banner speaks for it; the retry is offered', async () => {
     await services({ fail: (call) => (call.startsWith('createCheck') ? apiError(500, 'internal') : null) });
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('Проверить все'));
     await screen.findByText('отвечает · 40 мс');
     click(addBtn());
@@ -650,18 +650,18 @@ describe('follow-ups', () => {
 
   it('checks of two saved services failed: the banner says so in the plural; with a service not saved it says services are missing', async () => {
     await services({ fail: (call) => (call.startsWith('createCheck') ? apiError(500, 'internal') : null) });
-    fillRow(1, 'a', 'https://a.padelapp.club');
+    fillRow(1, 'a', 'https://a.acme.test');
     click(button('+ строка'));
-    fillRow(2, 'b', 'https://b.padelapp.club');
+    fillRow(2, 'b', 'https://b.acme.test');
     click(button('Проверить все'));
     await waitFor(() => { expect(screen.getAllByText('отвечает · 40 мс')).toHaveLength(2); });
     click(button('Добавить 2 сервиса'));
     expect(within(await screen.findByRole('alert')).getByText('Сервисы добавлены, но не все проверки сохранились. Нажмите ещё раз, чтобы повторить только недостающие.')).toBeTruthy();
     cleanup();
     await services({ fail: (call) => (call === 'createService b' ? apiError(500, 'internal') : call.startsWith('createCheck') ? apiError(500, 'internal') : null) });
-    fillRow(1, 'a', 'https://a.padelapp.club');
+    fillRow(1, 'a', 'https://a.acme.test');
     click(button('+ строка'));
-    fillRow(2, 'b', 'https://b.padelapp.club');
+    fillRow(2, 'b', 'https://b.acme.test');
     click(button('Проверить все'));
     await waitFor(() => { expect(screen.getAllByText('отвечает · 40 мс')).toHaveLength(2); });
     click(button('Добавить 2 сервиса'));
@@ -670,9 +670,9 @@ describe('follow-ups', () => {
 
   it('rows whose service failed to save have no live region each: the one banner speaks for them', async () => {
     await services({ fail: (call) => (call.startsWith('createService') ? apiError(500, 'internal') : null) });
-    fillRow(1, 'a', 'https://a.padelapp.club');
+    fillRow(1, 'a', 'https://a.acme.test');
     click(button('+ строка'));
-    fillRow(2, 'b', 'https://b.padelapp.club');
+    fillRow(2, 'b', 'https://b.acme.test');
     click(button('Проверить все'));
     await waitFor(() => { expect(screen.getAllByText('отвечает · 40 мс')).toHaveLength(2); });
     click(button('Добавить 2 сервиса'));
@@ -687,7 +687,7 @@ describe('follow-ups', () => {
 
   it('a 403 on the check: the saved service stays and the text says the check needs a right, not "no right to add services"', async () => {
     const source = await services({ fail: (call) => (call.startsWith('createCheck') ? apiError(403, 'forbidden') : null) });
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('Проверить все'));
     await screen.findByText('отвечает · 40 мс');
     click(addBtn());
@@ -696,7 +696,7 @@ describe('follow-ups', () => {
     expect(screen.queryByText(/Часть сервисов не сохранилась/)).toBeNull();
     // the saved service is still shown in its row, frozen, with what is missing
     expect(screen.getByLabelText<HTMLInputElement>('Название сервиса, строка 1').value).toBe('auth');
-    expect(screen.getByLabelText<HTMLInputElement>('Адрес, строка 1').value).toBe('https://auth.padelapp.club/api');
+    expect(screen.getByLabelText<HTMLInputElement>('Адрес, строка 1').value).toBe('https://auth.acme.test/api');
     const row = screen.getByText('сервис добавлен; нет права добавить проверку');
     expect(row.closest('[role="status"]')).toBeNull();
     // it would be refused again: no retry, nothing offered to add; the way on is "Дальше", and "Пропустить" does not warn again
@@ -712,7 +712,7 @@ describe('follow-ups', () => {
 
   it('after a 403 on the check "Дальше" goes on without asking for the check again', async () => {
     const source = await services({ fail: (call) => (call.startsWith('createCheck') ? apiError(403, 'forbidden') : null) });
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('Проверить все'));
     await screen.findByText('отвечает · 40 мс');
     click(addBtn());
@@ -723,9 +723,9 @@ describe('follow-ups', () => {
 
   it('the summary counts every saved service, the http answers only those with a check', async () => {
     await services({ fail: (call) => (call.startsWith('createCheck') && call.endsWith(' /b') ? apiError(403, 'forbidden') : null) });
-    fillRow(1, 'a', 'https://a.padelapp.club/a');
+    fillRow(1, 'a', 'https://a.acme.test/a');
     click(button('+ строка'));
-    fillRow(2, 'b', 'https://b.padelapp.club/b');
+    fillRow(2, 'b', 'https://b.acme.test/b');
     click(button('Проверить все'));
     await waitFor(() => { expect(screen.getAllByText('отвечает · 40 мс')).toHaveLength(2); });
     click(button('Добавить 2 сервиса'));
@@ -736,9 +736,9 @@ describe('follow-ups', () => {
 
   it('a 403 on the checks of two saved services is said once, in the plural; a 403 on the service itself stays "no right to add services"', async () => {
     await services({ fail: (call) => (call.startsWith('createCheck') ? apiError(403, 'forbidden') : null) });
-    fillRow(1, 'a', 'https://a.padelapp.club');
+    fillRow(1, 'a', 'https://a.acme.test');
     click(button('+ строка'));
-    fillRow(2, 'b', 'https://b.padelapp.club');
+    fillRow(2, 'b', 'https://b.acme.test');
     click(button('Проверить все'));
     await waitFor(() => { expect(screen.getAllByText('отвечает · 40 мс')).toHaveLength(2); });
     click(button('Добавить 2 сервиса'));
@@ -746,7 +746,7 @@ describe('follow-ups', () => {
     expect(screen.getAllByText('сервис добавлен; нет права добавить проверку')).toHaveLength(2);
     cleanup();
     await services({ fail: (call) => (call.startsWith('createService') ? apiError(403, 'forbidden') : null) });
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('Проверить все'));
     await screen.findByText('отвечает · 40 мс');
     click(addBtn());
@@ -774,9 +774,9 @@ describe('O3 announcements', () => {
       },
     }, WITH_COMPANY);
     await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
-    fillRow(1, 'a', 'https://a.padelapp.club/a');
+    fillRow(1, 'a', 'https://a.acme.test/a');
     click(button('+ строка'));
-    fillRow(2, 'b', 'https://b.padelapp.club/b');
+    fillRow(2, 'b', 'https://b.acme.test/b');
     click(button('Проверить все'));
     await waitFor(() => { expect(screen.getAllByText('отвечает · 40 мс')).toHaveLength(2); });
     const before = '2 из 2 отвечают Сохраним только отвечающие адреса.';
@@ -810,7 +810,7 @@ describe('O3 announcements', () => {
       },
     }, WITH_COMPANY);
     await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
-    fillRow(1, 'auth', 'https://auth.padelapp.club/api');
+    fillRow(1, 'auth', 'https://auth.acme.test/api');
     click(button('Проверить все'));
     await screen.findByText('отвечает · 40 мс');
     click(button('Добавить 1 сервис'));

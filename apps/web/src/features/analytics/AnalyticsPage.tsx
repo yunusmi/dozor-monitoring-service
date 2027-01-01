@@ -176,7 +176,7 @@ export function AnalyticsView({ source, now = Date.now }: { source: AnalyticsSou
 
 export default function AnalyticsPage() {
   const api = useApi();
-  const loadDemo = import.meta.env.DEV && import.meta.env.MODE === 'demo' ? () => import('./fake').then((m) => m.createFakeAnalyticsSource()) : null;
+  const loadDemo = import.meta.env.DOZOR_DEMO_DATA ? () => import('./fake').then((m) => m.createFakeAnalyticsSource()) : null;
   const source = useDemoOrHttp<AnalyticsSource>(() => createHttpAnalyticsSource(api), loadDemo, [api]);
   if (source === null) return null;
   return <AnalyticsView source={source} />;

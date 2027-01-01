@@ -625,7 +625,7 @@ describe('the fake stays out of production code', () => {
     const importers = Object.entries(files).filter(([name, code]) => /from '\.\/fake'|import\('\.\/fake'\)/.test(code) && !name.includes('.test'));
     expect(importers.map(([name]) => name)).toEqual(['./useSource.ts']);
     const source = files['./useSource.ts'] ?? '';
-    expect(source).toContain("import.meta.env.DEV && import.meta.env.MODE === 'demo'");
+    expect(source).toContain('import.meta.env.DOZOR_DEMO_DATA');
     expect(source).not.toMatch(/^import .* from '\.\/fake'/m);
   });
 });

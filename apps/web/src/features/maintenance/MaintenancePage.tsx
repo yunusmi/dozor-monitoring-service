@@ -199,7 +199,7 @@ export function MaintenanceView({ source, now = Date.now }: { source: Maintenanc
 
 export default function MaintenancePage() {
   const api = useApi();
-  const loadDemo = import.meta.env.DEV && import.meta.env.MODE === 'demo' ? () => import('./fake').then((m) => m.createFakeMaintenanceSource(m.SAMPLE_WINDOWS)) : null;
+  const loadDemo = import.meta.env.DOZOR_DEMO_DATA ? () => import('./fake').then((m) => m.createFakeMaintenanceSource(m.SAMPLE_WINDOWS)) : null;
   const source = useDemoOrHttp<MaintenanceSource>(() => createHttpMaintenanceSource(api), loadDemo, [api]);
   if (source === null) return null;
   return <MaintenanceView source={source} />;

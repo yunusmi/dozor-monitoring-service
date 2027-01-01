@@ -44,7 +44,7 @@ describe('S4: an HTTP endpoint', () => {
     const kinds = screen.getByRole('group', { name: 'Тип проверки' });
     expect(within(kinds).getAllByRole('radio').map((r) => (r as HTMLInputElement).value)).toEqual(['http', 'ssl', 'dns', 'tcp', 'postgres', 'redis', 'rabbitmq', 'kafka', 'k8s', 'node', 'heartbeat']);
     expect((within(kinds).getByRole<HTMLInputElement>('radio', { name: 'HTTP' })).checked).toBe(true);
-    expect(screen.getByText('GET https://gateway.padelapp.club/')).toBeTruthy();
+    expect(screen.getByText('GET https://gateway.acme.test/')).toBeTruthy();
   });
 
   it('cannot be saved before a test; a passed test opens it; any edit closes it again', async () => {
@@ -418,7 +418,7 @@ describe('G1 and K1: the other kinds', () => {
   it('Postgres (G1): connection, secrets by name, SSL switches and the CA only with SSL', async () => {
     const { fake } = await mount();
     await pick('Postgres');
-    type(await field('Хост'), 'rc1a-pg.mdb.yandexcloud.net');
+    type(await field('Хост'), 'pg-main.db.acme.test');
     type(await field('Порт'), '6432');
     type(await field('База'), 'padel');
     type(await field('Пользователь'), 'monitor_ro');
@@ -432,7 +432,7 @@ describe('G1 and K1: the other kinds', () => {
     expect(screen.queryByLabelText('CA-сертификат')).toBeNull();
     fireEvent.click(screen.getByRole('switch', { name: 'Подключаться по SSL' }));
     await runTest();
-    expect(fake.calls.tests[0]).toMatchObject({ kind: 'postgres', service_id: FAKE_SERVICE.id, run_from: 'fra', config: { host: 'rc1a-pg.mdb.yandexcloud.net', port: 6432, db: 'padel', user: 'monitor_ro', password: { secret: 'pg-monitor-password' }, ssl: true } });
+    expect(fake.calls.tests[0]).toMatchObject({ kind: 'postgres', service_id: FAKE_SERVICE.id, run_from: 'fra', config: { host: 'pg-main.db.acme.test', port: 6432, db: 'padel', user: 'monitor_ro', password: { secret: 'pg-monitor-password' }, ssl: true } });
   });
 
   it('each kind shows its own fields, from the mockup K1', async () => {
@@ -761,7 +761,7 @@ describe('T-426: a denial of the target in words (Q-59: an expired token must no
   };
   const postgres = async (): Promise<void> => {
     await pick('Postgres');
-    type(await field('Хост'), 'rc1a-pg.mdb.yandexcloud.net');
+    type(await field('Хост'), 'pg-main.db.acme.test');
     type(await field('База'), 'padel');
     type(await field('Пользователь'), 'monitor_ro');
     type(await field(/^Пароль/), 'pg-monitor-password');

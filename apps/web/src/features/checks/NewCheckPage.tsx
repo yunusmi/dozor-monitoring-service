@@ -117,7 +117,7 @@ export function NewCheckView({ source, services, backTo, now }: NewCheckProps) {
 
 /** In `vite --mode demo` (development only) the screen runs on the fake sources: there is no server. */
 function useDemoSources(): { form: CheckFormSource; services: ServicePickSource } | null {
-  const demo = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const demo = import.meta.env.DOZOR_DEMO_DATA;
   const [sources, setSources] = useState<{ form: CheckFormSource; services: ServicePickSource } | null>(null);
   useEffect(() => {
     if (!demo) return;
@@ -130,7 +130,7 @@ export default function NewCheckPage() {
   const api = useApi();
   const http = useMemo(() => ({ form: createHttpCheckFormSource(api), services: createHttpServicePickSource(api) }), [api]);
   const demo = useDemoSources();
-  const demoMode = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const demoMode = import.meta.env.DOZOR_DEMO_DATA;
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
   if (demoMode && demo === null) return null;
   const sources = demo ?? http;

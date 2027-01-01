@@ -44,8 +44,8 @@ export const FAKE_SERVICE: ServiceInfo = {
   name: 'gateway',
   managedBy: null,
   envs: [
-    { envId: ENV_PROD, baseUrl: 'https://gateway.padelapp.club', enabled: true, label: 'production' },
-    { envId: ENV_STAGE, baseUrl: 'https://gateway.stage.padelapp.club', enabled: true, label: 'staging' },
+    { envId: ENV_PROD, baseUrl: 'https://gateway.acme.test', enabled: true, label: 'production' },
+    { envId: ENV_STAGE, baseUrl: 'https://gateway.stage.acme.test', enabled: true, label: 'staging' },
   ],
 };
 export const FAKE_AGENTS: readonly AgentInfo[] = [{ id: '00000000-0000-4000-8000-000000000b01', name: 'acme-dc-1', envIds: [ENV_PROD], online: true }];
@@ -77,7 +77,7 @@ export const FAKE_CHECKS: readonly StoredCheck[] = [
     id: '00000000-0000-4000-8000-000000000c02',
     serviceId: FAKE_SERVICE.id,
     kind: 'postgres',
-    config: { host: 'rc1a-pg.mdb.yandexcloud.net', port: 6432, db: 'padel', user: 'monitor_ro', password: { secret: 'pg-monitor-password' }, ssl: true, reject_unauthorized: false, ca: { secret: 'yc-root-ca' } },
+    config: { host: 'pg-main.db.acme.test', port: 6432, db: 'padel', user: 'monitor_ro', password: { secret: 'pg-monitor-password' }, ssl: true, reject_unauthorized: false, ca: { secret: 'yc-root-ca' } },
     severity: 'warning',
     intervalS: 60,
     timeoutMs: 5000,

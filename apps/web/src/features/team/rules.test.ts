@@ -101,10 +101,10 @@ describe('invites', () => {
     expect(p('a..b@c.de')).toBe('invalid');
     expect(p('a b@c.de')).toBe('invalid');
     expect(p(`${'x'.repeat(250)}@a.bc`)).toBe('invalid');
-    expect(p('IGOR@padelapp.club')).toBe('duplicateMember');
-    expect(p('dima@padelapp.club')).toBe('duplicateInvite');
+    expect(p('IGOR@acme.test')).toBe('duplicateMember');
+    expect(p('dima@acme.test')).toBe('duplicateInvite');
     // an expired invite may be replaced by a new one
-    expect(p('stas@padelapp.club')).toBeNull();
+    expect(p('stas@acme.test')).toBeNull();
     expect(p(' new.person@example.com ')).toBeNull();
   });
 });

@@ -108,7 +108,7 @@ export const retryOnce = (count: number, error: unknown): boolean => !isAbort(er
 
 /**
  * The source of a screen: HTTP in the app, the fake in demo mode (null for a moment while it loads). The caller passes `loadDemo` only
- * under `import.meta.env.DEV && import.meta.env.MODE === 'demo'`, so a production build drops the import of the fake.
+ * under `import.meta.env.DOZOR_DEMO_DATA`, so a production build drops the import of the fake.
  */
 export function useDemoOrHttp<S>(makeHttp: () => S, loadDemo: (() => Promise<S>) | null, deps: readonly unknown[]): S | null {
   // eslint-disable-next-line react-hooks/exhaustive-deps

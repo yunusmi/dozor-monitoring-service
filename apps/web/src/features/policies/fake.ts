@@ -85,7 +85,7 @@ export const SAMPLE_DIRECTORY: Directory = {
   channels: [
     { id: 'ch-tg', name: 'Telegram · backend-alerts', type: 'telegram', enabled: true },
     { id: 'ch-push', name: 'Push', type: 'push', enabled: true },
-    { id: 'ch-mail', name: 'Email · oncall@padelapp.club', type: 'email', enabled: true },
+    { id: 'ch-mail', name: 'Email · oncall@acme.test', type: 'email', enabled: true },
     { id: 'ch-hook', name: 'Webhook · pagerbridge', type: 'webhook', enabled: false },
   ],
   schedules: [

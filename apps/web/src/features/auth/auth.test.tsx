@@ -449,7 +449,7 @@ describe('invitation (A5)', () => {
     const app = await renderProbe(<InviteAcceptView source={source} />, { path: '/probe#token=demo' });
     expect(await screen.findByRole('status')).toBeTruthy();
     await screen.findByRole('button', { name: 'Присоединиться' });
-    expect(screen.getByText('PadelApp')).toBeTruthy();
+    expect(screen.getByText('Acme')).toBeTruthy();
     expect(screen.getByText('Инженер')).toBeTruthy();
     // the preview is fetched once, not again on every render
     expect(source.state.calls.filter((c) => c.startsWith('invitePreview'))).toHaveLength(1);
@@ -776,7 +776,7 @@ describe('sessions (A6)', () => {
 });
 
 describe('QR code', () => {
-  const URL = 'otpauth://totp/Dozor:you@padelapp.club?secret=JBSWY3DPEHPK3PXP&issuer=Dozor';
+  const URL = 'otpauth://totp/Dozor:you@acme.test?secret=JBSWY3DPEHPK3PXP&issuer=Dozor';
 
   async function openSetup(): Promise<HTMLElement> {
     await renderProbe(<SecurityView source={createFakeAuthSource()} />, { path: '/probe' });

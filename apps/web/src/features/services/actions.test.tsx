@@ -344,7 +344,7 @@ describe('S3: the address per environment (PUT /services/{id}/envs/{env})', () =
   it('starts on the environment of the screen with what is stored; nothing to save until something changes', async () => {
     const { box } = await openAddress();
     expect(within(box).getByRole<HTMLSelectElement>('combobox', { name: 'Окружение' }).value).toBe(PROD.id);
-    expect(field(box, 'production').value).toBe('https://gateway.padelapp.club');
+    expect(field(box, 'production').value).toBe('https://gateway.acme.test');
     expect(within(box).getByRole('switch', { name: 'Проверять в этом окружении' }).getAttribute('aria-checked')).toBe('true');
     expect(save(box).disabled).toBe(true);
     expect(box.textContent).toContain('Изменений нет.');
@@ -352,12 +352,12 @@ describe('S3: the address per environment (PUT /services/{id}/envs/{env})', () =
 
   it('saves a new address, says so, shows it, and the focus goes back to the button', async () => {
     const { source, box, opener } = await openAddress();
-    type(field(box, 'production'), '  https://api.padelapp.club  ');
+    type(field(box, 'production'), '  https://api.acme.test  ');
     fireEvent.click(save(box));
     await waitFor(() => { expect(screen.queryByRole('dialog', { name: /^Адрес сервиса/ })).toBeNull(); });
-    expect(source.calls.setEnvs).toEqual([{ id: GATEWAY?.id, envId: PROD.id, request: { base_url: 'https://api.padelapp.club', enabled: true } }]);
+    expect(source.calls.setEnvs).toEqual([{ id: GATEWAY?.id, envId: PROD.id, request: { base_url: 'https://api.acme.test', enabled: true } }]);
     expect(screen.getByText('Адрес в окружении production сохранён').getAttribute('role')).toBe('status');
-    await screen.findByText('https://api.padelapp.club');
+    await screen.findByText('https://api.acme.test');
     expect(document.activeElement).toBe(opener);
   });
 
@@ -372,10 +372,10 @@ describe('S3: the address per environment (PUT /services/{id}/envs/{env})', () =
     expect(box.textContent).toContain('Укажите адрес. Чтобы не проверять сервис в этом окружении, выключите его.');
     expect(input.getAttribute('aria-invalid')).toBe('true');
     const cases: [string, string][] = [
-      ['http://gateway.padelapp.club', 'Нужен https://'],
+      ['http://gateway.acme.test', 'Нужен https://'],
       ['https://10.0.0.1', 'IP-адрес в URL не подойдёт'],
-      ['https://gateway.padelapp.club/?a=1', 'Без ? и # в адресе.'],
-      ['https://user:pw@gateway.padelapp.club', 'host[:port] или http(s)-адрес без логина и пароля'],
+      ['https://gateway.acme.test/?a=1', 'Без ? и # в адресе.'],
+      ['https://user:pw@gateway.acme.test', 'host[:port] или http(s)-адрес без логина и пароля'],
       ['not an address', 'host[:port] или http(s)-адрес без логина и пароля'],
     ];
     for (const [value, text] of cases) {
@@ -386,7 +386,7 @@ describe('S3: the address per environment (PUT /services/{id}/envs/{env})', () =
       fireEvent.click(save(box));
     }
     // host:port is an address of the contract as it is
-    type(input, 'gateway.padelapp.club:8443');
+    type(input, 'gateway.acme.test:8443');
     expect(input.getAttribute('aria-invalid')).toBeNull();
     expect(source.calls.setEnvs).toEqual([]);
   });
@@ -394,12 +394,12 @@ describe('S3: the address per environment (PUT /services/{id}/envs/{env})', () =
   it('the refusal of the server on body.base_url is shown at the field and goes with the next edit', async () => {
     const { box } = await openAddress(OWNER, failing('setEnv', serverError(400, 'validation_failed', 'body.base_url')));
     const input = field(box, 'production');
-    type(input, 'https://api.padelapp.club');
+    type(input, 'https://api.acme.test');
     fireEvent.click(save(box));
     await waitFor(() => { expect(box.textContent).toContain('Сервер не принял этот адрес'); });
     expect(input.getAttribute('aria-invalid')).toBe('true');
     expect(within(box).queryByRole('alert')).toBeNull();
-    type(input, 'https://api2.padelapp.club');
+    type(input, 'https://api2.acme.test');
     expect(box.textContent).not.toContain('Сервер не принял этот адрес');
   });
 
@@ -413,7 +413,7 @@ describe('S3: the address per environment (PUT /services/{id}/envs/{env})', () =
     ];
     for (const [error, text] of cases) {
       const { box } = await openAddress(OWNER, failing('setEnv', error));
-      type(field(box, 'production'), 'https://api.padelapp.club');
+      type(field(box, 'production'), 'https://api.acme.test');
       fireEvent.click(save(box));
       expect((await within(box).findByRole('alert')).textContent).toContain(text);
       expect(screen.getByRole('dialog', { name: /^Адрес сервиса/ })).toBeTruthy();
@@ -425,13 +425,13 @@ describe('S3: the address per environment (PUT /services/{id}/envs/{env})', () =
     const seen: FakeCall[] = [];
     const errors: Error[] = [serverError(504, 'unavailable')];
     const { source, box } = await openAddress(OWNER, { fail: (c) => { seen.push(c); return c === 'setEnv' ? (errors.shift() ?? null) : null; } });
-    type(field(box, 'production'), 'https://api.padelapp.club');
+    type(field(box, 'production'), 'https://api.acme.test');
     const reads = seen.filter((c) => c === 'get').length;
     fireEvent.click(save(box));
     expect((await within(box).findByRole('alert')).textContent).toContain('адрес мог уже сохраниться');
     await waitFor(() => { expect(seen.filter((c) => c === 'get').length).toBeGreaterThan(reads); });
     // the form keeps what was typed
-    expect(field(box, 'production').value).toBe('https://api.padelapp.club');
+    expect(field(box, 'production').value).toBe('https://api.acme.test');
     fireEvent.click(save(box));
     await waitFor(() => { expect(screen.queryByRole('dialog', { name: /^Адрес сервиса/ })).toBeNull(); });
     expect(source.calls.setEnvs).toHaveLength(2);
@@ -449,12 +449,12 @@ describe('S3: the address per environment (PUT /services/{id}/envs/{env})', () =
     opener.focus();
     fireEvent.click(opener);
     const box = await screen.findByRole('dialog', { name: /^Адрес сервиса/ });
-    type(field(box, 'production'), 'https://api.padelapp.club');
+    type(field(box, 'production'), 'https://api.acme.test');
     fireEvent.click(save(box));
     await waitFor(() => { expect(screen.queryByRole('dialog', { name: /^Адрес сервиса/ })).toBeNull(); });
     expect(screen.getByText('Адрес в окружении production сохранён').getAttribute('role')).toBe('status');
     expect(screen.queryByText(/сохранить ещё раз безопасно/)).toBeNull();
-    await screen.findByText('https://api.padelapp.club');
+    await screen.findByText('https://api.acme.test');
     expect(document.activeElement).toBe(opener);
     expect(fake.calls.setEnvs).toHaveLength(1);
   });
@@ -467,7 +467,7 @@ describe('S3: the address per environment (PUT /services/{id}/envs/{env})', () =
     await screen.findByRole('heading', { name: /gateway/, level: 1 });
     fireEvent.click(screen.getByRole('button', { name: /^(Изменить адрес|Задать адрес)$/ }));
     const box = await screen.findByRole('dialog', { name: /^Адрес сервиса/ });
-    type(field(box, 'production'), 'https://api.padelapp.club');
+    type(field(box, 'production'), 'https://api.acme.test');
     const reads = holdReads(source);
     fireEvent.click(save(box));
     expect((await within(box).findByRole('alert')).textContent).toContain('адрес мог уже сохраниться');
@@ -485,12 +485,12 @@ describe('S3: the address per environment (PUT /services/{id}/envs/{env})', () =
   it('T-457: an unknown outcome that did NOT land is judged by what was sent, not by the form: typing the stored address back is not "saved"', async () => {
     const { box } = await openAddress(OWNER, failing('setEnv', serverError(504, 'unavailable')));
     const input = field(box, 'production');
-    type(input, 'https://api.padelapp.club');
+    type(input, 'https://api.acme.test');
     fireEvent.click(save(box));
     const alert = await within(box).findByRole('alert');
     await waitFor(() => { expect(alert.textContent).toContain('адрес мог уже сохраниться'); });
     // back to what the server holds: nothing to save, but the save that failed is still unknown, never "saved"
-    type(input, 'https://gateway.padelapp.club');
+    type(input, 'https://gateway.acme.test');
     expect(within(box).getByRole('alert').textContent).toContain('адрес мог уже сохраниться');
     expect(screen.queryByText('Адрес в окружении production сохранён')).toBeNull();
     expect(screen.getByRole('dialog', { name: /^Адрес сервиса/ })).toBeTruthy();
@@ -504,30 +504,30 @@ describe('S3: the address per environment (PUT /services/{id}/envs/{env})', () =
     await screen.findByRole('heading', { name: /gateway/, level: 1 });
     fireEvent.click(screen.getByRole('button', { name: /^(Изменить адрес|Задать адрес)$/ }));
     const box = await screen.findByRole('dialog', { name: /^Адрес сервиса/ });
-    type(field(box, 'production'), 'https://api.padelapp.club');
+    type(field(box, 'production'), 'https://api.acme.test');
     fireEvent.click(save(box));
     const alert = await within(box).findByRole('alert');
     await waitFor(() => { expect(alert.textContent).toContain('адрес мог уже сохраниться'); });
     await waitFor(() => { expect(save(box).disabled).toBe(false); });
     // the member types another address; then the backend finishes the first request and a background read brings its value
-    type(field(box, 'production'), 'https://other.padelapp.club');
+    type(field(box, 'production'), 'https://other.acme.test');
     timesOut = false;
-    await fake.setEnv(GATEWAY.id, PROD.id, { base_url: 'https://api.padelapp.club', enabled: true });
+    await fake.setEnv(GATEWAY.id, PROD.id, { base_url: 'https://api.acme.test', enabled: true });
     await act(async () => { await app.app.queryClient.refetchQueries({ type: 'all' }); });
-    await screen.findByText('https://api.padelapp.club');
+    await screen.findByText('https://api.acme.test');
     expect(screen.getByRole('dialog', { name: /^Адрес сервиса/ })).toBe(box);
-    expect(field(box, 'production').value).toBe('https://other.padelapp.club');
+    expect(field(box, 'production').value).toBe('https://other.acme.test');
     expect(screen.queryByText('Адрес в окружении production сохранён')).toBeNull();
   });
 
   it('another environment: its own address and switch; switching off keeps the address', async () => {
     const { source, box } = await openAddress();
     fireEvent.change(within(box).getByRole('combobox', { name: 'Окружение' }), { target: { value: STAGE.id } });
-    expect(field(box, 'staging').value).toBe('https://stage.gateway.padelapp.club');
+    expect(field(box, 'staging').value).toBe('https://stage.gateway.acme.test');
     fireEvent.click(within(box).getByRole('switch', { name: 'Проверять в этом окружении' }));
     fireEvent.click(save(box));
     await waitFor(() => { expect(source.calls.setEnvs).toHaveLength(1); });
-    expect(source.calls.setEnvs[0]).toEqual({ id: GATEWAY?.id, envId: STAGE.id, request: { base_url: 'https://stage.gateway.padelapp.club', enabled: false } });
+    expect(source.calls.setEnvs[0]).toEqual({ id: GATEWAY?.id, envId: STAGE.id, request: { base_url: 'https://stage.gateway.acme.test', enabled: false } });
     await screen.findByText('Адрес в окружении staging сохранён');
   });
 
@@ -539,7 +539,7 @@ describe('S3: the address per environment (PUT /services/{id}/envs/{env})', () =
     expect(save(box).disabled).toBe(false);
     fireEvent.click(save(box));
     expect(box.textContent).toContain('Укажите адрес');
-    type(field(box, 'staging'), 'https://stage.gateway.padelapp.club');
+    type(field(box, 'staging'), 'https://stage.gateway.acme.test');
     fireEvent.click(save(box));
     await waitFor(() => { expect(source.calls.setEnvs).toHaveLength(1); });
     expect(source.rows().find((r) => r.id === GATEWAY?.id)?.envs.map((e) => e.env_id)).toEqual([PROD.id, STAGE.id]);

@@ -159,7 +159,7 @@ describe('company and environment switcher', () => {
     fireEvent.keyDown(trigger, { key: 'ArrowDown' });
     const items = await screen.findAllByRole('menuitem');
     // the current environment and the current company are marked in text (a check mark alone is aria-hidden)
-    expect(items.map((i) => i.textContent)).toEqual(['production (текущее)', 'staging', 'Acme (текущее)', 'PadelApp']);
+    expect(items.map((i) => i.textContent)).toEqual(['production (текущее)', 'staging', 'Acme (текущее)', 'Northwind Labs']);
     expect(document.activeElement).toBe(items[0]);
     fireEvent.keyDown(items[0] as HTMLElement, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(items[1]);
@@ -192,16 +192,16 @@ describe('company and environment switcher', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it('switching the company re-applies the role: an owner of Acme is only a viewer in PadelApp', async () => {
+  it('switching the company re-applies the role: an owner of Acme is only a viewer in Northwind Labs', async () => {
     const { app: booted } = await app(834, '/settings/members');
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Team page');
     fireEvent.click(screen.getByRole('button', { name: /Профиль/ }));
-    const padel = (await screen.findAllByRole('menuitem')).find((i) => i.textContent === 'PadelApp');
+    const padel = (await screen.findAllByRole('menuitem')).find((i) => i.textContent === 'Northwind Labs');
     fireEvent.click(padel as HTMLElement);
     // CHANGED (was: "Нет доступа" at the same page): the page of the old company is left, not re-guarded in place
     await waitFor(() => { expect(booted.router.state.location.pathname).toBe('/'); });
     expect(screen.queryByText('Team page')).toBeNull();
-    // and the admin page of Acme is closed to this viewer of PadelApp
+    // and the admin page of Acme is closed to this viewer of Northwind Labs
     await act(async () => { await booted.router.navigate({ to: '/settings/members' }); });
     expect(await screen.findByText('Нет доступа')).toBeTruthy();
   });
@@ -224,7 +224,7 @@ describe('compact layouts keep scope, theme and language in the profile menu', (
     await app(834);
     fireEvent.click(screen.getByRole('button', { name: /Профиль: Аня Ковалёва/ }));
     const labels = (await screen.findAllByRole('menuitem')).map((i) => i.textContent);
-    expect(labels).toEqual(['production (текущее)', 'staging', 'Acme (текущее)', 'PadelApp', 'Документация', 'Светлая тема', 'English']);
+    expect(labels).toEqual(['production (текущее)', 'staging', 'Acme (текущее)', 'Northwind Labs', 'Документация', 'Светлая тема', 'English']);
   });
 });
 

@@ -60,7 +60,7 @@ describe('S2 the list in groups', () => {
     expect(within(table).getByRole('link', { name: 'gateway' }).getAttribute('href')).toBe(`/services/${GATEWAY?.id ?? 'x'}`);
     expect(within(table).getAllByRole('img', { name: 'Сбой' })).toHaveLength(1);
     expect(within(table).getAllByRole('img', { name: 'В норме' })).toHaveLength(3);
-    expect(table.textContent).toContain('https://auth.padelapp.club');
+    expect(table.textContent).toContain('https://auth.acme.test');
     expect(table.textContent).toContain('postgresql, redis');
     expect(table.textContent).toContain('Backend');
     // one service has no summary: the total says "no data" instead of a made-up number
@@ -146,7 +146,7 @@ describe('S3 a service and its tabs', () => {
     const edit = screen.getByRole('menuitem', { name: 'Изменить' });
     expect(edit.getAttribute('href')).toMatch(new RegExp(`^/services/${GATEWAY?.id ?? 'x'}/checks/[0-9a-f-]+/edit$`));
     fireEvent.click(screen.getByRole('tab', { name: 'SSL' }));
-    expect((await screen.findByRole('link', { name: 'Изменить проверку gateway.padelapp.club' })).getAttribute('href')).toMatch(/\/checks\/[0-9a-f-]+\/edit$/);
+    expect((await screen.findByRole('link', { name: 'Изменить проверку gateway.acme.test' })).getAttribute('href')).toMatch(/\/checks\/[0-9a-f-]+\/edit$/);
     cleanup();
     await openOne({ role: 'viewer' });
     const readOnly = await screen.findByRole('table', { name: 'Эндпоинты' });
@@ -182,7 +182,7 @@ describe('S3 a service and its tabs', () => {
     expect(rows[1]?.className).toContain('svc-row-bad');
     expect(rows[0]?.className).not.toContain('svc-row-bad');
     expect(within(rows[1] as HTMLElement).getByRole('img', { name: 'Последние 24 прогонов: 2 со сбоем' })).toBeTruthy();
-    expect(screen.getByText('https://gateway.padelapp.club')).toBeTruthy();
+    expect(screen.getByText('https://gateway.acme.test')).toBeTruthy();
     expect(screen.getByText(/в других окружениях свои адреса/)).toBeTruthy();
   });
 
@@ -227,9 +227,9 @@ describe('S3 a service and its tabs', () => {
     const list = await screen.findByRole('list', { name: 'Сертификаты сервиса' });
     await waitFor(() => { expect(list.textContent).toContain('75 дней'); });
     const text = list.textContent;
-    expect(text).toContain('gateway.padelapp.club');
+    expect(text).toContain('gateway.acme.test');
     expect(text).toContain("Let's Encrypt R11 · до ");
-    expect(text).toContain('SAN: gateway.padelapp.club, *.gateway.padelapp.club');
+    expect(text).toContain('SAN: gateway.acme.test, *.gateway.acme.test');
     expect(text).toContain('TLS 1.3');
     expect(text).toContain('по последней проверке');
     expect(text).toContain('предупреждение за 14 дн., критично за 3 дн.');
@@ -309,7 +309,7 @@ describe('S3 a service and its tabs', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'SSL' }));
     const list = await screen.findByRole('list', { name: 'Сертификаты сервиса' });
     expect(screen.getAllByText('Выберите окружение: данные о сертификате берутся из результатов проверок в нём.')).toHaveLength(1);
-    expect(list.textContent).toContain('gateway.padelapp.club');
+    expect(list.textContent).toContain('gateway.acme.test');
     expect(list.textContent).not.toContain('нет данных о сертификате');
     expect(list.textContent).not.toContain('в порядке');
     expect(list.querySelector('.dz-tag')).toBeNull();
@@ -674,11 +674,11 @@ describe('S5 the wizard', () => {
   it('live check: after a pause the address is probed; reachable is quiet, no answer is a warning that does not block', async () => {
     const { source } = await openWizard();
     probeClock();
-    type(addr('production'), 'https://push.padelapp.club/api');
+    type(addr('production'), 'https://push.acme.test/api');
     expect(screen.getByText('проверяем…')).toBeTruthy();
     await elapse(PROBE_DELAY_MS);
     await shown('доступен · 24 мс');
-    expect(source.calls.probes).toEqual([{ kind: 'tcp', config: { host: 'push.padelapp.club', port: 443 }, env_id: PROD.id, run_from: 'fra' }]);
+    expect(source.calls.probes).toEqual([{ kind: 'tcp', config: { host: 'push.acme.test', port: 443 }, env_id: PROD.id, run_from: 'fra' }]);
     type(addr('staging'), 'push-down.example:5432');
     await elapse(PROBE_DELAY_MS);
     await shown('не отвечает');
@@ -691,7 +691,7 @@ describe('S5 the wizard', () => {
   it('live check: no probe right after typing, none one ms early, exactly one at the delay', async () => {
     const { source } = await openWizard();
     probeClock();
-    type(addr('production'), 'push.padelapp.club');
+    type(addr('production'), 'push.acme.test');
     expect(source.calls.probes).toHaveLength(0);
     await elapse(PROBE_DELAY_MS - 1);
     expect(source.calls.probes).toHaveLength(0);

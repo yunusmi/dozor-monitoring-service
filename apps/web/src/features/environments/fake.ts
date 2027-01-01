@@ -43,8 +43,8 @@ export const SAMPLE_ARCHIVED: readonly EnvironmentRow[] = [
 ];
 
 export const SAMPLE_SERVICES: readonly (readonly [string, string])[] = [
-  ['gateway', 'https://gateway.padelapp.club'],
-  ['billing', 'https://billing.padelapp.club'],
+  ['gateway', 'https://gateway.acme.test'],
+  ['billing', 'https://billing.acme.test'],
   ['legacy-crm', 'https://crm.old-host.example'],
 ];
 

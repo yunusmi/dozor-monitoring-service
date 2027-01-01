@@ -17,6 +17,9 @@ const strict = import.meta.env.DEV || import.meta.env.MODE === 'test';
 const demo = import.meta.env.DEV && import.meta.env.MODE === 'demo';
 const fake = import.meta.env.DEV && (demo || import.meta.env.VITE_DOZOR_FAKE_SESSION === 'true');
 
+// the demo clock: the sample data describes one moment (app/demo/clock.ts), as in the public demo
+if (demo) (await import('./app/demo/clock')).installDemoClock();
+
 const app = await createApp({
   loaders: featureLoaders,
   // demo pages give way to real features (a real `incidents` feature replaces the demo one, no clash)

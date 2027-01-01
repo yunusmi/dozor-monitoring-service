@@ -209,7 +209,7 @@ describe('the flow (URL source)', () => {
   });
 
   it('a result with nothing created says that these objects already exist', async () => {
-    await mount({ result: { created: [], skipped: [{ kind: 'service', name: 'padelapp', reason: 'name taken' }] } });
+    await mount({ result: { created: [], skipped: [{ kind: 'service', name: 'acme-web', reason: 'name taken' }] } });
     fillUrl();
     read();
     await screen.findByRole('heading', { name: 'Найдено в Grafana' });

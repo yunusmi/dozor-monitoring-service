@@ -3,13 +3,13 @@ import { useApi, useSession } from '../../app/public';
 import { createHttpLatestResultSource } from '../checks/allSource';
 import { createHttpServicesSource, type ServicesSource } from './source';
 
-/** Demo mode (`vite --mode demo`) has no API: it brings the fake source. A production build never reaches that branch (the constant is false, the import is dropped). */
-const DEMO = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+// Demo data (import.meta.env.DOZOR_DEMO_DATA, app/demo/env.d.ts: `vite --mode demo` or the public demo build) has no API: the fake source is loaded instead; a production build drops the branch and the import.
 
 // one fake per set of environments, shared by the three screens, so that a service created in the wizard shows in the list
 const demoSources = new Map<string, Promise<ServicesSource>>();
 
-function demoSource(envs: readonly { readonly id: string; readonly key: string }[]): Promise<ServicesSource> {
+/** The fake of the demo for one set of environments (the search of the demo reads it too, features/search/fake.ts). */
+export function loadDemoServices(envs: readonly { readonly id: string; readonly key: string }[]): Promise<ServicesSource> {
   const key = envs.map((e) => e.id).join(',');
   let found = demoSources.get(key);
   if (found === undefined) {
@@ -28,10 +28,10 @@ export function useServicesSource(): ServicesSource | null {
   const [demo, setDemo] = useState<ServicesSource | null>(null);
   const envs = company?.environments;
   useEffect(() => {
-    if (!DEMO) return undefined;
+    if (!import.meta.env.DOZOR_DEMO_DATA) return undefined;
     let alive = true;
-    void demoSource(envs ?? []).then((s) => { if (alive) setDemo(s); });
+    void loadDemoServices(envs ?? []).then((s) => { if (alive) setDemo(s); });
     return () => { alive = false; };
   }, [envs]);
-  return DEMO ? demo : http;
+  return import.meta.env.DOZOR_DEMO_DATA ? demo : http;
 }

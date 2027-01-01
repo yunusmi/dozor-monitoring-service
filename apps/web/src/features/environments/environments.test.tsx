@@ -47,7 +47,7 @@ async function openCopy(fromName = 'production') {
   fireEvent.click(await screen.findByRole('button', { name: `Копировать окружение ${fromName}` }));
   return screen.findByRole('dialog', { name: 'Копия окружения' });
 }
-function fillCopy(name = 'Preview EU', from = '{service}.padelapp.club', to = 'eu.{service}.padelapp.club'): void {
+function fillCopy(name = 'Preview EU', from = '{service}.acme.test', to = 'eu.{service}.acme.test'): void {
   type(field(/Название новой копии/), name);
   type(field('Было'), from);
   type(field('Станет'), to);
@@ -297,13 +297,13 @@ describe('the copy dialog: preview (dry run) before apply', () => {
     fireEvent.click(previewButton());
     const list = await within(dialog).findByRole('list', { name: PREVIEW_LIST });
     expect(source.calls.previews).toEqual([
-      { name: 'Preview EU', key: 'preview-eu', rewrite: { from: '{service}.padelapp.club', to: 'eu.{service}.padelapp.club' }, copy: { checks: true, rules: true, secrets: false, oncall: false } },
+      { name: 'Preview EU', key: 'preview-eu', rewrite: { from: '{service}.acme.test', to: 'eu.{service}.acme.test' }, copy: { checks: true, rules: true, secrets: false, oncall: false } },
     ]);
     const rows = within(list).getAllByRole('listitem');
     expect(rows.map((r) => r.getAttribute('data-matched'))).toEqual(['false', 'true', 'true']);
     expect(rows[0]?.textContent).toContain('legacy-crm');
     expect(rows[0]?.textContent).toContain('править вручную');
-    expect(rows[1]?.textContent).toContain('https://eu.gateway.padelapp.club');
+    expect(rows[1]?.textContent).toContain('https://eu.gateway.acme.test');
     expect(rows[1]?.textContent).toContain('по правилу');
     expect(within(dialog).getByText('Правило подошло не ко всем адресам')).toBeTruthy();
     expect(within(dialog).getByText('3 сервиса: по правилу 2, вручную 1')).toBeTruthy();
@@ -323,7 +323,7 @@ describe('the copy dialog: preview (dry run) before apply', () => {
     const changes: (() => void)[] = [
       () => { type(field(/Название новой копии/), 'Preview EU 2'); },
       () => { type(field('Было'), '{service}.padelapp.com'); },
-      () => { type(field('Станет'), 'x.{service}.padelapp.club'); },
+      () => { type(field('Станет'), 'x.{service}.acme.test'); },
       () => { fireEvent.click(within(dialog).getByRole('checkbox', { name: /Секреты/ })); },
       () => { fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Дежурства' })); },
       () => { fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Проверки и условия' })); },
@@ -348,9 +348,9 @@ describe('the copy dialog: preview (dry run) before apply', () => {
     fillCopy();
     fireEvent.click(previewButton());
     await within(dialog).findByRole('list', { name: PREVIEW_LIST });
-    type(field('Станет'), 'other.{service}.padelapp.club');
+    type(field('Станет'), 'other.{service}.acme.test');
     expect(applyButton().disabled).toBe(true);
-    type(field('Станет'), 'eu.{service}.padelapp.club');
+    type(field('Станет'), 'eu.{service}.acme.test');
     expect(applyButton().disabled).toBe(false);
   });
 
@@ -456,7 +456,7 @@ describe('the copy dialog: preview (dry run) before apply', () => {
   });
 
   it('a big preview draws a capped list and says how many are left', async () => {
-    const services = Array.from({ length: PREVIEW_ROWS + 30 }, (_, i) => [`svc-${String(i)}`, `https://svc-${String(i)}.padelapp.club`] as const);
+    const services = Array.from({ length: PREVIEW_ROWS + 30 }, (_, i) => [`svc-${String(i)}`, `https://svc-${String(i)}.acme.test`] as const);
     await open(OWNER, { services });
     const dialog = await openCopy();
     fillCopy();
@@ -517,9 +517,9 @@ describe('dialog focus and keyboard', () => {
 
 describe('the address rule', () => {
   it('rulePatternProblem: braces only as one {service}; the same-host rule needs it on both sides', () => {
-    expect(rulePatternProblem('{service}.padelapp.club')).toBeNull();
-    expect(rulePatternProblem('eu.{service}.padelapp.club')).toBeNull();
-    expect(rulePatternProblem('padelapp.club')).toBe('needsService');
+    expect(rulePatternProblem('{service}.acme.test')).toBeNull();
+    expect(rulePatternProblem('eu.{service}.acme.test')).toBeNull();
+    expect(rulePatternProblem('acme.test')).toBe('needsService');
     expect(rulePatternProblem('{service}.{service}.club')).toBe('needsService');
     expect(rulePatternProblem('{service}.{env}.club')).toBe('braces');
     expect(rulePatternProblem('{{service}}.club')).toBe('braces');
@@ -530,7 +530,7 @@ describe('the address rule', () => {
   it('a "to" without {service} would give every service one host: refused with its own message and no preview', async () => {
     const { source } = await open();
     const dialog = await openCopy();
-    fillCopy('Preview EU', '{service}.padelapp.club', 'one-host.padelapp.club');
+    fillCopy('Preview EU', '{service}.acme.test', 'one-host.acme.test');
     expect(await within(dialog).findByText(/нужен ровно один \{service\}, не больше и не меньше/)).toBeTruthy();
     expect(field('Станет').getAttribute('aria-invalid')).toBe('true');
     fireEvent.click(previewButton());
@@ -540,7 +540,7 @@ describe('the address rule', () => {
   it('a "from" without {service} and stray braces are refused too', async () => {
     const { source } = await open();
     const dialog = await openCopy();
-    fillCopy('Preview EU', 'padelapp.club', 'eu.{service}.padelapp.club');
+    fillCopy('Preview EU', 'acme.test', 'eu.{service}.acme.test');
     expect(await within(dialog).findByText(/В шаблоне «Было» нужен ровно один/)).toBeTruthy();
     type(field('Было'), '{service}.{env}.club');
     expect(await within(dialog).findByText(/другие фигурные скобки нельзя/)).toBeTruthy();
@@ -650,7 +650,7 @@ describe('races in the copy dialog', () => {
     fireEvent.click(previewButton());
     await waitFor(() => { expect(source.calls.previews).toHaveLength(1); });
     // the selection changes while the answer is on its way
-    type(field('Станет'), 'other.{service}.padelapp.club');
+    type(field('Станет'), 'other.{service}.acme.test');
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(applyButton().disabled).toBe(true);
     expect(within(dialog).queryByRole('list', { name: PREVIEW_LIST })).toBeNull();

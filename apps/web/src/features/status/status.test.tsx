@@ -39,8 +39,8 @@ const nameInput = () => screen.findByRole<HTMLInputElement>('textbox', { name: /
 describe('P1 editor and live preview', () => {
   it('shows the page: fields, components with services, options, a quiet verified domain', async () => {
     await open();
-    expect((await nameInput()).value).toBe('PadelApp Status');
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: /Домен/ }).value).toBe('status.padelapp.club');
+    expect((await nameInput()).value).toBe('Acme Status');
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: /Домен/ }).value).toBe('status.acme.test');
     expect(screen.getByText(`Домен подтверждён · CNAME → ${CNAME_TARGET} · SSL выпускается автоматически`)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Проверить домен' })).toBeNull();
     expect(screen.getAllByRole('textbox', { name: 'Название компонента' })).toHaveLength(5);
@@ -53,7 +53,7 @@ describe('P1 editor and live preview', () => {
   it('updates the preview while typing, before anything is saved', async () => {
     await open();
     const frame = await screen.findByTestId('status-preview');
-    expect(within(frame).getByText('PadelApp Status')).toBeTruthy();
+    expect(within(frame).getByText('Acme Status')).toBeTruthy();
     type(await nameInput(), 'Новое имя');
     expect(within(frame).getByText('Новое имя')).toBeTruthy();
     const first = screen.getAllByRole('textbox', { name: 'Название компонента' })[0] as HTMLInputElement;
@@ -186,7 +186,7 @@ describe('P1 publishing', () => {
     await open();
     type(await nameInput(), 'Другое');
     click(screen.getByRole('button', { name: 'Отменить изменения' }));
-    expect((await nameInput()).value).toBe('PadelApp Status');
+    expect((await nameInput()).value).toBe('Acme Status');
   });
 });
 
@@ -194,12 +194,12 @@ describe('P1 custom domain', () => {
   it('pending: shows the CNAME target and the TXT proof of the page answer before any check (T-273); a missing record is a failure', async () => {
     const { source } = await open([pending]);
     await screen.findByText(`Ожидает проверки: создайте CNAME на ${CNAME_TARGET} и запись подтверждения TXT`);
-    expect(screen.getByText(/CNAME\s+status\.padelapp\.club\s+→\s+status\.dozor\.run/)).toBeTruthy();
-    expect(screen.getByText(/^TXT\s+_dozor-verification\.status\.padelapp\.club\s+dozor-verification=demo-token$/)).toBeTruthy();
+    expect(screen.getByText(/CNAME\s+status\.acme\.test\s+→\s+status\.dozor\.run/)).toBeTruthy();
+    expect(screen.getByText(/^TXT\s+_dozor-verification\.status\.acme\.test\s+dozor-verification=demo-token$/)).toBeTruthy();
     expect(source.calls).not.toContain('verify');
     click(screen.getByRole('button', { name: 'Проверить домен' }));
     await screen.findByText(/^Запись подтверждения TXT не найдена/);
-    expect(screen.getByText(/TXT\s+_dozor-verification\.status\.padelapp\.club/)).toBeTruthy();
+    expect(screen.getByText(/TXT\s+_dozor-verification\.status\.acme\.test/)).toBeTruthy();
     expect(source.calls).toContain('verify');
   });
 
@@ -208,7 +208,7 @@ describe('P1 custom domain', () => {
     await screen.findByText('Запись появится после первой проверки.');
     expect(screen.queryByText(/^TXT\s/)).toBeNull();
     click(screen.getByRole('button', { name: 'Проверить домен' }));
-    await screen.findByText(/^TXT\s+_dozor-verification\.status\.padelapp\.club\s+dozor-verification=demo-token$/);
+    await screen.findByText(/^TXT\s+_dozor-verification\.status\.acme\.test\s+dozor-verification=demo-token$/);
     expect(screen.queryByText('Запись появится после первой проверки.')).toBeNull();
   });
 
@@ -222,7 +222,7 @@ describe('P1 custom domain', () => {
   it('a proof read for the old domain is not shown for a new one', async () => {
     const { source, app } = await open([{ ...pending, domainChallenge: null }]);
     click(await screen.findByRole('button', { name: 'Проверить домен' }));
-    await screen.findByText(/^TXT\s+_dozor-verification\.status\.padelapp\.club/);
+    await screen.findByText(/^TXT\s+_dozor-verification\.status\.acme\.test/);
     // somebody else moves the page to another domain; that page answer has no proof (an older server)
     source.external(PAGE.id, (r) => ({ ...r, customDomain: 'other.example.com', domainVerifiedAt: null, domainChallenge: null }));
     await app.app.queryClient.invalidateQueries();
@@ -242,7 +242,7 @@ describe('P1 custom domain', () => {
   });
 
   it('a domain verified by another company is a conflict on verify', async () => {
-    await open([pending], OWNER, { takenDomains: ['status.padelapp.club'] });
+    await open([pending], OWNER, { takenDomains: ['status.acme.test'] });
     click(await screen.findByRole('button', { name: 'Проверить домен' }));
     await screen.findByText('Этот домен уже подтверждён другой компанией.');
   });
@@ -337,7 +337,7 @@ describe('P1 states and languages', () => {
     failing = false;
     click(retry);
     await screen.findByRole('heading', { level: 1, name: 'Статус-страница' });
-    expect((await nameInput()).value).toBe('PadelApp Status');
+    expect((await nameInput()).value).toBe('Acme Status');
   });
 
   it('a failed preview keeps the editor and the draft names visible, with a retry', async () => {
@@ -362,7 +362,7 @@ describe('P1 states and languages', () => {
 
   it.each([768, 390])('works at %i px: the same editor and preview', async (width) => {
     await open(SAMPLE_PAGES, { role: 'owner', width });
-    expect((await nameInput()).value).toBe('PadelApp Status');
+    expect((await nameInput()).value).toBe('Acme Status');
     const frame = await screen.findByTestId('status-preview');
     await within(frame).findByText('Недоступен');
     expect(screen.getByRole('button', { name: 'Опубликовать' })).toBeTruthy();
@@ -573,12 +573,12 @@ describe('T-347: P1 per the mockup, draft and published', () => {
     await open(SAMPLE_PAGES, OWNER, { fail: (a) => (a === 'preview' ? new ApiError({ code: 'not_found', status: 404, message: 'x' }) : null) });
     const frame = await screen.findByTestId('status-preview');
     await within(frame).findByText(/Не удалось загрузить состояние/);
-    expect(within(frame).getByText('PadelApp Status')).toBeTruthy();
+    expect(within(frame).getByText('Acme Status')).toBeTruthy();
     expect(within(frame).getAllByRole('listitem')).toHaveLength(5);
     expect(within(frame).queryByText(/состояние появится после публикации/)).toBeNull();
-    expect(screen.getByText('Предпросмотр · status.padelapp.club')).toBeTruthy();
+    expect(screen.getByText('Предпросмотр · status.acme.test')).toBeTruthy();
     type(screen.getByRole('textbox', { name: /Домен/ }), '');
-    expect(screen.getByText('Предпросмотр · адрес padelapp')).toBeTruthy();
+    expect(screen.getByText('Предпросмотр · адрес acme')).toBeTruthy();
   });
 
   it('liveStateOf: only the saved component with its saved services has a state', () => {
@@ -787,7 +787,7 @@ describe('T-273: domain_challenge of the page answer', () => {
 
   it('a verify answer in another case is the proof of the same domain', async () => {
     const fake = createFakeStatusPages([{ ...pending, domainChallenge: null }]);
-    const source = { ...fake, verifyDomain: async (id: string, key: string) => ({ ...(await fake.verifyDomain(id, key)), challenge: { name: '_DOZOR-VERIFICATION.STATUS.PADELAPP.CLUB', content: 'dozor-verification=up' } }) };
+    const source = { ...fake, verifyDomain: async (id: string, key: string) => ({ ...(await fake.verifyDomain(id, key)), challenge: { name: '_DOZOR-VERIFICATION.STATUS.ACME.TEST', content: 'dozor-verification=up' } }) };
     await mount(<StatusView source={source} />, OWNER);
     click(await screen.findByRole('button', { name: 'Проверить домен' }));
     await screen.findByText(/dozor-verification=up/);
@@ -814,7 +814,7 @@ describe('T-273: domain_challenge of the page answer', () => {
   it('a new challenge alone does not raise the "changed elsewhere" banner', async () => {
     const { source, app } = await open([pending]);
     type(await nameInput(), 'Мой заголовок');
-    source.external(PAGE.id, (r) => ({ ...r, domainChallenge: { name: '_dozor-verification.status.padelapp.club', content: 'dozor-verification=new' } }));
+    source.external(PAGE.id, (r) => ({ ...r, domainChallenge: { name: '_dozor-verification.status.acme.test', content: 'dozor-verification=new' } }));
     await app.app.queryClient.invalidateQueries();
     await screen.findByText(/dozor-verification=new/);
     expect(screen.queryByText('Страница изменена в другом месте')).toBeNull();

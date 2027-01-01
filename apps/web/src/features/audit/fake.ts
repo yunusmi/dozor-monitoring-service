@@ -26,7 +26,7 @@ export const U_GONE = uuid(99);
 export const ENV_PROD = demoEnv('production');
 export const ENV_STAGING = demoEnv('staging');
 
-const member = (id: string, name: string, role: string): AuditMember => ({ user_id: id, email: `${name.length}@padelapp.club`, name, role, env_scope: null, teams: [] });
+const member = (id: string, name: string, role: string): AuditMember => ({ user_id: id, email: `${name.length}@acme.test`, name, role, env_scope: null, teams: [] });
 export const SAMPLE_MEMBERS: readonly AuditMember[] = [member(U_YOU, 'Вы', 'owner'), member(U_ALEX, 'Алексей Кузнецов', 'admin')];
 
 const entry = (n: number, hours: number, actor: Partial<AuditItem>, rest: Partial<AuditItem>): AuditItem => ({

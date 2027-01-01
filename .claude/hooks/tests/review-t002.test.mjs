@@ -102,9 +102,15 @@ describe('C2: guard.askMode "allow" and subagents', () => {
 describe('I10: settings.json keeps its deny rules and hooks', () => {
   const s = JSON.parse(fs.readFileSync(path.join(HERE, '..', '..', 'settings.json'), 'utf8'));
   const deny = s.permissions.deny;
+  // guard.remoteShellMain (owner decision 2027-01-01): the main session may run ssh/scp/sftp from Bash, so settings.json
+  // drops those Bash deny rules; the guard still denies them for subagents (config.test.mjs covers it).
+  const hc = JSON.parse(fs.readFileSync(path.join(HERE, '..', '..', 'harness.config.json'), 'utf8'));
+  const remoteMain = hc.guard?.remoteShellMain === true;
   for (const tool of ['Bash', 'PowerShell'])
-    for (const p of ['ssh', 'scp', 'sftp', 'git stash', 'git push --force'])
+    for (const p of ['ssh', 'scp', 'sftp', 'git stash', 'git push --force']) {
+      if (tool === 'Bash' && remoteMain && ['ssh', 'scp', 'sftp'].includes(p)) continue;
       it(`${tool}: ${p}`, () => assert.ok(deny.some((d) => d.startsWith(`${tool}(${p}`)), `no deny rule ${tool}(${p}...)`));
+    }
   it('Read and Edit of .env', () => { for (const t of ['Read', 'Edit']) assert.ok(deny.some((d) => d.startsWith(`${t}(`) && d.includes('.env')), t); });
   const pre = s.hooks.PreToolUse.flatMap((x) => x.hooks);
   it('PreToolUse starts the existing guard and blocks on failure', () => {

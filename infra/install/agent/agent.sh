@@ -162,6 +162,14 @@ if [ "$mode" = systemd ]; then
   get "$archive"
   (cd "$tmp" && sha256sum -c --quiet sum) || die 'Архив повреждён: установка остановлена.' 'The archive is damaged: installation stopped.'
   tar -xzf "$tmp/$archive" -C "$tmp"
+  # The official Node.js build needs libatomic, which minimal images lack: install it from the system packages if possible.
+  node="$tmp/dozor-agent-$version-linux-$arch/node/bin/node"
+  if ! "$node" --version >/dev/null 2>&1; then
+    if command -v apt-get >/dev/null 2>&1; then as_root apt-get install -y -qq libatomic1 >/dev/null 2>&1 || true
+    elif command -v dnf >/dev/null 2>&1; then as_root dnf install -y -q libatomic >/dev/null 2>&1 || true; fi
+    "$node" --version >/dev/null 2>&1 || die 'Node.js из архива не запускается: установите пакет libatomic1 (Debian, Ubuntu) или libatomic (RHEL, Fedora).' \
+      'The bundled Node.js does not start: install the package libatomic1 (Debian, Ubuntu) or libatomic (RHEL, Fedora).'
+  fi
   as_root rm -rf "$opt.new"
   as_root cp -R "$tmp/dozor-agent-$version-linux-$arch" "$opt.new"
   as_root chown -R 0:0 "$opt.new"

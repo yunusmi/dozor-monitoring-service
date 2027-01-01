@@ -305,6 +305,7 @@
 | T-538 | [DZ-26] Status page: one switch for the Dozor loader and the "Powered by Dozor" line, on by default (mockup Z3). Spec: design_handoffs/design_handoff_dozor/LOADER.md | implementer | T-507, T-508, T-537 | ⬜ TODO |  |  |
 | T-539 | [DZ-28] Web: ten branded error pages instead of the icon card, with the panel menu kept (mockups ER1-ER8). Spec: design_handoffs/design_handoff_dozor/ERRORS.md | frontend | T-536, T-501 | ⬜ TODO |  |  |
 | T-540 | [DZ-29] Site, docs, status page and web server: the same branded error pages instead of bare nginx text (mockups ER2, ER3, ER5). Spec: design_handoffs/design_handoff_dozor/ERRORS.md | implementer | T-539 | ⬜ TODO |  |  |
+| T-541 | Demo panel shows the Настройки item twice in the menu (found by the second executor during T-528); find the source (nav registry after T-506 vs the demo entry of T-501) and keep one | frontend |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

@@ -1,6 +1,18 @@
-# Prepublication review
+# Open-source status and review history
 
-The repository remains private. Publishing code and changing the repository visibility are separate actions.
+The Dozor repository is public under the [MIT license](../../LICENSE). Anyone can [build the images from source](../../infra/prod/README.md). GitHub Container Registry (GHCR) controls access to the prebuilt images separately.
+
+For security issues, contact a maintainer privately using the [security reporting instructions](../../SECURITY.md). If you have no private channel, ask for a confidential contact without including details of the vulnerability. Never post credentials or reproduction steps in a public issue.
+
+## Open items for the owner
+
+- Enable GitHub Private Vulnerability Reporting and verify the reporting link with an external account.
+- Complete the GitHub About section with a description, website and topics.
+- Decide which GHCR packages to make public and check anonymous downloads before changing the installation instructions.
+
+## Historical reviews
+
+The dated notes below record findings and recommendations for earlier snapshots. They do not describe the current visibility of the repository. Publication alone does not resolve the audit findings.
 
 ## Fresh-tree dry run on 2026-12-31 (T-500)
 
@@ -67,7 +79,7 @@ The privacy review skips the text rules only for known media extensions. Any oth
 
 The brand kit was reviewed on its own as a possible addition. It has 63 files and owner-confirmed MIT. Its only URL is the SVG namespace. It has no email-like values or addresses, no owner names and no PNG metadata. Including `design_handoffs/dozor-brand/` would fix the UI test and the brand comments. The product spec and mockups would still stay out.
 
-### Release blockers for the owner
+### Owner decisions requested during the dry run
 
 1. Choose the publication form: a fresh single-commit tree, as here, or the full history, which needs the history findings above resolved. Name the neutral author.
 2. Decide whether the agent harness and its instructions stay private, as assumed here. Then a public `README.md`, `CONTRIBUTING.md` and root `package.json` must drop or replace the references above until the license test passes in the export.
@@ -78,7 +90,7 @@ The brand kit was reviewed on its own as a possible addition. It has 63 files an
 
 ## Candidate review on 2026-12-29
 
-Publication remains on hold. The owner requires GitHub Private Vulnerability Reporting. The repository API returned private visibility and the reporting settings endpoint returned HTTP 404. [GitHub documents this feature for public repositories](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository). The owner must resolve this ordering constraint before any visibility change. The project has no verified public reporting link today.
+At review time the owner requested GitHub Private Vulnerability Reporting. The settings endpoint returned HTTP 404. [GitHub documents this feature for public repositories](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository). The review did not verify a confidential reporting link.
 
 ### Follow-up review on 2026-12-30
 
@@ -178,7 +190,7 @@ Ran `node docs/open-source/audit.mjs a2982d7cdfed1352aaf6498a3d68ea0bccd4652a` o
 
 The scanner prints Git object identifiers only. Resolve them locally against `git rev-list --objects HEAD`. A path in a test directory does not establish that the credential is synthetic. No values were printed, validated with a provider or committed to this report. Nothing was revoked or removed from history.
 
-## Before changing visibility
+## Historical prepublication checklist
 
 - Resolve the remaining fixture provenance questions. Rotate any genuine credentials before purging them from every reachable branch, tag and release. Coordinate any history rewrite separately.
 - Repeat on the final candidate and inspect other public refs, binary assets, Git LFS, screenshots, issue attachments, internal infrastructure references and personal data. This format scan does not cover arbitrary secrets. Repeat the independent redacted scan on the final revision.

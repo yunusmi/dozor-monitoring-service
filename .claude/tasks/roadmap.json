@@ -20651,7 +20651,8 @@
         "apps/web/src/features/postmortem/postmortem.test.tsx",
         "apps/web/src/features/services/services.test.tsx",
         "packages/ui/src/kit.test.tsx",
-        "apps/web/src/app/App.tsx"
+        "apps/web/src/app/App.tsx",
+        "apps/web/src/features/states/failedChecks.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

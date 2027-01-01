@@ -1,0 +1,23 @@
+# Build context of infra/agent/source.Dockerfile (BuildKit reads <Dockerfile>.dockerignore). Everything is out except the workspace
+# files and the packages the agent is built from; local installs, builds and secrets never go in.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!vitest.workspace.ts
+!apps/agent
+!packages/core
+!packages/contracts
+!packages/crypto
+!packages/checkers
+**/node_modules
+**/dist
+**/coverage
+**/.turbo
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx

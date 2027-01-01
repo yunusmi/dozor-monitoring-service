@@ -20651,9 +20651,9 @@
         "apps/web/src/features/postmortem/postmortem.test.tsx",
         "apps/web/src/features/services/services.test.tsx",
         "packages/ui/src/kit.test.tsx",
-        "apps/web/src/App.tsx"
+        "apps/web/src/app/App.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every page of ERRORS.md in ru and en, dark and light, at 1280 and 390",
         "an unknown address shows 404 to a guest too, not the sign-in form",
@@ -20973,7 +20973,7 @@
         "infra/prod/environment.example",
         "docs/handoff/agent-image-audit.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "every version of the agent image and chart is audited for secrets, internal addresses and the former client name before the owner makes it public",
         "docker pull and helm pull work without a login, output attached",
@@ -20986,12 +20986,21 @@
         "CI builds source.Dockerfile",
         "docs in ru and en no longer call the image private"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "agent.sh tests via distribution.test.mjs 6/6 and in dash; ShellCheck and actionlint clean; agent tests 143/143; source.Dockerfile built on amd64 and arm64 (--version 0.1.0+source); check-diff OK 17 files"
+      ],
+      "review": "independent reviewer r1 CHANGES (mode switch left two agents, --build by movable tag, minors); fixed in df07320e with stub tests; live acceptance split to T-562 (owner-blocked)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2027-01-01T19:14:46.653Z"
+      "claimedAt": "2027-01-01T19:14:46.653Z",
+      "verification": {
+        "gate": null,
+        "waived": "infra scripts and workflows; targeted checks; live runs in T-562",
+        "review": "independent reviewer r1 CHANGES (mode switch left two agents, --build by movable tag, minors); fixed in df07320e with stub tests; live acceptance split to T-562 (owner-blocked)",
+        "skipped": [],
+        "at": "2027-01-01T20:11:38.723Z"
+      }
     },
     {
       "id": "T-549",
@@ -21127,9 +21136,10 @@
       "owns": [
         "apps/api/src/modules/overview/**",
         "apps/api/src/modules/services/**",
-        "packages/contracts/src/orgs/**"
+        "packages/contracts/src/orgs/**",
+        "packages/contracts/src/services/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the list needs one request, no request per row",
         "certificate days and usual response time are added to the overview",
@@ -21141,8 +21151,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2027-01-01T20:11:46.935Z"
     },
     {
       "id": "T-554",
@@ -21373,6 +21383,64 @@
       ],
       "blockers": [],
       "retries": 0,
+      "claimedAt": null
+    },
+    {
+      "id": "T-561",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent docs and get.dozor.run for the public agent (found during T-548): docs page (apps/site guides.ts, ru/en) shows agent.sh with --build, --no-docker, --discovery, --token-file, --new-token, --uninstall and the honest note about unsigned own builds; get.dozor.run serves agent.sh and guide.txt at /agent; server install.sh drops 'requires GHCR read access'",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-548"
+      ],
+      "owns": [
+        "apps/site/src/i18n/guides.ts",
+        "infra/install/install.sh"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "docs page ru and en matches infra/agent/README.md",
+        "get.dozor.run/agent.sh and /agent serve the files from the release",
+        "no 'private image' wording left"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-562",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Live verification of the public agent (split from T-548): owner runs gh auth refresh -s read:packages so the registry layers and the former client name can be audited, decides deletions, flips dozor-agent and charts/dozor-agent to public (T-542), tags the first agent release without -rc; then clean Ubuntu amd64 and arm64: default, --build, --no-docker, re-run, uninstall, public docker pull and helm pull without login",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-548"
+      ],
+      "owns": [
+        "docs/handoff/agent-image-audit.md"
+      ],
+      "status": "BLOCKED",
+      "acceptance": [
+        "registry audit complete incl. former client name",
+        "packages public (owner)",
+        "agent tag without -rc (owner)",
+        "outputs of docker pull and helm pull without login",
+        "clean Ubuntu amd64 and arm64 runs of all three paths",
+        "the token is absent from ps, docker inspect, history and journal"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [
+        "owner: read:packages scope, visibility switch, agent release tag"
+      ],
+      "retries": 0,
+      "claimedBy": null,
       "claimedAt": null
     }
   ]

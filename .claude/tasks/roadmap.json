@@ -20335,9 +20335,10 @@
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "infra/prod/backup/**"
+        "infra/prod/backup/**",
+        "infra/prod/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a fresh Dozor dump appears in the private bucket within one sync interval",
         "restore rehearsal from the bucket copy",

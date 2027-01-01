@@ -1,5 +1,10 @@
 # Status
 
+## 2027-01-01 evening | Production rc9
+Live v0.1.0-rc9 at 5cfadfc4 (owner pushed; Release images 53159953610 passed). rc8 (T-535 landing copy, T-536 tone) went out earlier the same day. Backup dozor-20270101T153816Z.dump first; pull, up, smoke passed; no migrations. Public release /opt/dozor-public/releases/5cfadfc4 (new docs and demo, get copied), previous ba2e8fa1 kept.
+In rc9: T-537 opening loader (not skippable, owner decision; site, docs, panel, status, demo), T-530 checks table on a phone, T-528 public-repo docs and SECURITY.md (reports to contact@dozor.run until GitHub private reporting is on). Loader markup checked live on dozor.run, docs, demo and app; none on get.dozor.run and the API.
+Next: T-533 (owner command), T-501 demo (WIP c56585c4), T-541 (after T-501), T-534, T-527, T-509, T-539 -> T-540, T-538.
+
 ## 2027-01-01 late | owner packages: tone, loader, status branding, error pages
 Taken in dozor-handoff-2027-01-01 and its addendum dozor-errors-2027-01-01 (copied over design_handoffs/design_handoff_dozor; no local edits there were lost; former client name scan clean). DZ-24 -> T-536 and DZ-27 -> T-535 were registered in 07cbc34c (T-535 already IN_PROGRESS, agent frontend, brief docs/handoff/codex-T-535.md). New: DZ-25 -> T-537 loader (after T-510, T-535), DZ-26 -> T-538 status branding (after T-507, T-508, T-537), DZ-28 -> T-539 panel error pages (after T-536), DZ-29 -> T-540 site/server error pages (after T-539). Not in one wave: T-539 with T-512 (packages/ui), T-537 with T-539 (apps/web/src/main.tsx), T-538 with T-540 (apps/status); T-536 and T-528 both change README.md. Decisions in docs/DECISIONS.md. No code yet.
 

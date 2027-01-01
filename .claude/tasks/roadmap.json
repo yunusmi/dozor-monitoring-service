@@ -20315,7 +20315,7 @@
         "apps/site/src/i18n/en.ts",
         "apps/site/src/i18n/i18n.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "every key of LANDING_UPDATE.md has the new text, ru and en",
         "the new question about an outage at night is before the one about the stores",
@@ -20323,12 +20323,26 @@
         "wrapping of the first heading is checked at 1280 and 390, ru and en",
         "site tests and build pass"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "f2c906f6: 25 tests, build, typecheck, lint, Edge ru/en 1280 and 390, gate GREEN",
+        "f2c906f6: 25 tests, build, typecheck, lint, Edge ru/en 1280 and 390, gate GREEN"
+      ],
+      "review": "reviewcopy accepted 29 keys per locale, daytime story, roles, icon and FAQ order",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2027-01-01T11:06:14.083Z"
+      "claimedAt": "2027-01-01T11:06:14.083Z",
+      "verification": {
+        "gate": {
+          "fingerprint": "bced4bfd5701566a223973abcfc8522a26f59db21dec699589b19895955dd8e0",
+          "head": "f2c906f69f9b1c0582129d5760ac5370fdf4ac3f",
+          "at": "2027-01-01T11:16:21.503Z"
+        },
+        "waived": null,
+        "review": "reviewcopy accepted 29 keys per locale, daytime story, roles, icon and FAQ order",
+        "skipped": [],
+        "at": "2027-01-01T11:16:49.194Z"
+      }
     },
     {
       "id": "T-536",

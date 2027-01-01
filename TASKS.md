@@ -300,6 +300,7 @@
 | T-529 | Signup email hint you@company.ru -> company.io (found during T-510; owner package: no .ru zone in examples) | frontend |  | ⬜ TODO |  |  |
 | T-530 | All checks table scrolls horizontally on a phone (found during T-506 by Codex): apps/web/src/features/checks/checks.css:96 | frontend |  | ⬜ TODO |  |  |
 | T-531 | Cloud region label says Russia for the Frankfurt server (found during T-511 review): released images default DOZOR_REGIONS to ru (infra/prod/environment.example:18-19), so companies of dozor.run show… | backend |  | ⬜ TODO |  |  |
+| T-532 | Incidents list: the row link overlay (.inc-link::after) covers the header Analytics link, so Resolved/All cannot be clicked (found during T-501; fix ships in the T-501 branch, incidents.css) | frontend | T-501 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

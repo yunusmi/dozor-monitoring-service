@@ -20200,6 +20200,31 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-532",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Incidents list: the row link overlay (.inc-link::after) covers the header Analytics link, so Resolved/All cannot be clicked (found during T-501; fix ships in the T-501 branch, incidents.css)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-501"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/incidents.css"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "header links clickable over the list",
+        "covered by the T-501 review"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

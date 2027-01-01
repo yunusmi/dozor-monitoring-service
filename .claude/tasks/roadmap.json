@@ -20112,6 +20112,30 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-530",
+      "phase": 1,
+      "priority": "P2",
+      "title": "All checks table scrolls horizontally on a phone (found during T-506 by Codex): apps/web/src/features/checks/checks.css:96",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/checks/checks.css"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no horizontal scroll of the page at 390 and 360 px on /settings/checks (the table adapts or scrolls inside its own container with a visible affordance)",
+        "desktop layout unchanged",
+        "checked in a browser"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

@@ -20651,9 +20651,9 @@
         "apps/web/src/features/postmortem/postmortem.test.tsx",
         "apps/web/src/features/services/services.test.tsx",
         "packages/ui/src/kit.test.tsx",
-        "apps/web/src/App.tsx"
+        "apps/web/src/app/App.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every page of ERRORS.md in ru and en, dark and light, at 1280 and 390",
         "an unknown address shows 404 to a guest too, not the sign-in form",

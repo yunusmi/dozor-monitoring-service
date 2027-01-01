@@ -13,6 +13,7 @@ export function startLoader(): void {
     show = false;
   }
   if (!show) html.setAttribute('data-no-loader', '');
+  if (panel && show) html.setAttribute('data-panel-loader', '');
   const incident = /^\/incidents(?:\/|$)/.test(location.pathname);
   const started = performance.now();
   let ready = !panel;
@@ -92,9 +93,25 @@ export function startLoader(): void {
     }, 8000);
     function fail() {
       if (ready) return;
+      // The head script can fail or time out before the body arrives.
+      html.setAttribute('data-no-loader', '');
       remove();
+      boot.abort();
+      clearTimeout(timeout);
       const root = document.getElementById('root');
-      if (root && !root.firstChild) {
+      if (!root) {
+        observer.disconnect();
+        const pending = new MutationObserver(() => {
+          if (!document.getElementById('root')) return;
+          pending.disconnect();
+          loader = document.querySelector('.dzl');
+          status = document.getElementById('dzl-status');
+          fail();
+        });
+        pending.observe(html, { childList: true, subtree: true });
+        return;
+      }
+      if (!root.firstChild) {
         const error = document.createElement('p');
         error.setAttribute('role', 'alert');
         error.textContent = english ? 'Could not load. Refresh the page' : 'Не получилось загрузить. Обновите страницу';

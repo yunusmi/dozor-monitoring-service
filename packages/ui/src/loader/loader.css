@@ -48,3 +48,4 @@
 @media print { .dzl { display: none; } }
 .dzl-short { --dzl-k: .66; }
 [data-no-loader] .dzl { display: none; }
+html[data-panel]:not([data-panel-loader]) .dzl { display: none; }

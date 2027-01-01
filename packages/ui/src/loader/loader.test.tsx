@@ -15,6 +15,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   document.body.replaceChildren();
   document.documentElement.removeAttribute('data-panel');
+  document.documentElement.removeAttribute('data-panel-loader');
   document.documentElement.removeAttribute('data-no-loader');
   history.replaceState(null, '', '/');
   sessionStorage.clear();
@@ -95,4 +96,16 @@ it('announces a slow load and uncovers the startup error even without the app sc
   vi.advanceTimersByTime(7000);
   expect(loader()).toBeNull();
   expect(document.querySelector('[role=alert]')?.textContent).toContain('Refresh the page');
+});
+
+it.each(['timeout', 'error'])('reveals a late body after an early %s', async (mode) => {
+  document.documentElement.setAttribute('data-panel', '');
+  startLoader();
+  if (mode === 'timeout') vi.advanceTimersByTime(15000);
+  else window.dispatchEvent(new ErrorEvent('error'));
+  expect(document.documentElement.hasAttribute('data-no-loader')).toBe(true);
+  document.body.innerHTML = loaderHtml('panel') + '<div id="root"></div>';
+  await Promise.resolve();
+  expect(loader()).toBeNull();
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('Обновите страницу');
 });

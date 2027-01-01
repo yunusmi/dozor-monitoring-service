@@ -43,7 +43,8 @@
     "reviewerType": "reviewer"
   },
   "guard": {
-    "askMode": "allow"
+    "askMode": "allow",
+    "remoteShellMain": true
   },
   "gate": {
     "packageManager": "auto",

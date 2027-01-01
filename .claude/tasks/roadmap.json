@@ -19374,7 +19374,7 @@
         "e2e/README.md",
         "infra/prod/demo/smoke.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the public demo build loads the real feature loaders with their fake sources through one build-time flag set only by public-demo.ts",
         "every menu item of the mockups shows its real screen with sample data, no 'Раздел появится позже' left (search and states included or explained)",
@@ -19545,7 +19545,7 @@
         "apps/api/src/modules/status/**",
         "packages/contracts/src/status-pages/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "public_url = STATUS_PUBLIC_URL + slug, or https on a verified custom domain, null when STATUS_PUBLIC_URL is empty",
         "the address check needs the right to manage status pages and is rate limited",
@@ -19556,8 +19556,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2027-01-01T16:19:52.730Z"
     },
     {
       "id": "T-508",
@@ -19607,9 +19607,11 @@
         "apps/web/src/features/alerting/alerting.test.tsx",
         "apps/web/src/features/alerting/wire.test.ts",
         "packages/contracts/src/contract.test.ts",
-        "packages/contracts/src/review.test.ts"
+        "packages/contracts/src/review.test.ts",
+        "packages/contracts/src/oncall/oncall.test.ts",
+        "apps/web/src/features/alerting/logic.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no switch on G4 without a feature behind it",
         "integrations.get and integrations.put are gone from contracts and OpenAPI",
@@ -19868,7 +19870,7 @@
         "apps/api/src/modules/checks/**",
         "apps/api/src/modules/agents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "gte and lte need json_path and exclude equals",
         "numeric strings pass, NaN, null and empty text are a clear failure",
@@ -19880,8 +19882,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2027-01-01T16:19:55.522Z"
     },
     {
       "id": "T-518",
@@ -20161,7 +20163,7 @@
         "apps/status/src/pages/index.astro",
         "apps/status/src/i18n/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the root explains what the address is and links to dozor.run",
         "the answer does not reveal the list of pages",
@@ -20335,7 +20337,7 @@
       "owns": [
         "infra/prod/backup/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a fresh Dozor dump appears in the private bucket within one sync interval",
         "restore rehearsal from the bucket copy",
@@ -20347,8 +20349,8 @@
         "owner: start only on the owner's command; server-infra change needs the owner yes"
       ],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2027-01-01T15:57:07.294Z"
     },
     {
       "id": "T-534",
@@ -20362,7 +20364,7 @@
         "apps/site/src/components/SiteFooter.astro",
         "apps/site/src/i18n/i18n.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every docs page links to both legal pages in its language",
         "built-site test checks the links resolve on dozor.run"
@@ -20701,7 +20703,7 @@
       "owns": [
         "apps/site/src/i18n/legal.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "ru and en say the same",
         "each statement matches the code cited in docs/MINORS.md T-511",
@@ -20727,7 +20729,7 @@
         "apps/admin/src/pages/NotAvailable.test.tsx",
         "apps/admin/src/i18n/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no unused admin page or keys",
         "admin tests, lint, typecheck and build green"
@@ -20738,6 +20740,39 @@
       "retries": 0,
       "claimedBy": "codex",
       "claimedAt": "2027-01-01T15:53:52.220Z"
+    },
+    {
+      "id": "T-545",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Yandex Metrica on dozor.run and docs.dozor.run (owner gives the counter ID)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/site/src/layouts/**",
+        "apps/site/astro.config.mjs",
+        "infra/prod/site/**"
+      ],
+      "status": "BLOCKED",
+      "acceptance": [
+        "scope: dozor.run and docs.dozor.run only (not app, admin, status pages, demo, get)",
+        "counter ID and any other Metrica values are read at build time from env (the .env of the build machine, never committed); if the variable is absent or empty, no counter code is emitted at all (default off, open-source builds stay clean)",
+        "Webvisor on (owner decision 2027-01-01)",
+        "CSP allows only the Metrica origins it needs, and only when the counter is on",
+        "privacy page (legal.ts ru/en) names Yandex Metrica with Webvisor as a third-party service",
+        "the env example file documents the variable with an empty value",
+        "site build with and without the variable, split/verify and tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [
+        "owner: Metrica counter ID; confirm scope (site+docs only? Webvisor off?)"
+      ],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null,
+      "blocker": "owner: Metrica counter ID (arrives 2027-01-02)"
     }
   ]
 }

@@ -275,7 +275,7 @@
 | T-503 | OWNER: Firebase (FCM) for Android push (T-497) | owner |  | ⬜ TODO |  |  |
 | T-504 | OWNER: Apple Push (APNs) for iOS push and Live Activity (T-497, needs a Mac and an Apple Developer account) | owner |  | ⬜ TODO |  |  |
 | T-505 | OWNER: switch on shift reminders and SLO burn alerts in production (T-497, no credentials needed) | owner |  | ⬜ TODO |  |  |
-| T-506 | [DZ-01] Web: the way back from settings ("Назад в Dozor"), three groups in the settings menu, a list of sections on a phone (mockup Z4). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-506 | [DZ-01] Web: the way back from settings ("Назад в Dozor"), three groups in the settings menu, a list of sections on a phone (mockup Z4). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | frontend |  | 🔍 IN_REVIEW |  |  |
 | T-507 | [DZ-02] API: public_url of a status page and a check whether its address is free. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | ⬜ TODO |  |  |
 | T-508 | [DZ-03] Web: create a status page with a visible link, copy and open it, editor in plain words (mockups Z2, Z3). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | frontend | T-507 | ⬜ TODO |  |  |
 | T-509 | [DZ-04] Web: remove the integration switches of G4 that do nothing (closes Q-122). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | frontend |  | ⬜ TODO |  |  |

@@ -19458,7 +19458,7 @@
         "apps/web/src/app/features/**",
         "apps/web/src/app/i18n/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "from an incident to settings and back returns to the same incident with its filters",
         "a direct link to settings goes back to the overview",

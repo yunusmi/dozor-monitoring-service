@@ -38,8 +38,11 @@ export const DEFAULTS = Object.freeze({
     reviewerType: 'reviewer',
   },
   // askMode: 'ask' = "ask" decisions go to a human; 'allow' = the owner opted out of confirmations (deny rules still apply, and commands the guard cannot verify are denied).
+  // remoteShellMain: true = the main session may run ssh/scp/sftp (the owner's decision; server changes still only after his
+  // explicit yes in chat). Subagents are always denied.
   guard: {
     askMode: 'ask',
+    remoteShellMain: false,
   },
 });
 
@@ -57,7 +60,7 @@ const SCHEMA = {
   },
   docker: { protectSharedContainers: 'boolean', sharedContainerPrefixes: 'strings' },
   agents: { reviewerType: 'string' },
-  guard: { askMode: 'askMode' },
+  guard: { askMode: 'askMode', remoteShellMain: 'boolean' },
 };
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);

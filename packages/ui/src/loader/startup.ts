@@ -1,5 +1,6 @@
 // Inlined together with the theme bootstrap. No imports or network requests.
 // Owner decision 2027-01-01 (over LOADER.md): the opening cannot be skipped, so there is no click, tap or key handler.
+// Only a direct link to one incident (/incidents/<id>...) drops the minimum; the list at /incidents keeps it (LOADER.md).
 export function startLoader(): void {
   const html = document.documentElement;
   const panel = html.hasAttribute('data-panel');
@@ -15,7 +16,7 @@ export function startLoader(): void {
   }
   if (!show) html.setAttribute('data-no-loader', '');
   if (panel && show) html.setAttribute('data-panel-loader', '');
-  const incident = /^\/incidents(?:\/|$)/.test(location.pathname);
+  const incident = /^\/incidents\/./.test(location.pathname);
   const started = performance.now();
   let ready = !panel;
   let closed = !show;

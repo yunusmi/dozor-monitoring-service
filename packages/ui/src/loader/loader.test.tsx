@@ -112,6 +112,16 @@ it('waits for the panel but makes an incident immediately accessible', async () 
   expect(loader()).toBeNull();
 });
 
+it.each(['/incidents', '/incidents/', '/incidents?filter=open'])('the incident list %s keeps the minimum (only /incidents/** drops it)', async (path) => {
+  history.replaceState(null, '', path);
+  await start('panel');
+  document.getElementById('root')?.append(document.createElement('main'));
+  await Promise.resolve();
+  expect(loader()?.getAttribute('data-wait')).toBe('on');
+  vi.advanceTimersByTime(2700);
+  expect(loader()?.getAttribute('data-wait')).toBe('off');
+});
+
 it('ends the normal opening at 3.5 seconds including the reveal', async () => {
   await start('panel');
   document.getElementById('root')?.append(document.createElement('main'));

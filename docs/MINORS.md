@@ -452,3 +452,14 @@ Each item: task it came from, where, what. Strike through when done.
 - settings-return.ts:27-34: after browser Back into settings the stored entry is already removed; a reload there sends the arrow to "/".
 - settings-return.test.tsx: no regression test for a forged sessionStorage entry (//evil.example, https://...) with a matching scope and key.
 - nav.tsx:17-21: items without a group fall into "Компания" silently (menu.test.tsx catches new items).
+
+## T-511 (review r2 2027-01-01)
+- legal.ts:142-143: beyond 30 days only round verdicts (check_rounds, last 60) are kept, raw check_results go after 30 days; the text reads as if results are kept.
+- legal.ts:175 "до 16 дней" holds only while daily backups succeed (backup.sh:106 skips cleanup on failure).
+- legal.ts:244-245: the email also goes to sessionStorage on code login (LoginPage.tsx:128), plus the OAuth marker (validation.ts:218).
+- legal.ts:272-273: the AI provider is chosen per company region; ANTHROPIC_BASE_URL can point elsewhere.
+- legal.ts:196-197: the "not included" export list misses escalation policies, maintenance windows, alert rules; add "everything else is not exported".
+- Terms say "by signing up you accept", but the signup page has no link to the terms (owner/legal question).
+- The effective date is written twice (LEGAL_EFFECTIVE and legalUi.draft).
+- Legal page markup lives in pages/privacy.astro and is imported by the other three pages.
+- Check on the server: DOZOR_BACKUP_KEEP_DAYS not overridden; server-infra nginx has access logs off for Dozor hosts; contact@dozor.run is read.

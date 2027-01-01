@@ -19626,18 +19626,29 @@
         "apps/site/src/i18n/legal.ts",
         "infra/prod/site/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "every statement about retention, encryption and access is checked against the code",
         "self-hosted installs are named separately",
         "not published before the owner approves the text"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "site tests 25/25, infra/prod/site 7/7, lint, typecheck, gate GREEN in the worktree, check-diff 9 files"
+      ],
+      "review": "r1 CHANGES_REQUESTED (C1-C5), r2 APPROVE, minors in MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2027-01-01T09:27:14.918Z"
+      "claimedAt": "2027-01-01T09:27:14.918Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate on main follows the batch",
+        "review": "r1 CHANGES_REQUESTED (C1-C5), r2 APPROVE, minors in MINORS.md",
+        "skipped": [
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2027-01-01T10:09:00.843Z"
+      }
     },
     {
       "id": "T-512",

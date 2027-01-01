@@ -20865,6 +20865,493 @@
       "claimedBy": null,
       "claimedAt": null,
       "blocker": "owner: Metrica counter ID (arrives 2027-01-02)"
+    },
+    {
+      "id": "T-546",
+      "phase": 1,
+      "priority": "P0",
+      "title": "[DZ-30] Engine part: Checks never wait for a cloud location that has no probe: one list of working locations per installation, used by the panel, onboarding, import and the engine. Spec: design_handoffs/dozor-next/URGENT.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/core/src/incidents/**",
+        "packages/database/src/incidents/**",
+        "apps/worker/src/config.ts",
+        "apps/worker/src/incidents/**",
+        "apps/worker/src/schedule/**",
+        "apps/worker/src/jobs/**",
+        "apps/worker/src/domains/**",
+        "apps/worker/src/amqp/**",
+        "apps/worker/src/integration/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "a test on the whole engine (queue and database) first reproduces the hel wait: a fra+hel check waits to the round deadline and never gets an ok round",
+        "the engine never waits for a location that is not in the installation list of working locations (server setting); old checks with hel/msk work without a data change",
+        "tests: failure and recovery on one location, the second location disappears during a failure, a second location added later"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2027-01-01T19:14:46.497Z"
+    },
+    {
+      "id": "T-547",
+      "phase": 1,
+      "priority": "P0",
+      "title": "[DZ-31] One alert for one cause: before an alert about a service its confirmed dependency is checked first, at most 60 seconds. Spec: design_handoffs/dozor-next/URGENT.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-546"
+      ],
+      "owns": [
+        "packages/core/src/incidents/**",
+        "packages/database/src/incidents/**",
+        "packages/database/migrations/**",
+        "apps/worker/src/incidents/**",
+        "apps/worker/src/schedule/**",
+        "apps/worker/src/jobs/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one-alert.mts with the new rules: exactly one alert in at least 99% of 2000 runs when the links are set",
+        "a service without dependencies is alerted without any extra delay",
+        "the dependency is alive or cannot be checked: the alert about the service comes after at most 60 seconds of waiting",
+        "open incidents of dependent services that nobody took join the incident of the cause",
+        "taken ones stay",
+        "no links and three or more failures within two minutes: one common alert",
+        "a worker restart during the wait loses no alert",
+        "integration test with the real queue and database, not only the pure rules"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-548",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-32] Agent for everyone: audited public image, one install command, build from the public source, a systemd install without Docker, amd64 and arm64. Spec: design_handoffs/dozor-next/AGENT_INSTALL.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/agent/**",
+        "infra/install/**",
+        ".github/workflows/agent-release.yml",
+        ".github/workflows/agent-checks.yml",
+        "apps/agent/build/**",
+        "apps/agent/src/version.ts",
+        "infra/prod/environment.example",
+        "docs/handoff/agent-image-audit.md"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "every version of the agent image and chart is audited for secrets, internal addresses and the former client name before the owner makes it public",
+        "docker pull and helm pull work without a login, output attached",
+        "agent.sh installs on a clean Ubuntu without a GitHub login and the agent shows up as connected",
+        "the same with --build and with --no-docker, a second run is safe, --uninstall works",
+        "the token is not in ps, docker inspect, history or logs",
+        "a wrong token, a closed port 443 and a missing Docker give three different messages",
+        "amd64 and arm64",
+        "a source build reports its version and is marked as a source build",
+        "CI builds source.Dockerfile",
+        "docs in ru and en no longer call the image private"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2027-01-01T19:14:46.653Z"
+    },
+    {
+      "id": "T-549",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-33] API: agent page data, token rotation, connected event, one source of install commands. Spec: design_handoffs/dozor-next/AGENTS.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-548"
+      ],
+      "owns": [
+        "apps/api/src/modules/agents/**",
+        "packages/contracts/src/agents/**",
+        "packages/contracts/src/ws/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "rotation shows the new token once, the old one stops working at once and its connection is closed",
+        "rotation needs the same right as creating an agent and is audited without the token",
+        "one request gives state, last seen, disconnects of the week, networks, version and checks of an agent",
+        "a connected event reaches the panel of the same company only",
+        "install commands exist only in the API and use the public image",
+        "contract, unit and integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-550",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-34] Web: agents explained, a three step connection that sees the agent come online, an agent page. Spec: design_handoffs/dozor-next/AGENTS.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-549"
+      ],
+      "owns": [
+        "apps/web/src/features/agents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the diagram, list and empty state of AG1",
+        "step 3 reacts to the connected event and explains two minutes of silence",
+        "discovery is off until the person turns it on",
+        "every shown way to install works",
+        "delete asks and names the checks left without an agent",
+        "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+        "the public demo shows the screens on sample data"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-551",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-35] Opening loader: new ending, the mark flies into the header or the whole screen fades, the circle is removed. Spec: design_handoffs/dozor-next/LOADER_ENDING.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/ui/src/loader/**",
+        "apps/site/src/layouts/Base.astro",
+        "apps/status/src/layouts/Base.astro",
+        "apps/web/index.html"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "home where the header has a visible mark, fade elsewhere, the circle is gone",
+        "the mark lands exactly on the header mark at 390, 1280 and 1900",
+        "the header mark always comes back: normal end, reduced motion, safety timer",
+        "it still cannot be skipped and keeps all rules of T-537",
+        "the status page has no script, the CSP is not loosened",
+        "durations stay 3.5 s and 2.3 s"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-552",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-36] Web: the new check form in plain words, refusals with a button that fixes them, domain confirmation. Spec: design_handoffs/dozor-next/CHECK_FORM.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-546"
+      ],
+      "owns": [
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/company/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a check of an unconfirmed domain starts with 5 minutes and is saved at the first try",
+        "locked intervals explain why before saving",
+        "every refusal code of CHECK_FORM.md has its own text and button, an unknown code names the field",
+        "the domain dialog and list work through the existing API, not_found, unreachable and 429 differ",
+        "one location is a line without checkboxes",
+        "the other kinds of checks use the same layout and words",
+        "ru and en, 1280 and 390, keyboard, screen reader",
+        "the public demo shows the screens"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-553",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-37] API: what the services list and page need in one request: certificate days, usual response time, reason and who took it. Spec: design_handoffs/dozor-next/SERVICES.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/overview/**",
+        "apps/api/src/modules/services/**",
+        "packages/contracts/src/orgs/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the list needs one request, no request per row",
+        "certificate days and usual response time are added to the overview",
+        "a truncated answer says so",
+        "tenant isolation and environment scope tests",
+        "the plan of the query is checked on a large company"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-554",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-38] Web: services list with broken ones first, the service page with six tabs, one field to add a service, shared hints. Spec: design_handoffs/dozor-next/SERVICES.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-552",
+        "T-553"
+      ],
+      "owns": [
+        "apps/web/src/features/services/**",
+        "apps/web/src/features/deploys/**",
+        "apps/web/src/features/heartbeat/**",
+        "packages/ui/src/hint/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "order and words of SV1, filters with numbers, search",
+        "six tabs in the address, the old addresses lead to them",
+        "the three states of SV2, delete only at the bottom of settings",
+        "dependencies are set, confirmed and removed on the page, a cycle is explained",
+        "one hint component with the texts of TEXTS.md: opens by a press, closes by Esc, a press outside or again",
+        "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+        "the public demo shows the screens"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-555",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-39] Where a failure is seen from: the last results per location with a verdict in words. Spec: design_handoffs/dozor-next/CAUSE.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-546",
+        "T-550",
+        "T-554"
+      ],
+      "owns": [
+        "apps/api/src/modules/checks/**",
+        "packages/core/src/checks/**",
+        "apps/web/src/features/services/**",
+        "apps/web/src/features/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one line per location with the last 30 results",
+        "the verdict table of CAUSE.md is a pure function with tests",
+        "the verdict always says likely",
+        "one location is called not enough and offers an agent",
+        "an agent check of a public address is verified",
+        "ru and en, 1280 and 390"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-556",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-40] Outage rehearsal and an incident that shows its cause first. Spec: design_handoffs/dozor-next/CAUSE.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-547",
+        "T-554",
+        "T-555"
+      ],
+      "owns": [
+        "packages/core/src/incidents/**",
+        "apps/api/src/modules/incidents/**",
+        "packages/contracts/src/incidents/**",
+        "apps/web/src/features/incidents/**",
+        "apps/web/src/features/graph/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the rehearsal uses the function of the engine, not a copy",
+        "it writes to nobody and creates nothing",
+        "the button links the missing services and the number changes",
+        "the incident shows the likely cause, the affected services and the history in plain words",
+        "the number of avoided alerts comes from real grouped incidents",
+        "the graph is linked from the dependencies tab",
+        "ru and en, 1280 and 390",
+        "the public demo shows the screens"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-557",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-41] Emails: one layout, the reason, the local time and a link to the incident. Spec: design_handoffs/dozor-next/MESSAGES.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/mailer/src/layout/**",
+        "packages/core/src/notify/**",
+        "apps/worker/src/notifier/**",
+        "apps/api/src/modules/auth/mail.ts",
+        "apps/api/src/modules/public/mail.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "an incident email has a working link in the HTML and in the text part",
+        "the reason and the time in the zone of the recipient are in the email",
+        "the layout matches mails/ in ru and en",
+        "all other letters use the same layout",
+        "values are escaped, tenant templates still work",
+        "Gmail, Outlook and iPhone Mail, dark theme, blocked images: screenshots attached",
+        "without PUBLIC_URL there is no button and nothing breaks"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-558",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-42] Telegram: the reason in the message, all messages of an incident are updated after Take it and after recovery. Spec: design_handoffs/dozor-next/MESSAGES.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-557"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/**",
+        "apps/api/src/modules/telegram/**",
+        "packages/database/migrations/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the texts of TG1, ru and en",
+        "taking an incident from Telegram, the panel or the app updates every sent message and removes the button",
+        "recovery updates the first message and sends a reply",
+        "a deleted or unchanged message is not an error and is not retried",
+        "the limits of Telegram are respected",
+        "integration test: taken in the panel, updated in Telegram"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-559",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-43] Web: a card about a new critical incident on any page, a one time offer to turn on browser notifications. Spec: design_handoffs/dozor-next/MESSAGES.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/app/shell/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a new critical incident shows a card within seconds, one that was open before the page does not",
+        "Take it is shown only when the role allows",
+        "taken by somebody else: the card says who and closes",
+        "two failures at once give one card with a number",
+        "the card never takes the focus and is announced",
+        "the browser prompt opens only by a press, the refusal is remembered",
+        "ru and en, 1280 and 390, keyboard, screen reader",
+        "the public demo shows the card"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-560",
+      "phase": 1,
+      "priority": "P0",
+      "title": "[DZ-30] Part 2 (found during T-546): the API, panel, onboarding, import and Terraform take the installation list of working locations; new checks default to all working locations; saving a check with a location that does not work is refused with the reason; a migration fixes old hel/msk checks (production only with the owner's yes). Spec: design_handoffs/dozor-next/URGENT.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-546",
+        "T-517"
+      ],
+      "owns": [
+        "packages/contracts/src/common/**",
+        "packages/core/src/checks/**",
+        "packages/database/migrations/**",
+        "apps/api/src/modules/checks/**",
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/imports/**",
+        "apps/web/src/features/onboarding/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a failing test first: a check with fra and hel, only fra answers, the incident opens late and never closes by itself",
+        "the list of working locations comes from the server settings and the API gives it to the panel",
+        "new checks use the working locations by default in the form, onboarding and import",
+        "a check with a location that has no probe is refused with the reason",
+        "outage and recovery on one location, a second location lost during an outage, a location added later",
+        "the migration of old checks is ready and is not applied to production without the owner's yes"
+      ],
+      "blockers": [],
+      "retries": 0,
+      "claimedAt": null
     }
   ]
 }

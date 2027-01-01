@@ -20740,6 +20740,37 @@
       "retries": 0,
       "claimedBy": "codex",
       "claimedAt": "2027-01-01T15:53:52.220Z"
+    },
+    {
+      "id": "T-545",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Yandex Metrica on dozor.run and docs.dozor.run (owner gives the counter ID)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/site/src/layouts/**",
+        "apps/site/astro.config.mjs",
+        "infra/prod/site/**"
+      ],
+      "status": "BLOCKED",
+      "acceptance": [
+        "counter ID comes from build env, no ID in git",
+        "the counter loads only on dozor.run and docs (not app, admin, status pages, demo, get)",
+        "CSP allows only the Metrica origins it needs",
+        "privacy page (legal.ts ru/en) names Yandex Metrica as a third-party service",
+        "no Webvisor/session recording unless the owner says so",
+        "site build, split/verify and tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [
+        "owner: Metrica counter ID; confirm scope (site+docs only? Webvisor off?)"
+      ],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

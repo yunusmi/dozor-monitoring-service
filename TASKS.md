@@ -306,6 +306,7 @@
 | T-542 | OWNER: make the GHCR images public (dozor-api, worker, web, status, site, migrate, admin, agent, charts/dozor-agent) so self-hosters pull without a token; then update infra/prod/README.md and infra/i… | owner |  | ⬜ TODO |  |  |
 | T-543 | Legal texts precision (T-511 review minors): check results beyond 30 days are round verdicts only; backups 'up to 16 days' while daily copies succeed; email in sessionStorage also on code login and t… | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-544 | Admin panel dead code (T-498 review minors): remove pages/NotAvailable.tsx and its test, the i18n keys nav.announcements and notAvailable.*, update messages.test.ts | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-545 | Yandex Metrica on dozor.run and docs.dozor.run (owner gives the counter ID) | frontend |  | ⛔ BLOCKED |  | owner: Metrica counter ID; confirm scope (site+docs only? Webvisor off?) |
 
 ## Phase 2 — Foundation
 

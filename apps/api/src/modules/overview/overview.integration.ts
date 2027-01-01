@@ -3,7 +3,7 @@
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Injectable, type INestApplication, Module } from '@nestjs/common';
-import { Overview } from '@dozor/contracts/services';
+import { MAX_OVERVIEW_SERVICES, Overview } from '@dozor/contracts/services';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { uuidv7 } from '@dozor/database/client';
 import { insertResults } from '@dozor/database/models/ops';
@@ -14,6 +14,7 @@ import type { ApiDatabase, AuthRequest, Authenticator, Principal } from '../../a
 import { createLogger } from '../../app/logger.ts';
 import { apiModule as checks } from '../checks/module.ts';
 import { apiModule as services } from '../services/module.ts';
+import { percentileOf } from '../services/overview.ts';
 import { apiModule as tokens } from '../tokens/module.ts';
 import { apiModule as ws } from '../ws/module.ts';
 import { apiModule as overview } from './module.ts';
@@ -47,9 +48,9 @@ let devOnly: Person;
 let a: Company;
 let devEnv: string;
 
-async function call(path: string, options: { method?: string; body?: unknown; user?: Person } = {}): Promise<Answer> {
+async function call(path: string, options: { method?: string; body?: unknown; user?: Person; org?: Company } = {}): Promise<Answer> {
   const method = options.method ?? 'GET';
-  const headers: Record<string, string> = { 'x-dozor-org': a.slug, [USER_HEADER]: (options.user ?? owner).userId };
+  const headers: Record<string, string> = { 'x-dozor-org': (options.org ?? a).slug, [USER_HEADER]: (options.user ?? owner).userId };
   if (method === 'POST' || method === 'PATCH' || method === 'PUT') headers['idempotency-key'] = randomUUID();
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   const response = await fetch(`${base}/api/v1${path}`, { method, headers, ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }) });
@@ -57,8 +58,8 @@ async function call(path: string, options: { method?: string; body?: unknown; us
   return { status: response.status, body: text === '' ? {} : (JSON.parse(text) as Answer['body']) };
 }
 
-async function read(path: string, user: Person = owner): Promise<ReturnType<typeof Overview.parse>> {
-  const answer = await call(path, { user });
+async function read(path: string, user: Person = owner, org: Company = a): Promise<ReturnType<typeof Overview.parse>> {
+  const answer = await call(path, { user, org });
   expect(answer.status, JSON.stringify(answer.body)).toBe(200);
   return Overview.parse(answer.body);
 }
@@ -101,6 +102,7 @@ describe('the overview blocks of A1', () => {
   let prodIncident: string;
   let devIncident: string;
   let expiringInProd = 0;
+  let certificatesInDev = 0;
   const now = Date.now();
 
   beforeAll(async () => {
@@ -129,6 +131,7 @@ describe('the overview blocks of A1', () => {
       const envs = Array.isArray(row['env_ids']) ? (row['env_ids'] as string[]) : [a.envId, devEnv];
       return envs.map((envId) => {
         if (envId === a.envId) expiringInProd++;
+        else certificatesInDev++;
         return {
           time: new Date(now - 10 * MINUTE),
           checkId: String(row['id']),
@@ -190,6 +193,16 @@ describe('the overview blocks of A1', () => {
     expect(answer.kpis.checks_total).toBeGreaterThanOrEqual(2);
   });
 
+  it('T-553 per service: days of the certificate that expires first, usual and slow response times of 7 days; null without data', async () => {
+    const answer = await read('/overview');
+    // 9 days left 10 minutes ago in production is 8 whole days now; dev (40) expires later.
+    expect(answer.services[0]).toMatchObject({ name: 'alpha', ssl_days_left: 8 });
+    // The hours of both environments: four answers of 100 ms (http, production) and one of 50 ms per certificate result.
+    const histogram = [0, expiringInProd + certificatesInDev, 4];
+    expect(answer.services[0]).toMatchObject({ usual_ms: percentileOf(histogram, 0.5, 100), slow_ms: percentileOf(histogram, 0.95, 100) });
+    expect(answer.services[1]).toMatchObject({ name: 'beta', ssl_days_left: null, usual_ms: null, slow_ms: null });
+  });
+
   it('a member limited to dev: no production service, incident, cause, agent name or figure', async () => {
     const answer = await read('/overview', devOnly);
     expect(answer.services.map((s) => s.name)).toEqual(['alpha']);
@@ -198,6 +211,8 @@ describe('the overview blocks of A1', () => {
     expect(answer.open_incidents.map((i) => i.id)).toEqual([devIncident]);
     expect(answer.open_incidents[0]?.cause).toBeNull();
     expect(answer.kpis).toMatchObject({ services_total: 1, open_incidents: 1, mtta: null, ssl_expiring: 0 });
+    // T-553: the certificate and the answers of dev only (50 ms), nothing of production.
+    expect(answer.services[0]).toMatchObject({ ssl_days_left: 39, usual_ms: 50, slow_ms: 50 });
     expect((await call(`/overview?env=${a.envId}`, { user: devOnly })).body.error?.code).toBe('not_found');
   });
 
@@ -209,5 +224,62 @@ describe('the overview blocks of A1', () => {
     // Its root incident is of production, an environment not shown: the cause is not named although beta is visible to the owner.
     expect(answer.open_incidents[0]?.cause).toBeNull();
     expect(answer.kpis).toMatchObject({ mtta: null, ssl_expiring: 0, slo_target: 99.9 });
+    expect(answer.services[0]).toMatchObject({ ssl_days_left: 39, usual_ms: 50, slow_ms: 50 });
+    const prod = await read(`/overview?env=${a.envId}`);
+    const histogram = [0, expiringInProd, 4];
+    expect(prod.services.find((s) => s.id === alpha)).toMatchObject({ ssl_days_left: 8, usual_ms: percentileOf(histogram, 0.5, 100), slow_ms: percentileOf(histogram, 0.95, 100) });
+  });
+});
+
+describe('T-553: a company with more services than one answer holds, and another company', () => {
+  let bigOwner: Person;
+  let big: Company;
+  let first: string;
+  let names: string[];
+
+  beforeAll(async () => {
+    bigOwner = await createPerson(db);
+    big = await createCompany(db, bigOwner);
+    // MAX_OVERVIEW_SERVICES + 1 services written as rows; the first by name has a check with slow answers.
+    first = uuidv7();
+    const check = uuidv7();
+    names = Array.from({ length: MAX_OVERVIEW_SERVICES }, (_, i) => `svc-${String(i).padStart(5, '0')}`);
+    const ids = [first, ...names.map(() => uuidv7())];
+    await db.tenant(big.orgId, async ({ query, orgId }) => {
+      await query(`INSERT INTO public.services (org_id, id, name, type) SELECT $1, unnest($2::uuid[]), unnest($3::text[]), 'http'`, [orgId, ids, ['aaa-first', ...names]]);
+      await query(`INSERT INTO public.service_envs (org_id, service_id, env_id, base_url) SELECT $1, unnest($2::uuid[]), $3, NULL`, [orgId, ids, big.envId]);
+      await query(`INSERT INTO public.checks (org_id, id, service_id, kind, config, run_from, min_locations) VALUES ($1, $2, $3, 'tcp', $4::jsonb, ARRAY['fra'], 1)`, [
+        orgId,
+        check,
+        first,
+        JSON.stringify({ host: 'db.example.com', port: 5432 }),
+      ]);
+      await insertResults(query, orgId, [1, 2, 3].map((i) => ({ time: new Date(Date.now() - i * MINUTE), checkId: check, envId: big.envId, location: 'fra', roundAt: null, outcome: 'ok' as const, latencyMs: 4000, status: null, error: null, payload: null })));
+    });
+  });
+
+  it('the first MAX_OVERVIEW_SERVICES by name and `truncated`, with the figures of the first one, in one request', async () => {
+    const answer = await read('/overview', bigOwner, big);
+    expect(answer.truncated).toBe(true);
+    expect(answer.services).toHaveLength(MAX_OVERVIEW_SERVICES);
+    expect(answer.services[0]).toMatchObject({ id: first, name: 'aaa-first', usual_ms: 4000, slow_ms: 4000, ssl_days_left: null });
+    // The last name of the company is the one left out.
+    expect(answer.services.at(-1)?.name).toBe(names.at(-2));
+    expect(answer.kpis.services_total).toBe(MAX_OVERVIEW_SERVICES);
+  });
+
+  it('tenant isolation: neither company sees a service, a figure or a certificate of the other', async () => {
+    const mine = await read('/overview');
+    expect(mine.truncated).toBe(false);
+    expect(mine.services.map((s) => s.name)).toEqual(['alpha', 'beta']);
+    // The 4000 ms answers of the other company do not reach the figures of alpha.
+    expect(mine.services[0]?.slow_ms).toBeLessThanOrEqual(100);
+    const theirs = await read('/overview', bigOwner, big);
+    expect(theirs.services.some((s) => s.name === 'alpha' || s.name === 'beta')).toBe(false);
+    expect(theirs.services.every((s) => s.ssl_days_left === null)).toBe(true);
+    // A member of one company asking with the slug of the other gets no answer about it.
+    const across = await call('/overview', { user: bigOwner });
+    expect(across.status).toBe(404);
+    expect(across.body['services']).toBeUndefined();
   });
 });

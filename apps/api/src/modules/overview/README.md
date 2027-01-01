@@ -17,6 +17,10 @@ GET /overview?env= → {as_of, env_id, truncated, services[], open_incidents[], 
   acked at/by/name, probable cause (`grouped_into`; named only when the root incident is of an environment shown and its service
   is visible). KPIs: also `checks_total`,
   `mtta`, `ssl_expiring`, `slo_target`.
+- **SV1/SV2 (T-553).** Per service also `ssl_days_left` (whole days of the certificate that expires first, negative once expired),
+  `usual_ms` (median) and `slow_ms` (p95) of the hours of the last 7 days (`USUAL_WINDOW_DAYS`). The latency is one statement for every
+  service: the hourly histograms are added up per service and bucket in the database, only buckets with answers come back. The list
+  of services needs no other request; the fields are optional in the contract for answers of older servers.
 - **Interim parameters** (`params.ts`, open questions): MTTA over 30 days without maintenance incidents (Q-37); certificates expiring
   within 14 days counted from the last result not older than 30 days; SLO target the strictest of the services shown; agent names
   hidden from limited members (Q-57); day states per `services/read-params.ts` (Q-33).

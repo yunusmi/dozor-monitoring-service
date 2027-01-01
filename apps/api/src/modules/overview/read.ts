@@ -6,7 +6,7 @@ import { objectView, type Subject, type ViewedObject } from '@dozor/core/config'
 import { isUuid } from '@dozor/database/client';
 import { FoundationError } from '../../app/index.ts';
 import { countOf, type DayCount } from '../services/history.ts';
-import type { OpenIncident } from '../services/overview.ts';
+import { type OpenIncident, percentileOf } from '../services/overview.ts';
 import type { Tenant } from '../services/store.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -227,15 +227,30 @@ export async function readMtta(tenant: Tenant, envIds: readonly string[], since:
   return Math.round(n);
 }
 
-/** The last certificate result of a (check, environment) pair: when, and the days left it reported then. */
+/** The last certificate result of a (check, environment) pair: the service of the check, when, and the days left it reported then. */
 export interface CertificateLook {
+  readonly serviceId: string;
   readonly at: Date;
   readonly daysLeft: number;
 }
 
+/** Days left of a certificate counted on to `now` (fractional). */
+const daysLeftNow = (look: CertificateLook, now: Date): number => look.daysLeft - (now.getTime() - look.at.getTime()) / DAY_MS;
+
 /** Certificates whose days left, counted on to `now`, are at most `days` (an expired one too). */
 export function expiringCount(looks: readonly CertificateLook[], now: Date, days: number): number {
-  return looks.filter((look) => look.daysLeft - (now.getTime() - look.at.getTime()) / DAY_MS <= days).length;
+  return looks.filter((look) => daysLeftNow(look, now) <= days).length;
+}
+
+/** Per service: whole days left (rounded down, negative once expired) of its certificate that expires first, counted on to `now`. */
+export function daysLeftByService(looks: readonly CertificateLook[], now: Date): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const look of looks) {
+    const days = Math.floor(daysLeftNow(look, now));
+    const seen = out.get(look.serviceId);
+    if (seen === undefined || days < seen) out.set(look.serviceId, days);
+  }
+  return out;
 }
 
 /**
@@ -245,7 +260,7 @@ export function expiringCount(looks: readonly CertificateLook[], now: Date, days
 export async function readCertificates(tenant: Tenant, serviceIds: readonly string[], envIds: readonly string[], since: Date): Promise<CertificateLook[]> {
   if (serviceIds.length === 0 || envIds.length === 0) return [];
   const rows = await tenant.query(
-    `SELECT r.time, r.days_left
+    `SELECT c.service_id::text AS service_id, r.time, r.days_left
        FROM public.checks AS c
        CROSS JOIN unnest($3::uuid[]) AS shown_env
        CROSS JOIN LATERAL (
@@ -262,8 +277,52 @@ export async function readCertificates(tenant: Tenant, serviceIds: readonly stri
   );
   return rows.flatMap((row) => {
     const daysLeft = Number(row['days_left']);
-    return Number.isFinite(daysLeft) ? [{ at: dateOf(row['time'], 'result time'), daysLeft }] : [];
+    return Number.isFinite(daysLeft) ? [{ serviceId: str(row['service_id'], 'service id'), at: dateOf(row['time'], 'result time'), daysLeft }] : [];
   });
+}
+
+/** The usual response time of a service and its slow answers (milliseconds), null without an answer with a latency. */
+export interface UsualLatency {
+  readonly usual: number | null;
+  readonly slow: number | null;
+}
+
+/**
+ * Per service: the median and the p95 latency of the hours since `since` of its checks in the environments shown (T-553, SV1/SV2
+ * "обычно", "медленные ответы до"). One statement for every service: the hourly histograms (check_results_1h, results with a latency
+ * only, T-323) are added up per service and bucket in the database, and only the buckets that hold an answer come back, so the answer
+ * is a few rows per service whatever the number of hours. The cap of a percentile is the slowest answer of the same hours.
+ */
+export async function readUsualLatency(tenant: Tenant, serviceIds: readonly string[], envIds: readonly string[], since: Date): Promise<Map<string, UsualLatency>> {
+  const out = new Map<string, UsualLatency>();
+  if (serviceIds.length === 0 || envIds.length === 0) return out;
+  const rows = await tenant.query(
+    // No column list after the alias (the SQL guard refuses a name before "("): the count is bin.bin, its place bin.ordinality.
+    `SELECT c.service_id::text AS service_id, bin.ordinality::int AS i, sum(bin.bin)::float8 AS n, max(h.latency_max)::float8 AS peak
+       FROM public.check_results_1h_of_org AS h
+       JOIN public.checks AS c ON c.org_id = h.org_id AND c.id = h.check_id
+       CROSS JOIN LATERAL unnest(h.latency_histogram) WITH ORDINALITY AS bin
+      WHERE h.org_id = $1 AND h.bucket >= $2 AND h.env_id = ANY ($3::uuid[]) AND c.service_id = ANY ($4::uuid[]) AND bin.bin > 0
+      GROUP BY c.service_id, bin.ordinality`,
+    [tenant.orgId, since, [...envIds], [...serviceIds]],
+  );
+  const added = new Map<string, { histogram: number[]; peak: number | null }>();
+  for (const row of rows) {
+    const id = str(row['service_id'], 'service id');
+    const index = Number(row['i']) - 1; // ORDINALITY counts from 1, the histogram from 0 (the bucket below 0)
+    const count = Number(row['n']);
+    if (!Number.isInteger(index) || index < 0 || !Number.isFinite(count)) throw new FoundationError('overview: a latency bucket is broken');
+    const entry = added.get(id) ?? { histogram: [], peak: null };
+    entry.histogram[index] = count;
+    const peak = row['peak'];
+    if (peak !== null && peak !== undefined && Number.isFinite(Number(peak))) entry.peak = Math.max(entry.peak ?? 0, Number(peak));
+    added.set(id, entry);
+  }
+  for (const [id, { histogram, peak }] of added) {
+    const dense = Array.from(histogram, (n) => n ?? 0);
+    out.set(id, { usual: percentileOf(dense, 0.5, peak), slow: percentileOf(dense, 0.95, peak) });
+  }
+  return out;
 }
 
 /** The strictest target (percent) of the SLOs that name a service shown; null without one. */

@@ -9,7 +9,7 @@ import { DAY_PARAMS } from '../services/read-params.ts';
 import type { StoredService } from '../services/store.ts';
 import { apiModule } from './module.ts';
 import { OVERVIEW_PARAMS } from './params.ts';
-import { type BannerIncident, expiringCount, fit, seesIncident, summaryOf } from './read.ts';
+import { type BannerIncident, daysLeftByService, expiringCount, fit, seesIncident, summaryOf } from './read.ts';
 import { buildOverview, type OverviewInput, stripOf, stripStart } from './shape.ts';
 
 const DAY = 24 * 3600 * 1000;
@@ -53,7 +53,8 @@ function input(over: Partial<OverviewInput> = {}): OverviewInput {
     agentNames: new Map([[A1, 'acme-dc-1']]),
     days: new Map(),
     mtta: 100,
-    certificates: [{ at: NOW, daysLeft: 9 }],
+    certificates: [{ serviceId: S1, at: NOW, daysLeft: 9 }],
+    latency: new Map([[S1, { usual: 92, slow: 180 }]]),
     sloTarget: 99.9,
     params: OVERVIEW_PARAMS,
     dayParams: DAY_PARAMS,
@@ -79,12 +80,24 @@ describe('checks of a service', () => {
 describe('expiring certificates', () => {
   it('at most the configured days left as of now, an expired one too; days pass since the look', () => {
     const days = OVERVIEW_PARAMS.sslExpiringDays;
-    expect(expiringCount([{ at: NOW, daysLeft: days }], NOW, days)).toBe(1);
-    expect(expiringCount([{ at: NOW, daysLeft: days + 0.01 }], NOW, days)).toBe(0);
-    expect(expiringCount([{ at: NOW, daysLeft: -3 }], NOW, days)).toBe(1);
+    expect(expiringCount([{ serviceId: S1, at: NOW, daysLeft: days }], NOW, days)).toBe(1);
+    expect(expiringCount([{ serviceId: S1, at: NOW, daysLeft: days + 0.01 }], NOW, days)).toBe(0);
+    expect(expiringCount([{ serviceId: S1, at: NOW, daysLeft: -3 }], NOW, days)).toBe(1);
     // 20 days left a week ago is 13 now
-    expect(expiringCount([{ at: new Date(NOW.getTime() - 7 * DAY), daysLeft: 20 }], NOW, days)).toBe(1);
-    expect(expiringCount([{ at: new Date(NOW.getTime() - 5 * DAY), daysLeft: 20 }], NOW, days)).toBe(0);
+    expect(expiringCount([{ serviceId: S1, at: new Date(NOW.getTime() - 7 * DAY), daysLeft: 20 }], NOW, days)).toBe(1);
+    expect(expiringCount([{ serviceId: S1, at: new Date(NOW.getTime() - 5 * DAY), daysLeft: 20 }], NOW, days)).toBe(0);
+  });
+
+  it('per service the certificate that expires first, whole days as of now, negative once expired (T-553)', () => {
+    const looks = [
+      { serviceId: S1, at: new Date(NOW.getTime() - 7 * DAY), daysLeft: 82 },
+      { serviceId: S1, at: NOW, daysLeft: 90 },
+      // 10 days left 2.5 days ago: 7.5 now, said as 7
+      { serviceId: S2, at: new Date(NOW.getTime() - 2.5 * DAY), daysLeft: 10 },
+      { serviceId: DB, at: new Date(NOW.getTime() - 3 * DAY), daysLeft: 2.5 },
+    ];
+    expect(daysLeftByService(looks, NOW)).toEqual(new Map([[S1, 75], [S2, 7], [DB, -1]]));
+    expect(daysLeftByService([], NOW).size).toBe(0);
   });
 });
 
@@ -109,6 +122,15 @@ describe('the answer', () => {
     expect(answer.services[1]).toMatchObject({ id: S2, state: 'ok', check_kinds: [], agents: [], env_ids: [PROD, DEV] });
     expect(answer.open_incidents[0]).toMatchObject({ title: '/health 503', acked_by: U1, acked_by_name: 'Аня Ковалёва', cause: { incident_id: ROOT, service_id: DB, name: 'postgres-main' } });
     expect(answer.kpis).toEqual({ services_total: 2, services_ok: 1, services_failing: 1, open_incidents: 1, uptime: 99.75, checks_total: 3, mtta: 100, ssl_expiring: 1, slo_target: 99.9 });
+  });
+
+  it('SV1/SV2 per service: days of the certificate, usual and slow response times; null, not 0, without data (T-553)', () => {
+    const answer = Overview.parse(buildOverview(input()));
+    expect(answer.services[0]).toMatchObject({ id: S1, ssl_days_left: 9, usual_ms: 92, slow_ms: 180 });
+    expect(answer.services[1]).toMatchObject({ id: S2, ssl_days_left: null, usual_ms: null, slow_ms: null });
+    // A certificate or a latency of a service that is not in the answer changes nothing.
+    const other = buildOverview(input({ certificates: [{ serviceId: DB, at: NOW, daysLeft: 1 }], latency: new Map([[DB, { usual: 5, slow: 9 }]]) }));
+    expect(other.services.map((s) => [s.ssl_days_left, s.usual_ms, s.slow_ms])).toEqual([[null, null, null], [null, null, null]]);
   });
 
   it('a member limited to some environments gets agent ids without names (Q-57 interim)', () => {

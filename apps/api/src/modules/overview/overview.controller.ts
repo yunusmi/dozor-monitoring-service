@@ -1,15 +1,17 @@
 // GET /overview?env= (A1; T-038 first, T-342 the contract and the blocks A1 still needed). Services of the environments in view (the
 // asked one, else every one in scope), each with only the environments in view; state, uptime (30 days), p95 (24 hours), daily strip,
 // checks and where they run; open incidents with what the banner shows; KPIs. Every figure comes from the environments shown (Q-51).
+// T-553 (SV1/SV2): per service also the days left of its first certificate and the usual and slow response times (7 days), each
+// one statement for every service, so the list of services needs this one request.
 import { Controller } from '@nestjs/common';
-import { MAX_OVERVIEW_INCIDENTS, MAX_OVERVIEW_SERVICES, overviewGet } from '@dozor/contracts/services';
+import { MAX_OVERVIEW_INCIDENTS, MAX_OVERVIEW_SERVICES, overviewGet, USUAL_WINDOW_DAYS } from '@dozor/contracts/services';
 import { ApiError, Ctx, type RequestContext, Route } from '../../app/index.ts';
 import { listScope, tenantOf } from '../services/access.ts';
 import { serviceFigures } from '../services/overview.ts';
 import { DAY_PARAMS } from '../services/read-params.ts';
 import { companyEnvIds, loadServices, serviceIdsIn, type StoredService } from '../services/store.ts';
 import { OVERVIEW_PARAMS } from './params.ts';
-import { readAgentNames, readCertificates, readCheckSummaries, readMemberNames, readMtta, readOpenIncidents, readRootServices, readServiceDays, readSloTarget } from './read.ts';
+import { readAgentNames, readCertificates, readCheckSummaries, readMemberNames, readMtta, readOpenIncidents, readRootServices, readServiceDays, readSloTarget, readUsualLatency } from './read.ts';
 import { buildOverview, stripStart } from './shape.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -59,6 +61,7 @@ export class OverviewController {
     const mtta = await readMtta(tenant, shown, new Date(now.getTime() - params.mttaDays * DAY_MS), subject.envScope !== null, params.mttaCountsMaintenance);
     const certificates = await readCertificates(tenant, ids, shown, new Date(now.getTime() - params.sslResultMaxAgeDays * DAY_MS));
     const sloTarget = await readSloTarget(tenant, ids);
+    const latency = await readUsualLatency(tenant, ids, shown, new Date(now.getTime() - USUAL_WINDOW_DAYS * DAY_MS));
 
     return buildOverview({
       now,
@@ -78,6 +81,7 @@ export class OverviewController {
       days,
       mtta,
       certificates,
+      latency,
       sloTarget,
       params,
       dayParams: DAY_PARAMS,

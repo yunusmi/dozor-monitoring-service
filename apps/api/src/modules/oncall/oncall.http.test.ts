@@ -1,12 +1,13 @@
 // HTTP tests of the on-call module with an in-memory store: what only a race can produce (Q-44 under concurrency) and the instants the
 // engine cannot compute. The database behaviour itself is in oncall.integration.ts.
 import { Module, type INestApplication } from '@nestjs/common';
+import { MAX_CALENDAR_VACATIONS } from '@dozor/contracts/oncall';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { FoundationError } from '../../app/index.ts';
 import { type Answer, call, errorCode, fakeDatabase, startApi, type TestMember } from '../../../test/http.ts';
 import { PoliciesController } from './policies.controller.ts';
 import { SchedulesController } from './schedules.controller.ts';
-import type { LayerSettings, NewOverride, NewSwap, OnCallStore, OverrideRecord, ScheduleHandoff, ScheduleRecord, SwapRecord } from './store.ts';
+import type { LayerSettings, NewOverride, NewSwap, OnCallStore, OverrideRecord, ScheduleHandoff, ScheduleRecord, SwapRecord, VacationRecord } from './store.ts';
 import { SwapsController } from './swaps.controller.ts';
 import { ONCALL_STORE } from './tokens.ts';
 
@@ -76,6 +77,9 @@ interface Scene {
   readonly deleted: string[];
   readonly settings: (LayerSettings & { readonly layerId: string })[];
   readonly handoffs: (ScheduleHandoff & { readonly scheduleId: string })[];
+  /** The company calendar (T-263): vacationsIn answers the rows that touch the range; saveVacation records what was written. */
+  vacations: VacationRecord[];
+  readonly savedVacations: { readonly row: VacationRecord; readonly create: boolean }[];
 }
 
 const scene: Scene = {
@@ -94,6 +98,8 @@ const scene: Scene = {
   deleted: [],
   settings: [],
   handoffs: [],
+  vacations: [],
+  savedVacations: [],
 };
 
 const unused = (): never => {
@@ -101,7 +107,7 @@ const unused = (): never => {
 };
 
 const store: OnCallStore = {
-  lockCompany: unused,
+  lockCompany: () => Promise.resolve(),
   countSchedules: unused,
   listSchedules: unused,
   findSchedule: (_t, sid) => Promise.resolve(sid === SCHEDULE ? (scene.schedule ?? rec) : null),
@@ -118,12 +124,15 @@ const store: OnCallStore = {
     scene.handoffs.push({ scheduleId, ...handoff });
     return Promise.resolve();
   },
-  vacationsIn: () => Promise.resolve([]),
-  lockVacation: unused,
-  shareMember: unused,
-  saveVacation: unused,
+  vacationsIn: (_t, from, to) => Promise.resolve(scene.vacations.filter((v) => v.startsAt < to && v.endsAt > from)),
+  lockVacation: (_t, vid) => Promise.resolve(scene.vacations.find((v) => v.id === vid) ?? null),
+  shareMember: (_t, userId) => Promise.resolve(members[userId] !== undefined),
+  saveVacation: (_t, row, create) => {
+    scene.savedVacations.push({ row, create });
+    return Promise.resolve();
+  },
   deleteVacation: unused,
-  affectedSchedules: unused,
+  affectedSchedules: () => Promise.resolve([]),
   overridesIn: () => Promise.resolve([...scene.stored]),
   countOverridesEndingAfter: () => Promise.resolve(scene.notEnded ?? scene.stored.length),
   insertOverride: (_t, o) => {
@@ -212,6 +221,8 @@ describe('on-call routes with an in-memory store', () => {
     scene.reordered.length = 0;
     scene.settings.length = 0;
     scene.handoffs.length = 0;
+    scene.vacations = [];
+    scene.savedVacations.length = 0;
     audits.length = 0;
   });
 
@@ -351,6 +362,48 @@ describe('on-call routes with an in-memory store', () => {
     const timeline = await call(base, `/api/v1/schedules/${SCHEDULE}/timeline?${range}`, { user: A });
     const primary = (timeline.body['layers'] as { segments: { user_id: string | null }[] }[])[0];
     expect(primary?.segments[0]?.user_id).toBe(C);
+  });
+
+  describe('T-263: the company calendar', () => {
+    const VACATION = id(4999);
+    const span = { starts_at: iso(MONDAY), ends_at: iso(MONDAY + DAY) };
+    /** `count` vacations of other people on Monday (not members: only their number counts here). */
+    const neighbours = (count: number): VacationRecord[] =>
+      Array.from({ length: count }, (_, i) => ({ id: id(5000 + i), userId: id(20_000 + i), startsAt: MONDAY, endsAt: MONDAY + DAY }));
+    const errorOf = (answer: Answer): Record<string, unknown> => (answer.body['error'] as Record<string, unknown> | undefined) ?? {};
+
+    it('MAX_CALENDAR_VACATIONS - 1 others within 731 days pass; MAX of them give limit_reached with nothing written', async () => {
+      scene.vacations = neighbours(MAX_CALENDAR_VACATIONS - 1);
+      const passed = await call(base, '/api/v1/vacations', { method: 'POST', user: A, body: { user_id: B, ...span } });
+      expect(passed.status, JSON.stringify(passed.body)).toBe(201);
+      expect(scene.savedVacations.map((s) => [s.row.userId, s.create])).toEqual([[B, true]]);
+      scene.savedVacations.length = 0;
+      scene.vacations = neighbours(MAX_CALENDAR_VACATIONS);
+      const refused = await call(base, '/api/v1/vacations', { method: 'POST', user: A, body: { user_id: B, ...span } });
+      expect(errorOf(refused)['code']).toBe('limit_reached');
+      expect(scene.savedVacations).toEqual([]);
+      // Far away (more than 731 days from the new one) the same crowd does not count.
+      const far = await call(base, '/api/v1/vacations', { method: 'POST', user: A, body: { user_id: B, starts_at: iso(MONDAY + 800 * DAY), ends_at: iso(MONDAY + 801 * DAY) } });
+      expect(far.status, JSON.stringify(far.body)).toBe(201);
+    });
+
+    it('a PATCH does not count the vacation it changes', async () => {
+      scene.vacations = [...neighbours(MAX_CALENDAR_VACATIONS - 1), { id: VACATION, userId: B, startsAt: MONDAY, endsAt: MONDAY + DAY }];
+      const moved = await call(base, `/api/v1/vacations/${VACATION}`, { method: 'PATCH', user: A, body: { user_id: B, starts_at: iso(MONDAY + DAY), ends_at: iso(MONDAY + 2 * DAY) } });
+      expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+      expect(scene.savedVacations.map((s) => [s.row.id, s.create])).toEqual([[VACATION, false]]);
+    });
+
+    it('an overlap of one person is conflict on body.starts_at (not a retry conflict); adjacent and other people pass', async () => {
+      scene.vacations = [{ id: VACATION, userId: B, startsAt: MONDAY, endsAt: MONDAY + DAY }];
+      const overlap = await call(base, '/api/v1/vacations', { method: 'POST', user: A, body: { user_id: B, starts_at: iso(MONDAY + DAY - 1), ends_at: iso(MONDAY + 2 * DAY) } });
+      expect([overlap.status, errorOf(overlap)['code'], errorOf(overlap)['field']]).toEqual([409, 'conflict', 'body.starts_at']);
+      expect(scene.savedVacations).toEqual([]);
+      expect((await call(base, '/api/v1/vacations', { method: 'POST', user: A, body: { user_id: B, starts_at: iso(MONDAY + DAY), ends_at: iso(MONDAY + 2 * DAY) } })).status).toBe(201);
+      expect((await call(base, '/api/v1/vacations', { method: 'POST', user: A, body: { user_id: C, ...span } })).status).toBe(201);
+      // A PATCH onto itself is no overlap.
+      expect((await call(base, `/api/v1/vacations/${VACATION}`, { method: 'PATCH', user: A, body: { user_id: B, starts_at: iso(MONDAY), ends_at: iso(MONDAY + 2 * DAY) } })).status).toBe(200);
+    });
   });
 
   it('a new rotation order whose next 120 days hold more overrides than are read is refused (409) before Q-40 is judged', async () => {

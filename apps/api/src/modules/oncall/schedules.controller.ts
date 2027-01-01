@@ -298,7 +298,8 @@ export class SchedulesController {
     // Any allowed timeline touching this vacation lies inside this larger window.
     const nearby = (await this.store.vacationsIn(t, row.startsAt - MAX_RANGE_MS, row.endsAt + MAX_RANGE_MS)).filter((v) => v.id !== row.id);
     if (nearby.some((v) => v.userId === row.userId && v.startsAt < row.endsAt && v.endsAt > row.startsAt)) {
-      throw new ApiError('conflict', 'the member already has a vacation in this range');
+      // A field of its own: a client (and a test) tells it from the conflict of a deadlock or a concurrent change, which has none.
+      throw new ApiError('conflict', 'the member already has a vacation in this range', { field: 'body.starts_at' });
     }
     if (nearby.length >= MAX_CALENDAR_VACATIONS) throw new ApiError('limit_reached', 'too many vacations near this range');
     await this.store.saveVacation(t, row, id === null);

@@ -225,6 +225,9 @@ describe('timeline, overrides, vacations', () => {
     expect(errorOf(await call(path, e1, { ...request, body: { ...body, user_id: bOwner.userId } }))['code']).toBe('validation_failed');
     const attempts = await Promise.all([call(path, e1, request), call(path, e2, request)]);
     expect(attempts.map((r) => r.status).sort()).toEqual([201, 409]);
+    // A deadlock is a 409 conflict as well: the loser must be refused by the overlap rule, which names body.starts_at.
+    const loser = attempts.find((r) => r.status === 409);
+    expect(loser === undefined ? null : [errorOf(loser)['code'], errorOf(loser)['field']]).toEqual(['conflict', 'body.starts_at']);
     const created = attempts.find((r) => r.status === 201)?.body as { id: string };
     const item = path + '/' + created.id;
     const range = '?from=' + iso(monday + 1) + '&to=' + iso(monday + 2 * DAY);
@@ -238,7 +241,8 @@ describe('timeline, overrides, vacations', () => {
     const next = { ...body, starts_at: body.ends_at, ends_at: iso(monday + 2 * DAY) };
     const adjacent = await call(path, e1, { method: 'POST', body: next });
     expect(adjacent.status).toBe(201);
-    expect((await call(item, e1, { method: 'PATCH', body: next })).status).toBe(409);
+    const overlap = await call(item, e1, { method: 'PATCH', body: next });
+    expect([overlap.status, errorOf(overlap)['code'], errorOf(overlap)['field']]).toEqual([409, 'conflict', 'body.starts_at']);
     expect((await call(item, e1, { method: 'PATCH', body: { ...body, user_id: e2.userId } })).status).toBe(200);
     expect((await call(item, e1, { method: 'DELETE' })).status).toBe(204);
     expect((await call(path + '/' + (adjacent.body as { id: string }).id, e1, { method: 'DELETE' })).status).toBe(204);

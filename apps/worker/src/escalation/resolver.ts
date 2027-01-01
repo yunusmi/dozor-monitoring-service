@@ -28,7 +28,7 @@ import type { Audience } from '../incidents/notifications.ts';
 import type { Query } from '../incidents/store.ts';
 import type { Logger } from '../logger.ts';
 import { silentLogger } from '../logger.ts';
-import { toCoreSchedule } from './schedules.ts';
+import { toCoreSchedule, VACATIONS_READ_LIMIT } from './schedules.ts';
 
 export interface AudienceRequest {
   readonly incidentId: string;
@@ -197,11 +197,12 @@ export class OnCallResolver {
         WHERE org_id = $1 AND schedule_id = ANY ($2::uuid[]) ORDER BY schedule_id, kind, id`,
       [orgId, scheduleIds],
     );
-    // Only the overrides that cover `at` can decide who is on call at `at`.
+    // The calendar vacations (T-263) that cover `at`, once for every schedule of the company: core skips a member away at `at`.
     const vacations = await query(
-      'SELECT user_id, starts_at, ends_at FROM oncall_vacations WHERE org_id = $1 AND ends_at > $2 AND starts_at <= $2 ORDER BY starts_at, id',
-      [orgId, new Date(at)],
+      'SELECT user_id, starts_at, ends_at FROM oncall_vacations WHERE org_id = $1 AND ends_at > $2 AND starts_at <= $2 ORDER BY starts_at, id LIMIT $3',
+      [orgId, new Date(at), VACATIONS_READ_LIMIT],
     );
+    // Only the overrides that cover `at` can decide who is on call at `at`.
     const overrides = await query(
       `SELECT schedule_id, id, kind, user_id, starts_at, ends_at, created_by, created_at FROM schedule_overrides
         WHERE org_id = $1 AND schedule_id = ANY ($2::uuid[]) AND starts_at <= $3 AND ends_at > $3

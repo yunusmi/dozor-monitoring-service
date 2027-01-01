@@ -3,7 +3,7 @@
 import { NOTIFY_EVENTS, type RouteRow, type RuleSeverity, type RuleStep, type UserRule } from '@dozor/core/notify';
 import { MAX_ADMINS, type Schedule } from '@dozor/core/oncall';
 import { isUuid } from '@dozor/database/client';
-import { toCoreSchedule } from '../../escalation/schedules.ts';
+import { toCoreSchedule, VACATIONS_READ_LIMIT } from '../../escalation/schedules.ts';
 import type { ChannelRow, ContactRow, Person } from './audience.ts';
 import type { Query } from './rows.ts';
 
@@ -239,8 +239,8 @@ export async function loadSchedules(query: Query, orgId: string, atMs: number): 
     [orgId],
   );
   const vacations = await query(
-    'SELECT user_id, starts_at, ends_at FROM oncall_vacations WHERE org_id = $1 AND ends_at > $2 AND starts_at <= $2 ORDER BY starts_at, id',
-    [orgId, new Date(atMs)],
+    'SELECT user_id, starts_at, ends_at FROM oncall_vacations WHERE org_id = $1 AND ends_at > $2 AND starts_at <= $2 ORDER BY starts_at, id LIMIT $3',
+    [orgId, new Date(atMs), VACATIONS_READ_LIMIT],
   );
   const overrides = await query(
     `SELECT id, schedule_id, kind, user_id, starts_at, ends_at, created_by, created_at FROM schedule_overrides

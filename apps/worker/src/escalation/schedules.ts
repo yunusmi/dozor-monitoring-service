@@ -8,7 +8,13 @@
 // - Restrictions: the stored shape is a list of `{type: 'critical_only', from, to}` (packages/database ops fixture). An element of
 //   another shape is dropped and reported; a column that is not a list mutes nothing and is reported. Both err towards paging.
 import type { Layer, Override, Restriction, Schedule, Vacation } from '@dozor/core/oncall';
-import { DAY, MAX_INSTANT } from '@dozor/core/oncall';
+import { DAY, MAX_INSTANT, MAX_VACATIONS } from '@dozor/core/oncall';
+
+/**
+ * The bound of every read of the calendar (T-263), as in the API: core takes at most MAX_VACATIONS per schedule, and the API keeps fewer
+ * than that within 731 days of any vacation, so a read of an instant or a day never reaches it.
+ */
+export const VACATIONS_READ_LIMIT = MAX_VACATIONS;
 
 type Row = Readonly<Record<string, unknown>>;
 

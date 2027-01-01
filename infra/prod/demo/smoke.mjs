@@ -15,10 +15,10 @@ try {await r.fulfill({path:fileURLToPath(new URL('demo/dist'+file, root))})} cat
 });
 await page.goto('https://demo.test/');
 await page.locator('.public-demo-label').waitFor({timeout:8000});
-await page.locator('.demo-stack').first().waitFor({timeout:8000});
+await page.locator('main h1').first().waitFor({timeout:8000});
 await page.goto('https://demo.test/incidents');
 await page.locator('.public-demo-label').waitFor({timeout:8000});
-await page.getByText('INC-142', {exact:false}).first().waitFor({timeout:8000});
+await page.getByText('INC-147', {exact:false}).first().waitFor({timeout:8000});
 console.log('demo rendered',requests.length);
 if(requests.length) throw Error('network request');
 } finally {await browser.close()}

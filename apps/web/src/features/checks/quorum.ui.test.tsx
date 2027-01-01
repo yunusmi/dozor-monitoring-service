@@ -106,7 +106,7 @@ describe('G1: the row of such a check says so', () => {
     const warning = await screen.findByText(SHORT);
     const row = warning.closest('tr');
     expect(row).not.toBeNull();
-    expect(within(row!).getByText('https://gateway.padelapp.club/push-api/health')).toBeTruthy();
+    expect(within(row!).getByText('https://gateway.acme.test/push-api/health')).toBeTruthy();
     // the other sample rows (3 regions / min 2, one region / min 1, agents only) do not warn
     expect(screen.getAllByText(ANY)).toHaveLength(1);
   });

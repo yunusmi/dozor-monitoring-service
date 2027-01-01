@@ -8,7 +8,7 @@ let demoSource: HeartbeatSource | null = null;
 export function useHeartbeatSource(): HeartbeatSource | null {
   const api = useApi();
   const http = useMemo(() => createHttpHeartbeatSource(api), [api]);
-  const demoMode = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const demoMode = import.meta.env.DOZOR_DEMO_DATA;
   const [demo, setDemo] = useState<HeartbeatSource | null>(demoSource);
   useEffect(() => {
     if (!demoMode || demoSource !== null) return undefined;

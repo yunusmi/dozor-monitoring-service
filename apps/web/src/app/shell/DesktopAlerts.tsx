@@ -13,8 +13,8 @@ import { useTitleCounter } from './title-counter';
 const WATCH_POLL_MS = 30_000;
 const SHIFT_POLL_MS = 60_000;
 const BLINK_MS = 1000;
-/** Demo mode has no API. */
-const DEMO = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+/** Demo data (import.meta.env.DOZOR_DEMO_DATA, app/demo/env.d.ts) has no API. */
+const DEMO = import.meta.env.DOZOR_DEMO_DATA;
 
 /** A shift whose end time has passed is over, whatever the last answer said (checked at the moment of each decision). */
 function shiftEnded(until: string | null, now: number): boolean {

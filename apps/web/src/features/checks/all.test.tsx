@@ -45,19 +45,19 @@ describe('G1 "All checks"', () => {
     // the order of the chips: HTTP, SSL, databases, servers; inside by service
     const names = within(list).getAllByRole('link').filter((l) => l.className.includes('chk-all-service')).map((l) => l.textContent);
     expect(names).toEqual(['auth', 'gateway', 'auth', 'postgresql', 'main']);
-    const auth = rowOf('https://auth.padelapp.club/api');
+    const auth = rowOf('https://auth.acme.test/api');
     expect(within(auth).getByText('HTTP')).toBeTruthy();
     expect(within(auth).getByText('30 с')).toBeTruthy();
     expect(within(auth).getByText('3 региона')).toBeTruthy();
     expect(within(auth).getByRole('img', { name: 'Работает' })).toBeTruthy();
     // the days the API served on the newest point of the SSL check (T-350), read after the list
-    await screen.findByText('auth.padelapp.club:443 · истекает через 9 дней');
-    const ssl = rowOf('auth.padelapp.club:443 · истекает через 9 дней');
+    await screen.findByText('auth.acme.test:443 · истекает через 9 дней');
+    const ssl = rowOf('auth.acme.test:443 · истекает через 9 дней');
     expect(within(ssl).getByText('6 ч')).toBeTruthy();
     expect(within(ssl).getByText('облако')).toBeTruthy();
     expect(within(ssl).getByRole('img', { name: 'Предупреждение' })).toBeTruthy();
-    expect(within(rowOf('https://gateway.padelapp.club/push-api/health')).getByRole('img', { name: 'Сбой' })).toBeTruthy();
-    const pg = rowOf('rc1a-pg.mdb.yandexcloud.net:6432/padel');
+    expect(within(rowOf('https://gateway.acme.test/push-api/health')).getByRole('img', { name: 'Сбой' })).toBeTruthy();
+    const pg = rowOf('pg-main.db.acme.test:6432/padel');
     expect(within(pg).getByText('Postgres')).toBeTruthy();
     expect(within(pg).getByText('агент')).toBeTruthy();
     const node = rowOf('http://10.0.0.5:9100');
@@ -75,16 +75,16 @@ describe('G1 "All checks"', () => {
     const sslChip = within(chips).getByRole('button', { name: 'SSL · 1' });
     fireEvent.click(sslChip);
     expect(sslChip.getAttribute('aria-pressed')).toBe('true');
-    await waitFor(() => { expect(screen.queryByText('https://auth.padelapp.club/api')).toBeNull(); });
+    await waitFor(() => { expect(screen.queryByText('https://auth.acme.test/api')).toBeNull(); });
     expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(2);
     fireEvent.click(within(chips).getByRole('button', { name: 'Все · 5' }));
-    expect(await screen.findByText('https://auth.padelapp.club/api')).toBeTruthy();
+    expect(await screen.findByText('https://auth.acme.test/api')).toBeTruthy();
   });
 
   it('an engineer gets an edit link per check into K1 (back to G1); a viewer gets none', async () => {
     await mount();
     await table();
-    const link = screen.getByRole('link', { name: 'Изменить проверку: auth, https://auth.padelapp.club/api' });
+    const link = screen.getByRole('link', { name: 'Изменить проверку: auth, https://auth.acme.test/api' });
     const href = link.getAttribute('href') ?? '';
     const first = sampleListedChecks()[SAMPLE_SERVICES[0]!.id]![0]!;
     expect(href).toBe(`/services/${SAMPLE_SERVICES[0]!.id}/checks/${first.id}/edit?from=all`);
@@ -108,13 +108,13 @@ describe('G1 "All checks"', () => {
     const [authHttp, authSsl] = sample[auth]!;
     const { fake } = await mount({ checks: { ...sample, [auth]: [{ ...authHttp!, envIds: [PROD] }, authSsl!] } });
     await table();
-    expect(screen.getByText('https://auth.padelapp.club/api')).toBeTruthy();
+    expect(screen.getByText('https://auth.acme.test/api')).toBeTruthy();
     expect(fake.calls.services).toEqual([PROD]);
     fireEvent.click(screen.getByRole('radio', { name: 'staging' }));
     await waitFor(() => { expect(fake.calls.services).toContain(STAGING); });
-    await waitFor(() => { expect(screen.queryByText('https://auth.padelapp.club/api')).toBeNull(); });
+    await waitFor(() => { expect(screen.queryByText('https://auth.acme.test/api')).toBeNull(); });
     // the checks of every environment stay
-    expect(await screen.findByText('https://gateway.padelapp.club/push-api/health')).toBeTruthy();
+    expect(await screen.findByText('https://gateway.acme.test/push-api/health')).toBeTruthy();
     expect(fake.calls.checks.filter((c) => c.envId === STAGING)).toHaveLength(SAMPLE_SERVICES.length);
     expect(fake.calls.checks.every((c) => c.envId === PROD || c.envId === STAGING)).toBe(true);
   });
@@ -133,8 +133,8 @@ describe('G1 "All checks"', () => {
     cleanup();
     await mount({ fail: (c, id) => (c === 'checks' && id === SAMPLE_SERVICES[0]!.id ? new ApiError({ code: 'not_found', status: 404, message: 'gone' }) : null) });
     await table();
-    expect(screen.queryByText('https://auth.padelapp.club/api')).toBeNull();
-    expect(screen.getByText('https://gateway.padelapp.club/push-api/health')).toBeTruthy();
+    expect(screen.queryByText('https://auth.acme.test/api')).toBeNull();
+    expect(screen.getByText('https://gateway.acme.test/push-api/health')).toBeTruthy();
   });
 
   it('English', async () => {

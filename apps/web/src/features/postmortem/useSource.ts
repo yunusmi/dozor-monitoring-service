@@ -3,8 +3,7 @@ import { useApi, useSession } from '../../app/public';
 import { loadDemoIncidents } from '../incidents/useSource';
 import { createHttpPostmortemSource, type PostmortemSource } from './source';
 
-/** Demo mode (`vite --mode demo`) has no API: it brings the fake source. Both conditions start with DEV, so a production build drops the branch and the import. */
-const DEMO = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+// Demo data (import.meta.env.DOZOR_DEMO_DATA, app/demo/env.d.ts: `vite --mode demo` or the public demo build) has no API: the fake source is loaded instead; a production build drops the branch and the import.
 
 let demoSource: Promise<PostmortemSource> | null = null;
 /** The fake of the demo, one per session; it is given the incidents demo fake, so a save sets `has_postmortem` there and the incident page shows the link. */
@@ -21,10 +20,10 @@ export function usePostmortemSource(): PostmortemSource | null {
   const http = useMemo(() => createHttpPostmortemSource(api, orgId), [api, orgId]);
   const [demo, setDemo] = useState<PostmortemSource | null>(null);
   useEffect(() => {
-    if (!DEMO) return undefined;
+    if (!import.meta.env.DOZOR_DEMO_DATA) return undefined;
     let alive = true;
     void loadDemoPostmortem().then((source) => { if (alive) setDemo(source); });
     return () => { alive = false; };
   }, []);
-  return DEMO ? demo : http;
+  return import.meta.env.DOZOR_DEMO_DATA ? demo : http;
 }

@@ -164,21 +164,21 @@ describe('S3: the address of a Terraform service asks first', () => {
 
   it('Cancel sends nothing; "Save anyway" sends the PUT', async () => {
     const { source, field, save } = await openAddress(TF);
-    type(field, 'https://api.padelapp.club');
+    type(field, 'https://api.acme.test');
     fireEvent.click(save);
     fireEvent.click(within(await question()).getByRole('button', { name: 'Отмена' }));
     await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
     expect(source.calls.setEnvs).toEqual([]);
-    expect(field.value).toBe('https://api.padelapp.club');
+    expect(field.value).toBe('https://api.acme.test');
     fireEvent.click(save);
     fireEvent.click(within(await question()).getByRole('button', { name: 'Всё равно сохранить' }));
     await screen.findByText(`Адрес в окружении ${PROD.key} сохранён`);
-    expect(source.calls.setEnvs).toEqual([{ id: GATEWAY.id, envId: PROD.id, request: { base_url: 'https://api.padelapp.club', enabled: true } }]);
+    expect(source.calls.setEnvs).toEqual([{ id: GATEWAY.id, envId: PROD.id, request: { base_url: 'https://api.acme.test', enabled: true } }]);
   });
 
   it('an address that is wrong is said at the field first, without a question', async () => {
     const { source, box, field, save } = await openAddress(TF);
-    type(field, 'http://gateway.padelapp.club');
+    type(field, 'http://gateway.acme.test');
     fireEvent.click(save);
     expect(box.textContent).toContain('Нужен https://');
     expect(screen.queryByRole('alertdialog')).toBeNull();
@@ -187,7 +187,7 @@ describe('S3: the address of a Terraform service asks first', () => {
 
   it('a service without the mark saves the address at once', async () => {
     const { source, field, save } = await openAddress(marked(null));
-    type(field, 'https://api.padelapp.club');
+    type(field, 'https://api.acme.test');
     fireEvent.click(save);
     await screen.findByText(`Адрес в окружении ${PROD.key} сохранён`);
     expect(screen.queryByRole('alertdialog')).toBeNull();

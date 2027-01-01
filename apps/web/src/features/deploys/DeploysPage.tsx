@@ -209,7 +209,7 @@ export function DeploysView({ source, serviceId }: { source: ServiceOpsSource; s
 /** The source of K5/K3: HTTP in the app, the fake in demo mode (null for a moment while it loads). Also used by the Deploys tab of S3. */
 export function useServiceOpsSource(): ServiceOpsSource | null {
   const api = useApi();
-  const loadDemo = import.meta.env.DEV && import.meta.env.MODE === 'demo' ? () => import('./fake').then((m) => m.createFakeServiceOpsSource()) : null;
+  const loadDemo = import.meta.env.DOZOR_DEMO_DATA ? () => import('./fake').then((m) => m.createFakeServiceOpsSource()) : null;
   return useDemoOrHttp<ServiceOpsSource>(() => createHttpServiceOpsSource(api), loadDemo, [api]);
 }
 

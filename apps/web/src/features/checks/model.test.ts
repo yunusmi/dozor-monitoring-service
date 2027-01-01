@@ -13,10 +13,10 @@ const errorsOf = (draft: Draft) => Object.keys(build(draft, FAKE_SERVICE, ctx).e
 /** What a person has to type for each kind to get a valid check (the rest has defaults). */
 const FILLED: Readonly<Record<CheckKind, Record<string, string>>> = {
   http: { path: '/push-api/health' },
-  ssl: { host: 'gateway.padelapp.club' },
-  dns: { name: 'gateway.padelapp.club', resolver: '1.1.1.1', expect_cidr: '84.201.0.0/16' },
-  tcp: { host: 'smtp.padelapp.club', port: '587', banner: '220' },
-  postgres: { host: 'rc1a-pg.mdb.yandexcloud.net', port: '6432', db: 'padel', user: 'monitor_ro', password: 'pg-monitor-password', ca: 'yc-root-ca' },
+  ssl: { host: 'gateway.acme.test' },
+  dns: { name: 'gateway.acme.test', resolver: '1.1.1.1', expect_cidr: '84.201.0.0/16' },
+  tcp: { host: 'smtp.acme.test', port: '587', banner: '220' },
+  postgres: { host: 'pg-main.db.acme.test', port: '6432', db: 'padel', user: 'monitor_ro', password: 'pg-monitor-password', ca: 'yc-root-ca' },
   redis: { host: 'redis.internal', username: 'monitor', password: 'redis-password', tls: '1', min_hit_rate: '80', max_mem_pct: '90' },
   rabbitmq: { mgmt_url: 'http://rabbit.internal:15672', auth: 'rabbitmq-admin' },
   kafka: { brokers: 'kafka-1:9092, kafka-2:9092', sasl: 'scram-sha-512', auth: 'kafka-mon', groups: 'events-*', min_brokers: '2' },

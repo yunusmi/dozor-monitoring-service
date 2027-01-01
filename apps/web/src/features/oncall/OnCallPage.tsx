@@ -674,7 +674,7 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
 
 /** In `vite --mode demo` (development only) the screen runs on the fake source: there is no server yet. */
 function useDemoSource(): OnCallSource | null {
-  const demo = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const demo = import.meta.env.DOZOR_DEMO_DATA;
   const [source, setSource] = useState<OnCallSource | null>(null);
   useEffect(() => {
     if (!demo) return;
@@ -689,7 +689,7 @@ export default function OnCallPage() {
   const orgId = company?.id ?? '';
   const http = useMemo(() => createHttpOnCallSource(api, orgId), [api, orgId]);
   const demo = useDemoSource();
-  const demoMode = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const demoMode = import.meta.env.DOZOR_DEMO_DATA;
   if (demoMode && demo === null) return null;
   return <OnCallView source={demo ?? http} />;
 }

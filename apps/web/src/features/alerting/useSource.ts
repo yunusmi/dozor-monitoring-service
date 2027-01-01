@@ -2,8 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useApi } from '../../app/public';
 import { createHttpAlertingSource, type AlertingSource } from './source';
 
-/** Demo mode (`vite --mode demo`) has no API: it brings the fake source. A production build never reaches that branch. */
-const DEMO = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+// Demo data (import.meta.env.DOZOR_DEMO_DATA, app/demo/env.d.ts: `vite --mode demo` or the public demo build) has no API: the fake source is loaded instead; a production build drops the branch and the import.
 
 /** The source of the app (HTTP) or, in demo mode, the fake one (null until it is loaded). */
 export function useAlertingSource(): AlertingSource | null {
@@ -11,10 +10,10 @@ export function useAlertingSource(): AlertingSource | null {
   const http = useMemo(() => createHttpAlertingSource(api), [api]);
   const [demo, setDemo] = useState<AlertingSource | null>(null);
   useEffect(() => {
-    if (!DEMO) return;
+    if (!import.meta.env.DOZOR_DEMO_DATA) return;
     let alive = true;
     void import('./fake').then((m) => { if (alive) setDemo(m.createFakeAlertingSource({ delayMs: 200 })); });
     return () => { alive = false; };
   }, []);
-  return DEMO ? demo : http;
+  return import.meta.env.DOZOR_DEMO_DATA ? demo : http;
 }

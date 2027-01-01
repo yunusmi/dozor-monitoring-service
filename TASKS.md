@@ -294,18 +294,16 @@
 | T-525 | [DZ-20] Web: the last step of onboarding says what already works (mockup U7). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend | T-514 | ⬜ TODO |  |  |
 | T-526 | [DZ-21] Web: move from an own monitoring by pasting an .env (mockup U6). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend | T-514 | ⬜ TODO |  |  |
 | T-527 | [DZ-22] Status: a friendly root of status.dozor.run. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend |  | ⬜ TODO |  |  |
-| T-528 | [DZ-23] Docs: the repository is public now. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | implementer |  | ⬜ TODO |  |  |
 | T-529 | Signup email hint you@company.ru -> company.io (found during T-510; owner package: no .ru zone in examples) | frontend |  | ⬜ TODO |  |  |
-| T-530 | All checks table scrolls horizontally on a phone (found during T-506 by Codex): apps/web/src/features/checks/checks.css:96 | frontend |  | ⬜ TODO |  |  |
 | T-531 | Cloud region label says Russia for the Frankfurt server (found during T-511 review): released images default DOZOR_REGIONS to ru (infra/prod/environment.example:18-19), so companies of dozor.run show… | backend |  | ⬜ TODO |  |  |
 | T-532 | Incidents list: the row link overlay (.inc-link::after) covers the header Analytics link, so Resolved/All cannot be clicked (found during T-501; fix ships in the T-501 branch, incidents.css) | frontend | T-501 | ⬜ TODO |  |  |
 | T-533 | Offsite copies of the Dozor database backups: dozor-backup-1 writes only to /opt/dozor/infra/prod/backups on the same server; infra-backup-sync (server-infra, mc to the bucket) syncs only server-infr… | backend |  | ⬜ TODO |  | owner: start only on the owner's command; server-infra change needs the owner yes |
 | T-534 | Docs pages (docs.dozor.run, ru/en) have no links to Privacy and Terms: add absolute links to https://dozor.run/privacy/ and /terms/ (en: /en/...) in the docs footer (found after the rc7 deploy) | frontend |  | ⬜ TODO |  |  |
-| T-536 | [DZ-24] Tone: Dozor sends an alert to the person on call instead of waking somebody (panel, apps, README) | frontend | T-501 | ⬜ TODO |  |  |
 | T-537 | [DZ-25] Opening loader on dozor.run, app, docs, status and demo: the pulse folds into the mark, its dot opens the page (mockup Y1-Y7). Spec: design_handoffs/design_handoff_dozor/LOADER.md | frontend | T-510, T-535 | 🟡 IN_PROGRESS |  |  |
 | T-538 | [DZ-26] Status page: one switch for the Dozor loader and the "Powered by Dozor" line, on by default (mockup Z3). Spec: design_handoffs/design_handoff_dozor/LOADER.md | implementer | T-507, T-508, T-537 | ⬜ TODO |  |  |
 | T-539 | [DZ-28] Web: ten branded error pages instead of the icon card, with the panel menu kept (mockups ER1-ER8). Spec: design_handoffs/design_handoff_dozor/ERRORS.md | frontend | T-536, T-501 | ⬜ TODO |  |  |
 | T-540 | [DZ-29] Site, docs, status page and web server: the same branded error pages instead of bare nginx text (mockups ER2, ER3, ER5). Spec: design_handoffs/design_handoff_dozor/ERRORS.md | implementer | T-539 | ⬜ TODO |  |  |
+| T-541 | Demo panel shows Настройки twice: the demo stub apps/web/src/app/demo/features/sections/feature.ts:56 adds a second settings nav item (T-501 deletes the stub); then retake docs/images/dozor-overview.… | frontend | T-501 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -433,7 +431,7 @@
 |---|---|---|---|---|---|---|
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 
-Closed: 158 — `tasks.mjs render --scope all`
+Closed: 161 — `tasks.mjs render --scope all`
 
 ## Open questions
 

@@ -1,6 +1,8 @@
 # Dozor
 
-Dozor monitors services, routes incidents to the person on call and keeps a public status page up to date. Run checks from the server or install an outbound-only agent inside a private network. Teams can set their own schedules, escalation policies and notification channels.
+Dozor is an open-source monitoring and on-call service. It checks your services, alerts the person on call and keeps your public status page up to date.
+
+![Dozor overview with service uptime, an open incident and the current on-call shift (demo data)](docs/images/dozor-overview.png)
 
 [Русская документация](#русская-документация) · [Self-hosting](infra/prod/README.md) · [Documentation](https://docs.dozor.run) · [MIT license](LICENSE)
 
@@ -18,11 +20,11 @@ Dozor monitors services, routes incidents to the person on call and keeps a publ
 | --- | --- |
 | A source checkout and Docker | Follow the [local image build](infra/prod/README.md) with an empty `DOZOR_IMAGE_PREFIX`. |
 | Access to Dozor images in GitHub Container Registry (GHCR) | Authenticate with `docker login ghcr.io` and select the image tag matching your deployment files. The [Linux installer](infra/install/README.md) at [get.dozor.run](https://get.dozor.run/) is pinned to **v0.1.0-rc4**. |
-| No source or registry access | Use the hosted app or try the read-only demo. |
+| Just want to try it | Use the hosted app or the read-only demo. |
 
 For a local build, see [storage region settings](infra/prod/regions/README.md). Rebuild the API and web panel together. Region labels do not move data or create independent databases.
 
-The installer script and archive are public. The images require separate read access. Review the script before running it. For upgrades use the [upgrade guide](https://docs.dozor.run/en/upgrade/).
+The installer script and archive are public. The images require separate read access. Without GHCR access, [build the images from source](infra/prod/README.md). Review the script before running it. For upgrades use the [upgrade guide](https://docs.dozor.run/en/upgrade/).
 
 The API and worker use PostgreSQL with TimescaleDB, Redis and RabbitMQ. Shared TypeScript packages implement incident handling, permissions and notification rules. See the [security policy](SECURITY.md) before reporting a vulnerability.
 
@@ -33,8 +35,6 @@ See the [contribution guide](CONTRIBUTING.md) and [code of conduct](CODE_OF_COND
 ## Русская документация
 
 Мониторинг и дежурства для команд. Проект распространяется по [лицензии MIT](LICENSE).
-
-![Панель Dozor (макет из дизайн-хендоффа)](design_handoffs/design_handoff_dozor/screenshots/19-прототип-1-веб-спокойно.png)
 
 Проверка падает → инцидент (защита от флаппинга, группировка по зависимостям) → алерт дежурному → эскалация по политике →
 публичная страница статуса. Интерфейс на русском, английский через ключи i18n. Спецификация продукта:

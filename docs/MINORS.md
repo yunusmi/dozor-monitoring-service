@@ -512,3 +512,9 @@ Each item: task it came from, where, what. Strike through when done.
 - defaultPreload intent: a lost chunk on mere hover reloads the page without a click (dirty forms are protected).
 - OnCallPage.tsx:476: one block error at level 2 changes the tab title of the whole screen and draws a full page inside the block.
 - A guest at an unknown address sees 404, not unavailable, when the bootstrap failed (acceptable).
+
+## T-557 (review 2027-01-02)
+- incident-mail.ts:111,146: recovery after a warning still says was down; severity not passed to the words.
+- incident-mail.ts:123 + load.ts grouped_count counts grouped incidents, not services.
+- load.ts:96-105 new joins covered only by fakeQuery tests; add a real-DB test.
+- infra/install/distribution.test.mjs flaked once under gate load.

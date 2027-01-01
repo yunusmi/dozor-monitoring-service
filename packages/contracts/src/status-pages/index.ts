@@ -67,7 +67,7 @@ export const VerifyDomainResult = z.object({
  * The page as the editor reads it (list, create, change; T-269): the page plus the TXT record that proves its custom domain, so the
  * editor shows it before the first check. null without a custom domain. StatusPage itself stays as it was (additive).
  */
-export const StatusPageView = StatusPage.extend({ domain_challenge: DnsChallenge.nullable() });
+export const StatusPageView = StatusPage.extend({ public_url: z.httpUrl().nullable(), domain_challenge: DnsChallenge.nullable() });
 
 /** States of the editor's preview: the public states plus `unknown`, a day or a component without any judged result. */
 export const PREVIEW_STATES = ['operational', 'degraded', 'partial_outage', 'major_outage', 'maintenance', 'unknown'] as const;
@@ -107,4 +107,7 @@ export const statusPagesVerifyDomain = defineEndpoint({ ...NONE, id: 'statusPage
 /** What the public page shows now: the live preview of the editor (T-092) */
 export const statusPagesPreview = defineEndpoint({ ...NONE, id: 'statusPages.preview', action: 'status_page.view', method: 'GET', path: '/api/v1/status-pages/{id}/preview', auth: USER, params: IdParams, response: PreviewFeed, summary: 'What the public page shows now (the live preview of the editor)' });
 
-export const endpoints = [statusPagesList, statusPagesCreate, statusPagesUpdate, statusPagesVerifyDomain, statusPagesPreview] as const;
+/** A point-in-time answer only. The unique constraint still decides on create. */
+export const statusPagesAvailability = defineEndpoint({ ...NONE, id: 'statusPages.availability', action: 'status_page.manage', minRole: 'engineer', method: 'GET', path: '/api/v1/status-pages/availability', auth: USER, query: z.strictObject({ slug: Slug }), response: z.object({ available: z.boolean() }), summary: 'Check whether a status page address is available' });
+
+export const endpoints = [statusPagesList, statusPagesCreate, statusPagesUpdate, statusPagesVerifyDomain, statusPagesPreview, statusPagesAvailability] as const;

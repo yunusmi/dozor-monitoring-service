@@ -8,6 +8,7 @@ import {
   StatusPage,
   StatusPageView,
   endpoints,
+  statusPagesAvailability,
   statusPagesCreate,
   statusPagesList,
   statusPagesPreview,
@@ -16,7 +17,13 @@ import {
 
 const ID = '018f0000-0000-7000-8000-000000000001';
 const SERVICE = '018f0000-0000-7000-8000-0000000000a1';
-const page = { id: ID, name: 'Acme', slug: 'acme', custom_domain: null, domain_verified_at: null, options: {}, components: [] };
+it('checks a slug without returning an owner', () => {
+  expect(statusPagesAvailability.query.safeParse({ slug: 'my-page' }).success).toBe(true);
+  expect(statusPagesAvailability.query.safeParse({ slug: 'bad slug' }).success).toBe(false);
+  expect(statusPagesAvailability.response.parse({ available: false, owner: 'hidden' })).toEqual({ available: false });
+});
+
+const page = { public_url: null, id: ID, name: 'Acme', slug: 'acme', custom_domain: null, domain_verified_at: null, options: {}, components: [] };
 const challenge = { type: 'TXT', name: '_dozor-verification.status.acme.io', content: 'dozor-verification=abc' };
 
 describe('status pages contract (T-269, additive)', () => {

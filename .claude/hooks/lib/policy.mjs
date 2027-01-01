@@ -1437,7 +1437,8 @@ function checkBash(command, input, opts) {
     if (b === 'base64' && a.some((x) => x === '-d' || x === '--decode' || x === '-D') && parsed.segments.some((s) => s.pipedFrom))
       results.push(['ask', 'G-INDIRECT', 'base64 decoding into a pipe — only with confirmation']);
 
-    if (REMOTE_SHELL.has(b)) results.push(['deny', 'G-REMOTE', `${b}: remote server access is forbidden for agents — the project owner runs this command`]);
+    // guard.remoteShellMain (owner decision 2027-01-01): the main session may use ssh/scp; subagents never.
+    if (REMOTE_SHELL.has(b) && (input.agent_id || CFG.guard?.remoteShellMain !== true)) results.push(['deny', 'G-REMOTE', `${b}: remote server access is forbidden here (subagents always; the main session unless guard.remoteShellMain) — the project owner or the orchestrator runs it`]);
     if (b === 'rsync' && a.slice(1).some((x) => !x.startsWith('-') && /^[^/\s]+:/.test(x) && !/^[A-Za-z]:[\\/]/.test(x)))
       results.push(['deny', 'G-REMOTE', 'rsync to a remote host is forbidden']);
     if (b === 'export' && a.some((x) => /^DOCKER_HOST=ssh:/.test(x))) results.push(['deny', 'G-REMOTE', 'DOCKER_HOST=ssh:// is forbidden']);

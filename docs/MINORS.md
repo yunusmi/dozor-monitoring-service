@@ -481,3 +481,9 @@ Each item: task it came from, where, what. Strike through when done.
 - Loader captions live in markup.ts/startup.ts outside i18n (runs before the app); note the exception.
 - Vary: Sec-Fetch-Site is ignored by CDNs such as Cloudflare (cosmetic).
 - Demo is detected by the connect-src 'none' substring in csp.ts (fragile).
+
+## T-534, T-527, T-543, T-544 (batch review 2027-01-01)
+- T-534: SiteFooter.astro:60 dropped the .site-footer-landing scope, so flex-wrap and gap apply to every non-landing footer (harmless).
+- T-527: root.test.ts renders through the Astro container, so CSP and cache-control of / are not asserted.
+- T-543: owner question, where the R2 bucket is located (the privacy text names only Frankfurt for storage).
+- T-544: App.test.tsx:88 compares only labels.slice(0, 6); an extra menu item would not fail it (outside T-544 owns).

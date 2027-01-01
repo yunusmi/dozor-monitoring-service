@@ -2,7 +2,7 @@
 
 The Dozor repository is public under the [MIT license](../../LICENSE). Anyone can [build the images from source](../../infra/prod/README.md). GitHub Container Registry (GHCR) controls access to the prebuilt images separately.
 
-For security issues, contact a maintainer privately using the [security reporting instructions](../../SECURITY.md). If you have no private channel, ask for a confidential contact without including details of the vulnerability. Never post credentials or reproduction steps in a public issue.
+For security issues, follow the [security reporting instructions](../../SECURITY.md): until GitHub Private Vulnerability Reporting is enabled, write to contact@dozor.run without details and a maintainer replies with a confidential channel. Never post credentials or reproduction steps in a public issue.
 
 ## Open items for the owner
 
@@ -90,7 +90,7 @@ The brand kit was reviewed on its own as a possible addition. It has 63 files an
 
 ## Candidate review on 2026-12-29
 
-At review time the owner requested GitHub Private Vulnerability Reporting. The settings endpoint returned HTTP 404. [GitHub documents this feature for public repositories](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository). The review did not verify a confidential reporting link.
+Publication remained on hold at review time. The owner requires GitHub Private Vulnerability Reporting. The repository API returned private visibility and the reporting settings endpoint returned HTTP 404. [GitHub documents this feature for public repositories](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository). The review did not verify a confidential reporting link.
 
 ### Follow-up review on 2026-12-30
 

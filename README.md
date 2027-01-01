@@ -20,7 +20,7 @@ Dozor is an open-source monitoring and on-call service. It checks your services,
 | --- | --- |
 | A source checkout and Docker | Follow the [local image build](infra/prod/README.md) with an empty `DOZOR_IMAGE_PREFIX`. |
 | Access to Dozor images in GitHub Container Registry (GHCR) | Authenticate with `docker login ghcr.io` and select the image tag matching your deployment files. The [Linux installer](infra/install/README.md) at [get.dozor.run](https://get.dozor.run/) is pinned to **v0.1.0-rc4**. |
-| No source or registry access | Use the hosted app or try the read-only demo. |
+| Just want to try it | Use the hosted app or the read-only demo. |
 
 For a local build, see [storage region settings](infra/prod/regions/README.md). Rebuild the API and web panel together. Region labels do not move data or create independent databases.
 

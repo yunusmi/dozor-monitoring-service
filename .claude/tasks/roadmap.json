@@ -20602,17 +20602,20 @@
       "id": "T-541",
       "phase": 1,
       "priority": "P2",
-      "title": "Demo panel shows the Настройки item twice in the menu (found by the second executor during T-528); find the source (nav registry after T-506 vs the demo entry of T-501) and keep one",
+      "title": "Demo panel shows Настройки twice: the demo stub apps/web/src/app/demo/features/sections/feature.ts:56 adds a second settings nav item (T-501 deletes the stub); then retake docs/images/dozor-overview.png for the README (found during T-528)",
       "agent": "frontend",
       "model": "sonnet",
-      "deps": [],
+      "deps": [
+        "T-501"
+      ],
       "owns": [
-        "apps/web/src/app/features/**"
+        "apps/web/src/app/shell/menu.test.tsx",
+        "docs/images/**"
       ],
       "status": "TODO",
       "acceptance": [
-        "one Настройки item in the demo and the real panel, ru and en",
-        "a test pins the count"
+        "one Настройки item in the demo and the real panel, ru and en; menu.test.tsx also covers demo features",
+        "README screenshot retaken from the demo build after T-501"
       ],
       "evidence": [],
       "review": null,

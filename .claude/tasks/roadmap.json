@@ -19611,7 +19611,7 @@
         "packages/contracts/src/oncall/oncall.test.ts",
         "apps/web/src/features/alerting/logic.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no switch on G4 without a feature behind it",
         "integrations.get and integrations.put are gone from contracts and OpenAPI",

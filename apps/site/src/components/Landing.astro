@@ -864,7 +864,7 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
     phone.tabIndex = -1;
     phone.dataset['ready'] = '';
     render();
-    ringSoon(1400);
+    ringSoon(document.documentElement.hasAttribute('data-no-loader') ? 1400 : 4800);
     interval = window.setInterval(tick, 1000);
 
     let onScreen = true;

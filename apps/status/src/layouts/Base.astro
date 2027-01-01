@@ -10,6 +10,8 @@ import '../../../../packages/ui/src/segmented/segmented.css';
 import '../../../../packages/ui/src/dialog/dialog.css';
 import '../../../../packages/ui/src/uptime-bars/uptime-bars.css';
 import '../styles/status.css';
+import '../../../../packages/ui/src/loader/loader.css';
+import { loaderHtml } from '../../../../packages/ui/src/loader/markup';
 import { otherLocale, t } from '../i18n';
 import { pagePath } from '../lib/api';
 import { DOZOR_SITE_URL, publicOrigin } from '../lib/config';
@@ -18,6 +20,7 @@ import DozorMark from '../components/DozorMark.astro';
 import Icon from '../components/Icon.astro';
 
 interface Props {
+  opening?: boolean;
   view: ViewState;
   title: string;
   description?: string;
@@ -62,6 +65,7 @@ const ogImage = `${publicOrigin() ?? ''}/og-image-1200x630.png`;
     {slug !== undefined && <link rel="alternate" type="application/rss+xml" title={title} href={pagePath(Astro.locals, slug, '/feed.rss')} />}
   </head>
   <body>
+    {Astro.props.opening && <Fragment set:html={loaderHtml('status', locale)} />}
     <a class="skip-link" href="#main">{t(locale, 'a11y.skip')}</a>
     <div class="sp-page">
       <slot name="header" />

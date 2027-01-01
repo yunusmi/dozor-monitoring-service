@@ -5,6 +5,8 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { openingScript } from '../../../../../packages/ui/src/loader/startup.ts';
+import { loaderHtml } from '../../../../../packages/ui/src/loader/markup.ts';
 import type { Plugin } from 'vite';
 
 const INLINE_SCRIPT = /<script(?![^>]*\ssrc=)([^>]*)>([\s\S]*?)<\/script>/gi;
@@ -63,6 +65,10 @@ export function cspPlugin(): Plugin {
     transformIndexHtml: {
       order: 'post',
       handler(html) {
+        // The isolated static demo shares this document. Expand before hashing.
+        const kind = html.includes('connect-src \'none\'') ? 'demo' : 'panel';
+        html = html.replace('/* opening-loader */', () => openingScript)
+          .replace('<div id="opening-loader"></div>', () => loaderHtml(kind));
         const scripts = inlineScripts(html);
         if (scripts.length > 1) throw new Error(`CSP: ${scripts.length} inline scripts in index.html, only the theme snippet is allowed`);
         const meta = `<meta http-equiv="Content-Security-Policy" content="${buildCsp(hashesOf(html), { forHeader: false })}" />`;

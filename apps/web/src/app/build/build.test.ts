@@ -47,7 +47,11 @@ describe('CSP of the build', () => {
     if (typeof transform !== 'object' || transform === null || !('handler' in transform)) throw new Error('plugin shape');
     const handler = transform.handler as (html: string) => string;
     const out = handler(html);
-    const [snippet] = inlineScripts(html);
+    const [snippet] = inlineScripts(out);
+    expect(inlineScripts(out)).toHaveLength(1);
+    expect(snippet).toContain('dozor.loader');
+    expect(out).toContain('Панель управления');
+    expect(handler(html.replace('<head>', "<head><meta content=\"connect-src 'none'\">"))).toContain('Демо');
     expect(out).toContain('http-equiv="Content-Security-Policy"');
     expect(out).toContain(sha256Source(snippet ?? ''));
     expect(out).not.toContain('unsafe-inline');
@@ -70,7 +74,7 @@ describe('csp.txt and the kit workaround', () => {
     const header = readFileSync(join(dir, 'csp.txt'), 'utf8');
     expect(errors).toEqual([]);
     expect(header).toContain("frame-ancestors 'none'");
-    expect(header).toContain(sha256Source(inlineScripts(html)[0] ?? ''));
+    expect(header).toContain(sha256Source(inlineScripts(final)[0] ?? ''));
   });
 
   // T-026 fixed the comment of the kit's tokens.css; the workaround plugin of this config is gone. If the comment breaks again the

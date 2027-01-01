@@ -5,6 +5,9 @@ import '../../../../packages/ui/src/button/button.css';
 import '../../../../packages/ui/src/tag/tag.css';
 import '../../../../packages/ui/src/card/card.css';
 import '../styles/site.css';
+import '../../../../packages/ui/src/loader/loader.css';
+import { loaderHtml } from '../../../../packages/ui/src/loader/markup';
+import { openingScript as startup } from '../../../../packages/ui/src/loader/startup';
 import { LOCALES, t, type Locale } from '../i18n';
 import { siteUrl, pageUrl } from '../lib/links';
 import SiteFooter from '../components/SiteFooter.astro';
@@ -21,6 +24,8 @@ interface Props {
 
 const { locale, title, description, path, landing = false } = Astro.props;
 const site = siteUrl();
+const opening = loaderHtml(path.startsWith('/docs/') ? 'docs' : 'site', locale);
+const theme = "try { if (localStorage.getItem('dozor-theme') === 'light') document.documentElement.setAttribute('data-theme', 'light'); } catch {}";
 const absolute = (l: Locale): string => pageUrl(l, path);
 // T-483: brand 'Signal D' (design_handoffs/dozor-brand): favicon, touch icon and the share card, all from public/
 const ogImage = `${site}/og-image-1200x630.png`;
@@ -52,16 +57,10 @@ const ogImage = `${site}/og-image-1200x630.png`;
     <meta property="og:image:alt" content={t(locale, 'brand.ogAlt')} />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:image" content={ogImage} />
-    <script is:inline>
-      // Applied before the first paint so a light-theme visitor sees no dark flash. Dark is the default.
-      try {
-        if (localStorage.getItem('dozor-theme') === 'light') document.documentElement.setAttribute('data-theme', 'light');
-      } catch (error) {
-        // storage blocked: stay on the default theme
-      }
-    </script>
+    <script is:inline set:html={theme + startup}></script>
   </head>
   <body>
+    <Fragment set:html={opening} />
     <a class="skip-link" href="#main">{t(locale, 'a11y.skip')}</a>
     <SiteHeader locale={locale} path={path} landing={landing} />
     <main id="main" tabindex="-1">

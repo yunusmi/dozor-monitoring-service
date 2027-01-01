@@ -8,6 +8,15 @@ HTTPS 200: dozor.run (ru/en, privacy, terms, author photo), docs.dozor.run, demo
 In rc7: T-263, T-499, T-506, T-510, T-511. Paused: T-501 (WIP c56585c4 in worktree T-501, follow-ups unchecked; then review; T-532 ships with it). Codex trailers were reworded out of main before the push.
 Found: Dozor backups never leave the server (T-533, needs the owner yes for server-infra).
 
+Next, in order (the owner stopped for the subscription limit; resume on his command):
+1. T-533 P0 offsite backups to the private R2 bucket: first when the owner says so (server-infra change needs his yes).
+2. T-501 full demo: resume agent ae6d58ec4d86985b5 in worktree T-501 from WIP c56585c4 (checks, then independent review, merge, demo release to /opt/dozor-public). T-532 ships with it.
+3. T-534 legal links in the docs footer (small, site only).
+4. Wave 1 of the owner package: T-507 -> T-508, T-509, T-512, T-528 (frontend to Codex via docs/handoff briefs), then T-529, T-530, T-531 (region label; a prod change needs the owner yes).
+5. MINORS batches (T-497, T-498, T-500, T-506, T-511 sections), owner credential tasks T-502..T-505.
+Owner reminders: Telegram bot avatar via @BotFather; restore the ssh deny (git checkout -- .claude/settings.json .claude/hooks/lib/policy.mjs); stop the Codex stand dozor-t263-aca7671b; delete environment.rc6 and compose.yml.rc6 on the server once rc7 is settled; move the dozor-claude-code archive out of the repo; GitHub private vulnerability reporting and About; GHCR visibility; client name cleanup; open legal questions (deletion by email Q-121, GDPR controller, notification retention, signup link to the terms); time the "5 minutes" claim with a stopwatch.
+Local commits after the rc7 push (status, T-533, T-534) wait for the next git push origin main.
+
 ## 2027-01-01 | rc7 batch
 - Merged and VERIFIED: T-263 vacations server (capacity 9000/10000, migration 0004-26), T-499 vacations web, T-506 settings way back (done in Codex, reviewed here). Contracts endpoint table green on main again (468/468).
 - In flight: T-511 legal pages (r2 review), T-510 landing (approved, merges after T-511: en.ts comment, legal pages in the built-site test), T-501 full demo (follow-ups: oncall demo switch, smoke.mjs, session fake name, DesktopAlerts; then review). T-532 (incidents row overlay) ships with T-501.

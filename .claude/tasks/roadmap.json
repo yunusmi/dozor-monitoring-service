@@ -20973,7 +20973,7 @@
         "infra/prod/environment.example",
         "docs/handoff/agent-image-audit.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every version of the agent image and chart is audited for secrets, internal addresses and the former client name before the owner makes it public",
         "docker pull and helm pull work without a login, output attached",
@@ -21373,6 +21373,33 @@
       ],
       "blockers": [],
       "retries": 0,
+      "claimedAt": null
+    },
+    {
+      "id": "T-561",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Agent docs and get.dozor.run for the public agent (found during T-548): docs page (apps/site guides.ts, ru/en) shows agent.sh with --build, --no-docker, --discovery, --token-file, --new-token, --uninstall and the honest note about unsigned own builds; get.dozor.run serves agent.sh and guide.txt at /agent; server install.sh drops 'requires GHCR read access'",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-548"
+      ],
+      "owns": [
+        "apps/site/src/i18n/guides.ts",
+        "infra/install/install.sh"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "docs page ru and en matches infra/agent/README.md",
+        "get.dozor.run/agent.sh and /agent serve the files from the release",
+        "no 'private image' wording left"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
       "claimedAt": null
     }
   ]

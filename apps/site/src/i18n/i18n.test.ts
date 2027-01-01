@@ -177,3 +177,16 @@ it('distinguishes the pinned installer, registry access and local image builds i
     expect(guides.agent.steps.some((step) => step.body[locale].includes('get.dozor.run/agent'))).toBe(true);
   }
 });
+
+describe('daytime landing scenario', () => {
+  it('keeps the confirmation, different shift roles and night FAQ before the stores question', () => {
+    for (const locale of ['ru', 'en'] as const) {
+      expect(t(locale, 'phone.confirmed')).toBe(locale === 'ru' ? '503 подтверждён' : '503 confirmed');
+      expect(t(locale, 'night.next')).not.toBe(t(locale, 'night.off'));
+      expect(t(locale, 'faq.6.q')).toMatch(/ночью|at night/);
+      expect(t(locale, 'faq.7.q')).toMatch(/сторах|stores/);
+      expect(t(locale, 'phone.muted.kicker')).toContain('14:22');
+      expect(t(locale, 'feed.downMeta')).toContain('14:12');
+    }
+  });
+});

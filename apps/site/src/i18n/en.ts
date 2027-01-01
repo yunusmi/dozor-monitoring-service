@@ -3,7 +3,7 @@
 import type { MessageKey } from './ru';
 
 export const en: Record<MessageKey, string> = {
-  'meta.home.title': 'Dozor: monitoring and on-call that wakes you only when it matters',
+  'meta.home.title': 'Dozor: monitoring and on-call where alerts come only when it matters',
   'meta.home.description':
     'Dozor checks your services, databases and queues, filters out false alarms and finds the root cause. The person on call gets one alert and takes the incident with a swipe. Free and open source',
   'meta.api.title': 'Dozor Docs: public status API and management API',
@@ -30,7 +30,7 @@ export const en: Record<MessageKey, string> = {
   'nav.start': 'Get started',
 
   // first screen
-  'hero.title': 'Wakes one person. Only when something is really broken',
+  'hero.title': 'Alerts the person on call. Only when something is really broken',
   'hero.lead':
     'Dozor checks your services, databases and queues, filters out false alarms and finds the root cause. The person on call gets one alert and takes the incident with a swipe. Try it on the phone, it works',
   'hero.cta': 'First alert in 5 minutes',
@@ -40,7 +40,7 @@ export const en: Record<MessageKey, string> = {
 
   // the live phone
   'phone.date': 'Friday, December 4',
-  'phone.dnd': 'Do Not Disturb',
+  'phone.dnd': 'All quiet',
   'phone.severity': 'Critical · INC-147',
   'phone.title': 'payments-api is not responding',
   'phone.cause': 'Looks like postgres-main: connection refused',
@@ -54,7 +54,7 @@ export const en: Record<MessageKey, string> = {
   'phone.take': 'Take the incident',
   'phone.escalate': 'Escalate',
   'phone.mute': 'Mute 10 min',
-  'phone.muted.kicker': 'INC-147 · muted until 03:22',
+  'phone.muted.kicker': 'INC-147 · muted until 14:22',
   'phone.muted.title': 'We’ll leave you alone. The incident isn’t forgotten',
   'phone.muted.text': 'No repeat alerts on this phone. If nobody takes the incident in the meantime, it goes to Jake',
   'phone.muted.left': 'until escalation, time is sped up',
@@ -75,52 +75,52 @@ export const en: Record<MessageKey, string> = {
   'phone.esc.mine': 'No, I’ve got it',
   'phone.esc.restart': 'Start over',
   'phone.ack.kicker': 'INC-147 · you’re leading',
-  'phone.ack.title': 'Taken in {mtta}. Everyone else is asleep',
+  'phone.ack.title': 'Taken in {mtta}. Nobody else was interrupted',
   'phone.sec.one': 'second',
   'phone.sec.few': 'seconds',
   'phone.sec.many': 'seconds',
   'phone.ack.root': 'connection refused, root cause',
   'phone.ack.confirmed': '503, confirmed by a second check',
   'phone.ack.yours': 'You get the alert',
-  'phone.ack.dnd': 'broke through Do Not Disturb',
+  'phone.ack.dnd': 'a second after confirmation',
   'phone.ack.taken': 'You took the incident',
   'phone.ack.cancelled': 'escalation cancelled',
   'phone.resolve': 'Resolved',
   'phone.done.title': 'Resolved.',
-  'phone.done.sleep': 'Back to sleep',
-  'phone.done.text': 'The status page is updated. The timeline is saved and ready for the morning postmortem',
+  'phone.done.sleep': 'Everything is back up',
+  'phone.done.text': 'The status page is updated. The timeline is saved and ready for the postmortem',
   'phone.done.cta': 'I want this too',
   'phone.done.again': 'Again',
-  'phone.hint.lock': 'Night. The phone is on Do Not Disturb',
+  'phone.hint.lock': 'An ordinary working day, everything is up',
   'phone.hint.ring': 'Drag the circle or tap a button',
   'phone.hint.snoozed': 'Mute stops the repeats, not the escalation',
   'phone.hint.escalated': 'The alert goes to the next person in line',
   'phone.hint.taken': 'Someone took it, you won’t be disturbed again',
   'phone.hint.acked': 'Escalation cancelled. Now fix it',
-  'phone.hint.resolved': 'This is what a good on-call night looks like',
+  'phone.hint.resolved': 'This is what a calm shift looks like',
 
   // one database went down
-  'problem.title': 'One database went down. Twelve alerts hit the chat. At 3\u00a0a.m., to everyone at once',
+  'problem.title': 'One database went down. Twelve alerts hit the chat, for everyone at once',
   'problem.text':
-    'Nobody knows what broke first, or who’s on call. After a month of nights like this the team mutes the alerts channel, and customers are the first to notice a real outage',
-  'problem.compare': 'Compare a night without Dozor and with Dozor',
+    'Nobody knows what broke first, or who’s handling it. After a month of this the team mutes the alerts channel, and customers are the first to notice a real outage',
+  'problem.compare': 'Compare the same outage without Dozor and with Dozor',
   'problem.without': 'Without Dozor',
   'problem.with': 'With Dozor',
   'problem.more': 'and 7 more in two minutes',
   'problem.chat': '#alerts chat',
   'feed.queue': 'billing-worker: 4,210 in queue',
-  'feed.repeat': '03:12:51, repeat',
+  'feed.repeat': '14:12:51, repeat',
   'feed.down': 'payments-api is not responding',
-  'feed.downMeta': '03:12, confirmed by a second check. Only Emily was woken: it’s her shift',
+  'feed.downMeta': '14:12, confirmed by a second check. Only Emily got the alert: it’s her shift',
   'feed.root': 'Root cause: postgres-main',
   'feed.rootMeta': 'orders-service, checkout-web and billing-worker are inside the same incident',
   'feed.taken': 'Emily took the incident',
-  'feed.takenMeta': '03:13, escalation cancelled',
+  'feed.takenMeta': '14:13, escalation cancelled',
   'feed.status': 'Status page updated',
-  'feed.statusMeta': '03:14, subscribers got an email',
+  'feed.statusMeta': '14:14, subscribers got an email',
 
   // the same night, with Dozor
-  'night.title': 'The same night, with Dozor',
+  'night.title': 'The same outage, with Dozor',
   'night.again': 'Play again',
   'night.noAnswer': 'no answer',
   'night.retry': 'again: no answer',
@@ -135,11 +135,12 @@ export const en: Record<MessageKey, string> = {
   'night.anya.shift': 'her shift',
   'night.igor.initials': 'JM',
   'night.igor': 'Jake',
-  'night.asleep': 'asleep',
+  'night.next': 'next in line',
+  'night.off': 'off shift',
   'night.mark.initials': 'ML',
   'night.mark': 'Mark',
-  'night.3.title': 'The person on call wakes up',
-  'night.3.text': 'Only whoever’s shift it is, with the cause already on screen. No answer? The next person gets it',
+  'night.3.title': 'The person on call gets the alert',
+  'night.3.text': 'Only whoever’s shift it is, with the cause already on screen. No answer in time? It goes to the next person',
   'night.status': 'We know, a fix is on the way',
   'night.mail': 'subscribers got an email',
   'night.4.title': 'Customers already know',
@@ -148,7 +149,7 @@ export const en: Record<MessageKey, string> = {
   // three cards
   'proof.1.label': 'Thirty services, one of them broken, all feeding into Dozor',
   'proof.1.title': 'Grew out of monitoring that guarded 30+ microservices in production',
-  'proof.1.text': 'Cooldowns, delivery retries, closing incidents after restarts. These rules came from real outages at night',
+  'proof.1.text': 'Cooldowns, delivery retries, closing incidents after restarts. These rules came from real outages',
   'proof.2.portfolio': 'Portfolio',
   'proof.2.title': 'Dozor watches its author’s own projects',
   'proof.2.text': 'Every day, on live sites. If something is awkward to use, I’m the first to find out',
@@ -180,15 +181,18 @@ export const en: Record<MessageKey, string> = {
     'The agent runs inside your network and connects outward on its own, so there are no inbound ports to open. Passwords are encrypted, and the agent only gets the secrets for its own checks. Give it a separate read-only database user',
   'faq.3.q': 'How is it different from Uptime Kuma or Grafana?',
   'faq.3.a':
-    'Uptime Kuma tells you a service is down. Grafana shows you a chart. Dozor handles what comes next: making sure the outage is real, finding the root cause, waking the right person, passing it on and letting customers know',
+    'Uptime Kuma tells you a service is down. Grafana shows you a chart. Dozor handles what comes next: making sure the outage is real, finding the root cause, telling the right person, passing it on and letting customers know',
   'faq.4.q': 'We already have monitoring',
   'faq.4.a':
-    'Keep it on. Dozor imports checks from Grafana, Uptime Kuma and Prometheus, and on-call schedules from PagerDuty. Run both side by side for a couple of weeks. Then keep the one that wakes you for nothing less often',
+    'Keep it on. Dozor imports checks from Grafana, Uptime Kuma and Prometheus, and on-call schedules from PagerDuty. Run both side by side for a couple of weeks. Then keep the one that bothers you for nothing less often',
   'faq.5.q': 'What if Dozor itself goes down?',
   'faq.5.a':
     'Incidents and the notification queue live in the database, so a restart doesn’t lose them, and stale alerts don’t arrive in a burst. But a watchman needs watching too: keep one independent check on Dozor itself, even in Uptime Kuma',
-  'faq.6.q': 'When will the apps be in the stores?',
-  'faq.6.a': 'Soon. Until then, alerts arrive in Telegram with a “Take it” button and by email, and escalations work the same way',
+  'faq.6.q': 'What if it breaks at night?',
+  'faq.6.a':
+    'The person on call decides what may wake them. A critical alert in the app breaks through Do Not Disturb, and quiet hours can hold back the rest. Rotations make sure it isn’t always the same person on call at night',
+  'faq.7.q': 'When will the apps be in the stores?',
+  'faq.7.a': 'Soon. Until then, alerts arrive in Telegram with a “Take it” button and by email, and escalations work the same way',
 
   // 5 minutes and your own server
   'five.title': 'Your first alert in 5 minutes',
@@ -203,7 +207,7 @@ export const en: Record<MessageKey, string> = {
   'five.pay': '200 · 97 ms',
   'five.ssl': '3 found',
   'five.3': 'First check, SSL found for you',
-  'five.note': 'This is a test. It got through, so you can sleep well',
+  'five.note': 'This is a test. It got through, and a real one will too',
   'five.take': 'Take it',
   'five.open': 'Open',
   'five.4': 'The test alert reaches you',
@@ -217,7 +221,7 @@ export const en: Record<MessageKey, string> = {
 
   // author
   'author.name': 'Yunus Ashyrov',
-  'author.role': 'Senior Fullstack Engineer who takes code all the way to the server and answers for it at night',
+  'author.role': 'Senior Fullstack Engineer who takes code all the way to the server and owns it in production',
   'author.text':
     'Dozor shows how I work. I saw a problem in production, designed the solution, built the backend and the web app, deployed it and keep it running. You can hand me the whole problem: not “write an endpoint” but “make this work for our customers”',
   'author.cv': 'Case studies and CV',

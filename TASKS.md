@@ -301,7 +301,6 @@
 | T-532 | Incidents list: the row link overlay (.inc-link::after) covers the header Analytics link, so Resolved/All cannot be clicked (found during T-501; fix ships in the T-501 branch, incidents.css) | frontend | T-501 | ⬜ TODO |  |  |
 | T-533 | Offsite copies of the Dozor database backups: dozor-backup-1 writes only to /opt/dozor/infra/prod/backups on the same server; infra-backup-sync (server-infra, mc to the bucket) syncs only server-infr… | backend |  | ⬜ TODO |  | owner: start only on the owner's command; server-infra change needs the owner yes |
 | T-534 | Docs pages (docs.dozor.run, ru/en) have no links to Privacy and Terms: add absolute links to https://dozor.run/privacy/ and /terms/ (en: /en/...) in the docs footer (found after the rc7 deploy) | frontend |  | ⬜ TODO |  |  |
-| T-535 | [DZ-27] Site: the landing in main gets the new wording, an alert for the person on call at 14:12 instead of waking somebody at night | frontend | T-510 | 🟡 IN_PROGRESS |  |  |
 | T-536 | [DZ-24] Tone: Dozor sends an alert to the person on call instead of waking somebody (panel, apps, README) | frontend | T-501 | ⬜ TODO |  |  |
 | T-537 | [DZ-25] Opening loader on dozor.run, app, docs, status and demo: the pulse folds into the mark, its dot opens the page (mockup Y1-Y7). Spec: design_handoffs/design_handoff_dozor/LOADER.md | frontend | T-510, T-535, T-501 | ⬜ TODO |  |  |
 | T-538 | [DZ-26] Status page: one switch for the Dozor loader and the "Powered by Dozor" line, on by default (mockup Z3). Spec: design_handoffs/design_handoff_dozor/LOADER.md | implementer | T-507, T-508, T-537 | ⬜ TODO |  |  |
@@ -434,7 +433,7 @@
 |---|---|---|---|---|---|---|
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 
-Closed: 157 — `tasks.mjs render --scope all`
+Closed: 158 — `tasks.mjs render --scope all`
 
 ## Open questions
 

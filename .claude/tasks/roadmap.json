@@ -21357,7 +21357,7 @@
       "owns": [
         "apps/web/src/app/shell/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a new critical incident shows a card within seconds, one that was open before the page does not",
         "Take it is shown only when the role allows",
@@ -21372,8 +21372,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2027-01-01T21:02:13.568Z"
     },
     {
       "id": "T-560",

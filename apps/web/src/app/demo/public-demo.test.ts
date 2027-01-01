@@ -55,7 +55,7 @@ describe('the switch of the fake sources', () => {
     const sources = Object.entries(files).filter(([name]) => !/\.test\.|test-utils|\/fake[A-Za-z]*\.ts$/.test(name));
     const loaders = sources.filter(([, code]) => /import\('\.\/fake[A-Za-z]*'\)/.test(code));
     expect(loaders.length).toBeGreaterThan(20);
-    const without = loaders.filter(([name, code]) => !code.includes('import.meta.env.DOZOR_DEMO_DATA')).map(([name]) => name);
+    const without = loaders.filter(([, code]) => !code.includes('import.meta.env.DOZOR_DEMO_DATA')).map(([name]) => name);
     expect(without).toEqual([]);
     const local = sources.filter(([, code]) => code.includes("import.meta.env.MODE === 'demo'")).map(([name]) => name);
     expect(local).toEqual([]);

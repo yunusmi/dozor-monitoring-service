@@ -20182,18 +20182,29 @@
         "infra/prod/operator/README.md",
         "SECURITY.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "no text says the repository must stay private",
         "README opens with what Dozor is and a filled screenshot",
         "the README screenshot is taken from the demo build (no real data), stored under docs/images/, not the old design_handoffs screenshot"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "docs/open-source tests 14/14, links checked, screenshot fake data only (100 KB, no metadata), check-diff OK"
+      ],
+      "review": "r1 CHANGES_REQUESTED (SECURITY.md still private, no reachable contact), r2 APPROVE",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2027-01-01T14:27:14.816Z"
+      "claimedAt": "2027-01-01T14:27:14.816Z",
+      "verification": {
+        "gate": null,
+        "waived": "docs-only change",
+        "review": "r1 CHANGES_REQUESTED (SECURITY.md still private, no reachable contact), r2 APPROVE",
+        "skipped": [
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2027-01-01T14:45:07.357Z"
+      }
     },
     {
       "id": "T-529",

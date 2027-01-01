@@ -20756,12 +20756,13 @@
       ],
       "status": "BLOCKED",
       "acceptance": [
-        "counter ID comes from build env, no ID in git",
-        "the counter loads only on dozor.run and docs (not app, admin, status pages, demo, get)",
-        "CSP allows only the Metrica origins it needs",
-        "privacy page (legal.ts ru/en) names Yandex Metrica as a third-party service",
-        "no Webvisor/session recording unless the owner says so",
-        "site build, split/verify and tests green"
+        "scope: dozor.run and docs.dozor.run only (not app, admin, status pages, demo, get)",
+        "counter ID and any other Metrica values are read at build time from env (the .env of the build machine, never committed); if the variable is absent or empty, no counter code is emitted at all (default off, open-source builds stay clean)",
+        "Webvisor on (owner decision 2027-01-01)",
+        "CSP allows only the Metrica origins it needs, and only when the counter is on",
+        "privacy page (legal.ts ru/en) names Yandex Metrica with Webvisor as a third-party service",
+        "the env example file documents the variable with an empty value",
+        "site build with and without the variable, split/verify and tests green"
       ],
       "evidence": [],
       "review": null,
@@ -20770,7 +20771,8 @@
       ],
       "retries": 0,
       "claimedBy": null,
-      "claimedAt": null
+      "claimedAt": null,
+      "blocker": "owner: Metrica counter ID (arrives 2027-01-02)"
     }
   ]
 }

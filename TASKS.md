@@ -300,6 +300,7 @@
 | T-531 | Cloud region label says Russia for the Frankfurt server (found during T-511 review): released images default DOZOR_REGIONS to ru (infra/prod/environment.example:18-19), so companies of dozor.run show… | backend |  | ⬜ TODO |  |  |
 | T-532 | Incidents list: the row link overlay (.inc-link::after) covers the header Analytics link, so Resolved/All cannot be clicked (found during T-501; fix ships in the T-501 branch, incidents.css) | frontend | T-501 | ⬜ TODO |  |  |
 | T-533 | Offsite copies of the Dozor database backups: dozor-backup-1 writes only to /opt/dozor/infra/prod/backups on the same server; infra-backup-sync (server-infra, mc to the bucket) syncs only server-infr… | backend |  | ⬜ TODO |  | owner: start only on the owner's command; server-infra change needs the owner yes |
+| T-534 | Docs pages (docs.dozor.run, ru/en) have no links to Privacy and Terms: add absolute links to https://dozor.run/privacy/ and /terms/ (en: /en/...) in the docs footer (found after the rc7 deploy) | frontend |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

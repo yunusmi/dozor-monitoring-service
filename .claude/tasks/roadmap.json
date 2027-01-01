@@ -20274,6 +20274,30 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-534",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Docs pages (docs.dozor.run, ru/en) have no links to Privacy and Terms: add absolute links to https://dozor.run/privacy/ and /terms/ (en: /en/...) in the docs footer (found after the rc7 deploy)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/site/src/components/SiteFooter.astro",
+        "apps/site/src/i18n/i18n.test.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every docs page links to both legal pages in its language",
+        "built-site test checks the links resolve on dozor.run"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

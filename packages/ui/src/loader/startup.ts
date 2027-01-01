@@ -1,4 +1,5 @@
 // Inlined together with the theme bootstrap. No imports or network requests.
+// Owner decision 2027-01-01 (over LOADER.md): the opening cannot be skipped, so there is no click, tap or key handler.
 export function startLoader(): void {
   const html = document.documentElement;
   const panel = html.hasAttribute('data-panel');
@@ -39,11 +40,6 @@ export function startLoader(): void {
     loader.setAttribute('data-wait', 'off');
     cleanup = window.setTimeout(remove, 900);
   }
-  function skip(event: Event) {
-    if (closed || !loader || (event.type === 'keydown' && !['Escape', 'Enter'].includes((event as KeyboardEvent).key))) return;
-    if (event.type === 'keydown') event.preventDefault();
-    open();
-  }
   function finish(failed: boolean) {
     observer.disconnect();
     boot.abort();
@@ -63,8 +59,6 @@ export function startLoader(): void {
         loader.addEventListener('animationend', (e) => {
           if (e.target === loader && e.animationName === 'dzl-open') remove();
         }, options);
-        loader.addEventListener('click', skip, options);
-        document.addEventListener('keydown', skip, options);
         media.addEventListener('change', () => { if (media.matches) remove(); }, options);
         if (!panel) cleanup = window.setTimeout(remove, 3700);
       }

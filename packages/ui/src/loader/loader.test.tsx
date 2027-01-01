@@ -50,13 +50,50 @@ it('remembers a visit and removes the overlay on animation end', async () => {
   expect(loader()).toBeNull();
 });
 
-it.each(['Escape', 'Enter', 'click'])('allows skipping with %s', async (key) => {
+// Owner decision 2027-01-01 (over LOADER.md): the opening cannot be skipped.
+function tryToSkip() {
+  const target = loader();
+  target?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  target?.dispatchEvent(new Event('touchstart', { bubbles: true }));
+  target?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  for (const key of ['Escape', 'Enter', ' ']) document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+}
+
+it('has no click, tap or key handler in the inlined script', () => {
+  expect(startLoader.toString()).not.toMatch(/click|touch|pointer|keydown|keyup|Escape|Enter/);
+});
+
+it('a click, tap, Esc or Enter does not close the site opening before 3.5 seconds', async () => {
   await start();
-  if (key === 'click') loader()?.dispatchEvent(new MouseEvent('click'));
-  else document.dispatchEvent(new KeyboardEvent('keydown', { key }));
-  expect(loader()?.getAttribute('data-wait')).toBe('off');
-  vi.advanceTimersByTime(900);
+  tryToSkip();
+  expect(loader()).not.toBeNull();
+  expect(loader()?.hasAttribute('data-wait')).toBe(false);
+  vi.advanceTimersByTime(3000);
+  tryToSkip();
+  vi.advanceTimersByTime(699);
+  expect(loader()).not.toBeNull();
+  vi.advanceTimersByTime(1);
   expect(loader()).toBeNull();
+});
+
+it('a click, tap, Esc or Enter does not open a ready panel before its minimum', async () => {
+  await start('panel');
+  document.getElementById('root')?.append(document.createElement('main'));
+  await Promise.resolve();
+  tryToSkip();
+  vi.advanceTimersByTime(2000);
+  tryToSkip();
+  expect(loader()?.getAttribute('data-wait')).toBe('on');
+  vi.advanceTimersByTime(700);
+  expect(loader()?.getAttribute('data-wait')).toBe('off');
+});
+
+it('a click or a key does not uncover a panel that is still loading', async () => {
+  await start('panel');
+  tryToSkip();
+  vi.advanceTimersByTime(5000);
+  tryToSkip();
+  expect(loader()?.getAttribute('data-wait')).toBe('on');
 });
 
 it.each(['blocked', 'reduced'])('never covers content when %s', async (mode) => {

@@ -1,6 +1,6 @@
 // Imports the app foundation by its internal paths, not through app/public: public re-exports this feature's components, and a cycle
 // through it would make the order of module evaluation matter.
-import { ERROR_PAGE_TEXTS } from '@dozor/ui/error-page';
+import { ERROR_PAGE_TAB_TEXTS } from '@dozor/ui/error-page/tab-texts';
 import { defineMessages } from '../../app/i18n/messages';
 
 /** X7 (empty states) and X8 (errors and degradation of Dozor itself). Texts of the mockups, Russian first. */
@@ -25,8 +25,9 @@ export const messages = defineMessages('states', {
     emptyChannelsTitle: 'Некуда отправлять алерты',
     emptyChannelsText: 'Подключите Telegram, email или приложение — иначе о сбое никто не узнает.',
     emptyChannelsCta: 'Настроить уведомления',
-    // X8: pages (ERRORS.md; the words live in packages/ui/src/error-page/texts.ts, shared with the static pages of T-540)
-    ...ERROR_PAGE_TEXTS.ru,
+    // X8: pages (ERRORS.md). The tab titles here, for the title of the tab at start; the words of the pages load with them
+    // (ErrorScreenView.tsx, packages/ui/src/error-page/texts.ts, shared with the static pages of T-540).
+    ...ERROR_PAGE_TAB_TEXTS.ru,
     errorRetry: 'Повторить',
     noCompanyTitle: 'У вас пока нет компании',
     noCompanyText: 'Создайте компанию или примите приглашение, чтобы начать.',
@@ -133,7 +134,7 @@ export const messages = defineMessages('states', {
     emptyChannelsTitle: 'Nowhere to send alerts',
     emptyChannelsText: 'Connect Telegram, email or the app, otherwise nobody learns about an outage.',
     emptyChannelsCta: 'Set up notifications',
-    ...ERROR_PAGE_TEXTS.en,
+    ...ERROR_PAGE_TAB_TEXTS.en,
     errorRetry: 'Try again',
     noCompanyTitle: 'You have no company yet',
     noCompanyText: 'Create a company or accept an invitation to get started.',

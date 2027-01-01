@@ -20,3 +20,5 @@ export {
 export type { ErrorPageKind, ErrorPageTone } from './model';
 export { ERROR_PAGE_CONTACT, ERROR_PAGE_TEXTS } from './texts';
 export type { ErrorPageTextKey } from './texts';
+export { ERROR_PAGE_TAB_TEXTS } from './tab-texts';
+export type { ErrorPageTabKey } from './tab-texts';

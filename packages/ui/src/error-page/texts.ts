@@ -1,9 +1,11 @@
 // Texts of the error pages, word for word from design_handoffs/design_handoff_dozor/ERRORS.md (Russian first, English second).
 // Data, not components: the web panel puts them into its i18n layer (features/states/messages.ts), and the static pages of the web
 // server and the status page (T-540) are built from the same table, so nobody keeps a hand-made copy. `{t}` is the live countdown,
-// `{time}` the planned end of maintenance, `{code}` the HTTP code.
+// `{time}` the planned end of maintenance, `{code}` the HTTP code. The tab titles live in tab-texts.ts (the panel needs them at start).
 
-export const ERROR_PAGE_TEXTS = {
+import { ERROR_PAGE_TAB_TEXTS } from './tab-texts';
+
+const PAGE_TEXTS = {
   ru: {
     // 404
     notFoundTitle: 'Такой страницы нет',
@@ -54,18 +56,6 @@ export const ERROR_PAGE_TEXTS = {
     errorCode: 'Ошибка {code}',
     poweredBy: 'Работает на Dozor',
     otherLanguage: 'English',
-    // the tab title names the reason (ERRORS.md "Доступность"): «Страница не найдена · Dozor»
-    tabNotFound: 'Страница не найдена',
-    tabIncidentNotFound: 'Инцидент не найден',
-    tabForbidden: 'Нет доступа',
-    tabSignedOut: 'Сессия закончилась',
-    tabGone: 'Ссылка больше не работает',
-    tabRateLimited: 'Слишком много запросов',
-    tabServer: 'Ошибка сервера',
-    tabUnavailable: 'Dozor не отвечает',
-    tabMaintenance: 'Плановые работы',
-    tabOffline: 'Нет интернета',
-    tabUpdate: 'Вышла новая версия',
   },
   en: {
     notFoundTitle: 'This page doesn’t exist',
@@ -107,19 +97,14 @@ export const ERROR_PAGE_TEXTS = {
     errorCode: 'Error {code}',
     poweredBy: 'Powered by Dozor',
     otherLanguage: 'Русский',
-    tabNotFound: 'Page not found',
-    tabIncidentNotFound: 'Incident not found',
-    tabForbidden: 'No access',
-    tabSignedOut: 'Session ended',
-    tabGone: 'Link no longer works',
-    tabRateLimited: 'Too many requests',
-    tabServer: 'Server error',
-    tabUnavailable: 'Dozor isn’t responding',
-    tabMaintenance: 'Planned maintenance',
-    tabOffline: 'You’re offline',
-    tabUpdate: 'A new version is out',
   },
 } as const satisfies Record<'ru' | 'en', Record<string, string>>;
+
+/** Every text of the error pages, the tab titles included. */
+export const ERROR_PAGE_TEXTS = {
+  ru: { ...PAGE_TEXTS.ru, ...ERROR_PAGE_TAB_TEXTS.ru },
+  en: { ...PAGE_TEXTS.en, ...ERROR_PAGE_TAB_TEXTS.en },
+} as const;
 
 export type ErrorPageTextKey = keyof (typeof ERROR_PAGE_TEXTS)['ru'];
 

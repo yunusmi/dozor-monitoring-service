@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, NetworkError } from '../../app/api/errors';
 import { defineFeature } from '../../app/features/contract';
-import { defineMessages } from '../../app/i18n/messages';
+import { defineMessages, validateBundle } from '../../app/i18n/messages';
 import { fixtureLoaders, renderApp, snapshotWithRole, takeUnexpectedErrors } from '../../app/test/helpers';
 import { renderProbe, probeLoaders, type RoleOptions } from '../search/probe.test-utils';
 import { NoticeBanner, OfflineBanner } from './Banners';
@@ -140,6 +140,12 @@ describe('X7 empty states: the right next step per role', () => {
 });
 
 describe('X8 error pages (ERRORS.md)', () => {
+  it('the words of the pages (a bundle of the lazy chunk) are a valid bundle in both languages', async () => {
+    const { pageMessages } = await import('./ErrorScreenView');
+    expect(validateBundle(pageMessages)).toEqual([]);
+    expect(validateBundle(messages)).toEqual([]);
+  });
+
   it('404 of an incident: its own words, "К инцидентам" leads to the list, the picture is hidden and the heading has the focus', async () => {
     const app = await renderProbe(<ErrorScreen kind="notFound" entity="incident" backTo="/incidents" />, role('viewer'));
     const heading = await screen.findByRole('heading', { level: 2, name: 'Такого инцидента нет' });

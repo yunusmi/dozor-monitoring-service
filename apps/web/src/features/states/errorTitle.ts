@@ -1,12 +1,12 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import type { ErrorPageTextKey } from '@dozor/ui/error-page';
+import type { ErrorPageTabKey } from '@dozor/ui/error-page/tab-texts';
 
 /**
  * The tab title names the reason of an error page (ERRORS.md "Доступность": «Страница не найдена · Dozor»). A page that shows an error
  * registers its reason here while it is on screen; the router's title (app/router/title.ts) prefers it to the title of the route.
  * The last page that opened wins; each one removes only its own entry.
  */
-type TabKey = Extract<ErrorPageTextKey, `tab${string}`> | 'noCompanyTitle';
+type TabKey = ErrorPageTabKey | 'noCompanyTitle';
 
 let entries: ReadonlyArray<{ readonly id: number; readonly key: TabKey }> = [];
 let nextId = 1;

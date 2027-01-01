@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     "./*": "./src/*/index.ts",
-    "./error-page/error-page.css": "./src/error-page/error-page.css"
+    "./error-page/error-page.css": "./src/error-page/error-page.css",
+    "./error-page/tab-texts": "./src/error-page/tab-texts.ts"
   },
   "scripts": {
     "lint": "eslint . --max-warnings=0 --no-error-on-unmatched-pattern",

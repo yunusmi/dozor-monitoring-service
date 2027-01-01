@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { API_ASSUMPTIONS, TIME_ZONE_POLICY } from './app/assumptions';
 import { createApp } from './app/boot';
 import { featureLoaders } from './app/discover';
+import { preloadErrorScreen } from './features/states/ErrorScreen';
 import { hasUnsavedForm, reloadOnce } from './features/states/update';
 // LAST: at equal specificity the later stylesheet wins, and app.css must win over the kit's own (shell, menu, dialog) rules.
 import './app/app.css';
@@ -41,3 +42,5 @@ window.addEventListener('vite:preloadError', (event) => {
 });
 
 createRoot(container).render(<StrictMode>{app.element}</StrictMode>);
+// the error pages are a chunk of their own: fetched now, while the files of this release and the network are surely there
+preloadErrorScreen();

@@ -19550,7 +19550,11 @@
         "apps/site/src/pages/en/index.astro",
         "apps/site/src/i18n/ru.ts",
         "apps/site/src/i18n/en.ts",
-        "apps/site/public/**"
+        "apps/site/public/**",
+        "apps/site/src/i18n/i18n.test.ts",
+        "apps/site/src/lib/content.ts",
+        "apps/site/src/lib/links.ts",
+        "apps/site/src/styles/site.css"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -20078,6 +20082,30 @@
         "README opens with what Dozor is and a filled screenshot",
         "T-464 has an up to date status with what the owner has done",
         "the decisions of 2026-12-31 are recorded"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-529",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Signup email hint you@company.ru -> company.io (found during T-510; owner package: no .ru zone in examples)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/auth"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "signup and sign-in placeholders use company.io in ru and en",
+        "no .ru example domain left in apps/web (git grep)",
+        "tests updated"
       ],
       "evidence": [],
       "review": null,

@@ -299,6 +299,7 @@
 | T-526 | [DZ-21] Web: move from an own monitoring by pasting an .env (mockup U6). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend | T-514 | ⬜ TODO |  |  |
 | T-527 | [DZ-22] Status: a friendly root of status.dozor.run. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend |  | ⬜ TODO |  |  |
 | T-528 | [DZ-23] Docs: the repository is public now. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | implementer |  | ⬜ TODO |  |  |
+| T-529 | Signup email hint you@company.ru -> company.io (found during T-510; owner package: no .ru zone in examples) | frontend |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

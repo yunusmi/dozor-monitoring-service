@@ -396,10 +396,13 @@ describe('password reset (A2)', () => {
     expect(document.body.textContent).not.toMatch(/30 минут/);
   });
 
-  it('reset without a token says the link is invalid', async () => {
-    await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />);
-    expect(await screen.findByRole('heading', { name: 'Ссылка недействительна' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Запросить новую ссылку' })).toBeTruthy();
+  it('reset without a token is the 410 page of a dead link, with "Запросить новую" instead of "Войти"', async () => {
+    const app = await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Ссылка больше не работает' })).toBeTruthy();
+    expect(screen.getByText('Ошибка 410')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Войти' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Запросить новую' }));
+    await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/forgot-password'); });
   });
 
   it('reset checks length and the confirmation, then saves and leaves no password behind', async () => {
@@ -424,13 +427,14 @@ describe('password reset (A2)', () => {
     expect(JSON.stringify(source.state.calls)).not.toContain(SECRET_PASSWORD);
   });
 
-  it('an expired token and a leaked password are explained and the fields are emptied', async () => {
+  it('an expired token becomes the 410 page and a leaked password is explained; no password stays behind', async () => {
     await renderProbe(<ResetPasswordView source={createFakeAuthSource({ failWith: fail('token_expired') })} />, { path: '/probe#token=old' });
     fireEvent.change(await screen.findByLabelText(/^Пароль/), { target: { value: SECRET_PASSWORD } });
     fireEvent.change(screen.getByLabelText(/Ещё раз/), { target: { value: SECRET_PASSWORD } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить пароль' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('Срок действия ссылки истёк');
-    expect(input(/^Пароль/).value).toBe('');
+    expect(await screen.findByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Запросить новую' })).toBeTruthy();
+    expect(dumpedDom()).not.toContain(SECRET_PASSWORD);
     cleanup();
 
     await renderProbe(<ResetPasswordView source={createFakeAuthSource({ failWith: fail('password_leaked') })} />, { path: '/probe#token=demo' });
@@ -514,27 +518,26 @@ describe('invitation (A5)', () => {
   it('an old ?token= invitation link is shown as expired and is never sent to the server (Q-88)', async () => {
     const source = createFakeAuthSource();
     const app = await renderProbe(<InviteAcceptView source={source} />, { path: '/probe?token=old-secret' });
-    expect(await screen.findByRole('heading', { name: 'Приглашение устарело' })).toBeTruthy();
-    expect(screen.getByText(/Попросите администратора/)).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
+    expect(screen.getByText('Ею уже воспользовались, или её срок вышел. Попросите новую у того, кто её прислал')).toBeTruthy();
     await waitFor(() => { expect(app.app.router.state.location.href).not.toContain('old-secret'); });
-    // the cleaned address must not turn the screen into "invalid": the legacy state is read once, before the address is cleaned
-    expect(screen.getByRole('heading', { name: 'Приглашение устарело' })).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'Приглашение недействительно' })).toBeNull();
+    // the cleaned address keeps the page of the dead link
+    expect(screen.getByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
     expect(source.state.calls.filter((c) => c.startsWith('invite'))).toEqual([]);
     expect(screen.queryByRole('button', { name: 'Присоединиться' })).toBeNull();
-    expect(screen.getByRole('link', { name: 'Ко входу' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Войти' })).toBeTruthy();
   });
 
-  it('a missing token and an unknown invitation each have a screen with a way out', async () => {
+  it('a missing token and a used, expired or unknown invitation are the 410 page of a dead link, with "Войти"', async () => {
     await renderProbe(<InviteAcceptView source={createFakeAuthSource()} />);
-    expect(await screen.findByRole('heading', { name: 'Приглашение недействительно' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
     cleanup();
 
-    await renderProbe(<InviteAcceptView source={createFakeAuthSource()} />, { path: '/probe#token=other' });
-    expect(await screen.findByRole('heading', { name: 'Приглашение недействительно' })).toBeTruthy();
-    expect(screen.getByText(/недействительна или уже использована/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Повторить' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Ко входу' })).toBeTruthy();
+    const app = await renderProbe(<InviteAcceptView source={createFakeAuthSource()} />, { path: '/probe#token=other' });
+    expect(await screen.findByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
+    expect(screen.getByText('Ошибка 410')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Войти' }));
+    await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/login'); });
   });
 
   it('a preview that fails on the network or the server names that, never "may already have been applied", and retries (T-160)', async () => {
@@ -1102,20 +1105,20 @@ describe('reset link fragment and sign-up password (T-164)', () => {
   it('an old ?token= link is shown as expired and is never sent to the server', async () => {
     const source = createFakeAuthSource();
     const app = await renderProbe(<ResetPasswordView source={source} />, { path: '/probe?token=old-secret' });
-    expect(await screen.findByRole('heading', { name: 'Ссылка устарела' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Запросить новую ссылку' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Запросить новую' })).toBeTruthy();
     await waitFor(() => { expect(app.app.router.state.location.href).not.toContain('old-secret'); });
-    expect(screen.getByRole('heading', { name: 'Ссылка устарела' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
     expect(resetCalls(source)).toEqual([]);
     expect(screen.queryByLabelText(/^Пароль/)).toBeNull();
   });
 
   it('an empty or oversized fragment token counts as no token', async () => {
     await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />, { path: `/probe#token=${'a'.repeat(513)}` });
-    expect(await screen.findByRole('heading', { name: 'Ссылка недействительна' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
     cleanup();
     await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />, { path: '/probe#token=%20' });
-    expect(await screen.findByRole('heading', { name: 'Ссылка недействительна' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
   });
 
   it('verify-email sends the sign-up password, and the person goes on', async () => {
@@ -1238,7 +1241,7 @@ describe('reset link fragment and sign-up password (T-164)', () => {
     await screen.findByLabelText(/^Пароль/);
     first.unmount();
     await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />, { path: '/probe' });
-    expect(await screen.findByRole('heading', { name: 'Ссылка недействительна' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
   });
 
   it('leaving the code screen drops the password from memory', async () => {

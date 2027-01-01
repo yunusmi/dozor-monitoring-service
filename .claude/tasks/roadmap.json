@@ -9858,21 +9858,32 @@
         "apps/api/src/app/idempotency.test.ts",
         "apps/api/src/app/fixtures/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "Owner resumed Q-106 on 2026-12-31. Authorized management, org isolation, precise time boundaries and deterministic coverage",
         "reversible migration",
         "timeline, worker resolver and simulate skip a member on vacation",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "api oncall unit 60/60, worker 771, oncall.integration 58/58, migration 0004-26 up/down/up 7/7, ops+rls 827/827, gate GREEN (turbo api/contracts/core/database/worker)"
+      ],
+      "review": "reviewer r1 APPROVE with conditions; conditions fixed in e70d6e3a, capacity 9000/10000 in 33e420af (owner approved)",
       "blockers": [
         "Deferred by the owner (Q-106, 2026-12-20): no vacation calendar for now"
       ],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2026-12-31T10:53:35.451Z"
+      "claimedAt": "2026-12-31T10:53:35.451Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate GREEN in the worktree before merge",
+        "review": "reviewer r1 APPROVE with conditions; conditions fixed in e70d6e3a, capacity 9000/10000 in 33e420af (owner approved)",
+        "skipped": [
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2027-01-01T10:01:38.296Z"
+      }
     },
     {
       "id": "T-264",
@@ -19208,18 +19219,29 @@
         "apps/web/src/app/public.ts",
         "e2e/oncall-vacations.spec.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "Create and remove absence intervals through real API",
         "Russian and English",
         "tests and permissions"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "vacations tests 17/17, oncall+build 230/230, web build OK, initial JS 198.9 KB; server side T-263 merged"
+      ],
+      "review": "reviewer APPROVE; fixes fe8f2e03",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2026-12-31T10:53:35.768Z"
+      "claimedAt": "2026-12-31T10:53:35.768Z",
+      "verification": {
+        "gate": null,
+        "waived": "web gate green in the worktree; full gate on main follows the batch",
+        "review": "reviewer APPROVE; fixes fe8f2e03",
+        "skipped": [
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2027-01-01T10:01:54.096Z"
+      }
     },
     {
       "id": "T-500",
@@ -19436,7 +19458,7 @@
         "apps/web/src/app/features/**",
         "apps/web/src/app/i18n/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "from an incident to settings and back returns to the same incident with its filters",
         "a direct link to settings goes back to the overview",
@@ -19550,7 +19572,11 @@
         "apps/site/src/pages/en/index.astro",
         "apps/site/src/i18n/ru.ts",
         "apps/site/src/i18n/en.ts",
-        "apps/site/public/**"
+        "apps/site/public/**",
+        "apps/site/src/i18n/i18n.test.ts",
+        "apps/site/src/lib/content.ts",
+        "apps/site/src/lib/links.ts",
+        "apps/site/src/styles/site.css"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -19575,17 +19601,16 @@
       "title": "[DZ-06] Site: privacy policy and terms pages in Russian and English, footer links (draft W3). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md",
       "agent": "frontend",
       "model": "sonnet",
-      "deps": [
-        "T-510"
-      ],
+      "deps": [],
       "owns": [
         "apps/site/src/pages/privacy.astro",
         "apps/site/src/pages/terms.astro",
         "apps/site/src/pages/en/privacy.astro",
         "apps/site/src/pages/en/terms.astro",
-        "apps/site/src/i18n/legal.ts"
+        "apps/site/src/i18n/legal.ts",
+        "infra/prod/site/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every statement about retention, encryption and access is checked against the code",
         "self-hosted installs are named separately",
@@ -19595,8 +19620,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2027-01-01T09:27:14.918Z"
     },
     {
       "id": "T-512",
@@ -20078,6 +20103,80 @@
         "README opens with what Dozor is and a filled screenshot",
         "T-464 has an up to date status with what the owner has done",
         "the decisions of 2026-12-31 are recorded"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-529",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Signup email hint you@company.ru -> company.io (found during T-510; owner package: no .ru zone in examples)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/auth"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "signup and sign-in placeholders use company.io in ru and en",
+        "no .ru example domain left in apps/web (git grep)",
+        "tests updated"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-530",
+      "phase": 1,
+      "priority": "P2",
+      "title": "All checks table scrolls horizontally on a phone (found during T-506 by Codex): apps/web/src/features/checks/checks.css:96",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/checks/checks.css"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no horizontal scroll of the page at 390 and 360 px on /settings/checks (the table adapts or scrolls inside its own container with a visible affordance)",
+        "desktop layout unchanged",
+        "checked in a browser"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-531",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Cloud region label says Russia for the Frankfurt server (found during T-511 review): released images default DOZOR_REGIONS to ru (infra/prod/environment.example:18-19), so companies of dozor.run show region 'Россия' / operator panel 'РФ · Москва' and the AI summary would route to YandexGPT",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/prod/environment.example",
+        "infra/prod/regions"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the dozor.run cloud shows its real location (Germany, Frankfurt) for new and existing companies",
+        "decide with the owner whether to rebuild images with an eu region and migrate org.region of existing companies (production migration needs the owner's yes)",
+        "AI provider routing follows the real region",
+        "self-hosted defaults documented"
       ],
       "evidence": [],
       "review": null,

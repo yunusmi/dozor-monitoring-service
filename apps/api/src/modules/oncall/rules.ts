@@ -103,9 +103,9 @@ export function departedOf(rec: ScheduleRecord, members: ReadonlySet<string>): s
 /**
  * A stored schedule as core reads it for questions inside `window`: the overrides given (those that touch the window), and a vacation
  * over the whole window for every listed member who left the company (core skips them and the next member covers; the rotation does
- * not shift, Q-40). There is no vacation calendar in the database yet. Q-40: same_person_both_layers false is 'forbid'.
+ * not shift, Q-40). Q-40: same_person_both_layers false is 'forbid'.
  */
-export function coreScheduleOf(rec: ScheduleRecord, overrides: readonly OverrideRecord[], departed: readonly string[], window: Window): CoreScheduleOf {
+export function coreScheduleOf(rec: ScheduleRecord, overrides: readonly OverrideRecord[], departed: readonly string[], window: Window, calendar: readonly Vacation[] = []): CoreScheduleOf {
   const problems: string[] = [];
   const layers: Layer[] = rec.layers.map((l, i) => {
     const restrictions = restrictionsOf(l.restrictions, `layers[${i}]`, problems);
@@ -114,6 +114,10 @@ export function coreScheduleOf(rec: ScheduleRecord, overrides: readonly Override
   const from = Math.max(0, window.from);
   const to = Math.min(MAX_INSTANT, window.to);
   const vacations: Vacation[] = to > from ? departed.map((userId) => ({ userId, startsAt: from, endsAt: to })) : [];
+  const relevant = new Set([...layers.flatMap((l) => l.members), ...overrides.map((o) => o.userId)]);
+  for (const { userId, startsAt, endsAt } of calendar) {
+    if (relevant.has(userId)) vacations.push({ userId, startsAt, endsAt });
+  }
   return {
     schedule: {
       id: rec.id,

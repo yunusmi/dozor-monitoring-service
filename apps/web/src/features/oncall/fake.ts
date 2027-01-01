@@ -2,7 +2,7 @@ import { DAY, type LayerKind } from '@dozor/core/oncall';
 import { ApiError } from '../../app/public';
 import { sameHandoff } from './handoff';
 import { sameSettings } from './layerSettings';
-import { handoffOf, settingsOf, type HandoffInput, type LayerSettingsInput, type NewScheduleInput, type OnCallSource, type OverrideInput, type OverrideRow, type PersonRow, type ScheduleRow, type VacationItem } from './source';
+import { handoffOf, settingsOf, type HandoffInput, type LayerSettingsInput, type NewScheduleInput, type OnCallSource, type OverrideInput, type OverrideRow, type PersonRow, type ScheduleRow, type VacationItem, type CalendarEntry } from './source';
 
 export interface FakeOnCall extends OnCallSource {
   readonly calls: string[];
@@ -27,6 +27,8 @@ export interface FakeOptions {
 /** Stand-in for the missing API (tests, demo mode). */
 export function createFakeOnCallSource(schedules: readonly ScheduleRow[], people: readonly PersonRow[], options: FakeOptions = {}): FakeOnCall {
   let rows = [...schedules];
+  let calendar: CalendarEntry[] = [];
+  const absences = (): VacationItem[] => [...(options.vacations ?? []), ...calendar.map((row) => ({ ...row, reason: 'vacation' as const }))];
   let overrides = [...(options.overrides ?? [])];
   const calls: string[] = [];
   let next = 1;
@@ -66,7 +68,7 @@ export function createFakeOnCallSource(schedules: readonly ScheduleRow[], people
     },
     async window(_id, from, to) {
       await enter('window');
-      return { overrides: overrides.filter((o) => o.startsAt < to && from < o.endsAt), vacations: (options.vacations ?? []).filter((v) => v.startsAt < to && from < v.endsAt), complete: true };
+      return { overrides: overrides.filter((o) => o.startsAt < to && from < o.endsAt), vacations: absences().filter((v) => v.startsAt < to && from < v.endsAt), complete: true };
     },
     async createOverride(scheduleId: string, input: OverrideInput) {
       await enter('override');
@@ -124,9 +126,29 @@ export function createFakeOnCallSource(schedules: readonly ScheduleRow[], people
       if (saved === undefined) throw new Error('fake: no such schedule');
       return saved;
     },
+    async calendar(from, to) {
+      await enter('calendar');
+      return calendar.filter((v) => v.startsAt < to && v.endsAt > from);
+    },
+    async addVacation(row) {
+      await enter('addVacation');
+      const entry = { ...row, id: 'absence-' + String(next++) };
+      calendar.push(entry);
+      return entry;
+    },
+    async updateVacation(id, row) {
+      await enter('updateVacation');
+      const entry = { ...row, id };
+      calendar = calendar.map((item) => item.id === id ? entry : item);
+      return entry;
+    },
+    async removeVacation(id) {
+      await enter('removeVacation');
+      calendar = calendar.filter((item) => item.id !== id);
+    },
     async vacations(_id, from, to) {
       await enter('vacations');
-      return (options.vacations ?? []).filter((v) => v.startsAt < to && from < v.endsAt);
+      return absences().filter((v) => v.startsAt < to && from < v.endsAt);
     },
     async overrides(_id, from, to) {
       await enter('overrides');

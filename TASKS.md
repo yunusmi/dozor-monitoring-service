@@ -161,7 +161,6 @@
 | T-259 | Web team screen: show the invite 429 rate_limited answer with Retry-After (found during T-158 review) | frontend | T-158 | ⚙️ CONFIGURED | merge e4fc230; web vitest features/team+auth 233/233, web tsc 0 (fixes main red at auth/fake.ts(207)), eslint 0, check-diff OK 6 files |  |
 | T-260 | On-call swap notices, swap expiry and janitor wiring (coverage map package 3; T-262 and T-327 folded in): the oncall_swap payload schema and texts (delivery in T-340), a worker sweep expires pending … | backend | T-060, T-245, T-058 | ⚙️ CONFIGURED | review ACCEPT with minors (m1 m2 m5 m6 fixed); worker unit 758, tsc 0, lint 0; oncall+janitor+notifier integration 25/25 on t260; worker.integration 6/6 on fresh t260c; check-diff ok |  |
 | T-261 | On-call contracts gaps (found during T-060): move the TODO descriptors of apps/api/src/modules/oncall/descriptors.ts into packages/contracts (timeline warnings, overrides list, vacations, layers.upda… | backend | T-060, T-158 | ⚙️ CONFIGURED | orchestrator: api oncall integration 38/38 on t261c/d; implementer: contracts 356, api unit 1374 (+1 load flake in ws/cluster.test.ts, 10/10 alone), openapi 55, eslint/typecheck contracts+api+web+ope… |  |
-| T-263 | Vacation calendar for on-call: dated member absences, timeline, worker resolver and simulation | backend | T-060 | 🟡 IN_PROGRESS |  | Deferred by the owner (Q-106, 2026-12-20): no vacation calendar for now |
 | T-264 | Notifier text per recipient language (found during T-245): render.ts has one Russian-only HEAD/TAIL table and MessageFacts carries no locale; pick ru/en per recipient from users.locale (company defau… | backend | T-245 | ⚙️ CONFIGURED |  |  |
 | T-265 | Core function for releasing an absorbed incident (found during T-233): export from packages/core/src/incidents the rule the API rebuilt in apps/api/src/modules/incidents/release.ts (decideRelease), a… | backend | T-233 | ⚙️ CONFIGURED | API integration incidents on dozor_t265a/b 51/51 and core tests green (orchestrator run), core 1186, api 1430, lint/typecheck 0, 13 mutants killed, gate GREEN, check-diff OK 6 files |  |
 | T-266 | Agent gateway memory bound follow-ups (found during the T-218 review round 3): re-evaluate every session's global pause in registry add/remove while overloaded, cap connections per process (tied to t… | backend | T-218 | ⚙️ CONFIGURED | merge 1cce1f4; api unit 721/721, tsc only the known services/copy.ts(131) from main, eslint 0, agents integration 13/13, check-diff OK 5 files |  |
@@ -276,12 +275,12 @@
 | T-503 | OWNER: Firebase (FCM) for Android push (T-497) | owner |  | ⬜ TODO |  |  |
 | T-504 | OWNER: Apple Push (APNs) for iOS push and Live Activity (T-497, needs a Mac and an Apple Developer account) | owner |  | ⬜ TODO |  |  |
 | T-505 | OWNER: switch on shift reminders and SLO burn alerts in production (T-497, no credentials needed) | owner |  | ⬜ TODO |  |  |
-| T-506 | [DZ-01] Web: the way back from settings ("Назад в Dozor"), three groups in the settings menu, a list of sections on a phone (mockup Z4). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-506 | [DZ-01] Web: the way back from settings ("Назад в Dozor"), three groups in the settings menu, a list of sections on a phone (mockup Z4). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | frontend |  | 🔍 IN_REVIEW |  |  |
 | T-507 | [DZ-02] API: public_url of a status page and a check whether its address is free. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | ⬜ TODO |  |  |
 | T-508 | [DZ-03] Web: create a status page with a visible link, copy and open it, editor in plain words (mockups Z2, Z3). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | frontend | T-507 | ⬜ TODO |  |  |
 | T-509 | [DZ-04] Web: remove the integration switches of G4 that do nothing (closes Q-122). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | frontend |  | ⬜ TODO |  |  |
 | T-510 | [DZ-05] Site: the new landing in Russian and English with the live phone and animations (mockups landing 2). Spec: design_handoffs/design_handoff_dozor/LANDING.md | frontend |  | 🟡 IN_PROGRESS |  |  |
-| T-511 | [DZ-06] Site: privacy policy and terms pages in Russian and English, footer links (draft W3). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend | T-510 | ⬜ TODO |  |  |
+| T-511 | [DZ-06] Site: privacy policy and terms pages in Russian and English, footer links (draft W3). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-512 | [DZ-07] Web: red for failures and yellow for degradation instead of the brand accent (mockup U9). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend |  | ⬜ TODO |  |  |
 | T-513 | [DZ-08] Mobile: the same status colours on iOS and Android. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | mobile | T-512 | ⬜ TODO |  |  |
 | T-514 | [DZ-09] API: connect a Telegram group without typing a chat id, tests through the shared bot. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | ⬜ TODO |  |  |
@@ -299,6 +298,9 @@
 | T-526 | [DZ-21] Web: move from an own monitoring by pasting an .env (mockup U6). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend | T-514 | ⬜ TODO |  |  |
 | T-527 | [DZ-22] Status: a friendly root of status.dozor.run. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend |  | ⬜ TODO |  |  |
 | T-528 | [DZ-23] Docs: the repository is public now. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | implementer |  | ⬜ TODO |  |  |
+| T-529 | Signup email hint you@company.ru -> company.io (found during T-510; owner package: no .ru zone in examples) | frontend |  | ⬜ TODO |  |  |
+| T-530 | All checks table scrolls horizontally on a phone (found during T-506 by Codex): apps/web/src/features/checks/checks.css:96 | frontend |  | ⬜ TODO |  |  |
+| T-531 | Cloud region label says Russia for the Frankfurt server (found during T-511 review): released images default DOZOR_REGIONS to ru (infra/prod/environment.example:18-19), so companies of dozor.run show… | backend |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -425,9 +427,8 @@
 | ID | Task | Agent | Depends on | Status | Evidence | Blocker |
 |---|---|---|---|---|---|---|
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
-| T-499 | Manage vacations in the on-call web calendar | codex |  | 🟡 IN_PROGRESS |  |  |
 
-Closed: 152 — `tasks.mjs render --scope all`
+Closed: 154 — `tasks.mjs render --scope all`
 
 ## Open questions
 

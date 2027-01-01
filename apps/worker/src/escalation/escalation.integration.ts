@@ -521,6 +521,19 @@ describe('on-call resolver against the stored schedules', () => {
       warnings: [],
       departed: [],
     });
+    // T-263: a calendar vacation of the one on call, from its first instant to its exclusive end: the admins are paged meanwhile.
+    const start = Date.now();
+    await app.tenant(c.orgId, ({ query }) =>
+      query('INSERT INTO oncall_vacations (org_id, id, user_id, starts_at, ends_at) VALUES ($1, $2, $3, $4, $5)', [c.orgId, uuidv7(), onCall, new Date(start), new Date(start + 60_000)]),
+    );
+    const at = (time: number) =>
+      app.tenant(c.orgId, ({ query }) => new OnCallResolver().resolve({ query, orgId: c.orgId }, { incidentId: id, audience: 'step0' }, time));
+    const userIds = (r: Awaited<ReturnType<typeof at>>): unknown[] =>
+      r.kind === 'people' ? r.recipients.map((p) => (p.type === 'user' ? [p.userId, p.fallback?.reason ?? null] : [p.type])) : [r.kind];
+    for (const time of [start, start + 59_999]) expect(userIds(await at(time))[0]).toEqual([owner, 'all_on_vacation']);
+    expect(userIds(await at(start + 60_000))).toEqual([[onCall, null]]);
+    expect(userIds(await at(start - 1))).toEqual([[onCall, null]]);
+    await app.tenant(c.orgId, ({ query }) => query('DELETE FROM oncall_vacations WHERE org_id = $1', [c.orgId]));
     const nobody = await resolve('escalation', 1);
     expect(nobody).toMatchObject({ kind: 'people', index: 1 });
     const paged = nobody.kind === 'people' ? nobody.recipients : [];

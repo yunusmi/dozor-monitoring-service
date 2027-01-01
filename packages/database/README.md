@@ -481,6 +481,7 @@ policies and columns; anything else is red, an undeclared SECURITY DEFINER funct
 | schedules | anchor_date (its weekday is handoff_dow, ISO 1..7), same_person_both_layers (false by default) | Q-32, Q-40 |
 | schedule_overrides | kind, swap_id (text), created_at; created_by NULL when the person leaves | core/oncall, Q-44 |
 | escalation_policies | version, repeat_pause_min (0 to 1440, 15 by default) | core/oncall, Q-19 |
+| not there | oncall_vacations (0004-26): one calendar per company, half-open instants [starts_at, ends_at), at most 731 days, the member FK drops a person's vacations when they leave; overlaps of one person refused by the API under the company lock | Q-106 resumed 2026-12-31, T-263 |
 | outbox | due_at, last_attempt_at, retry_delay_ms | core/notify |
 | environments | archived_at, index for the janitor | Q-65 |
 | check_rounds | the verdict is written once (trigger); the deadline sweep reads the keys (dozor_system) | core/incidents |

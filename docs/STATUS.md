@@ -1,5 +1,12 @@
 # Status
 
+## 2027-01-01 night | Production rc10
+Live v0.1.0-rc10 at e6ec1e95 (owner pushed; Release images 53170396264 passed). Backup dozor-20270101T170749Z.dump first; environment.rc9 kept on the server; pull, up, smoke passed; no migrations. Public release /opt/dozor-public/releases/e6ec1e95 (docs and demo rebuilt, get copied), previous 5cfadfc4 kept.
+In rc10: T-501 full demo + T-532, T-509 dead G4 switches removed, T-541 one Settings item and new README screenshot, T-529 company.io examples, T-534 docs legal links, T-527 status root page, T-543 legal precision, T-544 admin dead code; harness: guard.remoteShellMain (main session may ssh, subagents never).
+T-533 done outside the release: server-infra d3152a9 mirrors /opt/dozor/infra/prod/backups to the private R2 bucket (db-backups/dozor, 14 days), restore rehearsed. server-infra on GitHub lags the server by this commit (server has no deploy key).
+In flight: T-539 error pages (agent). Codex (after its limit, 2027-01-02): T-507, T-517. Waiting for the owner: T-545 Metrica counter ID, R2 bucket region (privacy text), T-531 region decision, T-542 public GHCR images, T-502..T-505 credentials.
+Next: T-539 -> T-540, T-538.
+
 ## 2027-01-01 evening | Production rc9
 Live v0.1.0-rc9 at 5cfadfc4 (owner pushed; Release images 53159953610 passed). rc8 (T-535 landing copy, T-536 tone) went out earlier the same day. Backup dozor-20270101T153816Z.dump first; pull, up, smoke passed; no migrations. Public release /opt/dozor-public/releases/5cfadfc4 (new docs and demo, get copied), previous ba2e8fa1 kept.
 In rc9: T-537 opening loader (not skippable, owner decision; site, docs, panel, status, demo), T-530 checks table on a phone, T-528 public-repo docs and SECURITY.md (reports to contact@dozor.run until GitHub private reporting is on). Loader markup checked live on dozor.run, docs, demo and app; none on get.dozor.run and the API.

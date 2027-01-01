@@ -9858,21 +9858,32 @@
         "apps/api/src/app/idempotency.test.ts",
         "apps/api/src/app/fixtures/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "Owner resumed Q-106 on 2026-12-31. Authorized management, org isolation, precise time boundaries and deterministic coverage",
         "reversible migration",
         "timeline, worker resolver and simulate skip a member on vacation",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "api oncall unit 60/60, worker 771, oncall.integration 58/58, migration 0004-26 up/down/up 7/7, ops+rls 827/827, gate GREEN (turbo api/contracts/core/database/worker)"
+      ],
+      "review": "reviewer r1 APPROVE with conditions; conditions fixed in e70d6e3a, capacity 9000/10000 in 33e420af (owner approved)",
       "blockers": [
         "Deferred by the owner (Q-106, 2026-12-20): no vacation calendar for now"
       ],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2026-12-31T10:53:35.451Z"
+      "claimedAt": "2026-12-31T10:53:35.451Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate GREEN in the worktree before merge",
+        "review": "reviewer r1 APPROVE with conditions; conditions fixed in e70d6e3a, capacity 9000/10000 in 33e420af (owner approved)",
+        "skipped": [
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2027-01-01T10:01:38.296Z"
+      }
     },
     {
       "id": "T-264",

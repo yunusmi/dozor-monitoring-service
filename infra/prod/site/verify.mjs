@@ -10,12 +10,14 @@ const LANDING_PAGES = ['', 'privacy', 'terms'].flatMap((name) => ['', 'en'].map(
 const LEGAL = new Set(['privacy', 'terms']);
 // Besides pages, a host holds only the hashed assets and the shared root files that split.mjs lists.
 const SHARED_FILES = new Set(['favicon.ico', 'apple-touch-icon.png', 'og-image-1200x630.png']);
+// Root files only dozor.run serves (T-510: the author's photo)
+const LANDING_FILES = new Set(['yunus-ashyrov-600.jpg', 'yunus-ashyrov-600.webp']);
 let checked = 0;
 for (const host of hosts) {
   const dir = join(root, host);
   const files = readdirSync(dir, { recursive: true }).filter((p) => statSync(join(dir, p)).isFile());
   for (const file of files) {
-    assert.ok(file.endsWith('.html') || file.split(sep)[0] === '_astro' || SHARED_FILES.has(file), 'unexpected file on ' + host + ': ' + file);
+    assert.ok(file.endsWith('.html') || file.split(sep)[0] === '_astro' || SHARED_FILES.has(file) || (host === 'dozor.run' && LANDING_FILES.has(file)), 'unexpected file on ' + host + ': ' + file);
   }
   const pages = files.filter((p) => p.endsWith('.html'));
   assert.ok(pages.includes('index.html') && pages.includes(join('en', 'index.html')), host);

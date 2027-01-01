@@ -8,14 +8,16 @@
 // The scope of a mailer error is only a hint and decides nothing here (whoever chooses an address must not silence the others).
 // Notices (T-340: swap notices, digests, shift reminders, SLO burn alerts; source notice) are mailed the same way, with the plain built-in
 // text of notifier/oncall texts.ts in the recipient's language; an `unknown` result leaves no note (there is no incident).
-import { type BrandLang, brandedHtml, brandedTextHtml, textToHtml } from '@dozor/mailer/layout';
+import { type IncidentMailAudience, incidentMailWords, zoneOr } from '@dozor/core/notify';
+import { type BrandLang, brandedTextHtml, brandOrigin, type MailContent, mailText, renderMail } from '@dozor/mailer/layout';
 import { type Mailer, MailerError } from '@dozor/mailer/mailer';
 import { uuidv7 } from '@dozor/database/client';
+import { personErrorText } from '../../checks/result.ts';
 import { logRefusal, timelineWithEvent } from '../../incidents/realtime.ts';
 import type { Logger } from '../../logger.ts';
 import type { DeliveryOutcome, MessageHandler, TakenRow } from '../core/consumer.ts';
 import { emailAddresses } from '../core/audience.ts';
-import { loadChannel, loadContact, loadIncident, loadRoundPlace, loadTemplate, loadUserLocale } from '../core/load.ts';
+import { loadChannel, loadContact, loadIncident, loadRecipient, loadRoundPlace, loadTemplate } from '../core/load.ts';
 import { EMAIL_BODY_LIMIT, SCOPE_TIMEOUT_MS } from '../core/params.ts';
 import type { Delivery, Notice, Target } from '../core/payload.ts';
 import { emailTexts, type EmailTexts, type MessageFacts, textLocaleOf } from '../core/render.ts';
@@ -35,14 +37,81 @@ export interface EmailOptions {
   readonly brandOrigin?: string | null;
 }
 
+/** What an alert mail says besides the facts of its texts (T-557). */
+export interface AlertMailFacts {
+  readonly audience: IncidentMailAudience;
+  /** The incident the button opens; null: a page about no incident (round_invalid), no button. */
+  readonly incidentId: string | null;
+  readonly nowMs: number;
+  readonly resolvedAtMs: number | null;
+  readonly likelyCause: string | null;
+  readonly handledBy: string | null;
+  readonly alsoAffected: number;
+  /** The company's or the recipient's zone (see prepare). */
+  readonly timeZone: string;
+  /** A person (their settings link in the footer), not an address of a company channel. */
+  readonly person: boolean;
+}
+
+export interface AlertMail {
+  readonly subject: string;
+  readonly text: string;
+  readonly html?: string;
+}
+
+/** The link to the incident page on PUBLIC_URL; null without a usable origin or an incident. */
+export function incidentUrl(origin: string | null | undefined, incidentId: string | null): string | null {
+  const base = brandOrigin(origin);
+  return base === null || incidentId === null ? null : `${base}/incidents/${encodeURIComponent(incidentId)}`;
+}
+
 /**
- * The HTML part of an alert (T-485): the tenant's rendered template (sanitised by core renderTemplate, never loosened here) or else the
- * built-in text as paragraphs, inside the Dozor layout. Without a brand origin, or when the layout would pass the body limit of the mailer,
- * the tenant's HTML goes as it is (an alert is never lost to the layout) and a built-in text has no HTML part.
+ * The mail of an alert (T-557, mails/ down, warn, esc, up): the words of core incidentMailWords in the layout of @dozor/mailer/layout,
+ * with the button to the incident page in the HTML and its URL in the text part. A tenant template (sanitised by core renderTemplate,
+ * never loosened here) takes the place of the label, heading, reason and facts, with the same button and footer under it. Without
+ * PUBLIC_URL there is no link and no layout: a tenant template goes as its own HTML part (as before T-485), a built-in text as plain text;
+ * a layout larger than the body limit of the mailer does the same (an alert is never lost to the layout).
  */
-export function alertHtml(texts: EmailTexts, origin: string | null | undefined, lang: BrandLang): string | undefined {
-  const bodyHtml = texts.html ?? textToHtml(texts.text);
-  return brandedHtml({ origin, lang, title: texts.subject, bodyHtml, maxBytes: EMAIL_BODY_LIMIT }) ?? texts.html;
+export function alertMail(texts: EmailTexts, facts: MessageFacts, mail: AlertMailFacts, origin: string | null | undefined): AlertMail {
+  const lang: BrandLang = textLocaleOf(facts.locale);
+  const url = incidentUrl(origin, mail.incidentId);
+  const base = brandOrigin(origin);
+  const words = incidentMailWords({
+    event: facts.event,
+    locale: facts.locale,
+    audience: mail.audience,
+    title: facts.title,
+    serviceName: facts.serviceName,
+    envName: facts.envName,
+    incidentNumber: facts.incidentNumber,
+    startedAtMs: facts.startedAtMs,
+    resolvedAtMs: mail.resolvedAtMs,
+    nowMs: mail.nowMs,
+    timeZone: mail.timeZone,
+    reason: personErrorText(facts.checkError ?? null, facts.checkKind ?? null, facts.locale),
+    likelyCause: mail.likelyCause,
+    handledBy: mail.handledBy,
+    alsoAffected: mail.alsoAffected,
+    hasLink: url !== null,
+  });
+  const content: MailContent = {
+    lang,
+    subject: words.subject,
+    preheader: words.preheader,
+    badge: words.badge,
+    heading: words.heading,
+    lead: words.lead,
+    facts: words.facts,
+    button: words.button === null ? null : { label: words.button, href: url },
+    note: words.note,
+    footer: [words.footer],
+    footerLinks: mail.person && base !== null ? [{ label: words.settings, href: `${base}/profile` }] : [],
+  };
+  const text = mailText(content);
+  const tenant = texts.html;
+  const layout = tenant === undefined ? content : { ...content, badge: null, heading: null, lead: [], facts: [], bodyHtml: tenant };
+  const html = renderMail(layout, { origin, maxBytes: EMAIL_BODY_LIMIT }) ?? tenant;
+  return { subject: words.subject, text, ...(html === undefined ? {} : { html }) };
 }
 
 const DOMAIN = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,120}[A-Za-z0-9])?$/;
@@ -61,7 +130,9 @@ export function mailOutcome(error: unknown): Exclude<DeliveryOutcome, { kind: 's
   return { kind: 'retry', reason };
 }
 
-type Prepared = { readonly status: 'send'; readonly to: string; readonly texts: EmailTexts; readonly lang: BrandLang } | { readonly status: 'cancel'; readonly reason: string };
+type Prepared =
+  | { readonly status: 'send'; readonly to: string; readonly texts: EmailTexts; readonly facts: MessageFacts; readonly mail: AlertMailFacts }
+  | { readonly status: 'cancel'; readonly reason: string };
 
 /** What a notice mail needs: the address and the plain text. */
 type PreparedNotice = { readonly status: 'send'; readonly to: string; readonly subject: string; readonly text: string } | { readonly status: 'cancel'; readonly reason: string };
@@ -79,18 +150,18 @@ export class EmailSender implements MessageHandler {
     if (message.kind === 'notice' && message.payload.channel === 'email') return this.#notice(row, message.payload, signal);
     if (message.kind !== 'delivery' || message.payload.channel !== 'email') return { kind: 'failed', reason: 'not_an_email' };
     const delivery = message.payload;
-    const prepared = await this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) => prepare(query, row.orgId, delivery));
+    const prepared = await this.#o.app.tenant(row.orgId, { timeoutMs: SCOPE_TIMEOUT_MS }, ({ query }) => prepare(query, row.orgId, delivery, row.nowMs));
     if (prepared.status === 'cancel') return { kind: 'cancelled', reason: prepared.reason };
     const where = { orgId: row.orgId, outboxId: row.id };
     if (prepared.texts.problems.length > 0) this.#o.logger.warn('notifier.render_problems', { ...where, problems: prepared.texts.problems });
-    const html = alertHtml(prepared.texts, this.#o.brandOrigin, prepared.lang);
+    const mail = alertMail(prepared.texts, prepared.facts, prepared.mail, this.#o.brandOrigin);
     try {
       await this.#o.mailer.send(
         {
           to: prepared.to,
-          subject: prepared.texts.subject,
-          text: prepared.texts.text,
-          ...(html === undefined ? {} : { html }),
+          subject: mail.subject,
+          text: mail.text,
+          ...(mail.html === undefined ? {} : { html: mail.html }),
           messageId: messageIdOf(row.id, this.#o.messageIdDomain),
           kind: 'notification',
         },
@@ -171,16 +242,34 @@ async function address(query: Query, orgId: string, target: Target): Promise<str
   return emailAddresses(channel.config).addresses.includes(target.address) ? target.address : null;
 }
 
-async function prepare(query: Query, orgId: string, delivery: Delivery): Promise<Prepared> {
+/** Why the recipient gets an alert mail (the footer of T-557): an address of a company channel, or the audience of the message. */
+export function mailAudienceOf(delivery: Delivery): IncidentMailAudience {
+  if (delivery.target.type === 'channel') return 'channel';
+  const { subject } = delivery;
+  if (subject.type === 'round_invalid' || subject.audience === 'admins') return 'admins';
+  if (subject.audience === 'escalation') return 'escalation';
+  if (subject.audience === 'recovery') return 'recovery';
+  return 'on_call';
+}
+
+async function prepare(query: Query, orgId: string, delivery: Delivery, nowMs: number): Promise<Prepared> {
   const to = await address(query, orgId, delivery.target);
   if (to === null) return { status: 'cancel', reason: 'recipient_gone' };
   const timeZone = await orgTimeZone(query, orgId);
   const { subject } = delivery;
   let about: Omit<MessageFacts, 'timeZone' | 'locale'>;
+  let extra: Pick<AlertMailFacts, 'incidentId' | 'resolvedAtMs' | 'likelyCause' | 'handledBy' | 'alsoAffected'>;
   if (subject.type === 'incident') {
     const incident = await loadIncident(query, orgId, subject.incidentId);
     if (incident === null) return { status: 'cancel', reason: 'incident_gone' };
     if (delivery.cancelOnAck && incident.status !== 'triggered') return { status: 'cancel', reason: `incident_${incident.status}` };
+    extra = {
+      incidentId: incident.id === '' ? subject.incidentId : incident.id,
+      resolvedAtMs: incident.resolvedAtMs,
+      likelyCause: incident.causeName,
+      handledBy: incident.ackedByName,
+      alsoAffected: incident.groupedCount,
+    };
     about = {
       event: delivery.event,
       incidentNumber: Number.isSafeInteger(incident.number) ? incident.number : null,
@@ -195,6 +284,7 @@ async function prepare(query: Query, orgId: string, delivery: Delivery): Promise
     };
   } else {
     const place = await loadRoundPlace(query, orgId, subject.checkId, subject.envId);
+    extra = { incidentId: null, resolvedAtMs: null, likelyCause: null, handledBy: null, alsoAffected: 0 };
     about = {
       event: 'round_invalid',
       incidentNumber: null,
@@ -207,9 +297,19 @@ async function prepare(query: Query, orgId: string, delivery: Delivery): Promise
   }
   // Only a person has a language; a company channel (an address list) has none and stays Russian. Read once the delivery is known to go
   // out (after the acknowledgement check), for both branches alike (T-326).
-  const locale = delivery.target.type === 'contact' ? await loadUserLocale(query, orgId, delivery.target.userId) : undefined;
+  // T-557: the times of the mail in the zone of the person; an address of a company channel (and a person without a known zone) reads
+  // them in the zone of the company. A tenant template keeps the zone of the company, as before.
+  const recipient = delivery.target.type === 'contact' ? await loadRecipient(query, orgId, delivery.target.userId) : null;
+  const locale = recipient === null ? undefined : recipient.locale;
   const facts: MessageFacts = { ...about, timeZone, locale };
   // the pages with a built-in text only never read a tenant template
   const template = delivery.event === 'round_invalid' || delivery.event === 'escalation_invalid' ? null : await loadTemplate(query, orgId, delivery.event, 'email');
-  return { status: 'send', to, texts: emailTexts(facts, template), lang: textLocaleOf(locale) };
+  const mail: AlertMailFacts = {
+    ...extra,
+    audience: mailAudienceOf(delivery),
+    nowMs,
+    timeZone: zoneOr(recipient?.timeZone, timeZone),
+    person: recipient !== null,
+  };
+  return { status: 'send', to, texts: emailTexts(facts, template), facts, mail };
 }

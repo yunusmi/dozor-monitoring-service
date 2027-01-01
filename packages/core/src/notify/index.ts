@@ -10,3 +10,5 @@ export * from './digest.ts';
 export * from './email.ts';
 export * from './builtin.ts';
 export * from './sample.ts';
+export * from './when.ts';
+export * from './incident-mail.ts';

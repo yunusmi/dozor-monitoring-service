@@ -21289,7 +21289,7 @@
         "apps/api/src/modules/alerting/channel-test.ts",
         "apps/api/src/modules/alerting/channel-test.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "an incident email has a working link in the HTML and in the text part",
         "the reason and the time in the zone of the recipient are in the email",

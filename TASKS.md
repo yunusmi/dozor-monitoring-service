@@ -305,7 +305,7 @@
 | T-554 | [DZ-38] Web: services list with broken ones first, the service page with six tabs, one field to add a service, shared hints. Spec: design_handoffs/dozor-next/SERVICES.md | frontend | T-552, T-553 | ⬜ TODO |  |  |
 | T-555 | [DZ-39] Where a failure is seen from: the last results per location with a verdict in words. Spec: design_handoffs/dozor-next/CAUSE.md | frontend | T-546, T-550, T-554 | ⬜ TODO |  |  |
 | T-556 | [DZ-40] Outage rehearsal and an incident that shows its cause first. Spec: design_handoffs/dozor-next/CAUSE.md | frontend | T-547, T-554, T-555 | ⬜ TODO |  |  |
-| T-557 | [DZ-41] Emails: one layout, the reason, the local time and a link to the incident. Spec: design_handoffs/dozor-next/MESSAGES.md | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-557 | [DZ-41] Emails: one layout, the reason, the local time and a link to the incident. Spec: design_handoffs/dozor-next/MESSAGES.md | backend |  | 🔍 IN_REVIEW |  |  |
 | T-558 | [DZ-42] Telegram: the reason in the message, all messages of an incident are updated after Take it and after recovery. Spec: design_handoffs/dozor-next/MESSAGES.md | backend | T-557 | ⬜ TODO |  |  |
 | T-559 | [DZ-43] Web: a card about a new critical incident on any page, a one time offer to turn on browser notifications. Spec: design_handoffs/dozor-next/MESSAGES.md | frontend |  | ⬜ TODO |  |  |
 | T-560 | [DZ-30] Part 2 (found during T-546): the API, panel, onboarding, import and Terraform take the installation list of working locations; new checks default to all working locations; saving a check with… | backend | T-546, T-517 | ⬜ TODO |  |  |

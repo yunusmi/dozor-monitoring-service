@@ -7,6 +7,14 @@ T-533 done outside the release: server-infra d3152a9 mirrors /opt/dozor/infra/pr
 In flight: T-539 error pages (agent). Codex (after its limit, 2027-01-02): T-507, T-517. Waiting for the owner: T-545 Metrica counter ID, R2 bucket region (privacy text), T-531 region decision, T-542 public GHCR images, T-502..T-505 credentials.
 Next: T-539 -> T-540, T-538.
 
+Package dozor-next (design_handoffs/dozor-next, checked against e6ec1e95; only status docs changed since) added T-546..T-559 = DZ-30..DZ-43:
+- Wave 1 (P0, alert correctness): T-546 DZ-30 checks never wait for hel/msk (no probe there; default checks ['fra','hel'] delay alerts and never close incidents), then T-547 DZ-31 one alert for one cause (wait up to 60 s for a dependency).
+- Wave 2: T-557 DZ-41 emails -> T-558 DZ-42 Telegram; T-559 DZ-43 panel card; T-548 DZ-32 agent for everyone (audit old agent/chart versions, then owner makes packages public; agent.sh one command, --build from source, --no-docker systemd, amd64+arm64, first non-rc agent tag by the owner).
+- Wave 3: T-552 DZ-36 check form (after T-546), T-553 DZ-37 services API -> T-554 DZ-38 services web, T-549 DZ-33 agents API (after T-548) -> T-550 DZ-34 agents web.
+- Wave 4: T-551 DZ-35 loader ending; T-555 DZ-39 where a failure is seen from; T-556 DZ-40 rehearsal and cause.
+Overlaps with open work: T-546 and T-549 touch files of T-517 (Codex, in progress): start after T-517 merges, engine part of T-546 can go first. T-551 and T-545 both touch apps/site layouts: one after the other. T-557/T-558 vs T-514/T-313 (notifier): in turn. T-554 after T-512; T-556 after T-523; T-559 not next to T-524.
+Owner actions from the package: make dozor-agent and charts/dozor-agent public after the T-548 audit (T-542); say yes to the production migration of old hel/msk checks (T-546); tag the first agent release without -rc.
+
 ## 2027-01-01 evening | Production rc9
 Live v0.1.0-rc9 at 5cfadfc4 (owner pushed; Release images 53159953610 passed). rc8 (T-535 landing copy, T-536 tone) went out earlier the same day. Backup dozor-20270101T153816Z.dump first; pull, up, smoke passed; no migrations. Public release /opt/dozor-public/releases/5cfadfc4 (new docs and demo, get copied), previous ba2e8fa1 kept.
 In rc9: T-537 opening loader (not skippable, owner decision; site, docs, panel, status, demo), T-530 checks table on a phone, T-528 public-repo docs and SECURITY.md (reports to contact@dozor.run until GitHub private reporting is on). Loader markup checked live on dozor.run, docs, demo and app; none on get.dozor.run and the API.

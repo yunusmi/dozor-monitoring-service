@@ -301,6 +301,7 @@
 | T-528 | [DZ-23] Docs: the repository is public now. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | implementer |  | ⬜ TODO |  |  |
 | T-529 | Signup email hint you@company.ru -> company.io (found during T-510; owner package: no .ru zone in examples) | frontend |  | ⬜ TODO |  |  |
 | T-530 | All checks table scrolls horizontally on a phone (found during T-506 by Codex): apps/web/src/features/checks/checks.css:96 | frontend |  | ⬜ TODO |  |  |
+| T-531 | Cloud region label says Russia for the Frankfurt server (found during T-511 review): released images default DOZOR_REGIONS to ru (infra/prod/environment.example:18-19), so companies of dozor.run show… | backend |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

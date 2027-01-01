@@ -20136,6 +20136,32 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-531",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Cloud region label says Russia for the Frankfurt server (found during T-511 review): released images default DOZOR_REGIONS to ru (infra/prod/environment.example:18-19), so companies of dozor.run show region 'Россия' / operator panel 'РФ · Москва' and the AI summary would route to YandexGPT",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/prod/environment.example",
+        "infra/prod/regions"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the dozor.run cloud shows its real location (Germany, Frankfurt) for new and existing companies",
+        "decide with the owner whether to rebuild images with an eu region and migrate org.region of existing companies (production migration needs the owner's yes)",
+        "AI provider routing follows the real region",
+        "self-hosted defaults documented"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

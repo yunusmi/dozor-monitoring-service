@@ -120,7 +120,7 @@ describe('limited environment scope', () => {
 
   it('opening the page by its address is refused for the limited admin', async () => {
     await renderApp({ width: 1440, path: '/settings/environments', fake: { snapshot: limited } });
-    expect(await screen.findByText('Нет доступа')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Нет доступа' })).toBeTruthy();
   });
 });
 
@@ -292,7 +292,7 @@ describe('sign-in and sign-out cycle', () => {
     cleanup();
     const previous = setErrorSink(() => undefined);
     await renderApp({ width: 1440, path: '/welcome', fake: { error: new Error('down') } });
-    expect(await screen.findByText('Не удалось загрузить данные аккаунта')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Что-то сломалось у нас' })).toBeTruthy();
     expect(screen.queryByText('Нет доступа')).toBeNull();
     setErrorSink(previous);
   });

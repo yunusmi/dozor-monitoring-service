@@ -443,7 +443,8 @@ describe('empty, loading and error', () => {
 
   it('a missing incident gets the not-found screen', async () => {
     await mount({ fail: (a) => (a === 'context' ? new ApiError({ code: 'not_found', status: 404, message: 'x' }) : null) });
-    expect(await screen.findByRole('heading', { level: 2, name: 'Такого инцидента нет или у вас нет доступа' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Такого инцидента нет' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'К инцидентам' })).toBeTruthy();
     expect(screen.queryByRole('heading', { level: 1, name: 'Постмортем' })).toBeNull();
   });
 

@@ -138,11 +138,11 @@ describe('a switch whose navigation is slow or fails', () => {
     act(() => { vi.advanceTimersByTime(1_500); });
     expect(screen.getByText('Загрузка идёт дольше обычного.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Повторить' })).toBeTruthy();
-    expect(screen.queryByText('Что-то пошло не так')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Что-то сломалось у нас' })).toBeNull();
     expect(screen.queryByTestId('entity')).toBeNull();
     // 60 more seconds: still no error screen, the navigation is still running
     act(() => { vi.advanceTimersByTime(60_000); });
-    expect(screen.queryByText('Что-то пошло не так')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Что-то сломалось у нас' })).toBeNull();
     // it arrives: the new scope opens
     vi.useRealTimers();
     await act(async () => { arrive(); await Promise.resolve(); });
@@ -167,7 +167,7 @@ describe('a switch whose navigation is slow or fails', () => {
       // retry while the first attempt still runs: the first is superseded
       vi.useRealTimers();
       fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
-      expect(await screen.findByText('Что-то пошло не так')).toBeTruthy();
+      expect(await screen.findByRole('heading', { name: 'Что-то сломалось у нас' })).toBeTruthy();
       expect(reported.filter((e) => e instanceof Error && e.message === 'second attempt failed')).toHaveLength(1);
       // the superseded attempt fails afterwards: nobody is told
       await act(async () => { failLate(new Error('first attempt failed')); await Promise.resolve(); });
@@ -184,7 +184,7 @@ describe('a switch whose navigation is slow or fails', () => {
 describe('the signed-out screen', () => {
   it('offers sign-in when the app has a sign-in route that the guard was told not to use', async () => {
     const { app } = await renderApp({ width: 1440, path: '/incidents', fake: { signedOut: true }, boot: { loginPath: null } });
-    expect(await screen.findByText('Нужно войти')).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Войдите ещё раз' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Войти' }));
     await waitFor(() => { expect(app.router.state.location.pathname).toBe('/login'); });
     // F3: the page the user was on comes back after sign-in
@@ -199,9 +199,20 @@ describe('the signed-out screen', () => {
   });
 
   // the return address is read from the address bar, i.e. from an attacker's link: it must never become `next`
+  // CHANGED (T-539, was: the signed-out screen with "Войти"): the router reads such an address as an unknown path of this origin, and a
+  // guest at an unknown address gets the 404 page, not the sign-in (ERRORS.md): nothing is offered, so nothing can carry it
   it.each([
-    ['protocol-relative', '//evil.test/x', '/evil.test/x'],
-    ['slash, backslash', '/\\evil.test', '/evil.test'],
+    ['protocol-relative', '//evil.test/x'],
+    ['slash, backslash', '/\\evil.test'],
+  ])('a foreign-looking address (%s) is a 404 for a guest, with no way to sign in through it', async (_name, path) => {
+    await renderApp({ width: 1440, path, fake: { signedOut: true }, boot: { loginPath: null } });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Такой страницы нет' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Войти' })).toBeNull();
+    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(window.location.hostname).not.toBe('evil.test');
+  });
+
+  it.each([
     ['the sign-in page itself (a loop)', '/login', undefined],
   ])('carries no foreign return address for %s', async (_name, path, expected) => {
     const { app } = await renderApp({ width: 1440, path, fake: { signedOut: true }, boot: { loginPath: null } });

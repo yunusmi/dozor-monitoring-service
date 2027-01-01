@@ -1,5 +1,6 @@
 import { retryDelaySeconds } from '@dozor/ui/error-page';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { addFailedCheck, failedChecksOf, forgetFailedChecks } from './failedChecks';
 
 /** Seconds left until `deadline` (ms), ticking once a second; 0 once it passed. */
 function useSecondsUntil(deadline: number | null): number {
@@ -25,20 +26,24 @@ export function useWait(seconds: number): { left: number; ready: boolean } {
 /**
  * 503 and maintenance: the page checks by itself every 10 s, and every 30 s after five failures (ERRORS.md). `check` runs the attempt;
  * the page goes away when it succeeds (the caller renders something else), so every attempt that finds the page still here counts as a
- * failure. "Check now" runs one at once and starts the wait again.
+ * failure. "Check now" runs one at once and starts the wait again. `key` (the address) keeps the count across mounts of the page;
+ * without it the count lives as long as this component.
  */
-export function useAutoRetry(check: () => void, enabled = true): { left: number; checkNow: () => void } {
-  const failures = useRef(0);
-  const [deadline, setDeadline] = useState<number | null>(() => (enabled ? Date.now() + retryDelaySeconds(0) * 1000 : null));
+export function useAutoRetry(check: () => void, enabled = true, key?: string): { left: number; checkNow: () => void } {
+  const own = useRef<string | null>(null);
+  own.current ??= `own:${String(Math.random())}`;
+  const id = key ?? own.current;
+  useEffect(() => () => { if (key === undefined && own.current !== null) forgetFailedChecks(own.current); }, [key]);
+  const [deadline, setDeadline] = useState<number | null>(() => (enabled ? Date.now() + retryDelaySeconds(failedChecksOf(id)) * 1000 : null));
   const left = useSecondsUntil(deadline);
   const latest = useRef(check);
   latest.current = check;
 
   const attempt = useCallback(() => {
+    const failures = addFailedCheck(id);
+    setDeadline(Date.now() + retryDelaySeconds(failures) * 1000);
     latest.current();
-    failures.current += 1;
-    setDeadline(Date.now() + retryDelaySeconds(failures.current) * 1000);
-  }, []);
+  }, [id]);
 
   useEffect(() => {
     if (enabled && deadline !== null && left === 0 && Date.now() >= deadline) attempt();

@@ -12,6 +12,7 @@ import { EMPTY_KINDS, ListEmpty, type EmptyKind } from './ListEmpty';
 import { messages } from './messages';
 import { guardImport, hasUnsavedForm, RELOAD_KEY, RELOAD_WINDOW_MS, reloadOnce, resetReloadState, UpdateRequiredError } from './update';
 import { useAutoRetry } from './useCountdown';
+import { failedChecksOf } from './failedChecks';
 
 let online = true;
 function setOnline(value: boolean): void {
@@ -358,6 +359,48 @@ describe('X8 automatic checks', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('in the app: each failed check remounts the 503 page (router.invalidate), the failures still add up to 30 s after five, and a clean load forgets them', async () => {
+    const { createFakeBootstrap } = await import('../../app/session/fake');
+    const inner = createFakeBootstrap({ snapshot: snapshotWithRole('owner') });
+    let loads = 0;
+    let failing = true;
+    const bootstrap = {
+      load: (signal: AbortSignal) => { loads += 1; return failing ? Promise.reject(new ApiError({ code: 'unavailable', status: 503, message: 'x' })) : inner.load(signal); },
+      loadOnCall: (...args: Parameters<typeof inner.loadOnCall>) => inner.loadOnCall(...args),
+    };
+    const heading = (): HTMLElement => screen.getByRole('heading', { name: 'Dozor сейчас не отвечает' });
+    // the clock of the page is fake from the start (its timers are made at mount); it still runs, so the app boots as usual
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'], shouldAdvanceTime: true });
+    try {
+      await renderApp({ path: '/incidents', boot: { bootstrap } });
+      expect(await screen.findByRole('heading', { level: 1, name: 'Dozor сейчас не отвечает' })).toBeTruthy();
+      expect(screen.getByText('Скорее всего, это ненадолго. Страница проверит сама через 0:10')).toBeTruthy();
+      for (let i = 1; i <= 5; i += 1) {
+        const before = heading();
+        const loaded = loads;
+        await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+        await vi.waitFor(() => { expect(loads).toBe(loaded + 1); });
+        // the errored match went pending and back: a new page, not the old one ticking on
+        await vi.waitFor(() => { expect(heading()).not.toBe(before); });
+      }
+      expect(screen.getByText('Скорее всего, это ненадолго. Страница проверит сама через 0:30')).toBeTruthy();
+      const loaded = loads;
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      expect(loads).toBe(loaded);
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      await vi.waitFor(() => { expect(loads).toBe(loaded + 1); });
+      expect(failedChecksOf('/incidents')).toBe(6);
+      // Dozor is back: the next check opens the page, and the address forgets its failures
+      failing = false;
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      await vi.waitFor(() => { expect(screen.queryByRole('heading', { name: 'Dozor сейчас не отвечает' })).toBeNull(); });
+      await vi.waitFor(() => { expect(failedChecksOf('/incidents')).toBe(0); });
+    } finally {
+      vi.useRealTimers();
+    }
+    takeUnexpectedErrors();
   });
 });
 

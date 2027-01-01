@@ -96,6 +96,7 @@ export default function ErrorScreenOf({ kind, entity = 'page', backTo, onRetry, 
   const online = useOnline();
   const inShell = useInShell();
   const signInHref = useSignInHref();
+  const href = useRouterState({ select: (s) => s.location.href });
   const [tried, setTried] = useState(false);
   const where = placement ?? (inShell ? 'panel' : 'screen');
   const level = headingLevel ?? (where === 'panel' ? 2 : 1);
@@ -115,7 +116,7 @@ export default function ErrorScreenOf({ kind, entity = 'page', backTo, onRetry, 
 
   // timers of the pages that wait (they run only for their kind: the hooks are cheap and idle otherwise)
   const wait = useWait(kind === 'rateLimited' ? (retryAfter ?? retryAfterOf(error)) : 0);
-  const auto = useAutoRetry(() => { if (navigator.onLine) retry(); }, kind === 'unavailable' || kind === 'maintenance');
+  const auto = useAutoRetry(() => { if (navigator.onLine) retry(); }, kind === 'unavailable' || kind === 'maintenance', href);
   useOnOnline(() => { if (kind === 'offline') retry(); });
 
   const pageKind: ErrorPageKind = kind === 'noCompany' ? 'forbidden' : kind;

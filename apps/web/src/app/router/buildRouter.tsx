@@ -9,6 +9,7 @@ import {
   type AnyRoute,
   type RouterHistory,
 } from '@tanstack/react-router';
+import { forgetFailedChecks } from '../../features/states/failedChecks';
 import { guardImport, hasUnsavedForm } from '../../features/states/update';
 import { appMessages } from '../i18n/app-messages';
 import type { AppServices } from '../services';
@@ -111,6 +112,10 @@ export function buildRouter({ services, history, loginPath }: BuildRouterOptions
     defaultErrorComponent: ({ error, reset }) => <ErrorPage error={error} reset={reset} />,
     defaultNotFoundComponent: NotFoundPage,
     scrollRestoration: true,
+  });
+  // the automatic checks of a 503 page count their failures per address across remounts; an address that loads clean forgets them
+  router.subscribe('onResolved', ({ toLocation }) => {
+    if (!router.state.matches.some((m) => m.status === 'error')) forgetFailedChecks(toLocation.href);
   });
   return router;
 }

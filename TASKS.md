@@ -279,7 +279,7 @@
 | T-508 | [DZ-03] Web: create a status page with a visible link, copy and open it, editor in plain words (mockups Z2, Z3). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | frontend | T-507 | ⬜ TODO |  |  |
 | T-509 | [DZ-04] Web: remove the integration switches of G4 that do nothing (closes Q-122). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | frontend |  | ⬜ TODO |  |  |
 | T-510 | [DZ-05] Site: the new landing in Russian and English with the live phone and animations (mockups landing 2). Spec: design_handoffs/design_handoff_dozor/LANDING.md | frontend |  | 🟡 IN_PROGRESS |  |  |
-| T-511 | [DZ-06] Site: privacy policy and terms pages in Russian and English, footer links (draft W3). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-511 | [DZ-06] Site: privacy policy and terms pages in Russian and English, footer links (draft W3). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend |  | 🔍 IN_REVIEW |  |  |
 | T-512 | [DZ-07] Web: red for failures and yellow for degradation instead of the brand accent (mockup U9). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend |  | ⬜ TODO |  |  |
 | T-513 | [DZ-08] Mobile: the same status colours on iOS and Android. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | mobile | T-512 | ⬜ TODO |  |  |
 | T-514 | [DZ-09] API: connect a Telegram group without typing a chat id, tests through the shared bot. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | ⬜ TODO |  |  |

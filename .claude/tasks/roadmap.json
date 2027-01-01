@@ -19626,7 +19626,7 @@
         "apps/site/src/i18n/legal.ts",
         "infra/prod/site/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every statement about retention, encryption and access is checked against the code",
         "self-hosted installs are named separately",

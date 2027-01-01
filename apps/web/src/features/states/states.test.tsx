@@ -84,7 +84,7 @@ describe('X7 empty states: the right next step per role', () => {
     await renderProbe(node, role('engineer', true));
     await screen.findByRole('heading', { name: 'Дежурства не настроены' });
     expect(screen.queryByRole('button', { name: 'Создать расписание' })).toBeNull();
-    expect(screen.getByText(/Создайте ротацию, чтобы будить только одного/)).toBeTruthy();
+    expect(screen.getByText(/Создайте ротацию, чтобы алерт получал тот, кто дежурит/)).toBeTruthy();
     cleanup();
 
     const create = vi.fn();

@@ -60,7 +60,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
           </div>
           <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px;">
             <div style="display:flex; gap:12px; align-items:flex-start; padding:14px 16px; border-radius:var(--radius-md); border:1px solid var(--color-accent-700);"><i class="ph ph-fire" style="font-size:20px; color:var(--color-accent);"></i><span style="display:flex; flex-direction:column; gap:3px;"><span style="font-size:13px;">Скорость сгорания ×6 за последний час</span><span style="font-size:12px; color:var(--color-neutral-400); line-height:1.45;">При таком темпе бюджет кончится через 2 дня. Алерт по burn rate отправлен дежурному.</span></span></div>
-            <div style="display:flex; flex-direction:column; gap:8px; padding:14px 16px; border-radius:var(--radius-md); background:var(--color-surface); font-size:13px;"><span class="card-kicker">Алерты по burn rate</span><span style="display:flex; justify-content:space-between;"><span>×14 за 1 ч</span><span style="color:var(--color-neutral-400);">Critical · будить</span></span><span style="display:flex; justify-content:space-between;"><span>×6 за 6 ч</span><span style="color:var(--color-neutral-400);">Critical</span></span><span style="display:flex; justify-content:space-between;"><span>×1 за 3 дня</span><span style="color:var(--color-neutral-400);">Warning · в дайджест</span></span></div>
+            <div style="display:flex; flex-direction:column; gap:8px; padding:14px 16px; border-radius:var(--radius-md); background:var(--color-surface); font-size:13px;"><span class="card-kicker">Алерты по burn rate</span><span style="display:flex; justify-content:space-between;"><span>×14 за 1 ч</span><span style="color:var(--color-neutral-400);">Critical · сразу</span></span><span style="display:flex; justify-content:space-between;"><span>×6 за 6 ч</span><span style="color:var(--color-neutral-400);">Critical</span></span><span style="display:flex; justify-content:space-between;"><span>×1 за 3 дня</span><span style="color:var(--color-neutral-400);">Warning · в дайджест</span></span></div>
           </div>
         </div>
       </div>
@@ -169,7 +169,7 @@ class Component extends DCLogic {
       aiActions: [{ icon: 'ph-arrow-counter-clockwise', t: 'Откатить gateway до 1.4.1 — 2 мин через GitLab' }, { icon: 'ph-gauge', t: 'Поднять квоту FCM в Firebase Console' }, { icon: 'ph-broadcast', t: 'Сообщить на статус-странице: «Задержки push-уведомлений»' }],
       pmFacts: [{ l: 'Длительность', v: '22 мин' }, { l: 'Затронуто', v: '5 сервисов' }, { l: 'MTTA', v: '1:12' }, { l: 'SLO', v: '−18% бюджета' }],
       pmSections: [
-        { title: 'Что случилось', ai: 'inline-flex', text: 'В 14:02 Postgres перестал принимать подключения: закончились слоты max_connections после роста пула в external. Dozor сгруппировал 6 алертов в один инцидент и разбудил дежурную через 40 секунд.' },
+        { title: 'Что случилось', ai: 'inline-flex', text: 'В 14:02 Postgres перестал принимать подключения: закончились слоты max_connections после роста пула в external. Dozor сгруппировал 6 алертов в один инцидент и отправил алерт дежурной через 40 секунд.' },
         { title: 'Почему', ai: 'inline-flex', text: 'В релизе external 2.8 размер пула вырос с 10 до 50 на под, при 6 подах это 300 подключений при лимите 200. Нагрузочный тест не запускался.' },
         { title: 'Что сработало хорошо', ai: 'none', text: 'Группировка по зависимостям — один алерт вместо шести. Статус-страница обновилась автоматически через 2 минуты.' },
       ],
@@ -181,7 +181,7 @@ class Component extends DCLogic {
       pmTimeline: [{ t: '13:58', w: 'Деплой external 2.8' }, { t: '14:02', w: 'postgresql: connection refused' }, { t: '14:02', w: 'Сгруппировано 6 алертов' }, { t: '14:03', w: 'Аня К. подтвердила' }, { t: '14:04', w: 'Статус-страница: «Сбой входа»' }, { t: '14:19', w: 'Откат external до 2.7' }, { t: '14:24', w: 'Все проверки в норме, инцидент закрыт' }],
       callRules: [
         { label: 'Critical, если push не подтверждён за 2 мин', hint: 'основное правило', ...tog(true) },
-        { label: 'Ночью 00:00–08:00 звонить сразу', hint: 'для дежурного', ...tog(true) },
+        { label: 'Ночью 00:00–08:00 сразу со звуком', hint: 'для дежурного', ...tog(true) },
         { label: 'SMS как резерв при недоставке push', hint: '60 с', ...tog(true) },
         { label: 'Warning — никогда не звонить', hint: '', ...tog(true) },
       ],

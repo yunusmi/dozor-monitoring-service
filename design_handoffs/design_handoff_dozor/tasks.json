@@ -191,7 +191,7 @@
   },
   {
     "code": "DZ-10",
-    "title": "API: what happens tonight (who is woken, where, who is next) and a test of the whole chain",
+    "title": "API: who gets the alert, where and who is next, and a test of the whole chain",
     "agent": "backend",
     "priority": "P1",
     "deps": [],
@@ -273,7 +273,7 @@
     ],
     "acceptance": [
       "one pure function in core decides, tests over midnight and DST",
-      "scheduler, agent and engine respect the window, an old agent cannot wake anybody at night",
+      "scheduler, agent and engine respect the window, an old agent cannot cause an alert outside the window",
       "failures are not counted in a row across a closed window",
       "an open incident stays open when the window ends",
       "migration with a working down"
@@ -483,5 +483,161 @@
       "the decisions of 2026-12-31 are recorded"
     ],
     "doc": "TASKS_2026-12-31.md"
+  },
+  {
+    "code": "DZ-24",
+    "title": "Tone: Dozor sends an alert to the person on call instead of waking somebody (panel, apps, README)",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "apps/web/src/features/policies/messages.ts",
+      "apps/web/src/features/maintenance/messages.ts",
+      "apps/web/src/features/states/messages.ts",
+      "apps/ios/Core/Resources/**",
+      "apps/android/app/src/main/res/**",
+      "README.md"
+    ],
+    "acceptance": [
+      "every string of the table in TONE.md is replaced, ru and en",
+      "the wording about waking stays only where TONE.md allows it",
+      "identifiers, the database column wake and API names are not renamed",
+      "tests that check the texts are updated"
+    ],
+    "doc": "TONE.md"
+  },
+  {
+    "code": "DZ-27",
+    "title": "Site: the landing in main gets the new wording, an alert for the person on call at 14:12 instead of waking somebody at night",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [
+      "DZ-05"
+    ],
+    "owns": [
+      "apps/site/src/components/Landing.astro",
+      "apps/site/src/i18n/ru.ts",
+      "apps/site/src/i18n/en.ts"
+    ],
+    "acceptance": [
+      "every key of LANDING_UPDATE.md has the new text, ru and en",
+      "the new question about an outage at night is before the one about the stores",
+      "no 03:1x time is left on the landing",
+      "wrapping of the first heading is checked at 1280 and 390, ru and en",
+      "site tests and build pass"
+    ],
+    "doc": "LANDING_UPDATE.md"
+  },
+  {
+    "code": "DZ-25",
+    "title": "Opening loader on dozor.run, app, docs, status and demo: the pulse folds into the mark, its dot opens the page (mockup Y1-Y7)",
+    "agent": "frontend",
+    "priority": "P2",
+    "deps": [
+      "DZ-05",
+      "DZ-27"
+    ],
+    "owns": [
+      "packages/ui/src/loader/**",
+      "packages/ui/package.json",
+      "apps/web/index.html",
+      "apps/web/src/main.tsx",
+      "apps/site/src/layouts/Base.astro",
+      "apps/status/src/layouts/Base.astro",
+      "apps/status/src/middleware.ts",
+      "apps/site/src/components/Landing.astro"
+    ],
+    "acceptance": [
+      "the addresses, captions and durations match the table in LOADER.md, ru and en",
+      "once per visit; a click, tap, Esc or Enter skips it",
+      "a direct link to an incident has no minimum time: the screen opens as soon as it is loaded",
+      "no loader on get.dozor.run, or on a status page with an incident or maintenance; a customer's own domain follows the same rules as status.dozor.run",
+      "the status page still runs no script and its CSP is not loosened; the panel keeps exactly one inline script",
+      "with reduced motion or a blocked storage the page is never left covered",
+      "a failed start of the panel shows its error screen, not the loader",
+      "LCP and INP of the landing are measured before and after"
+    ],
+    "doc": "LOADER.md"
+  },
+  {
+    "code": "DZ-26",
+    "title": "Status page: one switch for the Dozor loader and the \"Powered by Dozor\" line, on by default (mockup Z3)",
+    "agent": "implementer",
+    "priority": "P2",
+    "deps": [
+      "DZ-02",
+      "DZ-03",
+      "DZ-25"
+    ],
+    "owns": [
+      "packages/database/**",
+      "packages/contracts/src/status-pages/**",
+      "apps/api/src/modules/status/**",
+      "apps/api/src/modules/public/**",
+      "apps/web/src/features/status/**",
+      "apps/status/src/**"
+    ],
+    "acceptance": [
+      "on by default, for existing pages too, on status.dozor.run and on a customer's own domain",
+      "off removes both the loader and the line in the footer",
+      "the status page reads the setting on the server and still runs no script; a missing field counts as on",
+      "changing it needs the right to manage status pages and is written to the audit log",
+      "the editor preview shows the result at once, texts ru and en from TEXTS.md",
+      "migration, contract, unit and integration tests"
+    ],
+    "doc": "LOADER.md"
+  },
+  {
+    "code": "DZ-28",
+    "title": "Web: ten branded error pages instead of the icon card, with the panel menu kept (mockups ER1-ER8)",
+    "agent": "frontend",
+    "priority": "P2",
+    "deps": [
+      "DZ-24"
+    ],
+    "owns": [
+      "packages/ui/src/error-page/**",
+      "packages/ui/package.json",
+      "apps/web/src/features/states/**",
+      "apps/web/src/app/router/**",
+      "apps/web/src/main.tsx"
+    ],
+    "acceptance": [
+      "every page of ERRORS.md in ru and en, dark and light, at 1280 and 390",
+      "an unknown address shows 404 to a guest too, not the sign-in form",
+      "503 retries by itself, 429 counts down from Retry-After, offline opens on the online event",
+      "a chunk that fails to load after a release reloads once and then shows the update page, never a loop",
+      "unsaved forms are not lost",
+      "reduced motion and keyboard focus checked"
+    ],
+    "doc": "ERRORS.md"
+  },
+  {
+    "code": "DZ-29",
+    "title": "Site, docs, status page and web server: the same branded error pages instead of bare nginx text (mockups ER2, ER3, ER5)",
+    "agent": "implementer",
+    "priority": "P2",
+    "deps": [
+      "DZ-28"
+    ],
+    "owns": [
+      "apps/site/src/pages/404.astro",
+      "apps/site/src/pages/en/404.astro",
+      "apps/status/src/pages/**",
+      "apps/status/src/components/**",
+      "infra/prod/shared/nginx/**",
+      "infra/prod/shared/Caddyfile",
+      "infra/prod/caddy/**",
+      "infra/prod/site/**"
+    ],
+    "acceptance": [
+      "dozor.run, docs, demo and status answer an unknown address with the branded page and the code 404",
+      "502, 503 and 504 show a self-contained page without scripts while the application is down, and keep their code",
+      "API, ws, agent, heartbeat and get.dozor.run answers do not change",
+      "both nginx and Caddy are covered",
+      "a customer domain with branding off shows no Dozor mark",
+      "smoke checks for the codes are added"
+    ],
+    "doc": "ERRORS.md"
   }
 ]

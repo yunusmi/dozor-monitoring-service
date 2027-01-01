@@ -1,5 +1,8 @@
 # Status
 
+## 2027-01-01 late | owner packages: tone, loader, status branding, error pages
+Taken in dozor-handoff-2027-01-01 and its addendum dozor-errors-2027-01-01 (copied over design_handoffs/design_handoff_dozor; no local edits there were lost; former client name scan clean). DZ-24 -> T-536 and DZ-27 -> T-535 were registered in 07cbc34c (T-535 already IN_PROGRESS, agent frontend, brief docs/handoff/codex-T-535.md). New: DZ-25 -> T-537 loader (after T-510, T-535), DZ-26 -> T-538 status branding (after T-507, T-508, T-537), DZ-28 -> T-539 panel error pages (after T-536), DZ-29 -> T-540 site/server error pages (after T-539). Not in one wave: T-539 with T-512 (packages/ui), T-537 with T-539 (apps/web/src/main.tsx), T-538 with T-540 (apps/status); T-536 and T-528 both change README.md. Decisions in docs/DECISIONS.md. No code yet.
+
 ## 2027-01-01 | Production rc7
 Live v0.1.0-rc7 at ba2e8fa1 (main pushed by the owner, Release images 53125960355 passed). Backup dozor-20270101T103214Z.dump taken first.
 compose.yml on the server replaced with the rc7 one (old kept as compose.yml.rc6; environment.rc6 is the pre-deploy copy of the environment file, same permissions, delete when rc7 is settled). Pull, up, smoke passed; migration 0004-26-oncall-vacations applied (owner yes).

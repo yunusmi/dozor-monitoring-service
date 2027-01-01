@@ -11,6 +11,7 @@
 <helmet>
 <link rel="stylesheet" href="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/styles.css">
 <link rel="stylesheet" href="dozor-theme.css">
+<link rel="stylesheet" href="dozor-loader.css">
 <script src="_ds/nocturne-9dc59047-549f-4088-9b1a-c0a6f91aa267/_ds_bundle.js"></script>
 <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
 <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/fill/style.css">
@@ -112,7 +113,7 @@ section[id]{scroll-margin-top:24px;}
   <!-- 1. HERO -->
   <header class="dz-wrap" style="padding-top:40px; padding-bottom:88px; display:flex; flex-wrap:wrap; gap:56px; align-items:center;">
     <div style="flex:999 1 480px; min-width:0; display:flex; flex-direction:column; gap:24px;">
-      <h1 style="margin:0; font-size:clamp(36px,5.2vw,66px); line-height:1.04; letter-spacing:-.028em; text-wrap:balance;">Wakes one person. Only when something is really broken</h1>
+      <h1 style="margin:0; font-size:clamp(36px,5.2vw,66px); line-height:1.04; letter-spacing:-.028em; text-wrap:balance;">Alerts the person on call. Only when something is really broken</h1>
       <p style="margin:0; font-size:18px; line-height:1.6; color:var(--color-neutral-300); max-width:540px; text-wrap:pretty;">Dozor checks your services, databases and queues, filters out false alarms and finds the root cause. The person on call gets one alert and takes the incident with a swipe. Try it on the phone, it works</p>
       <div style="display:flex; gap:12px; flex-wrap:wrap;">
         <a href="#start" class="btn btn-primary dz-cta" style="height:48px; padding:0 24px; font-size:15px;">First alert in 5 minutes</a>
@@ -128,8 +129,8 @@ section[id]{scroll-margin-top:24px;}
         <sc-if value="{{ isLock }}" hint-placeholder-val="{{ true }}">
           <div style="height:100%; display:flex; flex-direction:column; align-items:center; padding:74px 18px 26px; box-sizing:border-box; gap:6px;">
             <span style="font-size:15px; color:var(--color-neutral-300);">Friday, December 4</span>
-            <span style="font-size:76px; font-weight:300; letter-spacing:-.03em; line-height:1;">03:12</span>
-            <span style="margin-top:auto; display:flex; align-items:center; gap:7px; font-size:13px; color:var(--color-neutral-400);"><i class="ph ph-moon" aria-hidden="true"></i>Do Not Disturb</span>
+            <span style="font-size:76px; font-weight:300; letter-spacing:-.03em; line-height:1;">14:12</span>
+            <span style="margin-top:auto; display:flex; align-items:center; gap:7px; font-size:13px; color:var(--color-neutral-400);"><i class="ph ph-check-circle" aria-hidden="true"></i>All quiet</span>
           </div>
         </sc-if>
 
@@ -141,7 +142,7 @@ section[id]{scroll-margin-top:24px;}
             <div style="display:flex; align-items:flex-end; gap:3px; height:54px;" role="img" aria-label="/health responses: the latest checks failed">
               <sc-for list="{{ bars }}" as="b" hint-placeholder-count="28"><span style="flex:1; border-radius:2px; height:{{ b.h }}; background:{{ b.c }};"></span></sc-for>
             </div>
-            <div style="display:flex; justify-content:space-between; font-size:13px; color:var(--color-neutral-300);"><span>3 services affected</span><span>503 in 2 of 3 checks</span></div>
+            <div style="display:flex; justify-content:space-between; font-size:13px; color:var(--color-neutral-300);"><span>3 services affected</span><span>503 confirmed</span></div>
             <div style="margin-top:auto; display:flex; flex-direction:column; gap:10px;">
               <span style="text-align:center; font-size:13px; color:var(--color-neutral-300);">Goes to Jake in <span style="color:var(--color-text); font-variant-numeric:tabular-nums;">{{ escLabel }}</span></span>
               <div style="position:relative; height:62px; border-radius:31px; border:1px solid var(--color-danger); background:var(--color-danger-soft);">
@@ -158,7 +159,7 @@ section[id]{scroll-margin-top:24px;}
 
         <sc-if value="{{ isSnoozed }}" hint-placeholder-val="{{ false }}">
           <div style="height:100%; display:flex; flex-direction:column; padding:60px 20px 24px; box-sizing:border-box; gap:14px; animation:dzdrop .35s ease-out;">
-            <span style="display:flex; align-items:center; gap:8px; font-size:13px; color:var(--color-neutral-300);"><i class="ph ph-bell-slash" style="font-size:17px;" aria-hidden="true"></i>INC-147 · muted until 03:22</span>
+            <span style="display:flex; align-items:center; gap:8px; font-size:13px; color:var(--color-neutral-300);"><i class="ph ph-bell-slash" style="font-size:17px;" aria-hidden="true"></i>INC-147 · muted until 14:22</span>
             <span style="font-size:27px; font-weight:500; line-height:1.14; letter-spacing:-.015em;">We’ll leave you alone. The incident isn’t forgotten</span>
             <span style="font-size:14px; line-height:1.5; color:var(--color-neutral-300);">No repeat alerts on this phone. If nobody takes the incident in the meantime, it goes to Jake</span>
             <div style="margin:auto 0; display:flex; flex-direction:column; align-items:center; gap:12px;">
@@ -193,7 +194,7 @@ section[id]{scroll-margin-top:24px;}
         <sc-if value="{{ isAcked }}" hint-placeholder-val="{{ false }}">
           <div style="height:100%; display:flex; flex-direction:column; padding:60px 20px 24px; box-sizing:border-box; gap:16px; animation:dzdrop .35s ease-out;">
             <span style="font-size:13px; color:var(--color-neutral-300);">INC-147 · you’re leading</span>
-            <span style="font-size:24px; font-weight:500; line-height:1.18; letter-spacing:-.01em;">Taken in {{ mtta }}. Everyone else is asleep</span>
+            <span style="font-size:24px; font-weight:500; line-height:1.18; letter-spacing:-.01em;">Taken in {{ mtta }}. Nobody else was interrupted</span>
             <div style="display:flex; flex-direction:column; gap:14px; font-size:14px;">
               <sc-for list="{{ ackTimeline }}" as="t" hint-placeholder-count="4">
                 <div style="display:grid; grid-template-columns:42px 9px minmax(0,1fr); gap:9px; line-height:1.35;"><span style="color:var(--color-neutral-400); font-variant-numeric:tabular-nums;">{{ t.time }}</span><span style="width:8px; height:8px; margin-top:6px; border-radius:50%; background:{{ t.dot }};"></span><span>{{ t.title }}<br><span style="font-size:13px; color:var(--color-neutral-400);">{{ t.sub }}</span></span></div>
@@ -206,8 +207,8 @@ section[id]{scroll-margin-top:24px;}
         <sc-if value="{{ isResolved }}" hint-placeholder-val="{{ false }}">
           <div style="height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:40px 24px; box-sizing:border-box; gap:16px; text-align:center; animation:dzdrop .35s ease-out;">
             <span style="width:68px; height:68px; border-radius:50%; background:var(--color-accent-800); color:var(--color-accent-100); display:grid; place-items:center;"><i class="ph ph-check" style="font-size:32px;" aria-hidden="true"></i></span>
-            <span style="font-size:25px; font-weight:500; line-height:1.15;">Resolved.<br>Back to sleep</span>
-            <span style="font-size:14px; line-height:1.55; color:var(--color-neutral-300);">The status page is updated. The timeline is saved and ready for the morning postmortem</span>
+            <span style="font-size:25px; font-weight:500; line-height:1.15;">Resolved.<br>Everything is back up</span>
+            <span style="font-size:14px; line-height:1.55; color:var(--color-neutral-300);">The status page is updated. The timeline is saved and ready for the postmortem</span>
             <a href="#start" class="btn btn-primary dz-cta" style="height:46px; padding:0 20px; margin-top:10px;">I want this too</a>
             <button type="button" class="btn btn-secondary" onClick="{{ replay }}" style="height:42px; padding:0 16px; font-size:13px;"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i>Again</button>
           </div>
@@ -221,9 +222,9 @@ section[id]{scroll-margin-top:24px;}
   <section id="problem" style="background:var(--color-section);">
     <div class="dz-wrap" style="padding-top:88px; padding-bottom:88px; display:flex; flex-wrap:wrap; gap:56px; align-items:center;">
       <div style="flex:999 1 420px; min-width:0; display:flex; flex-direction:column; gap:20px;">
-        <h2 class="dz-h2">One database went down. Twelve alerts hit the chat. At 3&nbsp;a.m., to everyone at once</h2>
-        <p style="margin:0; font-size:17px; line-height:1.6; color:var(--color-neutral-200); max-width:520px;">Nobody knows what broke first, or who’s on call. After a month of nights like this the team mutes the alerts channel, and customers are the first to notice a real outage</p>
-        <div role="group" aria-label="Compare a night without Dozor and with Dozor" style="align-self:flex-start; display:inline-flex; padding:4px; gap:4px; border-radius:12px; background:color-mix(in srgb,var(--color-bg) 55%,transparent);">
+        <h2 class="dz-h2">One database went down. Twelve alerts hit the chat, for everyone at once</h2>
+        <p style="margin:0; font-size:17px; line-height:1.6; color:var(--color-neutral-200); max-width:520px;">Nobody knows what broke first, or who’s handling it. After a month of this the team mutes the alerts channel, and customers are the first to notice a real outage</p>
+        <div role="group" aria-label="Compare the same outage without Dozor and with Dozor" style="align-self:flex-start; display:inline-flex; padding:4px; gap:4px; border-radius:12px; background:color-mix(in srgb,var(--color-bg) 55%,transparent);">
           <button type="button" onClick="{{ showNoise }}" aria-pressed="{{ noise }}" style="height:42px; padding:0 18px; border:0; border-radius:9px; font:inherit; font-size:15px; cursor:pointer; background:{{ segNoiseBg }}; color:{{ segNoiseColor }};">Without Dozor</button>
           <button type="button" onClick="{{ showCalm }}" aria-pressed="{{ calm }}" style="height:42px; padding:0 18px; border:0; border-radius:9px; font:inherit; font-size:15px; cursor:pointer; background:{{ segCalmBg }}; color:{{ segCalmColor }};">With Dozor</button>
         </div>
@@ -247,10 +248,10 @@ section[id]{scroll-margin-top:24px;}
 
   <!-- 3. HOW: one night -->
   <section id="how" class="dz-wrap" style="padding-top:104px; padding-bottom:104px; display:flex; flex-direction:column; gap:48px;">
-    <div style="display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px 24px;"><h2 class="dz-h2" style="flex:1 1 320px;">The same night, with Dozor</h2><button type="button" class="dz-again" onClick="{{ againNight }}"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i>Play again</button></div>
+    <div style="display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px 24px;"><h2 class="dz-h2" style="flex:1 1 320px;">The same outage, with Dozor</h2><button type="button" class="dz-again" onClick="{{ againNight }}"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i>Play again</button></div>
     <ol class="dz-nights" id="dz-night">
 <li class="dz-night" style="--d:0s; display:flex; flex-direction:column; gap:8px; position:relative;">
-        <span style="font-size:14px; font-variant-numeric:tabular-nums; color:var(--color-neutral-400);">03:11:20</span>
+        <span style="font-size:14px; font-variant-numeric:tabular-nums; color:var(--color-neutral-400);">14:11:20</span>
         <span class="dz-dot" style="width:13px; height:13px; border-radius:50%; background:var(--color-danger); box-shadow:0 0 0 5px var(--color-bg);"></span>
         <div class="dz-vig" aria-hidden="true" style="height:150px; border-radius:12px; background:var(--color-surface); box-shadow:0 0 0 1px var(--color-neutral-900); padding:14px; box-sizing:border-box; position:relative; overflow:hidden; margin:10px 0 6px; display:flex; flex-direction:column; justify-content:space-between;">
           <span style="display:flex; align-items:center; gap:8px; font-size:12px; color:var(--color-neutral-300);"><i class="ph ph-database" style="font-size:18px;"></i>postgres-main</span>
@@ -259,19 +260,19 @@ section[id]{scroll-margin-top:24px;}
         <span style="font-size:19px; font-weight:500;">The database goes down</span>
         <span style="font-size:15px; line-height:1.55; color:var(--color-neutral-300);">Dozor sees it from inside your network and checks again: one failure means nothing</span></li>
 <li class="dz-night" style="--d:1.5s; display:flex; flex-direction:column; gap:8px; position:relative;">
-        <span style="font-size:14px; font-variant-numeric:tabular-nums; color:var(--color-neutral-400);">03:12:01</span>
+        <span style="font-size:14px; font-variant-numeric:tabular-nums; color:var(--color-neutral-400);">14:12:01</span>
         <span class="dz-dot" style="width:13px; height:13px; border-radius:50%; background:var(--color-danger); box-shadow:0 0 0 5px var(--color-bg);"></span>
         <div class="dz-vig" aria-hidden="true" style="height:150px; border-radius:12px; background:var(--color-surface); box-shadow:0 0 0 1px var(--color-neutral-900); padding:14px; box-sizing:border-box; position:relative; overflow:hidden; margin:10px 0 6px;"><span class="dz-m dz-m4" style="position:absolute; left:14px; right:14px; top:37px; height:26px; border-radius:7px; background:var(--color-bg); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--color-danger) 45%,transparent); display:flex; align-items:center; gap:8px; padding:0 10px; font-size:12px; white-space:nowrap;"><span style="width:7px; height:7px; border-radius:50%; background:var(--color-danger); flex:none;"></span>checkout-web</span><span class="dz-m dz-m3" style="position:absolute; left:14px; right:14px; top:32px; height:26px; border-radius:7px; background:var(--color-bg); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--color-danger) 45%,transparent); display:flex; align-items:center; gap:8px; padding:0 10px; font-size:12px; white-space:nowrap;"><span style="width:7px; height:7px; border-radius:50%; background:var(--color-danger); flex:none;"></span>orders-service</span><span class="dz-m dz-m2" style="position:absolute; left:14px; right:14px; top:27px; height:26px; border-radius:7px; background:var(--color-bg); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--color-danger) 45%,transparent); display:flex; align-items:center; gap:8px; padding:0 10px; font-size:12px; white-space:nowrap;"><span style="width:7px; height:7px; border-radius:50%; background:var(--color-danger); flex:none;"></span>payments-api</span><span class="dz-m1" style="position:absolute; left:14px; right:14px; top:22px; height:26px; border-radius:7px; background:var(--color-bg); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--color-danger) 45%,transparent); display:flex; align-items:center; gap:8px; padding:0 10px; font-size:12px; white-space:nowrap;"><span style="width:7px; height:7px; border-radius:50%; background:var(--color-danger); flex:none;"></span>postgres-main<span style="margin-left:auto; color:var(--color-danger-text);">root cause</span></span><span class="dz-p3" style="position:absolute; left:14px; right:14px; bottom:16px; display:flex; align-items:baseline; gap:8px; font-size:12px; color:var(--color-neutral-300);"><span style="font-size:26px; line-height:1; font-weight:500; color:var(--color-text);">1</span>incident instead of four</span></div>
         <span style="font-size:19px; font-weight:500;">The outage is confirmed</span>
         <span style="font-size:15px; line-height:1.55; color:var(--color-neutral-300);">Three services go down next. They depend on that database, so it’s one incident, not four</span></li>
 <li class="dz-night" style="--d:3s; display:flex; flex-direction:column; gap:8px; position:relative;">
-        <span style="font-size:14px; font-variant-numeric:tabular-nums; color:var(--color-neutral-400);">03:12:02</span>
+        <span style="font-size:14px; font-variant-numeric:tabular-nums; color:var(--color-neutral-400);">14:12:02</span>
         <span class="dz-dot" style="width:13px; height:13px; border-radius:50%; background:var(--color-accent); box-shadow:0 0 0 5px var(--color-bg);"></span>
-        <div class="dz-vig" aria-hidden="true" style="height:150px; border-radius:12px; background:var(--color-surface); box-shadow:0 0 0 1px var(--color-neutral-900); padding:14px; box-sizing:border-box; position:relative; overflow:hidden; margin:10px 0 6px; display:flex; align-items:center; justify-content:space-evenly;"><span style="display:flex; flex-direction:column; align-items:center; gap:9px; font-size:12px; color:var(--color-text);"><span style="position:relative; width:44px; height:44px; display:grid; place-items:center;"><span class="dz-wave"></span><span class="dz-wave dz-wave2"></span><span class="dz-shake" style="position:relative; width:44px; height:44px; border-radius:50%; display:grid; place-items:center; font-size:14px; font-weight:500; background:var(--color-danger); color:#1c0d12;">EC</span></span><span style="line-height:1.35; text-align:center;">Emily<br><span style="color:var(--color-danger-text);">her shift</span></span></span><span style="display:flex; flex-direction:column; align-items:center; gap:9px; font-size:12px; color:var(--color-neutral-400);"><span style="position:relative; width:44px; height:44px; display:grid; place-items:center;"><span class="" style="position:relative; width:44px; height:44px; border-radius:50%; display:grid; place-items:center; font-size:14px; font-weight:500; background:var(--color-neutral-800); color:var(--color-neutral-400);">JM</span></span><span style="line-height:1.35; text-align:center;">Jake<br><span style="color:var(--color-neutral-400);">asleep</span></span></span><span style="display:flex; flex-direction:column; align-items:center; gap:9px; font-size:12px; color:var(--color-neutral-400);"><span style="position:relative; width:44px; height:44px; display:grid; place-items:center;"><span class="" style="position:relative; width:44px; height:44px; border-radius:50%; display:grid; place-items:center; font-size:14px; font-weight:500; background:var(--color-neutral-800); color:var(--color-neutral-400);">ML</span></span><span style="line-height:1.35; text-align:center;">Mark<br><span style="color:var(--color-neutral-400);">asleep</span></span></span></div>
-        <span style="font-size:19px; font-weight:500;">The person on call wakes up</span>
-        <span style="font-size:15px; line-height:1.55; color:var(--color-neutral-300);">Only whoever’s shift it is, with the cause already on screen. No answer? The next person gets it</span></li>
+        <div class="dz-vig" aria-hidden="true" style="height:150px; border-radius:12px; background:var(--color-surface); box-shadow:0 0 0 1px var(--color-neutral-900); padding:14px; box-sizing:border-box; position:relative; overflow:hidden; margin:10px 0 6px; display:flex; align-items:center; justify-content:space-evenly;"><span style="display:flex; flex-direction:column; align-items:center; gap:9px; font-size:12px; color:var(--color-text);"><span style="position:relative; width:44px; height:44px; display:grid; place-items:center;"><span class="dz-wave"></span><span class="dz-wave dz-wave2"></span><span class="dz-shake" style="position:relative; width:44px; height:44px; border-radius:50%; display:grid; place-items:center; font-size:14px; font-weight:500; background:var(--color-danger); color:#1c0d12;">EC</span></span><span style="line-height:1.35; text-align:center;">Emily<br><span style="color:var(--color-danger-text);">her shift</span></span></span><span style="display:flex; flex-direction:column; align-items:center; gap:9px; font-size:12px; color:var(--color-neutral-400);"><span style="position:relative; width:44px; height:44px; display:grid; place-items:center;"><span class="" style="position:relative; width:44px; height:44px; border-radius:50%; display:grid; place-items:center; font-size:14px; font-weight:500; background:var(--color-neutral-800); color:var(--color-neutral-400);">JM</span></span><span style="line-height:1.35; text-align:center;">Jake<br><span style="color:var(--color-neutral-400);">next in line</span></span></span><span style="display:flex; flex-direction:column; align-items:center; gap:9px; font-size:12px; color:var(--color-neutral-400);"><span style="position:relative; width:44px; height:44px; display:grid; place-items:center;"><span class="" style="position:relative; width:44px; height:44px; border-radius:50%; display:grid; place-items:center; font-size:14px; font-weight:500; background:var(--color-neutral-800); color:var(--color-neutral-400);">ML</span></span><span style="line-height:1.35; text-align:center;">Mark<br><span style="color:var(--color-neutral-400);">off shift</span></span></span></div>
+        <span style="font-size:19px; font-weight:500;">The person on call gets the alert</span>
+        <span style="font-size:15px; line-height:1.55; color:var(--color-neutral-300);">Only whoever’s shift it is, with the cause already on screen. No answer in time? It goes to the next person</span></li>
 <li class="dz-night" style="--d:4.5s; display:flex; flex-direction:column; gap:8px; position:relative;">
-        <span style="font-size:14px; font-variant-numeric:tabular-nums; color:var(--color-neutral-400);">03:14:30</span>
+        <span style="font-size:14px; font-variant-numeric:tabular-nums; color:var(--color-neutral-400);">14:14:30</span>
         <span class="dz-dot" style="width:13px; height:13px; border-radius:50%; background:var(--color-neutral-400); box-shadow:0 0 0 5px var(--color-bg);"></span>
         <div class="dz-vig" aria-hidden="true" style="height:150px; border-radius:12px; background:var(--color-surface); box-shadow:0 0 0 1px var(--color-neutral-900); padding:14px; box-sizing:border-box; position:relative; overflow:hidden; margin:10px 0 6px; display:flex; flex-direction:column; justify-content:space-between;">
           <span style="display:flex; align-items:center; gap:8px; font-size:12px; color:var(--color-neutral-300);"><i class="ph ph-broadcast" style="font-size:18px;"></i>status.company.io</span>
@@ -288,7 +289,7 @@ section[id]{scroll-margin-top:24px;}
     <div style="display:flex; flex-direction:column; gap:12px;">
       <div style="height:216px; border-radius:var(--radius-lg); background:var(--color-surface); overflow:hidden; display:block;"><svg width="100%" height="100%" viewBox="0 0 350 197" fill="none" role="img" aria-label="Thirty services, one of them broken, all feeding into Dozor"><path d="M184 34.5 C 224 34.5, 226 98.5, 262 98.5" style="stroke:var(--color-neutral-700); stroke-width:1.2;"/><path d="M184 66.5 C 224 66.5, 226 98.5, 262 98.5" style="stroke:var(--color-neutral-700); stroke-width:1.2;"/><path d="M184 98.5H262" style="stroke:color-mix(in srgb,var(--color-danger) 35%,var(--color-surface)); stroke-width:1.8;"/><path class="dz-signal" pathLength="100" d="M129 98.5H262" style="stroke:var(--color-danger); stroke-width:2.6; stroke-linecap:round;"/><path d="M184 130.5 C 224 130.5, 226 98.5, 262 98.5" style="stroke:var(--color-neutral-700); stroke-width:1.2;"/><path d="M184 162.5 C 224 162.5, 226 98.5, 262 98.5" style="stroke:var(--color-neutral-700); stroke-width:1.2;"/><rect x="26" y="26" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="53" y="26" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="80" y="26" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="107" y="26" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="134" y="26" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="161" y="26" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="26" y="58" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="53" y="58" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="80" y="58" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="107" y="58" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="134" y="58" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="161" y="58" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="26" y="90" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="53" y="90" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="80" y="90" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="107" y="90" width="17" height="17" rx="5" style="fill:var(--color-danger);"/><rect class="dz-halo" x="102" y="85" width="27" height="27" rx="9" style="stroke:var(--color-danger); opacity:.45;"/><rect x="134" y="90" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="161" y="90" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="26" y="122" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="53" y="122" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="80" y="122" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="107" y="122" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="134" y="122" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="161" y="122" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="26" y="154" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="53" y="154" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="80" y="154" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="107" y="154" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="134" y="154" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="161" y="154" width="17" height="17" rx="5" style="fill:var(--color-neutral-800);"/><rect x="262" y="66.500" width="64" height="64" rx="17" style="fill:var(--color-bg); stroke:var(--color-neutral-700);"/><g transform="translate(270 74.500) scale(.75)"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:5; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent);"/></g></svg></div>
       <h3 style="margin:8px 0 0; font-size:20px; line-height:1.3; letter-spacing:-.01em; text-wrap:balance;">Grew out of monitoring that guarded 30+ microservices in production</h3>
-      <p style="margin:0; font-size:15px; line-height:1.55; color:var(--color-neutral-300);">Cooldowns, delivery retries, closing incidents after restarts. These rules came from real outages at night</p>
+      <p style="margin:0; font-size:15px; line-height:1.55; color:var(--color-neutral-300);">Cooldowns, delivery retries, closing incidents after restarts. These rules came from real outages</p>
     </div>
     <div style="display:flex; flex-direction:column; gap:12px;">
       <div style="height:216px; border-radius:var(--radius-lg); background:var(--color-surface); overflow:hidden; display:block;"><div style="height:100%; display:flex; flex-direction:column; justify-content:center; gap:16px; padding:0 22px;">
@@ -367,7 +368,7 @@ section[id]{scroll-margin-top:24px;}
           <span style="font-size:16px; font-weight:500; line-height:1.35;">First check, SSL found for you</span></li>
         <li class="dz-step" style="--d:5.1s; display:flex; flex-direction:column; gap:14px; position:relative; min-width:0;">
           <span style="display:flex; align-items:center; gap:10px;"><span class="dz-stepdot" style="width:11px; height:11px; border-radius:50%; background:var(--color-accent); flex:none;"></span><span style="font-size:13px; color:var(--color-neutral-300); font-variant-numeric:tabular-nums; ">5:00</span></span>
-          <div class="dz-buzz" aria-hidden="true" style="height:132px; border-radius:12px; background:var(--color-bg); box-shadow:0 0 0 1px var(--color-neutral-800); padding:14px; display:flex; flex-direction:column; justify-content:center; gap:9px; overflow:hidden;"><span class="dz-note" style="display:flex; gap:9px; align-items:flex-start; font-size:12px; line-height:1.45;"><span style="width:28px; height:28px; border-radius:8px; background:var(--color-surface); display:grid; place-items:center; flex:none;"><svg width="20" height="20" viewBox="0 0 64 64" fill="none" aria-hidden="true"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:5; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent);"/></svg></span><span><span style="font-weight:500;">Dozor</span><br><span style="color:var(--color-neutral-300);">This is a test. It got through, so you can sleep well</span></span></span><span class="dz-note" style="display:flex; gap:6px;"><span class="dz-tap" style="flex:1; height:28px; border-radius:7px; background:var(--color-neutral-900); display:grid; place-items:center; font-size:12px;">Take it</span><span style="flex:1; height:28px; border-radius:7px; background:var(--color-neutral-900); display:grid; place-items:center; font-size:12px;">Open</span></span></div>
+          <div class="dz-buzz" aria-hidden="true" style="height:132px; border-radius:12px; background:var(--color-bg); box-shadow:0 0 0 1px var(--color-neutral-800); padding:14px; display:flex; flex-direction:column; justify-content:center; gap:9px; overflow:hidden;"><span class="dz-note" style="display:flex; gap:9px; align-items:flex-start; font-size:12px; line-height:1.45;"><span style="width:28px; height:28px; border-radius:8px; background:var(--color-surface); display:grid; place-items:center; flex:none;"><svg width="20" height="20" viewBox="0 0 64 64" fill="none" aria-hidden="true"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:5; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent);"/></svg></span><span><span style="font-weight:500;">Dozor</span><br><span style="color:var(--color-neutral-300);">This is a test. It got through, and a real one will too</span></span></span><span class="dz-note" style="display:flex; gap:6px;"><span class="dz-tap" style="flex:1; height:28px; border-radius:7px; background:var(--color-neutral-900); display:grid; place-items:center; font-size:12px;">Take it</span><span style="flex:1; height:28px; border-radius:7px; background:var(--color-neutral-900); display:grid; place-items:center; font-size:12px;">Open</span></span></div>
           <span style="font-size:16px; font-weight:500; line-height:1.35;">The test alert reaches you</span></li>
       </ol>
       <div id="selfhost" style="display:flex; flex-wrap:wrap; gap:24px 40px; align-items:center; padding-top:32px; border-top:1px solid var(--color-neutral-800);">
@@ -388,7 +389,7 @@ cp environment.example environment   <span style="color:var(--color-neutral-400)
       <div class="dz-author">
         <img src="assets/yunus-ashyrov.jpg" alt="Yunus Ashyrov" width="640" height="640" style="width:100%; max-width:300px; height:auto; aspect-ratio:1; object-fit:cover; border-radius:24px;">
         <div style="display:flex; flex-direction:column; gap:18px;">
-          <div style="display:flex; flex-direction:column; gap:8px;"><h2 class="dz-h2">Yunus Ashyrov</h2><span style="font-size:19px; line-height:1.45; color:var(--color-accent-300);">Senior Fullstack Engineer who takes code all the way to the server and answers for it at night</span></div>
+          <div style="display:flex; flex-direction:column; gap:8px;"><h2 class="dz-h2">Yunus Ashyrov</h2><span style="font-size:19px; line-height:1.45; color:var(--color-accent-300);">Senior Fullstack Engineer who takes code all the way to the server and owns it in production</span></div>
           <p style="margin:0; font-size:17px; line-height:1.65; color:var(--color-neutral-200); max-width:680px; text-wrap:pretty;">Dozor shows how I work. I saw a problem in production, designed the solution, built the backend and the web app, deployed it and keep it running. You can hand me the whole problem: not “write an endpoint” but “make this work for our customers”</p>
           <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:4px;"><a href="mailto:contact@yunus-mil.io" class="btn btn-primary dz-cta" style="height:42px; padding:0 16px; text-decoration:none; "><i class="ph ph-envelope-simple" style="font-size:18px;" aria-hidden="true"></i>contact@yunus-mil.io</a><a href="https://yunus-mil.io/en/" class="btn btn-secondary" style="height:42px; padding:0 16px; text-decoration:none; "><i class="ph ph-briefcase" style="font-size:18px;" aria-hidden="true"></i>Case studies and CV</a><a href="https://github.com/yunusmi" class="btn btn-secondary" style="height:42px; padding:0 16px; text-decoration:none; "><i class="ph ph-github-logo" style="font-size:18px;" aria-hidden="true"></i>GitHub</a></div>
           <span style="font-size:14px; color:var(--color-neutral-400);">Open to offers, remote</span>
@@ -420,12 +421,20 @@ cp environment.example environment   <span style="color:var(--color-neutral-400)
     <a href="mailto:contact@dozor.run" style="color:var(--color-neutral-300);">Bugs and ideas: contact@dozor.run</a><a href="https://docs.dozor.run/en/" style="color:var(--color-neutral-300);">Docs</a><a href="#L2" style="color:var(--color-neutral-300);">Privacy</a><a href="#L2" style="color:var(--color-neutral-300);">Terms</a><a href="Dozor - лендинг 2 · воронка.dc.html" hreflang="ru" lang="ru" style="color:var(--color-neutral-300);">Русский</a>
   </footer>
 </div>
+<!-- LOADER: 3.5 s on open, a click skips it. Goes away by itself, no script needed -->
+<div class="dzl" aria-hidden="true" onClick="{{ skipLoader }}">
+  <svg class="dzl-logo" viewBox="14 8 177.76 48"><path class="dzl-trail" d="M-760 50 H-96 l8 -10 l8 10 h10 l9 -26 l12 36 l9 -20 l5 10 H30 A18 18 0 0 0 30 14 H20 V50"/><path class="dzl-pulse" d="M-760 50 H-96 l8 -10 l8 10 h10 l9 -26 l12 36 l9 -20 l5 10 H30 A18 18 0 0 0 30 14 H20 V50"/><circle class="dzl-ping" cx="30" cy="32" r="5.5"/><circle class="dzl-ping" cx="30" cy="32" r="5.5"/><circle class="dzl-dot" cx="30" cy="32" r="5.5"/><g class="dzl-word"><path transform="translate(60.5 48.560) scale(0.022228)" d="M650 0H165V-1490H664Q884 -1490 1041.0 -1400.5Q1198 -1311 1282.0 -1145.0Q1366 -979 1366 -747Q1366 -514 1281.5 -347.0Q1197 -180 1036.5 -90.0Q876 0 650 0ZM393 -200H637Q890 -200 1016.0 -341.5Q1142 -483 1142 -747Q1142 -1010 1017.5 -1150.0Q893 -1290 649 -1290H393Z M2055.04 23Q1898.04 23 1780.54 -49.0Q1663.04 -121 1598.04 -250.5Q1533.04 -380 1533.04 -553Q1533.04 -727 1598.04 -857.5Q1663.04 -988 1780.54 -1060.0Q1898.04 -1132 2055.04 -1132Q2213.04 -1132 2330.54 -1060.0Q2448.04 -988 2513.04 -857.5Q2578.04 -727 2578.04 -553Q2578.04 -380 2513.04 -250.5Q2448.04 -121 2330.54 -49.0Q2213.04 23 2055.04 23ZM2055.04 -163Q2157.04 -163 2223.54 -216.5Q2290.04 -270 2322.54 -358.5Q2355.04 -447 2355.04 -553Q2355.04 -660 2322.54 -749.5Q2290.04 -839 2223.54 -892.5Q2157.04 -946 2055.04 -946Q1954.04 -946 1888.04 -892.5Q1822.04 -839 1789.54 -749.5Q1757.04 -660 1757.04 -553Q1757.04 -447 1789.54 -358.5Q1822.04 -270 1888.04 -216.5Q1954.04 -163 2055.04 -163Z M2757.08 0V-150L3359.08 -916V-926H2776.08V-1118H3634.08V-956L3055.08 -202V-192H3654.08V0Z M4355.12 23Q4198.12 23 4080.62 -49.0Q3963.12 -121 3898.12 -250.5Q3833.12 -380 3833.12 -553Q3833.12 -727 3898.12 -857.5Q3963.12 -988 4080.62 -1060.0Q4198.12 -1132 4355.12 -1132Q4513.12 -1132 4630.62 -1060.0Q4748.12 -988 4813.12 -857.5Q4878.12 -727 4878.12 -553Q4878.12 -380 4813.12 -250.5Q4748.12 -121 4630.62 -49.0Q4513.12 23 4355.12 23ZM4355.12 -163Q4457.12 -163 4523.62 -216.5Q4590.12 -270 4622.62 -358.5Q4655.12 -447 4655.12 -553Q4655.12 -660 4622.62 -749.5Q4590.12 -839 4523.62 -892.5Q4457.12 -946 4355.12 -946Q4254.12 -946 4188.12 -892.5Q4122.12 -839 4089.62 -749.5Q4057.12 -660 4057.12 -553Q4057.12 -447 4089.62 -358.5Q4122.12 -270 4188.12 -216.5Q4254.12 -163 4355.12 -163Z M5081.16 0V-1118H5294.16V-938H5306.16Q5336.16 -1029 5413.66 -1081.5Q5491.16 -1134 5589.16 -1134Q5610.16 -1134 5637.66 -1132.0Q5665.16 -1130 5682.16 -1128V-918Q5670.16 -921 5636.16 -925.5Q5602.16 -930 5567.16 -930Q5452.16 -930 5376.66 -859.5Q5301.16 -789 5301.16 -679V0Z"/></g></svg>
+  <p class="dzl-note">Monitoring and on-call</p>
+  <div class="dzl-bars"></div>
+</div>
 </x-dc>
 <script type="text/x-dc" data-dc-script>
 class Component extends DCLogic {
   state = { phase: 'lock', drag: 0, dragging: false, startX: 0, esc: 45, taken: 0, igor: false, how: 'manual', noise: true, faqOpen: 0 };
   componentDidMount() {
-    this.ringSoon(1400);
+    const ld = document.querySelector('.dzl');
+    if (ld) ld.addEventListener('animationend', (e) => { if (e.target === ld && e.animationName === 'dzl-open') ld.style.display = 'none'; });
+    this.ringSoon(4800); // after the loader
     this.iv = setInterval(() => this.tick(), 1000);
     this.watch(['dz-night', 'dz-five', 'dz-code', 'dz-net']);
   }
@@ -462,34 +471,36 @@ class Component extends DCLogic {
     const sec = Math.max(1, s.taken);
     const mtta = sec + (sec === 1 ? ' second' : ' seconds');
     const noisy = [
-      ['postgres-main: connection refused', '03:11:20', red], ['payments-api: /health 503', '03:12:01', red],
-      ['orders-service: timeout 5000 ms', '03:12:01', red], ['checkout-web: 5xx 18%', '03:12:05', red],
-      ['billing-worker: 4,210 in queue', '03:12:40', yel], ['payments-api: /health 503', '03:12:51, repeat', red],
+      ['postgres-main: connection refused', '14:11:20', red], ['payments-api: /health 503', '14:12:01', red],
+      ['orders-service: timeout 5000 ms', '14:12:01', red], ['checkout-web: 5xx 18%', '14:12:05', red],
+      ['billing-worker: 4,210 in queue', '14:12:40', yel], ['payments-api: /health 503', '14:12:51, repeat', red],
     ].map(([text, meta, dot], i) => ({ text, meta, dot, ring: 'none', anim: 'dznoise .28s ' + i * 70 + 'ms ease-out both' }));
     const calm = [
-      { text: 'payments-api is not responding', meta: '03:12, confirmed by a second check. Only Emily was woken: it’s her shift', dot: red, ring: 'inset 0 0 0 1px var(--color-danger)' },
+      { text: 'payments-api is not responding', meta: '14:12, confirmed by a second check. Only Emily got the alert: it’s her shift', dot: red, ring: 'inset 0 0 0 1px var(--color-danger)' },
       { text: 'Root cause: postgres-main', meta: 'orders-service, checkout-web and billing-worker are inside the same incident', dot: gray, ring: 'none' },
-      { text: 'Emily took the incident', meta: '03:13, escalation cancelled', dot: acc, ring: 'none' },
-      { text: 'Status page updated', meta: '03:14, subscribers got an email', dot: gray, ring: 'none' },
+      { text: 'Emily took the incident', meta: '14:13, escalation cancelled', dot: acc, ring: 'none' },
+      { text: 'Status page updated', meta: '14:14, subscribers got an email', dot: gray, ring: 'none' },
     ].map((m, i) => ({ ...m, anim: 'dzcalm .5s ' + i * 220 + 'ms ease-out both' }));
     const faqItems = [
       ['Is it really free? What’s the catch?', 'It is. Dozor is my open source project under the MIT license, and the cloud has no paid plans. If you’d rather not depend on someone else’s cloud, run it on your own server with the same features'],
       ['Is it safe to give the agent access to a database?', 'The agent runs inside your network and connects outward on its own, so there are no inbound ports to open. Passwords are encrypted, and the agent only gets the secrets for its own checks. Give it a separate read-only database user'],
-      ['How is it different from Uptime Kuma or Grafana?', 'Uptime Kuma tells you a service is down. Grafana shows you a chart. Dozor handles what comes next: making sure the outage is real, finding the root cause, waking the right person, passing it on and letting customers know'],
-      ['We already have monitoring', 'Keep it on. Dozor imports checks from Grafana, Uptime Kuma and Prometheus, and on-call schedules from PagerDuty. Run both side by side for a couple of weeks. Then keep the one that wakes you for nothing less often'],
+      ['How is it different from Uptime Kuma or Grafana?', 'Uptime Kuma tells you a service is down. Grafana shows you a chart. Dozor handles what comes next: making sure the outage is real, finding the root cause, telling the right person, passing it on and letting customers know'],
+      ['We already have monitoring', 'Keep it on. Dozor imports checks from Grafana, Uptime Kuma and Prometheus, and on-call schedules from PagerDuty. Run both side by side for a couple of weeks. Then keep the one that bothers you for nothing less often'],
       ['What if Dozor itself goes down?', 'Incidents and the notification queue live in the database, so a restart doesn’t lose them, and stale alerts don’t arrive in a burst. But a watchman needs watching too: keep one independent check on Dozor itself, even in Uptime Kuma'],
+      ['What if it breaks at night?', 'The person on call decides what may wake them. A critical alert in the app breaks through Do Not Disturb, and quiet hours can hold back the rest. Rotations make sure it isn’t always the same person on call at night'],
       ['When will the apps be in the stores?', 'Soon. Until then, alerts arrive in Telegram with a “Take it” button and by email, and escalations work the same way'],
     ];
     const hints = {
-      lock: 'Night. The phone is on Do Not Disturb', ring: 'Drag the circle or tap a button', snoozed: 'Mute stops the repeats, not the escalation',
-      escalated: s.igor ? 'Someone took it, you won’t be disturbed again' : 'The alert goes to the next person in line', acked: 'Escalation cancelled. Now fix it', resolved: 'This is what a good on-call night looks like',
+      lock: 'An ordinary working day, everything is up', ring: 'Drag the circle or tap a button', snoozed: 'Mute stops the repeats, not the escalation',
+      escalated: s.igor ? 'Someone took it, you won’t be disturbed again' : 'The alert goes to the next person in line', acked: 'Escalation cancelled. Now fix it', resolved: 'This is what a calm shift looks like',
     };
     const escTimeline = [
-      { time: '03:12', title: 'The alert reached you', sub: s.how === 'timeout' ? 'nobody took it in time' : 'you passed it on', dot: red },
-      { time: '03:12', title: 'The alert went to Jake', sub: 'push and Telegram', dot: acc },
+      { time: '14:12', title: 'The alert reached you', sub: s.how === 'timeout' ? 'nobody took it in time' : 'you passed it on', dot: red },
+      { time: '14:12', title: 'The alert went to Jake', sub: 'push and Telegram', dot: acc },
     ];
-    if (s.igor) escTimeline.push({ time: '03:13', title: 'Jake took the incident', sub: 'no further escalation', dot: gray });
+    if (s.igor) escTimeline.push({ time: '14:13', title: 'Jake took the incident', sub: 'no further escalation', dot: gray });
     return {
+      skipLoader: (e) => e.currentTarget.setAttribute('data-wait', 'off'),
       phoneBg: p === 'ring' ? 'radial-gradient(130% 60% at 50% 0%, color-mix(in srgb,var(--color-danger) 34%,var(--color-bg)) 0%, var(--color-bg) 70%)' : p === 'lock' ? 'linear-gradient(180deg,#262a60,var(--color-bg) 70%)' : 'var(--color-bg)',
       isLock: p === 'lock', isRing: p === 'ring', isSnoozed: p === 'snoozed', isEscalated: p === 'escalated', isAcked: p === 'acked', isResolved: p === 'resolved',
       escLabel: '0:' + String(s.esc).padStart(2, '0'), escPct: Math.round(s.esc / 45 * 100) + '%',
@@ -509,10 +520,10 @@ class Component extends DCLogic {
       igorWaiting: !s.igor, igorStatus: s.igor ? 'took the incident' : 'getting the alert…', igorColor: s.igor ? 'var(--color-neutral-300)' : 'var(--color-danger-text)', igorAnim: s.igor ? 'none' : 'dzpulse-danger 1.4s infinite',
       escTimeline, mtta,
       ackTimeline: [
-        { time: '03:11', title: 'postgres-main', sub: 'connection refused, root cause', dot: red },
-        { time: '03:12', title: 'payments-api', sub: '503, confirmed by a second check', dot: red },
-        { time: '03:12', title: 'You get the alert', sub: 'broke through Do Not Disturb', dot: acc },
-        { time: '03:13', title: 'You took the incident', sub: 'escalation cancelled', dot: gray },
+        { time: '14:11', title: 'postgres-main', sub: 'connection refused, root cause', dot: red },
+        { time: '14:12', title: 'payments-api', sub: '503, confirmed by a second check', dot: red },
+        { time: '14:12', title: 'You get the alert', sub: 'a second after confirmation', dot: acc },
+        { time: '14:13', title: 'You took the incident', sub: 'escalation cancelled', dot: gray },
       ],
       againNight: () => this.again('dz-night'),
       noise: s.noise, calm: !s.noise, showNoise: () => this.setState({ noise: true }), showCalm: () => this.setState({ noise: false }),

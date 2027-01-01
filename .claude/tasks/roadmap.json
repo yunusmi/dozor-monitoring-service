@@ -20362,6 +20362,154 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-537",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-25] Opening loader on dozor.run, app, docs, status and demo: the pulse folds into the mark, its dot opens the page (mockup Y1-Y7). Spec: design_handoffs/design_handoff_dozor/LOADER.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-510",
+        "T-535"
+      ],
+      "owns": [
+        "packages/ui/src/loader/**",
+        "packages/ui/package.json",
+        "apps/web/index.html",
+        "apps/web/src/main.tsx",
+        "apps/site/src/layouts/Base.astro",
+        "apps/status/src/layouts/Base.astro",
+        "apps/status/src/middleware.ts",
+        "apps/site/src/components/Landing.astro"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the addresses, captions and durations match the table in LOADER.md, ru and en",
+        "once per visit",
+        "a click, tap, Esc or Enter skips it",
+        "a direct link to an incident has no minimum time: the screen opens as soon as it is loaded",
+        "no loader on get.dozor.run, or on a status page with an incident or maintenance",
+        "a customer's own domain follows the same rules as status.dozor.run",
+        "the status page still runs no script and its CSP is not loosened",
+        "the panel keeps exactly one inline script",
+        "with reduced motion or a blocked storage the page is never left covered",
+        "a failed start of the panel shows its error screen, not the loader",
+        "LCP and INP of the landing are measured before and after"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-538",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-26] Status page: one switch for the Dozor loader and the \"Powered by Dozor\" line, on by default (mockup Z3). Spec: design_handoffs/design_handoff_dozor/LOADER.md",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-507",
+        "T-508",
+        "T-537"
+      ],
+      "owns": [
+        "packages/database/**",
+        "packages/contracts/src/status-pages/**",
+        "apps/api/src/modules/status/**",
+        "apps/api/src/modules/public/**",
+        "apps/web/src/features/status/**",
+        "apps/status/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "on by default, for existing pages too, on status.dozor.run and on a customer's own domain",
+        "off removes both the loader and the line in the footer",
+        "the status page reads the setting on the server and still runs no script",
+        "a missing field counts as on",
+        "changing it needs the right to manage status pages and is written to the audit log",
+        "the editor preview shows the result at once, texts ru and en from TEXTS.md",
+        "migration, contract, unit and integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-539",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-28] Web: ten branded error pages instead of the icon card, with the panel menu kept (mockups ER1-ER8). Spec: design_handoffs/design_handoff_dozor/ERRORS.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-536"
+      ],
+      "owns": [
+        "packages/ui/src/error-page/**",
+        "packages/ui/package.json",
+        "apps/web/src/features/states/**",
+        "apps/web/src/app/router/**",
+        "apps/web/src/main.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every page of ERRORS.md in ru and en, dark and light, at 1280 and 390",
+        "an unknown address shows 404 to a guest too, not the sign-in form",
+        "503 retries by itself, 429 counts down from Retry-After, offline opens on the online event",
+        "a chunk that fails to load after a release reloads once and then shows the update page, never a loop",
+        "unsaved forms are not lost",
+        "reduced motion and keyboard focus checked"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-540",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-29] Site, docs, status page and web server: the same branded error pages instead of bare nginx text (mockups ER2, ER3, ER5). Spec: design_handoffs/design_handoff_dozor/ERRORS.md",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [
+        "T-539"
+      ],
+      "owns": [
+        "apps/site/src/pages/404.astro",
+        "apps/site/src/pages/en/404.astro",
+        "apps/status/src/pages/**",
+        "apps/status/src/components/**",
+        "infra/prod/shared/nginx/**",
+        "infra/prod/shared/Caddyfile",
+        "infra/prod/caddy/**",
+        "infra/prod/site/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "dozor.run, docs, demo and status answer an unknown address with the branded page and the code 404",
+        "502, 503 and 504 show a self-contained page without scripts while the application is down, and keep their code",
+        "API, ws, agent, heartbeat and get.dozor.run answers do not change",
+        "both nginx and Caddy are covered",
+        "a customer domain with branding off shows no Dozor mark",
+        "smoke checks for the codes are added"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

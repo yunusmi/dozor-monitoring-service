@@ -303,6 +303,10 @@
 | T-534 | Docs pages (docs.dozor.run, ru/en) have no links to Privacy and Terms: add absolute links to https://dozor.run/privacy/ and /terms/ (en: /en/...) in the docs footer (found after the rc7 deploy) | frontend |  | ⬜ TODO |  |  |
 | T-535 | [DZ-27] Site: the landing in main gets the new wording, an alert for the person on call at 14:12 instead of waking somebody at night | frontend | T-510 | 🟡 IN_PROGRESS |  |  |
 | T-536 | [DZ-24] Tone: Dozor sends an alert to the person on call instead of waking somebody (panel, apps, README) | frontend |  | ⬜ TODO |  |  |
+| T-537 | [DZ-25] Opening loader on dozor.run, app, docs, status and demo: the pulse folds into the mark, its dot opens the page (mockup Y1-Y7). Spec: design_handoffs/design_handoff_dozor/LOADER.md | frontend | T-510, T-535 | ⬜ TODO |  |  |
+| T-538 | [DZ-26] Status page: one switch for the Dozor loader and the "Powered by Dozor" line, on by default (mockup Z3). Spec: design_handoffs/design_handoff_dozor/LOADER.md | implementer | T-507, T-508, T-537 | ⬜ TODO |  |  |
+| T-539 | [DZ-28] Web: ten branded error pages instead of the icon card, with the panel menu kept (mockups ER1-ER8). Spec: design_handoffs/design_handoff_dozor/ERRORS.md | frontend | T-536 | ⬜ TODO |  |  |
+| T-540 | [DZ-29] Site, docs, status page and web server: the same branded error pages instead of bare nginx text (mockups ER2, ER3, ER5). Spec: design_handoffs/design_handoff_dozor/ERRORS.md | implementer | T-539 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

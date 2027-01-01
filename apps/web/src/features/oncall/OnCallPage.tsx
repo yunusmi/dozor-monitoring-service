@@ -29,6 +29,7 @@ import { messages, type MessageKey } from './messages';
 import { DAYS_SHOWN, ORDER_CHECK_DAYS, blockAt, computeRows, shiftSpan, dayHours, initials, makeGrid, orderProblem, positionOf, problemsOf, toCoreSchedule, weekStart, gridFrom, gridTo, type Block, type Grid } from './model';
 import { clockShort, criticalWindow, formatDay, formatDayHead, formatInstant, weekdayName } from './present';
 import { createHttpOnCallSource, type LayerRow, type OnCallSource, type ScheduleRow, type VacationItem, type VacationReason } from './source';
+import { VacationCalendar } from './VacationCalendar';
 import './oncall.css';
 
 /** BUSINESS_LOGIC 1: schedules are edited by engineers and above; a member limited to some environments edits no company-level setting (Q-39, Q-51). */
@@ -38,7 +39,7 @@ export function canEditSchedules(role: string | undefined, unrestrictedScope: bo
 }
 
 const NOBODY_KEYS: Readonly<Record<string, MessageKey>> = { same_as_primary: 'nobodyReserve', all_on_vacation: 'nobodyAll_on_vacation' };
-const REASON_KEYS: Readonly<Record<VacationReason, MessageKey>> = { left_company: 'vacationReason_left_company', other: 'vacationReason_other' };
+const REASON_KEYS: Readonly<Record<VacationReason, MessageKey>> = { left_company: 'vacationReason_left_company', vacation: 'vacationReason_vacation', other: 'vacationReason_other' };
 
 /** What the screen says about a refused save of a rotation order, and whether its data must be read again. */
 export interface ReorderFailure {
@@ -334,6 +335,7 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
         <span className="oncall-tab" aria-current="page">{t('tabSchedules')}</span>
         <Link to="/settings/escalation" className="dz-btn dz-btn-ghost">{t('tabPolicies')}</Link>
       </nav>
+      <VacationCalendar key={JSON.stringify([orgId, rowId, zone, canEdit])} orgId={orgId} people={peopleList} zone={row?.timezone ?? viewerZone} today={clock} source={source} canEdit={canEdit} />
       {canEdit && row !== undefined && (
         <span className="oncall-add">
           <Button variant="ghost" icon={<UserSwitch size={16} aria-hidden="true" />} onClick={() => { setDialog('blank'); }}>{t('override')}</Button>

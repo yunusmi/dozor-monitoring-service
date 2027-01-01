@@ -6,10 +6,9 @@ import { describe, expect, it } from 'vitest';
 import { allMessages, localePath, t, type MessageKey } from './index';
 import { guidePaths, guides } from './guides';
 import { settings } from './settings';
-import { barKinds, BAR_COUNT, HERO_ROWS } from '../lib/content';
 
 // Russian values that are brand names, product names or code and so carry no Cyrillic.
-const NOT_TRANSLATED = new Set<string>(['brand.name', 'docs.brand', 'docs.code.terraform', 'docs.code.curl', 'lang.switch', 'lang.switchLabel', 'checks.http', 'checks.postgres', 'checks.redis', 'checks.rabbitmq', 'checks.kafka', 'checks.tcp', 'checks.dns', 'checks.cron', 'checks.kubernetes', 'footer.api']);
+const NOT_TRANSLATED = new Set<string>(['brand.name', 'docs.brand', 'docs.code.terraform', 'docs.code.curl', 'lang.switch', 'lang.switchLabel', 'footer.api']);
 const CYRILLIC = /[А-Яа-яЁё]/;
 const srcDir = join(import.meta.dirname, '..');
 
@@ -42,8 +41,10 @@ describe('i18n dictionaries', () => {
 
   it('says nothing about prices or plans (the service is free, no tariffs)', () => {
     const forbidden = /₽|\$|€|руб|тариф|стоимост|цен[аы]|pric|\bplans?\b|subscription fee|per month/i;
+    // T-510: the owner's landing texts (TEXTS.md) say that there are no plans; only these exact phrases may name them
+    const noPlans = /без карты и тарифов|тарифов у облака нет|no pricing plans|no paid plans/g;
     for (const locale of ['ru', 'en'] as const) {
-      for (const [key, value] of Object.entries(allMessages(locale))) expect(value, `${locale}:${key}`).not.toMatch(forbidden);
+      for (const [key, value] of Object.entries(allMessages(locale))) expect(value.replace(noPlans, ''), `${locale}:${key}`).not.toMatch(forbidden);
     }
   });
 
@@ -63,21 +64,15 @@ describe('localePath', () => {
   });
 });
 
-describe('hero sample', () => {
-  it('draws 60 bars per row and marks the failed interval', () => {
-    for (const row of HERO_ROWS) expect(barKinds(row)).toHaveLength(BAR_COUNT);
-    expect(barKinds(HERO_ROWS[0]!)[59]).toBe('down');
-  });
-});
-
 describe('source hygiene', () => {
   it('has no hard-coded Cyrillic text in components and pages', () => {
     for (const file of files(srcDir, /\.astro$/)) expect(readFileSync(file, 'utf8'), file).not.toMatch(CYRILLIC);
   });
 
   it('mentions no external host: CDN fonts, icon fonts, trackers, @import, URLs inside expressions', () => {
-    // dozor.run and example.com appear only in docs samples and the default origin.
-    const allowedHost = /^https?:\/\/(?:(?:(?:app|docs)\.)?dozor\.run|(?:stage\.)?gateway\.example\.com)$/;
+    // dozor.run and example.com appear only in docs samples and the default origin; the landing (T-510) links the demo, the code
+    // on GitHub and the author's site.
+    const allowedHost = /^https?:\/\/(?:(?:(?:app|docs|demo)\.)?dozor\.run|(?:stage\.)?gateway\.example\.com|github\.com|yunus-mil\.io)$/;
     const sources = files(srcDir, /\.(astro|ts|css)$/).filter((file) => !file.endsWith('.test.ts'));
     for (const file of sources) {
       const text = readFileSync(file, 'utf8');
@@ -138,9 +133,12 @@ describe('built site', () => {
         expect(html, file).toMatch(/<meta name="twitter:image" content="https:\/\/[^"/]+\/og-image-1200x630\.png"/);
         expect(html, file).toContain('class="dz-brand dz-logo dz-brand-theme"');
         for (const asset of ['favicon.ico', 'apple-touch-icon.png', 'og-image-1200x630.png']) expect(existsSync(join(out, asset)), asset).toBe(true);
-        // every absolute URL outside canonical/alternate links must be a dozor.run link (app and sign-in buttons)
+        // every absolute URL outside canonical/alternate links must be a dozor.run link (app, docs, demo) or, on the landing (T-510),
+        // the code on GitHub or the author's site
         const rest = html.replace(/<link rel="(?:canonical|alternate)"[^>]*>/g, '');
-        for (const match of rest.matchAll(/(?:src|href|action)="(https?:\/\/[^"]+)"/g)) expect(match[1], file).toMatch(/^https:\/\/(?:(?:app|docs)\.)?dozor\.run(?:\/|$)/);
+        for (const match of rest.matchAll(/(?:src|href|action)="(https?:\/\/[^"]+)"/g)) {
+          expect(match[1], file).toMatch(/^https:\/\/(?:(?:(?:app|docs|demo)\.)?dozor\.run|github\.com\/yunusmi|yunus-mil\.io)(?:\/|$)/);
+        }
         expect(html, file).not.toMatch(/<script[^>]+src="https?:/);
       }
       for (const css of files(out, /\.css$/)) expect(readFileSync(css, 'utf8'), css).not.toMatch(/https?:\/\//);

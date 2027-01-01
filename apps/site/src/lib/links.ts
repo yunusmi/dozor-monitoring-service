@@ -12,6 +12,12 @@ function origin(name: 'PUBLIC_APP_URL' | 'PUBLIC_SITE_URL'): string {
   return value.replace(/\/+$/, '');
 }
 
+// External links of the landing (T-510, LANDING.md): the public demo, the code, the author's profile and site.
+export const DEMO_URL = 'https://demo.dozor.run/';
+export const REPO_URL = 'https://github.com/yunusmi/dozor-monitoring-service';
+export const GITHUB_PROFILE_URL = 'https://github.com/yunusmi';
+export const authorUrl = (locale: Locale): string => (locale === 'en' ? 'https://yunus-mil.io/en/' : 'https://yunus-mil.io');
+
 export const appUrl = (): string => origin('PUBLIC_APP_URL');
 export const siteUrl = (): string => origin('PUBLIC_SITE_URL');
 

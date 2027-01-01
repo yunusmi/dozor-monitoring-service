@@ -1,5 +1,5 @@
 ---
-import { docsUrl, pageUrl } from '../lib/links';
+import { authorUrl, docsUrl, pageUrl } from '../lib/links';
 import { localePath, otherLocale, t, type Locale } from '../i18n';
 
 interface Props {
@@ -7,8 +7,7 @@ interface Props {
 }
 
 // Footer of landing L2 (TEXTS.md, author and footer). The author's name is shown on the landing only (owner decision 2026-12-31).
-// Privacy and Terms are left out until their pages exist (T-511, texts need the owner's approval).
-const AUTHOR_URL = { ru: 'https://yunus-mil.io', en: 'https://yunus-mil.io/en/' } as const;
+// Privacy and Terms point at the pages of T-511 (/privacy/, /terms/ and their /en/ versions).
 const { locale } = Astro.props;
 const other = otherLocale(locale);
 const landing = Astro.url.pathname === localePath(locale, '/');
@@ -21,7 +20,7 @@ const [signBefore = '', signName = '', signAfter = ''] = t(locale, 'footer.sign'
     landing ? (
       <span class="footer-brand">
         {signBefore}
-        <a class="footer-author" href={AUTHOR_URL[locale]}>{signName}</a>
+        <a class="footer-author" href={authorUrl(locale)}>{signName}</a>
         {signAfter}
       </span>
     ) : (
@@ -32,6 +31,8 @@ const [signBefore = '', signName = '', signAfter = ''] = t(locale, 'footer.sign'
     <ul class="footer-links">
       <li><a href="mailto:contact@dozor.run">{t(locale, 'footer.bugs')}</a></li>
       <li><a href={docsUrl(locale)}>{t(locale, 'footer.docs')}</a></li>
+      {landing && <li><a href={pageUrl(locale, '/privacy/')}>{t(locale, 'footer.privacy')}</a></li>}
+      {landing && <li><a href={pageUrl(locale, '/terms/')}>{t(locale, 'footer.terms')}</a></li>}
       {landing && <li><a href={pageUrl(other, '/')} hreflang={other} lang={other}>{t(locale, 'lang.switch')}</a></li>}
     </ul>
   </nav>

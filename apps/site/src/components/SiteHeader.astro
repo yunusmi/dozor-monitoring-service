@@ -1,5 +1,5 @@
 ---
-import { appUrl, pageUrl } from '../lib/links';
+import { appUrl, pageUrl, REPO_URL } from '../lib/links';
 import { localePath, otherLocale, t, type Locale } from '../i18n';
 import DozorLogo from './DozorLogo.astro';
 import Icon from './Icon.astro';
@@ -13,7 +13,6 @@ interface Props {
 }
 
 // Menu of landing L2 (TEXTS.md, landing menu). The theme switch of the site stays: the docs pages and the landing have a light theme.
-const REPO_URL = 'https://github.com/yunusmi/dozor-monitoring-service';
 const { locale, path, landing } = Astro.props;
 const home = landing ? localePath(locale, '/') : pageUrl(locale, '/');
 const anchor = (hash: string): string => (landing ? hash : `${home}${hash}`);

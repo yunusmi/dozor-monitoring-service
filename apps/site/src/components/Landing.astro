@@ -5,7 +5,7 @@
 // delays in --d and --i). Only transform, opacity and clip-path are animated (typing changes max-width inside its line).
 // Without JavaScript or with reduced motion the final frame is shown, and the phone shows the alert screen.
 import { MARK_PATH } from '../../../../packages/ui/src/brand/geometry';
-import { appUrl, docsUrl } from '../lib/links';
+import { appUrl, authorUrl, DEMO_URL, docsUrl, GITHUB_PROFILE_URL, REPO_URL } from '../lib/links';
 import { t, type Locale, type MessageKey } from '../i18n';
 import Icon from './Icon.astro';
 import type { IconName } from './icon-data';
@@ -17,10 +17,7 @@ interface Props {
 const { locale } = Astro.props;
 const k = (key: MessageKey): string => t(locale, key);
 const app = appUrl();
-const REPO_URL = 'https://github.com/yunusmi/dozor-monitoring-service';
-const PROFILE_URL = 'https://github.com/yunusmi';
-const DEMO_URL = 'https://demo.dozor.run/';
-const AUTHOR_URL = { ru: 'https://yunus-mil.io', en: 'https://yunus-mil.io/en/' }[locale];
+const AUTHOR_URL = authorUrl(locale);
 const AUTHOR_MAIL = 'contact@yunus-mil.io';
 
 // Phone: 21 healthy answers of uneven height, then 7 failed ones (mockup `bars`)
@@ -591,7 +588,7 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
           <div class="lp-author-links">
             <a href={`mailto:${AUTHOR_MAIL}`} class="dz-btn dz-btn-primary lp-cta lp-btn-author"><Icon name="envelope" size={18} />{AUTHOR_MAIL}</a>
             <a href={AUTHOR_URL} class="dz-btn dz-btn-secondary lp-btn-author"><Icon name="briefcase" size={18} />{k('author.cv')}</a>
-            <a href={PROFILE_URL} class="dz-btn dz-btn-secondary lp-btn-author"><Icon name="github" size={18} />GitHub</a>
+            <a href={GITHUB_PROFILE_URL} class="dz-btn dz-btn-secondary lp-btn-author"><Icon name="github" size={18} />GitHub</a>
           </div>
           <span class="lp-author-open">{k('author.open')}</span>
         </div>

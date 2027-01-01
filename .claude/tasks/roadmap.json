@@ -20883,7 +20883,8 @@
         "apps/worker/src/jobs/**",
         "apps/worker/src/domains/**",
         "apps/worker/src/amqp/**",
-        "apps/worker/src/integration/**"
+        "apps/worker/src/integration/**",
+        "apps/worker/src/worker.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

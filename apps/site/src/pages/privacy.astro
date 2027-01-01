@@ -1,0 +1,73 @@
+---
+// Privacy policy, Russian (T-511). This file also holds the markup of all four legal pages: terms.astro and the English pages render it with
+// their locale and document, so the layout exists once. The texts live in i18n/legal.ts.
+import Base from '../layouts/Base.astro';
+import { t, type Locale } from '../i18n';
+import { LEGAL_CONTACT, LEGAL_EFFECTIVE, legal, legalDocs, legalParts, legalPath, legalUi, type LegalDoc } from '../i18n/legal';
+import { pageUrl } from '../lib/links';
+
+interface Props {
+  locale?: Locale;
+  doc?: LegalDoc;
+}
+
+const { locale = 'ru', doc = 'privacy' } = Astro.props;
+const page = legal[doc];
+const title = page.title[locale];
+const href = (target: LegalDoc): string => pageUrl(locale, legalPath(target));
+---
+
+<Base locale={locale} title={title + ' · ' + t(locale, 'brand.name')} description={page.description[locale]} path={legalPath(doc)}>
+  <div class="docs guide">
+    <nav class="docs-nav" aria-label={legalUi.nav[locale]}>
+      <span class="docs-brand">{legalUi.nav[locale]}</span>
+      <ul>
+        {legalDocs.map((target) => (
+          <li><a href={href(target)} aria-current={target === doc ? 'page' : undefined}>{legalUi.navTitles[target][locale]}</a></li>
+        ))}
+      </ul>
+    </nav>
+    <article class="docs-body guide-content">
+      <section>
+        <h1 class="docs-h1">{title}</h1>
+        <p class="legal-draft"><time class="dz-tag dz-tag-neutral" datetime={LEGAL_EFFECTIVE}>{legalUi.draft[locale]}</time></p>
+        <p class="docs-p muted">{page.intro[locale]}</p>
+        <nav aria-label={legalUi.contents[locale]}>
+          <ol class="legal-toc">
+            {page.sections.map((section) => <li><a href={'#' + section.id}>{section.title[locale]}</a></li>)}
+          </ol>
+        </nav>
+      </section>
+      {page.sections.map((section) => (
+        <section aria-labelledby={section.id}>
+          <h2 class="docs-h2" id={section.id}>{section.title[locale]}</h2>
+          {section.body.map((block) =>
+            block.kind === 'dl' ? (
+              <dl class="guide-settings legal-terms">
+                {block.rows.map(({ term, value }) => (
+                  <div><dt>{term[locale]}</dt><dd class="docs-p muted">{value[locale]}</dd></div>
+                ))}
+              </dl>
+            ) : (
+              <p class="docs-p">
+                {legalParts(block.text[locale]).map((part) =>
+                  part.kind === 'text' ? part.value
+                  : part.kind === 'contact' ? <a href={'mailto:' + LEGAL_CONTACT}>{LEGAL_CONTACT}</a>
+                  : <a href={href(part.doc)}>{legalUi.links[part.doc][locale]}</a>,
+                )}
+              </p>
+            ),
+          )}
+        </section>
+      ))}
+    </article>
+  </div>
+</Base>
+
+<style>
+  .legal-draft { margin: 0; }
+  .legal-draft .dz-tag { font-size: 12px; white-space: normal; }
+  .legal-toc { display: grid; gap: 6px; font-size: 14px; }
+  .legal-toc a { display: inline-flex; align-items: center; min-height: 24px; }
+  .legal-terms dt { font-size: 15px; line-height: 1.5; }
+</style>

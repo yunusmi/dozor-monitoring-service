@@ -20651,7 +20651,8 @@
         "apps/web/src/features/postmortem/postmortem.test.tsx",
         "apps/web/src/features/services/services.test.tsx",
         "packages/ui/src/kit.test.tsx",
-        "apps/web/src/app/App.tsx"
+        "apps/web/src/app/App.tsx",
+        "apps/web/src/features/states/failedChecks.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -20707,7 +20708,8 @@
         "language by /en/ in the path, otherwise Accept-Language; 503 refreshes with meta refresh 10; Cache-Control no-store on 5xx; noindex on all",
         "the nginx error interception applies only to HTML pages; API, /ws, /agent, heartbeat and get.dozor.run answers compared before and after",
         "status page 404 variants: a foreign status address (What is Dozor) and an unknown path on a customer domain (To service status); the status.dozor.run root is left to T-527",
-        "shows locally the code and the look of: an unknown address on every site, a stopped application, a 429; live server config changes and deploy only with the owner yes (infra-nginx goes through server-infra)"
+        "shows locally the code and the look of: an unknown address on every site, a stopped application, a 429; live server config changes and deploy only with the owner yes (infra-nginx goes through server-infra)",
+        "the 410 page for used or expired status subscription links lives in apps/status (moved from T-539)"
       ],
       "evidence": [],
       "review": null,
@@ -21443,6 +21445,35 @@
       "blockers": [
         "owner: read:packages scope, visibility switch, agent release tag"
       ],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-563",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Panel screens pass the real error to ErrorScreen (found during T-539): about 25 screens (IncidentsPage.tsx:66, ServicesPage.tsx:44, OverviewPage.tsx:173 and others) call ErrorScreen kind=server without error, so 502-504, 429 and offline show 500 with the checks-and-alerts phrase that ERRORS.md forbids on 503",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-539"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/IncidentsPage.tsx",
+        "apps/web/src/features/services/ServicesPage.tsx",
+        "apps/web/src/features/overview/OverviewPage.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every ErrorScreen call passes the error or a kind derived from it",
+        "503 screens never show the checks-and-alerts phrase",
+        "a test per kind through one screen",
+        "grep finds no ErrorScreen kind=server without error"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null

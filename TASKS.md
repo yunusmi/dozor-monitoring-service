@@ -312,6 +312,7 @@
 | T-560 | [DZ-30] Part 2 (found during T-546): the API, panel, onboarding, import and Terraform take the installation list of working locations; new checks default to all working locations; saving a check with… | backend | T-546, T-517 | ⬜ TODO |  |  |
 | T-561 | Agent docs and get.dozor.run for the public agent (found during T-548): docs page (apps/site guides.ts, ru/en) shows agent.sh with --build, --no-docker, --discovery, --token-file, --new-token, --unin… | frontend | T-548 | ⬜ TODO |  |  |
 | T-562 | Live verification of the public agent (split from T-548): owner runs gh auth refresh -s read:packages so the registry layers and the former client name can be audited, decides deletions, flips dozor-… | backend | T-548 | ⛔ BLOCKED |  | owner: read:packages scope, visibility switch, agent release tag |
+| T-563 | Panel screens pass the real error to ErrorScreen (found during T-539): about 25 screens (IncidentsPage.tsx:66, ServicesPage.tsx:44, OverviewPage.tsx:173 and others) call ErrorScreen kind=server witho… | frontend | T-539 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

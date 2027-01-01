@@ -43,11 +43,11 @@ const phoneStrings = {
 
 type Dot = 'danger' | 'warning' | 'neutral' | 'accent';
 const noisyFeed: { text: string; meta: string; dot: Dot }[] = [
-  { text: 'postgres-main: connection refused', meta: '03:11:20', dot: 'danger' },
-  { text: 'payments-api: /health 503', meta: '03:12:01', dot: 'danger' },
-  { text: 'orders-service: timeout 5000 ms', meta: '03:12:01', dot: 'danger' },
-  { text: 'checkout-web: 5xx 18%', meta: '03:12:05', dot: 'danger' },
-  { text: k('feed.queue'), meta: '03:12:40', dot: 'warning' },
+  { text: 'postgres-main: connection refused', meta: '14:11:20', dot: 'danger' },
+  { text: 'payments-api: /health 503', meta: '14:12:01', dot: 'danger' },
+  { text: 'orders-service: timeout 5000 ms', meta: '14:12:01', dot: 'danger' },
+  { text: 'checkout-web: 5xx 18%', meta: '14:12:05', dot: 'danger' },
+  { text: k('feed.queue'), meta: '14:12:40', dot: 'warning' },
   { text: 'payments-api: /health 503', meta: k('feed.repeat'), dot: 'danger' },
 ];
 const calmFeed: { text: string; meta: string; dot: Dot; ring?: boolean }[] = [
@@ -58,16 +58,16 @@ const calmFeed: { text: string; meta: string; dot: Dot; ring?: boolean }[] = [
 ];
 
 const ackTimeline: { time: string; title: string; sub: string; dot: Dot }[] = [
-  { time: '03:11', title: 'postgres-main', sub: k('phone.ack.root'), dot: 'danger' },
-  { time: '03:12', title: 'payments-api', sub: k('phone.ack.confirmed'), dot: 'danger' },
-  { time: '03:12', title: k('phone.ack.yours'), sub: k('phone.ack.dnd'), dot: 'accent' },
-  { time: '03:13', title: k('phone.ack.taken'), sub: k('phone.ack.cancelled'), dot: 'neutral' },
+  { time: '14:11', title: 'postgres-main', sub: k('phone.ack.root'), dot: 'danger' },
+  { time: '14:12', title: 'payments-api', sub: k('phone.ack.confirmed'), dot: 'danger' },
+  { time: '14:12', title: k('phone.ack.yours'), sub: k('phone.ack.dnd'), dot: 'accent' },
+  { time: '14:13', title: k('phone.ack.taken'), sub: k('phone.ack.cancelled'), dot: 'neutral' },
 ];
 
 const people = [
   { initials: k('night.anya.initials'), name: k('night.anya'), state: k('night.anya.shift'), onCall: true },
-  { initials: k('night.igor.initials'), name: k('night.igor'), state: k('night.asleep'), onCall: false },
-  { initials: k('night.mark.initials'), name: k('night.mark'), state: k('night.asleep'), onCall: false },
+  { initials: k('night.igor.initials'), name: k('night.igor'), state: k('night.next'), onCall: false },
+  { initials: k('night.mark.initials'), name: k('night.mark'), state: k('night.off'), onCall: false },
 ];
 // The three services stacked under the root cause, back to front (mockup dz-m4..dz-m2)
 const stacked = [
@@ -112,7 +112,7 @@ const insideChecks: { icon: IconName; name: string }[] = [
   { icon: 'heartbeat', name: k('map.cron') },
 ];
 
-const faq = ([1, 2, 3, 4, 5, 6] as const).map((n) => ({ q: k(`faq.${n}.q`), a: k(`faq.${n}.a`) }));
+const faq = ([1, 2, 3, 4, 5, 6, 7] as const).map((n) => ({ q: k(`faq.${n}.q`), a: k(`faq.${n}.a`) }));
 
 const fiveChecks = [
   { name: 'auth', value: k('five.auth') },
@@ -148,8 +148,8 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
 
         <div class="lp-screen lp-lock" data-screen="lock" hidden>
           <span class="lp-lock-date">{k('phone.date')}</span>
-          <span class="lp-lock-time">03:12</span>
-          <span class="lp-lock-dnd"><Icon name="moon" size={14} />{k('phone.dnd')}</span>
+          <span class="lp-lock-time">14:12</span>
+          <span class="lp-lock-dnd"><Icon name="check" size={14} />{k('phone.dnd')}</span>
         </div>
 
         <div class="lp-screen lp-ring" data-screen="ring">
@@ -198,9 +198,9 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
             </span>
           </div>
           <ol class="lp-timeline lp-timeline-esc">
-            <li class="lp-tl"><span class="lp-tl-time">03:12</span><span class="lp-tl-dot is-danger"></span><span>{k('phone.esc.yours')}<br /><span class="lp-tl-sub" data-how>{k('phone.esc.manual')}</span></span></li>
-            <li class="lp-tl"><span class="lp-tl-time">03:12</span><span class="lp-tl-dot is-accent"></span><span>{k('phone.esc.sent')}<br /><span class="lp-tl-sub">{k('phone.esc.channels')}</span></span></li>
-            <li class="lp-tl" data-igor-took hidden><span class="lp-tl-time">03:13</span><span class="lp-tl-dot is-neutral"></span><span>{k('phone.esc.taken')}<br /><span class="lp-tl-sub">{k('phone.esc.stop')}</span></span></li>
+            <li class="lp-tl"><span class="lp-tl-time">14:12</span><span class="lp-tl-dot is-danger"></span><span>{k('phone.esc.yours')}<br /><span class="lp-tl-sub" data-how>{k('phone.esc.manual')}</span></span></li>
+            <li class="lp-tl"><span class="lp-tl-time">14:12</span><span class="lp-tl-dot is-accent"></span><span>{k('phone.esc.sent')}<br /><span class="lp-tl-sub">{k('phone.esc.channels')}</span></span></li>
+            <li class="lp-tl" data-igor-took hidden><span class="lp-tl-time">14:13</span><span class="lp-tl-dot is-neutral"></span><span>{k('phone.esc.taken')}<br /><span class="lp-tl-sub">{k('phone.esc.stop')}</span></span></li>
           </ol>
           <div class="lp-bottom">
             <button type="button" class="dz-btn dz-btn-primary lp-cta lp-ph-btn lp-ph-btn-lg" data-action="ack" data-igor-mine data-focus>{k('phone.esc.mine')}</button>
@@ -318,7 +318,7 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
     </div>
     <ol class="lp-nights" data-anim="night">
       <li class="lp-night" style="--d:0s">
-        <span class="lp-night-time">03:11:20</span>
+        <span class="lp-night-time">14:11:20</span>
         <span class="lp-dot is-danger"></span>
         <div class="lp-vig lp-vig-col" aria-hidden="true">
           <span class="lp-vig-head"><Icon name="database" size={18} />postgres-main</span>
@@ -332,7 +332,7 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
         <p class="lp-night-text">{k('night.1.text')}</p>
       </li>
       <li class="lp-night" style="--d:1.5s">
-        <span class="lp-night-time">03:12:01</span>
+        <span class="lp-night-time">14:12:01</span>
         <span class="lp-dot is-danger"></span>
         <div class="lp-vig" aria-hidden="true">
           {
@@ -352,7 +352,7 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
         <p class="lp-night-text">{k('night.2.text')}</p>
       </li>
       <li class="lp-night" style="--d:3s">
-        <span class="lp-night-time">03:12:02</span>
+        <span class="lp-night-time">14:12:02</span>
         <span class="lp-dot is-accent"></span>
         <div class="lp-vig lp-vig-people" aria-hidden="true">
           {
@@ -376,7 +376,7 @@ const skills: { icon: IconName; title: string; text: string; lead: string; note:
         <p class="lp-night-text">{k('night.3.text')}</p>
       </li>
       <li class="lp-night" style="--d:4.5s">
-        <span class="lp-night-time">03:14:30</span>
+        <span class="lp-night-time">14:14:30</span>
         <span class="lp-dot is-neutral"></span>
         <div class="lp-vig lp-vig-col" aria-hidden="true">
           <span class="lp-vig-head"><Icon name="broadcast" size={18} />status.company.io</span>

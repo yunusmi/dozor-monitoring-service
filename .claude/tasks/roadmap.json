@@ -20642,7 +20642,16 @@
         "apps/web/src/features/states/**",
         "apps/web/src/app/router/**",
         "apps/web/src/main.tsx",
-        "apps/web/src/features/auth/**"
+        "apps/web/src/features/auth/**",
+        "apps/web/src/app/features/registry.real.test.ts",
+        "apps/web/src/app/shell/shell.test.tsx",
+        "apps/web/src/app/shell/round2.test.tsx",
+        "apps/web/src/app/shell/round3.test.tsx",
+        "apps/web/src/app/shell/scope.test.tsx",
+        "apps/web/src/features/postmortem/postmortem.test.tsx",
+        "apps/web/src/features/services/services.test.tsx",
+        "packages/ui/src/kit.test.tsx",
+        "apps/web/src/App.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -20883,20 +20892,32 @@
         "apps/worker/src/jobs/**",
         "apps/worker/src/domains/**",
         "apps/worker/src/amqp/**",
-        "apps/worker/src/integration/**"
+        "apps/worker/src/integration/**",
+        "apps/worker/src/worker.ts",
+        "infra/prod/compose.yml",
+        "apps/worker/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "a test on the whole engine (queue and database) first reproduces the hel wait: a fra+hel check waits to the round deadline and never gets an ok round",
         "the engine never waits for a location that is not in the installation list of working locations (server setting); old checks with hel/msk work without a data change",
         "tests: failure and recovery on one location, the second location disappears during a failure, a second location added later"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worker lint, typecheck, 1690 unit tests; locations.integration.ts 4 tests and the startWorker wiring case on slot t546; check-diff OK 13 files"
+      ],
+      "review": "independent reviewer r1 CHANGES (multi-worker default, wiring test); both fixed in 636c0cc6 with tests that fail without the fix; logic approved",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2027-01-01T19:14:46.497Z"
+      "claimedAt": "2027-01-01T19:14:46.497Z",
+      "verification": {
+        "gate": null,
+        "waived": "targeted worker checks plus integration on a slot; full gate on main before the next push",
+        "review": "independent reviewer r1 CHANGES (multi-worker default, wiring test); both fixed in 636c0cc6 with tests that fail without the fix; logic approved",
+        "skipped": [],
+        "at": "2027-01-01T19:49:30.295Z"
+      }
     },
     {
       "id": "T-547",
@@ -20949,7 +20970,8 @@
         ".github/workflows/agent-checks.yml",
         "apps/agent/build/**",
         "apps/agent/src/version.ts",
-        "infra/prod/environment.example"
+        "infra/prod/environment.example",
+        "docs/handoff/agent-image-audit.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -21242,7 +21264,7 @@
         "apps/api/src/modules/auth/mail.ts",
         "apps/api/src/modules/public/mail.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "an incident email has a working link in the HTML and in the text part",
         "the reason and the time in the zone of the recipient are in the email",
@@ -21256,8 +21278,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2027-01-01T19:49:40.139Z"
     },
     {
       "id": "T-558",
@@ -21346,7 +21368,8 @@
         "new checks use the working locations by default in the form, onboarding and import",
         "a check with a location that has no probe is refused with the reason",
         "outage and recovery on one location, a second location lost during an outage, a location added later",
-        "the migration of old checks is ready and is not applied to production without the owner's yes"
+        "the migration of old checks is ready and is not applied to production without the owner's yes",
+        "found during T-546: a check whose min_locations is the column default 2 falls back to the company rule (default 2); with only fra working such a check never confirms a failure. The migration and the save path must clamp min_locations to the number of working locations; production read-only count first (owner runs the query)"
       ],
       "blockers": [],
       "retries": 0,

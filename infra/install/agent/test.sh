@@ -1,6 +1,8 @@
 #!/bin/sh
 # Dry paths of agent.sh against stub docker, curl, id and chown: nothing is downloaded, installed or started.
 #   sh infra/install/agent/test.sh   (from the repository root)
+# The stub bodies are single-quoted on purpose: they expand when the stub runs.
+# shellcheck disable=SC2016
 set -eu
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' 0
@@ -65,7 +67,7 @@ has 'Cannot reach https://app.dozor.run'
 
 # No terminal and no token yet: ask for --token-file instead of waiting (skipped where this shell has a terminal).
 if ! (: </dev/tty) 2>/dev/null; then
-  rm -rf "$tmp/etc"
+  rm -rf "${tmp:?}/etc"
   expect_fail --allow 10.0.0.0/8 --name office-1
   has '--token-file'
   printf '%s\n' "$token" | sh -c 'mkdir -p "$1" && cat > "$1/token"' sh "$tmp/etc"

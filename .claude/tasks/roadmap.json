@@ -20893,7 +20893,9 @@
         "apps/worker/src/domains/**",
         "apps/worker/src/amqp/**",
         "apps/worker/src/integration/**",
-        "apps/worker/src/worker.ts"
+        "apps/worker/src/worker.ts",
+        "infra/prod/compose.yml",
+        "apps/worker/README.md"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

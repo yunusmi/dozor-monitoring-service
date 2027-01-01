@@ -19579,9 +19579,7 @@
       "title": "[DZ-06] Site: privacy policy and terms pages in Russian and English, footer links (draft W3). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md",
       "agent": "frontend",
       "model": "sonnet",
-      "deps": [
-        "T-510"
-      ],
+      "deps": [],
       "owns": [
         "apps/site/src/pages/privacy.astro",
         "apps/site/src/pages/terms.astro",
@@ -19589,7 +19587,7 @@
         "apps/site/src/pages/en/terms.astro",
         "apps/site/src/i18n/legal.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every statement about retention, encryption and access is checked against the code",
         "self-hosted installs are named separately",
@@ -19599,8 +19597,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2027-01-01T09:27:14.918Z"
     },
     {
       "id": "T-512",

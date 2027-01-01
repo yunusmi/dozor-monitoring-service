@@ -121,7 +121,7 @@ describe("the live simulation is the engine's simulate", () => {
     expect(s.calls.filter((c) => c === 'update' || c === 'create')).toEqual([]);
   });
 
-  it('lists who is woken and when, exactly as simulate() of @dozor/core says', async () => {
+  it('lists who gets the alert and when, exactly as simulate() of @dozor/core says', async () => {
     await openCritical();
     const draft = draftOf(CRITICAL);
     const dir = SAMPLE_DIRECTORY;
@@ -464,7 +464,7 @@ describe('the new engine rules and the scope', () => {
     expect(first).toContain('Аня К. · администраторам, потому что на дежурстве никого нет (расписание настроено неверно)');
     expect(first).toContain('Игорь С. · администраторам');
     expect(first).not.toContain('Марк Л.');
-    expect(first).not.toContain('никого не разбудим');
+    expect(first).not.toContain('алерт никому не уйдёт');
   });
 
   it('the same in English', async () => {

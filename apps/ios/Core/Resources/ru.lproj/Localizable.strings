@@ -11,7 +11,7 @@
 
 "auth.back" = "Назад";
 "auth.server.title" = "Dozor";
-"auth.server.tagline" = "Будит только когда действительно надо";
+"auth.server.tagline" = "Алерты только по делу";
 "auth.server.kind" = "Сервер";
 "auth.server.cloud" = "app.dozor.run";
 "auth.server.custom" = "Свой сервер";

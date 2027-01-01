@@ -11,7 +11,7 @@
 
 "auth.back" = "Back";
 "auth.server.title" = "Dozor";
-"auth.server.tagline" = "Wakes you only when it really matters";
+"auth.server.tagline" = "Alerts only when it matters";
 "auth.server.kind" = "Server";
 "auth.server.cloud" = "app.dozor.run";
 "auth.server.custom" = "Own server";

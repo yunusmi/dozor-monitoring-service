@@ -21136,7 +21136,8 @@
       "owns": [
         "apps/api/src/modules/overview/**",
         "apps/api/src/modules/services/**",
-        "packages/contracts/src/orgs/**"
+        "packages/contracts/src/orgs/**",
+        "packages/contracts/src/services/**"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

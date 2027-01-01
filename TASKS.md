@@ -275,7 +275,6 @@
 | T-503 | OWNER: Firebase (FCM) for Android push (T-497) | owner |  | ⬜ TODO |  |  |
 | T-504 | OWNER: Apple Push (APNs) for iOS push and Live Activity (T-497, needs a Mac and an Apple Developer account) | owner |  | ⬜ TODO |  |  |
 | T-505 | OWNER: switch on shift reminders and SLO burn alerts in production (T-497, no credentials needed) | owner |  | ⬜ TODO |  |  |
-| T-506 | [DZ-01] Web: the way back from settings ("Назад в Dozor"), three groups in the settings menu, a list of sections on a phone (mockup Z4). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | frontend |  | 🔍 IN_REVIEW |  |  |
 | T-507 | [DZ-02] API: public_url of a status page and a check whether its address is free. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | ⬜ TODO |  |  |
 | T-508 | [DZ-03] Web: create a status page with a visible link, copy and open it, editor in plain words (mockups Z2, Z3). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | frontend | T-507 | ⬜ TODO |  |  |
 | T-509 | [DZ-04] Web: remove the integration switches of G4 that do nothing (closes Q-122). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | frontend |  | ⬜ TODO |  |  |
@@ -428,7 +427,7 @@
 |---|---|---|---|---|---|---|
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 
-Closed: 154 — `tasks.mjs render --scope all`
+Closed: 155 — `tasks.mjs render --scope all`
 
 ## Open questions
 

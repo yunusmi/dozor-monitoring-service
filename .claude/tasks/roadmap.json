@@ -19458,7 +19458,7 @@
         "apps/web/src/app/features/**",
         "apps/web/src/app/i18n/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "from an incident to settings and back returns to the same incident with its filters",
         "a direct link to settings goes back to the overview",
@@ -19466,12 +19466,23 @@
         "rail and phone layouts have the arrow with an accessible name",
         "keyboard and screen reader pass, ru and en"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web 3136/3136 (executor), shell 173/173 + lint + typecheck (reviewer), Edge 1280/834/390"
+      ],
+      "review": "independent reviewer APPROVE (no critical; 1 important UX question to owner, minors in MINORS.md)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2027-01-01T09:07:54.723Z"
+      "claimedAt": "2027-01-01T09:07:54.723Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate on main follows the batch",
+        "review": "independent reviewer APPROVE (no critical; 1 important UX question to owner, minors in MINORS.md)",
+        "skipped": [
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2027-01-01T10:02:19.555Z"
+      }
     },
     {
       "id": "T-507",

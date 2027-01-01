@@ -40,7 +40,7 @@ agents(id, org_id, name, token_hash, version, env_ids uuid[], last_seen_at, ip, 
 ```
 
 **`checks.config` по типам**
-- `http`: `{method, path, headers:[{k,v|secret}], expect:{status, json_path?, equals?, max_ms?}}` — полный URL = `service_envs.base_url + path`
+- `http`: `{method, path, headers:[{k,v|secret}], expect:{status, json_path?, equals?, gte?, lte?, max_ms?}}` — полный URL = `service_envs.base_url + path`
 - `ssl`: `{host, port:443, warn_days:14, crit_days:3}` (создаётся автоматически из домена base_url)
 - `postgres`: `{host, port, db, user, password:{secret}, ssl, reject_unauthorized, ca:{secret}}` → `SELECT 1`
 - `redis`: `{host, port, password:{secret}, tls, ca:{secret}, min_hit_rate, max_mem_pct}` → `PING` + `INFO`

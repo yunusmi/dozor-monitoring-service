@@ -1,0 +1,487 @@
+[
+  {
+    "code": "DZ-01",
+    "title": "Web: the way back from settings (\"Назад в Dozor\"), three groups in the settings menu, a list of sections on a phone (mockup Z4)",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "apps/web/src/app/shell/**",
+      "apps/web/src/app/features/**",
+      "apps/web/src/app/i18n/**"
+    ],
+    "acceptance": [
+      "from an incident to settings and back returns to the same incident with its filters",
+      "a direct link to settings goes back to the overview",
+      "changing the company or environment drops the remembered address",
+      "rail and phone layouts have the arrow with an accessible name",
+      "keyboard and screen reader pass, ru and en"
+    ],
+    "doc": "SETTINGS_UX.md"
+  },
+  {
+    "code": "DZ-02",
+    "title": "API: public_url of a status page and a check whether its address is free",
+    "agent": "backend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "apps/api/src/modules/status/**",
+      "packages/contracts/src/status-pages/**"
+    ],
+    "acceptance": [
+      "public_url = STATUS_PUBLIC_URL + slug, or https on a verified custom domain, null when STATUS_PUBLIC_URL is empty",
+      "the address check needs the right to manage status pages and is rate limited",
+      "a taken address is still refused on create",
+      "contract, unit and integration tests"
+    ],
+    "doc": "SETTINGS_UX.md"
+  },
+  {
+    "code": "DZ-03",
+    "title": "Web: create a status page with a visible link, copy and open it, editor in plain words (mockups Z2, Z3)",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [
+      "DZ-02"
+    ],
+    "owns": [
+      "apps/web/src/features/status/**"
+    ],
+    "acceptance": [
+      "the link is visible while typing, after creation and always in the editor",
+      "a Cyrillic name gives a Latin address (core slugify)",
+      "copy is announced and has a fallback without clipboard access",
+      "the custom domain is a separate step by step block",
+      "texts from TEXTS.md, ru and en"
+    ],
+    "doc": "SETTINGS_UX.md"
+  },
+  {
+    "code": "DZ-04",
+    "title": "Web: remove the integration switches of G4 that do nothing (closes Q-122)",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "apps/web/src/features/alerting/IntegrationsPage.tsx",
+      "apps/web/src/features/alerting/source.ts",
+      "apps/web/src/features/alerting/fake.ts",
+      "packages/contracts/src/alerting/**"
+    ],
+    "acceptance": [
+      "no switch on G4 without a feature behind it",
+      "integrations.get and integrations.put are gone from contracts and OpenAPI",
+      "environments and deploys blocks stay",
+      "the answer to Q-122 is in docs/DECISIONS.md"
+    ],
+    "doc": "METRICS_AND_TRACING.md"
+  },
+  {
+    "code": "DZ-05",
+    "title": "Site: the new landing in Russian and English with the live phone and animations (mockups landing 2)",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "apps/site/src/components/Landing.astro",
+      "apps/site/src/components/SiteHeader.astro",
+      "apps/site/src/components/SiteFooter.astro",
+      "apps/site/src/components/icon-data.ts",
+      "apps/site/src/pages/index.astro",
+      "apps/site/src/pages/en/index.astro",
+      "apps/site/src/i18n/ru.ts",
+      "apps/site/src/i18n/en.ts",
+      "apps/site/public/**"
+    ],
+    "acceptance": [
+      "/ and /en/ match the mockups on 1280 and 390 px",
+      "the phone works by swipe, button and keyboard: take, escalate, mute, automatic escalation",
+      "animations run once in view, prefers-reduced-motion and no JavaScript show the final state",
+      "no external fonts or scripts",
+      "texts exactly as in TEXTS.md",
+      "title, description and social preview in both languages"
+    ],
+    "doc": "LANDING.md"
+  },
+  {
+    "code": "DZ-06",
+    "title": "Site: privacy policy and terms pages in Russian and English, footer links (draft W3)",
+    "agent": "frontend",
+    "priority": "P2",
+    "deps": [
+      "DZ-05"
+    ],
+    "owns": [
+      "apps/site/src/pages/privacy.astro",
+      "apps/site/src/pages/terms.astro",
+      "apps/site/src/pages/en/privacy.astro",
+      "apps/site/src/pages/en/terms.astro",
+      "apps/site/src/i18n/legal.ts"
+    ],
+    "acceptance": [
+      "every statement about retention, encryption and access is checked against the code",
+      "self-hosted installs are named separately",
+      "not published before the owner approves the text"
+    ],
+    "doc": "TASKS_2026-12-31.md"
+  },
+  {
+    "code": "DZ-07",
+    "title": "Web: red for failures and yellow for degradation instead of the brand accent (mockup U9)",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "packages/ui/src/**",
+      "apps/status/src/styles/**",
+      "apps/web/src/features/overview/**",
+      "apps/admin/src/app.css"
+    ],
+    "acceptance": [
+      "--color-danger and --color-warning with soft and text pairs in both themes",
+      "contrast tests pass for both themes",
+      "failure and degradation differ in shape too",
+      "the accent is left for the logo, links and main buttons",
+      "web, status page, admin panel and demo use the tokens"
+    ],
+    "doc": "TASKS_2026-12-31.md"
+  },
+  {
+    "code": "DZ-08",
+    "title": "Mobile: the same status colours on iOS and Android",
+    "agent": "mobile",
+    "priority": "P2",
+    "deps": [
+      "DZ-07"
+    ],
+    "owns": [
+      "apps/ios/Core/Design/**",
+      "apps/ios/Features/**",
+      "apps/android/app/src/main/**"
+    ],
+    "acceptance": [
+      "the values match packages/ui",
+      "alert, incident list, incident, widgets and Live Activity",
+      "light and dark themes"
+    ],
+    "doc": "TASKS_2026-12-31.md"
+  },
+  {
+    "code": "DZ-09",
+    "title": "API: connect a Telegram group without typing a chat id, tests through the shared bot",
+    "agent": "backend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "apps/api/src/modules/telegram/**",
+      "apps/api/src/modules/alerting/**",
+      "apps/worker/src/notifier/**",
+      "packages/contracts/src/telegram/**"
+    ],
+    "acceptance": [
+      "a code can be issued before the channel exists and the channel appears when the chat is confirmed",
+      "chat id and title come only from the Telegram update",
+      "no empty channel is left after an expired code",
+      "the security rules of T-372 are kept: one time code, expiry, attempts, company and person",
+      "a test reaches a confirmed chat, at most 1 per minute per channel",
+      "integration tests"
+    ],
+    "doc": "SETTINGS_UX.md"
+  },
+  {
+    "code": "DZ-10",
+    "title": "API: what happens tonight (who is woken, where, who is next) and a test of the whole chain",
+    "agent": "backend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "apps/api/src/modules/oncall/**",
+      "packages/contracts/src/oncall/**",
+      "packages/core/src/oncall/**"
+    ],
+    "acceptance": [
+      "the answer comes from the schedule, policy, personal rules and routes, computed in core",
+      "gaps are named: nobody on call, critical goes nowhere",
+      "the chain test asks for confirmation, never starts an escalation and reports each recipient",
+      "rights and rate limits"
+    ],
+    "doc": "SETTINGS_UX.md"
+  },
+  {
+    "code": "DZ-11",
+    "title": "Web: the new Notifications page (mockup Z1)",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [
+      "DZ-01",
+      "DZ-09",
+      "DZ-10"
+    ],
+    "owns": [
+      "apps/web/src/features/alerting/**",
+      "apps/web/src/features/profile/**"
+    ],
+    "acceptance": [
+      "the page answers who and where, no chat id on the first screen",
+      "personal and team parts are separate, a member without admin rights edits only the personal part",
+      "presets map to rules and routes as in SETTINGS_UX.md, existing custom rules are shown as custom and never overwritten",
+      "the matrix, delivery log, templates and own bot are under Additional",
+      "ru and en, keyboard, screen reader"
+    ],
+    "doc": "SETTINGS_UX.md"
+  },
+  {
+    "code": "DZ-12",
+    "title": "Checks: compare a number of the JSON answer (gte, lte) in HTTP checks",
+    "agent": "backend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "packages/core/src/checks/**",
+      "packages/contracts/src/common/check-config.ts",
+      "packages/checkers/src/cloud/**",
+      "apps/api/src/modules/checks/**",
+      "apps/api/src/modules/agents/**"
+    ],
+    "acceptance": [
+      "gte and lte need json_path and exclude equals",
+      "numeric strings pass, NaN, null and empty text are a clear failure",
+      "toHttpConfig passes the new fields",
+      "an agent older than this feature never answers ok for such a check: no_data with a text to update the agent",
+      "the incident says the value and the expectation in words"
+    ],
+    "doc": "METRICS_AND_TRACING.md"
+  },
+  {
+    "code": "DZ-13",
+    "title": "Checks: active window (schedule of a check)",
+    "agent": "backend",
+    "priority": "P1",
+    "deps": [
+      "DZ-12"
+    ],
+    "owns": [
+      "packages/core/src/checks/**",
+      "packages/core/src/incidents/**",
+      "packages/database/migrations/**",
+      "packages/database/src/**",
+      "packages/contracts/src/checks/**",
+      "apps/worker/src/schedule/**",
+      "apps/worker/src/incidents/**",
+      "apps/agent/src/runtime/**"
+    ],
+    "acceptance": [
+      "one pure function in core decides, tests over midnight and DST",
+      "scheduler, agent and engine respect the window, an old agent cannot wake anybody at night",
+      "failures are not counted in a row across a closed window",
+      "an open incident stays open when the window ends",
+      "migration with a working down"
+    ],
+    "doc": "METRICS_AND_TRACING.md"
+  },
+  {
+    "code": "DZ-14",
+    "title": "Web: the form Business metric (mockup U4)",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [
+      "DZ-13"
+    ],
+    "owns": [
+      "apps/web/src/features/checks/**"
+    ],
+    "acceptance": [
+      "a click on a number of the test answer fills json_path",
+      "duration is turned into failures in a row, at most 20, with a hint when it does not fit",
+      "the hint about starting the window later",
+      "a schedule is shown as such, not as no data",
+      "ru and en"
+    ],
+    "doc": "METRICS_AND_TRACING.md"
+  },
+  {
+    "code": "DZ-15",
+    "title": "Checks: kind prometheus (a PromQL query)",
+    "agent": "backend",
+    "priority": "P2",
+    "deps": [
+      "DZ-13"
+    ],
+    "owns": [
+      "packages/checkers/src/prometheus/**",
+      "packages/contracts/src/**",
+      "packages/database/migrations/**",
+      "packages/openapi/**",
+      "apps/api/src/modules/checks/**",
+      "apps/worker/src/checks/**",
+      "apps/agent/src/checks/**",
+      "terraform/**"
+    ],
+    "acceptance": [
+      "an unavailable Prometheus, an empty answer and NaN are no_data",
+      "more than one series is a configuration error with a hint",
+      "network rules of the other checks, answers up to 1 MB, tokens never in logs or incidents",
+      "preview over 24 hours, no table for numbers",
+      "released mobile apps do not crash on the unknown kind"
+    ],
+    "doc": "METRICS_AND_TRACING.md"
+  },
+  {
+    "code": "DZ-16",
+    "title": "Web: the form of a Prometheus check with a preview (mockup U4a)",
+    "agent": "frontend",
+    "priority": "P2",
+    "deps": [
+      "DZ-14",
+      "DZ-15"
+    ],
+    "owns": [
+      "apps/web/src/features/checks/**"
+    ],
+    "acceptance": [
+      "the preview shows when the rule would have fired yesterday",
+      "the hint about or vector(0)",
+      "states: empty, loading, error, many series"
+    ],
+    "doc": "METRICS_AND_TRACING.md"
+  },
+  {
+    "code": "DZ-17",
+    "title": "Checks: traceparent in HTTP checks and the trace link setting of a company",
+    "agent": "backend",
+    "priority": "P2",
+    "deps": [
+      "DZ-04"
+    ],
+    "owns": [
+      "packages/checkers/src/cloud/**",
+      "packages/contracts/src/orgs/**",
+      "packages/contracts/src/checks/**",
+      "packages/contracts/src/agent-protocol/**",
+      "packages/database/migrations/**",
+      "apps/api/src/modules/orgs/**",
+      "apps/worker/src/checks/**",
+      "apps/agent/src/**"
+    ],
+    "acceptance": [
+      "off while trace_url is empty",
+      "the id in the header, the result and the link is the same",
+      "only http and https, one {trace_id}, no credentials, the server never opens the address",
+      "no header to another origin on a redirect, an own traceparent header is kept"
+    ],
+    "doc": "METRICS_AND_TRACING.md"
+  },
+  {
+    "code": "DZ-18",
+    "title": "Web: Open the trace in an incident and the trace link field (mockups U5, G4)",
+    "agent": "frontend",
+    "priority": "P2",
+    "deps": [
+      "DZ-17"
+    ],
+    "owns": [
+      "apps/web/src/features/incidents/**",
+      "apps/web/src/features/alerting/**"
+    ],
+    "acceptance": [
+      "the button is in the last error card, a new tab with noopener noreferrer, the host is shown",
+      "no button without an id or an address",
+      "ru and en"
+    ],
+    "doc": "METRICS_AND_TRACING.md"
+  },
+  {
+    "code": "DZ-19",
+    "title": "Web: do not mix up production (mockup U8)",
+    "agent": "frontend",
+    "priority": "P3",
+    "deps": [
+      "DZ-01"
+    ],
+    "owns": [
+      "apps/web/src/app/shell/ScopeMenu.tsx",
+      "apps/web/src/features/environments/**",
+      "packages/ui/src/dialog/**"
+    ],
+    "acceptance": [
+      "a caution stripe in the switcher and in dangerous dialogs",
+      "typing the environment name only for deletion and bulk changes",
+      "the mark does not rely on colour alone"
+    ],
+    "doc": "TASKS_2026-12-31.md"
+  },
+  {
+    "code": "DZ-20",
+    "title": "Web: the last step of onboarding says what already works (mockup U7)",
+    "agent": "frontend",
+    "priority": "P3",
+    "deps": [
+      "DZ-09"
+    ],
+    "owns": [
+      "apps/web/src/features/onboarding/**"
+    ],
+    "acceptance": [
+      "the numbers and defaults come from the server, not from the mockup",
+      "a test alert from this step",
+      "no promise of several locations when there is one"
+    ],
+    "doc": "TASKS_2026-12-31.md"
+  },
+  {
+    "code": "DZ-21",
+    "title": "Web: move from an own monitoring by pasting an .env (mockup U6)",
+    "agent": "frontend",
+    "priority": "P3",
+    "deps": [
+      "DZ-09"
+    ],
+    "owns": [
+      "apps/web/src/features/imports/**"
+    ],
+    "acceptance": [
+      "the file is parsed in the browser, passwords are never shown or logged",
+      "a preview before anything is created, what was not moved is listed",
+      "a repeated import makes no duplicates"
+    ],
+    "doc": "TASKS_2026-12-31.md"
+  },
+  {
+    "code": "DZ-22",
+    "title": "Status: a friendly root of status.dozor.run",
+    "agent": "frontend",
+    "priority": "P3",
+    "deps": [],
+    "owns": [
+      "apps/status/src/pages/index.astro",
+      "apps/status/src/i18n/**"
+    ],
+    "acceptance": [
+      "the root explains what the address is and links to dozor.run",
+      "the answer does not reveal the list of pages",
+      "ru and en"
+    ],
+    "doc": "TASKS_2026-12-31.md"
+  },
+  {
+    "code": "DZ-23",
+    "title": "Docs: the repository is public now",
+    "agent": "implementer",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "README.md",
+      "docs/open-source/**",
+      "docs/STATUS.md",
+      "docs/DECISIONS.md"
+    ],
+    "acceptance": [
+      "no text says the repository must stay private",
+      "README opens with what Dozor is and a filled screenshot",
+      "T-464 has an up to date status with what the owner has done",
+      "the decisions of 2026-12-31 are recorded"
+    ],
+    "doc": "TASKS_2026-12-31.md"
+  }
+]

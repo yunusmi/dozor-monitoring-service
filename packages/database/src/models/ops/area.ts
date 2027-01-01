@@ -53,6 +53,7 @@ async function companyRows(query: Query, ids: CompanyIds): Promise<void> {
   ]);
 
   // on-call
+  await run('INSERT INTO oncall_vacations (org_id, id, user_id, starts_at, ends_at) VALUES ($1, $2, $3, $4, $5)', [orgId, uuidv7(), userId, now, later]);
   const scheduleId = uuidv7();
   const policyId = uuidv7();
   await run(

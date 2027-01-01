@@ -8,11 +8,18 @@
 // - Restrictions: the stored shape is a list of `{type: 'critical_only', from, to}` (packages/database ops fixture). An element of
 //   another shape is dropped and reported; a column that is not a list mutes nothing and is reported. Both err towards paging.
 import type { Layer, Override, Restriction, Schedule, Vacation } from '@dozor/core/oncall';
-import { DAY, MAX_INSTANT } from '@dozor/core/oncall';
+import { DAY, MAX_INSTANT, MAX_VACATIONS } from '@dozor/core/oncall';
+
+/**
+ * The bound of every read of the calendar (T-263), as in the API: core takes at most MAX_VACATIONS per schedule, and the API keeps fewer
+ * than that within 731 days of any vacation, so a read of an instant or a day never reaches it.
+ */
+export const VACATIONS_READ_LIMIT = MAX_VACATIONS;
 
 type Row = Readonly<Record<string, unknown>>;
 
 export interface ScheduleRows {
+  readonly vacations?: readonly Row[];
   readonly schedule: Row;
   readonly layers: readonly Row[];
   readonly overrides: readonly Row[];
@@ -96,6 +103,11 @@ export function toCoreSchedule(rows: ScheduleRows, members: ReadonlySet<string>,
   const from = Math.max(0, at - DAY);
   const to = Math.min(MAX_INSTANT, at + DAY);
   const vacations: Vacation[] = [...listed].filter((userId) => !members.has(userId)).map((userId) => ({ userId, startsAt: from, endsAt: to }));
+  const relevant = new Set([...listed, ...overrides.map((o) => o.userId)]);
+  for (const row of rows.vacations ?? []) {
+    const userId = text(row['user_id']);
+    if (relevant.has(userId)) vacations.push({ userId, startsAt: instant(row['starts_at']), endsAt: instant(row['ends_at']) });
+  }
   const same = s['same_person_both_layers'];
   // Q-40: false is 'forbid'. A value that is not a boolean is no rule: the schedule is not used (its targets page the admins).
   if (typeof same !== 'boolean') return { schedule: null, problems: [...problems, 'same_person_both_layers'] };

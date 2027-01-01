@@ -10,7 +10,7 @@
 // company in the job), REMINDER_MAX_PER_PASS reminders WRITTEN per pass (the ones sent before are left out first, in one statement, so a
 // large company progresses every pass and never walks the same first ones again).
 import { type LayerKind, MAX_OVERRIDES, OnCallError, REMINDER_LEAD_MS, remindersDue, type Reminder, type Schedule } from '@dozor/core/oncall';
-import { toCoreSchedule } from '../../escalation/schedules.ts';
+import { toCoreSchedule, VACATIONS_READ_LIMIT } from '../../escalation/schedules.ts';
 import { databaseNow, type Query } from '../../notifier/core/rows.ts';
 import { OnceLog, versionOf } from '../../notifier/digest/once-log.ts';
 import { reminderKey, sendOnce } from '../../notifier/digest/once.ts';
@@ -73,6 +73,12 @@ async function loadSchedules(query: Query, orgId: string, nowMs: number, once: O
       WHERE org_id = $1 AND schedule_id = ANY ($2::uuid[]) ORDER BY schedule_id, kind, id`,
     [orgId, ids],
   );
+  // The calendar vacations (T-263) that touch (now, now + 24 h], once for the page: core skips a member away at the handover, so the
+  // reminder goes to who really takes the shift. Bounded: the API keeps fewer than MAX_CALENDAR_VACATIONS within 731 days of any vacation.
+  const vacations = await query(
+    'SELECT user_id, starts_at, ends_at FROM oncall_vacations WHERE org_id = $1 AND ends_at > $2 AND starts_at <= $3 ORDER BY starts_at, id LIMIT $4',
+    [orgId, new Date(nowMs), new Date(nowMs + REMINDER_LEAD_MS + 1), VACATIONS_READ_LIMIT],
+  );
   // The overrides that touch (now, now + 24 h]: the newest MAX_OVERRIDES of each schedule (core's bound per schedule).
   const overrides = await query(
     `SELECT schedule_id, id, kind, user_id, starts_at, ends_at, created_by, created_at FROM (
@@ -98,7 +104,7 @@ async function loadSchedules(query: Query, orgId: string, nowMs: number, once: O
       continue;
     }
     const version = versionOf(head['updated_at']);
-    const converted = toCoreSchedule({ schedule: head, layers: of(layers, id), overrides: of(overrides, id) }, members, at);
+    const converted = toCoreSchedule({ schedule: head, vacations, layers: of(layers, id), overrides: of(overrides, id) }, members, at);
     // A permanent problem of the stored schedule: once per schedule, version and problem list, not on every pass. The list is part of the
     // key because a layer or an override can break without changing schedules.updated_at.
     if (converted.problems.length > 0) {

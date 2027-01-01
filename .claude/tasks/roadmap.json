@@ -9858,21 +9858,32 @@
         "apps/api/src/app/idempotency.test.ts",
         "apps/api/src/app/fixtures/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "Owner resumed Q-106 on 2026-12-31. Authorized management, org isolation, precise time boundaries and deterministic coverage",
         "reversible migration",
         "timeline, worker resolver and simulate skip a member on vacation",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "api oncall unit 60/60, worker 771, oncall.integration 58/58, migration 0004-26 up/down/up 7/7, ops+rls 827/827, gate GREEN (turbo api/contracts/core/database/worker)"
+      ],
+      "review": "reviewer r1 APPROVE with conditions; conditions fixed in e70d6e3a, capacity 9000/10000 in 33e420af (owner approved)",
       "blockers": [
         "Deferred by the owner (Q-106, 2026-12-20): no vacation calendar for now"
       ],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2026-12-31T10:53:35.451Z"
+      "claimedAt": "2026-12-31T10:53:35.451Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate GREEN in the worktree before merge",
+        "review": "reviewer r1 APPROVE with conditions; conditions fixed in e70d6e3a, capacity 9000/10000 in 33e420af (owner approved)",
+        "skipped": [
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2027-01-01T10:01:38.296Z"
+      }
     },
     {
       "id": "T-264",
@@ -19208,7 +19219,7 @@
         "apps/web/src/app/public.ts",
         "e2e/oncall-vacations.spec.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "Create and remove absence intervals through real API",
         "Russian and English",
@@ -19235,19 +19246,933 @@
         "CONTRIBUTING.md",
         "README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "Review candidate distribution files separately from Git history",
         "exclude private handoffs, personal metadata, credentials and internal tooling",
         "document evidence and release blockers",
         "do not publish"
       ],
+      "evidence": [
+        "commits 8320d8be b6a078cd; candidate/audit/license tests 10/10; 2984 included, 0 unclassified, 0 credential-file; gitleaks 32 findings classified, nothing published; gate GREEN in worktree"
+      ],
+      "review": "independent reviewer r2 APPROVE (r1 CHANGES_REQUESTED: deny-list classify -> fail-closed allow-list)",
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "codex",
+      "claimedAt": "2026-12-31T10:56:47.531Z",
+      "verification": {
+        "gate": null,
+        "waived": "docs-only; worktree gate GREEN",
+        "review": "independent reviewer r2 APPROVE (r1 CHANGES_REQUESTED: deny-list classify -> fail-closed allow-list)",
+        "skipped": [
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2026-12-31T16:21:52.521Z"
+      }
+    },
+    {
+      "id": "T-501",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Public demo shows the real panel screens on sample data (found by the owner on demo.dozor.run after T-467): the static demo build (apps/web/src/app/build/public-demo.ts -> app/demo/static.tsx) loads only the early demo pages (overview, incidents, sections), so 14 menu items say 'Раздел появится позже'. The real features already ship fake sources, but their switch is import.meta.env.DEV && MODE==='demo', which is false in the static build.",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/app/demo",
+        "apps/web/src/app/build/public-demo.ts",
+        "apps/web/src/app/build/demo-guard.ts",
+        "apps/web/src/features/agents",
+        "apps/web/src/features/alerting",
+        "apps/web/src/features/analytics",
+        "apps/web/src/features/audit",
+        "apps/web/src/features/auth",
+        "apps/web/src/features/checks",
+        "apps/web/src/features/company",
+        "apps/web/src/features/deploys",
+        "apps/web/src/features/environments",
+        "apps/web/src/features/graph",
+        "apps/web/src/features/heartbeat",
+        "apps/web/src/features/imports",
+        "apps/web/src/features/incidents",
+        "apps/web/src/features/maintenance",
+        "apps/web/src/features/onboarding",
+        "apps/web/src/features/overview",
+        "apps/web/src/features/policies",
+        "apps/web/src/features/postmortem",
+        "apps/web/src/features/profile",
+        "apps/web/src/features/search",
+        "apps/web/src/features/secrets",
+        "apps/web/src/features/services",
+        "apps/web/src/features/slo",
+        "apps/web/src/features/states",
+        "apps/web/src/features/status",
+        "apps/web/src/features/team",
+        "apps/web/src/features/contract.ts",
+        "apps/web/src/main.tsx",
+        "apps/web/package.json",
+        "e2e/demo"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "the public demo build loads the real feature loaders with their fake sources through one build-time flag set only by public-demo.ts",
+        "every menu item of the mockups shows its real screen with sample data, no 'Раздел появится позже' left (search and states included or explained)",
+        "the production build still refuses any demo marker or fake module (demo-guard test)",
+        "the demo stays offline: connect-src none, offlineFetch, no session, no WebSocket",
+        "budgets of the demo build recorded",
+        "Playwright pass over every menu item of the demo build in ru and en (qa-live), console clean",
+        "rollout to demo.dozor.run only with the owner's yes"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-31T16:34:49.106Z"
+    },
+    {
+      "id": "T-502",
+      "phase": 1,
+      "priority": "P2",
+      "title": "OWNER: Telegram bot credentials for production alerts (T-497). Never paste values in chat; type them into the server environment file yourself",
+      "agent": "owner",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/prod/notifications/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "bot created in @BotFather, avatar set from design_handoffs/dozor-brand/png/social/telegram-bot-avatar-640.png",
+        "worker env: TELEGRAM_BOT_TOKEN, NOTIFIER_TELEGRAM=on (PUBLIC_URL and ENCRYPTION_KEY already set)",
+        "API env: TELEGRAM_BOT_USERNAME, TELEGRAM_WEBHOOK_SECRET (32-256 chars of A-Za-z0-9_-, e.g. openssl rand -hex 32), TELEGRAM_CALLBACK_KEYS left empty",
+        "webhook registered with the T-497 script infra/prod/notifications/telegram.mjs (--check, then --apply, secrets passed with node --env-file from a protected file)",
+        "Cloudflare and infra-nginx let Telegram POST /api/v1/telegram/webhook/shared with the X-Telegram-Bot-Api-Secret-Token header",
+        "then tell Claude to restart api+worker and verify"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-503",
+      "phase": 1,
+      "priority": "P2",
+      "title": "OWNER: Firebase (FCM) for Android push (T-497)",
+      "agent": "owner",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/android/app/build.gradle.kts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "Firebase project created",
+        "Android apps dev.dozor.app plus .debug and .demo registered",
+        "the Firebase Android config file for the build handed over (ask Claude where it goes, it is not committed)",
+        "service account with FCM send rights, its JSON put on the server as FCM_SERVICE_ACCOUNT for the worker",
+        "then Claude restarts the worker and checks a test push from the Android app"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-504",
+      "phase": 1,
+      "priority": "P2",
+      "title": "OWNER: Apple Push (APNs) for iOS push and Live Activity (T-497, needs a Mac and an Apple Developer account)",
+      "agent": "owner",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/ios/project.yml"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "Apple Developer account",
+        "APNs auth key created",
+        "worker env: APNS_KEY_ID, APNS_TEAM_ID, APNS_BUNDLE_ID, APNS_PRIVATE_KEY, APNS_ENVIRONMENT=production (set it explicitly, empty fails)",
+        "Push Notifications entitlement and provisioning profile for the iOS build",
+        "blocked until a Mac is available (T-399, T-313, T-491)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-505",
+      "phase": 1,
+      "priority": "P2",
+      "title": "OWNER: switch on shift reminders and SLO burn alerts in production (T-497, no credentials needed)",
+      "agent": "owner",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/prod/compose.yml"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "server env: WORKER_NOTIFIER=on, WORKER_SHIFT_REMINDERS=on, WORKER_SLO_BURN_ALERTS=on, WORKER_SCHEDULED_SENDS=off (digest stays off), NOTIFIER_EMAIL/NOTIFIER_WEBHOOK/NOTIFIER_TELEGRAM set explicitly",
+        "note: the first switch-on sends reminders for every shift starting in the next 24 h at once",
+        "Claude restarts the worker and checks worker.started flags"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-506",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-01] Web: the way back from settings (\"Назад в Dozor\"), three groups in the settings menu, a list of sections on a phone (mockup Z4). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/app/shell/**",
+        "apps/web/src/app/features/**",
+        "apps/web/src/app/i18n/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "from an incident to settings and back returns to the same incident with its filters",
+        "a direct link to settings goes back to the overview",
+        "changing the company or environment drops the remembered address",
+        "rail and phone layouts have the arrow with an accessible name",
+        "keyboard and screen reader pass, ru and en"
+      ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2026-12-31T10:56:47.531Z"
+      "claimedAt": "2027-01-01T09:07:54.723Z"
+    },
+    {
+      "id": "T-507",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-02] API: public_url of a status page and a check whether its address is free. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/status/**",
+        "packages/contracts/src/status-pages/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "public_url = STATUS_PUBLIC_URL + slug, or https on a verified custom domain, null when STATUS_PUBLIC_URL is empty",
+        "the address check needs the right to manage status pages and is rate limited",
+        "a taken address is still refused on create",
+        "contract, unit and integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-508",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-03] Web: create a status page with a visible link, copy and open it, editor in plain words (mockups Z2, Z3). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-507"
+      ],
+      "owns": [
+        "apps/web/src/features/status/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the link is visible while typing, after creation and always in the editor",
+        "a Cyrillic name gives a Latin address (core slugify)",
+        "copy is announced and has a fallback without clipboard access",
+        "the custom domain is a separate step by step block",
+        "texts from TEXTS.md, ru and en"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-509",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-04] Web: remove the integration switches of G4 that do nothing (closes Q-122). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/alerting/IntegrationsPage.tsx",
+        "apps/web/src/features/alerting/source.ts",
+        "apps/web/src/features/alerting/fake.ts",
+        "packages/contracts/src/alerting/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no switch on G4 without a feature behind it",
+        "integrations.get and integrations.put are gone from contracts and OpenAPI",
+        "environments and deploys blocks stay",
+        "the answer to Q-122 is in docs/DECISIONS.md"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-510",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-05] Site: the new landing in Russian and English with the live phone and animations (mockups landing 2). Spec: design_handoffs/design_handoff_dozor/LANDING.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/site/src/components/Landing.astro",
+        "apps/site/src/components/SiteHeader.astro",
+        "apps/site/src/components/SiteFooter.astro",
+        "apps/site/src/components/icon-data.ts",
+        "apps/site/src/pages/index.astro",
+        "apps/site/src/pages/en/index.astro",
+        "apps/site/src/i18n/ru.ts",
+        "apps/site/src/i18n/en.ts",
+        "apps/site/public/**",
+        "apps/site/src/i18n/i18n.test.ts",
+        "apps/site/src/lib/content.ts",
+        "apps/site/src/lib/links.ts",
+        "apps/site/src/styles/site.css"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "/ and /en/ match the mockups on 1280 and 390 px",
+        "the phone works by swipe, button and keyboard: take, escalate, mute, automatic escalation",
+        "animations run once in view, prefers-reduced-motion and no JavaScript show the final state",
+        "no external fonts or scripts",
+        "texts exactly as in TEXTS.md",
+        "title, description and social preview in both languages"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2026-12-31T17:10:27.731Z"
+    },
+    {
+      "id": "T-511",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-06] Site: privacy policy and terms pages in Russian and English, footer links (draft W3). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/site/src/pages/privacy.astro",
+        "apps/site/src/pages/terms.astro",
+        "apps/site/src/pages/en/privacy.astro",
+        "apps/site/src/pages/en/terms.astro",
+        "apps/site/src/i18n/legal.ts",
+        "infra/prod/site/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "every statement about retention, encryption and access is checked against the code",
+        "self-hosted installs are named separately",
+        "not published before the owner approves the text"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2027-01-01T09:27:14.918Z"
+    },
+    {
+      "id": "T-512",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-07] Web: red for failures and yellow for degradation instead of the brand accent (mockup U9). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/ui/src/**",
+        "apps/status/src/styles/**",
+        "apps/web/src/features/overview/**",
+        "apps/admin/src/app.css"
+      ],
+      "status": "TODO",
+      "acceptance": [],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-513",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-08] Mobile: the same status colours on iOS and Android. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md",
+      "agent": "mobile",
+      "model": "sonnet",
+      "deps": [
+        "T-512"
+      ],
+      "owns": [
+        "apps/ios/Core/Design/**",
+        "apps/ios/Features/**",
+        "apps/android/app/src/main/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the values match packages/ui",
+        "alert, incident list, incident, widgets and Live Activity",
+        "light and dark themes"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-514",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-09] API: connect a Telegram group without typing a chat id, tests through the shared bot. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/telegram/**",
+        "apps/api/src/modules/alerting/**",
+        "apps/worker/src/notifier/**",
+        "packages/contracts/src/telegram/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a code can be issued before the channel exists and the channel appears when the chat is confirmed",
+        "chat id and title come only from the Telegram update",
+        "no empty channel is left after an expired code",
+        "the security rules of T-372 are kept: one time code, expiry, attempts, company and person",
+        "a test reaches a confirmed chat, at most 1 per minute per channel",
+        "integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-515",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-10] API: what happens tonight (who is woken, where, who is next) and a test of the whole chain. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/api/src/modules/oncall/**",
+        "packages/contracts/src/oncall/**",
+        "packages/core/src/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the answer comes from the schedule, policy, personal rules and routes, computed in core",
+        "gaps are named: nobody on call, critical goes nowhere",
+        "the chain test asks for confirmation, never starts an escalation and reports each recipient",
+        "rights and rate limits"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-516",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-11] Web: the new Notifications page (mockup Z1). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-506",
+        "T-514",
+        "T-515"
+      ],
+      "owns": [
+        "apps/web/src/features/alerting/**",
+        "apps/web/src/features/profile/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the page answers who and where, no chat id on the first screen",
+        "personal and team parts are separate, a member without admin rights edits only the personal part",
+        "presets map to rules and routes as in SETTINGS_UX.md, existing custom rules are shown as custom and never overwritten",
+        "the matrix, delivery log, templates and own bot are under Additional",
+        "ru and en, keyboard, screen reader"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-517",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-12] Checks: compare a number of the JSON answer (gte, lte) in HTTP checks. Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/core/src/checks/**",
+        "packages/contracts/src/common/check-config.ts",
+        "packages/checkers/src/cloud/**",
+        "apps/api/src/modules/checks/**",
+        "apps/api/src/modules/agents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "gte and lte need json_path and exclude equals",
+        "numeric strings pass, NaN, null and empty text are a clear failure",
+        "toHttpConfig passes the new fields",
+        "an agent older than this feature never answers ok for such a check: no_data with a text to update the agent",
+        "the incident says the value and the expectation in words"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-518",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-13] Checks: active window (schedule of a check). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-517"
+      ],
+      "owns": [
+        "packages/core/src/checks/**",
+        "packages/core/src/incidents/**",
+        "packages/database/migrations/**",
+        "packages/database/src/**",
+        "packages/contracts/src/checks/**",
+        "apps/worker/src/schedule/**",
+        "apps/worker/src/incidents/**",
+        "apps/agent/src/runtime/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one pure function in core decides, tests over midnight and DST",
+        "scheduler, agent and engine respect the window, an old agent cannot wake anybody at night",
+        "failures are not counted in a row across a closed window",
+        "an open incident stays open when the window ends",
+        "migration with a working down"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-519",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-14] Web: the form Business metric (mockup U4). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-518"
+      ],
+      "owns": [
+        "apps/web/src/features/checks/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a click on a number of the test answer fills json_path",
+        "duration is turned into failures in a row, at most 20, with a hint when it does not fit",
+        "the hint about starting the window later",
+        "a schedule is shown as such, not as no data",
+        "ru and en"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-520",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-15] Checks: kind prometheus (a PromQL query). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-518"
+      ],
+      "owns": [
+        "packages/checkers/src/prometheus/**",
+        "packages/contracts/src/**",
+        "packages/database/migrations/**",
+        "packages/openapi/**",
+        "apps/api/src/modules/checks/**",
+        "apps/worker/src/checks/**",
+        "apps/agent/src/checks/**",
+        "terraform/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "an unavailable Prometheus, an empty answer and NaN are no_data",
+        "more than one series is a configuration error with a hint",
+        "network rules of the other checks, answers up to 1 MB, tokens never in logs or incidents",
+        "preview over 24 hours, no table for numbers",
+        "released mobile apps do not crash on the unknown kind"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-521",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-16] Web: the form of a Prometheus check with a preview (mockup U4a). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-519",
+        "T-520"
+      ],
+      "owns": [
+        "apps/web/src/features/checks/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the preview shows when the rule would have fired yesterday",
+        "the hint about or vector(0)",
+        "states: empty, loading, error, many series"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-522",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-17] Checks: traceparent in HTTP checks and the trace link setting of a company. Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-509"
+      ],
+      "owns": [
+        "packages/checkers/src/cloud/**",
+        "packages/contracts/src/orgs/**",
+        "packages/contracts/src/checks/**",
+        "packages/contracts/src/agent-protocol/**",
+        "packages/database/migrations/**",
+        "apps/api/src/modules/orgs/**",
+        "apps/worker/src/checks/**",
+        "apps/agent/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "off while trace_url is empty",
+        "the id in the header, the result and the link is the same",
+        "only http and https, one {trace_id}, no credentials, the server never opens the address",
+        "no header to another origin on a redirect, an own traceparent header is kept"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-523",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-18] Web: Open the trace in an incident and the trace link field (mockups U5, G4). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-522"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/**",
+        "apps/web/src/features/alerting/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the button is in the last error card, a new tab with noopener noreferrer, the host is shown",
+        "no button without an id or an address",
+        "ru and en"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-524",
+      "phase": 1,
+      "priority": "P3",
+      "title": "[DZ-19] Web: do not mix up production (mockup U8). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-506"
+      ],
+      "owns": [
+        "apps/web/src/app/shell/ScopeMenu.tsx",
+        "apps/web/src/features/environments/**",
+        "packages/ui/src/dialog/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a caution stripe in the switcher and in dangerous dialogs",
+        "typing the environment name only for deletion and bulk changes",
+        "the mark does not rely on colour alone"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-525",
+      "phase": 1,
+      "priority": "P3",
+      "title": "[DZ-20] Web: the last step of onboarding says what already works (mockup U7). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-514"
+      ],
+      "owns": [
+        "apps/web/src/features/onboarding/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the numbers and defaults come from the server, not from the mockup",
+        "a test alert from this step",
+        "no promise of several locations when there is one"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-526",
+      "phase": 1,
+      "priority": "P3",
+      "title": "[DZ-21] Web: move from an own monitoring by pasting an .env (mockup U6). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-514"
+      ],
+      "owns": [
+        "apps/web/src/features/imports/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the file is parsed in the browser, passwords are never shown or logged",
+        "a preview before anything is created, what was not moved is listed",
+        "a repeated import makes no duplicates"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-527",
+      "phase": 1,
+      "priority": "P3",
+      "title": "[DZ-22] Status: a friendly root of status.dozor.run. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/status/src/pages/index.astro",
+        "apps/status/src/i18n/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the root explains what the address is and links to dozor.run",
+        "the answer does not reveal the list of pages",
+        "ru and en"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-528",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-23] Docs: the repository is public now. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md",
+      "agent": "implementer",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "README.md",
+        "docs/open-source/**",
+        "docs/STATUS.md",
+        "docs/DECISIONS.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no text says the repository must stay private",
+        "README opens with what Dozor is and a filled screenshot",
+        "T-464 has an up to date status with what the owner has done",
+        "the decisions of 2026-12-31 are recorded"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-529",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Signup email hint you@company.ru -> company.io (found during T-510; owner package: no .ru zone in examples)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/auth"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "signup and sign-in placeholders use company.io in ru and en",
+        "no .ru example domain left in apps/web (git grep)",
+        "tests updated"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-530",
+      "phase": 1,
+      "priority": "P2",
+      "title": "All checks table scrolls horizontally on a phone (found during T-506 by Codex): apps/web/src/features/checks/checks.css:96",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/checks/checks.css"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no horizontal scroll of the page at 390 and 360 px on /settings/checks (the table adapts or scrolls inside its own container with a visible affordance)",
+        "desktop layout unchanged",
+        "checked in a browser"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-531",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Cloud region label says Russia for the Frankfurt server (found during T-511 review): released images default DOZOR_REGIONS to ru (infra/prod/environment.example:18-19), so companies of dozor.run show region 'Россия' / operator panel 'РФ · Москва' and the AI summary would route to YandexGPT",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/prod/environment.example",
+        "infra/prod/regions"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the dozor.run cloud shows its real location (Germany, Frankfurt) for new and existing companies",
+        "decide with the owner whether to rebuild images with an eu region and migrate org.region of existing companies (production migration needs the owner's yes)",
+        "AI provider routing follows the real region",
+        "self-hosted defaults documented"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

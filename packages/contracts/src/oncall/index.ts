@@ -152,9 +152,13 @@ export const OverrideItem = Override.extend({
 export const VACATION_REASONS = ['left_company', 'vacation'] as const;
 /** Employee absences clipped to the schedule range. A departed layer member is away for the entire range. */
 export const VacationItem = z.object({ user_id: Uuid, starts_at: Timestamp, ends_at: Timestamp, reason: z.enum(VACATION_REASONS) });
-/** Leave room for one synthetic departure per layer member in core's MAX_VACATIONS. */
-export const MAX_LISTED_VACATIONS = 2000;
-export const MAX_CALENDAR_VACATIONS = MAX_LISTED_VACATIONS - 2 * LIMITS.layerMembers;
+/**
+ * Calendar capacity (owner, 2027-01-01): a company of about 500 members with about 5 vacations each a year never meets limit_reached within
+ * the 731 days around a vacation. A schedule lists at most the calendar plus one departure per member of both layers, which is core's
+ * MAX_VACATIONS (10 000): MAX_CALENDAR_VACATIONS + 2 * LIMITS.layerMembers <= MAX_LISTED_VACATIONS.
+ */
+export const MAX_LISTED_VACATIONS = 10_000;
+export const MAX_CALENDAR_VACATIONS = 9000;
 /** Exact, half-open instants, independent of the currently displayed schedule and its zone. */
 export const VacationRequest = z.strictObject({ user_id: Uuid, ...slot }).check(
   z.refine((v) => isAfter(v.starts_at, v.ends_at), slotOrder),

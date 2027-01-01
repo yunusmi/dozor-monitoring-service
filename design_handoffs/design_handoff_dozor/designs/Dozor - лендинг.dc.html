@@ -21,19 +21,22 @@ a{color:var(--color-accent-300); text-decoration:none;} a:hover{color:var(--colo
 
 <div data-screen-label="L1 Лендинг" style="display:flex; flex-direction:column; background:radial-gradient(90% 50% at 20% 0%, color-mix(in srgb,var(--color-accent) 14%,var(--color-bg)) 0%, var(--color-bg) 60%);">
   <nav style="max-width:1200px; width:100%; margin:0 auto; box-sizing:border-box; padding:20px 32px; display:flex; align-items:center; gap:28px; flex-wrap:wrap;">
-    <span style="display:flex; align-items:center; gap:10px; font-size:17px; font-weight:500; margin-right:auto;"><span style="width:28px; height:28px; border-radius:var(--radius-md); border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:15px;"></i></span>Dozor</span>
+    <span style="display:flex; align-items:center; gap:10px; font-size:17px; font-weight:500; margin-right:auto;"><span style="width:28px; height:28px; display:grid; place-items:center; flex:none; "><svg width="28" height="28" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:5; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent); filter:drop-shadow(0 0 3px var(--color-accent));"/></svg></span>Dozor</span>
     <a href="#features" style="color:var(--color-neutral-300); font-size:14px;">Возможности</a>
     <a href="#mobile" style="color:var(--color-neutral-300); font-size:14px;">Приложение</a>
     <a href="#start" style="color:var(--color-neutral-300); font-size:14px;">Как начать</a>
+    <a href="#L1" style="color:var(--color-neutral-300); font-size:14px;">Демо</a>
+    <a href="https://github.com/yunusmi/dozor-monitoring-service" style="color:var(--color-neutral-300); font-size:14px; display:inline-flex; align-items:center; gap:6px;"><i class="ph ph-github-logo" aria-hidden="true"></i>GitHub</a>
     <a href="#L1" style="color:var(--color-neutral-300); font-size:14px;">Войти</a>
     <button class="btn btn-primary">Создать аккаунт</button>
   </nav>
 
   <header style="max-width:1200px; width:100%; margin:0 auto; box-sizing:border-box; padding:72px 32px 56px; display:flex; flex-direction:column; gap:24px;">
-    <span class="tag tag-accent" style="align-self:flex-start;">Бесплатно для команд</span>
+    <span class="tag tag-accent" style="align-self:flex-start;">Open source · бесплатно</span>
     <h1 style="margin:0; font-size:clamp(40px,6vw,72px); line-height:1.02; font-weight:500; letter-spacing:-.025em; max-width:900px; text-wrap:balance;">Мониторинг и дежурства, которые будят только по делу</h1>
     <p style="margin:0; font-size:18px; line-height:1.55; color:var(--color-neutral-300); max-width:640px; text-wrap:pretty;">Проверяет HTTP, SSL, Postgres, Redis, RabbitMQ и Kafka. Группирует алерты по первопричине, будит дежурного на телефоне и сам обновляет статус-страницу.</p>
-    <div style="display:flex; gap:10px; flex-wrap:wrap;"><button class="btn btn-primary" style="height:44px; padding:0 20px;">Создать аккаунт</button><button class="btn btn-ghost" style="height:44px; padding:0 20px;"><i class="ph ph-device-mobile"></i>Скачать приложение</button></div>
+    <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;"><a href="#L1" class="btn btn-primary" style="height:44px; padding:0 20px; text-decoration:none;"><i class="ph ph-play"></i>Открыть демо</a><button class="btn btn-secondary" style="height:44px; padding:0 20px;">Создать аккаунт</button><a href="#selfhost" class="btn btn-ghost" style="height:44px; padding:0 20px; text-decoration:none;"><i class="ph ph-github-logo"></i>Поставить у себя</a></div>
+    <div style="display:flex; gap:18px; flex-wrap:wrap; font-size:13px; color:var(--color-neutral-400);"><span><i class="ph ph-eye-slash" aria-hidden="true"></i> Демо без регистрации, только для чтения</span><a href="#L1" style="color:var(--color-accent-300);"><span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--color-neutral-500); margin-right:6px;"></span>status.dozor.run — Dozor следит за моими проектами</a></div>
     <div style="margin-top:28px; border-radius:var(--radius-lg); box-shadow:var(--shadow-lg),0 0 60px color-mix(in srgb,var(--color-accent) 14%,transparent); overflow:hidden; background:var(--color-surface); border:1px solid var(--color-neutral-800);">
       <div style="display:flex; gap:6px; padding:12px 14px;"><span style="width:10px; height:10px; border-radius:50%; background:var(--color-neutral-700);"></span><span style="width:10px; height:10px; border-radius:50%; background:var(--color-neutral-700);"></span><span style="width:10px; height:10px; border-radius:50%; background:var(--color-neutral-700);"></span></div>
       <div style="display:grid; grid-template-columns:minmax(0,1fr); padding:0 20px 20px; gap:8px;">
@@ -44,6 +47,7 @@ a{color:var(--color-accent-300); text-decoration:none;} a:hover{color:var(--colo
             <span style="font-size:12px; color:var(--color-neutral-400); text-align:right;">{{ r.up }}</span>
           </div>
         </sc-for>
+        <div style="display:flex; gap:18px; flex-wrap:wrap; padding:8px 4px 0; font-size:12px; color:var(--color-neutral-400);"><span style="display:flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; border-radius:2px; background:var(--color-neutral-600);"></span>работает</span><span style="display:flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; border-radius:2px; background:var(--color-warning);"></span>деградация</span><span style="display:flex; align-items:center; gap:6px;"><span style="width:10px; height:10px; border-radius:2px; background:var(--color-danger);"></span>сбой</span></div>
       </div>
     </div>
   </header>
@@ -95,6 +99,11 @@ a{color:var(--color-accent-300); text-decoration:none;} a:hover{color:var(--colo
       <h2 style="margin:0; font-size:32px; font-weight:500; letter-spacing:-.015em;">Нативные приложения, которые пробивают «Не беспокоить»</h2>
       <p style="margin:0; font-size:15px; line-height:1.6; color:var(--color-neutral-300);">Ротации, подмены и многоуровневая эскалация. Дежурный берёт инцидент свайпом, а если не ответил — Dozor идёт дальше по цепочке.</p>
       <div style="display:flex; gap:8px; flex-wrap:wrap;"><span class="tag tag-neutral">iOS</span><span class="tag tag-neutral">Android</span><span class="tag tag-neutral">Telegram</span><span class="tag tag-neutral">Email</span><span class="tag tag-neutral">Webhook</span></div>
+      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:6px;">
+        <span style="display:flex; align-items:center; gap:10px; padding:8px 14px; border-radius:var(--radius-md); border:1px solid var(--color-neutral-700);"><i class="ph-fill ph-apple-logo" style="font-size:22px;" aria-hidden="true"></i><span style="display:flex; flex-direction:column; line-height:1.2;"><span style="font-size:11px; color:var(--color-neutral-400);">App Store</span><span style="font-size:14px;">Скоро</span></span></span>
+        <a href="#L1" style="display:flex; align-items:center; gap:10px; padding:8px 14px; border-radius:var(--radius-md); border:1px solid var(--color-neutral-600); color:var(--color-text); text-decoration:none;"><i class="ph-fill ph-google-play-logo" style="font-size:22px;" aria-hidden="true"></i><span style="display:flex; flex-direction:column; line-height:1.2;"><span style="font-size:11px; color:var(--color-neutral-400);">Google Play</span><span style="font-size:14px;">Открытая бета</span></span></a>
+      </div>
+      <span style="font-size:13px; color:var(--color-neutral-400);">Пока приложений нет в сторе — алерты приходят в Telegram и на почту.</span>
     </div>
   </section>
 
@@ -119,20 +128,44 @@ a{color:var(--color-accent-300); text-decoration:none;} a:hover{color:var(--colo
     </div>
   </section>
 
-  <section style="max-width:1200px; width:100%; margin:0 auto; box-sizing:border-box; padding:56px 32px 96px; display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:48px; align-items:start;">
-    <div style="display:flex; flex-direction:column; gap:14px;">
-      <span class="card-kicker">Данные</span>
-      <h2 style="margin:0; font-size:32px; font-weight:500; letter-spacing:-.015em;">Хранение в РФ или в EU — на выбор</h2>
-      <p style="margin:0; font-size:15px; line-height:1.6; color:var(--color-neutral-300);">Регион выбирается при создании компании. Пароли и токены подключений шифруются, агент получает только те секреты, которые нужны его проверкам.</p>
+  <section id="selfhost" style="max-width:1200px; width:100%; margin:0 auto; box-sizing:border-box; padding:56px 32px 96px; display:flex; flex-direction:column; gap:28px;">
+    <div style="display:flex; flex-direction:column; gap:10px; max-width:680px;"><span class="card-kicker">Как пользоваться</span><h2 style="margin:0; font-size:32px; font-weight:500; letter-spacing:-.015em;">В облаке или на своём сервере</h2><p style="margin:0; font-size:15px; line-height:1.6; color:var(--color-neutral-300);">Код открыт. Возьмите готовое облако или поставьте Dozor у себя — возможности одинаковые.</p></div>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:20px;">
+      <div style="display:flex; flex-direction:column; gap:14px; padding:28px; border-radius:var(--radius-lg); background:var(--color-surface); box-shadow:var(--shadow-sm);">
+        <div style="display:flex; align-items:center; gap:10px;"><i class="ph ph-cloud" style="font-size:24px; color:var(--color-accent);" aria-hidden="true"></i><span class="card-kicker">Облако</span></div>
+        <span style="font-size:22px; font-weight:500;">dozor.run</span>
+        <span style="font-size:14px; line-height:1.55; color:var(--color-neutral-300);">Зарегистрируйтесь и добавьте первые сервисы за пять минут. Ничего не нужно поднимать и обновлять.</span>
+        <ul style="margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:8px; font-size:14px; color:var(--color-neutral-200);"><li style="display:flex; gap:8px;"><i class="ph ph-check" style="color:var(--color-accent); margin-top:3px;" aria-hidden="true"></i><span>Бесплатно, без лимитов на участников</span></li><li style="display:flex; gap:8px;"><i class="ph ph-check" style="color:var(--color-accent); margin-top:3px;" aria-hidden="true"></i><span>Сервер во Франкфурте, Германия</span></li><li style="display:flex; gap:8px;"><i class="ph ph-check" style="color:var(--color-accent); margin-top:3px;" aria-hidden="true"></i><span>Пароли и токены подключений шифруются</span></li></ul>
+        <div style="margin-top:auto; padding-top:6px;"><button type="button" class="btn btn-primary">Создать аккаунт</button></div></div>
+      <div style="display:flex; flex-direction:column; gap:14px; padding:28px; border-radius:var(--radius-lg); background:var(--color-surface); box-shadow:var(--shadow-sm);">
+        <div style="display:flex; align-items:center; gap:10px;"><i class="ph ph-hard-drives" style="font-size:24px; color:var(--color-accent);" aria-hidden="true"></i><span class="card-kicker">Open source</span></div>
+        <span style="font-size:22px; font-weight:500;">Свой сервер</span>
+        <span style="font-size:14px; line-height:1.55; color:var(--color-neutral-300);">Данные не покидают вашу инфраструктуру. Подходит, если мониторинг должен жить внутри закрытого контура.</span>
+        <ul style="margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:8px; font-size:14px; color:var(--color-neutral-200);"><li style="display:flex; gap:8px;"><i class="ph ph-check" style="color:var(--color-accent); margin-top:3px;" aria-hidden="true"></i><span>Docker Compose или Helm-чарт</span></li><li style="display:flex; gap:8px;"><i class="ph ph-check" style="color:var(--color-accent); margin-top:3px;" aria-hidden="true"></i><span>Postgres + Redis, больше ничего не нужно</span></li><li style="display:flex; gap:8px;"><i class="ph ph-check" style="color:var(--color-accent); margin-top:3px;" aria-hidden="true"></i><span>Мобильные приложения подключаются по адресу сервера или QR</span></li></ul>
+        <div style="margin-top:auto; padding-top:6px;"><div style="display:flex; flex-direction:column; gap:10px;"><pre style="margin:0; padding:10px 12px; border-radius:8px; background:var(--color-neutral-900); font-family:ui-monospace,monospace; font-size:12px; color:var(--color-neutral-200); white-space:pre-wrap;">git clone https://github.com/yunusmi/dozor-monitoring-service
+cd dozor-monitoring-service/infra/prod
+cp environment.example environment
+./dozor.sh build &amp;&amp; ./dozor.sh check &amp;&amp; ./dozor.sh up</pre><a href="https://github.com/yunusmi/dozor-monitoring-service" class="btn btn-secondary" style="align-self:flex-start; text-decoration:none;"><i class="ph ph-github-logo"></i>Исходный код на GitHub</a></div></div></div>
     </div>
-    <div style="display:flex; flex-direction:column; gap:10px;">
-      <div style="display:flex; align-items:center; gap:12px; padding:16px; border-radius:var(--radius-md); background:var(--color-surface);"><i class="ph ph-map-pin" style="font-size:22px; color:var(--color-accent);"></i><span style="display:flex; flex-direction:column; gap:2px;"><span style="font-size:15px;">Москва</span><span style="font-size:13px; color:var(--color-neutral-400);">для компаний из России</span></span></div>
-      <div style="display:flex; align-items:center; gap:12px; padding:16px; border-radius:var(--radius-md); background:var(--color-surface);"><i class="ph ph-map-pin" style="font-size:22px; color:var(--color-accent);"></i><span style="display:flex; flex-direction:column; gap:2px;"><span style="font-size:15px;">Франкфурт</span><span style="font-size:13px; color:var(--color-neutral-400);">для компаний из EU</span></span></div>
+  </section>
+
+  <section id="contacts" style="max-width:1200px; width:100%; margin:0 auto; box-sizing:border-box; padding:0 32px 64px; display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:20px;">
+    <div style="display:flex; flex-direction:column; gap:16px; padding:28px; border-radius:var(--radius-lg); background:var(--color-surface); box-shadow:var(--shadow-sm);">
+      <span class="card-kicker">Автор</span>
+      <div style="display:flex; gap:16px; align-items:center;"><div style="width:56px; height:56px; border-radius:50%; background:var(--color-neutral-800); display:grid; place-items:center; font-size:18px; font-weight:500; flex:none;">ЮА</div><div style="display:flex; flex-direction:column; gap:2px;"><span style="font-size:20px; font-weight:500;">Юнус Ашыров</span><span style="font-size:14px; color:var(--color-neutral-300);">Senior backend-разработчик · Node.js, TypeScript, NestJS, PostgreSQL</span></div></div>
+      <span style="font-size:14px; line-height:1.55; color:var(--color-neutral-300);">Dozor вырос из сервиса мониторинга, который я написал и поддерживал для продукта из 30+ микросервисов. Открыт к предложениям о работе и сотрудничестве.</span>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;"><a href="mailto:contact@yunus-mil.io" style="display:inline-flex; align-items:center; gap:8px; padding:8px 12px; border-radius:var(--radius-md); border:1px solid var(--color-neutral-700); color:var(--color-text); text-decoration:none; font-size:14px;"><i class="ph ph-envelope-simple" style="color:var(--color-neutral-300);" aria-hidden="true"></i>contact@yunus-mil.io</a><a href="https://github.com/yunusmi" style="display:inline-flex; align-items:center; gap:8px; padding:8px 12px; border-radius:var(--radius-md); border:1px solid var(--color-neutral-700); color:var(--color-text); text-decoration:none; font-size:14px;"><i class="ph ph-github-logo" style="color:var(--color-neutral-300);" aria-hidden="true"></i>github.com/yunusmi</a><a href="https://yunus-mil.io" style="display:inline-flex; align-items:center; gap:8px; padding:8px 12px; border-radius:var(--radius-md); border:1px solid var(--color-neutral-700); color:var(--color-text); text-decoration:none; font-size:14px;"><i class="ph ph-globe-simple" style="color:var(--color-neutral-300);" aria-hidden="true"></i>yunus-mil.io</a></div>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:16px; padding:28px; border-radius:var(--radius-lg); background:var(--color-surface); box-shadow:var(--shadow-sm);">
+      <span class="card-kicker">О продукте</span>
+      <span style="font-size:20px; font-weight:500;">Нашли ошибку или есть идея?</span>
+      <span style="font-size:14px; line-height:1.55; color:var(--color-neutral-300);">Пишите о багах, неудобствах и пожеланиях — читаю всё. Для открытого обсуждения есть Issues на GitHub.</span>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:auto;"><a href="mailto:contact@dozor.run" style="display:inline-flex; align-items:center; gap:8px; padding:8px 12px; border-radius:var(--radius-md); border:1px solid var(--color-neutral-700); color:var(--color-text); text-decoration:none; font-size:14px;"><i class="ph ph-envelope-simple" style="color:var(--color-neutral-300);" aria-hidden="true"></i>contact@dozor.run</a><a href="https://github.com/yunusmi/dozor-monitoring-service/issues" style="display:inline-flex; align-items:center; gap:8px; padding:8px 12px; border-radius:var(--radius-md); border:1px solid var(--color-neutral-700); color:var(--color-text); text-decoration:none; font-size:14px;"><i class="ph ph-chat-circle-dots" style="color:var(--color-neutral-300);" aria-hidden="true"></i>GitHub Issues</a></div>
     </div>
   </section>
 
   <footer style="max-width:1200px; width:100%; margin:0 auto; box-sizing:border-box; padding:32px; display:flex; gap:24px; flex-wrap:wrap; align-items:center; font-size:13px; color:var(--color-neutral-400);">
-    <span style="margin-right:auto;">Dozor</span><a href="#L1" style="color:var(--color-neutral-300);">Документация</a><a href="#L1" style="color:var(--color-neutral-300);">API</a><a href="#L1" style="color:var(--color-neutral-300);">Статус</a><a href="#L1" style="color:var(--color-neutral-300);">Контакты</a>
+    <span style="margin-right:auto;">Dozor · open source · <a href="https://yunus-mil.io" style="color:var(--color-text);">Юнус Ашыров</a></span><a href="https://github.com/yunusmi/dozor-monitoring-service" style="color:var(--color-neutral-300);">GitHub</a><a href="mailto:contact@dozor.run" style="color:var(--color-neutral-300);">contact@dozor.run</a><a href="#L1" style="color:var(--color-neutral-300);">Политика конфиденциальности</a><a href="#L1" style="color:var(--color-neutral-300);">Условия использования</a><a href="#L1" style="color:var(--color-neutral-300);">Документация</a><a href="#L1" style="color:var(--color-neutral-300);">API</a><a href="#L1" style="color:var(--color-neutral-300);">Статус</a><a href="#L1" style="color:var(--color-neutral-300);">Контакты</a>
   </footer>
 </div>
 </x-dc>
@@ -142,13 +175,13 @@ class Component extends DCLogic {
   componentDidMount() { this.applyTheme(); }
   componentDidUpdate() { this.applyTheme(); }
   renderVals() {
-    const UP = 'var(--color-neutral-600)', DOWN = 'var(--color-accent)', DEG = 'var(--color-accent-700)';
+    const UP = 'var(--color-neutral-600)', DOWN = 'var(--color-danger)', DEG = 'var(--color-warning)';
     const bars = (d = [], g = []) => Array.from({ length: 60 }, (_, i) => d.includes(i) ? DOWN : g.includes(i) ? DEG : UP);
     const ok = { dot: 'var(--color-neutral-500)', glow: 'none' };
     return {
       heroRows: [
-        { name: 'payments-api', up: '99,71%', bars: bars([59], [33]), dot: 'var(--color-accent)', glow: '0 0 8px var(--color-accent)' },
-        { name: 'postgres-main', up: '99,80%', bars: bars([59]), dot: 'var(--color-accent)', glow: '0 0 8px var(--color-accent)' },
+        { name: 'payments-api', up: '99,71%', bars: bars([59], [33]), dot: 'var(--color-danger)', glow: '0 0 8px var(--color-danger)' },
+        { name: 'postgres-main', up: '99,80%', bars: bars([59]), dot: 'var(--color-danger)', glow: '0 0 8px var(--color-danger)' },
         { name: 'checkout-web', up: '99,93%', bars: bars([], [59]), ...ok },
         { name: 'orders-service', up: '100%', bars: bars(), ...ok },
         { name: 'redis-cache', up: '99,99%', bars: bars([], [17]), ...ok },
@@ -167,14 +200,14 @@ class Component extends DCLogic {
         { n: '04', icon: 'ph-broadcast', title: 'Пользователи в курсе', text: 'Статус-страница обновляется сама, подписчики получают уведомление.' },
       ],
       grouped: [
-        { icon: 'ph-database', name: 'postgres-main', state: 'первопричина', c: 'var(--color-accent-200)', bd: 'var(--color-accent)', indent: '0' },
+        { icon: 'ph-database', name: 'postgres-main', state: 'первопричина', c: 'var(--color-danger-text)', bd: 'var(--color-danger)', indent: '0' },
         { icon: 'ph-cube', name: 'payments-api', state: 'сгруппировано', c: 'var(--color-neutral-400)', bd: 'var(--color-neutral-700)', indent: '24px' },
         { icon: 'ph-cube', name: 'orders-service', state: 'сгруппировано', c: 'var(--color-neutral-400)', bd: 'var(--color-neutral-700)', indent: '24px' },
         { icon: 'ph-globe', name: 'checkout-web', state: 'сгруппировано', c: 'var(--color-neutral-400)', bd: 'var(--color-neutral-700)', indent: '48px' },
       ],
       checks: [['ph-globe', 'HTTP / healthcheck'], ['ph-lock', 'SSL-сертификаты'], ['ph-database', 'PostgreSQL'], ['ph-lightning', 'Redis'], ['ph-tray', 'RabbitMQ'], ['ph-stack', 'Kafka'], ['ph-plug', 'TCP / ping'], ['ph-at', 'DNS'], ['ph-heartbeat', 'Cron heartbeat'], ['ph-cube', 'Kubernetes'], ['ph-hard-drives', 'Серверы: CPU, RAM, диск']].map(([icon, name]) => ({ icon, name })),
       plans: [
-        { n: '01', icon: 'ph-user-plus', title: 'Создайте компанию', text: 'Почта или GitHub, регион данных и окружения — production, staging, development.' },
+        { n: '01', icon: 'ph-user-plus', title: 'Создайте компанию', text: 'Почта или GitHub, название и окружения — production, staging, development.' },
         { n: '02', icon: 'ph-list-plus', title: 'Добавьте сервисы', text: 'Healthcheck-адреса списком. SSL-домены Dozor найдёт сам.' },
         { n: '03', icon: 'ph-cpu', title: 'Запустите агента', text: 'Одна команда Docker — и видны внутренние Postgres, Redis, RabbitMQ и Kafka.' },
         { n: '04', icon: 'ph-device-mobile', title: 'Поставьте приложение', text: 'iOS и Android. Проверочный алерт покажет, что алерт пробьёт «Не беспокоить».' },

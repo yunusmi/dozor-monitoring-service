@@ -19,7 +19,7 @@ a{color:var(--color-accent-300); text-decoration:none;} a:hover{color:var(--colo
 </helmet>
 <section style="max-width:1100px; padding:56px 48px 96px; display:flex; flex-direction:column; gap:36px;">
   <div style="display:flex; flex-direction:column; gap:10px;">
-    <div style="display:flex; align-items:center; gap:10px;"><div style="width:32px; height:32px; border-radius:var(--radius-md); border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph ph-eye" style="color:var(--color-accent); font-size:17px;"></i></div><span style="font-size:13px; color:var(--color-neutral-400); letter-spacing:.08em; text-transform:uppercase;">Dozor</span></div>
+    <div style="display:flex; align-items:center; gap:10px;"><div style="width:32px; height:32px; display:grid; place-items:center; flex:none; "><svg width="32" height="32" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:5; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent); filter:drop-shadow(0 0 3px var(--color-accent));"/></svg></div><span style="font-size:13px; color:var(--color-neutral-400); letter-spacing:.08em; text-transform:uppercase;">Dozor</span></div>
     <h1 style="margin:0; font-size:36px; font-weight:500; letter-spacing:-.015em;">Карта экранов</h1>
     <p style="margin:0; font-size:15px; line-height:1.6; color:var(--color-neutral-300); max-width:680px;">{{ total }} экранов в {{ fileCount }} файлах. Нажмите на экран, чтобы открыть его.</p>
   </div>
@@ -49,6 +49,8 @@ class Component extends DCLogic {
   renderVals() {
     const F = (file, icon, title, list) => ({ icon, title, href: file, screens: list.map(([id, name]) => ({ id, name, href: `${file}#${id}` })) });
     const files = [
+      F('Dozor - понятные настройки.dc.html', 'ph-magic-wand', 'Понятные настройки', [['Z1', 'Уведомления: кто и где узнает'], ['Z2', 'Новая статус-страница'], ['Z3', 'Настройки статус-страницы'], ['Z4', 'Дорога назад из настроек']]),
+      F('Dozor - метрики, трейсы и доработки.dc.html', 'ph-chart-line-up', 'Бизнес-метрики и доработки', [['U4', 'Число из ответа сервиса'], ['U4a', 'Запрос к Prometheus'], ['U5', 'Из инцидента к трейсу'], ['U6', 'Переезд из .env'], ['U8', 'Не перепутать production'], ['W1', 'Демо без регистрации']]),
       F('Dozor - прототип.dc.html', 'ph-cursor-click', 'Прототип 1: инцидент', [['▶', 'Сбой → алерт → беру → статус → решено'], ['▶', 'Сервисы → эндпоинт → пробный запрос']]),
       F('Dozor - прототип 2.dc.html', 'ph-cursor-click', 'Прототип 2: настройка', [['▶', 'Онбординг: аккаунт → компания → сервисы → агент'], ['▶', 'Окружение копией production'], ['▶', 'Подмены в дежурствах, политика эскалации'], ['▶', 'SLO, пороги, уведомления, приглашения']]),
       F('Dozor - вход и доступ.dc.html', 'ph-lock-key', 'Вход и доступ', [['A1', 'Подтверждение почты'], ['A2', 'Восстановление пароля'], ['A3', 'Включение 2FA'], ['A4', 'Резервные коды, вход с 2FA'], ['A5', 'Приглашение: письмо и принятие'], ['A6', 'Сессии и устройства']]),
@@ -58,8 +60,8 @@ class Component extends DCLogic {
       F('Dozor - онбординг и команда.dc.html', 'ph-rocket-launch', 'Онбординг и команда', [['O1', 'Регистрация / первый запуск'], ['O2', 'Компания и окружения'], ['O3', 'Первые сервисы'], ['O4', 'Установка агента'], ['T1', 'Участники и роли'], ['T2', 'API-токены'], ['T3', 'Агенты']]),
       F('Dozor - продукт.dc.html', 'ph-squares-four', 'Обзор, инцидент, статус', [['A1', 'Обзор сервисов'], ['A2', 'Инцидент'], ['B1', 'Моб.: входящий алерт'], ['B2', 'Моб.: инцидент'], ['B3', 'Моб.: дежурства'], ['C1', 'Публичная статус-страница']]),
       F('Dozor - сервисы и окружения.dc.html', 'ph-cube', 'Сервисы и окружения', [['S1', 'Окружения + новое окружение'], ['S2', 'Список сервисов'], ['S3', 'Сервис и эндпоинты'], ['S4', 'Новый healthcheck-эндпоинт'], ['S5', 'Новый сервис'], ['S6', 'Секреты']]),
-      F('Dozor - инциденты и дежурства.dc.html', 'ph-siren', 'Инциденты и дежурства', [['I1', 'Список инцидентов'], ['I2', 'Аналитика'], ['R1', 'Расписание дежурств'], ['R2', 'Политика эскалации'], ['P1', 'Редактор статус-страницы']]),
-      F('Dozor - настройки.dc.html', 'ph-gear-six', 'Настройки', [['G1', 'Проверки + форма Postgres'], ['G2', 'Правила алертов'], ['G3', 'Уведомления и дайджест'], ['G4', 'Окружения и интеграции']]),
+      F('Dozor - инциденты и дежурства.dc.html', 'ph-siren', 'Инциденты и дежурства', [['I1', 'Список инцидентов'], ['I2', 'Аналитика'], ['R1', 'Расписание дежурств'], ['R2', 'Политика эскалации'], ['P1', 'Редактор статус-страницы, прежний вид']]),
+      F('Dozor - настройки.dc.html', 'ph-gear-six', 'Настройки', [['G1', 'Проверки + форма Postgres'], ['G2', 'Правила алертов'], ['G3', 'Уведомления, прежний вид'], ['G4', 'Окружения и интеграции']]),
       F('Dozor - мобильное.dc.html', 'ph-device-mobile', 'Мобильное приложение', [['M1', 'Вход: Cloud / свой сервер'], ['M2', 'Инциденты'], ['M3', 'Сервисы'], ['M4', 'Сервис'], ['M5', 'Профиль и уведомления'], ['M6', 'Обмен сменой']]),
       F('Dozor - аккаунт и прочее.dc.html', 'ph-user-circle', 'Аккаунт и состояния', [['X1', 'Мой профиль + привязка телефона'], ['X2', 'Компания и тариф'], ['X3', 'Журнал действий'], ['X4', 'Плановые работы'], ['X5', 'Heartbeat для cron'], ['X6', 'Поиск ⌘K'], ['X7', 'Пустые состояния'], ['X8', 'Ошибки и офлайн']]),
       F('Dozor - проверки и сервис.dc.html', 'ph-pulse', 'Проверки и сервис', [['K1', 'Формы Redis, RabbitMQ, Kafka, K8s, DNS, TCP'], ['K2', 'Граф зависимостей'], ['K3', 'Метрики p95 / 5xx'], ['K4', 'SSL'], ['K5', 'Деплои'], ['K6', 'История']]),
@@ -67,7 +69,8 @@ class Component extends DCLogic {
       F('Dozor - платформа.dc.html', 'ph-plugs-connected', 'Платформа', [['Q1', 'Подписка на статус и письмо'], ['Q2', 'API и Terraform'], ['Q3', 'Импорт из Grafana / Uptime Kuma'], ['Q4', 'Здоровье Dozor'], ['Q5', 'Супер-админка Cloud']]),
       F('Dozor - устройства.dc.html', 'ph-devices', 'Устройства', [['M7', 'Разрешения'], ['M8', 'Проверочный алерт'], ['M9', 'Экран блокировки'], ['M10', 'Виджеты'], ['M11', 'Часы'], ['M12', 'Планшет'], ['M13', 'Desktop-уведомления']]),
       F('Dozor - светлая тема.dc.html', 'ph-sun', 'Светлая тема', [['V0', 'Соответствие токенов'], ['V1', 'Обзор'], ['V2', 'Инцидент на телефоне']]),
-      F('Dozor - лендинг.dc.html', 'ph-globe-hemisphere-west', 'Лендинг', [['L1', 'Лендинг + цены']]),
+      F('Dozor - лендинг 2 · воронка.dc.html', 'ph-globe-hemisphere-west', 'Лендинг', [['L2', 'Лендинг на русском']]),
+      F('Dozor - landing 2 · English.dc.html', 'ph-globe-hemisphere-west', 'Landing', [['L2', 'Лендинг на английском']]),
       F('Dozor - архитектура и план.dc.html', 'ph-tree-structure', 'Архитектура и план', [['D1', 'Архитектура'], ['D2', 'Ключевые решения'], ['E1', 'План по этапам'], ['F1', 'README']]),
     ];
     return { files, fileCount: files.length, total: files.reduce((n, f) => n + f.screens.length, 0) };

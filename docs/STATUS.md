@@ -1,5 +1,43 @@
 # Status
 
+## 2026-12-31 late | everything paused by the owner, resume 2027-01-01
+All agents stopped; every worktree is committed (WIP commits, nothing uncommitted). Resume each task from its branch:
+| Task | Worktree / branch | Head | Where it stopped |
+|---|---|---|---|
+| T-263 vacations (server) | T-481 / feat/T-263-vacations | d9e1af93 | before the API oncall integration on slots dozor_t263a/b; then migration up/down/up, gate, review |
+| T-499 vacations (web) | T-463 / feat/T-499-vacation-ui | fe8f2e03 | done and reviewed; merge with T-263, then e2e or qa-live |
+| T-501 full public demo | T-501 / feat/T-501-public-demo | d62d3303 | real screens wired (6865e112 + WIP); was refining the demo overview; then checks, Playwright pass over every menu item, review. features/oncall change still to apply after T-499 |
+| T-510 new landing | T-510 / feat/T-510-landing | 5a888f30 | WIP of the phone script (focus check in render()); then checks, qa-live vs mockups, review |
+Worktrees are claimed by their first agent (G-WORKTREE): resume the same agents, or release the claim deliberately.
+Next: wave 1 of the owner package (T-506, T-507 -> T-508, T-509, T-512, T-528).
+
+## 2026-12-31 night | owner package 2026-12-31 taken in
+- The package (made on 066e4cb) is copied into design_handoffs/design_handoff_dozor; its 23 tasks DZ-01..DZ-23 are T-506..T-528
+  (waves in START_HERE.md). Decisions are in docs/DECISIONS.md. The archive itself stays untracked in
+  design_handoffs/dozor-claude-code (local .git/info/exclude): owner-only/ holds the former client's name and must never be committed.
+- GitHub shows the repository PUBLIC. Anything pushed is published.
+- T-510 (DZ-05, new landing) started now at the owner's request; the rest of the waves start 2027-01-01.
+- Waiting for the owner: link to the monitoring case in the first landing card; were the two Telegram-token-like strings in tests
+  ever real (reissue in BotFather if unsure); are all names and emails in the mockups fictional; approve privacy and terms texts
+  (T-511) before publishing; enable GitHub private vulnerability reporting; fill the repository About; GHCR images public or not;
+  remove the former client's name (owner-only/dozor-cleanup, history rewrite and force-push by the owner); old screenshots in
+  design_handoffs/design_handoff_dozor/screenshots are still tracked (the package keeps only 19-...png) - deleting them needs the owner.
+
+## 2026-12-31 evening | paused by the owner (Claude session took over from Codex)
+- VERIFIED and merged today: T-497 (bfc7479f), T-498 (fd087f31), T-500 (4bbe2d9a). Q-106 resumption recorded in DECISIONS.
+- **T-499** (web vacation calendar): review APPROVE, fixes fe8f2e03 on feat/T-499-vacation-ui (worktree T-463), 230 tests, build
+  in budget (initial JS 198.9/200 KB). Merge together with T-263; then e2e/oncall-vacations.spec.ts or a qa-live pass.
+- **T-263** (vacation server): paused mid-run on feat/T-263-vacations (worktree T-481, clean, head d9e1af93 incl. 9fab644a
+  "vacation locks and bounded reads, one calendar pass in core, boundary tests"). Was about to run the API oncall integration on
+  slots dozor_t263a/b. Left: that integration run, migration up/down/up, gate, independent review, merge. Resume the same agent
+  (worktree claim) via SendMessage.
+- Main is RED in @dozor/contracts (endpoint table 170 vs 166) until T-263 lands; harness red only from the owner's uncommitted
+  .claude/settings.json + policy.mjs (ssh open).
+- Then: owner pushes main, tags v0.1.0-rc7. **Owner said yes (2026-12-31, chat) to the production vacation migration (T-263) in
+  the rc7 rollout**, and to rolling out the full demo (T-501) to demo.dozor.run with it. Backup before migrate, smoke after.
+- 2026-12-31 later: T-263 resumed; T-501 (public demo with every real screen on sample data) in progress, owns without
+  features/oncall until T-499 merges.
+
 ## 2026-12-31 | Android, self-hosting and private agent release
 
 The hosted service still runs v0.1.0-rc6 with one region. No new application images or schema changes were applied to it.

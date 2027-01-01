@@ -7,6 +7,7 @@
 // handover) are serialised by FOR NO KEY UPDATE on the
 // schedule row; a policy change by FOR NO KEY UPDATE on the policy row; the count of schedules or policies before a create by FOR NO KEY
 // UPDATE on the company row (as agents and incident numbers do). Never FOR UPDATE: the request's own foreign-key inserts take KEY SHARE.
+import { MAX_VACATIONS } from '@dozor/core/oncall';
 import type { TenantScope } from '@dozor/database/client';
 import type { ApiModels } from '../../app/index.ts';
 
@@ -172,6 +173,21 @@ export type OutboxPayload = Readonly<Record<string, unknown>>;
 
 export type Lock = 'none' | 'no_key_update';
 
+export interface VacationRecord {
+  readonly id: string;
+  readonly userId: string;
+  readonly startsAt: number;
+  readonly endsAt: number;
+}
+
+/** core MAX_VACATIONS: a calendar read never brings more than core takes for one schedule. */
+export const VACATIONS_READ_LIMIT = MAX_VACATIONS;
+
+function readVacation(row: Row): VacationRecord {
+  const table = 'oncall_vacations';
+  return { id: str(row, 'id', table), userId: str(row, 'user_id', table), startsAt: date(row, 'starts_at', table).getTime(), endsAt: date(row, 'ends_at', table).getTime() };
+}
+
 export interface OnCallStore {
   /** FOR NO KEY UPDATE on the company row: creations of one company one after another (the counts below). */
   lockCompany(t: Tenant): Promise<void>;
@@ -185,6 +201,19 @@ export interface OnCallStore {
   updateLayerSettings(t: Tenant, layerId: string, settings: LayerSettings): Promise<void>;
   /** The handover day, time and anchor of a schedule (T-429), in one statement. */
   updateHandoff(t: Tenant, scheduleId: string, handoff: ScheduleHandoff): Promise<void>;
+  /**
+   * Company vacations (T-263) intersecting [from, to), whole (not clipped), in chronological order, at most VACATIONS_READ_LIMIT. A write
+   * refuses a vacation with MAX_CALENDAR_VACATIONS others within 731 days of it, so a window of at most 731 days never reaches the limit.
+   */
+  vacationsIn(t: Tenant, from: number, to: number): Promise<VacationRecord[]>;
+  /** One vacation, locked for a change (FOR NO KEY UPDATE) or a deletion (FOR UPDATE); null when there is none. */
+  lockVacation(t: Tenant, id: string, lock: 'change' | 'delete'): Promise<VacationRecord | null>;
+  /** FOR KEY SHARE on the membership a vacation row references (backend.md): false when the person is not a member of the company. */
+  shareMember(t: Tenant, userId: string): Promise<boolean>;
+  saveVacation(t: Tenant, row: VacationRecord, create: boolean): Promise<void>;
+  deleteVacation(t: Tenant, id: string): Promise<void>;
+  /** The schedules whose layers or overrides name one of `users` (their timelines change with a vacation of them). */
+  affectedSchedules(t: Tenant, users: string[]): Promise<string[]>;
   /** Overrides of the schedule that touch [from, to), newest first (created_at DESC, id: the order of the worker), at most `limit`. */
   overridesIn(t: Tenant, scheduleId: string, from: Date, to: Date, limit: number): Promise<OverrideRecord[]>;
   /** Overrides of the schedule that end after `at`. */
@@ -462,6 +491,48 @@ export function sqlOnCallStore(newId: () => string): OnCallStore {
         [t.orgId, scheduleId, h.handoffDow, h.handoffTime, h.anchorDate],
       );
       if (rows.length !== 1) throw new StoredDataError('schedules: the locked row is gone');
+    },
+
+    async vacationsIn(t, from, to) {
+      const rows = await t.query(
+        'SELECT id, user_id, starts_at, ends_at FROM oncall_vacations WHERE org_id = $1 AND starts_at < $3 AND ends_at > $2 ORDER BY starts_at, id LIMIT $4',
+        [t.orgId, new Date(from), new Date(to), VACATIONS_READ_LIMIT],
+      );
+      return rows.map(readVacation);
+    },
+
+    async lockVacation(t, id, lock) {
+      // FOR UPDATE only for the row that is deleted (backend.md); a change keeps the key and takes NO KEY UPDATE.
+      const mode = lock === 'delete' ? 'FOR UPDATE' : 'FOR NO KEY UPDATE';
+      const rows = await t.query(`SELECT id, user_id, starts_at, ends_at FROM oncall_vacations WHERE org_id = $1 AND id = $2 ${mode}`, [t.orgId, id]);
+      return rows[0] ? readVacation(rows[0]) : null;
+    },
+
+    async shareMember(t, userId) {
+      const rows = await t.query('SELECT user_id FROM memberships WHERE org_id = $1 AND user_id = $2 FOR KEY SHARE', [t.orgId, userId]);
+      return rows.length === 1;
+    },
+
+    async saveVacation(t, row, create) {
+      const args = [t.orgId, row.id, row.userId, new Date(row.startsAt), new Date(row.endsAt)];
+      if (create) {
+        await t.query('INSERT INTO oncall_vacations (org_id, id, user_id, starts_at, ends_at) VALUES ($1, $2, $3, $4, $5)', args);
+      } else {
+        await t.query('UPDATE oncall_vacations SET user_id = $3, starts_at = $4, ends_at = $5 WHERE org_id = $1 AND id = $2', args);
+      }
+    },
+
+    async deleteVacation(t, id) {
+      await t.query('DELETE FROM oncall_vacations WHERE org_id = $1 AND id = $2', [t.orgId, id]);
+    },
+
+    async affectedSchedules(t, users) {
+      const rows = await t.query(
+        `SELECT schedule_id FROM schedule_layers WHERE org_id = $1 AND members && $2::uuid[]
+         UNION SELECT schedule_id FROM schedule_overrides WHERE org_id = $1 AND user_id = ANY ($2::uuid[])`,
+        [t.orgId, users],
+      );
+      return rows.map((row) => str(row, 'schedule_id', 'schedule_layers'));
     },
 
     async overridesIn(t, scheduleId, from, to, limit) {

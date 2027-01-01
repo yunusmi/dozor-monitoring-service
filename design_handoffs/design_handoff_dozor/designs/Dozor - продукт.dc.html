@@ -39,7 +39,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
         <div data-screen-label="A1 Обзор" style="width:1280px; height:820px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:232px minmax(0,1fr); background:var(--color-bg);">
           <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:4px;">
             <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 14px;">
-              <div style="width:28px; height:28px; border-radius:var(--radius-md); border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:15px;"></i></div>
+              <div style="width:28px; height:28px; display:grid; place-items:center; flex:none; "><svg width="28" height="28" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:5; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent); filter:drop-shadow(0 0 3px var(--color-accent));"/></svg></div>
               <span style="font-size:16px; font-weight:500;">Dozor</span>
             </div>
             <div style="display:flex; align-items:center; justify-content:space-between; padding:8px 10px; border-radius:var(--radius-md); background:var(--color-neutral-800); font-size:13px; margin-bottom:12px;">
@@ -75,8 +75,8 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
                 </div>
               </sc-for>
             </div>
-            <div style="display:flex; align-items:center; gap:16px; padding:14px 16px; border-radius:var(--radius-md); border:1px solid var(--color-accent); box-shadow:0 0 24px color-mix(in srgb,var(--color-accent) 22%,transparent);">
-              <span style="width:10px; height:10px; border-radius:50%; background:var(--color-accent); animation:dzpulse 1.6s infinite;"></span>
+            <div style="display:flex; align-items:center; gap:16px; padding:14px 16px; border-radius:var(--radius-md); border:1px solid var(--color-danger); background:var(--color-danger-soft);">
+              <span style="width:10px; height:10px; border-radius:50%; background:var(--color-danger); animation:dzpulse-danger 1.6s infinite;"></span>
               <div style="display:flex; flex-direction:column; gap:2px; flex:1;">
                 <span style="font-size:14px; font-weight:500;">payments-api: /health отвечает 503</span>
                 <span style="font-size:12px; color:var(--color-neutral-300);">INC-142 · 14 мин · причина, вероятно, в postgres-main (connection refused) · подтвердила Аня К.</span>
@@ -150,9 +150,9 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
                 <span class="card-kicker">Цепочка зависимостей</span>
                 <div style="display:flex; flex-direction:column; gap:8px; font-size:13px;">
                   <div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); border:1px solid var(--color-neutral-700);"><i class="ph ph-globe"></i>checkout-web<span style="margin-left:auto; color:var(--color-neutral-400);">деградация</span></div>
-                  <i class="ph ph-arrow-down" style="color:var(--color-neutral-500); padding-left:14px;"></i>
+                  <i class="ph ph-arrow-down" style="color:var(--color-neutral-400); padding-left:14px;"></i>
                   <div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); border:1px solid var(--color-accent-600);"><i class="ph ph-cube"></i>payments-api<span style="margin-left:auto; color:var(--color-accent-200);">503</span></div>
-                  <i class="ph ph-arrow-down" style="color:var(--color-neutral-500); padding-left:14px;"></i>
+                  <i class="ph ph-arrow-down" style="color:var(--color-neutral-400); padding-left:14px;"></i>
                   <div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); border:1px solid var(--color-accent); box-shadow:0 0 16px color-mix(in srgb,var(--color-accent) 30%,transparent);"><i class="ph ph-database"></i>postgres-main<span style="margin-left:auto; color:var(--color-accent-200);">первопричина</span></div>
                 </div>
               </div>
@@ -203,7 +203,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
               </div>
               <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
                 <button class="btn btn-secondary" style="height:48px;"><i class="ph ph-arrow-fat-line-up"></i>Эскалировать</button>
-                <button class="btn btn-ghost" style="height:48px;"><i class="ph ph-bell-slash"></i>Отложить 10 мин</button>
+                <button class="btn btn-ghost" style="height:48px; flex-direction:column; gap:0; line-height:1.2;"><span><i class="ph ph-bell-slash"></i> Тишина мне 10 мин</span><span style="font-size:11px; color:var(--color-neutral-400);">эскалация идёт: Игорь через 4:12</span></button>
               </div>
             </div>
           </div>
@@ -294,8 +294,8 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
         <span style="font-size:18px; font-weight:500;">Acme Status</span>
         <button class="btn btn-secondary" style="margin-left:auto;"><i class="ph ph-bell"></i>Подписаться</button>
       </div>
-      <div style="display:flex; flex-direction:column; gap:10px; padding:20px 22px; border-radius:var(--radius-md); border:1px solid var(--color-accent); box-shadow:0 0 30px color-mix(in srgb,var(--color-accent) 18%,transparent);">
-        <span style="font-size:22px; font-weight:500;">Частичный сбой: оплата картой</span>
+      <div style="display:flex; flex-direction:column; gap:10px; padding:20px 22px; border-radius:var(--radius-md); border:1px solid var(--color-danger); background:var(--color-danger-soft);">
+        <span style="font-size:22px; font-weight:500;"><i class="ph-fill ph-warning-octagon" style="color:var(--color-danger); margin-right:8px;" aria-hidden="true"></i>Частичный сбой: оплата картой</span>
         <span style="font-size:14px; color:var(--color-neutral-300); line-height:1.5;">03:14 — Мы нашли причину: недоступна основная база платежей. Переключаемся на реплику, следующее обновление через 15 минут.</span>
       </div>
       <div style="display:flex; flex-direction:column;">
@@ -303,7 +303,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
           <div style="display:flex; flex-direction:column; gap:10px; padding:16px 0; background:linear-gradient(to right,transparent,var(--color-divider) 48px,var(--color-divider) calc(100% - 48px),transparent) no-repeat bottom / 100% 1px;">
             <div style="display:flex; align-items:center; gap:10px;"><span style="font-size:15px;">{{ s.name }}</span><span style="margin-left:auto; font-size:13px; color:{{ s.color }};">{{ s.state }}</span></div>
             <div style="display:flex; gap:2px; height:28px;"><sc-for list="{{ s.bars }}" as="b" hint-placeholder-count="90"><span style="flex:1; border-radius:1px; background:{{ b }};"></span></sc-for></div>
-            <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--color-neutral-500);"><span>90 дней назад</span><span>{{ s.uptime }}</span><span>сегодня</span></div>
+            <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--color-neutral-400);"><span>90 дней назад</span><span>{{ s.uptime }}</span><span>сегодня</span></div>
           </div>
         </sc-for>
       </div>
@@ -312,7 +312,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
         <div style="display:flex; flex-direction:column; gap:4px;"><span style="font-size:14px;">Задержки уведомлений по email</span><span style="font-size:12px; color:var(--color-neutral-400);">18 нояб · 42 мин · решено</span></div>
         <div style="display:flex; flex-direction:column; gap:4px;"><span style="font-size:14px;">Плановые работы: обновление API-шлюза</span><span style="font-size:12px; color:var(--color-neutral-400);">9 нояб · 20 мин · завершено</span></div>
       </div>
-      <span style="font-size:12px; color:var(--color-neutral-500);">Работает на Dozor</span>
+      <span style="font-size:12px; color:var(--color-neutral-400);">Работает на Dozor</span>
     </div>
   </div>
 </section>
@@ -323,11 +323,11 @@ class Component extends DCLogic {
   componentDidMount() { this.applyTheme(); }
   componentDidUpdate() { this.applyTheme(); }
   renderVals() {
-    const UP = 'var(--color-neutral-600)', DOWN = 'var(--color-accent)', DEG = 'var(--color-accent-700)';
+    const UP = 'var(--color-neutral-600)', DOWN = 'var(--color-danger)', DEG = 'var(--color-warning)';
     const bars = (n, downs = [], degs = []) => Array.from({ length: n }, (_, i) => downs.includes(i) ? DOWN : degs.includes(i) ? DEG : UP);
     const ok = { dot: 'var(--color-neutral-500)', glow: 'none', nameColor: 'var(--color-text)' };
-    const bad = { dot: 'var(--color-accent)', glow: '0 0 10px var(--color-accent)', nameColor: 'var(--color-accent-200)' };
-    const warn = { dot: 'var(--color-accent-600)', glow: 'none', nameColor: 'var(--color-text)' };
+    const bad = { dot: 'var(--color-danger)', glow: '0 0 10px var(--color-danger)', nameColor: 'var(--color-danger-text)' };
+    const warn = { dot: 'var(--color-warning)', glow: 'none', nameColor: 'var(--color-text)' };
     const sel = { bg: 'var(--color-neutral-800)', color: 'var(--color-text)' }, idle = { bg: 'transparent', color: 'var(--color-neutral-300)' };
     return {
       nav: [
@@ -341,7 +341,7 @@ class Component extends DCLogic {
       ],
       kpis: [
         { label: 'В норме', value: '28 / 30', sub: '142 проверки', color: 'var(--color-text)' },
-        { label: 'Открытые инциденты', value: '1', sub: 'MTTA 1 мин 40 с', color: 'var(--color-accent-200)' },
+        { label: 'Открытые инциденты', value: '1', sub: 'MTTA 1 мин 40 с', color: 'var(--color-danger-text)' },
         { label: 'SSL истекает', value: '2', sub: 'в ближайшие 14 дней', color: 'var(--color-text)' },
         { label: 'Аптайм 30 дней', value: '99,94%', sub: 'SLO 99,9%', color: 'var(--color-text)' },
       ],
@@ -357,15 +357,15 @@ class Component extends DCLogic {
         { name: 'auth.acme.io', where: 'SSL · истекает через 9 дн', checks: ['SSL', 'DNS'], bars: bars(45), p95: '120 мс', uptime: '100%', ...ok },
       ],
       timeline: [
-        { time: '03:11:20', title: 'postgres-main: connection refused', sub: 'агент acme-dc-1 · подтверждено 3/3 попытками', dot: 'var(--color-accent)', ring: 'var(--color-accent)' },
-        { time: '03:12:01', title: 'payments-api: /health → 503', sub: 'eu-central, eu-north · группировка по зависимости', dot: 'var(--color-accent)', ring: 'var(--color-accent)' },
+        { time: '03:11:20', title: 'postgres-main: connection refused', sub: 'агент acme-dc-1 · подтверждено 3/3 попытками', dot: 'var(--color-danger)', ring: 'var(--color-danger)' },
+        { time: '03:12:01', title: 'payments-api: /health → 503', sub: 'eu-central, eu-north · группировка по зависимости', dot: 'var(--color-danger)', ring: 'var(--color-danger)' },
         { time: '03:12:02', title: 'Создан инцидент INC-142', sub: 'Критично · политика «Backend»', dot: 'var(--color-bg)', ring: 'var(--color-neutral-500)' },
         { time: '03:12:03', title: 'Уведомлена Аня К.', sub: 'push (critical) · Telegram', dot: 'var(--color-bg)', ring: 'var(--color-neutral-500)' },
         { time: '03:13:44', title: 'Аня К. подтвердила с телефона', sub: 'MTTA 1 мин 41 с', dot: 'var(--color-accent-700)', ring: 'var(--color-accent-400)' },
         { time: '03:14:30', title: 'Обновлена статус-страница', sub: '«Частичный сбой: оплата картой»', dot: 'var(--color-bg)', ring: 'var(--color-neutral-500)' },
         { time: '03:21:10', title: 'Заметка: переключаем на реплику', sub: 'Аня К. · из мобильного приложения', dot: 'var(--color-bg)', ring: 'var(--color-neutral-500)' },
       ],
-      spark: Array.from({ length: 30 }, (_, i) => i < 22 ? { h: (30 + ((i * 37) % 25)) + '%', c: 'var(--color-neutral-600)' } : { h: '100%', c: 'var(--color-accent)' }),
+      spark: Array.from({ length: 30 }, (_, i) => i < 22 ? { h: (30 + ((i * 37) % 25)) + '%', c: 'var(--color-neutral-600)' } : { h: '100%', c: 'var(--color-danger)' }),
       mtimeline: [
         { time: '03:11', title: 'postgres-main недоступен', sub: 'первопричина' },
         { time: '03:12', title: 'Алерт отправлен вам', sub: 'push · Telegram' },
@@ -386,8 +386,8 @@ class Component extends DCLogic {
         { icon: 'ph-user', label: 'Профиль', c: 'var(--color-neutral-400)' },
       ],
       components: [
-        { name: 'Оплата картой', state: 'Частичный сбой', color: 'var(--color-accent-200)', uptime: '99,71%', bars: bars(90, [89], [60]) },
-        { name: 'Сайт и личный кабинет', state: 'Деградация', color: 'var(--color-accent-300)', uptime: '99,93%', bars: bars(90, [], [89]) },
+        { name: 'Оплата картой', state: 'Частичный сбой', color: 'var(--color-danger-text)', uptime: '99,71%', bars: bars(90, [89], [60]) },
+        { name: 'Сайт и личный кабинет', state: 'Деградация', color: 'var(--color-warning-text)', uptime: '99,93%', bars: bars(90, [], [89]) },
         { name: 'API', state: 'Работает', color: 'var(--color-neutral-300)', uptime: '100%', bars: bars(90) },
         { name: 'Уведомления', state: 'Работает', color: 'var(--color-neutral-300)', uptime: '99,96%', bars: bars(90, [], [71]) },
         { name: 'Авторизация', state: 'Работает', color: 'var(--color-neutral-300)', uptime: '100%', bars: bars(90) },

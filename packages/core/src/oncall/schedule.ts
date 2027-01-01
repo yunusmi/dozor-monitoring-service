@@ -85,8 +85,42 @@ function mergeIntervals(intervals: readonly Interval[]): Interval[] {
 /** The time an engine is asked about: vacations and overrides outside it are left out when it is built. */
 const ALL_TIME: Interval = { start: 0, end: MAX_INSTANT };
 
+/** The merged vacations of some people inside a window: one pass over the stored list, shared by the engines that need it. */
+type Away = ReadonlyMap<string, readonly Interval[]>;
+
+function awayOf(s: Schedule, people: ReadonlySet<string>, window: Interval): Away {
+  const raw = new Map<string, Interval[]>();
+  for (const v of list(s.vacations)) {
+    if (!(v.startsAt < window.end && v.endsAt > window.start) || !usableVacation(v) || !people.has(v.userId)) continue;
+    const own = raw.get(v.userId) ?? [];
+    own.push({ start: v.startsAt, end: v.endsAt });
+    raw.set(v.userId, own);
+  }
+  const out = new Map<string, Interval[]>();
+  for (const [userId, intervals] of raw) out.set(userId, mergeIntervals(intervals));
+  return out;
+}
+
+/** The vacation edges of `people` (where who is away changes) and whether one of them is away at t (ends exclusive). */
+function vacationIndex(away: Away, people: ReadonlySet<string>) {
+  const edgeSet = new Set<number>();
+  const own = new Map<string, { readonly starts: number[]; readonly ends: number[] }>();
+  for (const userId of people) {
+    const merged = away.get(userId);
+    if (merged === undefined) continue;
+    for (const i of merged) edgeSet.add(i.start).add(i.end);
+    own.set(userId, { starts: merged.map((i) => i.start), ends: merged.map((i) => i.end) });
+  }
+  const edges = [...edgeSet].sort((x, y) => x - y);
+  const onVacation = (userId: string, t: number): boolean => {
+    const a = own.get(userId);
+    return a !== undefined && (a.ends[upperBound(a.starts, t) - 1] ?? 0) > t;
+  };
+  return { edges, onVacation };
+}
+
 /** The rotation of one layer, vacations applied, overrides ignored. Everything it loops over has been validated. */
-function layerEngine(s: Schedule, kind: LayerKind, zones: ZoneCache = new Map(), window: Interval = ALL_TIME): Engine {
+function layerEngine(s: Schedule, kind: LayerKind, zones: ZoneCache = new Map(), window: Interval = ALL_TIME, shared?: Away): Engine {
   const l = layerOf(s, kind);
   if (!l) return nobodyEngine(scheduleConfigProblems(s).length > 0 ? 'invalid_schedule' : 'no_layer');
   const anchor = parseDate(s.anchorDate);
@@ -114,26 +148,7 @@ function layerEngine(s: Schedule, kind: LayerKind, zones: ZoneCache = new Map(),
   };
 
   const memberSet = new Set(members);
-  const raw = new Map<string, Interval[]>();
-  for (const v of list(s.vacations)) {
-    if (!(v.startsAt < window.end && v.endsAt > window.start) || !usableVacation(v) || !memberSet.has(v.userId)) continue;
-    const own = raw.get(v.userId) ?? [];
-    own.push({ start: v.startsAt, end: v.endsAt });
-    raw.set(v.userId, own);
-  }
-  const edgeSet = new Set<number>();
-  const away = new Map<string, { readonly starts: number[]; readonly ends: number[] }>();
-  for (const [userId, intervals] of raw) {
-    const merged = mergeIntervals(intervals);
-    for (const i of merged) edgeSet.add(i.start).add(i.end);
-    away.set(userId, { starts: merged.map((i) => i.start), ends: merged.map((i) => i.end) });
-  }
-  const edges = [...edgeSet].sort((x, y) => x - y);
-  const onVacation = (userId: string, t: number): boolean => {
-    const a = away.get(userId);
-    return a !== undefined && (a.ends[upperBound(a.starts, t) - 1] ?? 0) > t;
-  };
-
+  const { edges, onVacation } = vacationIndex(shared ?? awayOf(s, memberSet, window), memberSet);
   const pieces = (from: number, to: number): Piece[] => {
     const out: Piece[] = [];
     if (to <= from) return out;
@@ -185,16 +200,27 @@ function byPriority(x: Override, y: Override): number {
   return x.userId < y.userId ? -1 : x.userId > y.userId ? 1 : 0;
 }
 
-/** Overrides flattened to non-overlapping merged segments; only covered time is present. Cost: one sweep, no zone lookups. */
-function overrideSegments(overrides: readonly Override[], from: number, to: number): Segment[] {
-  if (to <= from) return [];
-  const ranked = overrides
+/** The overrides that touch [from, to), in priority order (the last one wins), cut to the range. */
+function rankedOverrides(s: Schedule, from: number, to: number) {
+  return list(s.overrides)
     .filter((o) => o.endsAt > from && o.startsAt < to && usableOverride(o))
     .sort(byPriority)
     .map((o, rank) => ({ userId: o.userId, rank, a: Math.max(o.startsAt, from), b: Math.min(o.endsAt, to) }));
+}
+type Ranked = ReturnType<typeof rankedOverrides>;
+
+/**
+ * Overrides flattened to non-overlapping merged segments; only covered time is present. Cost: one sweep, no zone lookups. A vacation
+ * (T-263) suspends the override of the person away, a swap too: an older override of someone free covers, else the layer does.
+ * `away`: the vacations of the people of the overrides in the range, when the caller has read them already.
+ */
+function overrideSegments(s: Schedule, from: number, to: number, ranked: Ranked = rankedOverrides(s, from, to), away?: Away): Segment[] {
+  if (to <= from || ranked.length === 0) return [];
   const opening = [...ranked].sort((x, y) => x.a - y.a);
   const closing = [...ranked].sort((x, y) => x.b - y.b);
-  const points = [...new Set(ranked.flatMap((i) => [i.a, i.b]))].sort((x, y) => x - y);
+  const people = new Set(ranked.map((r) => r.userId));
+  const { edges, onVacation } = vacationIndex(away ?? awayOf(s, people, { start: from, end: to }), people);
+  const points = [...new Set([...ranked.flatMap((i) => [i.a, i.b]), ...edges.filter((t) => t > from && t < to)])].sort((x, y) => x - y);
   const active: number[] = []; // ranks, ascending: the last one wins
   const out: Segment[] = [];
   let open = 0;
@@ -202,7 +228,15 @@ function overrideSegments(overrides: readonly Override[], from: number, to: numb
   points.forEach((p, i) => {
     for (let it = closing[close]; it !== undefined && it.b <= p; it = closing[++close]) active.splice(upperBound(active, it.rank) - 1, 1);
     for (let it = opening[open]; it !== undefined && it.a <= p; it = opening[++open]) active.splice(upperBound(active, it.rank), 0, it.rank);
-    const best = ranked[active[active.length - 1] ?? -1];
+    // A vacation suspends manual and swap overrides. An older available cover still wins over the base layer.
+    let best;
+    for (let k = active.length - 1; k >= 0; --k) {
+      const candidate = ranked[active[k] ?? -1];
+      if (candidate && !onVacation(candidate.userId, p)) {
+        best = candidate;
+        break;
+      }
+    }
     const q = points[i + 1];
     if (best && q !== undefined) out.push({ start: p, end: q, userId: best.userId, source: 'override' });
   });
@@ -212,13 +246,18 @@ function overrideSegments(overrides: readonly Override[], from: number, to: numb
 /** Overrides flattened to non-overlapping merged segments; only covered time is present. */
 export function overrideTimeline(s: Schedule, from: number, to: number): Segment[] {
   assertRange(from, to);
-  return overrideSegments(list(s.overrides), from, to);
+  return overrideSegments(s, from, to);
 }
 
 /** The primary layer and the overrides together (Q-32: only it is overridden); it is computed only where no override covers it. */
 function primaryEngine(s: Schedule, zones?: ZoneCache, window: Interval = ALL_TIME): Engine {
-  const base = layerEngine(s, 'primary', zones, window);
-  const top = overrideSegments(list(s.overrides), window.start, window.end);
+  // One pass over the stored vacations for the primary members and the people of the overrides together (T-263).
+  const ranked = rankedOverrides(s, window.start, window.end);
+  const primary = layerOf(s, 'primary');
+  const people = new Set([...(primary && usableLayer(primary) ? primary.members : []), ...ranked.map((r) => r.userId)]);
+  const away = awayOf(s, people, window);
+  const base = layerEngine(s, 'primary', zones, window, away);
+  const top = overrideSegments(s, window.start, window.end, ranked, away);
   const ends = top.map((o) => o.end);
   const pieces = (from: number, to: number): Piece[] => {
     const out: Piece[] = [];

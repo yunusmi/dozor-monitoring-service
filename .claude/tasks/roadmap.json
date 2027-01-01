@@ -21151,7 +21151,7 @@
         "packages/contracts/src/services/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the list needs one request, no request per row",
         "certificate days and usual response time are added to the overview",
@@ -21517,6 +21517,33 @@
         "up mail references it",
         "test asserts headers",
         "tenant templates unaffected"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-565",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Certificate days query reads every 30-day result per pair (found during T-553): add a latest-certificate read model or index so the overview does not scan all results",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-553"
+      ],
+      "owns": [
+        "apps/api/src/modules/overview/read.ts",
+        "packages/database/migrations/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "EXPLAIN on a large company shows an index path",
+        "overview latency within budget",
+        "migration reversible"
       ],
       "evidence": [],
       "review": null,

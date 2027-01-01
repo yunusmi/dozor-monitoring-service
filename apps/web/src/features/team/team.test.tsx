@@ -90,7 +90,7 @@ describe('T1 members: roles and the list', () => {
   });
 
   it('disables the actions on the owner for an admin, with the reason', async () => {
-    const source = createFakeTeamSource({ members: [{ user_id: 'u-boss', name: 'Босс', email: 'boss@x.ru', role: 'owner', env_scope: null, teams: [] }, ...createFakeTeamSource().members] });
+    const source = createFakeTeamSource({ members: [{ user_id: 'u-boss', name: 'Босс', email: 'boss@x.io', role: 'owner', env_scope: null, teams: [] }, ...createFakeTeamSource().members] });
     await team(source, { role: 'admin' });
     await openMenu('Действия: Босс');
     const role = await screen.findByRole('menuitem', { name: /Изменить роль/ });
@@ -98,10 +98,10 @@ describe('T1 members: roles and the list', () => {
     expect(role.textContent).toContain('только владелец');
   });
 
-  const boss = { user_id: 'u-boss', name: 'Босс', email: 'boss@x.ru', role: 'owner', env_scope: null, teams: [] };
+  const boss = { user_id: 'u-boss', name: 'Босс', email: 'boss@x.io', role: 'owner', env_scope: null, teams: [] };
 
   it('keeps the last owner: no removal, no role change, with the reasons', async () => {
-    const members = [boss, { user_id: ME, name: 'Вы', email: 'you@x.ru', role: 'admin', env_scope: null, teams: [] }];
+    const members = [boss, { user_id: ME, name: 'Вы', email: 'you@x.io', role: 'admin', env_scope: null, teams: [] }];
     // the screen's viewer is an owner by the session while the only owner of the list is somebody else: exactly the last-owner rule
     await team(createFakeTeamSource({ members }), OWNER);
     await openMenu('Действия: Босс');
@@ -111,7 +111,7 @@ describe('T1 members: roles and the list', () => {
   });
 
   it('does not offer a co-owner a role change (it would demote them) or a limited scope; removing is still possible', async () => {
-    const members = [boss, { ...boss, user_id: ME, name: 'Вы', email: 'you@x.ru' }];
+    const members = [boss, { ...boss, user_id: ME, name: 'Вы', email: 'you@x.io' }];
     const source = createFakeTeamSource({ members });
     await team(source, OWNER);
     await openMenu('Действия: Босс');

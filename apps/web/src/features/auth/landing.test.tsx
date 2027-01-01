@@ -66,8 +66,8 @@ function watch(app: Awaited<ReturnType<typeof renderProbe>>) {
 
 describe('D4: the first sign-in of an account without a company lands in the wizard, never through a refusal', () => {
   it('verify-email (the sign-up path): straight to the wizard; `/` is never opened, nothing is logged', async () => {
-    rememberPendingEmail('you@company.ru');
-    rememberPendingSignupPassword('you@company.ru', PASSWORD);
+    rememberPendingEmail('you@company.io');
+    rememberPendingSignupPassword('you@company.io', PASSWORD);
     const app = await renderProbe(<VerifyEmailView source={createFakeAuthSource()} />, { path: '/probe', fake: { snapshot: NO_COMPANY, signedOut: true }, boot: { loaders } });
     const seen = watch(app);
     app.fake.state = { snapshot: NO_COMPANY };
@@ -80,8 +80,8 @@ describe('D4: the first sign-in of an account without a company lands in the wiz
   });
 
   it('verify-email with a company: the overview, as before', async () => {
-    rememberPendingEmail('you@company.ru');
-    rememberPendingSignupPassword('you@company.ru', PASSWORD);
+    rememberPendingEmail('you@company.io');
+    rememberPendingSignupPassword('you@company.io', PASSWORD);
     const app = await renderProbe(<VerifyEmailView source={createFakeAuthSource()} />, { path: '/probe', fake: { snapshot: OWNER, signedOut: true }, boot: { loaders } });
     app.fake.state = { snapshot: OWNER };
     await pasteCode('482913');
@@ -95,7 +95,7 @@ describe('D4: the first sign-in of an account without a company lands in the wiz
     app.fake.state = { snapshot: NO_COMPANY };
     await screen.findByRole('heading', { name: 'С возвращением' });
     const form = within(screen.getByRole('heading', { name: 'С возвращением' }).closest('section') as HTMLElement);
-    fireEvent.change(form.getByLabelText(/Почта/), { target: { value: 'you@company.ru' } });
+    fireEvent.change(form.getByLabelText(/Почта/), { target: { value: 'you@company.io' } });
     fireEvent.change(form.getByLabelText(/Пароль/), { target: { value: PASSWORD } });
     fireEvent.click(form.getByRole('button', { name: 'Войти' }));
     expect(await screen.findByRole('heading', { name: 'Мастер' })).toBeTruthy();

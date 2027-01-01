@@ -20478,7 +20478,8 @@
         "apps/status/src/pages/**/index.astro",
         "apps/status/src/lib/loader.ts",
         "apps/status/src/lib/loader.test.ts",
-        "apps/site/src/i18n/i18n.test.ts"
+        "apps/site/src/i18n/i18n.test.ts",
+        "packages/ui/src/kit.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

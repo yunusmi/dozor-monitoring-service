@@ -7,7 +7,7 @@ import { CircleNotch } from '@phosphor-icons/react/dist/ssr/CircleNotch';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { isAbort, isApiError, useActionKey, useSessionActions, useSessionState } from '../../app/public';
+import { ErrorScreen, isAbort, isApiError, useActionKey, useSessionActions, useSessionState } from '../../app/public';
 import { PasswordRequirements } from './PasswordRequirements';
 import { messages, type AuthMessageKey } from './messages';
 import type { AuthSource, InvitePreview } from './source';
@@ -44,7 +44,6 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
   // address is cleaned.
   const entryKey = useRouterState({ select: (s) => s.location.state.__TSR_key });
   const [token] = useState(() => captureResetToken(routerHash, entryKey));
-  const [legacyQuery] = useState(() => token === null && new URLSearchParams(searchStr).has('token'));
   useEffect(() => {
     if (searchStr.includes('token') || routerHash.includes('token')) void navigate({ to: '.', search: {}, hash: '', replace: true });
   }, [searchStr, routerHash, navigate]);
@@ -71,6 +70,7 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
   const [formError, setFormError] = useState<string | null>(null);
   const [serverLeaked, setServerLeaked] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [gone, setGone] = useState(false);
 
   const nameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -99,19 +99,10 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
     return () => { controller.abort(); };
   }, [token, source, retryTick]);
 
-  if (token === null) {
-    return (
-      <div className="auth-bare-wrap">
-        <section className="auth-card-shell" aria-labelledby="invite-heading">
-          <div className="auth-header">
-            <h1 id="invite-heading" className="auth-title">{legacyQuery ? t('inviteExpiredTitle') : t('inviteInvalidTitle')}</h1>
-            <p className="auth-subtitle">{legacyQuery ? t('inviteExpiredText') : t('inviteInvalidText')}</p>
-          </div>
-          <Link to="/login" className="auth-link">{t('backToLogin')}</Link>
-        </section>
-      </div>
-    );
-  }
+  // 410 (ERRORS.md): no token, an old `?token=` link, or an invitation the server calls used, expired or unknown. The page of a dead
+  // link: the person asks whoever sent it for a new one, or signs in.
+  const dead = previewError === 'errTokenInvalid' || previewError === 'errTokenExpired';
+  if (token === null || dead || gone) return <ErrorScreen kind="gone" placement="screen" />;
 
   if (loadingPreview) {
     return (
@@ -186,6 +177,10 @@ export function InviteAcceptView({ source }: { readonly source: AuthSource }) {
         return;
       }
       setPassword('');
+      if (isApiError(error, 'token_invalid') || isApiError(error, 'token_expired') || isApiError(error, 'not_found')) {
+        setGone(true);
+        return;
+      }
       const msgKey = mapAuthError(error, 'invite');
       if (isApiError(error, 'password_leaked')) {
         setServerLeaked(true);

@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { API_ASSUMPTIONS, TIME_ZONE_POLICY } from './app/assumptions';
 import { createApp } from './app/boot';
 import { featureLoaders } from './app/discover';
+import { preloadErrorScreen } from './features/states/ErrorScreen';
+import { hasUnsavedForm, reloadOnce } from './features/states/update';
 // LAST: at equal specificity the later stylesheet wins, and app.css must win over the kit's own (shell, menu, dialog) rules.
 import './app/app.css';
 
@@ -33,4 +35,12 @@ const app = await createApp({
   ...(fake ? { bootstrap: (await import('./app/session/fake')).createFakeBootstrap() } : {}),
 });
 
+// A release removed the files this open page still asks for (ERRORS.md "update"): reload once by ourselves unless an unsaved form is on
+// screen. Otherwise the import fails on, and the route's error page shows "Вышла новая версия" (features/states/update.ts: never a loop).
+window.addEventListener('vite:preloadError', (event) => {
+  if (reloadOnce({ dirty: hasUnsavedForm(app.router.history) })) event.preventDefault();
+});
+
 createRoot(container).render(<StrictMode>{app.element}</StrictMode>);
+// the error pages are a chunk of their own: fetched now, while the files of this release and the network are surely there
+preloadErrorScreen();

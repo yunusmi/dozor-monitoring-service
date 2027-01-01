@@ -20665,6 +20665,79 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-542",
+      "phase": 1,
+      "priority": "P2",
+      "title": "OWNER: make the GHCR images public (dozor-api, worker, web, status, site, migrate, admin, agent, charts/dozor-agent) so self-hosters pull without a token; then update infra/prod/README.md and infra/install docs (no docker login for public images) and check an anonymous pull",
+      "agent": "owner",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/install/README.md"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every package visibility Public",
+        "docker pull without login works",
+        "docs say when a login is still needed"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-543",
+      "phase": 1,
+      "priority": "P3",
+      "title": "Legal texts precision (T-511 review minors): check results beyond 30 days are round verdicts only; backups 'up to 16 days' while daily copies succeed; email in sessionStorage also on code login and the OAuth marker; AI provider chosen per company region and base URL; export 'everything else is not exported'; one source for the effective date",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/site/src/i18n/legal.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "ru and en say the same",
+        "each statement matches the code cited in docs/MINORS.md T-511",
+        "site tests green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "codex",
+      "claimedAt": "2027-01-01T15:53:52.021Z"
+    },
+    {
+      "id": "T-544",
+      "phase": 1,
+      "priority": "P3",
+      "title": "Admin panel dead code (T-498 review minors): remove pages/NotAvailable.tsx and its test, the i18n keys nav.announcements and notAvailable.*, update messages.test.ts",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/admin/src/pages/NotAvailable.tsx",
+        "apps/admin/src/pages/NotAvailable.test.tsx",
+        "apps/admin/src/i18n/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "no unused admin page or keys",
+        "admin tests, lint, typecheck and build green"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "codex",
+      "claimedAt": "2027-01-01T15:53:52.220Z"
     }
   ]
 }

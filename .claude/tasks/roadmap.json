@@ -20949,7 +20949,8 @@
         ".github/workflows/agent-checks.yml",
         "apps/agent/build/**",
         "apps/agent/src/version.ts",
-        "infra/prod/environment.example"
+        "infra/prod/environment.example",
+        "docs/handoff/agent-image-audit.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

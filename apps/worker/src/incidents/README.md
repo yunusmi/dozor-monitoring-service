@@ -65,7 +65,9 @@ the working locations of the installation (T-546, DZ-30: `CLOUD_LOCATIONS` of co
 runs only `fra` is judged by `fra` at once, never at the deadline. A stored undecided round stops waiting for a location that left the
 list (rounds.ts `withWorkingLocations`, at read time, so a location that loses its probe during a failure does not hold the rounds until
 their deadline), and the quorum counts only working locations (`countedLocations`). The scheduler publishes no run for a location outside
-the list (`SchedulerOptions.cloudLocations`). Deadline = slot + interval +
+the list (`SchedulerOptions.cloudLocations`). A check that runs only from locations outside the list (e.g. only `hel` on an installation
+of `fra`) gets no runs and no rounds, so nothing is monitored for it until T-560 migrates such checks to the working locations.
+Deadline = slot + interval +
 timeout + run margin + write timeout of the consumer (20 s). A round older than the cursor is never created; a cursor further in the
 future than the clock skew is not trusted (core round.ts). A round left undecided behind the cursor is judged as it stands once its
 deadline passed, so the sweep stops finding it. A round core cannot decide (`invalid`) is logged at error level and closed as blind

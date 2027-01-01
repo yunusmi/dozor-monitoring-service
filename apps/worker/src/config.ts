@@ -10,7 +10,8 @@
 //                        still lists one (hel, msk) is judged by the working ones without a change of its data. WORKER_LOCATIONS must be
 //                        inside it. Unset or empty: WORKER_LOCATIONS of this process, or every known region when it runs none (the
 //                        behaviour before T-546). A single-server installation needs nothing; with several workers set the same value
-//                        on every one of them (the round of a check is created by whichever worker stores its first result).
+//                        on every one of them (the round of a check is created by whichever worker stores its first result); a
+//                        worker with the scheduler and a derived list logs worker.cloud_locations_derived once at every start.
 //   WORKER_SCHEDULER     'on' (default) or 'off'
 //   WORKER_PREFETCH      unacknowledged runs per location, 1..256, default 16 (capped by the runner's threads, see worker.ts)
 //   ENCRYPTION_KEY       the keyring of the API (packages/crypto keyring): the check runner decrypts the secrets a check references,
@@ -158,6 +159,12 @@ export interface WorkerConfig {
    * T-546, what the engine did then).
    */
   readonly cloudLocations?: readonly CloudLocation[];
+  /**
+   * Where cloudLocations comes from: 'set' (CLOUD_LOCATIONS), 'worker_locations' (unset: WORKER_LOCATIONS of this process) or
+   * 'all_regions' (unset and this process runs none). A derived list is said once at the start of a worker with the scheduler
+   * (worker.cloud_locations_derived). loadConfig always sets it; absent is 'set' (nothing to say).
+   */
+  readonly cloudLocationsFrom?: CloudLocationsFrom;
   readonly scheduler: boolean;
   readonly prefetch: number;
   /** null: WORKER_NOTIFIER=off, this process runs no relay and no delivery consumer. */
@@ -343,6 +350,13 @@ function locations(value: string | undefined, name = 'WORKER_LOCATIONS'): CloudL
  * worker (WORKER_LOCATIONS), or every known region when it runs none (what the engine did before the setting). `none`: no cloud location
  * works (an installation with agents only). A location this worker runs must be in the list.
  */
+export type CloudLocationsFrom = 'set' | 'worker_locations' | 'all_regions';
+
+function cloudLocationsFrom(value: string | undefined, runs: readonly CloudLocation[]): CloudLocationsFrom {
+  if (value !== undefined && value.trim() !== '') return 'set';
+  return runs.length > 0 ? 'worker_locations' : 'all_regions';
+}
+
 function cloudLocations(value: string | undefined, runs: readonly CloudLocation[]): CloudLocation[] {
   const unset = value === undefined || value.trim() === '';
   const working: readonly CloudLocation[] = unset ? (runs.length > 0 ? runs : CLOUD_REGIONS) : value.trim() === 'none' ? [] : locations(value, 'CLOUD_LOCATIONS');
@@ -654,6 +668,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
     redisUrl: brokerUrl('REDIS_URL', env['REDIS_URL'], ['redis:', 'rediss:']),
     locations: runs,
     cloudLocations: cloudLocations(env['CLOUD_LOCATIONS'], runs),
+    cloudLocationsFrom: cloudLocationsFrom(env['CLOUD_LOCATIONS'], runs),
     scheduler,
     prefetch: integer('WORKER_PREFETCH', env['WORKER_PREFETCH'], 16, 1, 256),
     notifier: null,

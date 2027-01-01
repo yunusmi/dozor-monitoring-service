@@ -295,6 +295,8 @@ services:
       - CLOUD_PROBE_DENY_CIDRS=${CLOUD_PROBE_DENY_CIDRS:?set CLOUD_PROBE_DENY_CIDRS in the environment file}
       - CLOUD_PROBE_RESOLVERS
       - WORKER_LOCATIONS
+      # T-546: the working cloud locations of the installation; empty = WORKER_LOCATIONS of this worker (one server needs nothing)
+      - CLOUD_LOCATIONS=${CLOUD_LOCATIONS:-}
       - WORKER_SCHEDULER
       - WORKER_PREFETCH
       - WORKER_NOTIFIER

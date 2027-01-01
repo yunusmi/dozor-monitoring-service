@@ -36,6 +36,10 @@ describe('CLOUD_LOCATIONS', () => {
     expect(loadConfig({ ...base, WORKER_LOCATIONS: 'fra' }).cloudLocations).toEqual(['fra']);
     expect(loadConfig({ ...base, WORKER_LOCATIONS: 'hel,fra', CLOUD_LOCATIONS: ' ' }).cloudLocations).toEqual(['fra', 'hel']);
     expect(loadConfig(base).cloudLocations).toEqual(['fra', 'hel', 'msk']);
+    // The production compose passes an empty value when the environment file has none: the same as unset.
+    expect(loadConfig({ ...base, WORKER_LOCATIONS: 'fra', CLOUD_LOCATIONS: '' })).toMatchObject({ cloudLocations: ['fra'], cloudLocationsFrom: 'worker_locations' });
+    expect(loadConfig(base).cloudLocationsFrom).toBe('all_regions');
+    expect(loadConfig({ ...base, CLOUD_LOCATIONS: 'none' }).cloudLocationsFrom).toBe('set');
   });
 
   it('set: the list in the order of the regions; none: no cloud location works', () => {

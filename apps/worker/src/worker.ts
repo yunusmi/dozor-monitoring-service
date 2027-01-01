@@ -673,6 +673,16 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   if (config.notifier !== null && scheduledSends === null) logger.warn('notifier.scheduled_sends_off', {});
   // Without the status links this instance sends no status page mail: said once at every start (those rows wait for another instance).
   if (config.notifier !== null && config.notifier.email !== null && (config.notifier.statusLinks ?? null) === null) logger.warn('notifier.status_email_off', {});
+  // T-546: CLOUD_LOCATIONS unset, the working locations were derived from this process. Right for one server; with several workers each
+  // would derive its own list, so it is said once at every start of a worker with the scheduler.
+  const locationsFrom = config.cloudLocationsFrom ?? 'set';
+  if (scheduler !== null && locationsFrom !== 'set') {
+    logger.warn('worker.cloud_locations_derived', {
+      cloudLocations: config.cloudLocations ?? [],
+      from: locationsFrom,
+      hint: 'CLOUD_LOCATIONS is not set; an installation with several workers must set CLOUD_LOCATIONS to the same list on all of them',
+    });
+  }
   // The janitor's windows are said at every start: the heartbeat window is an interim answer (Q-120), never a silent default.
   const janitorInfo = janitor === null ? null : (config.janitor ?? null);
   // The re-verification's interval and grace are interim answers (T-277, not in the spec): said at every start, never silent.

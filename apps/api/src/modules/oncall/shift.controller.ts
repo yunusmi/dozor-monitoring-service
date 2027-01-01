@@ -31,12 +31,13 @@ export class ShiftController {
     const recs = await this.store.listSchedules(t, MAX_SCHEDULES);
     if (recs.length === 0) return { on_shift: false, until: null };
     const window = { from: now, to: now + horizon };
+    const calendar = await this.store.vacationsIn(t, window.from, window.to);
     const read = await this.store.overridesOfSchedules(t, recs.map((r) => r.id), new Date(window.from), new Date(window.to), MAX_OVERRIDES + 1);
     const members = await this.store.membersAmong(t, recs.flatMap((r) => r.layers.flatMap((l) => l.members)));
     const schedules = recs.map((rec) => {
       const own = capped(read.filter((o) => o.scheduleId === rec.id), MAX_OVERRIDES);
       if (own.truncated) this.logger.warn('oncall.overrides_truncated', { orgId: t.orgId, scheduleId: rec.id, limit: MAX_OVERRIDES });
-      return coreScheduleOf(rec, own.rows, departedOf(rec, members), window).schedule;
+      return coreScheduleOf(rec, own.rows, departedOf(rec, members), window, calendar).schedule;
     });
     return shiftOf(schedules, member.userId, now, horizon);
   }

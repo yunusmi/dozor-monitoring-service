@@ -502,6 +502,8 @@ function work<T>(limits: { zones: number; reads: number }, run: (watch: <O exten
 }
 
 const N = LIMITS.MAX_OVERRIDES;
+/** The read budgets scale with the stored lists: V follows the owner's calendar capacity decision (docs/DECISIONS.md 2027-01-01). */
+const V = LIMITS.MAX_VACATIONS;
 const everyMin = (i: number): { startsAt: number; endsAt: number } => ({ startsAt: T + i * 5 * HOUR, endsAt: T + i * 5 * HOUR + 3 * HOUR });
 
 /** A schedule at every limit: 2000 overrides, 2000 vacations, 10 restrictions per layer. */
@@ -521,7 +523,7 @@ function fullSchedule(id: string, watch: <O extends object>(o: O) => O): Schedul
 
 test('S1: the largest simulation prepares each schedule once: the work does not multiply by the number of lookups', () => {
   // 20 levels x 21 cycles x 20 targets (both layers of 10 schedules) = 8400 lookups, a day apart
-  const cost = work({ zones: 6500, reads: 10 * N * 52 }, (watch) => {
+  const cost = work({ zones: 6500, reads: 10 * (45 * N + 8 * V) }, (watch) => {
     const schedules = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`s${i}`, fullSchedule(`s${i}`, watch)]));
     const targets = Array.from({ length: LIMITS.MAX_TARGETS_PER_LEVEL }, (_, j) => ({ type: 'schedule' as const, scheduleId: `s${j >> 1}`, layer: j % 2 === 0 ? ('primary' as const) : ('secondary' as const) }));
     const largest: Policy = { id: 'big', version: 1, repeatTimes: LIMITS.MAX_REPEAT_TIMES, levels: Array.from({ length: LIMITS.MAX_LEVELS }, () => ({ delayMin: LIMITS.MAX_DELAY_MIN, targets })) };
@@ -535,15 +537,15 @@ test('S1: the largest simulation prepares each schedule once: the work does not 
 test('S1: one lookup only passes over the stored lists, it does not flatten them', () => {
   const targets = [{ type: 'schedule', scheduleId: 's1', layer: 'primary' }, { type: 'schedule', scheduleId: 's1', layer: 'secondary' }] as const;
   for (const at of [T, T + HOUR, T + 100 * DAY + HOUR]) {
-    work({ zones: 60, reads: N * 4 }, (watch) => oncall.onCallAt(fullSchedule('s1', watch), at));
-    work({ zones: 60, reads: N * 5 }, (watch) => oncall.onCallAt(fullSchedule('s1', watch), at, 'secondary'));
-    work({ zones: 60, reads: N * 19 }, (watch) => oncall.resolveTargets(targets, at, { schedules: { s1: fullSchedule('s1', watch) }, severity: 'critical', onNobody: 'skip' }));
+    work({ zones: 60, reads: 2 * N + 1.5 * V }, (watch) => oncall.onCallAt(fullSchedule('s1', watch), at));
+    work({ zones: 60, reads: 2.5 * N + 2.5 * V }, (watch) => oncall.onCallAt(fullSchedule('s1', watch), at, 'secondary'));
+    work({ zones: 60, reads: 11 * N + 8 * V }, (watch) => oncall.resolveTargets(targets, at, { schedules: { s1: fullSchedule('s1', watch) }, severity: 'critical', onNobody: 'skip' }));
   }
 });
 
 test('S1: policyWarnings prepares a schedule once for all levels', () => {
   const levels = Array.from({ length: LIMITS.MAX_LEVELS }, (_, i) => ({ delayMin: 1, targets: [{ type: 'schedule' as const, scheduleId: 's1', layer: i % 2 === 0 ? ('primary' as const) : ('secondary' as const) }] }));
-  work({ zones: 60, reads: N * 19 }, (watch) => oncall.policyWarnings({ ...policy, levels }, T, { ...ctx, schedules: { s1: fullSchedule('s1', watch) } }));
+  work({ zones: 60, reads: 11 * N + 8 * V }, (watch) => oncall.policyWarnings({ ...policy, levels }, T, { ...ctx, schedules: { s1: fullSchedule('s1', watch) } }));
 });
 
 test('onCallLookup gives the answers of onCallAt over its whole range, ends included, and refuses anything outside', () => {

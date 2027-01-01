@@ -184,6 +184,7 @@ export class PoliciesController {
     const truncated = new Set<string>();
     const recs = await this.store.schedulesAmong(t, ids);
     if (recs.length === 0) return { schedules: out, truncated };
+    const calendar = await this.store.vacationsIn(t, from, to);
     const read = await this.store.overridesOfSchedules(t, recs.map((r) => r.id), new Date(from), new Date(to), MAX_OVERRIDES + 1);
     const members = await this.store.membersAmong(t, recs.flatMap((r) => r.layers.flatMap((l) => l.members)));
     for (const rec of recs) {
@@ -192,7 +193,7 @@ export class PoliciesController {
         truncated.add(rec.id);
         this.logger.warn('oncall.overrides_truncated', { orgId: t.orgId, scheduleId: rec.id, limit: MAX_OVERRIDES });
       }
-      const converted = coreScheduleOf(rec, own.rows, departedOf(rec, members), { from, to });
+      const converted = coreScheduleOf(rec, own.rows, departedOf(rec, members), { from, to }, calendar);
       const warning = ignoredWarning(converted);
       if (warning !== null) this.logger.warn('oncall.ignored_entries', { orgId: t.orgId, scheduleId: rec.id, paths: warning.paths });
       out[rec.id] = converted.schedule;

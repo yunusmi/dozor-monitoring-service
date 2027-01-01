@@ -126,6 +126,14 @@
   .chk-kind-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 767px) {
+  /* Keep the absolutely positioned actions heading inside the table's scroll area.
+     The local cover hides the right-edge shadow when the last column is in view. */
+  .chk-scroll {
+    position: relative;
+    background:
+      linear-gradient(to left, var(--color-bg) 50%, transparent) right / 40px 100% no-repeat local,
+      linear-gradient(to left, var(--color-divider), transparent) right / 20px 100% no-repeat scroll;
+  }
   .chk-grid, .chk-grid-3, .chk-http-row, .chk-cond-row, .chk-cond-row-time, .chk-header-row { grid-template-columns: minmax(0, 1fr); }
   .chk-header-wide { grid-column: auto; }
   .chk-x { margin-top: 0; justify-self: start; }

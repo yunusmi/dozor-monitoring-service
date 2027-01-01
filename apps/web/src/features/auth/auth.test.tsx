@@ -319,7 +319,7 @@ describe('email code (A1)', () => {
   });
 
   it('ignores an address in the URL; shows the field when the stored one is unusable', async () => {
-    const { page } = open({}, '?email=evil%40x.ru', 'not-an-email');
+    const { page } = open({}, '?email=evil%40x.io', 'not-an-email');
     await page;
     expect(await screen.findByLabelText(/Почта/)).toBeTruthy();
     expect(screen.queryByText('evil@x.io')).toBeNull();

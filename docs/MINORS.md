@@ -500,3 +500,10 @@ Each item: task it came from, where, what. Strike through when done.
 - CLOUD_LOCATIONS is not in infra/prod/environment.example (T-548 owns it) nor in the settings docs apps/site/src/i18n/settings.ts.
 - A check that runs only from non-working locations gets no rounds until the T-560 migration; an incident it opened never closes.
 - locations.integration.ts legacy case describes the old behaviour (bug reproduction).
+
+## T-548 (review 2027-01-02)
+- TLS, non-443 port, 401 from a private package and rc7 on arm64 all end in the "allow port 443" message (Docker error shown above).
+- test.sh has no stub test of the --no-docker happy path (unit content, SHA256SUMS, cosign) or of --build.
+- source.Dockerfile installs pnpm by version, not by integrity hash; environment.example sets the agent image by tag without digest (install.ts parses repo:tag, T-549).
+- Actions pinned by major tag, as in the rest of the repo.
+- Owner: remove the test container t548-systemd and images dozor-agent-t548:* and dozor-agent:0.1.0-rc7-source (guard blocks agents).

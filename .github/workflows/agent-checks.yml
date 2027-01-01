@@ -20,11 +20,15 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @dozor/agent build
+      - run: pnpm --filter @dozor/agent build '--define:DOZOR_AGENT_VERSION="0.0.0-check"'
       - run: bash infra/agent/ci/tools.sh
       - run: bash infra/agent/ci/chart.sh
       - run: bash infra/agent/ci/unused.test.sh
       - run: bash infra/agent/ci/package.sh 0.0.0-check
+      - run: bash infra/agent/ci/archive.sh 0.0.0-check
+      # ShellCheck is preinstalled on the GitHub Ubuntu image.
+      - run: shellcheck infra/install/agent/agent.sh infra/install/agent/test.sh infra/agent/ci/*.sh
+      - run: node --test infra/install/distribution.test.mjs
       - run: sh infra/prod/backup/operations.test.sh
       - name: Restore a disposable Timescale database
         run: |
@@ -32,6 +36,38 @@ jobs:
           [[ "$image" =~ ^timescale/timescaledb:[a-zA-Z0-9.-]+@sha256:[0-9a-f]{64}$ ]]
           docker pull "$image"
           node infra/prod/backup/rehearse.mjs
+  # The build from source (infra/agent/source.Dockerfile, agent.sh --build) on both architectures, whenever the agent or what it
+  # is built from changes, so that path cannot break unnoticed.
+  source-image:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: changes
+        name: Agent or its sources changed
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          paths=(apps/agent packages/core packages/contracts packages/crypto packages/checkers infra/agent infra/install/agent
+            package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json vitest.workspace.ts .github/workflows/agent-checks.yml)
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || ! git cat-file -e "${BASE:-none}^{commit}" 2>/dev/null \
+            || ! git diff --quiet "$BASE" HEAD -- "${paths[@]}"; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build from source and run it read-only
+        if: steps.changes.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          docker build --build-arg VERSION=0.0.0-check -t dozor-agent:source -f infra/agent/source.Dockerfile .
+          test "$(docker run --rm --network none --read-only --cap-drop ALL dozor-agent:source --version)" = 0.0.0-check+source
+          docker run --rm --network none --read-only --cap-drop ALL dozor-agent:source --help >/dev/null
   region-images:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

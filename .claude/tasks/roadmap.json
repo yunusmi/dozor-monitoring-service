@@ -19545,7 +19545,7 @@
         "apps/api/src/modules/status/**",
         "packages/contracts/src/status-pages/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "public_url = STATUS_PUBLIC_URL + slug, or https on a verified custom domain, null when STATUS_PUBLIC_URL is empty",
         "the address check needs the right to manage status pages and is rate limited",
@@ -19556,8 +19556,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2027-01-01T16:19:52.730Z"
     },
     {
       "id": "T-508",
@@ -19870,7 +19870,7 @@
         "apps/api/src/modules/checks/**",
         "apps/api/src/modules/agents/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "gte and lte need json_path and exclude equals",
         "numeric strings pass, NaN, null and empty text are a clear failure",
@@ -19882,8 +19882,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2027-01-01T16:19:55.522Z"
     },
     {
       "id": "T-518",

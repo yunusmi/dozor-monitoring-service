@@ -9,7 +9,7 @@
 // Notices (T-340: swap notices, digests, shift reminders, SLO burn alerts; source notice) are mailed the same way, with the plain built-in
 // text of notifier/oncall texts.ts in the recipient's language; an `unknown` result leaves no note (there is no incident).
 import { type IncidentMailAudience, incidentMailWords, zoneOr } from '@dozor/core/notify';
-import { type BrandLang, brandedHtml, brandOrigin, type MailContent, mailText, renderMail, textToHtml } from '@dozor/mailer/layout';
+import { type BrandLang, brandOrigin, type MailContent, mailText, renderMail } from '@dozor/mailer/layout';
 import { type Mailer, MailerError } from '@dozor/mailer/mailer';
 import { uuidv7 } from '@dozor/database/client';
 import { personErrorText } from '../../checks/result.ts';
@@ -36,16 +36,6 @@ export interface EmailOptions {
    * as its own HTML part, a built-in text as plain text only, as before).
    */
   readonly brandOrigin?: string | null;
-}
-
-/**
- * The HTML part of T-485 (the older layout: the text as paragraphs under the header image). No alert uses it since T-557 (alertMail);
- * kept only because the API's channel test mail (apps/api alerting/channel-test.ts) is asserted to be this HTML, until that mail moves
- * to the layout of mails/ too.
- */
-export function alertHtml(texts: EmailTexts, origin: string | null | undefined, lang: BrandLang): string | undefined {
-  const bodyHtml = texts.html ?? textToHtml(texts.text);
-  return brandedHtml({ origin, lang, title: texts.subject, bodyHtml, maxBytes: EMAIL_BODY_LIMIT }) ?? texts.html;
 }
 
 /** What an alert mail says besides the facts of its texts (T-557). */

@@ -7,6 +7,7 @@
 // handover) are serialised by FOR NO KEY UPDATE on the
 // schedule row; a policy change by FOR NO KEY UPDATE on the policy row; the count of schedules or policies before a create by FOR NO KEY
 // UPDATE on the company row (as agents and incident numbers do). Never FOR UPDATE: the request's own foreign-key inserts take KEY SHARE.
+import { MAX_VACATIONS } from '@dozor/core/oncall';
 import type { TenantScope } from '@dozor/database/client';
 import type { ApiModels } from '../../app/index.ts';
 
@@ -180,7 +181,7 @@ export interface VacationRecord {
 }
 
 /** core MAX_VACATIONS: a calendar read never brings more than core takes for one schedule. */
-export const VACATIONS_READ_LIMIT = 2000;
+export const VACATIONS_READ_LIMIT = MAX_VACATIONS;
 
 function readVacation(row: Row): VacationRecord {
   const table = 'oncall_vacations';

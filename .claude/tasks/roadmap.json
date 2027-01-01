@@ -20252,7 +20252,7 @@
     {
       "id": "T-533",
       "phase": 1,
-      "priority": "P2",
+      "priority": "P0",
       "title": "Offsite copies of the Dozor database backups: dozor-backup-1 writes only to /opt/dozor/infra/prod/backups on the same server; infra-backup-sync (server-infra, mc to the bucket) syncs only server-infra_backup-data. Add the Dozor backup dir to the bucket sync through server-infra (owner yes: shared infrastructure), then update the legal text (backups no longer only on the same server) (found during the rc7 deploy)",
       "agent": "backend",
       "model": "sonnet",
@@ -20268,7 +20268,9 @@
       ],
       "evidence": [],
       "review": null,
-      "blockers": [],
+      "blockers": [
+        "owner: start only on the owner's command; server-infra change needs the owner yes"
+      ],
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null

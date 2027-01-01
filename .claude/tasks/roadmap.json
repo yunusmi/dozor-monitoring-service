@@ -20337,7 +20337,7 @@
       "owns": [
         "infra/prod/backup/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a fresh Dozor dump appears in the private bucket within one sync interval",
         "restore rehearsal from the bucket copy",
@@ -20349,8 +20349,8 @@
         "owner: start only on the owner's command; server-infra change needs the owner yes"
       ],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "orchestrator",
+      "claimedAt": "2027-01-01T15:57:07.294Z"
     },
     {
       "id": "T-534",

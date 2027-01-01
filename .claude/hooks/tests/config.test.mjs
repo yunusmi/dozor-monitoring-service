@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { bashPath } from './_paths.mjs';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, DEFAULTS, merge, resolveConfigPath } from '../lib/config.mjs';
+import { loadConfig, DEFAULTS, merge, resolveConfigPath, validate } from '../lib/config.mjs';
 import { evaluate, isSecretPath } from '../lib/policy.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -154,6 +154,26 @@ describe('guard process and config errors (fail-closed)', () => {
 
 const withCfg = (cfg, command, extra = {}) =>
   evaluate({ tool_name: 'Bash', tool_input: { command }, cwd: repo, ...extra }, { projectDir: repo, config: merge(cfg) });
+
+describe('guard.remoteShellMain', () => {
+  const remote = ['ssh dozor-prod uptime', 'scp a host:/tmp/', 'sftp user@host', 'env A=1 ssh host', "bash -c 'ssh host'"];
+  it('default: ssh/scp/sftp are denied for everybody', () => {
+    for (const c of remote) assert.equal(withCfg({}, c).rule, 'G-REMOTE', c);
+  });
+  it('true: the main session may run them', () => {
+    for (const c of remote) assert.notEqual(withCfg({ guard: { remoteShellMain: true } }, c).decision, 'deny', c);
+  });
+  it('true: subagents are still denied', () => {
+    for (const c of remote)
+      assert.equal(withCfg({ guard: { remoteShellMain: true } }, c, { agent_id: 'a1', agent_type: 'implementer' }).rule, 'G-REMOTE', c);
+  });
+  it('true: rsync and DOCKER_HOST=ssh stay denied', () => {
+    const cfg = { guard: { remoteShellMain: true } };
+    assert.equal(withCfg(cfg, 'rsync -a ./ host:/tmp/x').decision, 'deny');
+    assert.equal(withCfg(cfg, 'DOCKER_HOST=ssh://root@host docker ps').decision, 'deny');
+  });
+  it('a non-boolean value is a config error', () => assert.throws(() => validate({ guard: { remoteShellMain: 'yes' } })));
+});
 
 describe('git.protectedBranches', () => {
   it('defaults protect main/master/release/*', () => {

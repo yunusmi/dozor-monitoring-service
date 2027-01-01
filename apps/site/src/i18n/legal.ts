@@ -180,8 +180,8 @@ export const legal: Record<LegalDoc, LegalPageText> = {
               row(
                 'Резервные копии базы',
                 'Database backups',
-                'На сервере — раз в сутки, хранение около двух недель (до 16 дней при успешном ежедневном копировании). В закрытый бакет Cloudflare R2 копии отправляются каждые 30 минут и хранятся там 14 дней',
-                'Local backups are made daily and kept for about two weeks (up to 16 days if daily backups succeed). Backups are copied to a private Cloudflare R2 bucket every 30 minutes and kept there for 14 days',
+                'На сервере — раз в сутки, хранение около двух недель (до 16 дней при успешном ежедневном резервном копировании). Каждая копия в течение 30 минут попадает в закрытый бакет Cloudflare R2 и хранится там 14 дней',
+                'Local backups are made daily and kept for about two weeks (up to 16 days if daily backups succeed). Each backup reaches a private Cloudflare R2 bucket within 30 minutes and is kept there for 14 days',
               ),
               row('Журнал оператора облака', 'Cloud operator log', 'без срока', 'no time limit'),
             ],
@@ -211,8 +211,8 @@ export const legal: Record<LegalDoc, LegalPageText> = {
         title: text('Сторонние сервисы', 'Third-party services'),
         body: [
           p(
-            'Cloudflare. Все адреса Dozor (dozor.run, app.dozor.run и другие) работают за обратным прокси Cloudflare. Он расшифровывает TLS, поэтому видит запросы и ответы, включая адрес IP посетителя, и может ставить свои технические cookie.',
-            'Cloudflare. All Dozor hosts (dozor.run, app.dozor.run and others) sit behind the Cloudflare reverse proxy. It terminates TLS, so it sees requests and responses, including the visitor’s IP address, and may set its own technical cookies.',
+            'Cloudflare. Все адреса Dozor (dozor.run, app.dozor.run и другие) работают за обратным прокси Cloudflare. Он расшифровывает TLS, поэтому видит запросы и ответы, включая адрес IP посетителя, и может ставить свои технические cookie. Кроме того, резервные копии базы, включая персональные данные, хранятся в закрытом бакете Cloudflare R2 (см. «Сроки хранения»).',
+            'Cloudflare. All Dozor hosts (dozor.run, app.dozor.run and others) sit behind the Cloudflare reverse proxy. It terminates TLS, so it sees requests and responses, including the visitor’s IP address, and may set its own technical cookies. Database backups, including personal data, are also stored in a private Cloudflare R2 bucket (see "Retention").',
           ),
           p(
             'Почта. Коды входа, приглашения и уведомления отправляются через почтовый сервис Brevo. Он получает адрес получателя и текст письма.',

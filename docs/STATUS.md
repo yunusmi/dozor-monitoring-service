@@ -1,5 +1,16 @@
 # Status
 
+## 2026-12-31 late | everything paused by the owner, resume 2027-01-01
+All agents stopped; every worktree is committed (WIP commits, nothing uncommitted). Resume each task from its branch:
+| Task | Worktree / branch | Head | Where it stopped |
+|---|---|---|---|
+| T-263 vacations (server) | T-481 / feat/T-263-vacations | d9e1af93 | before the API oncall integration on slots dozor_t263a/b; then migration up/down/up, gate, review |
+| T-499 vacations (web) | T-463 / feat/T-499-vacation-ui | fe8f2e03 | done and reviewed; merge with T-263, then e2e or qa-live |
+| T-501 full public demo | T-501 / feat/T-501-public-demo | d62d3303 | real screens wired (6865e112 + WIP); was refining the demo overview; then checks, Playwright pass over every menu item, review. features/oncall change still to apply after T-499 |
+| T-510 new landing | T-510 / feat/T-510-landing | 5a888f30 | WIP of the phone script (focus check in render()); then checks, qa-live vs mockups, review |
+Worktrees are claimed by their first agent (G-WORKTREE): resume the same agents, or release the claim deliberately.
+Next: wave 1 of the owner package (T-506, T-507 -> T-508, T-509, T-512, T-528).
+
 ## 2026-12-31 night | owner package 2026-12-31 taken in
 - The package (made on 066e4cb) is copied into design_handoffs/design_handoff_dozor; its 23 tasks DZ-01..DZ-23 are T-506..T-528
   (waves in START_HERE.md). Decisions are in docs/DECISIONS.md. The archive itself stays untracked in

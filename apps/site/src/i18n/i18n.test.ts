@@ -100,6 +100,8 @@ describe('built site', () => {
           pages.set(file, { lang, url, html: readFileSync(join(out, file), 'utf8') });
         };
         load(prefix + 'index.html', 'https://dozor.run/' + prefix);
+        // T-511: the legal pages live on dozor.run next to the landing
+        for (const legal of ['privacy', 'terms']) load(prefix + legal + '/index.html', 'https://dozor.run/' + prefix + legal + '/');
         for (const key of [...guidePaths, 'api']) {
           const suffix = key === '' ? '' : key + '/';
           load(prefix + 'docs/' + suffix + 'index.html', 'https://docs.dozor.run/' + prefix + suffix);

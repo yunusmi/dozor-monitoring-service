@@ -20255,7 +20255,7 @@
         "apps/web/src/features/auth/**",
         "apps/web/src/features/team/team.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "signup and sign-in placeholders use company.io in ru and en",
         "no .ru example domain left in apps/web (git grep)",

@@ -291,7 +291,7 @@
 | T-524 | [DZ-19] Web: do not mix up production (mockup U8). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend | T-506 | ⬜ TODO |  |  |
 | T-525 | [DZ-20] Web: the last step of onboarding says what already works (mockup U7). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend | T-514 | ⬜ TODO |  |  |
 | T-526 | [DZ-21] Web: move from an own monitoring by pasting an .env (mockup U6). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend | T-514 | ⬜ TODO |  |  |
-| T-529 | Signup email hint you@company.ru -> company.io (found during T-510; owner package: no .ru zone in examples) | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-529 | Signup email hint you@company.ru -> company.io (found during T-510; owner package: no .ru zone in examples) | frontend |  | 🔍 IN_REVIEW |  |  |
 | T-531 | Cloud region label says Russia for the Frankfurt server (found during T-511 review): released images default DOZOR_REGIONS to ru (infra/prod/environment.example:18-19), so companies of dozor.run show… | backend |  | ⬜ TODO |  |  |
 | T-538 | [DZ-26] Status page: one switch for the Dozor loader and the "Powered by Dozor" line, on by default (mockup Z3). Spec: design_handoffs/design_handoff_dozor/LOADER.md | implementer | T-507, T-508, T-537 | ⬜ TODO |  |  |
 | T-539 | [DZ-28] Web: ten branded error pages instead of the icon card, with the panel menu kept (mockups ER1-ER8). Spec: design_handoffs/design_handoff_dozor/ERRORS.md | frontend | T-536, T-501 | ⬜ TODO |  |  |

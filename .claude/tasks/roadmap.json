@@ -20711,7 +20711,7 @@
         "apps/web/src/app/shell/menu.test.tsx",
         "docs/images/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "one Настройки item in the demo and the real panel, ru and en; menu.test.tsx also covers demo features",
         "README screenshot retaken from the demo build after T-501"
@@ -20720,8 +20720,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2027-01-01T16:29:11.897Z"
     },
     {
       "id": "T-542",

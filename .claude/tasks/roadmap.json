@@ -19585,7 +19585,8 @@
         "apps/site/src/pages/terms.astro",
         "apps/site/src/pages/en/privacy.astro",
         "apps/site/src/pages/en/terms.astro",
-        "apps/site/src/i18n/legal.ts"
+        "apps/site/src/i18n/legal.ts",
+        "infra/prod/site"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

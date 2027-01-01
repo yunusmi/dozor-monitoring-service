@@ -9858,7 +9858,7 @@
         "apps/api/src/app/idempotency.test.ts",
         "apps/api/src/app/fixtures/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "Owner resumed Q-106 on 2026-12-31. Authorized management, org isolation, precise time boundaries and deterministic coverage",
         "reversible migration",

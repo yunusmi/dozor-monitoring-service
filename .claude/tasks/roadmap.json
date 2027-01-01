@@ -19436,7 +19436,7 @@
         "apps/web/src/app/features/**",
         "apps/web/src/app/i18n/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "from an incident to settings and back returns to the same incident with its filters",
         "a direct link to settings goes back to the overview",
@@ -19448,8 +19448,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2027-01-01T09:07:54.723Z"
     },
     {
       "id": "T-507",

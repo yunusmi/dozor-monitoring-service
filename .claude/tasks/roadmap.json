@@ -20711,7 +20711,7 @@
         "apps/web/src/app/shell/menu.test.tsx",
         "docs/images/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "one Настройки item in the demo and the real panel, ru and en; menu.test.tsx also covers demo features",
         "README screenshot retaken from the demo build after T-501"

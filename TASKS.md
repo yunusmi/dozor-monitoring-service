@@ -296,7 +296,7 @@
 | T-538 | [DZ-26] Status page: one switch for the Dozor loader and the "Powered by Dozor" line, on by default (mockup Z3). Spec: design_handoffs/design_handoff_dozor/LOADER.md | implementer | T-507, T-508, T-537 | ⬜ TODO |  |  |
 | T-539 | [DZ-28] Web: ten branded error pages instead of the icon card, with the panel menu kept (mockups ER1-ER8). Spec: design_handoffs/design_handoff_dozor/ERRORS.md | frontend | T-536, T-501 | ⬜ TODO |  |  |
 | T-540 | [DZ-29] Site, docs, status page and web server: the same branded error pages instead of bare nginx text (mockups ER2, ER3, ER5). Spec: design_handoffs/design_handoff_dozor/ERRORS.md | implementer | T-539 | ⬜ TODO |  |  |
-| T-541 | Demo panel shows Настройки twice: the demo stub apps/web/src/app/demo/features/sections/feature.ts:56 adds a second settings nav item (T-501 deletes the stub); then retake docs/images/dozor-overview.… | frontend | T-501 | 🟡 IN_PROGRESS |  |  |
+| T-541 | Demo panel shows Настройки twice: the demo stub apps/web/src/app/demo/features/sections/feature.ts:56 adds a second settings nav item (T-501 deletes the stub); then retake docs/images/dozor-overview.… | frontend | T-501 | 🔍 IN_REVIEW |  |  |
 | T-542 | OWNER: make the GHCR images public (dozor-api, worker, web, status, site, migrate, admin, agent, charts/dozor-agent) so self-hosters pull without a token; then update infra/prod/README.md and infra/i… | owner |  | ⬜ TODO |  |  |
 | T-545 | Yandex Metrica on dozor.run and docs.dozor.run (owner gives the counter ID) | frontend |  | ⛔ BLOCKED |  | owner: Metrica counter ID; confirm scope (site+docs only? Webvisor off?) |
 

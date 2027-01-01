@@ -5,14 +5,29 @@ import assert from 'node:assert/strict';
 if (!process.argv[2]) throw Error('Supply the output of split.mjs');
 const root = resolve(process.argv[2]);
 const hosts = ['dozor.run', 'docs.dozor.run'];
+// dozor.run serves exactly the landing and the legal pages (T-511) in both languages; docs.dozor.run never serves a legal page.
+const LANDING_PAGES = ['', 'privacy', 'terms'].flatMap((name) => ['', 'en'].map((lang) => join(lang, name, 'index.html'))).sort();
+const LEGAL = new Set(['privacy', 'terms']);
+// Besides pages, a host holds only the hashed assets and the shared root files that split.mjs lists.
+const SHARED_FILES = new Set(['favicon.ico', 'apple-touch-icon.png', 'og-image-1200x630.png']);
 let checked = 0;
 for (const host of hosts) {
   const dir = join(root, host);
-  const pages = readdirSync(dir, { recursive: true }).filter((p) => p.endsWith('.html'));
+  const files = readdirSync(dir, { recursive: true }).filter((p) => statSync(join(dir, p)).isFile());
+  for (const file of files) {
+    assert.ok(file.endsWith('.html') || file.split(sep)[0] === '_astro' || SHARED_FILES.has(file), 'unexpected file on ' + host + ': ' + file);
+  }
+  const pages = files.filter((p) => p.endsWith('.html'));
   assert.ok(pages.includes('index.html') && pages.includes(join('en', 'index.html')), host);
+  if (host === 'dozor.run') assert.deepEqual([...pages].sort(), LANDING_PAGES, 'pages of dozor.run');
   for (const page of pages) {
+    const parts = page.split(sep);
+    if (host === 'docs.dozor.run') assert.ok(!LEGAL.has(parts[0] === 'en' ? parts[1] : parts[0]), 'legal page on docs.dozor.run: ' + page);
     const html = readFileSync(join(dir, page), 'utf8');
-    const base = new URL('https://' + host + '/' + page.split(sep).join('/'));
+    const base = new URL('https://' + host + '/' + parts.join('/'));
+    // Each page must live on the host and path its canonical link names.
+    const canonical = /<link rel="canonical" href="([^"]+)"/.exec(html)?.[1];
+    assert.equal(canonical, new URL('./', base).href, 'canonical of ' + host + '/' + parts.join('/'));
     for (const [, href] of html.matchAll(/\b(?:src|href)="([^"]+)"/g)) {
       const url = new URL(href, base);
       if (!hosts.includes(url.hostname)) continue;

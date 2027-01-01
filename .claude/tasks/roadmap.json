@@ -21401,6 +21401,37 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-562",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Live verification of the public agent (split from T-548): owner runs gh auth refresh -s read:packages so the registry layers and the former client name can be audited, decides deletions, flips dozor-agent and charts/dozor-agent to public (T-542), tags the first agent release without -rc; then clean Ubuntu amd64 and arm64: default, --build, --no-docker, re-run, uninstall, public docker pull and helm pull without login",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-548"
+      ],
+      "owns": [
+        "docs/handoff/agent-image-audit.md"
+      ],
+      "status": "BLOCKED",
+      "acceptance": [
+        "registry audit complete incl. former client name",
+        "packages public (owner)",
+        "agent tag without -rc (owner)",
+        "outputs of docker pull and helm pull without login",
+        "clean Ubuntu amd64 and arm64 runs of all three paths",
+        "the token is absent from ps, docker inspect, history and journal"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [
+        "owner: read:packages scope, visibility switch, agent release tag"
+      ],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

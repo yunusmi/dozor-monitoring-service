@@ -291,10 +291,9 @@
 | T-524 | [DZ-19] Web: do not mix up production (mockup U8). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend | T-506 | ⬜ TODO |  |  |
 | T-525 | [DZ-20] Web: the last step of onboarding says what already works (mockup U7). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend | T-514 | ⬜ TODO |  |  |
 | T-526 | [DZ-21] Web: move from an own monitoring by pasting an .env (mockup U6). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend | T-514 | ⬜ TODO |  |  |
-| T-529 | Signup email hint you@company.ru -> company.io (found during T-510; owner package: no .ru zone in examples) | frontend |  | 🔍 IN_REVIEW |  |  |
 | T-531 | Cloud region label says Russia for the Frankfurt server (found during T-511 review): released images default DOZOR_REGIONS to ru (infra/prod/environment.example:18-19), so companies of dozor.run show… | backend |  | ⬜ TODO |  |  |
 | T-538 | [DZ-26] Status page: one switch for the Dozor loader and the "Powered by Dozor" line, on by default (mockup Z3). Spec: design_handoffs/design_handoff_dozor/LOADER.md | implementer | T-507, T-508, T-537 | ⬜ TODO |  |  |
-| T-539 | [DZ-28] Web: ten branded error pages instead of the icon card, with the panel menu kept (mockups ER1-ER8). Spec: design_handoffs/design_handoff_dozor/ERRORS.md | frontend | T-536, T-501 | ⬜ TODO |  |  |
+| T-539 | [DZ-28] Web: ten branded error pages instead of the icon card, with the panel menu kept (mockups ER1-ER8). Spec: design_handoffs/design_handoff_dozor/ERRORS.md | frontend | T-536, T-501 | 🟡 IN_PROGRESS |  |  |
 | T-540 | [DZ-29] Site, docs, status page and web server: the same branded error pages instead of bare nginx text (mockups ER2, ER3, ER5). Spec: design_handoffs/design_handoff_dozor/ERRORS.md | implementer | T-539 | ⬜ TODO |  |  |
 | T-542 | OWNER: make the GHCR images public (dozor-api, worker, web, status, site, migrate, admin, agent, charts/dozor-agent) so self-hosters pull without a token; then update infra/prod/README.md and infra/i… | owner |  | ⬜ TODO |  |  |
 | T-545 | Yandex Metrica on dozor.run and docs.dozor.run (owner gives the counter ID) | frontend |  | ⛔ BLOCKED |  | owner: Metrica counter ID; confirm scope (site+docs only? Webvisor off?) |
@@ -425,7 +424,7 @@
 |---|---|---|---|---|---|---|
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 
-Closed: 171 — `tasks.mjs render --scope all`
+Closed: 172 — `tasks.mjs render --scope all`
 
 ## Open questions
 

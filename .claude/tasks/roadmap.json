@@ -20255,18 +20255,27 @@
         "apps/web/src/features/auth/**",
         "apps/web/src/features/team/team.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "signup and sign-in placeholders use company.io in ru and en",
         "no .ru example domain left in apps/web (git grep)",
         "tests updated"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web suite 3163 passed, lint and typecheck clean, check-diff OK 6 files; auth.test.tsx rerun green after the fix"
+      ],
+      "review": "independent reviewer CHANGES (auth.test.tsx:322 query still .ru, check could never fail); fixed in main",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2027-01-01T16:29:37.525Z"
+      "claimedAt": "2027-01-01T16:29:37.525Z",
+      "verification": {
+        "gate": null,
+        "waived": "example text only; full gate on main before the rc10 push",
+        "review": "independent reviewer CHANGES (auth.test.tsx:322 query still .ru, check could never fail); fixed in main",
+        "skipped": [],
+        "at": "2027-01-01T16:59:26.240Z"
+      }
     },
     {
       "id": "T-530",
@@ -20635,7 +20644,7 @@
         "apps/web/src/main.tsx",
         "apps/web/src/features/auth/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every page of ERRORS.md in ru and en, dark and light, at 1280 and 390",
         "an unknown address shows 404 to a guest too, not the sign-in form",
@@ -20654,8 +20663,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2027-01-01T16:59:26.410Z"
     },
     {
       "id": "T-540",

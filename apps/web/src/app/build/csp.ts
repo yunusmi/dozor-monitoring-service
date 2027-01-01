@@ -5,6 +5,8 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { openingScript } from '../../../../../packages/ui/src/loader/startup.ts';
+import { loaderHtml } from '../../../../../packages/ui/src/loader/markup.ts';
 import type { Plugin } from 'vite';
 
 const INLINE_SCRIPT = /<script(?![^>]*\ssrc=)([^>]*)>([\s\S]*?)<\/script>/gi;
@@ -48,11 +50,36 @@ export function hashesOf(html: string): string[] {
   return inlineScripts(html).map(sha256Source);
 }
 
+/** The loader stylesheet, relative to apps/web/index.html. Linked by the build only: outside the Vite root the dev server answers 404. */
+export const LOADER_CSS = '../../packages/ui/src/loader/loader.css';
+
+/**
+ * T-537: the opening loader of the panel and of the static demo, build only (the dev server and so the e2e stand have no loader).
+ * Runs before Vite's own HTML processing, so the stylesheet link becomes a hashed asset of the head like any other CSS, and the
+ * startup code joins the theme snippet, which stays the only inline script.
+ */
+export function openingLoaderPlugin(): Plugin {
+  return {
+    name: 'dozor-opening-loader',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html) {
+        // The isolated static demo shares this document; its own pre plugin has already added its policy.
+        const kind = html.includes('connect-src \'none\'') ? 'demo' : 'panel';
+        return html.replace('/* opening-loader */', () => openingScript)
+          .replace('<div id="opening-loader"></div>', () => loaderHtml(kind))
+          .replace('</head>', () => `  <link rel="stylesheet" href="${LOADER_CSS}" />\n  </head>`);
+      },
+    },
+  };
+}
+
 /**
  * Adds the CSP meta to index.html and, after the files are written, the full header form to `csp.txt` next to it (for the reverse
  * proxy). The header form is computed from the WRITTEN index.html, so it can never disagree with what is served. Build only.
  */
-export function cspPlugin(): Plugin {
+export function cspPolicyPlugin(): Plugin {
   let outDir = '';
   return {
     name: 'dozor-csp',
@@ -80,4 +107,9 @@ export function cspPlugin(): Plugin {
 `);
     },
   };
+}
+
+/** The opening loader (pre) and the policy over the final document (post). Both builds register this pair. */
+export function cspPlugin(): [Plugin, Plugin] {
+  return [openingLoaderPlugin(), cspPolicyPlugin()];
 }

@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import type { Plugin } from 'vite';
 import { describe, expect, it } from 'vitest';
 import configFactory from '../../../vite.config';
 import { checkBudget, measure, type Budget, type OutputItem } from './budget';
-import { buildCsp, cspPlugin, inlineScripts, sha256Source } from './csp';
+import { buildCsp, cspPlugin, inlineScripts, LOADER_CSS, sha256Source } from './csp';
 
 const html = readFileSync(join(process.cwd(), 'index.html'), 'utf8');
 
@@ -42,26 +43,47 @@ describe('CSP of the build', () => {
   });
 
   it('the plugin puts a meta CSP with the hash of the index.html theme snippet and refuses a second inline script', () => {
-    const plugin = cspPlugin();
-    const transform = plugin.transformIndexHtml;
-    if (typeof transform !== 'object' || transform === null || !('handler' in transform)) throw new Error('plugin shape');
-    const handler = transform.handler as (html: string) => string;
+    const [loader, policy] = cspPlugin();
+    expect(loader.transformIndexHtml).toMatchObject({ order: 'pre' });
+    expect(policy.transformIndexHtml).toMatchObject({ order: 'post' });
+    const handler = (h: string): string => htmlHandler(policy)(htmlHandler(loader)(h));
     const out = handler(html);
-    const [snippet] = inlineScripts(html);
+    const [snippet] = inlineScripts(out);
+    expect(inlineScripts(out)).toHaveLength(1);
+    expect(snippet).toContain('dozor.loader');
+    expect(out).toContain('Панель управления');
+    expect(handler(html.replace('<head>', "<head><meta content=\"connect-src 'none'\">"))).toContain('Демо');
     expect(out).toContain('http-equiv="Content-Security-Policy"');
     expect(out).toContain(sha256Source(snippet ?? ''));
     expect(out).not.toContain('unsafe-inline');
     expect(() => handler(`${html}<script>evil()</script>`)).toThrow(/2 inline scripts/);
   });
+
+  // Review I-1: a link outside the Vite root is a 404 on the dev server (and so on the e2e stand). The source keeps no link; the build
+  // adds it before Vite's HTML processing, so it turns into a hashed head asset.
+  it('the loader stylesheet is linked by the build only, in the head, as a file Vite can resolve', () => {
+    expect(html).not.toContain('loader.css');
+    const [loader] = cspPlugin();
+    expect(loader.apply).toBe('build');
+    const out = htmlHandler(loader)(html);
+    const link = `<link rel="stylesheet" href="${LOADER_CSS}" />`;
+    expect(out.indexOf(link)).toBeGreaterThan(-1);
+    expect(out.indexOf(link)).toBeLessThan(out.indexOf('</head>'));
+    expect(existsSync(join(process.cwd(), LOADER_CSS))).toBe(true);
+  });
 });
+
+function htmlHandler(plugin: Plugin): (html: string) => string {
+  const transform = plugin.transformIndexHtml;
+  if (typeof transform !== 'object' || transform === null || !('handler' in transform)) throw new Error('plugin shape');
+  return transform.handler as (html: string) => string;
+}
 
 describe('csp.txt and the kit workaround', () => {
   it('the header form is computed from the written index.html and adds frame-ancestors', () => {
     const dir = mkdtempSync(join(tmpdir(), 'dozor-t027-csp-'));
-    const plugin = cspPlugin();
-    const transform = plugin.transformIndexHtml;
-    if (typeof transform !== 'object' || transform === null || !('handler' in transform)) throw new Error('plugin shape');
-    const final = (transform.handler as (h: string) => string)(html);
+    const [loader, plugin] = cspPlugin();
+    const final = htmlHandler(plugin)(htmlHandler(loader)(html));
     expect(final.indexOf('<meta charset')).toBeLessThan(final.indexOf('Content-Security-Policy'));
     writeFileSync(join(dir, 'index.html'), final);
     const errors: string[] = [];
@@ -70,7 +92,7 @@ describe('csp.txt and the kit workaround', () => {
     const header = readFileSync(join(dir, 'csp.txt'), 'utf8');
     expect(errors).toEqual([]);
     expect(header).toContain("frame-ancestors 'none'");
-    expect(header).toContain(sha256Source(inlineScripts(html)[0] ?? ''));
+    expect(header).toContain(sha256Source(inlineScripts(final)[0] ?? ''));
   });
 
   // T-026 fixed the comment of the kit's tokens.css; the workaround plugin of this config is gone. If the comment breaks again the
@@ -134,6 +156,7 @@ describe('vite.config.ts', () => {
     expect(config).toMatchObject({ build: { sourcemap: false } });
     const names = (config.plugins ?? []).flat().map((p) => (p !== null && typeof p === 'object' && 'name' in p ? p.name : ''));
     expect(names).toContain('dozor-csp');
+    expect(names).toContain('dozor-opening-loader');
     expect(names).toContain('dozor-budget');
     expect(config.build).not.toHaveProperty('rollupOptions.output.entryFileNames');
   });

@@ -129,6 +129,9 @@ describe('built site', () => {
           expect(target !== undefined, file + ' → ' + href).toBe(true);
           if (dest.hash) expect(target, file).toContain('id="' + dest.hash.slice(1) + '"');
         }
+        expect(html).toContain('dozor.loader');
+        expect(html).toContain('class="dzl-logo"');
+        expect(html.includes('class="dzl dzl-short"')).toBe(new URL(url).hostname === 'docs.dozor.run');
         // T-483: the brand's favicon and share card (absolute, from the site URL), and the logo instead of the old eye
         expect(html, file).toContain('<link rel="icon" href="/favicon.ico"');
         expect(html, file).toMatch(/<meta property="og:image" content="https:\/\/[^"/]+\/og-image-1200x630\.png"/);

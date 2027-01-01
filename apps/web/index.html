@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-panel>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -19,9 +19,11 @@
       try {
         if (localStorage.getItem('dozor.theme') === 'light') document.documentElement.setAttribute('data-theme', 'light');
       } catch (e) {}
+      /* opening-loader */
     </script>
   </head>
   <body>
+    <div id="opening-loader"></div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

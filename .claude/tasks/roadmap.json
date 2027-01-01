@@ -20703,7 +20703,7 @@
       "owns": [
         "apps/site/src/i18n/legal.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "ru and en say the same",
         "each statement matches the code cited in docs/MINORS.md T-511",

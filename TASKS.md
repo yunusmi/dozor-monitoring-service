@@ -304,7 +304,7 @@
 | T-540 | [DZ-29] Site, docs, status page and web server: the same branded error pages instead of bare nginx text (mockups ER2, ER3, ER5). Spec: design_handoffs/design_handoff_dozor/ERRORS.md | implementer | T-539 | ⬜ TODO |  |  |
 | T-541 | Demo panel shows Настройки twice: the demo stub apps/web/src/app/demo/features/sections/feature.ts:56 adds a second settings nav item (T-501 deletes the stub); then retake docs/images/dozor-overview.… | frontend | T-501 | ⬜ TODO |  |  |
 | T-542 | OWNER: make the GHCR images public (dozor-api, worker, web, status, site, migrate, admin, agent, charts/dozor-agent) so self-hosters pull without a token; then update infra/prod/README.md and infra/i… | owner |  | ⬜ TODO |  |  |
-| T-543 | Legal texts precision (T-511 review minors): check results beyond 30 days are round verdicts only; backups 'up to 16 days' while daily copies succeed; email in sessionStorage also on code login and t… | frontend |  | 🟡 IN_PROGRESS |  |  |
+| T-543 | Legal texts precision (T-511 review minors): check results beyond 30 days are round verdicts only; backups 'up to 16 days' while daily copies succeed; email in sessionStorage also on code login and t… | frontend |  | 🔍 IN_REVIEW |  |  |
 | T-544 | Admin panel dead code (T-498 review minors): remove pages/NotAvailable.tsx and its test, the i18n keys nav.announcements and notAvailable.*, update messages.test.ts | frontend |  | 🔍 IN_REVIEW |  |  |
 | T-545 | Yandex Metrica on dozor.run and docs.dozor.run (owner gives the counter ID) | frontend |  | ⛔ BLOCKED |  | owner: Metrica counter ID; confirm scope (site+docs only? Webvisor off?) |
 

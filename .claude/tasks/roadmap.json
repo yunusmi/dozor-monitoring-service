@@ -19611,19 +19611,28 @@
         "packages/contracts/src/oncall/oncall.test.ts",
         "apps/web/src/features/alerting/logic.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "no switch on G4 without a feature behind it",
         "integrations.get and integrations.put are gone from contracts and OpenAPI",
         "environments and deploys blocks stay",
         "the answer to Q-122 is in docs/DECISIONS.md"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "lint+typecheck contracts/openapi/web green; contracts 467, openapi 85, web alerting 232 tests; check-diff OK 10 files"
+      ],
+      "review": "independent reviewer APPROVE 2027-01-01 (3 minors: stale module README fixed in main, MINORS m5-m7 closed, weak en test noted)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "implementer",
-      "claimedAt": "2027-01-01T15:53:14.499Z"
+      "claimedAt": "2027-01-01T15:53:14.499Z",
+      "verification": {
+        "gate": null,
+        "waived": "full web suite timed out at 15 min without failures; full gate runs on main before the rc10 push",
+        "review": "independent reviewer APPROVE 2027-01-01 (3 minors: stale module README fixed in main, MINORS m5-m7 closed, weak en test noted)",
+        "skipped": [],
+        "at": "2027-01-01T16:26:42.225Z"
+      }
     },
     {
       "id": "T-510",

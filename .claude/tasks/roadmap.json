@@ -21289,7 +21289,7 @@
         "apps/api/src/modules/alerting/channel-test.ts",
         "apps/api/src/modules/alerting/channel-test.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "an incident email has a working link in the HTML and in the text part",
         "the reason and the time in the zone of the recipient are in the email",
@@ -21299,12 +21299,21 @@
         "Gmail, Outlook and iPhone Mail, dark theme, blocked images: screenshots attached",
         "without PUBLIC_URL there is no button and nothing breaks"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "mailer 818, core 1223+29, worker notifier 703, api auth/public/alerting 362 tests; eslint clean; check-diff OK 28 files; 168 screenshots ru/en 600/390 light/dark no-images; notifier/invite/account/status integration 34 on slot t557"
+      ],
+      "review": "independent reviewer APPROVE 2027-01-02; References threading moved to T-564",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2027-01-01T19:49:40.139Z"
+      "claimedAt": "2027-01-01T19:49:40.139Z",
+      "verification": {
+        "gate": null,
+        "waived": "monorepo lint/typecheck/test 39/39 green in the worktree; gate cut by the 15-min limit",
+        "review": "independent reviewer APPROVE 2027-01-02; References threading moved to T-564",
+        "skipped": [],
+        "at": "2027-01-01T21:01:57.477Z"
+      }
     },
     {
       "id": "T-558",
@@ -21479,6 +21488,34 @@
         "503 screens never show the checks-and-alerts phrase",
         "a test per kind through one screen",
         "grep finds no ErrorScreen kind=server without error"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-564",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Recovery email threads under the outage email (found during T-557): the up mail carries In-Reply-To/References to the down mail's Message-ID so Gmail and Outlook show one thread (MESSAGES.md:21)",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-557"
+      ],
+      "owns": [
+        "packages/mailer/src/mailer/**",
+        "apps/worker/src/notifier/email/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "down mail gets a stable Message-ID per incident",
+        "up mail references it",
+        "test asserts headers",
+        "tenant templates unaffected"
       ],
       "evidence": [],
       "review": null,

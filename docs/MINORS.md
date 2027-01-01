@@ -495,3 +495,8 @@ Each item: task it came from, where, what. Strike through when done.
 - search/useSearchSource.ts:6 comment says loaded on first search; it loads on mount.
 - public-demo.ts has no budgetPlugin; demo budgets are only in the task evidence.
 - padelapp left in environments.test.tsx, onboarding.test.tsx, onboarding/rules.test.ts.
+
+## T-546 (review 2027-01-02)
+- CLOUD_LOCATIONS is not in infra/prod/environment.example (T-548 owns it) nor in the settings docs apps/site/src/i18n/settings.ts.
+- A check that runs only from non-working locations gets no rounds until the T-560 migration; an incident it opened never closes.
+- locations.integration.ts legacy case describes the old behaviour (bug reproduction).

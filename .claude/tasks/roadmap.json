@@ -20897,18 +20897,27 @@
         "infra/prod/compose.yml",
         "apps/worker/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "a test on the whole engine (queue and database) first reproduces the hel wait: a fra+hel check waits to the round deadline and never gets an ok round",
         "the engine never waits for a location that is not in the installation list of working locations (server setting); old checks with hel/msk work without a data change",
         "tests: failure and recovery on one location, the second location disappears during a failure, a second location added later"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worker lint, typecheck, 1690 unit tests; locations.integration.ts 4 tests and the startWorker wiring case on slot t546; check-diff OK 13 files"
+      ],
+      "review": "independent reviewer r1 CHANGES (multi-worker default, wiring test); both fixed in 636c0cc6 with tests that fail without the fix; logic approved",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2027-01-01T19:14:46.497Z"
+      "claimedAt": "2027-01-01T19:14:46.497Z",
+      "verification": {
+        "gate": null,
+        "waived": "targeted worker checks plus integration on a slot; full gate on main before the next push",
+        "review": "independent reviewer r1 CHANGES (multi-worker default, wiring test); both fixed in 636c0cc6 with tests that fail without the fix; logic approved",
+        "skipped": [],
+        "at": "2027-01-01T19:49:30.295Z"
+      }
     },
     {
       "id": "T-547",

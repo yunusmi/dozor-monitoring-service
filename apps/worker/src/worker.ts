@@ -423,7 +423,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
   let scheduledSends: ScheduledSends | null = null;
   let mailer: WorkerMailer | null = null;
   let pushChannel: PushChannel | null = null;
-  const engine = new IncidentEngine({ logger });
+  const engine = new IncidentEngine({ logger, ...(config.cloudLocations === undefined ? {} : { cloudLocations: config.cloudLocations }) });
   let appDb: AppDatabase<unknown> | null = null;
   const app = (): AppDatabase<unknown> => {
     if (appDb === null) {
@@ -534,6 +534,7 @@ export async function startWorker(config: WorkerConfig, deps: WorkerDeps): Promi
         db: system(),
         broker,
         logger,
+        ...(config.cloudLocations === undefined ? {} : { cloudLocations: config.cloudLocations }),
         ...(deps.now === undefined ? {} : { now: deps.now }),
         ...(deps.tickMs === undefined ? {} : { tickMs: deps.tickMs }),
       });

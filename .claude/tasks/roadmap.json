@@ -20481,7 +20481,7 @@
         "apps/site/src/i18n/i18n.test.ts",
         "packages/ui/src/kit.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "the addresses, captions and durations match the table in LOADER.md, ru and en",
         "once per visit",
@@ -20495,12 +20495,23 @@
         "a failed start of the panel shows its error screen, not the loader",
         "LCP and INP of the landing are measured before and after"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "turbo lint/typecheck/test ui, web, site, status 12/12 after merge with main; web build OK, one inline script; ui loader 16/16, web build tests 31/31"
+      ],
+      "review": "r1 CHANGES_REQUESTED (dev CSS 404, missing LCP, incidents list regex), r2 APPROVE; earlier executor reviewer accepted the startup-failure fix",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2027-01-01T11:17:38.495Z"
+      "claimedAt": "2027-01-01T11:17:38.495Z",
+      "verification": {
+        "gate": null,
+        "waived": "targeted turbo on the four affected packages; full gate on main before the tag",
+        "review": "r1 CHANGES_REQUESTED (dev CSS 404, missing LCP, incidents list regex), r2 APPROVE; earlier executor reviewer accepted the startup-failure fix",
+        "skipped": [
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2027-01-01T15:34:47.643Z"
+      }
     },
     {
       "id": "T-538",

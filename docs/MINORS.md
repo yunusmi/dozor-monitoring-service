@@ -473,3 +473,11 @@ Each item: task it came from, where, what. Strike through when done.
 - checks.css:135: the scroll hint shadow uses --color-divider (14-16% opacity) and is easy to miss on a bright screen.
 - ChecksPage.tsx:140: the scroll container has no role="region", aria-label or tabindex; overflow may clip the focus ring of the right-edge edit link.
 - forced-colors may drop the gradient hint.
+
+## T-537 (review 2027-01-01)
+- LCP and INP of the landing before and after the loader were not measured (owner cut it for speed); measure once.
+- The status page has no once-per-visit rule (no scripts): every external visit or reload shows 2.3 s.
+- startLoader with the panel-only code (~4 KB unminified) is inlined on every site and docs page; could be split.
+- Loader captions live in markup.ts/startup.ts outside i18n (runs before the app); note the exception.
+- Vary: Sec-Fetch-Site is ignored by CDNs such as Cloudflare (cosmetic).
+- Demo is detected by the connect-src 'none' substring in csp.ts (fragile).

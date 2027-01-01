@@ -20870,40 +20870,33 @@
       "id": "T-546",
       "phase": 1,
       "priority": "P0",
-      "title": "[DZ-30] Checks never wait for a cloud location that has no probe: one list of working locations per installation, used by the panel, onboarding, import and the engine. Spec: design_handoffs/dozor-next/URGENT.md",
+      "title": "[DZ-30] Engine part: Checks never wait for a cloud location that has no probe: one list of working locations per installation, used by the panel, onboarding, import and the engine. Spec: design_handoffs/dozor-next/URGENT.md",
       "agent": "backend",
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "packages/contracts/src/common/**",
         "packages/core/src/incidents/**",
-        "packages/core/src/checks/**",
         "packages/database/src/incidents/**",
-        "packages/database/migrations/**",
         "apps/worker/src/config.ts",
         "apps/worker/src/incidents/**",
         "apps/worker/src/schedule/**",
-        "apps/api/src/modules/checks/**",
-        "apps/web/src/features/checks/**",
-        "apps/web/src/features/imports/**",
-        "apps/web/src/features/onboarding/**"
+        "apps/worker/src/jobs/**",
+        "apps/worker/src/domains/**",
+        "apps/worker/src/amqp/**",
+        "apps/worker/src/integration/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
-        "a failing test first: a check with fra and hel, only fra answers, the incident opens late and never closes by itself",
-        "the list of working locations comes from the server settings and the API gives it to the panel",
-        "new checks use the working locations by default in the form, onboarding and import",
-        "a check with a location that has no probe is refused with the reason",
-        "the engine does not wait for a location outside the list, so old checks work without a data change",
-        "outage and recovery on one location, a second location lost during an outage, a location added later",
-        "the migration of old checks is ready and is not applied to production without the owner's yes"
+        "a test on the whole engine (queue and database) first reproduces the hel wait: a fra+hel check waits to the round deadline and never gets an ok round",
+        "the engine never waits for a location that is not in the installation list of working locations (server setting); old checks with hel/msk work without a data change",
+        "tests: failure and recovery on one location, the second location disappears during a failure, a second location added later"
       ],
       "evidence": [],
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2027-01-01T19:14:46.497Z"
     },
     {
       "id": "T-547",
@@ -20958,7 +20951,7 @@
         "apps/agent/src/version.ts",
         "infra/prod/environment.example"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every version of the agent image and chart is audited for secrets, internal addresses and the former client name before the owner makes it public",
         "docker pull and helm pull work without a login, output attached",
@@ -20975,8 +20968,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2027-01-01T19:14:46.653Z"
     },
     {
       "id": "T-549",
@@ -21324,6 +21317,39 @@
       "blockers": [],
       "retries": 0,
       "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-560",
+      "phase": 1,
+      "priority": "P0",
+      "title": "[DZ-30] Part 2 (found during T-546): the API, panel, onboarding, import and Terraform take the installation list of working locations; new checks default to all working locations; saving a check with a location that does not work is refused with the reason; a migration fixes old hel/msk checks (production only with the owner's yes). Spec: design_handoffs/dozor-next/URGENT.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-546",
+        "T-517"
+      ],
+      "owns": [
+        "packages/contracts/src/common/**",
+        "packages/core/src/checks/**",
+        "packages/database/migrations/**",
+        "apps/api/src/modules/checks/**",
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/imports/**",
+        "apps/web/src/features/onboarding/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a failing test first: a check with fra and hel, only fra answers, the incident opens late and never closes by itself",
+        "the list of working locations comes from the server settings and the API gives it to the panel",
+        "new checks use the working locations by default in the form, onboarding and import",
+        "a check with a location that has no probe is refused with the reason",
+        "outage and recovery on one location, a second location lost during an outage, a location added later",
+        "the migration of old checks is ready and is not applied to production without the owner's yes"
+      ],
+      "blockers": [],
+      "retries": 0,
       "claimedAt": null
     }
   ]

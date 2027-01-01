@@ -297,9 +297,9 @@
 | T-540 | [DZ-29] Site, docs, status page and web server: the same branded error pages instead of bare nginx text (mockups ER2, ER3, ER5). Spec: design_handoffs/design_handoff_dozor/ERRORS.md | implementer | T-539 | ⬜ TODO |  |  |
 | T-542 | OWNER: make the GHCR images public (dozor-api, worker, web, status, site, migrate, admin, agent, charts/dozor-agent) so self-hosters pull without a token; then update infra/prod/README.md and infra/i… | owner |  | ⬜ TODO |  |  |
 | T-545 | Yandex Metrica on dozor.run and docs.dozor.run (owner gives the counter ID) | frontend |  | ⛔ BLOCKED |  | owner: Metrica counter ID; confirm scope (site+docs only? Webvisor off?) |
-| T-546 | [DZ-30] Checks never wait for a cloud location that has no probe: one list of working locations per installation, used by the panel, onboarding, import and the engine. Spec: design_handoffs/dozor-nex… | backend |  | ⬜ TODO |  |  |
+| T-546 | [DZ-30] Engine part: Checks never wait for a cloud location that has no probe: one list of working locations per installation, used by the panel, onboarding, import and the engine. Spec: design_hando… | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-547 | [DZ-31] One alert for one cause: before an alert about a service its confirmed dependency is checked first, at most 60 seconds. Spec: design_handoffs/dozor-next/URGENT.md | backend | T-546 | ⬜ TODO |  |  |
-| T-548 | [DZ-32] Agent for everyone: audited public image, one install command, build from the public source, a systemd install without Docker, amd64 and arm64. Spec: design_handoffs/dozor-next/AGENT_INSTALL.… | backend |  | ⬜ TODO |  |  |
+| T-548 | [DZ-32] Agent for everyone: audited public image, one install command, build from the public source, a systemd install without Docker, amd64 and arm64. Spec: design_handoffs/dozor-next/AGENT_INSTALL.… | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-549 | [DZ-33] API: agent page data, token rotation, connected event, one source of install commands. Spec: design_handoffs/dozor-next/AGENTS.md | backend | T-548 | ⬜ TODO |  |  |
 | T-550 | [DZ-34] Web: agents explained, a three step connection that sees the agent come online, an agent page. Spec: design_handoffs/dozor-next/AGENTS.md | frontend | T-549 | ⬜ TODO |  |  |
 | T-551 | [DZ-35] Opening loader: new ending, the mark flies into the header or the whole screen fades, the circle is removed. Spec: design_handoffs/dozor-next/LOADER_ENDING.md | frontend |  | ⬜ TODO |  |  |
@@ -311,6 +311,7 @@
 | T-557 | [DZ-41] Emails: one layout, the reason, the local time and a link to the incident. Spec: design_handoffs/dozor-next/MESSAGES.md | backend |  | ⬜ TODO |  |  |
 | T-558 | [DZ-42] Telegram: the reason in the message, all messages of an incident are updated after Take it and after recovery. Spec: design_handoffs/dozor-next/MESSAGES.md | backend | T-557 | ⬜ TODO |  |  |
 | T-559 | [DZ-43] Web: a card about a new critical incident on any page, a one time offer to turn on browser notifications. Spec: design_handoffs/dozor-next/MESSAGES.md | frontend |  | ⬜ TODO |  |  |
+| T-560 | [DZ-30] Part 2 (found during T-546): the API, panel, onboarding, import and Terraform take the installation list of working locations; new checks default to all working locations; saving a check with… | backend | T-546, T-517 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

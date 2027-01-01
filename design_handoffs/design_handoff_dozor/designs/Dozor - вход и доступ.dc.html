@@ -35,7 +35,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
       <div data-screen-label="A1 Подтверждение почты" style="width:600px; height:560px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); background:var(--color-bg); padding:56px; box-sizing:border-box; display:flex; flex-direction:column; gap:18px;">
         <i class="ph ph-envelope-open" style="font-size:36px; color:var(--color-accent);"></i>
         <span style="font-size:28px; font-weight:500;">Проверьте почту</span>
-        <span style="font-size:15px; line-height:1.55; color:var(--color-neutral-300);">Мы отправили письмо на <b style="font-weight:500; color:var(--color-text);">you@padelapp.club</b>. Нажмите на кнопку в нём или введите код.</span>
+        <span style="font-size:15px; line-height:1.55; color:var(--color-neutral-300);">Мы отправили письмо на <b style="font-weight:500; color:var(--color-text);">you@company.io</b>. Нажмите на кнопку в нём или введите код.</span>
         <div style="display:flex; gap:10px;"><sc-for list="{{ code }}" as="c" hint-placeholder-count="6"><span style="width:52px; height:60px; border-radius:var(--radius-md); display:grid; place-items:center; font-size:24px; border:1px solid {{ c.bd }}; background:var(--color-surface);">{{ c.v }}</span></sc-for></div>
         <button class="btn btn-primary" style="align-self:flex-start; height:42px;">Подтвердить</button>
         <span style="margin-top:auto; font-size:13px; color:var(--color-neutral-400);">Не пришло? Отправить ещё раз через 0:42 · <a href="#A1">Сменить почту</a></span>
@@ -103,20 +103,20 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
       <span style="font-size:13px; color:var(--color-neutral-400);">A5 · Приглашение: письмо и принятие</span>
       <div data-screen-label="A5 Приглашение" style="width:1180px; height:600px; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px;">
         <div style="border-radius:var(--radius-lg); box-shadow:var(--shadow-md); background:var(--color-surface); padding:32px; display:flex; flex-direction:column; gap:16px;">
-          <span style="font-size:12px; color:var(--color-neutral-400);">Письмо · от Dozor · тема «Аня Ковалёва приглашает вас в PadelApp»</span>
+          <span style="font-size:12px; color:var(--color-neutral-400);">Письмо · от Dozor · тема «Аня Ковалёва приглашает вас в Company»</span>
           <div style="flex:1; border-radius:var(--radius-md); background:var(--color-bg); padding:32px; display:flex; flex-direction:column; gap:16px;">
-            <div style="display:flex; align-items:center; gap:10px;"><span style="width:28px; height:28px; border-radius:var(--radius-md); border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:14px;"></i></span><span style="font-size:15px; font-weight:500;">Dozor</span></div>
-            <span style="font-size:22px; font-weight:500; line-height:1.3;">Аня Ковалёва приглашает вас в команду PadelApp</span>
+            <div style="display:flex; align-items:center; gap:10px;"><span style="width:28px; height:28px; display:grid; place-items:center; flex:none; "><svg width="28" height="28" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:5; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent); filter:drop-shadow(0 0 3px var(--color-accent));"/></svg></span><span style="font-size:15px; font-weight:500;">Dozor</span></div>
+            <span style="font-size:22px; font-weight:500; line-height:1.3;">Аня Ковалёва приглашает вас в команду Company</span>
             <span style="font-size:14px; line-height:1.6; color:var(--color-neutral-300);">Роль: Инженер · Команда Backend. Вы сможете вести инциденты и дежурить в production.</span>
             <span class="btn btn-primary" style="align-self:flex-start;">Принять приглашение</span>
             <span style="margin-top:auto; font-size:11px; color:var(--color-neutral-500);">Ссылка действует 7 дней. Если вы не ждали письма — просто проигнорируйте его.</span>
           </div>
         </div>
         <div style="border-radius:var(--radius-lg); box-shadow:var(--shadow-md); background:var(--color-bg); padding:44px 48px; display:flex; flex-direction:column; gap:16px;">
-          <div style="display:flex; align-items:center; gap:12px;"><span style="width:44px; height:44px; border-radius:var(--radius-md); background:var(--color-neutral-800); display:grid; place-items:center; font-size:18px;">P</span><span style="display:flex; flex-direction:column; gap:2px;"><span style="font-size:18px; font-weight:500;">PadelApp</span><span style="font-size:13px; color:var(--color-neutral-400);">16 сервисов · 6 участников</span></span></div>
+          <div style="display:flex; align-items:center; gap:12px;"><span style="width:44px; height:44px; border-radius:var(--radius-md); background:var(--color-neutral-800); display:grid; place-items:center; font-size:18px;">P</span><span style="display:flex; flex-direction:column; gap:2px;"><span style="font-size:18px; font-weight:500;">Company</span><span style="font-size:13px; color:var(--color-neutral-400);">16 сервисов · 6 участников</span></span></div>
           <span style="font-size:26px; font-weight:500;">Присоединиться к команде</span>
           <div class="field"><label>Имя</label><input class="input" value="Дмитрий Орлов"></div>
-          <div class="field"><label>Почта</label><input class="input" value="dima@padelapp.club" style="color:var(--color-neutral-400);"></div>
+          <div class="field"><label>Почта</label><input class="input" value="dima@company.io" style="color:var(--color-neutral-400);"></div>
           <div class="field"><label>Пароль</label><input class="input" value="••••••••••••"></div>
           <div style="display:flex; gap:10px; flex-wrap:wrap;"><span class="tag tag-accent">Инженер</span><span class="tag tag-neutral">Backend</span><span class="tag tag-neutral">production, staging</span></div>
           <button class="btn btn-primary" style="margin-top:auto; height:42px;">Присоединиться</button>

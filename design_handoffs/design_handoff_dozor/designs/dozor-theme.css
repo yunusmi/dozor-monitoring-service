@@ -1,3 +1,7 @@
+/* Status colours: red = outage / critical, amber = degradation / warning. Accent stays the brand colour (logo, links, primary actions). */
+:root{--color-danger:#f0616d;--color-danger-text:#ff9aa2;--color-danger-soft:color-mix(in srgb,#f0616d 14%,transparent);--color-warning:#f2b544;--color-warning-text:#f7cd7a;--color-warning-soft:color-mix(in srgb,#f2b544 14%,transparent);}
+:root[data-theme="light"]{--color-danger:#b72a37;--color-danger-text:#a3222f;--color-danger-soft:color-mix(in srgb,#b72a37 10%,transparent);--color-warning:#b87700;--color-warning-text:#8a5a00;--color-warning-soft:color-mix(in srgb,#b87700 12%,transparent);}
+@keyframes dzpulse-danger{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--color-danger) 60%,transparent)}100%{box-shadow:0 0 0 10px transparent}}
 /* Dozor light theme: the same Nocturne ramps read from the other end. Activated by <html data-theme="light">. */
 :root[data-theme="light"] {
   --color-bg: #e4e7f5;

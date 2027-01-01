@@ -31,7 +31,7 @@ GET /orgs/{org}/export     → zip JSON
 ## Окружения, сервисы, проверки
 ```
 GET/POST /environments
-POST /environments/{id}/copy {name, key, rewrite:{from:"{service}.padelapp.club", to:"stage.{service}.padelapp.club"}, copy:{checks,rules,secrets,oncall}}
+POST /environments/{id}/copy {name, key, rewrite:{from:"{service}.company.io", to:"stage.{service}.company.io"}, copy:{checks,rules,secrets,oncall}}
      → dry_run=true возвращает превью адресов с флагом matched
 GET/POST /services · GET/PATCH/DELETE /services/{id}
 PUT  /services/{id}/envs/{env} {base_url, enabled}

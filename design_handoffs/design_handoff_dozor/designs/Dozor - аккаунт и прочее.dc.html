@@ -34,12 +34,12 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
       <span style="font-size:13px; color:var(--color-neutral-400);">X1 · Мой профиль: контакты, правила оповещения, привязка телефона</span>
       <div data-screen-label="X1 Профиль" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:232px minmax(0,1fr); background:var(--color-bg);">
         <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:2px;">
-          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 14px;"><div style="width:28px; height:28px; border-radius:var(--radius-md); border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:15px;"></i></div><span style="font-size:16px; font-weight:500;">Dozor</span></div>
+          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 14px;"><div style="width:28px; height:28px; display:grid; place-items:center; flex:none; "><svg width="28" height="28" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:5; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent); filter:drop-shadow(0 0 3px var(--color-accent));"/></svg></div><span style="font-size:16px; font-weight:500;">Dozor</span></div>
           <sc-for list="{{ navNone }}" as="n" hint-placeholder-count="8"><div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; background:{{ n.bg }}; color:{{ n.color }};"><i class="ph {{ n.icon }}" style="font-size:17px;"></i>{{ n.label }}</div></sc-for>
           <div style="margin-top:auto; display:flex; align-items:center; gap:10px; padding:10px; border-radius:var(--radius-md); background:var(--color-neutral-800);"><span style="width:28px; height:28px; border-radius:50%; background:var(--color-accent-800); color:var(--color-accent-100); display:grid; place-items:center; font-size:11px;">ВЫ</span><span style="font-size:13px;">Мой профиль</span></div>
         </aside>
         <main style="padding:24px 32px; display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:28px; align-content:start;">
-          <div style="grid-column:1 / -1; display:flex; align-items:center; gap:14px;"><span style="width:48px; height:48px; border-radius:50%; background:var(--color-accent-800); color:var(--color-accent-100); display:grid; place-items:center;">ВЫ</span><span style="display:flex; flex-direction:column; gap:2px;"><span style="font-size:22px; font-weight:500;">Мой профиль</span><span style="font-size:13px; color:var(--color-neutral-400);">you@padelapp.club · Инженер · Backend</span></span></div>
+          <div style="grid-column:1 / -1; display:flex; align-items:center; gap:14px;"><span style="width:48px; height:48px; border-radius:50%; background:var(--color-accent-800); color:var(--color-accent-100); display:grid; place-items:center;">ВЫ</span><span style="display:flex; flex-direction:column; gap:2px;"><span style="font-size:22px; font-weight:500;">Мой профиль</span><span style="font-size:13px; color:var(--color-neutral-400);">you@company.io · Инженер · Backend</span></span></div>
           <div style="display:flex; flex-direction:column; gap:20px;">
             <div style="display:flex; flex-direction:column; gap:10px;">
               <span class="card-kicker">Как со мной связаться</span>
@@ -76,7 +76,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
       <span style="font-size:13px; color:var(--color-neutral-400);">X2 · Компания</span>
       <div data-screen-label="X2 Компания" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:232px minmax(0,1fr); background:var(--color-bg);">
         <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:2px;">
-          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 16px;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:18px;"></i><span style="font-size:15px; font-weight:500;">Настройки</span></div>
+          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 16px;"><svg width="24" height="24" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:6; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent);"/></svg><span style="font-size:15px; font-weight:500;">Настройки</span></div>
           <sc-for list="{{ navBilling }}" as="n" hint-placeholder-count="9"><div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; background:{{ n.bg }}; color:{{ n.color }};"><i class="ph {{ n.icon }}" style="font-size:16px;"></i>{{ n.label }}</div></sc-for>
         </aside>
         <main style="padding:24px 32px; display:flex; flex-direction:column; gap:22px;">
@@ -89,8 +89,8 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
           <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px;">
             <div style="display:flex; flex-direction:column; gap:12px;">
               <span class="card-kicker">Компания</span>
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;"><div class="field"><label>Название</label><input class="input" value="PadelApp"></div><div class="field"><label>Адрес</label><input class="input" value="dozor.dev/padelapp"></div></div>
-              <div class="field"><label>Вход только через</label><input class="input" value="Google Workspace · padelapp.club"></div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;"><div class="field"><label>Название</label><input class="input" value="Company"></div><div class="field"><label>Адрес</label><input class="input" value="dozor.dev/company"></div></div>
+              <div class="field"><label>Вход только через</label><input class="input" value="Google Workspace · company.io"></div>
               <div class="field"><label>Хранение данных</label><input class="input" value="EU (Франкфурт)"></div>
             </div>
             <div style="display:flex; flex-direction:column; gap:12px;">
@@ -108,7 +108,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
       <span style="font-size:13px; color:var(--color-neutral-400);">X3 · Журнал действий</span>
       <div data-screen-label="X3 Журнал действий" style="width:1280px; height:780px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:232px minmax(0,1fr); background:var(--color-bg);">
         <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:2px;">
-          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 16px;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:18px;"></i><span style="font-size:15px; font-weight:500;">Настройки</span></div>
+          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 16px;"><svg width="24" height="24" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:6; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent);"/></svg><span style="font-size:15px; font-weight:500;">Настройки</span></div>
           <sc-for list="{{ navAudit }}" as="n" hint-placeholder-count="9"><div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; background:{{ n.bg }}; color:{{ n.color }};"><i class="ph {{ n.icon }}" style="font-size:16px;"></i>{{ n.label }}</div></sc-for>
         </aside>
         <main style="padding:24px 32px; display:flex; flex-direction:column; gap:16px;">
@@ -254,7 +254,7 @@ class Component extends DCLogic {
       contacts: [
         { icon: 'ph-device-mobile', name: 'Push', value: 'iPhone 15 · Pixel 8', state: 'critical разрешены', c: 'var(--color-accent-300)' },
         { icon: 'ph-telegram-logo', name: 'Telegram', value: '@you_dev', state: 'подключён', c: 'var(--color-neutral-300)' },
-        { icon: 'ph-envelope-simple', name: 'Email', value: 'you@padelapp.club', state: 'подтверждён', c: 'var(--color-neutral-300)' },
+        { icon: 'ph-envelope-simple', name: 'Email', value: 'you@company.io', state: 'подтверждён', c: 'var(--color-neutral-300)' },
       ],
       personal: [
         { when: 'Critical', steps: ['Push сразу', 'Telegram через 1 мин', 'Email через 5 мин'] },
@@ -264,7 +264,7 @@ class Component extends DCLogic {
       usage: [
         { name: 'Участники', val: '6', sub: '1 приглашение ждёт ответа' },
         { name: 'Сервисы и проверки', val: '16 · 41', sub: 'в 3 окружениях' },
-        { name: 'Статус-страницы', val: '1', sub: 'status.padelapp.club' },
+        { name: 'Статус-страницы', val: '1', sub: 'status.company.io' },
       ],
       audit: [
         { when: 'сегодня 11:02', ini: 'ВЫ', what: 'Добавлен эндпоинт gateway · GET /push-api/health', diff: '+ expect: status=200, body.status="ok"', src: 'веб' },
@@ -273,7 +273,7 @@ class Component extends DCLogic {
         { when: 'вчера 19:20', ini: 'TF', what: 'Создано 3 проверки в staging', diff: 'services:write · токен Terraform', src: 'API' },
         { when: 'вчера 16:05', ini: 'ИС', what: 'Обмен сменой с Марком Л.', diff: 'сб 10:00 → вс 10:00', src: 'Android' },
         { when: '29 нояб', ini: 'ВЫ', what: 'Обновлён секрет pg-monitor-password', diff: 'значение скрыто · production', src: 'веб' },
-        { when: '28 нояб', ini: 'АК', what: 'Приглашён dima@padelapp.club', diff: 'роль: Инженер', src: 'веб' },
+        { when: '28 нояб', ini: 'АК', what: 'Приглашён dima@company.io', diff: 'роль: Инженер', src: 'веб' },
         { when: '27 нояб', ini: 'CI', what: 'Деплой gateway v1.4.2', diff: 'deploys:write · GitLab CI', src: 'API' },
         { when: '27 нояб', ini: 'ВЫ', what: 'Создано окружение staging', diff: 'копия production · 11 сервисов', src: 'веб' },
       ],

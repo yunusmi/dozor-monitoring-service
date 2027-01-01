@@ -34,7 +34,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
       <span style="font-size:13px; color:var(--color-neutral-400);">G1 · Проверки → новая проверка Postgres</span>
       <div data-screen-label="G1 Проверки" style="width:1280px; height:840px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:220px minmax(0,1fr) 440px; background:var(--color-bg);">
         <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:2px;">
-          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 16px;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:18px;"></i><span style="font-size:15px; font-weight:500;">Настройки</span></div>
+          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 16px;"><svg width="24" height="24" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:6; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent);"/></svg><span style="font-size:15px; font-weight:500;">Настройки</span></div>
           <sc-for list="{{ nav1 }}" as="n" hint-placeholder-count="9">
             <div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; background:{{ n.bg }}; color:{{ n.color }};"><i class="ph {{ n.icon }}" style="font-size:16px;"></i>{{ n.label }}</div>
           </sc-for>
@@ -71,7 +71,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
             <div class="field"><label>Порт</label><input class="input" value="6432"></div>
           </div>
           <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
-            <div class="field"><label>База</label><input class="input" value="padel"></div>
+            <div class="field"><label>База</label><input class="input" value="demo"></div>
             <div class="field"><label>Пользователь</label><input class="input" value="monitor_ro"></div>
             <div class="field"><label>Пароль</label><input class="input" value="••••••••••"></div>
           </div>
@@ -100,7 +100,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
       <span style="font-size:13px; color:var(--color-neutral-400);">G2 · Правила алертов: пороги, шум, жизненный цикл</span>
       <div data-screen-label="G2 Правила алертов" style="width:1280px; height:840px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:220px minmax(0,1fr); background:var(--color-bg);">
         <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:2px;">
-          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 16px;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:18px;"></i><span style="font-size:15px; font-weight:500;">Настройки</span></div>
+          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 16px;"><svg width="24" height="24" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:6; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent);"/></svg><span style="font-size:15px; font-weight:500;">Настройки</span></div>
           <sc-for list="{{ nav2 }}" as="n" hint-placeholder-count="9">
             <div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; background:{{ n.bg }}; color:{{ n.color }};"><i class="ph {{ n.icon }}" style="font-size:16px;"></i>{{ n.label }}</div>
           </sc-for>
@@ -147,7 +147,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
       <span style="font-size:13px; color:var(--color-neutral-400);">G3 · Уведомления: каналы, маршрутизация, доставка, дайджест</span>
       <div data-screen-label="G3 Уведомления" style="width:1280px; height:840px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:220px minmax(0,1fr); background:var(--color-bg);">
         <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:2px;">
-          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 16px;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:18px;"></i><span style="font-size:15px; font-weight:500;">Настройки</span></div>
+          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 16px;"><svg width="24" height="24" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:6; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent);"/></svg><span style="font-size:15px; font-weight:500;">Настройки</span></div>
           <sc-for list="{{ nav3 }}" as="n" hint-placeholder-count="9">
             <div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; background:{{ n.bg }}; color:{{ n.color }};"><i class="ph {{ n.icon }}" style="font-size:16px;"></i>{{ n.label }}</div>
           </sc-for>
@@ -197,7 +197,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
                 <div class="field"><label>Часовой пояс</label><input class="input" value="Europe/Moscow"></div>
               </div>
               <div style="display:flex; gap:6px; flex-wrap:wrap;"><sc-for list="{{ digestParts }}" as="d" hint-placeholder-count="5"><span class="tag tag-accent">{{ d }}</span></sc-for></div>
-              <div style="font-size:12px; line-height:1.6; color:var(--color-neutral-300); padding:10px 12px; border-radius:var(--radius-md); background:var(--color-bg);">Production — сводка за 01.12<br>Сервисы 11/11 · Инфра 3/3<br>SSL: auth.padelapp.club — 9 дн.<br>Алерты за 24 ч: 4 · критичных 1 · открытых 0</div>
+              <div style="font-size:12px; line-height:1.6; color:var(--color-neutral-300); padding:10px 12px; border-radius:var(--radius-md); background:var(--color-bg);">Production — сводка за 01.12<br>Сервисы 11/11 · Инфра 3/3<br>SSL: auth.company.io — 9 дн.<br>Алерты за 24 ч: 4 · критичных 1 · открытых 0</div>
             </div>
           </div>
         </main>
@@ -209,13 +209,13 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
       <span style="font-size:13px; color:var(--color-neutral-400);">G4 · Окружения и интеграции</span>
       <div data-screen-label="G4 Окружения и интеграции" style="width:1280px; height:840px; border-radius:var(--radius-lg); box-shadow:var(--shadow-md); overflow:hidden; display:grid; grid-template-columns:220px minmax(0,1fr); background:var(--color-bg);">
         <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:2px;">
-          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 16px;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:18px;"></i><span style="font-size:15px; font-weight:500;">Настройки</span></div>
+          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 16px;"><svg width="24" height="24" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:6; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent);"/></svg><span style="font-size:15px; font-weight:500;">Настройки</span></div>
           <sc-for list="{{ nav4 }}" as="n" hint-placeholder-count="9">
             <div style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; background:{{ n.bg }}; color:{{ n.color }};"><i class="ph {{ n.icon }}" style="font-size:16px;"></i>{{ n.label }}</div>
           </sc-for>
         </aside>
         <main style="padding:24px 32px; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px; align-content:start;">
-          <div style="grid-column:1 / -1; display:flex; align-items:center; gap:12px;"><span style="font-size:22px; font-weight:500;">Окружения и интеграции</span><span style="font-size:13px; color:var(--color-neutral-400);">проект PadelApp</span></div>
+          <div style="grid-column:1 / -1; display:flex; align-items:center; gap:12px;"><span style="font-size:22px; font-weight:500;">Окружения и интеграции</span><span style="font-size:13px; color:var(--color-neutral-400);">проект Company</span></div>
           <div style="display:flex; flex-direction:column; gap:20px;">
             <div style="display:flex; flex-direction:column; gap:10px;">
               <span class="card-kicker">Окружения</span>
@@ -230,7 +230,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
             </div>
             <div class="card" style="gap:12px; border:1px dashed var(--color-accent-600); background:transparent;">
               <div style="display:flex; align-items:center; gap:10px;"><i class="ph ph-copy" style="font-size:22px; color:var(--color-accent);"></i><span style="font-size:15px; font-weight:500;">Скопировать окружение</span></div>
-              <span style="font-size:13px; color:var(--color-neutral-300); line-height:1.5;">Новое окружение собирается из существующего: адреса сервисов переписываются по правилу (auth.padelapp.club → stage.auth.padelapp.club), каждое поле можно поправить вручную. Подробнее — экран <a href="Dozor - сервисы и окружения.dc.html#S1">S1</a>.</span>
+              <span style="font-size:13px; color:var(--color-neutral-300); line-height:1.5;">Новое окружение собирается из существующего: адреса сервисов переписываются по правилу (auth.company.io → stage.auth.company.io), каждое поле можно поправить вручную. Подробнее — экран <a href="Dozor - сервисы и окружения.dc.html#S1">S1</a>.</span>
               <div style="display:flex; flex-direction:column; gap:6px; font-size:12px;">
                 <sc-for list="{{ copyItems }}" as="i" hint-placeholder-count="6">
                   <span style="display:flex; gap:8px; align-items:center;"><i class="ph ph-check" style="color:var(--color-accent);"></i><span style="flex:1;">{{ i.what }}</span><span style="color:var(--color-neutral-500); font-family:ui-monospace,Menlo,monospace; font-size:11px;">{{ i.from }}</span></span>
@@ -246,15 +246,12 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
               <div style="font-family:ui-monospace,Menlo,monospace; font-size:11px; line-height:1.7; background:var(--color-bg); padding:10px 12px; border-radius:var(--radius-md); color:var(--color-neutral-200);">curl -X POST $DOZOR/api/deploys \<br>&nbsp;&nbsp;-H "Authorization: Bearer dz_ci_••••7f2a" \<br>&nbsp;&nbsp;-d '{"service":"gateway","env":"production",<br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;"version":"1.4.2"}'</div>
               <div style="display:flex; gap:8px;"><button class="btn btn-secondary"><i class="ph ph-key"></i>Новый CI-токен</button><button class="btn btn-ghost"><i class="ph ph-github-logo"></i>GitHub Action</button></div>
             </div>
-            <div style="display:flex; flex-direction:column; gap:10px;">
-              <span class="card-kicker">Интеграции</span>
-              <sc-for list="{{ integrations }}" as="g" hint-placeholder-count="4">
-                <div style="display:grid; grid-template-columns:28px minmax(0,1fr) 34px; gap:12px; align-items:center; padding:10px 12px; border-radius:var(--radius-md); background:var(--color-surface);">
-                  <i class="ph {{ g.icon }}" style="font-size:19px; color:var(--color-neutral-300);"></i>
-                  <span style="display:flex; flex-direction:column; gap:2px; min-width:0;"><span style="font-size:13px;">{{ g.name }}</span><span style="font-size:11px; color:var(--color-neutral-400);">{{ g.detail }}</span></span>
-                  <span style="width:34px; height:20px; border-radius:10px; position:relative; background:{{ g.track }};"><span style="position:absolute; top:2px; left:{{ g.x }}; width:16px; height:16px; border-radius:50%; background:{{ g.knob }};"></span></span>
-                </div>
-              </sc-for>
+            <div class="card" style="gap:12px;">
+              <span class="card-kicker">Ссылка на трейсы</span>
+              <span style="font-size:13px; color:var(--color-neutral-300); line-height:1.5;">В инциденте появится кнопка «Открыть трейс»: она ведёт в ваш Jaeger, Tempo или SigNoz, сразу к упавшему запросу. Сами трейсы Dozor не хранит</span>
+              <div class="field"><label>Адрес с местом для номера трейса</label><input class="input" style="font-family:ui-monospace,Menlo,monospace; font-size:12px;" value="https://jaeger.company.io/trace/&#123;trace_id&#125;"></div>
+              <span style="font-size:12px; color:var(--color-neutral-400); line-height:1.5;">К HTTP-проверкам добавится заголовок traceparent. Пустое поле всё выключает</span>
+              <div style="display:flex; gap:8px;"><button class="btn btn-secondary">Проверить ссылку</button></div>
             </div>
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
               <div class="field"><label>Хранить историю алертов</label><input class="input" value="30 дней"></div>
@@ -289,12 +286,12 @@ class Component extends DCLogic {
         { label: 'Базы и очереди · 3', cls: 'tag-neutral' }, { label: 'Серверы · 2', cls: 'tag-neutral' }, { label: 'Heartbeat · 4', cls: 'tag-neutral' }, { label: 'K8s · 7', cls: 'tag-neutral' },
       ],
       checks: [
-        { name: 'auth', target: 'https://auth.padelapp.club/api', type: 'HTTP', every: '30 с', from: '3 региона', dot: UP },
-        { name: 'gateway', target: 'https://gateway.padelapp.club/api', type: 'HTTP', every: '30 с', from: '3 региона', dot: UP },
-        { name: 'group-chats', target: 'https://external.padelapp.club/gc-api', type: 'HTTP', every: '30 с', from: '3 региона', dot: UP },
-        { name: 'push-notifications', target: 'https://gateway.padelapp.club/push-api', type: 'HTTP', every: '30 с', from: '3 региона', dot: DOWN },
-        { name: 'openai', target: 'https://openai.padelapp.club/api/health', type: 'HTTP', every: '30 с', from: '3 региона', dot: UP },
-        { name: 'auth.padelapp.club', target: 'TLS :443 · истекает через 9 дн', type: 'SSL', every: '6 ч', from: 'облако', dot: 'var(--color-accent-600)' },
+        { name: 'auth', target: 'https://auth.company.io/api', type: 'HTTP', every: '30 с', from: '3 региона', dot: UP },
+        { name: 'gateway', target: 'https://gateway.company.io/api', type: 'HTTP', every: '30 с', from: '3 региона', dot: UP },
+        { name: 'group-chats', target: 'https://external.company.io/gc-api', type: 'HTTP', every: '30 с', from: '3 региона', dot: UP },
+        { name: 'push-notifications', target: 'https://gateway.company.io/push-api', type: 'HTTP', every: '30 с', from: '3 региона', dot: DOWN },
+        { name: 'openai', target: 'https://openai.company.io/api/health', type: 'HTTP', every: '30 с', from: '3 региона', dot: UP },
+        { name: 'auth.company.io', target: 'TLS :443 · истекает через 9 дн', type: 'SSL', every: '6 ч', from: 'облако', dot: 'var(--color-accent-600)' },
         { name: 'postgresql', target: 'SELECT 1 · SSL + CA', type: 'Postgres', every: '30 с', from: 'агент', dot: UP },
         { name: 'redis', target: 'PING + INFO · TLS', type: 'Redis', every: '30 с', from: 'агент', dot: UP },
         { name: 'rabbitmq', target: 'Management API :15672 · очереди', type: 'RabbitMQ', every: '30 с', from: 'агент', dot: UP },
@@ -331,10 +328,10 @@ class Component extends DCLogic {
         { name: 'Recovery-сообщение', hint: 'только если реально что-то закрыли', value: 'вкл' },
       ],
       channels: [
-        { icon: 'ph-telegram-logo', name: 'Telegram · @padel_alerts_bot', detail: 'чат -1003809253047 · топик 4 «alerts»', state: 'подключён', cls: 'tag-accent' },
+        { icon: 'ph-telegram-logo', name: 'Telegram · @company_alerts_bot', detail: 'чат -1003809253047 · топик 4 «alerts»', state: 'подключён', cls: 'tag-accent' },
         { icon: 'ph-telegram-logo', name: 'Telegram · критичные', detail: 'чат -1003809253047 · топик 7 «critical»', state: 'подключён', cls: 'tag-accent' },
         { icon: 'ph-device-mobile', name: 'Push в приложение', detail: 'APNs critical · FCM · 4 устройства', state: 'подключён', cls: 'tag-accent' },
-        { icon: 'ph-envelope-simple', name: 'Email', detail: 'ops@padelapp.club', state: 'подключён', cls: 'tag-neutral' },
+        { icon: 'ph-envelope-simple', name: 'Email', detail: 'ops@company.io', state: 'подключён', cls: 'tag-neutral' },
         { icon: 'ph-webhooks-logo', name: 'Webhook', detail: 'https://hooks.example.com/dozor · HMAC', state: 'выключен', cls: 'tag-neutral' },
       ],
       routeCols: ['TG alerts', 'TG critical', 'Push', 'Email', 'Webhook'],
@@ -358,12 +355,6 @@ class Component extends DCLogic {
         { what: 'Каналы уведомлений', from: 'свой топик' },
         { what: 'Секреты', from: 'задать заново' },
         { what: 'Дежурства', from: 'выкл' },
-      ],
-      integrations: [
-        { icon: 'ph-chart-line-up', name: 'Prometheus /metrics', detail: 'экспорт метрик проверок для своей Grafana', ...tog(true) },
-        { icon: 'ph-squares-four', name: 'Grafana-аннотации', detail: 'http://grafana:3000 · ключ ••••3c1d', ...tog(true) },
-        { icon: 'ph-graph', name: 'OpenTelemetry', detail: 'OTLP gRPC · localhost:4317', ...tog(false) },
-        { icon: 'ph-github-logo', name: 'GitHub', detail: 'деплои и коммиты рядом с инцидентами', ...tog(false) },
       ],
     };
   }

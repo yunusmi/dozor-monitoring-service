@@ -22,7 +22,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
 
 <div style="min-height:100vh; padding:24px 32px 48px; box-sizing:border-box; display:flex; flex-direction:column; gap:14px; min-width:1300px; background:var(--color-bg);">
   <div style="display:flex; align-items:center; gap:14px;">
-    <span style="display:flex; align-items:center; gap:10px; font-size:15px; font-weight:500;"><span style="width:26px; height:26px; border-radius:var(--radius-md); border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:14px;"></i></span>Dozor · прототип 2</span>
+    <span style="display:flex; align-items:center; gap:10px; font-size:15px; font-weight:500;"><span style="width:26px; height:26px; display:grid; place-items:center; flex:none; "><svg width="26" height="26" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:6; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent);"/></svg></span>Dozor · прототип 2</span>
     <span style="font-size:13px; color:var(--color-accent-300);">{{ hint }}</span>
     <a href="Dozor - прототип.dc.html" style="margin-left:auto; font-size:13px;">Прототип 1: сбой → решено</a>
     <button class="btn btn-ghost" onClick="{{ restart }}"><i class="ph ph-arrow-counter-clockwise"></i>С начала</button>
@@ -34,7 +34,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
     <sc-if value="{{ isOnb }}" hint-placeholder-val="{{ true }}">
       <div style="height:100%; display:flex; flex-direction:column;">
         <div style="padding:22px 40px; display:flex; align-items:center; gap:20px;">
-          <i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:20px;"></i>
+          <svg width="26" height="26" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:6; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent);"/></svg>
           <div style="display:flex; gap:6px; flex:1; max-width:520px;"><sc-for list="{{ progress }}" as="p" hint-placeholder-count="4"><span style="flex:1; height:3px; border-radius:2px; background:{{ p }}; transition:background .3s;"></span></sc-for></div>
           <span style="font-size:13px; color:var(--color-neutral-400);">{{ stepLabel }}</span>
         </div>
@@ -56,9 +56,8 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
             <span style="font-size:30px; font-weight:500;">Расскажите о компании</span>
             <div style="display:grid; grid-template-columns:minmax(0,1fr) 240px; gap:12px;">
               <div class="field"><label>Название</label><input class="input" value="{{ company }}" onChange="{{ setCompany }}" style="min-height:42px;"></div>
-              <div class="field"><label>Адрес в Dozor</label><div style="display:flex; align-items:center; min-height:42px; border-radius:var(--radius-md); border:1px solid var(--color-divider); font-size:13px; padding:0 10px;"><span style="color:var(--color-neutral-400);">dozor.dev/</span>{{ slug }}</div></div>
+              <div class="field"><label>Адрес в Dozor</label><div style="display:flex; align-items:center; min-height:42px; border-radius:var(--radius-md); border:1px solid var(--color-divider); font-size:13px; padding:0 10px;"><span style="color:var(--color-neutral-400);">dozor.run/</span>{{ slug }}</div></div>
             </div>
-            <div class="field"><label>Где хранить данные</label><div class="seg"><sc-for list="{{ regionOpts }}" as="r" hint-placeholder-count="2"><span class="seg-opt" onClick="{{ r.pick }}" style="color:{{ r.c }}; box-shadow:{{ r.ring }};">{{ r.label }}</span></sc-for></div></div>
             <div style="display:flex; flex-direction:column; gap:10px;"><span style="font-size:13px; color:var(--color-neutral-300);">Окружения</span>
               <div style="display:flex; gap:10px;"><sc-for list="{{ envPick }}" as="e" hint-placeholder-count="3"><span onClick="{{ e.toggle }}" style="display:flex; align-items:center; gap:8px; padding:10px 14px; border-radius:var(--radius-md); border:1px solid {{ e.bd }}; font-size:13px; cursor:pointer;"><i class="ph {{ e.icon }}" style="color:{{ e.c }}; font-size:18px;"></i>{{ e.name }}</span></sc-for></div>
             </div>
@@ -111,7 +110,7 @@ a{color:var(--color-accent-300);} a:hover{color:var(--color-accent-200);}
     <sc-if value="{{ isApp }}" hint-placeholder-val="{{ false }}">
       <div style="height:100%; display:grid; grid-template-columns:220px minmax(0,1fr);">
         <aside style="background:var(--color-surface); padding:16px 12px; display:flex; flex-direction:column; gap:2px;">
-          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 14px;"><div style="width:28px; height:28px; border-radius:var(--radius-md); border:1px solid var(--color-accent); display:grid; place-items:center;"><i class="ph-fill ph-eye" style="color:var(--color-accent); font-size:15px;"></i></div><span style="font-size:16px; font-weight:500;">Dozor</span></div>
+          <div style="display:flex; align-items:center; gap:10px; padding:6px 8px 14px;"><div style="width:28px; height:28px; display:grid; place-items:center; flex:none; "><svg width="28" height="28" viewBox="0 0 64 64" fill="none" role="img" aria-label="Dozor"><path d="M20 14 H30 A18 18 0 0 1 30 50 H20 Z" style="stroke:var(--color-text); stroke-width:5; stroke-linejoin:round;"/><circle cx="30" cy="32" r="5.5" style="fill:var(--color-accent); filter:drop-shadow(0 0 3px var(--color-accent));"/></svg></div><span style="font-size:16px; font-weight:500;">Dozor</span></div>
           <div style="display:flex; flex-direction:column; gap:1px; padding:8px 10px; border-radius:var(--radius-md); background:var(--color-neutral-800); font-size:13px; margin-bottom:12px;"><span>{{ company }}</span><span style="font-size:11px; color:var(--color-neutral-400);">{{ regionLabel }}</span></div>
           <sc-for list="{{ nav }}" as="n" hint-placeholder-count="5"><div onClick="{{ n.go }}" style="display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:var(--radius-md); font-size:13px; cursor:pointer; background:{{ n.bg }}; color:{{ n.c }};" style-hover="background:var(--color-neutral-800)"><i class="ph {{ n.icon }}" style="font-size:17px;"></i>{{ n.label }}</div></sc-for>
         </aside>
@@ -285,15 +284,15 @@ class Component extends DCLogic {
   state = this.initial();
   initial() {
     return {
-      mode: 'onb', step: 0, email: '', pass: '', company: 'PadelApp', region: 'РФ', envSel: { production: true, staging: true, development: false },
-      rows: [{ name: 'auth', url: 'https://auth.padelapp.club/api', st: 'idle' }, { name: 'gateway', url: 'https://gateway.padelapp.club/api', st: 'idle' }, { name: 'mailer', url: 'http://external.padelapp.club/mailer-api', st: 'idle' }],
+      mode: 'onb', step: 0, email: '', pass: '', company: 'Company', region: 'РФ', envSel: { production: true, staging: true, development: false },
+      rows: [{ name: 'auth', url: 'https://auth.company.io/api', st: 'idle' }, { name: 'gateway', url: 'https://gateway.company.io/api', st: 'idle' }, { name: 'mailer', url: 'http://external.company.io/mailer-api', st: 'idle' }],
       agent: 0, page: 'envs', envs: [], envModal: false, ne: null,
       week: DAYS.map((_, i) => ({ who: i < 4 ? 0 : 1, ov: false })), picker: null,
       steps: [{ delay: 5, who: [0] }, { delay: 10, who: [1] }, { delay: 0, who: [2, 3] }],
       slo: 0, sloRaw: SLOS.map((s) => s.raw),
       tab: 'rules', rules: RULES0.map((r) => [...r]), saved: RULES0.map((r) => [...r]),
       routes: [[1, 0, 0, 0], [1, 1, 1, 0], [0, 1, 1, 1], [1, 0, 0, 0]],
-      members: [{ ini: 'ВЫ', name: 'Вы', email: 'you@padelapp.club', role: 'Владелец', cls: 'tag-accent' }, { ini: 'АК', name: 'Аня Ковалёва', email: 'anya@padelapp.club', role: 'Админ', cls: 'tag-accent' }, { ini: 'ИС', name: 'Игорь Савин', email: 'igor@padelapp.club', role: 'Инженер', cls: 'tag-neutral' }],
+      members: [{ ini: 'ВЫ', name: 'Вы', email: 'you@company.io', role: 'Владелец', cls: 'tag-accent' }, { ini: 'АК', name: 'Аня Ковалёва', email: 'anya@company.io', role: 'Админ', cls: 'tag-accent' }, { ini: 'ИС', name: 'Игорь Савин', email: 'igor@company.io', role: 'Инженер', cls: 'tag-neutral' }],
       inv: null, toast: null,
     };
   }
@@ -344,7 +343,7 @@ class Component extends DCLogic {
     let acc = 0;
     const sim = s.steps.map((st, i) => { const t = acc; acc += st.delay; const mm = 12 + t; return { t: `03:${String(mm % 60).padStart(2, '0')}`, w: st.who.map((w) => WHO[w]).join(', ') || '— никто не выбран' }; });
     const inv = s.inv, invOk = inv && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(inv.email);
-    const hint = s.mode === 'onb' ? ['Введите почту и пароль от 12 символов', 'Название компании, регион и окружения', 'Проверьте адреса: http:// и опечатки не пройдут', 'Нажмите «Я запустил команду» — агент подключится'][s.step]
+    const hint = s.mode === 'onb' ? ['Введите почту и пароль от 12 символов', 'Название компании и окружения', 'Проверьте адреса: http:// и опечатки не пройдут', 'Нажмите «Я запустил команду» — агент подключится'][s.step]
       : { envs: 'Создайте staging копией production — адреса пересчитаются по правилу', oncall: 'Нажмите на день и назначьте подмену', policy: 'Меняйте задержки, добавляйте уровни — симуляция справа пересчитается', slo: 'Двигайте цель — бюджет ошибок пересчитается', settings: 'Пороги, маршрутизация уведомлений и приглашения' }[s.page];
     return {
       hint, restart: () => { (this.timers || []).forEach(clearTimeout); this.setState(this.initial()); },
@@ -358,7 +357,7 @@ class Component extends DCLogic {
       ok0Op: ok0 ? 1 : 0.5, next0: () => ok0 && this.setState({ step: 1 }),
       company: s.company, setCompany: (e) => this.setState({ company: e.target.value }), slug,
       regionOpts: ['РФ', 'EU'].map((r) => ({ label: r === 'РФ' ? 'Россия · Москва' : 'EU · Франкфурт', pick: () => this.setState({ region: r }), c: s.region === r ? 'var(--color-accent)' : 'var(--color-neutral-300)', ring: s.region === r ? 'inset 0 0 0 1px var(--color-accent)' : 'none' })),
-      regionLabel: s.region === 'РФ' ? 'данные в Москве' : 'данные во Франкфурте',
+      regionLabel: 'dozor.run',
       envPick: Object.keys(s.envSel).map((k) => ({ name: k, icon: s.envSel[k] ? 'ph-check-square' : 'ph-square', c: s.envSel[k] ? 'var(--color-accent)' : 'var(--color-neutral-500)', bd: s.envSel[k] ? 'var(--color-accent)' : 'var(--color-neutral-700)', toggle: () => k !== 'production' && this.setState((st) => ({ envSel: { ...st.envSel, [k]: !st.envSel[k] } })) })),
       ok1Op: s.company.trim() ? 1 : 0.5, next1: () => s.company.trim() && this.setState({ step: 2 }), back: () => this.setState({ step: Math.max(0, s.step - 1) }),
       svcRows: s.rows.map((r, i) => ({ ...r, setName: updRow(i, 'name'), setUrl: updRow(i, 'url'), remove: () => this.setState((st) => ({ rows: st.rows.filter((_, j) => j !== i) })),
@@ -374,7 +373,7 @@ class Component extends DCLogic {
       nav: [['envs', 'ph-stack', 'Окружения'], ['oncall', 'ph-calendar-dots', 'Дежурства'], ['policy', 'ph-arrow-fat-lines-up', 'Политика эскалации'], ['slo', 'ph-target', 'SLO'], ['settings', 'ph-gear-six', 'Настройки']].map(([k, icon, label]) => ({ icon, label, go: go(k), bg: s.page === k ? 'var(--color-neutral-800)' : 'transparent', c: s.page === k ? 'var(--color-text)' : 'var(--color-neutral-300)' })),
       pEnvs: s.page === 'envs', pOncall: s.page === 'oncall', pPolicy: s.page === 'policy', pSlo: s.page === 'slo', pSettings: s.page === 'settings',
       envCards: s.envs, prodSvcs: s.rows.map((r) => ({ name: r.name, url: r.url, res: r.st === 'ok' ? 'работает' : 'не проверен', c: r.st === 'ok' ? 'var(--color-neutral-300)' : 'var(--color-accent-300)' })),
-      openEnvModal: () => this.setState({ envModal: true, ne: { name: 'staging', key: 'stage', from: '{service}.padelapp.club', to: 'stage.{service}.padelapp.club' } }),
+      openEnvModal: () => this.setState({ envModal: true, ne: { name: 'staging', key: 'stage', from: '{service}.company.io', to: 'stage.{service}.company.io' } }),
       closeEnvModal: () => this.setState({ envModal: false }), envModal: s.envModal, ne: s.ne || { name: '', key: '', from: '', to: '' },
       setNeName: (e) => { const v = e.target.value; this.setState((st) => ({ ne: { ...st.ne, name: v } })); }, setNeKey: (e) => { const v = e.target.value; this.setState((st) => ({ ne: { ...st.ne, key: v } })); },
       setNeFrom: (e) => { const v = e.target.value; this.setState((st) => ({ ne: { ...st.ne, from: v } })); }, setNeTo: (e) => { const v = e.target.value; this.setState((st) => ({ ne: { ...st.ne, to: v } })); },

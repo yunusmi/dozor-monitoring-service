@@ -20408,7 +20408,7 @@
       "acceptance": [
         "the addresses, captions and durations match the table in LOADER.md, ru and en",
         "once per visit",
-        "a click, tap, Esc or Enter skips it",
+        "the loader cannot be skipped: no click, tap, Esc or Enter handler (owner decision 2027-01-01, overrides LOADER.md); the Codex commit 8f6e4f05 still has the skip and must drop it",
         "a direct link to an incident has no minimum time: the screen opens as soon as it is loaded",
         "no loader on get.dozor.run, or on a status page with an incident or maintenance",
         "a customer's own domain follows the same rules as status.dozor.run",

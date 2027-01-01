@@ -463,3 +463,8 @@ Each item: task it came from, where, what. Strike through when done.
 - The effective date is written twice (LEGAL_EFFECTIVE and legalUi.draft).
 - Legal page markup lives in pages/privacy.astro and is imported by the other three pages.
 - Check on the server: DOZOR_BACKUP_KEEP_DAYS not overridden; server-infra nginx has access logs off for Dozor hosts; contact@dozor.run is read.
+
+## T-528 (review 2027-01-01)
+- README.md:21: the "local image build" link opens the top of infra/prod/README.md, not the server build section.
+- docs/open-source/README.md:82,193: dated history headings were renamed (acceptable; the facts are restored).
+- Owner: confirm that security reports go to contact@dozor.run until GitHub Private Vulnerability Reporting is enabled.

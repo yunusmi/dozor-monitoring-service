@@ -20179,20 +20179,32 @@
         "docs/open-source/**",
         "docs/images/**",
         "infra/prod/README.md",
-        "infra/prod/operator/README.md"
+        "infra/prod/operator/README.md",
+        "SECURITY.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "no text says the repository must stay private",
         "README opens with what Dozor is and a filled screenshot",
         "the README screenshot is taken from the demo build (no real data), stored under docs/images/, not the old design_handoffs screenshot"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "docs/open-source tests 14/14, links checked, screenshot fake data only (100 KB, no metadata), check-diff OK"
+      ],
+      "review": "r1 CHANGES_REQUESTED (SECURITY.md still private, no reachable contact), r2 APPROVE",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2027-01-01T14:27:14.816Z"
+      "claimedAt": "2027-01-01T14:27:14.816Z",
+      "verification": {
+        "gate": null,
+        "waived": "docs-only change",
+        "review": "r1 CHANGES_REQUESTED (SECURITY.md still private, no reachable contact), r2 APPROVE",
+        "skipped": [
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2027-01-01T14:45:07.357Z"
+      }
     },
     {
       "id": "T-529",
@@ -20229,7 +20241,7 @@
       "owns": [
         "apps/web/src/features/checks/checks.css"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no horizontal scroll of the page at 390 and 360 px on /settings/checks (the table adapts or scrolls inside its own container with a visible affordance)",
         "desktop layout unchanged",
@@ -20589,6 +20601,32 @@
         "the nginx error interception applies only to HTML pages; API, /ws, /agent, heartbeat and get.dozor.run answers compared before and after",
         "status page 404 variants: a foreign status address (What is Dozor) and an unknown path on a customer domain (To service status); the status.dozor.run root is left to T-527",
         "shows locally the code and the look of: an unknown address on every site, a stopped application, a 429; live server config changes and deploy only with the owner yes (infra-nginx goes through server-infra)"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-541",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Demo panel shows Настройки twice: the demo stub apps/web/src/app/demo/features/sections/feature.ts:56 adds a second settings nav item (T-501 deletes the stub); then retake docs/images/dozor-overview.png for the README (found during T-528)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-501"
+      ],
+      "owns": [
+        "apps/web/src/app/shell/menu.test.tsx",
+        "docs/images/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one Настройки item in the demo and the real panel, ru and en; menu.test.tsx also covers demo features",
+        "README screenshot retaken from the demo build after T-501"
       ],
       "evidence": [],
       "review": null,

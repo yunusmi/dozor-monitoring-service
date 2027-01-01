@@ -19219,7 +19219,7 @@
         "apps/web/src/app/public.ts",
         "e2e/oncall-vacations.spec.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "Create and remove absence intervals through real API",
         "Russian and English",

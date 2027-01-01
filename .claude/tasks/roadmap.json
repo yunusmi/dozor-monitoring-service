@@ -19607,7 +19607,9 @@
         "apps/web/src/features/alerting/alerting.test.tsx",
         "apps/web/src/features/alerting/wire.test.ts",
         "packages/contracts/src/contract.test.ts",
-        "packages/contracts/src/review.test.ts"
+        "packages/contracts/src/review.test.ts",
+        "packages/contracts/src/oncall/oncall.test.ts",
+        "apps/web/src/features/alerting/logic.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

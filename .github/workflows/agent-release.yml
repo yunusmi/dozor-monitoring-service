@@ -125,10 +125,13 @@ jobs:
           (cd release && sha256sum "$chart" sbom.json image.txt >> SHA256SUMS)
           cosign sign-blob --yes --bundle release/manifest.sigstore.json release/SHA256SUMS
           cosign verify-blob --bundle release/manifest.sigstore.json --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" release/SHA256SUMS
-          # agent.sh pins this release: the version, the image digest and the hash of the final SHA256SUMS (so it is not listed in it).
+          # agent.sh pins this release: the version, the image digest, the hash of the final SHA256SUMS (so it is not listed in
+          # it) and the commit of the tag, which --build downloads instead of the movable tag.
           sums=$(sha256sum release/SHA256SUMS | cut -d ' ' -f 1)
+          [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
           sed -e "s/^version=.*/version=$VERSION/" -e "s/^digest=.*/digest=${digest#sha256:}/" -e "s/^sums=.*/sums=$sums/" \
-            infra/install/agent/agent.sh > release/agent.sh
+            -e "s/^commit=.*/commit=$GITHUB_SHA/" infra/install/agent/agent.sh > release/agent.sh
+          grep -qx "commit=$GITHUB_SHA" release/agent.sh
           grep -qx "version=$VERSION" release/agent.sh
           grep -qx "digest=${digest#sha256:}" release/agent.sh
           grep -qx "sums=$sums" release/agent.sh

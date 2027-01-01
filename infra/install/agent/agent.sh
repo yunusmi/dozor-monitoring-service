@@ -11,17 +11,21 @@
 set -eu
 umask 077
 
-# The release this script installs. The release workflow rewrites these three lines (.github/workflows/agent-release.yml).
+# The release this script installs: version, image digest, SHA-256 of the release SHA256SUMS and the source commit (for --build).
+# The release workflow rewrites these four lines (.github/workflows/agent-release.yml).
 version=0.1.0-rc7
 digest=35661e21a86d9597c560f2c5f2a3a6a29519430a116700ce0235cca105bb9301
 sums=9af5269b4614428f41eefd293c1532911d326b231e5fd91563226d35054b8745
+commit=0383b4d46b241787e6cbee230805451c18d2af42
 
 repo=yunusmi/dozor-monitoring-service
 image=ghcr.io/yunusmi/dozor-agent
-# Fixed paths; the variables exist for infra/install/agent/test.sh only.
-etc=${DOZOR_AGENT_ETC:-/etc/dozor-agent}
-opt=${DOZOR_AGENT_OPT:-/opt/dozor-agent}
-units=${DOZOR_AGENT_UNITS:-/etc/systemd/system}
+# Fixed paths. DOZOR_AGENT_TEST_ROOT exists for infra/install/agent/test.sh only and moves all of them into a test directory.
+etc=/etc/dozor-agent opt=/opt/dozor-agent units=/etc/systemd/system sd_run=/run/systemd/system
+if [ -n "${DOZOR_AGENT_TEST_ROOT:-}" ]; then
+  root=$DOZOR_AGENT_TEST_ROOT
+  etc=$root/etc opt=$root/opt units=$root/units sd_run=$root/run-systemd
+fi
 
 # Russian or English by the language of the system.
 case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in ru*) ru=1 ;; *) ru= ;; esac
@@ -72,14 +76,28 @@ cleanup() {
 trap cleanup 0
 trap 'exit 1' HUP INT TERM
 
-if [ "$mode" = uninstall ]; then
+# One agent per server: a re-run in the other mode removes the other install first.
+remove_container() {
   if command -v docker >/dev/null 2>&1; then as_root docker rm -f dozor-agent >/dev/null 2>&1 || true; fi
+}
+remove_service() {
   if [ -f "$units/dozor-agent.service" ]; then
     as_root systemctl disable --now dozor-agent >/dev/null 2>&1 || true
     as_root rm -f "$units/dozor-agent.service"
     as_root systemctl daemon-reload
   fi
   as_root rm -rf "$opt"
+}
+
+if [ "$mode" = uninstall ]; then
+  remove_container
+  remove_service
+  # The pulled image and images built with --build.
+  if command -v docker >/dev/null 2>&1; then
+    { as_root docker images -q "$image"; as_root docker images -q dozor-agent; } 2>/dev/null | sort -u | while read -r id; do
+      as_root docker image rm -f "$id" >/dev/null 2>&1 || true
+    done
+  fi
   if as_root test -e "$etc/token"; then
     answer=
     if tty_ok; then
@@ -103,9 +121,15 @@ matches '[0-9A-Fa-f.:/,]+' "$allow" || die '--allow обязателен: сет
 [ -z "$discovery" ] || matches '[0-9.:/,]+' "$discovery" || die '--discovery: сети через запятую.' '--discovery: comma separated networks.'
 command -v curl >/dev/null 2>&1 || die 'Нужен curl.' 'curl is required.'
 if [ "$mode" = systemd ]; then
-  if ! command -v systemctl >/dev/null 2>&1 || [ ! -d /run/systemd/system ]; then
+  if ! command -v systemctl >/dev/null 2>&1 || [ ! -d "$sd_run" ]; then
     die 'На этом сервере нет systemd. Поставьте агента через Docker: та же команда без --no-docker.' \
       'This server has no systemd. Install the agent with Docker: the same command without --no-docker.'
+  fi
+  # LoadCredential, which hands the token to the service, needs systemd 247 or newer.
+  sd=$(systemctl --version 2>/dev/null | sed -n '1s/^systemd \([0-9][0-9]*\).*/\1/p')
+  if [ -z "$sd" ] || [ "$sd" -lt 247 ]; then
+    die "systemd ${sd:-?} слишком старый (нужен 247 или новее). Поставьте агента через Docker: та же команда без --no-docker." \
+      "systemd ${sd:-?} is too old (247 or newer is needed). Install the agent with Docker: the same command without --no-docker."
   fi
 elif ! command -v docker >/dev/null 2>&1 || ! as_root docker info >/dev/null 2>&1; then
   die_docker
@@ -137,10 +161,11 @@ if [ -n "$token_file" ] || [ -n "$new_token" ] || ! as_root test -s "$etc/token"
     as_root rm -f "$etc/token.new"
     die_token "$(say 'нужен dz_agent_ и 49 букв или цифр' 'expected dz_agent_ and 49 letters or digits')"
   fi
-  as_root chown 65532:65532 "$etc/token.new"
-  as_root chmod 600 "$etc/token.new"
   as_root mv -f "$etc/token.new" "$etc/token"
 fi
+# Also for a kept token: readable only by uid 65532, the user of the image.
+as_root chown 65532:65532 "$etc/token"
+as_root chmod 600 "$etc/token"
 
 tmp=$(mktemp -d)
 since=$(date +%s)
@@ -158,18 +183,21 @@ if [ "$mode" = systemd ]; then
       --certificate-identity "https://github.com/$repo/.github/workflows/agent-release.yml@refs/tags/agent-v$version" \
       "$tmp/SHA256SUMS" >/dev/null 2>&1 || die 'Подпись релиза не прошла проверку cosign.' 'The release signature failed the cosign check.'
   fi
-  grep -F "  $archive" "$tmp/SHA256SUMS" >"$tmp/sum" || die "В релизе $version нет архива для Linux $arch. Используйте Docker." "Release $version has no Linux $arch archive. Use Docker."
+  grep -E "^[0-9a-f]{64} [ *]$archive\$" "$tmp/SHA256SUMS" >"$tmp/sum" || die "В релизе $version нет архива для Linux $arch. Используйте Docker." "Release $version has no Linux $arch archive. Use Docker."
   get "$archive"
   (cd "$tmp" && sha256sum -c --quiet sum) || die 'Архив повреждён: установка остановлена.' 'The archive is damaged: installation stopped.'
   tar -xzf "$tmp/$archive" -C "$tmp"
   # The official Node.js build needs libatomic, which minimal images lack: install it from the system packages if possible.
   node="$tmp/dozor-agent-$version-linux-$arch/node/bin/node"
   if ! "$node" --version >/dev/null 2>&1; then
-    if command -v apt-get >/dev/null 2>&1; then as_root apt-get install -y -qq libatomic1 >/dev/null 2>&1 || true
+    if command -v apt-get >/dev/null 2>&1; then
+      as_root apt-get update -qq >/dev/null 2>&1 || true
+      as_root apt-get install -y -qq libatomic1 >/dev/null 2>&1 || true
     elif command -v dnf >/dev/null 2>&1; then as_root dnf install -y -q libatomic >/dev/null 2>&1 || true; fi
     "$node" --version >/dev/null 2>&1 || die 'Node.js из архива не запускается: установите пакет libatomic1 (Debian, Ubuntu) или libatomic (RHEL, Fedora).' \
       'The bundled Node.js does not start: install the package libatomic1 (Debian, Ubuntu) or libatomic (RHEL, Fedora).'
   fi
+  remove_container
   as_root rm -rf "$opt.new"
   as_root cp -R "$tmp/dozor-agent-$version-linux-$arch" "$opt.new"
   as_root chown -R 0:0 "$opt.new"
@@ -210,8 +238,9 @@ UNIT
   as_root systemctl restart dozor-agent
 else
   if [ "$mode" = build ]; then
-    # The public source of this release, built here by infra/agent/source.Dockerfile; the version is marked +source.
-    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 "https://github.com/$repo/archive/refs/tags/agent-v$version.tar.gz" \
+    # The public source of this release, pinned by commit (a tag can move), built here by infra/agent/source.Dockerfile; the
+    # version is marked +source.
+    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 "https://github.com/$repo/archive/$commit.tar.gz" \
       -o "$tmp/source.tar.gz" || die_network github.com
     mkdir "$tmp/source"
     tar -xzf "$tmp/source.tar.gz" -C "$tmp/source" --strip-components=1
@@ -226,7 +255,8 @@ else
   # Same restrictions as infra/agent/README.md: read-only, no capabilities, no new privileges; the token is a read-only file.
   set -- -e "DOZOR_URL=$url" -e DOZOR_TOKEN_FILE=/run/secrets/dozor_token -e "DOZOR_ALLOW_CIDRS=$allow" -e "AGENT_NAME=$name"
   [ -z "$discovery" ] || set -- "$@" -e DOZOR_DISCOVERY=consent -e "DOZOR_DISCOVERY_CIDRS=$discovery"
-  as_root docker rm -f dozor-agent >/dev/null 2>&1 || true
+  remove_service
+  remove_container
   as_root docker run -d --name dozor-agent --restart=always --read-only --cap-drop=ALL --security-opt no-new-privileges \
     -v "$etc/token:/run/secrets/dozor_token:ro" "$@" "$ref" >/dev/null
 fi

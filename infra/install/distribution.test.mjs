@@ -11,12 +11,13 @@ const pinned = (script) => ({
   version: script.match(/^version=(\d+\.\d+\.\d+(?:-[\w.-]+)?)$/m)?.[1],
   digest: script.match(/^digest=([0-9a-f]{64})$/m)?.[1],
   sums: script.match(/^sums=([0-9a-f]{64})$/m)?.[1],
+  commit: script.match(/^commit=([0-9a-f]{40})$/m)?.[1],
 });
 
 test('the agent install script pins one exact release and the guide names the same image', () => {
-  const { version, digest, sums } = pinned(agentScript());
-  assert.ok(version && digest && sums, 'version=, digest= and sums= lines (rewritten by agent-release.yml)');
-  assert.doesNotMatch(agentScript(), /latest/);
+  const { version, digest, sums, commit } = pinned(agentScript());
+  assert.ok(version && digest && sums && commit, 'version=, digest=, sums= and commit= lines (rewritten by agent-release.yml)');
+  assert.doesNotMatch(agentScript(), /latest|archive\/refs\/tags/);
   const guide = readFileSync('infra/install/agent/guide.txt', 'utf8');
   assert.ok(guide.includes(`ghcr.io/yunusmi/dozor-agent:${version}@sha256:${digest}`));
   assert.ok(guide.includes('https://get.dozor.run/agent.sh'));

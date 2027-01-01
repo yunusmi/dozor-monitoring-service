@@ -47,7 +47,7 @@ export const en: Record<MessageKey, string> = {
   'phone.bars': '/health responses: the latest checks failed',
   'phone.affected': '3 services affected',
   // Owner decision 2027-01-01 replaces TEXTS.md's '503 in 2 of 3 checks' (one cloud probe point, Q-20) with '503 confirmed by a second
-  // check'; shortened here to match the Russian line and fit the phone row. The short wording awaits the owner's confirmation.
+  // check'; shortened here to match the Russian line and fit the phone row. The owner confirmed the short wording (DECISIONS 2027-01-01).
   'phone.confirmed': '503 confirmed',
   'phone.escIn': 'Goes to Jake in',
   'phone.swipe': 'Swipe to take it',

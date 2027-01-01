@@ -20182,7 +20182,7 @@
         "infra/prod/operator/README.md",
         "SECURITY.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "no text says the repository must stay private",
         "README opens with what Dozor is and a filled screenshot",

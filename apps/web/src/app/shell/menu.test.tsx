@@ -10,7 +10,7 @@ import { defineMessages, type Locale } from '../i18n/messages';
 import { canAccess } from '../session/access';
 import type { SessionState } from '../session/store';
 import { fixtureLoaders, renderApp, snapshotWithRole, takeUnexpectedErrors } from '../test/helpers';
-import { SECTION_OF, SETTINGS_ENTRY_ID, buildNavModel, envSwitchTarget, profileTarget } from './nav';
+import { SECTION_OF, SETTINGS_ENTRY_ID, buildNavModel, envSwitchTarget, profileTarget, settingsGroups } from './nav';
 
 // T-344: the menu of the handoff (README "Оболочки экранов"), checked on the REAL feature set, and its shell parts on fixtures.
 
@@ -51,6 +51,16 @@ function menus(state: SessionState, pathname = '/', locale: Locale = 'ru') {
 }
 
 describe('the menu of the handoff on the real features', () => {
+  it('groups the allowed registry entries once each and skips empty groups', () => {
+    const groups = settingsGroups(menus(signedIn('owner')).model.settings);
+    expect(groups.map((g) => [g.label, g.entries.map((e) => label(e, 'en'))])).toEqual([
+      ['checksGroup', ['All checks', 'Alert rules', 'Notifications']],
+      ['teamGroup', ['Members and roles', 'API tokens', 'Secrets', 'Audit log']],
+      ['companyGroup', ['Company', 'Environments and integrations']],
+    ]);
+    expect(settingsGroups(menus(signedIn('viewer', false)).model.settings).map((g) => g.label)).toEqual(['checksGroup', 'companyGroup']);
+  });
+
   it('an owner gets the app menu and the settings menu of README "Оболочки экранов", in that order, and nothing else', () => {
     const { product, settings } = menus(signedIn('owner'));
     expect(product).toEqual(APP_MENU_RU);
@@ -250,7 +260,7 @@ describe('"Настройки" in the shell', () => {
     await renderApp({ width: 390, path: '/incidents', fake: { snapshot: snapshotWithRole('owner') } });
     fireEvent.click(await screen.findByRole('button', { name: 'Открыть меню' }));
     const drawer = await screen.findByRole('navigation', { name: 'Основное меню' });
-    expect(within(drawer).getByRole('link', { name: 'Настройки' }).getAttribute('href')).toBe('/settings/members');
+    expect(within(drawer).getByRole('button', { name: 'Настройки' })).toBeTruthy();
   });
 
   it('in English', async () => {

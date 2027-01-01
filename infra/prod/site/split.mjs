@@ -3,24 +3,49 @@ import { join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Split a single build into two static sites. Never merge releases into an existing directory.
+//   dozor.run       the landing and the legal pages (T-511), in both languages
+//   docs.dozor.run  everything under docs/ and en/docs/, moved to the root of its host
+//   both hosts      their own copy of the hashed assets (_astro) and of the listed root files (icons, share card)
+// Everything else in the build is refused, directories and root files alike (a 404 page, a sitemap, robots.txt): whoever adds one
+// places it here for the right host (and in verify.mjs), so nothing is copied to both hosts by accident.
+const LANDING_PAGES = ['', 'privacy', 'terms'];
+const LANGS = ['', 'en'];
+const SHARED_DIRS = ['_astro'];
+const SHARED_FILES = ['favicon.ico', 'apple-touch-icon.png', 'og-image-1200x630.png'];
+
 const dist = resolve(process.argv[3] ?? fileURLToPath(new URL('../../../apps/site/dist/', import.meta.url)));
 const target = process.argv[2];
 if (!target) throw new Error('Supply an unused output directory');
 const root = resolve(target);
 if (root === dist || root.startsWith(dist + sep)) throw new Error('Choose a directory outside dist');
-const paths = ['index.html', 'en/index.html', 'docs/index.html', 'en/docs/index.html', '_astro'];
-for (const path of paths) {
+
+const page = (lang, name) => join(lang, name, 'index.html');
+const required = [...LANGS.flatMap((lang) => [...LANDING_PAGES.map((name) => page(lang, name)), join(lang, 'docs', 'index.html')]), '_astro'];
+for (const path of required) {
   if (!existsSync(join(dist, path))) throw new Error('Build apps/site first: missing ' + path);
 }
+const placed = new Set(['index.html', 'docs', ...LANDING_PAGES.filter(Boolean)]);
+const shared = new Set([...SHARED_DIRS, ...SHARED_FILES]);
+for (const lang of LANGS) {
+  for (const entry of readdirSync(join(dist, lang))) {
+    if (placed.has(entry) || (lang === '' && (entry === 'en' || shared.has(entry)))) continue;
+    throw new Error('No host for ' + join(lang, entry) + ': place it in infra/prod/site/split.mjs and verify.mjs');
+  }
+}
+
 mkdirSync(root);
 for (const host of ['dozor.run', 'docs.dozor.run']) {
   const base = join(root, host);
   mkdirSync(join(base, 'en'), { recursive: true });
-  for (const asset of readdirSync(dist)) {
-    if (!['index.html', 'docs', 'en'].includes(asset)) cpSync(join(dist, asset), join(base, asset), { recursive: true });
+  for (const asset of shared) {
+    if (existsSync(join(dist, asset))) cpSync(join(dist, asset), join(base, asset), { recursive: true });
   }
-  for (const lang of ['', 'en']) {
-    if (host === 'dozor.run') cpSync(join(dist, lang, 'index.html'), join(base, lang, 'index.html'));
-    else cpSync(join(dist, lang, 'docs'), join(base, lang), { recursive: true });
+  for (const lang of LANGS) {
+    if (host === 'dozor.run') {
+      for (const name of LANDING_PAGES) {
+        mkdirSync(join(base, lang, name), { recursive: true });
+        cpSync(join(dist, page(lang, name)), join(base, page(lang, name)));
+      }
+    } else cpSync(join(dist, lang, 'docs'), join(base, lang), { recursive: true });
   }
 }

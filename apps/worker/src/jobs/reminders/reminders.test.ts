@@ -87,7 +87,7 @@ const layer = (scheduleId: string): Row => ({ schedule_id: scheduleId, kind: 'pr
 const idOf = (n: number): string => `01890000-0000-7000-8001-${n.toString(16).padStart(12, '0')}`;
 
 /** Schedules paged by id like loadSchedules; `sent` holds the keys written (scheduled_sends), so a second pass sees them. */
-function db(o: { heads?: Row[]; layers?: Row[]; overrides?: Row[]; members?: string[]; inserted?: boolean; sent?: Set<string> }) {
+function db(o: { heads?: Row[]; layers?: Row[]; vacations?: Row[]; overrides?: Row[]; members?: string[]; inserted?: boolean; sent?: Set<string> }) {
   const sent = o.sent ?? new Set<string>();
   const fake = fakeQuery(
     () => 0,
@@ -97,6 +97,7 @@ function db(o: { heads?: Row[]; layers?: Row[]; overrides?: Row[]; members?: str
         return (o.heads ?? [head()]).filter((h) => String(h['id']) > after).slice(0, Number(values[2]));
       }
       if (sql.includes('FROM schedule_layers')) return o.layers ?? [layer(S)];
+      if (sql.includes('FROM oncall_vacations')) return o.vacations ?? [];
       if (sql.includes('FROM schedule_overrides')) return o.overrides ?? [];
       if (sql.includes('FROM memberships')) return (o.members ?? [A, B, C]).map((user_id) => ({ user_id }));
       if (sql.includes('FROM scheduled_sends')) {
@@ -149,6 +150,12 @@ describe('remindCompany', () => {
     });
     expect((await remindCompany(query, ORG, now, once())).counts).toMatchObject({ due: 3, sent: 3 });
     expect(statements.filter((s) => s.sql === SEND_ONCE_SQL).map((s) => String(s.values[2]).split(':')[2])).toEqual([C, A, B]);
+  });
+
+  it('a calendar absence at handoff sends the reminder to the available member', async () => {
+    const { query, statements } = db({ vacations: [{ user_id: B, starts_at: new Date(B_START), ends_at: new Date(B_START + 2 * HOUR) }] });
+    expect((await remindCompany(query, ORG, B_START - 24 * HOUR, once())).counts).toMatchObject({ due: 1, sent: 1 });
+    expect(String(statements.find((s) => s.sql === SEND_ONCE_SQL)?.values[2])).toContain(`:${A}:`);
   });
 
   it('a member who left is not reminded (core skips them, the next member covers)', async () => {

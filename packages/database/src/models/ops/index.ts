@@ -27,6 +27,7 @@ import {
   definePolicyStep,
   defineSchedule,
   defineScheduleLayer,
+  defineOnCallVacation,
   defineScheduleOverride,
   defineSwapRequest,
 } from './oncall.ts';
@@ -47,6 +48,7 @@ export function defineOpsModels(sequelize: Sequelize) {
     CheckResult: defineCheckResult(sequelize),
     Schedule: defineSchedule(sequelize),
     ScheduleLayer: defineScheduleLayer(sequelize),
+    OnCallVacation: defineOnCallVacation(sequelize),
     ScheduleOverride: defineScheduleOverride(sequelize),
     SwapRequest: defineSwapRequest(sequelize),
     EscalationPolicy: defineEscalationPolicy(sequelize),

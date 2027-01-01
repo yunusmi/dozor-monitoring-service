@@ -19374,7 +19374,7 @@
         "e2e/README.md",
         "infra/prod/demo/smoke.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "the public demo build loads the real feature loaders with their fake sources through one build-time flag set only by public-demo.ts",
         "every menu item of the mockups shows its real screen with sample data, no 'Раздел появится позже' left (search and states included or explained)",

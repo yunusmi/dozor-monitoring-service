@@ -21272,7 +21272,11 @@
         "packages/core/src/notify/**",
         "apps/worker/src/notifier/**",
         "apps/api/src/modules/auth/mail.ts",
-        "apps/api/src/modules/public/mail.ts"
+        "apps/api/src/modules/public/mail.ts",
+        "apps/api/src/modules/auth/mail.test.ts",
+        "apps/api/src/modules/public/mail.test.ts",
+        "apps/api/src/modules/alerting/channel-test.ts",
+        "apps/api/src/modules/alerting/channel-test.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

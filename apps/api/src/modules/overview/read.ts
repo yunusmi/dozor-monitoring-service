@@ -288,23 +288,25 @@ export interface UsualLatency {
 }
 
 /**
- * Per service: the median and the p95 latency of the hours since `since` of its checks in the environments shown (T-553, SV1/SV2
- * "обычно", "медленные ответы до"). One statement for every service: the hourly histograms (check_results_1h, results with a latency
- * only, T-323) are added up per service and bucket in the database, and only the buckets that hold an answer come back, so the answer
- * is a few rows per service whatever the number of hours. The cap of a percentile is the slowest answer of the same hours.
+ * Per service: the median and the p95 latency of the UTC days since `from` (a UTC midnight) of its checks in the environments shown
+ * (T-553, SV1/SV2 "обычно", "медленные ответы до"). One statement for every service: the daily histograms (uptime_daily, the same
+ * histogram as the hourly aggregate, results with a latency only, T-323) are added up per service and bucket in the database, and only
+ * the buckets that hold an answer come back, so the answer is a few rows per service. The cap of a percentile is the slowest answer of
+ * the same days. Days, not hours: on a company of 1000 services and 3000 checks in two environments the hourly rows of 7 days (1M wide
+ * rows) took 16 s, the daily ones 1 s (T-553 query plan).
  */
-export async function readUsualLatency(tenant: Tenant, serviceIds: readonly string[], envIds: readonly string[], since: Date): Promise<Map<string, UsualLatency>> {
+export async function readUsualLatency(tenant: Tenant, serviceIds: readonly string[], envIds: readonly string[], from: Date): Promise<Map<string, UsualLatency>> {
   const out = new Map<string, UsualLatency>();
   if (serviceIds.length === 0 || envIds.length === 0) return out;
   const rows = await tenant.query(
     // No column list after the alias (the SQL guard refuses a name before "("): the count is bin.bin, its place bin.ordinality.
     `SELECT c.service_id::text AS service_id, bin.ordinality::int AS i, sum(bin.bin)::float8 AS n, max(h.latency_max)::float8 AS peak
-       FROM public.check_results_1h_of_org AS h
+       FROM public.uptime_daily_of_org AS h
        JOIN public.checks AS c ON c.org_id = h.org_id AND c.id = h.check_id
        CROSS JOIN LATERAL unnest(h.latency_histogram) WITH ORDINALITY AS bin
       WHERE h.org_id = $1 AND h.bucket >= $2 AND h.env_id = ANY ($3::uuid[]) AND c.service_id = ANY ($4::uuid[]) AND bin.bin > 0
       GROUP BY c.service_id, bin.ordinality`,
-    [tenant.orgId, since, [...envIds], [...serviceIds]],
+    [tenant.orgId, from, [...envIds], [...serviceIds]],
   );
   const added = new Map<string, { histogram: number[]; peak: number | null }>();
   for (const row of rows) {

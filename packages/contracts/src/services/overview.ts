@@ -27,7 +27,7 @@ export const MAX_OVERVIEW_INCIDENTS = 200;
 export const OVERVIEW_DAYS = 90;
 export const MAX_OVERVIEW_REGIONS = 20;
 export const MAX_OVERVIEW_AGENTS = 50;
-/** Days of the usual response time (`usual_ms`, `slow_ms`) of a service: the hours that start in this many last days. */
+/** Days of the usual response time (`usual_ms`, `slow_ms`) of a service: this many UTC days, the last one today. */
 export const USUAL_WINDOW_DAYS = 7;
 
 /**
@@ -69,9 +69,9 @@ export const OverviewService = z.object({
    * older than the configured age, counted on to now, rounded down); negative once expired; null without such a result ("Сертификат").
    */
   ssl_days_left: z.int().nullable().optional(),
-  /** The usual response time: the median latency of the hours of the last USUAL_WINDOW_DAYS in milliseconds; null without an answer ("обычно"). */
+  /** The usual response time: the median latency of the last USUAL_WINDOW_DAYS UTC days in milliseconds; null without an answer ("обычно"). */
   usual_ms: z.int().min(0).nullable().optional(),
-  /** The slow answers of the same hours: the p95 latency in milliseconds; null without an answer ("медленные ответы до"). */
+  /** The slow answers of the same days: the p95 latency in milliseconds; null without an answer ("медленные ответы до"). */
   slow_ms: z.int().min(0).nullable().optional(),
 });
 

@@ -1,7 +1,7 @@
 // The overview (A1, T-342) without a database: the route, the checks summary, expiring certificates, the strip and the answer as a
 // whole, checked against the contract. The SQL runs in overview.integration.ts.
 import 'reflect-metadata';
-import { MAX_OVERVIEW_INCIDENTS, OVERVIEW_DAYS, Overview } from '@dozor/contracts/services';
+import { MAX_OVERVIEW_INCIDENTS, OVERVIEW_DAYS, Overview, USUAL_WINDOW_DAYS } from '@dozor/contracts/services';
 import { describe, expect, it } from 'vitest';
 import { checkRoutes, routesOfModule } from '../../app/route.ts';
 import type { Figures } from '../services/overview.ts';
@@ -10,7 +10,7 @@ import type { StoredService } from '../services/store.ts';
 import { apiModule } from './module.ts';
 import { OVERVIEW_PARAMS } from './params.ts';
 import { type BannerIncident, daysLeftByService, expiringCount, fit, seesIncident, summaryOf } from './read.ts';
-import { buildOverview, type OverviewInput, stripOf, stripStart } from './shape.ts';
+import { buildOverview, type OverviewInput, stripOf, stripStart, usualStart } from './shape.ts';
 
 const DAY = 24 * 3600 * 1000;
 const NOW = new Date('2026-12-09T15:30:00.000Z');
@@ -109,6 +109,11 @@ describe('the strip of a service', () => {
     expect(strip).toHaveLength(OVERVIEW_DAYS);
     expect(strip.slice(-3)).toEqual(['none', 'up', 'down']);
     expect(strip.filter((d) => d !== 'none')).toHaveLength(2);
+  });
+
+  it('the usual response time reads USUAL_WINDOW_DAYS UTC days, the last one today (T-553)', () => {
+    expect(usualStart(NOW).toISOString()).toBe(new Date(Date.parse('2026-12-09T00:00:00.000Z') - (USUAL_WINDOW_DAYS - 1) * DAY).toISOString());
+    expect(usualStart(new Date('2026-12-09T00:00:00.000Z')).getTime()).toBe(usualStart(NOW).getTime());
   });
 });
 

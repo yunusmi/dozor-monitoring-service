@@ -1,5 +1,5 @@
 // The answer of GET /overview from what read.ts and the figures of the services module read. Pure: tested without a database.
-import { MAX_OVERVIEW_AGENTS, MAX_OVERVIEW_INCIDENTS, MAX_OVERVIEW_REGIONS, OVERVIEW_DAYS, type Overview } from '@dozor/contracts/services';
+import { MAX_OVERVIEW_AGENTS, MAX_OVERVIEW_INCIDENTS, MAX_OVERVIEW_REGIONS, OVERVIEW_DAYS, type Overview, USUAL_WINDOW_DAYS } from '@dozor/contracts/services';
 import { SERVICE_TYPES } from '@dozor/contracts/common';
 import { objectView, type Subject } from '@dozor/core/config';
 import type { z } from 'zod';
@@ -22,6 +22,9 @@ function serviceTypeOf(type: string): (typeof SERVICE_TYPES)[number] {
 
 /** The first UTC day of the strips: OVERVIEW_DAYS days, the last one today. */
 export const stripStart = (now: Date): Date => new Date(Math.floor(now.getTime() / DAY_MS) * DAY_MS - (OVERVIEW_DAYS - 1) * DAY_MS);
+
+/** The first UTC day of the usual response time: USUAL_WINDOW_DAYS days, the last one today. */
+export const usualStart = (now: Date): Date => new Date(Math.floor(now.getTime() / DAY_MS) * DAY_MS - (USUAL_WINDOW_DAYS - 1) * DAY_MS);
 
 /** One state per UTC day, oldest first, the last one today (core classification, DayParams). */
 export function stripOf(counts: readonly DayCount[], now: Date, params: DayParams): ('none' | 'up' | 'degraded' | 'down')[] {

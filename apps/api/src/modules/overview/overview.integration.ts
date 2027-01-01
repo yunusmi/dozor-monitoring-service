@@ -197,7 +197,7 @@ describe('the overview blocks of A1', () => {
     const answer = await read('/overview');
     // 9 days left 10 minutes ago in production is 8 whole days now; dev (40) expires later.
     expect(answer.services[0]).toMatchObject({ name: 'alpha', ssl_days_left: 8 });
-    // The hours of both environments: four answers of 100 ms (http, production) and one of 50 ms per certificate result.
+    // The days of both environments: four answers of 100 ms (http, production) and one of 50 ms per certificate result.
     const histogram = [0, expiringInProd + certificatesInDev, 4];
     expect(answer.services[0]).toMatchObject({ usual_ms: percentileOf(histogram, 0.5, 100), slow_ms: percentileOf(histogram, 0.95, 100) });
     expect(answer.services[1]).toMatchObject({ name: 'beta', ssl_days_left: null, usual_ms: null, slow_ms: null });

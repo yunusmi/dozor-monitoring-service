@@ -1,177 +1,1286 @@
 ---
+// Landing L2 (design_handoffs/design_handoff_dozor/LANDING.md, the Russian and English "landing 2" mockups).
+// Texts: TEXTS.md, landing section, through the i18n keys; product names, hosts and code stay here untranslated.
+// Motion: the live phone is a small script below; the blocks "same night" and "5 minutes" play once in view (dz-anim / dz-run,
+// delays in --d and --i). Only transform, opacity and clip-path are animated (typing changes max-width inside its line).
+// Without JavaScript or with reduced motion the final frame is shown, and the phone shows the alert screen.
+import { MARK_PATH } from '../../../../packages/ui/src/brand/geometry';
 import { appUrl, docsUrl } from '../lib/links';
-import { BAR_COUNT, CHANNELS, CHECKS, FLOW, GROUPED, HERO_ROWS, START, STATE_KEY, STATS, barKinds } from '../lib/content';
-import { t, type Locale } from '../i18n';
+import { t, type Locale, type MessageKey } from '../i18n';
 import Icon from './Icon.astro';
+import type { IconName } from './icon-data';
 
 interface Props {
   locale: Locale;
 }
 
 const { locale } = Astro.props;
+const k = (key: MessageKey): string => t(locale, key);
 const app = appUrl();
+const REPO_URL = 'https://github.com/yunusmi/dozor-monitoring-service';
+const PROFILE_URL = 'https://github.com/yunusmi';
+const DEMO_URL = 'https://demo.dozor.run/';
+const AUTHOR_URL = { ru: 'https://yunus-mil.io', en: 'https://yunus-mil.io/en/' }[locale];
+const AUTHOR_MAIL = 'contact@yunus-mil.io';
+
+// Phone: 21 healthy answers of uneven height, then 7 failed ones (mockup `bars`)
+const phoneBars = Array.from({ length: 28 }, (_, i) => (i < 21 ? { h: 26 + ((i * 37) % 24), bad: false } : { h: 100, bad: true }));
+// The strings the phone script swaps at run time
+const phoneStrings = {
+  hints: {
+    lock: k('phone.hint.lock'),
+    ring: k('phone.hint.ring'),
+    snoozed: k('phone.hint.snoozed'),
+    escalated: k('phone.hint.escalated'),
+    taken: k('phone.hint.taken'),
+    acked: k('phone.hint.acked'),
+    resolved: k('phone.hint.resolved'),
+  },
+  sec: { one: k('phone.sec.one'), few: k('phone.sec.few'), many: k('phone.sec.many') },
+  ackTitle: k('phone.ack.title'),
+  timeout: k('phone.esc.timeout'),
+  manual: k('phone.esc.manual'),
+  getting: k('phone.esc.getting'),
+  took: k('phone.esc.took'),
+};
+
+type Dot = 'danger' | 'warning' | 'neutral' | 'accent';
+const noisyFeed: { text: string; meta: string; dot: Dot }[] = [
+  { text: 'postgres-main: connection refused', meta: '03:11:20', dot: 'danger' },
+  { text: 'payments-api: /health 503', meta: '03:12:01', dot: 'danger' },
+  { text: 'orders-service: timeout 5000 ms', meta: '03:12:01', dot: 'danger' },
+  { text: 'checkout-web: 5xx 18%', meta: '03:12:05', dot: 'danger' },
+  { text: k('feed.queue'), meta: '03:12:40', dot: 'warning' },
+  { text: 'payments-api: /health 503', meta: k('feed.repeat'), dot: 'danger' },
+];
+const calmFeed: { text: string; meta: string; dot: Dot; ring?: boolean }[] = [
+  { text: k('feed.down'), meta: k('feed.downMeta'), dot: 'danger', ring: true },
+  { text: k('feed.root'), meta: k('feed.rootMeta'), dot: 'neutral' },
+  { text: k('feed.taken'), meta: k('feed.takenMeta'), dot: 'accent' },
+  { text: k('feed.status'), meta: k('feed.statusMeta'), dot: 'neutral' },
+];
+
+const ackTimeline: { time: string; title: string; sub: string; dot: Dot }[] = [
+  { time: '03:11', title: 'postgres-main', sub: k('phone.ack.root'), dot: 'danger' },
+  { time: '03:12', title: 'payments-api', sub: k('phone.ack.confirmed'), dot: 'danger' },
+  { time: '03:12', title: k('phone.ack.yours'), sub: k('phone.ack.dnd'), dot: 'accent' },
+  { time: '03:13', title: k('phone.ack.taken'), sub: k('phone.ack.cancelled'), dot: 'neutral' },
+];
+
+const people = [
+  { initials: k('night.anya.initials'), name: k('night.anya'), state: k('night.anya.shift'), onCall: true },
+  { initials: k('night.igor.initials'), name: k('night.igor'), state: k('night.asleep'), onCall: false },
+  { initials: k('night.mark.initials'), name: k('night.mark'), state: k('night.asleep'), onCall: false },
+];
+// The three services stacked under the root cause, back to front (mockup dz-m4..dz-m2)
+const stacked = [
+  { name: 'checkout-web', cls: 'lp-m4', top: 37 },
+  { name: 'orders-service', cls: 'lp-m3', top: 32 },
+  { name: 'payments-api', cls: 'lp-m2', top: 27 },
+];
+const statusBars = Array.from({ length: 21 }, (_, i) => i === 18 || i === 19);
+
+// Proof card 1: a 6 x 5 grid of services, one broken, all lines run into Dozor
+const grid = Array.from({ length: 30 }, (_, i) => ({ x: 26 + (i % 6) * 27, y: 26 + Math.floor(i / 6) * 32, bad: i === 15 }));
+const curves = [34.5, 66.5, 130.5, 162.5];
+const projects = [
+  { name: 'Moment Notes', host: 'moment-notes.com', logo: 'moment', delay: '0s' },
+  { name: 'Dozor API', host: 'app.dozor.run', logo: 'dozor', delay: '.5s' },
+  { name: k('proof.2.portfolio'), host: 'yunus-mil.io', logo: 'ya', delay: '1s' },
+] as const;
+type Shade = 'a6' | 'n4' | 'n7' | 'n8';
+const codeLines: { pad: number; segs: [number, Shade][]; scan?: boolean }[] = [
+  { pad: 0, segs: [[34, 'a6'], [70, 'n7'], [22, 'n8']] },
+  { pad: 14, segs: [[52, 'n7'], [28, 'a6'], [44, 'n8']] },
+  { pad: 28, segs: [[88, 'n8'], [30, 'n7']] },
+  { pad: 28, segs: [[40, 'a6'], [64, 'n4'], [26, 'a6']], scan: true },
+  { pad: 14, segs: [[60, 'n7'], [36, 'n8']] },
+  { pad: 0, segs: [[18, 'a6'], [46, 'n8']] },
+  { pad: 14, segs: [[70, 'n8'], [24, 'n7']] },
+];
+
+const cloudChecks: { icon: IconName; name: string }[] = [
+  { icon: 'globe', name: 'HTTP' },
+  { icon: 'lock', name: 'SSL' },
+  { icon: 'at', name: 'DNS' },
+  { icon: 'plug', name: 'TCP' },
+];
+const insideChecks: { icon: IconName; name: string }[] = [
+  { icon: 'database', name: 'PostgreSQL' },
+  { icon: 'lightning', name: 'Redis' },
+  { icon: 'tray', name: 'RabbitMQ' },
+  { icon: 'stack', name: 'Kafka' },
+  { icon: 'cube', name: 'Kubernetes' },
+  { icon: 'drives', name: k('map.hosts') },
+  { icon: 'heartbeat', name: k('map.cron') },
+];
+
+const faq = ([1, 2, 3, 4, 5, 6] as const).map((n) => ({ q: k(`faq.${n}.q`), a: k(`faq.${n}.a`) }));
+
+const fiveChecks = [
+  { name: 'auth', value: k('five.auth') },
+  { name: 'api', value: k('five.api') },
+  { name: 'pay', value: k('five.pay') },
+  { name: 'SSL', value: k('five.ssl') },
+];
+
+const skills: { icon: IconName; title: string; text: string; lead: string; note: string }[] = [
+  { icon: 'browser', title: k('skill.web'), text: k('skill.web.text'), lead: k('skill.inDozor'), note: k('skill.web.note') },
+  { icon: 'tree', title: 'Backend', text: k('skill.backend.text'), lead: k('skill.inDozor'), note: k('skill.backend.note') },
+  { icon: 'drives', title: k('skill.infra'), text: k('skill.infra.text'), lead: k('skill.before'), note: k('skill.infra.note') },
+  { icon: 'usersThree', title: k('skill.team'), text: k('skill.team.text'), lead: k('skill.now'), note: k('skill.team.note') },
+];
 ---
 
-<div class="landing">
-  <section class="hero container" aria-labelledby="hero-title">
-    <span class="dz-tag dz-tag-accent hero-tag">{t(locale, 'hero.tag')}</span>
-    <h1 id="hero-title" class="hero-title">{t(locale, 'hero.title')}</h1>
-    <p class="hero-lead">{t(locale, 'hero.lead')}</p>
-    <div class="hero-actions">
-      <a class="dz-btn dz-btn-primary dz-btn-touch hero-btn" href={`${app}/signup`}>{t(locale, 'hero.signup')}</a>
-      <a class="dz-btn dz-btn-ghost dz-btn-touch hero-btn" href="#mobile">
-        <Icon name="mobile" size={18} />{t(locale, 'hero.app')}
-      </a>
-    </div>
-    <figure class="demo" aria-label={t(locale, 'hero.demoLabel')}>
-      <div class="demo-chrome" aria-hidden="true"><span></span><span></span><span></span></div>
-      <ul class="demo-rows">
-        {
-          HERO_ROWS.map((row) => (
-            <li class="demo-row">
-              <span class="demo-name">
-                <span class={`dot dot-${row.state}`} aria-hidden="true" />
-                <span class="demo-name-text">{row.name}</span>
-              </span>
-              <span class="bars" aria-hidden="true" data-count={BAR_COUNT}>
-                {barKinds(row).map((kind) => <span class={`bar bar-${kind}`} />)}
-              </span>
-              <span class={`demo-state demo-state-${row.state}`}>{t(locale, STATE_KEY[row.state])}</span>
-            </li>
-          ))
-        }
-      </ul>
-      <figcaption class="demo-caption">{t(locale, 'hero.demoCaption')}</figcaption>
-    </figure>
-  </section>
-
-  <section class="band" aria-labelledby="stats-title">
-    <div class="container">
-      <h2 id="stats-title" class="dz-sr-only">{t(locale, 'stats.title')}</h2>
-      <ul class="stats">
-        {
-          STATS.map((stat) => (
-            <li class="stat">
-              <span class="stat-value">{t(locale, stat.value)}</span>
-              <span class="stat-label">{t(locale, stat.label)}</span>
-            </li>
-          ))
-        }
-      </ul>
-    </div>
-  </section>
-
-  <section id="features" class="container section section-features" aria-labelledby="flow-title">
-    <div class="section-head">
-      <span class="dz-card-kicker">{t(locale, 'flow.kicker')}</span>
-      <h2 id="flow-title" class="h-xl">{t(locale, 'flow.title')}</h2>
-    </div>
-    <ol class="flow">
-      {
-        FLOW.map((step) => (
-          <li class="flow-step">
-            <div class="step-index"><span>{step.n}</span><span class="step-rule" aria-hidden="true" /></div>
-            <Icon name={step.icon} size={26} class="icon-accent" />
-            <h3 class="h-md">{t(locale, step.title)}</h3>
-            <p class="muted">{t(locale, step.text)}</p>
-          </li>
-        ))
-      }
-    </ol>
-  </section>
-
-  <section class="container section split" aria-labelledby="noise-title">
-    <div class="copy">
-      <span class="dz-card-kicker">{t(locale, 'noise.kicker')}</span>
-      <h2 id="noise-title" class="h-lg">{t(locale, 'noise.title')}</h2>
-      <p class="muted">{t(locale, 'noise.text')}</p>
-    </div>
-    <figure class="dz-card grouped" aria-label={t(locale, 'noise.exampleLabel')}>
-      <ul class="grouped-list">
-        {
-          GROUPED.map((item) => (
-            <li class={`grouped-item indent-${item.indent}${item.root ? ' is-root' : ''}`}>
-              <Icon name={item.icon} size={16} />
-              <span>{item.name}</span>
-              <span class={`grouped-state${item.root ? ' is-root' : ''}`}>{t(locale, item.root ? 'noise.root' : 'noise.grouped')}</span>
-            </li>
-          ))
-        }
-      </ul>
-      <figcaption class="demo-caption">{t(locale, 'noise.exampleCaption')}</figcaption>
-    </figure>
-  </section>
-
-  <section class="container section split" aria-labelledby="mobile-title">
-    <figure class="phone-wrap" aria-label={t(locale, 'mobile.phoneLabel')}>
-      <div class="phone" aria-hidden="true">
-        <span class="phone-severity">{t(locale, 'mobile.phoneSeverity')}</span>
-        <span class="phone-title">{t(locale, 'mobile.phoneTitle')}</span>
-        <span class="phone-cause">{t(locale, 'mobile.phoneCause')}</span>
-        <span class="phone-slider">
-          <span class="phone-knob"><Icon name="check" size={20} /></span>
-          <span>{t(locale, 'mobile.phoneAction')}</span>
-        </span>
+<div class="lp">
+  <!-- 1. First screen with the live phone -->
+  <section class="lp-wrap lp-hero" aria-labelledby="lp-hero-title">
+    <div class="lp-hero-copy">
+      <h1 id="lp-hero-title" class="lp-h1">{k('hero.title')}</h1>
+      <p class="lp-lead">{k('hero.lead')}</p>
+      <div class="lp-actions">
+        <a href="#start" class="dz-btn dz-btn-primary lp-cta lp-btn-hero">{k('hero.cta')}</a>
+        <a href={DEMO_URL} class="dz-btn dz-btn-secondary lp-btn-hero lp-btn-demo"><Icon name="play" size={18} />{k('hero.demo')}</a>
       </div>
-      <figcaption class="demo-caption">{t(locale, 'mobile.phoneCaption')}</figcaption>
-    </figure>
-    <div class="copy">
-      <span class="dz-card-kicker" id="mobile">{t(locale, 'mobile.kicker')}</span>
-      <h2 id="mobile-title" class="h-lg">{t(locale, 'mobile.title')}</h2>
-      <p class="muted">{t(locale, 'mobile.text')}</p>
-      <ul class="tags" aria-label={t(locale, 'mobile.channels')}>
-        {CHANNELS.map((channel) => <li class="dz-tag dz-tag-neutral">{channel}</li>)}
-      </ul>
+      <span class="lp-note">{k('hero.note')} <a href="#selfhost">{k('hero.selfhost')}</a></span>
+    </div>
+
+    <div class="lp-phone-col" data-phone-root data-locale={locale} data-strings={JSON.stringify(phoneStrings)}>
+      <div class="lp-phone" data-phone data-phase="ring">
+        <span class="lp-notch" aria-hidden="true"></span>
+
+        <div class="lp-screen lp-lock" data-screen="lock" hidden>
+          <span class="lp-lock-date">{k('phone.date')}</span>
+          <span class="lp-lock-time">03:12</span>
+          <span class="lp-lock-dnd"><Icon name="moon" size={14} />{k('phone.dnd')}</span>
+        </div>
+
+        <div class="lp-screen lp-ring" data-screen="ring">
+          <span class="lp-sev"><span class="lp-pulse-dot" aria-hidden="true"><span class="lp-pulse"></span></span>{k('phone.severity')}</span>
+          <span class="lp-ph-title lp-ph-title-ring">{k('phone.title')}</span>
+          <span class="lp-ph-text">{k('phone.cause')}</span>
+          <div class="lp-bars" role="img" aria-label={k('phone.bars')}>
+            {phoneBars.map((bar) => <span class:list={['lp-bar', { 'is-bad': bar.bad }]} style={`height:${bar.h}%`} />)}
+          </div>
+          <div class="lp-ring-meta"><span>{k('phone.affected')}</span><span>{k('phone.confirmed')}</span></div>
+          <div class="lp-ring-actions">
+            <span class="lp-esc-in">{k('phone.escIn')} <span class="lp-num" data-esc>0:45</span></span>
+            <div class="lp-slider">
+              <span class="lp-slider-label" data-slider-label>{k('phone.swipe')}</span>
+              <button type="button" class="lp-knob is-hinting" aria-label={k('phone.take')} data-knob>
+                <Icon name="arrowRight" size={22} />
+              </button>
+            </div>
+            <div class="lp-two">
+              <button type="button" class="dz-btn dz-btn-secondary lp-ph-btn lp-ph-btn-sm" data-action="escalate"><Icon name="arrowFatLineUp" size={16} />{k('phone.escalate')}</button>
+              <button type="button" class="dz-btn dz-btn-secondary lp-ph-btn lp-ph-btn-sm" data-action="snooze"><Icon name="bellSlash" size={16} />{k('phone.mute')}</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="lp-screen" data-screen="snoozed" hidden>
+          <span class="lp-kicker"><Icon name="bellSlash" size={17} />{k('phone.muted.kicker')}</span>
+          <span class="lp-ph-title lp-ph-title-muted">{k('phone.muted.title')}</span>
+          <span class="lp-ph-text">{k('phone.muted.text')}</span>
+          <div class="lp-countdown">
+            <span class="lp-countdown-num lp-num" data-esc>0:45</span>
+            <span class="lp-progress"><span class="lp-progress-fill" data-esc-bar></span></span>
+            <span class="lp-countdown-cap">{k('phone.muted.left')}</span>
+          </div>
+          <button type="button" class="dz-btn dz-btn-primary lp-cta lp-ph-btn lp-ph-btn-lg" data-action="ack" data-focus>{k('phone.muted.take')}</button>
+          <button type="button" class="dz-btn dz-btn-secondary lp-ph-btn lp-ph-btn-sm" data-action="escalate">{k('phone.muted.handOver')}</button>
+        </div>
+
+        <div class="lp-screen lp-gap16" data-screen="escalated" hidden>
+          <span class="lp-kicker">{k('phone.esc.kicker')}</span>
+          <div class="lp-person">
+            <span class="lp-avatar-wrap is-waiting" data-igor-avatar><span class="lp-pulse" aria-hidden="true"></span><span class="lp-avatar">{k('phone.esc.initials')}</span></span>
+            <span class="lp-person-text">
+              <span class="lp-person-name">{k('phone.esc.name')}</span>
+              <span class="lp-person-state is-waiting" data-igor-state>{k('phone.esc.getting')}</span>
+            </span>
+          </div>
+          <ol class="lp-timeline lp-timeline-esc">
+            <li class="lp-tl"><span class="lp-tl-time">03:12</span><span class="lp-tl-dot is-danger"></span><span>{k('phone.esc.yours')}<br /><span class="lp-tl-sub" data-how>{k('phone.esc.manual')}</span></span></li>
+            <li class="lp-tl"><span class="lp-tl-time">03:12</span><span class="lp-tl-dot is-accent"></span><span>{k('phone.esc.sent')}<br /><span class="lp-tl-sub">{k('phone.esc.channels')}</span></span></li>
+            <li class="lp-tl" data-igor-took hidden><span class="lp-tl-time">03:13</span><span class="lp-tl-dot is-neutral"></span><span>{k('phone.esc.taken')}<br /><span class="lp-tl-sub">{k('phone.esc.stop')}</span></span></li>
+          </ol>
+          <div class="lp-bottom">
+            <button type="button" class="dz-btn dz-btn-primary lp-cta lp-ph-btn lp-ph-btn-lg" data-action="ack" data-igor-mine data-focus>{k('phone.esc.mine')}</button>
+            <button type="button" class="dz-btn dz-btn-secondary lp-ph-btn lp-ph-btn-sm" data-action="replay" data-focus-fallback><Icon name="replay" size={16} />{k('phone.esc.restart')}</button>
+          </div>
+        </div>
+
+        <div class="lp-screen lp-gap16" data-screen="acked" hidden>
+          <span class="lp-kicker">{k('phone.ack.kicker')}</span>
+          <span class="lp-ph-title lp-ph-title-ack" data-ack-title>{k('phone.ack.title').replace('{mtta}', `1 ${k('phone.sec.one')}`)}</span>
+          <ol class="lp-timeline">
+            {
+              ackTimeline.map((item) => (
+                <li class="lp-tl lp-tl-static">
+                  <span class="lp-tl-time">{item.time}</span>
+                  <span class={`lp-tl-dot is-${item.dot}`} />
+                  <span>
+                    {item.title}
+                    <br />
+                    <span class="lp-tl-sub">{item.sub}</span>
+                  </span>
+                </li>
+              ))
+            }
+          </ol>
+          <button type="button" class="dz-btn dz-btn-primary lp-cta lp-ph-btn lp-ph-btn-resolve" data-action="resolve" data-focus><Icon name="check" size={18} />{k('phone.resolve')}</button>
+        </div>
+
+        <div class="lp-screen lp-done" data-screen="resolved" hidden>
+          <span class="lp-done-mark"><Icon name="check" size={32} /></span>
+          <span class="lp-done-title">{k('phone.done.title')}<br />{k('phone.done.sleep')}</span>
+          <span class="lp-ph-text lp-done-text">{k('phone.done.text')}</span>
+          <a href="#start" class="dz-btn dz-btn-primary lp-cta lp-done-cta" data-focus>{k('phone.done.cta')}</a>
+          <button type="button" class="dz-btn dz-btn-secondary lp-done-again" data-action="replay"><Icon name="replay" size={16} />{k('phone.done.again')}</button>
+        </div>
+      </div>
+      <script is:inline>
+        // JavaScript is on: start from the lock screen before the first paint (without it the alert screen stays visible)
+        (function (phone) {
+          phone.setAttribute('data-phase', 'lock');
+          phone.querySelector('[data-screen="lock"]').hidden = false;
+          phone.querySelector('[data-screen="ring"]').hidden = true;
+        })(document.currentScript.previousElementSibling);
+      </script>
+      <span class="lp-hint" aria-live="polite" data-hint></span>
     </div>
   </section>
 
-  <section class="container section" aria-labelledby="checks-title">
-    <div class="section-head">
-      <span class="dz-card-kicker">{t(locale, 'checks.kicker')}</span>
-      <h2 id="checks-title" class="h-lg">{t(locale, 'checks.title')}</h2>
+  <!-- 2. One database went down: without / with Dozor -->
+  <section id="problem" class="lp-problem" aria-labelledby="lp-problem-title">
+    <div class="lp-wrap lp-problem-in">
+      <div class="lp-problem-copy">
+        <h2 id="lp-problem-title" class="lp-h2">{k('problem.title')}</h2>
+        <p class="lp-problem-text">{k('problem.text')}</p>
+        <fieldset class="lp-seg">
+          <legend class="dz-sr-only">{k('problem.compare')}</legend>
+          <label class="lp-seg-opt"><input type="radio" name="lp-night" value="noise" checked /><span>{k('problem.without')}</span></label>
+          <label class="lp-seg-opt"><input type="radio" name="lp-night" value="calm" /><span>{k('problem.with')}</span></label>
+        </fieldset>
+      </div>
+      <div class="lp-feed-col">
+        <div class="lp-feed">
+          <div class="lp-feed-head">
+            <span class="lp-feed-title lp-only-noise">{k('problem.chat')}</span>
+            <span class="lp-feed-title lp-only-calm">{k('brand.name')}</span>
+            <span class="lp-feed-count lp-only-noise">12</span>
+            <span class="lp-feed-count is-calm lp-only-calm">1</span>
+          </div>
+          <ul class="lp-feed-list lp-only-noise">
+            {
+              noisyFeed.map((m, i) => (
+                <li class="lp-msg lp-msg-noise" style={`--i:${i}`}>
+                  <span class={`lp-msg-dot is-${m.dot}`} />
+                  <span class="lp-msg-body">
+                    {m.text}
+                    <br />
+                    <span class="lp-msg-meta">{m.meta}</span>
+                  </span>
+                </li>
+              ))
+            }
+          </ul>
+          <ul class="lp-feed-list lp-only-calm">
+            {
+              calmFeed.map((m, i) => (
+                <li class:list={['lp-msg lp-msg-calm', { 'is-ring': m.ring }]} style={`--i:${i}`}>
+                  <span class={`lp-msg-dot is-${m.dot}`} />
+                  <span class="lp-msg-body">
+                    {m.text}
+                    <br />
+                    <span class="lp-msg-meta">{m.meta}</span>
+                  </span>
+                </li>
+              ))
+            }
+          </ul>
+          <div class="lp-feed-more lp-only-noise">{k('problem.more')}</div>
+        </div>
+      </div>
     </div>
-    <ul class="checks">
-      {
-        CHECKS.map((check) => (
-          <li class="check">
-            <Icon name={check.icon} size={20} class="icon-muted" />
-            {t(locale, check.name)}
-          </li>
-        ))
-      }
-    </ul>
   </section>
 
-  <section id="start" class="container section section-start" aria-labelledby="start-title">
-    <div class="section-head">
-      <span class="dz-card-kicker">{t(locale, 'start.kicker')}</span>
-      <h2 id="start-title" class="h-xl">{t(locale, 'start.title')}</h2>
+  <!-- 3. The same night, with Dozor -->
+  <section id="how" class="lp-wrap lp-how" aria-labelledby="lp-how-title">
+    <div class="lp-how-head">
+      <h2 id="lp-how-title" class="lp-h2">{k('night.title')}</h2>
+      <button type="button" class="lp-again" data-again="night" hidden><Icon name="replay" size={16} />{k('night.again')}</button>
     </div>
-    <ol class="start">
-      {
-        START.map((step) => (
-          <li class="dz-card start-card">
-            <span class="start-n">{step.n}</span>
-            <Icon name={step.icon} size={24} class="icon-accent" />
-            <h3 class="h-sm">{t(locale, step.title)}</h3>
-            <p class="small muted">{t(locale, step.text)}</p>
-          </li>
-        ))
-      }
+    <ol class="lp-nights" data-anim="night">
+      <li class="lp-night" style="--d:0s">
+        <span class="lp-night-time">03:11:20</span>
+        <span class="lp-dot is-danger"></span>
+        <div class="lp-vig lp-vig-col" aria-hidden="true">
+          <span class="lp-vig-head"><Icon name="database" size={18} />postgres-main</span>
+          <svg class="lp-beat" width="100%" height="42" viewBox="0 0 220 42" preserveAspectRatio="none" fill="none">
+            <path d="M0 21h22l6-13 9 26 6-13h24l6-13 9 26 6-13h20" class="lp-beat-ok" />
+            <path d="M108 21H220" class="lp-beat-bad" />
+          </svg>
+          <span class="lp-vig-fails"><span class="lp-p1">{k('night.noAnswer')}</span><span class="lp-p2">{k('night.retry')}</span></span>
+        </div>
+        <h3 class="lp-night-title">{k('night.1.title')}</h3>
+        <p class="lp-night-text">{k('night.1.text')}</p>
+      </li>
+      <li class="lp-night" style="--d:1.5s">
+        <span class="lp-night-time">03:12:01</span>
+        <span class="lp-dot is-danger"></span>
+        <div class="lp-vig" aria-hidden="true">
+          {
+            stacked.map((s) => (
+              <span class={`lp-card lp-m ${s.cls}`} style={`top:${s.top}px`}>
+                <span class="lp-card-dot" />
+                <span class="lp-mt">{s.name}</span>
+              </span>
+            ))
+          }
+          <span class="lp-card lp-m1" style="top:22px">
+            <span class="lp-card-dot"></span>postgres-main<span class="lp-card-root">{k('night.root')}</span>
+          </span>
+          <span class="lp-p3"><span class="lp-p3-num">1</span>{k('night.incident')}</span>
+        </div>
+        <h3 class="lp-night-title">{k('night.2.title')}</h3>
+        <p class="lp-night-text">{k('night.2.text')}</p>
+      </li>
+      <li class="lp-night" style="--d:3s">
+        <span class="lp-night-time">03:12:02</span>
+        <span class="lp-dot is-accent"></span>
+        <div class="lp-vig lp-vig-people" aria-hidden="true">
+          {
+            people.map((p) => (
+              <span class:list={['lp-who', { 'is-on': p.onCall }]}>
+                <span class="lp-who-ring">
+                  {p.onCall && <span class="lp-wave" />}
+                  {p.onCall && <span class="lp-wave lp-wave2" />}
+                  <span class:list={['lp-who-face', { 'lp-shake': p.onCall }]}>{p.initials}</span>
+                </span>
+                <span class="lp-who-name">
+                  {p.name}
+                  <br />
+                  <span class="lp-who-state">{p.state}</span>
+                </span>
+              </span>
+            ))
+          }
+        </div>
+        <h3 class="lp-night-title">{k('night.3.title')}</h3>
+        <p class="lp-night-text">{k('night.3.text')}</p>
+      </li>
+      <li class="lp-night" style="--d:4.5s">
+        <span class="lp-night-time">03:14:30</span>
+        <span class="lp-dot is-neutral"></span>
+        <div class="lp-vig lp-vig-col" aria-hidden="true">
+          <span class="lp-vig-head"><Icon name="broadcast" size={18} />status.company.io</span>
+          <span class="lp-status-bars">{statusBars.map((bad) => <span class:list={['lp-sbar', { 'lp-bad': bad }]} />)}</span>
+          <span class="lp-status-msg"><span class="lp-type lp-type-n">{k('night.status')}</span></span>
+          <span class="lp-p4"><Icon name="envelope" size={16} />{k('night.mail')}</span>
+        </div>
+        <h3 class="lp-night-title">{k('night.4.title')}</h3>
+        <p class="lp-night-text">{k('night.4.text')}</p>
+      </li>
     </ol>
   </section>
 
-  <section class="container section section-data split split-top" aria-labelledby="data-title">
-    <div class="copy">
-      <span class="dz-card-kicker">{t(locale, 'data.kicker')}</span>
-      <h2 id="data-title" class="h-lg">{t(locale, 'data.title')}</h2>
-      <p class="muted">{t(locale, 'data.text')}</p>
+  <!-- 4. Three cards of trust -->
+  <section class="lp-wrap lp-proof">
+    <div class="lp-proof-card">
+      <div class="lp-proof-pic">
+        <svg width="100%" height="100%" viewBox="0 0 350 197" fill="none" role="img" aria-label={k('proof.1.label')}>
+          {curves.map((y) => <path d={`M184 ${y} C 224 ${y}, 226 98.5, 262 98.5`} class="lp-g-line" />)}
+          <path d="M184 98.5H262" class="lp-g-hot" />
+          <rect class="lp-signal" x="129" y="97.2" width="24" height="2.6" rx="1.3" />
+          {grid.map((cell) => <rect x={cell.x} y={cell.y} width="17" height="17" rx="5" class={cell.bad ? 'lp-g-bad' : 'lp-g-cell'} />)}
+          <rect class="lp-halo" x="102" y="85" width="27" height="27" rx="9" />
+          <rect x="262" y="66.5" width="64" height="64" rx="17" class="lp-g-box" />
+          <g transform="translate(270 74.5) scale(.75)"><path d={MARK_PATH} class="lp-mark-body" /><circle cx="30" cy="32" r="5.5" class="lp-mark-dot" /></g>
+        </svg>
+      </div>
+      <h3 class="lp-proof-title">{k('proof.1.title')}</h3>
+      <p class="lp-proof-text">{k('proof.1.text')}</p>
     </div>
-    <div class="agent-guide">
-      <Icon name="lock" size={22} class="icon-accent" />
-      <h3>{t(locale, 'data.agent')}</h3>
-      <p class="muted">{t(locale, 'data.agentText')}</p>
-      <a href={docsUrl(locale, 'agent/')}>{t(locale, 'data.guide')} →</a>
+    <div class="lp-proof-card">
+      <div class="lp-proof-pic lp-projects">
+        {
+          projects.map((p) => (
+            <div class="lp-project">
+              <span class={`lp-project-logo is-${p.logo}`}>
+                {p.logo === 'moment' && (
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5" stroke="#1c1a14" stroke-width="1.7" />
+                    <circle cx="12" cy="12" r="2.3" fill="#a34a24" />
+                  </svg>
+                )}
+                {p.logo === 'dozor' && (
+                  <svg width="26" height="26" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                    <path d={MARK_PATH} class="lp-mark-body" />
+                    <circle cx="30" cy="32" r="5.5" class="lp-mark-dot" />
+                  </svg>
+                )}
+                {p.logo === 'ya' && <span aria-hidden="true">YA</span>}
+              </span>
+              <span class="lp-project-text">
+                <span class="lp-project-name">{p.name}</span>
+                <span class="lp-project-host">{p.host}</span>
+              </span>
+              <svg class="lp-ecg" style={`--delay:${p.delay}`} width="64" height="22" viewBox="0 0 64 22" fill="none" aria-hidden="true">
+                <path d="M0 11h20l4-7 6 14 4-7h30" />
+              </svg>
+            </div>
+          ))
+        }
+      </div>
+      <h3 class="lp-proof-title">{k('proof.2.title')}</h3>
+      <p class="lp-proof-text">{k('proof.2.text')}</p>
+    </div>
+    <div class="lp-proof-card">
+      <div class="lp-proof-pic lp-code-pic">
+        <div class="lp-code" role="img" aria-label={k('proof.3.label')} data-anim="code">
+          <span class="lp-code-head"><Icon name="githubFill" size={16} />dozor-monitoring-service</span>
+          {
+            codeLines.map((line, i) => {
+              const row = (
+                <span class="lp-line" style={`--i:${i};padding-left:${line.pad}px`}>
+                  {line.segs.map(([w, shade]) => <span class={`lp-seg-bar is-${shade}`} style={`width:${w}px`} />)}
+                </span>
+              );
+              return line.scan ? <span class="lp-scan">{row}</span> : row;
+            })
+          }
+        </div>
+        <span class="lp-code-badge" aria-hidden="true"><Icon name="database" size={19} /><Icon name="lockKey" size={19} class="lp-accent-icon" /></span>
+      </div>
+      <h3 class="lp-proof-title">{k('proof.3.title')}</h3>
+      <p class="lp-proof-text">{k('proof.3.text')}</p>
+      <a href={REPO_URL} class="lp-icon-link"><Icon name="github" size={16} />{k('proof.3.link')}</a>
+    </div>
+  </section>
+
+  <!-- 5. What it checks: the network map -->
+  <section class="lp-wrap lp-map" aria-labelledby="lp-map-title">
+    <h2 id="lp-map-title" class="lp-h2 lp-map-title">{k('map.title')}</h2>
+    <div class="lp-net" data-anim="net">
+      <div class="lp-zone lp-zone-cloud">
+        <h3 class="lp-zone-title"><Icon name="cloud" size={24} class="lp-accent-icon" />{k('map.cloud')}</h3>
+        <ul class="lp-checks">
+          {cloudChecks.map((c, i) => <li class="lp-chk" style={`--i:${i}`}><Icon name={c.icon} size={20} class="lp-muted-icon" />{c.name}</li>)}
+        </ul>
+      </div>
+      <div class="lp-link">
+        <span class="lp-turn"><Icon name="arrowLeft" size={22} class="lp-accent-icon lp-flow" /></span>
+        <span>{k('map.agent')}<br />{k('map.out')}<br /><span class="lp-link-strong">{k('map.ports')}</span></span>
+      </div>
+      <div class="lp-zone lp-zone-inside">
+        <h3 class="lp-zone-title"><Icon name="shieldCheck" size={24} class="lp-accent-icon" />{k('map.inside')}</h3>
+        <ul class="lp-checks">
+          {insideChecks.map((c, i) => <li class="lp-chk" style={`--i:${i + 4}`}><Icon name={c.icon} size={20} class="lp-muted-icon" />{c.name}</li>)}
+        </ul>
+      </div>
+    </div>
+    <p class="lp-next"><span class="lp-next-lead">{k('map.next')}</span> {k('map.nextText')}</p>
+  </section>
+
+  <!-- 6. Questions -->
+  <section id="faq" class="lp-wrap lp-faq" aria-labelledby="lp-faq-title">
+    <h2 id="lp-faq-title" class="lp-h2 lp-faq-title">{k('faq.title')}</h2>
+    <div class="lp-faq-list">
+      {
+        faq.map((item, i) => (
+          <details class="lp-faq-item" name="lp-faq" open={i === 0}>
+            <summary class="lp-faq-q">
+              {item.q}
+              <Icon name="plus" size={20} class="lp-faq-plus" />
+              <Icon name="minus" size={20} class="lp-faq-minus" />
+            </summary>
+            <p class="lp-faq-a">{item.a}</p>
+          </details>
+        ))
+      }
+    </div>
+  </section>
+
+  <!-- 7. First alert in 5 minutes and your own server -->
+  <section id="start" class="lp-wrap lp-start" aria-labelledby="lp-start-title">
+    <div class="lp-start-card">
+      <div class="lp-start-head">
+        <div class="lp-start-copy">
+          <h2 id="lp-start-title" class="lp-h2">{k('five.title')}</h2>
+          <p class="lp-start-text">{k('five.text')}</p>
+        </div>
+        <a href={`${app}/signup`} class="dz-btn dz-btn-primary lp-cta lp-btn-signup">{k('five.signup')}</a>
+      </div>
+      <ol class="lp-steps" data-anim="five">
+        <li class="lp-step" style="--d:0s">
+          <span class="lp-step-time"><span class="lp-stepdot"></span>0:00</span>
+          <div class="lp-step-pic" aria-hidden="true">
+            <span class="lp-field-label">{k('five.email')}</span>
+            <span class="lp-field"><span class="lp-type">you@company.io</span><span class="lp-caret"></span></span>
+          </div>
+          <h3 class="lp-step-title">{k('five.1')}</h3>
+        </li>
+        <li class="lp-step" style="--d:1.9s">
+          <span class="lp-step-time"><span class="lp-stepdot"></span>1:00</span>
+          <div class="lp-step-pic" aria-hidden="true">
+            {['auth', 'api', 'pay'].map((host, i) => <span class="lp-row" style={`--i:${i}`}>{host}.company.io/health</span>)}
+            <span class="lp-press">{k('five.paste')}</span>
+          </div>
+          <h3 class="lp-step-title">{k('five.2')}</h3>
+        </li>
+        <li class="lp-step" style="--d:3.5s">
+          <span class="lp-step-time"><span class="lp-stepdot"></span>2:00</span>
+          <div class="lp-step-pic" aria-hidden="true">
+            {
+              fiveChecks.map((c, i) => (
+                <span class="lp-check-row">
+                  <span class="lp-check-dot" />
+                  {c.name}
+                  <span class="lp-val" style={`--i:${i}`}>{c.value}</span>
+                </span>
+              ))
+            }
+          </div>
+          <h3 class="lp-step-title">{k('five.3')}</h3>
+        </li>
+        <li class="lp-step" style="--d:5.1s">
+          <span class="lp-step-time"><span class="lp-stepdot"></span>5:00</span>
+          <div class="lp-step-pic lp-buzz" aria-hidden="true">
+            <span class="lp-push lp-note-in">
+              <span class="lp-push-icon">
+                <svg width="20" height="20" viewBox="0 0 64 64" fill="none"><path d={MARK_PATH} class="lp-mark-body" /><circle cx="30" cy="32" r="5.5" class="lp-mark-dot" /></svg>
+              </span>
+              <span><span class="lp-push-app">{k('brand.name')}</span><br /><span class="lp-push-text">{k('five.note')}</span></span>
+            </span>
+            <span class="lp-push-actions lp-note-in">
+              <span class="lp-push-btn lp-tap">{k('five.take')}</span>
+              <span class="lp-push-btn">{k('five.open')}</span>
+            </span>
+          </div>
+          <h3 class="lp-step-title">{k('five.4')}</h3>
+        </li>
+      </ol>
+      <div id="selfhost" class="lp-self">
+        <div class="lp-self-copy">
+          <h3 class="lp-self-title">{k('self.title')}</h3>
+          <p class="lp-self-text">{k('self.text')}</p>
+          <span class="lp-self-links"><a href={docsUrl(locale, 'install/')}>{k('self.guide')}</a><a href={REPO_URL}>{k('self.code')}</a></span>
+        </div>
+        <pre class="lp-pre" tabindex="0">{`git clone ${REPO_URL}\ncd dozor-monitoring-service/infra/prod\ncp environment.example environment   `}<span class="lp-pre-comment">{k('self.comment')}</span>{'\n./dozor.sh build\n./dozor.sh check && ./dozor.sh up'}</pre>
+      </div>
+    </div>
+    <p class="lp-apps">{k('self.apps')}</p>
+  </section>
+
+  <!-- 8. Author -->
+  <section id="author" class="lp-author" aria-labelledby="lp-author-title">
+    <div class="lp-wrap lp-author-in">
+      <div class="lp-author-main">
+        <picture>
+          <source srcset="/yunus-ashyrov-600.webp" type="image/webp" />
+          <img src="/yunus-ashyrov-600.jpg" alt={k('author.name')} width="600" height="600" loading="lazy" decoding="async" class="lp-author-photo" />
+        </picture>
+        <div class="lp-author-copy">
+          <div class="lp-author-head">
+            <h2 id="lp-author-title" class="lp-h2">{k('author.name')}</h2>
+            <span class="lp-author-role">{k('author.role')}</span>
+          </div>
+          <p class="lp-author-text">{k('author.text')}</p>
+          <div class="lp-author-links">
+            <a href={`mailto:${AUTHOR_MAIL}`} class="dz-btn dz-btn-primary lp-cta lp-btn-author"><Icon name="envelope" size={18} />{AUTHOR_MAIL}</a>
+            <a href={AUTHOR_URL} class="dz-btn dz-btn-secondary lp-btn-author"><Icon name="briefcase" size={18} />{k('author.cv')}</a>
+            <a href={PROFILE_URL} class="dz-btn dz-btn-secondary lp-btn-author"><Icon name="github" size={18} />GitHub</a>
+          </div>
+          <span class="lp-author-open">{k('author.open')}</span>
+        </div>
+      </div>
+      <ul class="lp-skills">
+        {
+          skills.map((s) => (
+            <li class="lp-skill">
+              <h3 class="lp-skill-title"><Icon name={s.icon} size={24} class="lp-accent-icon" />{s.title}</h3>
+              <span class="lp-skill-text">{s.text}</span>
+              <span class="lp-skill-note"><span class="lp-skill-lead">{s.lead}</span> {s.note}</span>
+            </li>
+          ))
+        }
+      </ul>
     </div>
   </section>
 </div>
+
+<script>
+  // The live phone of the first screen (mockup L2 logic: phase, tick, toIgor, ack) and the play-once block animations.
+  type Phase = 'lock' | 'ring' | 'snoozed' | 'escalated' | 'acked' | 'resolved';
+  interface PhoneStrings {
+    hints: Record<Phase | 'taken', string>;
+    sec: { one: string; few: string; many: string };
+    ackTitle: string;
+    timeout: string;
+    manual: string;
+    getting: string;
+    took: string;
+  }
+
+  const ESC_SECONDS = 45;
+  const DRAG_MAX = 202;
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  function startPhone(root: HTMLElement): void {
+    const phone = root.querySelector<HTMLElement>('[data-phone]');
+    const knob = root.querySelector<HTMLButtonElement>('[data-knob]');
+    const label = root.querySelector<HTMLElement>('[data-slider-label]');
+    const hint = root.querySelector<HTMLElement>('[data-hint]');
+    if (!phone || !knob || !label || !hint) return;
+    const strings = JSON.parse(root.dataset['strings'] ?? '{}') as PhoneStrings;
+    const plural = new Intl.PluralRules(root.dataset['locale'] ?? 'ru');
+    const pick = <T extends HTMLElement>(selector: string): T[] => [...phone.querySelectorAll<T>(selector)];
+
+    let phase: Phase = 'lock';
+    let esc = ESC_SECONDS;
+    let taken = 0;
+    let igor = false;
+    let how: 'manual' | 'timeout' = 'manual';
+    let drag = 0;
+    let dragging = false;
+    let startX = 0;
+    let moved = false;
+    let ringTimer = 0;
+    let igorTimer = 0;
+
+    function seconds(n: number): string {
+      const category = plural.select(n);
+      return `${n} ${category === 'one' ? strings.sec.one : category === 'few' ? strings.sec.few : strings.sec.many}`;
+    }
+
+    function paintKnob(): void {
+      knob!.style.transform = `translateX(${drag}px)`;
+      knob!.classList.toggle('is-dragging', dragging);
+      knob!.classList.toggle('is-hinting', drag === 0 && !dragging);
+      label!.style.opacity = String(Math.max(0, 1 - drag / 110));
+    }
+
+    function paintClock(): void {
+      const text = `0:${String(esc).padStart(2, '0')}`;
+      for (const el of pick('[data-esc]')) el.textContent = text;
+      for (const el of pick('[data-esc-bar]')) el.style.transform = `scaleX(${esc / ESC_SECONDS})`;
+    }
+
+    function render(): void {
+      // Keep keyboard users in the phone: when the focused control disappears, focus the main control of the new screen
+      const hadFocus = phone!.contains(document.activeElement) && document.activeElement !== phone;
+      phone!.dataset['phase'] = phase;
+      for (const screen of pick('[data-screen]')) screen.hidden = screen.dataset['screen'] !== phase;
+      paintClock();
+      paintKnob();
+      for (const el of pick('[data-how]')) el.textContent = how === 'timeout' ? strings.timeout : strings.manual;
+      for (const el of pick('[data-igor-took]')) el.hidden = !igor;
+      for (const el of pick('[data-igor-mine]')) el.hidden = igor;
+      for (const el of pick('[data-igor-avatar]')) el.classList.toggle('is-waiting', !igor);
+      for (const el of pick('[data-igor-state]')) {
+        el.textContent = igor ? strings.took : strings.getting;
+        el.classList.toggle('is-waiting', !igor);
+      }
+      for (const el of pick('[data-ack-title]')) el.textContent = strings.ackTitle.replace('{mtta}', seconds(Math.max(1, taken)));
+      const text = phase === 'escalated' && igor ? strings.hints.taken : strings.hints[phase];
+      if (hint!.textContent !== text) hint!.textContent = text;
+      const active = document.activeElement;
+      if (hadFocus && (!active || !phone!.contains(active) || active.closest('[hidden]'))) focusScreen();
+    }
+
+    function focusScreen(): void {
+      const screen = phone!.querySelector<HTMLElement>(`[data-screen="${phase}"]`);
+      const target =
+        screen?.querySelector<HTMLElement>('[data-focus]:not([hidden])') ??
+        screen?.querySelector<HTMLElement>('[data-focus-fallback]') ??
+        (phase === 'ring' ? knob : null);
+      if (target) target.focus();
+      else phone!.focus();
+    }
+
+    function ringSoon(ms: number): void {
+      window.clearTimeout(ringTimer);
+      ringTimer = window.setTimeout(() => {
+        const refocus = phone!.contains(document.activeElement);
+        phase = 'ring';
+        render();
+        if (refocus) knob!.focus();
+      }, ms);
+    }
+
+    function toIgor(reason: 'manual' | 'timeout'): void {
+      window.clearTimeout(igorTimer);
+      phase = 'escalated';
+      how = reason;
+      igor = false;
+      drag = 0;
+      dragging = false;
+      render();
+      igorTimer = window.setTimeout(() => {
+        if (phase !== 'escalated') return;
+        igor = true;
+        render();
+      }, 3200);
+    }
+
+    function ack(): void {
+      if (phase !== 'ring' && phase !== 'snoozed' && phase !== 'escalated') return;
+      window.clearTimeout(igorTimer);
+      phase = 'acked';
+      drag = 0;
+      dragging = false;
+      render();
+    }
+
+    function tick(): void {
+      if (phase !== 'ring' && phase !== 'snoozed') return;
+      esc = Math.max(0, esc - (phase === 'snoozed' ? 4 : 1));
+      if (esc === 0) {
+        toIgor('timeout');
+        return;
+      }
+      taken += 1;
+      paintClock();
+    }
+
+    function replay(): void {
+      window.clearTimeout(igorTimer);
+      moved = false;
+      phase = 'lock';
+      esc = ESC_SECONDS;
+      taken = 0;
+      drag = 0;
+      dragging = false;
+      igor = false;
+      render();
+      ringSoon(1200);
+    }
+
+    knob.addEventListener('pointerdown', (event) => {
+      moved = false;
+      knob.setPointerCapture(event.pointerId);
+      dragging = true;
+      startX = event.clientX - drag;
+      paintKnob();
+    });
+    knob.addEventListener('pointermove', (event) => {
+      if (!dragging) return;
+      drag = Math.min(DRAG_MAX, Math.max(0, event.clientX - startX));
+      if (drag > 6) moved = true;
+      paintKnob();
+    });
+    knob.addEventListener('pointerup', () => {
+      if (!dragging) return;
+      if (drag > DRAG_MAX * 0.75) {
+        ack();
+        return;
+      }
+      dragging = false;
+      drag = 0;
+      paintKnob();
+    });
+    knob.addEventListener('pointercancel', () => {
+      dragging = false;
+      drag = 0;
+      paintKnob();
+    });
+    // A tap or Enter / Space takes the incident; the click that ends a drag does not
+    knob.addEventListener('click', () => {
+      if (moved) {
+        moved = false;
+        return;
+      }
+      ack();
+    });
+
+    phone.addEventListener('click', (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLElement>('[data-action]');
+      switch (button?.dataset['action']) {
+        case 'escalate':
+          toIgor('manual');
+          break;
+        case 'snooze':
+          phase = 'snoozed';
+          drag = 0;
+          dragging = false;
+          render();
+          break;
+        case 'ack':
+          ack();
+          break;
+        case 'resolve':
+          phase = 'resolved';
+          render();
+          break;
+        case 'replay':
+          replay();
+          break;
+        default:
+      }
+    });
+
+    phone.tabIndex = -1;
+    render();
+    ringSoon(1400);
+    window.setInterval(tick, 1000);
+  }
+
+  // Block animations: once, when the block comes into view. Without the script or with reduced motion the final frame is shown.
+  function startBlocks(): void {
+    if (reduced.matches || !('IntersectionObserver' in window)) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          entry.target.classList.add('dz-run');
+          observer.unobserve(entry.target);
+        }
+      },
+      { threshold: 0.3 },
+    );
+    for (const block of document.querySelectorAll<HTMLElement>('[data-anim]')) {
+      block.classList.add('dz-anim');
+      observer.observe(block);
+    }
+    for (const button of document.querySelectorAll<HTMLButtonElement>('[data-again]')) {
+      const block = document.querySelector<HTMLElement>(`[data-anim="${button.dataset['again']}"]`);
+      if (!block) continue;
+      button.hidden = false;
+      button.addEventListener('click', () => {
+        block.classList.remove('dz-anim', 'dz-run');
+        void block.offsetWidth;
+        block.classList.add('dz-anim', 'dz-run');
+      });
+    }
+  }
+
+  const phoneRoot = document.querySelector<HTMLElement>('[data-phone-root]');
+  if (phoneRoot) startPhone(phoneRoot);
+  startBlocks();
+</script>
+
+<style is:global>
+  /* Status colours of the landing (designs/dozor-theme.css): red = outage / critical, amber = degradation. Local until T-512 moves them
+     into packages/ui. */
+  :root {
+    --color-danger: #f0616d; --color-danger-text: #ff9aa2; --color-danger-soft: color-mix(in srgb, #f0616d 14%, transparent);
+    --color-warning: #f2b544; --color-warning-text: #f7cd7a; --color-warning-soft: color-mix(in srgb, #f2b544 14%, transparent);
+  }
+  :root[data-theme="light"] {
+    --color-danger: #b72a37; --color-danger-text: #a3222f; --color-danger-soft: color-mix(in srgb, #b72a37 10%, transparent);
+    --color-warning: #b87700; --color-warning-text: #8a5a00; --color-warning-soft: color-mix(in srgb, #b87700 12%, transparent);
+  }
+  body { background: radial-gradient(900px 700px at 80% 0%, color-mix(in srgb, var(--color-accent) 13%, var(--color-bg)) 0%, var(--color-bg) 100%) no-repeat, var(--color-bg); }
+  section[id] { scroll-margin-top: 24px; }
+
+  .lp { overflow-x: clip; }
+  .lp a:not(.dz-btn) { color: var(--color-accent-300); text-decoration: none; }
+  .lp a:not(.dz-btn):hover { color: var(--color-accent-200); }
+  .lp p { margin: 0; }
+  .lp h3 { margin: 0; }
+  .lp-wrap { max-width: 1200px; width: 100%; margin: 0 auto; padding-left: 32px; padding-right: 32px; }
+  .lp-h1 { margin: 0; font-size: clamp(36px, 5.2vw, 66px); line-height: 1.04; letter-spacing: -.028em; text-wrap: balance; }
+  .lp-h2 { margin: 0; font-size: clamp(28px, 3.4vw, 42px); line-height: 1.12; letter-spacing: -.02em; text-wrap: balance; }
+  .lp-num { font-variant-numeric: tabular-nums; }
+  .lp-accent-icon { color: var(--color-accent-400); flex: none; }
+  .lp-muted-icon { color: var(--color-neutral-400); flex: none; }
+  .lp .dz-btn.lp-cta { background: var(--color-accent-800); color: var(--color-accent-100); border-color: var(--color-accent-500); }
+  .lp .dz-btn.lp-cta:hover { background: var(--color-accent-700); color: var(--color-accent-100); }
+  .lp .dz-btn-secondary { color: var(--color-text); }
+
+  /* 1. first screen */
+  .lp-hero { padding-top: 40px; padding-bottom: 88px; display: flex; flex-wrap: wrap; gap: 56px; align-items: center; }
+  .lp-hero-copy { flex: 999 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 24px; }
+  .lp-lead { font-size: 18px; line-height: 1.6; color: var(--color-neutral-300); max-width: 540px; text-wrap: pretty; }
+  .lp-actions { display: flex; gap: 12px; flex-wrap: wrap; }
+  .lp-btn-hero { height: 48px; padding: 0 24px; font-size: 15px; }
+  .lp-btn-demo { padding: 0 20px; }
+  .lp-note { font-size: 14px; color: var(--color-neutral-400); }
+
+  .lp-phone-col { flex: 1 1 320px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
+  .lp-phone {
+    width: 304px; height: 612px; border-radius: 46px; overflow: hidden; position: relative; background: var(--color-bg);
+    box-shadow: 0 0 0 1px var(--color-neutral-600), 0 0 0 9px #0c0d15, 0 0 0 10px var(--color-neutral-700), 0 40px 90px rgba(0, 0, 0, .55);
+  }
+  .lp-phone:focus { outline: none; }
+  .lp-phone[data-phase="ring"] { background: radial-gradient(130% 60% at 50% 0%, color-mix(in srgb, var(--color-danger) 34%, var(--color-bg)) 0%, var(--color-bg) 70%); }
+  .lp-phone[data-phase="lock"] { background: linear-gradient(180deg, var(--color-section), var(--color-bg) 70%); }
+  .lp-notch { position: absolute; top: 11px; left: 50%; transform: translateX(-50%); width: 92px; height: 25px; border-radius: 14px; background: #000; z-index: 2; }
+  .lp-screen { height: 100%; display: flex; flex-direction: column; padding: 60px 20px 24px; gap: 14px; animation: lp-drop .35s ease-out; }
+  .lp-screen[hidden] { display: none; }
+  .lp-gap16 { gap: 16px; }
+  .lp-lock { align-items: center; padding: 74px 18px 26px; gap: 6px; animation: none; }
+  .lp-lock-date { font-size: 15px; color: var(--color-neutral-300); }
+  .lp-lock-time { font-size: 76px; font-weight: 300; letter-spacing: -.03em; line-height: 1; }
+  .lp-lock-dnd { margin-top: auto; display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--color-neutral-400); }
+  .lp-ring { animation-duration: .4s; }
+  .lp-sev { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--color-danger-text); }
+  /* the pulse ring of the mockup (a growing box-shadow) as a scaled circle under the dot / avatar */
+  .lp-pulse-dot { position: relative; width: 8px; height: 8px; border-radius: 50%; background: var(--color-danger); flex: none; --pulse: 3.5; }
+  .lp-pulse { position: absolute; inset: 0; border-radius: 50%; background: var(--color-danger); opacity: 0; animation: lp-pulse 1.4s ease-out infinite; }
+  .lp-avatar-wrap { position: relative; width: 58px; height: 58px; flex: none; --pulse: 1.35; }
+  .lp-avatar-wrap:not(.is-waiting) .lp-pulse { display: none; }
+  .lp-ph-title { font-weight: 500; letter-spacing: -.015em; }
+  .lp-ph-title-ring { font-size: 29px; line-height: 1.1; }
+  .lp-ph-title-muted { font-size: 27px; line-height: 1.14; }
+  .lp-ph-title-ack { font-size: 24px; line-height: 1.18; letter-spacing: -.01em; }
+  .lp-ph-text { font-size: 14px; line-height: 1.45; color: var(--color-neutral-300); }
+  [data-screen="snoozed"] .lp-ph-text { line-height: 1.5; }
+  .lp-bars { display: flex; align-items: flex-end; gap: 3px; height: 54px; }
+  .lp-bar { flex: 1; border-radius: 2px; background: var(--color-neutral-600); }
+  .lp-bar.is-bad { background: var(--color-danger); }
+  .lp-ring-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--color-neutral-300); }
+  .lp-ring-actions { margin-top: auto; display: flex; flex-direction: column; gap: 10px; }
+  .lp-esc-in { text-align: center; font-size: 13px; color: var(--color-neutral-300); }
+  .lp-esc-in .lp-num { color: var(--color-text); }
+  .lp-slider { position: relative; height: 62px; border-radius: 31px; border: 1px solid var(--color-danger); background: var(--color-danger-soft); }
+  .lp-slider-label { position: absolute; inset: 0 18px 0 66px; display: grid; place-items: center; font-size: 16px; pointer-events: none; }
+  .lp-knob {
+    position: absolute; left: 4px; top: 4px; width: 52px; height: 52px; padding: 0; border-radius: 50%; border: 0; display: grid; place-items: center;
+    background: var(--color-danger); color: #1c0d12; cursor: grab; touch-action: none; transition: transform .25s ease;
+  }
+  .lp-knob:active { cursor: grabbing; }
+  .lp-knob.is-dragging { transition: none; }
+  .lp-knob.is-hinting { animation: lp-hint 1.6s ease-in-out infinite; }
+  .lp-knob:focus-visible { outline: 2px solid var(--color-text); outline-offset: 3px; }
+  .lp-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .lp-ph-btn { width: 100%; }
+  .lp-ph-btn-sm { height: 44px; font-size: 13px; padding: 0 4px; white-space: nowrap; }
+  .lp-ph-btn-lg { height: 48px; }
+  .lp-ph-btn-resolve { margin-top: auto; height: 50px; font-size: 15px; }
+  .lp-kicker { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--color-neutral-300); }
+  .lp-countdown { margin: auto 0; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .lp-countdown-num { font-size: 60px; font-weight: 300; line-height: 1; letter-spacing: -.03em; }
+  .lp-progress { width: 100%; height: 4px; border-radius: 2px; background: var(--color-neutral-800); overflow: hidden; }
+  .lp-progress-fill { display: block; height: 100%; background: var(--color-accent); transform-origin: left; transition: transform 1s linear; }
+  .lp-countdown-cap { font-size: 13px; color: var(--color-neutral-400); }
+  .lp-person { display: flex; align-items: center; gap: 14px; }
+  .lp-avatar {
+    position: relative; width: 58px; height: 58px; border-radius: 50%; background: var(--color-accent-800); color: var(--color-accent-100);
+    display: grid; place-items: center; font-size: 19px; font-weight: 500;
+  }
+  .lp-person-text { display: flex; flex-direction: column; line-height: 1.3; }
+  .lp-person-name { font-size: 20px; font-weight: 500; }
+  .lp-person-state { font-size: 14px; color: var(--color-neutral-300); }
+  .lp-person-state.is-waiting { color: var(--color-danger-text); }
+  .lp-timeline { display: flex; flex-direction: column; gap: 14px; font-size: 14px; }
+  .lp-timeline-esc { margin-top: 6px; }
+  .lp-tl { display: grid; grid-template-columns: 42px 9px minmax(0, 1fr); gap: 9px; line-height: 1.35; }
+  .lp-timeline-esc .lp-tl { animation: lp-drop .3s ease-out; }
+  .lp-tl[hidden] { display: none; }
+  .lp-tl-time { color: var(--color-neutral-400); font-variant-numeric: tabular-nums; }
+  .lp-tl-dot { width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; }
+  .lp-tl-sub { font-size: 13px; color: var(--color-neutral-400); }
+  .lp-bottom { margin-top: auto; display: flex; flex-direction: column; gap: 10px; }
+  .lp-bottom [hidden] { display: none; }
+  .lp-done { align-items: center; justify-content: center; padding: 40px 24px; gap: 16px; text-align: center; }
+  .lp-done-mark { width: 68px; height: 68px; border-radius: 50%; background: var(--color-accent-800); color: var(--color-accent-100); display: grid; place-items: center; }
+  .lp-done-title { font-size: 25px; font-weight: 500; line-height: 1.15; }
+  .lp-done-text { line-height: 1.55; }
+  .lp-done-cta { height: 46px; padding: 0 20px; margin-top: 10px; }
+  .lp-done-again { height: 42px; padding: 0 16px; font-size: 13px; }
+  .lp-hint { font-size: 14px; color: var(--color-neutral-400); text-align: center; min-height: 22px; }
+
+  /* dark text on the light red of the dark theme, white on the deep red of the light theme (AA) */
+  :root[data-theme="light"] .lp-feed-count:not(.is-calm), :root[data-theme="light"] .lp-who.is-on .lp-who-face, :root[data-theme="light"] .lp-knob { color: #fff; }
+  .is-danger { background: var(--color-danger); }
+  .is-warning { background: var(--color-warning); }
+  .is-neutral { background: var(--color-neutral-500); }
+  .is-accent { background: var(--color-accent); }
+
+  /* 2. one database went down */
+  .lp-problem { background: var(--color-section); }
+  .lp-problem-in { padding-top: 88px; padding-bottom: 88px; display: flex; flex-wrap: wrap; gap: 56px; align-items: center; }
+  .lp-problem-copy { flex: 999 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
+  .lp-problem-text { font-size: 17px; line-height: 1.6; color: var(--color-neutral-200); max-width: 520px; }
+  .lp-seg { align-self: flex-start; display: inline-flex; padding: 4px; gap: 4px; margin: 0; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--color-bg) 55%, transparent); }
+  .lp-seg-opt { position: relative; display: grid; }
+  .lp-seg-opt input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+  .lp-seg-opt span { height: 42px; padding: 0 18px; border-radius: 9px; display: grid; place-items: center; font-size: 15px; color: var(--color-neutral-200); pointer-events: none; }
+  .lp-seg-opt input:checked + span { background: var(--color-text); color: var(--color-bg); }
+  .lp-seg-opt input:focus-visible + span { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+  .lp-feed-col { flex: 1 1 400px; min-width: 0; }
+  .lp-feed { border-radius: var(--radius-lg); background: var(--color-bg); box-shadow: 0 24px 60px rgba(8, 9, 28, .45); height: 430px; overflow: hidden; display: flex; flex-direction: column; position: relative; }
+  .lp-feed-head { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--color-neutral-900); font-size: 14px; }
+  .lp-feed-title { font-weight: 500; }
+  .lp-feed-count { margin-left: auto; min-width: 26px; height: 24px; padding: 0 8px; border-radius: 12px; display: grid; place-items: center; font-size: 13px; font-variant-numeric: tabular-nums; background: var(--color-danger); color: #1c0d12; }
+  .lp-feed-count.is-calm { background: var(--color-neutral-800); color: var(--color-text); }
+  .lp-feed-list { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .lp-msg { display: flex; gap: 11px; padding: 9px 12px; border-radius: 10px; background: var(--color-surface); font-size: 14px; line-height: 1.4; }
+  .lp-msg.is-ring { box-shadow: inset 0 0 0 1px var(--color-danger); }
+  .lp-msg-noise { animation: lp-noise .28s calc(var(--i) * 70ms) ease-out both; }
+  .lp-msg-calm { animation: lp-calm .5s calc(var(--i) * 220ms) ease-out both; }
+  .lp-msg-dot { width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; flex: none; }
+  .lp-msg-body { flex: 1; min-width: 0; }
+  .lp-msg-meta { font-size: 12px; color: var(--color-neutral-400); }
+  .lp-feed-more { position: absolute; left: 0; right: 0; bottom: 0; height: 110px; background: linear-gradient(to bottom, transparent, var(--color-bg) 75%); display: flex; align-items: flex-end; justify-content: center; padding-bottom: 16px; font-size: 13px; color: var(--color-neutral-300); pointer-events: none; }
+  .lp-feed-head .lp-only-calm, .lp-feed > .lp-only-calm { display: none; }
+  .lp-problem:has(input[value="calm"]:checked) .lp-only-noise { display: none; }
+  .lp-problem:has(input[value="calm"]:checked) .lp-feed-head .lp-only-calm { display: grid; }
+  .lp-problem:has(input[value="calm"]:checked) .lp-feed-title.lp-only-calm { display: inline; }
+  .lp-problem:has(input[value="calm"]:checked) .lp-feed > .lp-only-calm { display: flex; }
+
+  /* 3. the same night */
+  .lp-how { padding-top: 104px; padding-bottom: 104px; display: flex; flex-direction: column; gap: 48px; }
+  .lp-how-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 24px; }
+  .lp-how-head .lp-h2 { flex: 1 1 320px; }
+  .lp-again { border: 0; background: none; padding: 8px 0; font: inherit; font-size: 14px; color: var(--color-neutral-400); display: inline-flex; align-items: center; gap: 7px; cursor: pointer; min-height: 44px; }
+  .lp-again:hover { color: var(--color-text); }
+  .lp-again[hidden] { display: none; }
+  .lp-nights { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 32px; position: relative; }
+  .lp-nights::before { content: ""; position: absolute; left: 0; right: 0; top: 36px; height: 2px; background: linear-gradient(to right, var(--color-danger), var(--color-accent) 60%, var(--color-neutral-700)); transform-origin: left; }
+  .lp-night { display: flex; flex-direction: column; gap: 8px; position: relative; min-width: 0; }
+  .lp-night-time { font-size: 14px; font-variant-numeric: tabular-nums; color: var(--color-neutral-400); }
+  .lp-dot { width: 13px; height: 13px; border-radius: 50%; box-shadow: 0 0 0 5px var(--color-bg); }
+  .lp-vig { height: 150px; border-radius: 12px; background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-neutral-900); padding: 14px; position: relative; overflow: hidden; margin: 10px 0 6px; }
+  .lp-vig-col { display: flex; flex-direction: column; justify-content: space-between; }
+  .lp-vig-head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--color-neutral-300); }
+  .lp-beat-ok { stroke: var(--color-neutral-400); stroke-width: 1.8; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  .lp-beat-bad { stroke: var(--color-danger); stroke-width: 2; vector-effect: non-scaling-stroke; }
+  .lp-vig-fails { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--color-danger-text); }
+  .lp-night-title { font-size: 19px; font-weight: 500; line-height: 1.3; letter-spacing: normal; }
+  .lp-night-text { font-size: 15px; line-height: 1.55; color: var(--color-neutral-300); }
+  .lp-card { position: absolute; left: 14px; right: 14px; height: 26px; border-radius: 7px; background: var(--color-bg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-danger) 45%, transparent); display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 12px; white-space: nowrap; }
+  .lp-card-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--color-danger); flex: none; }
+  .lp-card-root { margin-left: auto; color: var(--color-danger-text); }
+  .lp-m { opacity: var(--o); transform: scale(var(--s)); transform-origin: 50% 0; }
+  .lp-m .lp-mt { opacity: 0; }
+  .lp-m2 { --from: 26px; --s: .95; --o: .7; }
+  .lp-m3 { --from: 52px; --s: .9; --o: .45; }
+  .lp-m4 { --from: 78px; --s: .85; --o: .25; }
+  .lp-p3 { position: absolute; left: 14px; right: 14px; bottom: 16px; display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--color-neutral-300); }
+  .lp-p3-num { font-size: 26px; line-height: 1; font-weight: 500; color: var(--color-text); }
+  .lp-vig-people { display: flex; align-items: center; justify-content: space-evenly; }
+  .lp-who { display: flex; flex-direction: column; align-items: center; gap: 9px; font-size: 12px; color: var(--color-neutral-400); }
+  .lp-who.is-on { color: var(--color-text); }
+  .lp-who-ring { position: relative; width: 44px; height: 44px; display: grid; place-items: center; }
+  .lp-who-face { position: relative; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; font-weight: 500; background: var(--color-neutral-800); color: var(--color-neutral-400); }
+  .lp-who.is-on .lp-who-face { background: var(--color-danger); color: #1c0d12; }
+  .lp-who-name { line-height: 1.35; text-align: center; }
+  .lp-who.is-on .lp-who-state { color: var(--color-danger-text); }
+  .lp-wave { position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--color-danger); opacity: 0; animation: lp-wave 1.8s ease-out infinite; }
+  .lp-wave2 { animation-delay: .6s; }
+  .lp-shake { animation: lp-shake 1.8s ease-in-out infinite; }
+  .lp-status-bars { display: flex; gap: 3px; }
+  .lp-sbar { flex: 1; height: 22px; border-radius: 2px; background: var(--color-neutral-700); }
+  .lp-sbar.lp-bad { position: relative; background: var(--color-danger); }
+  .lp-sbar.lp-bad::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--color-neutral-700); opacity: 0; }
+  .lp-status-msg { font-size: 13px; display: flex; align-items: center; height: 18px; }
+  .lp-type { display: inline-block; overflow: hidden; white-space: nowrap; vertical-align: bottom; }
+  .lp-p4 { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--color-neutral-400); }
+
+  /* 4. three cards */
+  .lp-proof { padding-bottom: 104px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 40px 28px; }
+  .lp-proof-card { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+  .lp-proof-pic { align-self: stretch; height: 216px; border-radius: var(--radius-lg); background: var(--color-surface); overflow: hidden; }
+  .lp-proof-pic > svg { display: block; }
+  .lp .lp-proof-title { margin-top: 8px; font-size: 20px; line-height: 1.3; letter-spacing: -.01em; text-wrap: balance; font-weight: 500; }
+  .lp-proof-text { font-size: 15px; line-height: 1.55; color: var(--color-neutral-300); }
+  .lp-g-line { stroke: var(--color-neutral-700); stroke-width: 1.2; }
+  .lp-g-hot { stroke: color-mix(in srgb, var(--color-danger) 35%, var(--color-surface)); stroke-width: 1.8; }
+  .lp-signal { fill: var(--color-danger); opacity: 0; animation: lp-signal 2.4s ease-in-out infinite; }
+  .lp-g-cell { fill: var(--color-neutral-800); }
+  .lp-g-bad { fill: var(--color-danger); }
+  .lp-halo { stroke: var(--color-danger); opacity: .45; animation: lp-halo 2.4s ease-in-out infinite; }
+  .lp-g-box { fill: var(--color-bg); stroke: var(--color-neutral-700); }
+  .lp-mark-body { stroke: var(--color-text); stroke-width: 5; stroke-linejoin: round; }
+  .lp-mark-dot { fill: var(--color-accent); }
+  .lp-projects { display: flex; flex-direction: column; justify-content: center; gap: 16px; padding: 0 22px; }
+  .lp-project { display: flex; align-items: center; gap: 12px; }
+  .lp-project-logo { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; flex: none; }
+  .lp-project-logo.is-moment { background: #f6f2ea; }
+  .lp-project-logo.is-dozor { background: var(--color-bg); box-shadow: inset 0 0 0 1px var(--color-neutral-700); }
+  .lp-project-logo.is-ya { background: #eef2f6; font-size: 13px; font-weight: 700; letter-spacing: -.03em; color: #111827; }
+  .lp-project-text { display: flex; flex-direction: column; line-height: 1.3; min-width: 0; }
+  .lp-project-name { font-size: 14px; font-weight: 500; }
+  .lp-project-host { font-size: 12px; color: var(--color-neutral-400); }
+  .lp-ecg { margin-left: auto; flex: none; animation: lp-ecg 3s var(--delay) ease-out infinite; }
+  .lp-ecg path { stroke: var(--color-neutral-500); stroke-width: 1.6; stroke-linejoin: round; }
+  .lp-code-pic { position: relative; padding: 20px 22px 0; }
+  .lp-code { height: 100%; border-radius: 12px 12px 0 0; background: var(--color-bg); box-shadow: 0 0 0 1px var(--color-neutral-800); padding: 12px 14px; display: flex; flex-direction: column; gap: 11px; }
+  .lp-code-head { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--color-neutral-300); white-space: nowrap; }
+  .lp-code-head svg { color: var(--color-text); }
+  .lp-line { display: flex; gap: 6px; }
+  .lp-scan { display: block; margin: -5px -6px; padding: 5px 6px; border-radius: 6px; background: color-mix(in srgb, var(--color-accent) 20%, transparent); }
+  .lp-seg-bar { height: 7px; border-radius: 4px; flex: none; }
+  .lp-seg-bar.is-a6 { background: var(--color-accent-600); }
+  .lp-seg-bar.is-n4 { background: var(--color-neutral-400); }
+  .lp-seg-bar.is-n7 { background: var(--color-neutral-700); }
+  .lp-seg-bar.is-n8 { background: var(--color-neutral-800); }
+  .lp-code-badge { position: absolute; right: 34px; bottom: 18px; display: flex; align-items: center; gap: 8px; padding: 9px 13px; border-radius: 11px; background: var(--color-surface); box-shadow: var(--shadow-md); }
+  .lp-icon-link { font-size: 15px; display: inline-flex; align-items: center; gap: 7px; min-height: 24px; }
+
+  /* 5. network map */
+  .lp-map { padding-bottom: 104px; display: flex; flex-direction: column; gap: 36px; }
+  .lp-map-title { max-width: 720px; }
+  .lp-net { display: grid; grid-template-columns: minmax(0, 1fr) 150px minmax(0, 1.5fr); align-items: stretch; }
+  .lp-zone { padding: 28px; border-radius: var(--radius-lg); display: flex; flex-direction: column; gap: 22px; }
+  .lp-zone-cloud { background: var(--color-surface); }
+  .lp-zone-inside { border: 1.5px dashed var(--color-neutral-600); }
+  .lp-zone-title { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 500; letter-spacing: normal; }
+  .lp-checks { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 14px 18px; }
+  .lp-chk { display: flex; align-items: center; gap: 10px; font-size: 15px; }
+  .lp-link { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 18px 0; text-align: center; font-size: 13px; line-height: 1.4; color: var(--color-neutral-400); }
+  .lp-turn { display: flex; align-items: center; gap: 6px; }
+  .lp-flow { animation: lp-flow 2.2s ease-in-out infinite; }
+  .lp-link-strong { color: var(--color-text); }
+  .lp-next { font-size: 15px; line-height: 1.6; color: var(--color-neutral-400); max-width: 760px; }
+  .lp-next-lead { color: var(--color-neutral-200); }
+
+  /* 6. questions */
+  .lp-faq { padding-bottom: 104px; display: flex; flex-wrap: wrap; gap: 32px 64px; }
+  .lp-faq-title { flex: 1 1 260px; }
+  .lp-faq-list { flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; border-top: 1px solid var(--color-neutral-800); }
+  .lp-faq-item { border-bottom: 1px solid var(--color-neutral-800); }
+  .lp-faq-q { display: flex; align-items: center; gap: 16px; padding: 20px 0; font-size: 17px; cursor: pointer; list-style: none; }
+  .lp-faq-q::-webkit-details-marker { display: none; }
+  .lp-faq-q svg { margin-left: auto; color: var(--color-neutral-400); flex: none; }
+  .lp-faq-minus, .lp-faq-item[open] .lp-faq-plus { display: none; }
+  .lp-faq-item[open] .lp-faq-minus { display: block; }
+  .lp .lp-faq-a { margin: 0 0 22px; font-size: 15px; line-height: 1.65; color: var(--color-neutral-300); max-width: 640px; }
+  .lp-faq-item[open] .lp-faq-a { animation: lp-calm .3s ease-out; }
+
+  /* 7. 5 minutes and own server */
+  .lp-start { padding-bottom: 104px; }
+  .lp-start-card {
+    border-radius: 24px; padding: clamp(24px, 4vw, 48px); display: flex; flex-direction: column; gap: 40px;
+    background: radial-gradient(760px 420px at 100% 0%, color-mix(in srgb, var(--color-section) 90%, transparent), transparent), var(--color-surface);
+    box-shadow: 0 0 0 1px var(--color-accent-700), 0 30px 90px color-mix(in srgb, var(--color-accent) 14%, transparent);
+  }
+  .lp-start-head { display: flex; flex-wrap: wrap; gap: 20px 32px; align-items: flex-end; }
+  .lp-start-copy { flex: 999 1 420px; display: flex; flex-direction: column; gap: 12px; }
+  .lp-start-text { font-size: 17px; line-height: 1.55; color: var(--color-neutral-300); max-width: 560px; }
+  .lp-btn-signup { height: 50px; padding: 0 26px; font-size: 16px; }
+  .lp-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 22px; position: relative; }
+  .lp-step { display: flex; flex-direction: column; gap: 14px; position: relative; min-width: 0; }
+  .lp-step::after { content: ""; position: absolute; left: 62px; right: -14px; top: 9px; height: 2px; background: var(--color-accent-700); transform-origin: left; }
+  .lp-step:last-child::after { right: 0; background: linear-gradient(to right, var(--color-accent-700), transparent); }
+  .lp-step-time { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--color-neutral-300); font-variant-numeric: tabular-nums; }
+  .lp-stepdot { width: 11px; height: 11px; border-radius: 50%; background: var(--color-accent); flex: none; }
+  .lp-step-pic { height: 132px; border-radius: 12px; background: var(--color-bg); box-shadow: 0 0 0 1px var(--color-neutral-800); padding: 14px; display: flex; flex-direction: column; justify-content: center; gap: 9px; overflow: hidden; }
+  .lp-step-title { font-size: 16px; font-weight: 500; line-height: 1.35; letter-spacing: normal; }
+  .lp-field-label { font-size: 12px; color: var(--color-neutral-400); }
+  .lp-field { height: 34px; border-radius: 8px; border: 1px solid var(--color-accent); display: flex; align-items: center; padding: 0 10px; font-size: 13px; }
+  .lp-caret { width: 1px; height: 16px; background: var(--color-text); margin-left: 2px; animation: lp-caret 1.1s linear infinite; }
+  .lp-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--color-neutral-300); white-space: nowrap; }
+  .lp-press { font-size: 12px; color: var(--color-accent-300); }
+  .lp-check-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--color-neutral-300); white-space: nowrap; }
+  .lp-check-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--color-neutral-500); flex: none; }
+  .lp-val { margin-left: auto; color: var(--color-neutral-200); font-variant-numeric: tabular-nums; }
+  .lp-push { display: flex; gap: 9px; align-items: flex-start; font-size: 12px; line-height: 1.45; }
+  .lp-push-icon { width: 28px; height: 28px; border-radius: 8px; background: var(--color-surface); display: grid; place-items: center; flex: none; }
+  .lp-push-app { font-weight: 500; }
+  .lp-push-text { color: var(--color-neutral-300); }
+  .lp-push-actions { display: flex; gap: 6px; }
+  .lp-push-btn { flex: 1; height: 28px; border-radius: 7px; background: var(--color-neutral-900); display: grid; place-items: center; font-size: 12px; position: relative; isolation: isolate; }
+  .lp-tap::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--color-accent-700); opacity: 0; z-index: -1; }
+  .lp-self { display: flex; flex-wrap: wrap; gap: 24px 40px; align-items: center; padding-top: 32px; border-top: 1px solid var(--color-neutral-800); }
+  .lp-self-copy { flex: 1 1 280px; display: flex; flex-direction: column; gap: 8px; }
+  .lp-self-title { font-size: 20px; font-weight: 500; letter-spacing: normal; line-height: 1.3; }
+  .lp-self-text { font-size: 15px; line-height: 1.55; color: var(--color-neutral-300); }
+  .lp-self-links { display: flex; gap: 18px; flex-wrap: wrap; font-size: 15px; margin-top: 4px; }
+  .lp-pre { flex: 999 1 420px; min-width: 0; margin: 0; padding: 18px 20px; border-radius: 12px; background: var(--color-bg); box-shadow: 0 0 0 1px var(--color-neutral-800); font-family: var(--font-mono); font-size: 13px; line-height: 1.75; color: var(--color-neutral-200); overflow-x: auto; }
+  .lp-pre:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+  .lp-pre-comment { color: var(--color-neutral-400); }
+  .lp .lp-apps { margin: 22px 0 0; font-size: 14px; line-height: 1.6; color: var(--color-neutral-400); }
+
+  /* 8. author */
+  .lp-author { border-top: 1px solid var(--color-neutral-900); background: color-mix(in srgb, var(--color-surface) 45%, var(--color-bg)); }
+  .lp-author-in { padding-top: 96px; padding-bottom: 96px; display: flex; flex-direction: column; gap: 52px; }
+  .lp-author-main { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 48px; align-items: center; }
+  .lp-author-photo { width: 100%; max-width: 300px; height: auto; aspect-ratio: 1; object-fit: cover; border-radius: 24px; }
+  .lp-author-copy { display: flex; flex-direction: column; gap: 18px; }
+  .lp-author-head { display: flex; flex-direction: column; gap: 8px; }
+  .lp-author-role { font-size: 19px; line-height: 1.45; color: var(--color-accent-300); }
+  .lp-author-text { font-size: 17px; line-height: 1.65; color: var(--color-neutral-200); max-width: 680px; text-wrap: pretty; }
+  .lp-author-links { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+  .lp-btn-author { height: 42px; padding: 0 16px; }
+  .lp-author-open { font-size: 14px; color: var(--color-neutral-400); }
+  .lp-skills { list-style: none; margin: 0; padding: 0; border-bottom: 1px solid var(--color-neutral-800); }
+  .lp-skill { display: grid; grid-template-columns: 200px minmax(0, 1.25fr) minmax(0, 1fr); gap: 10px 32px; padding: 22px 0; border-top: 1px solid var(--color-neutral-800); }
+  .lp-skill-title { display: flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 500; align-self: start; letter-spacing: normal; line-height: 1.3; }
+  .lp-skill-text { font-size: 15px; line-height: 1.6; color: var(--color-neutral-200); }
+  .lp-skill-note { font-size: 14px; line-height: 1.6; color: var(--color-neutral-400); }
+  .lp-skill-lead { color: var(--color-accent-300); }
+
+  /* keyframes: transform, opacity and clip-path only (typing: max-width inside its line) */
+  @keyframes lp-drop { 0% { transform: translateY(-18px); opacity: 0; } 100% { transform: none; opacity: 1; } }
+  @keyframes lp-hint { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(12px); } }
+  @keyframes lp-pulse { 0% { transform: scale(1); opacity: .6; } 100% { transform: scale(var(--pulse)); opacity: 0; } }
+  @keyframes lp-ecg { 0% { clip-path: inset(0 100% 0 0); } 60%, 100% { clip-path: inset(0); } }
+  @keyframes lp-caret { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+  @keyframes lp-flow { 0% { transform: translateX(26px); opacity: 0; } 25%, 75% { opacity: 1; } 100% { transform: translateX(-26px); opacity: 0; } }
+  @keyframes lp-noise { from { transform: translateX(22px); opacity: 0; } }
+  @keyframes lp-calm { from { transform: translateY(8px); opacity: 0; } }
+  @keyframes lp-growx { from { transform: scaleX(0); } }
+  @keyframes lp-pop { 0% { transform: scale(0); } 60% { transform: scale(1.5); } 100% { transform: none; } }
+  @keyframes lp-fade { from { opacity: 0; } }
+  @keyframes lp-fadeout { from { opacity: 1; } }
+  @keyframes lp-wipe { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+  @keyframes lp-type { from { max-width: 0; } to { max-width: 190px; } }
+  @keyframes lp-stack {
+    0% { opacity: 0; transform: translateY(var(--from)) scale(1); }
+    18%, 55% { opacity: 1; transform: translateY(var(--from)) scale(1); }
+    100% { opacity: var(--o); transform: scale(var(--s)); }
+  }
+  @keyframes lp-stack-text { 0%, 55% { opacity: 1; } 100% { opacity: 0; } }
+  @keyframes lp-wave { 0% { transform: scale(1); opacity: .7; } 80%, 100% { transform: scale(1.75); opacity: 0; } }
+  @keyframes lp-shake { 0%, 60%, 100% { transform: none; } 10%, 30%, 50% { transform: rotate(-9deg); } 20%, 40% { transform: rotate(9deg); } }
+  @keyframes lp-bad { from { transform: scaleY(.5); } }
+  @keyframes lp-press { 0%, 100% { transform: none; opacity: 1; } 50% { transform: scale(.94); opacity: .6; } }
+  @keyframes lp-note { 0% { transform: translateY(-34px); opacity: 0; } 65% { transform: translateY(4px); opacity: 1; } 100% { transform: none; } }
+  @keyframes lp-tap { 0%, 100% { transform: none; } 30%, 70% { transform: scale(.96); } }
+  @keyframes lp-tap-glow { 0%, 100% { opacity: 0; } 30%, 70% { opacity: 1; } }
+  @keyframes lp-buzz { 0%, 100% { transform: none; } 20%, 60% { transform: translateX(-2px); } 40%, 80% { transform: translateX(2px); } }
+  @keyframes lp-signal { 0% { transform: translateX(-24px); opacity: 0; } 15%, 80% { opacity: 1; } 100% { transform: translateX(133px); opacity: 0; } }
+  @keyframes lp-halo { 0%, 100% { opacity: .2; } 50% { opacity: .75; } }
+
+  /* play once in view: the script adds dz-anim (paused on the first frame) and dz-run when the block is on screen */
+  .dz-anim.lp-nights::before { animation: lp-growx 6s linear both; }
+  .dz-anim .lp-dot, .dz-anim .lp-stepdot { animation: lp-pop .45s var(--d) ease-out both; }
+  .dz-anim .lp-vig { animation: lp-calm .5s var(--d) ease-out both; }
+  .dz-anim .lp-beat { animation: lp-wipe 1.6s calc(var(--d) + .3s) linear both; }
+  .dz-anim .lp-p1 { animation: lp-fade .3s calc(var(--d) + 1.3s) both; }
+  .dz-anim .lp-p2 { animation: lp-fade .3s calc(var(--d) + 1.9s) both; }
+  .dz-anim .lp-p3 { animation: lp-calm .4s calc(var(--d) + 1.9s) ease-out both; }
+  .dz-anim .lp-p4 { animation: lp-calm .4s calc(var(--d) + 2.4s) ease-out both; }
+  .dz-anim .lp-m1 { animation: lp-fade .3s calc(var(--d) + .2s) both; }
+  .dz-anim .lp-m { animation: lp-stack 1.7s calc(var(--d) + .4s) ease-in-out both; }
+  .dz-anim .lp-m .lp-mt { animation: lp-stack-text 1.7s calc(var(--d) + .4s) ease-in-out both; }
+  .dz-anim .lp-bad { animation: lp-bad .4s calc(var(--d) + .5s) ease-out both; }
+  .dz-anim .lp-bad::after { animation: lp-fadeout .4s calc(var(--d) + .5s) ease-out backwards; }
+  .dz-anim .lp-type { animation: lp-type .9s calc(var(--d) + .3s) steps(14) both; }
+  .dz-anim .lp-type-n { animation: lp-type 1.3s calc(var(--d) + 1s) steps(24) both; }
+  .dz-anim .lp-step::after { animation: lp-growx 1.4s calc(var(--d) + .3s) linear both; }
+  .dz-anim .lp-press { animation: lp-press .4s calc(var(--d) + .2s) ease-in-out both; }
+  .dz-anim .lp-row { animation: lp-calm .35s calc(var(--d) + .6s + var(--i) * .16s) ease-out both; }
+  .dz-anim .lp-val { animation: lp-fade .25s calc(var(--d) + .4s + var(--i) * .25s) both; }
+  .dz-anim .lp-note-in { animation: lp-note .55s calc(var(--d) + .2s) ease-out both; }
+  .dz-anim .lp-buzz { animation: lp-buzz .4s calc(var(--d) + .6s) linear; }
+  .dz-anim .lp-tap { animation: lp-tap .7s calc(var(--d) + 1.7s) ease-in-out; }
+  .dz-anim .lp-tap::after { animation: lp-tap-glow .7s calc(var(--d) + 1.7s) ease-in-out; }
+  .dz-anim .lp-line { transform-origin: left; animation: lp-growx .4s calc(var(--i) * .11s) ease-out both; }
+  .dz-anim .lp-chk { animation: lp-calm .4s calc(var(--i) * .07s) ease-out both; }
+  .dz-anim:not(.dz-run)::before, .dz-anim:not(.dz-run) *, .dz-anim:not(.dz-run) *::after { animation-play-state: paused !important; }
+
+  @media (max-width: 900px) {
+    .lp-nights, .lp-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 40px; }
+    .lp-nights::before, .lp-step::after { display: none; }
+    .lp-net { grid-template-columns: minmax(0, 1fr); }
+    .lp-turn { transform: rotate(90deg); width: 64px; height: 64px; justify-content: center; }
+    .lp-author-main { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+    .lp-skill { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 560px) {
+    .lp-wrap { padding-left: 20px; padding-right: 20px; }
+    .lp-nights, .lp-steps { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .lp *, .lp *::before, .lp *::after { animation: none !important; transition: none !important; }
+  }
+  @media (forced-colors: active) {
+    .lp-bar, .lp-sbar, .lp-dot, .lp-tl-dot, .lp-msg-dot, .lp-card-dot, .lp-stepdot { forced-color-adjust: none; }
+  }
+</style>

@@ -1,5 +1,5 @@
 ---
-import { appUrl, docsUrl, pageUrl } from '../lib/links';
+import { appUrl, pageUrl } from '../lib/links';
 import { localePath, otherLocale, t, type Locale } from '../i18n';
 import DozorLogo from './DozorLogo.astro';
 import Icon from './Icon.astro';
@@ -12,31 +12,34 @@ interface Props {
   landing: boolean;
 }
 
+// Menu of landing L2 (TEXTS.md, landing menu). The theme switch of the site stays: the docs pages and the landing have a light theme.
+const REPO_URL = 'https://github.com/yunusmi/dozor-monitoring-service';
 const { locale, path, landing } = Astro.props;
 const home = landing ? localePath(locale, '/') : pageUrl(locale, '/');
 const anchor = (hash: string): string => (landing ? hash : `${home}${hash}`);
 const app = appUrl();
+const other = otherLocale(locale);
 ---
 
-<header class="site-header">
+<header class:list={['site-header', { 'site-header-landing': landing }]}>
   <nav class="site-nav" aria-label={t(locale, 'a11y.mainNav')}>
     <a class="brand" href={home} aria-label={t(locale, 'brand.home')}>
       <DozorLogo id="site-logo" height={28} />
     </a>
     <ul class="nav-links">
-      <li><a href={anchor('#features')}>{t(locale, 'nav.features')}</a></li>
-      <li><a href={anchor('#mobile')}>{t(locale, 'nav.mobile')}</a></li>
-      <li><a href={anchor('#start')}>{t(locale, 'nav.start')}</a></li>
-      <li><a href={docsUrl(locale)}>{t(locale, 'nav.docs')}</a></li>
-      <li><a href={`${app}/login`}>{t(locale, 'nav.login')}</a></li>
+      <li><a href={anchor('#how')}>{t(locale, 'nav.how')}</a></li>
+      <li><a href={anchor('#faq')}>{t(locale, 'nav.faq')}</a></li>
+      <li><a href={anchor('#author')}>{t(locale, 'nav.author')}</a></li>
+      <li><a href={REPO_URL}><Icon name="github" size={16} />GitHub</a></li>
     </ul>
     <div class="nav-tools">
-      <a class="nav-lang" href={pageUrl(otherLocale(locale), path)} hreflang={otherLocale(locale)} lang={otherLocale(locale)} aria-label={t(locale, 'lang.switchLabel')}>
-        {t(locale, 'lang.switch')}
+      <a class="nav-lang" href={pageUrl(other, path)} hreflang={other} lang={other}>
+        {other.toUpperCase()}<span class="dz-sr-only">{' · '}{t(locale, 'lang.switchLabel')}</span>
       </a>
+      <a class="nav-login" href={`${app}/login`}>{t(locale, 'nav.login')}</a>
       <button
         type="button"
-        class="dz-btn dz-btn-secondary dz-btn-icon dz-btn-touch theme-toggle"
+        class="dz-btn dz-btn-secondary dz-btn-icon theme-toggle"
         data-theme-toggle
         aria-label={t(locale, 'a11y.themeLight')}
         aria-pressed="false"
@@ -44,10 +47,35 @@ const app = appUrl();
         <Icon name="sun" size={18} class="theme-icon-sun" />
         <Icon name="moon" size={18} class="theme-icon-moon" />
       </button>
-      <a class="dz-btn dz-btn-primary dz-btn-touch" href={`${app}/signup`}>{t(locale, 'nav.signup')}</a>
+      <a class="dz-btn dz-btn-primary nav-start" href={anchor('#start')}>{t(locale, 'nav.start')}</a>
     </div>
   </nav>
 </header>
+
+<style>
+  /* Mockup L2: one row, 14px grey links, the logo pushes the rest to the right. The landing header has no own background: the page
+     gradient of the landing runs under it. */
+  .site-header-landing { background: none; }
+  .site-nav { padding-block: 20px; gap: 12px 26px; flex-wrap: nowrap; }
+  .nav-links { flex-wrap: nowrap; gap: 4px 26px; }
+  .nav-links a { gap: 6px; white-space: nowrap; }
+  .nav-tools { gap: 20px; }
+  .nav-login { color: var(--color-neutral-300); font-size: 14px; text-decoration: none; display: inline-flex; align-items: center; min-height: 44px; white-space: nowrap; }
+  .nav-login:hover { color: var(--color-text); text-decoration: underline; }
+  .nav-lang { min-width: 24px; justify-content: center; }
+  .nav-start { height: 36px; padding: 0 14px; white-space: nowrap; }
+  @media (max-width: 900px) {
+    .nav-links { display: none; }
+  }
+  @media (max-width: 767px) {
+    .site-nav { gap: 12px; }
+    .nav-tools { gap: 12px; }
+  }
+  @media (max-width: 400px) {
+    .nav-tools { gap: 10px; }
+    .theme-toggle { width: 32px; height: 32px; }
+  }
+</style>
 
 <script>
   // Theme: the same storage key as the handoff prototypes ('dozor-theme'); the first paint is set by the inline script in the layout.

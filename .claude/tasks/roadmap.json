@@ -20298,6 +20298,70 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-535",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-27] Site: the landing in main gets the new wording, an alert for the person on call at 14:12 instead of waking somebody at night",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-510"
+      ],
+      "owns": [
+        "apps/site/src/components/Landing.astro",
+        "apps/site/src/i18n/ru.ts",
+        "apps/site/src/i18n/en.ts",
+        "apps/site/src/i18n/i18n.test.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "every key of LANDING_UPDATE.md has the new text, ru and en",
+        "the new question about an outage at night is before the one about the stores",
+        "no 03:1x time is left on the landing",
+        "wrapping of the first heading is checked at 1280 and 390, ru and en",
+        "site tests and build pass"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "frontend",
+      "claimedAt": "2027-01-01T11:06:14.083Z"
+    },
+    {
+      "id": "T-536",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-24] Tone: Dozor sends an alert to the person on call instead of waking somebody (panel, apps, README)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/policies/messages.ts",
+        "apps/web/src/features/maintenance/messages.ts",
+        "apps/web/src/features/states/messages.ts",
+        "apps/ios/Core/Resources/**",
+        "apps/android/app/src/main/res/**",
+        "README.md",
+        "apps/web/src/features/states/states.test.tsx",
+        "apps/web/src/features/policies/policies.test.tsx",
+        "apps/web/src/features/maintenance/maintenance.test.tsx"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every string of the table in TONE.md is replaced, ru and en",
+        "the wording about waking stays only where TONE.md allows it",
+        "identifiers, the database column wake and API names are not renamed",
+        "tests that check the texts are updated"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

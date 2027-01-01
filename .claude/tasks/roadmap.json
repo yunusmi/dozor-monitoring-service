@@ -20705,7 +20705,7 @@
         "infra/prod/caddy/**",
         "infra/prod/site/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "dozor.run, docs, demo and status answer an unknown address with the branded page and the code 404",
         "502, 503 and 504 show a self-contained page without scripts while the application is down, and keep their code",
@@ -20724,8 +20724,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2027-01-01T20:35:26.185Z"
     },
     {
       "id": "T-541",

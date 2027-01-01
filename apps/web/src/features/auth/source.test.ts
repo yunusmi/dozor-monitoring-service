@@ -26,13 +26,13 @@ describe('HTTP source', () => {
     expect(ok.calls[0]).toMatchObject({ method: 'POST', path: '/auth/login', idempotencyKey: 'key-00001', skipUnauthenticatedHandler: true });
 
     const mfa = stubApi({ mfa_required: true, mfa_ticket: 'tkt' });
-    await expect(mfa.source.login({ email: 'a@b.ru', password: 'pw' }, 'key-00002')).resolves.toEqual({ kind: 'mfa', mfaTicket: 'tkt' });
+    await expect(mfa.source.login({ email: 'a@b.io', password: 'pw' }, 'key-00002')).resolves.toEqual({ kind: 'mfa', mfaTicket: 'tkt' });
   });
 
   it('refuses an answer that is neither a session nor an MFA request', async () => {
     const bad = stubApi({ hello: 'world' });
-    await expect(bad.source.login({ email: 'a@b.ru', password: 'pw' }, 'key-00003')).rejects.toBeDefined();
-    await expect(bad.source.verifyEmail({ email: 'a@b.ru', code: '123456' }, 'key-00004')).rejects.toBeDefined();
+    await expect(bad.source.login({ email: 'a@b.io', password: 'pw' }, 'key-00003')).rejects.toBeDefined();
+    await expect(bad.source.verifyEmail({ email: 'a@b.io', code: '123456' }, 'key-00004')).rejects.toBeDefined();
   });
 
   it('sends the second factor, the reset and the forgot request to the contract paths', async () => {
@@ -40,8 +40,8 @@ describe('HTTP source', () => {
     await s.source.submitMfa({ ticket: 't', backup_code: '7KQ2-91XA' }, 'key-00005');
     expect(s.calls[0]).toMatchObject({ path: '/auth/mfa', body: { ticket: 't', backup_code: '7KQ2-91XA' } });
     const accepted = stubApi({ accepted: true });
-    await accepted.source.forgotPassword('a@b.ru', 'key-00006');
-    await accepted.source.signup({ email: 'a@b.ru', password: 'x'.repeat(12) }, 'key-00007');
+    await accepted.source.forgotPassword('a@b.io', 'key-00006');
+    await accepted.source.signup({ email: 'a@b.io', password: 'x'.repeat(12) }, 'key-00007');
     expect(accepted.calls.map((c) => c.path)).toEqual(['/auth/password/forgot', '/auth/signup']);
     const reset = stubApi(undefined);
     await expect(reset.source.resetPassword({ token: 't', password: 'x'.repeat(12) }, 'key-00008')).resolves.toBeUndefined();
@@ -58,8 +58,8 @@ describe('HTTP source', () => {
 
   it('sign-in sends remember in the body of /auth/login', async () => {
     const s = stubApi({ user: USER });
-    await s.source.login({ email: 'a@b.ru', password: 'pw', remember: true }, 'key-00011');
-    expect(s.calls[0]).toMatchObject({ path: '/auth/login', body: { email: 'a@b.ru', password: 'pw', remember: true } });
+    await s.source.login({ email: 'a@b.io', password: 'pw', remember: true }, 'key-00011');
+    expect(s.calls[0]).toMatchObject({ path: '/auth/login', body: { email: 'a@b.io', password: 'pw', remember: true } });
   });
 
   it('OAuth callback: next of a session answer and of an MFA answer is kept; no next stays absent', async () => {
@@ -93,12 +93,12 @@ describe('HTTP source', () => {
       orgName: 'Acme', email: 'd@p.club', role: 'engineer', envScope: ['production'], inviterName: null, teams: ['Backend'], memberCount: 6, serviceCount: null, expiresAt: '2026-12-09T14:00:00Z',
     });
     expect(good.calls[0]?.path).toBe('/invites/tok');
-    const named = stubApi({ org_name: 'x', email: 'e@e.ru', role: 'viewer', env_scope: [], inviter_name: 'Аня', expires_at: 'z' });
+    const named = stubApi({ org_name: 'x', email: 'e@e.io', role: 'viewer', env_scope: [], inviter_name: 'Аня', expires_at: 'z' });
     await expect(named.source.getInvitePreview('t')).resolves.toMatchObject({ inviterName: 'Аня', envScope: [] });
-    await expect(stubApi({ org_name: 'x', email: 'e@e.ru', role: 'god', expires_at: 'z' }).source.getInvitePreview('t')).rejects.toBeDefined();
+    await expect(stubApi({ org_name: 'x', email: 'e@e.io', role: 'god', expires_at: 'z' }).source.getInvitePreview('t')).rejects.toBeDefined();
     await expect(stubApi('nope').source.getInvitePreview('t')).rejects.toBeDefined();
     // a token with path characters cannot escape its segment
-    const odd = stubApi({ org_name: 'x', email: 'e@e.ru', role: 'viewer', expires_at: 'z' });
+    const odd = stubApi({ org_name: 'x', email: 'e@e.io', role: 'viewer', expires_at: 'z' });
     await odd.source.getInvitePreview('../me');
     expect(odd.calls[0]?.path).toBe('/invites/..%2Fme');
   });
@@ -106,14 +106,14 @@ describe('HTTP source', () => {
   it('verify-email reads password_kept of the answer (T-205); an answer without it, or with something else, says null', async () => {
     for (const kept of [true, false]) {
       const s = stubApi({ user: USER, password_kept: kept });
-      await expect(s.source.verifyEmail({ email: 'a@b.ru', code: '123456', password: 'pw' }, 'key-00019')).resolves.toEqual({ user: USER, passwordKept: kept });
-      expect(s.calls[0]).toMatchObject({ method: 'POST', path: '/auth/verify-email', body: { email: 'a@b.ru', code: '123456', password: 'pw' }, skipUnauthenticatedHandler: true });
+      await expect(s.source.verifyEmail({ email: 'a@b.io', code: '123456', password: 'pw' }, 'key-00019')).resolves.toEqual({ user: USER, passwordKept: kept });
+      expect(s.calls[0]).toMatchObject({ method: 'POST', path: '/auth/verify-email', body: { email: 'a@b.io', code: '123456', password: 'pw' }, skipUnauthenticatedHandler: true });
     }
     for (const answer of [{ user: USER }, { user: USER, password_kept: 'true' }, { user: USER, password_kept: null }, { user: USER, password_kept: 1 }]) {
-      await expect(stubApi(answer).source.verifyEmail({ email: 'a@b.ru', code: '123456' }, 'key-00020')).resolves.toEqual({ user: USER, passwordKept: null });
+      await expect(stubApi(answer).source.verifyEmail({ email: 'a@b.io', code: '123456' }, 'key-00020')).resolves.toEqual({ user: USER, passwordKept: null });
     }
     // the session itself is still checked
-    await expect(stubApi({ password_kept: true }).source.verifyEmail({ email: 'a@b.ru', code: '123456' }, 'key-00021')).rejects.toBeDefined();
+    await expect(stubApi({ password_kept: true }).source.verifyEmail({ email: 'a@b.io', code: '123456' }, 'key-00021')).rejects.toBeDefined();
   });
 
   it('MFA setup, sessions and revoke use the /me contract paths', async () => {
@@ -129,12 +129,12 @@ describe('HTTP source', () => {
 describe('fake source', () => {
   it('checks the codes and records the calls without their secrets', async () => {
     const fake = createFakeAuthSource();
-    await expect(fake.verifyEmail({ email: 'a@b.ru', code: '000000' }, 'k')).rejects.toMatchObject({ code: 'invalid_code' });
-    await expect(fake.verifyEmail({ email: 'a@b.ru', code: '482913' }, 'k')).resolves.toMatchObject({ user: { email: 'a@b.ru' }, passwordKept: false });
-    await expect(fake.verifyEmail({ email: 'a@b.ru', code: '482913', password: 'super-secret-pass' }, 'k')).resolves.toMatchObject({ passwordKept: true });
+    await expect(fake.verifyEmail({ email: 'a@b.io', code: '000000' }, 'k')).rejects.toMatchObject({ code: 'invalid_code' });
+    await expect(fake.verifyEmail({ email: 'a@b.io', code: '482913' }, 'k')).resolves.toMatchObject({ user: { email: 'a@b.io' }, passwordKept: false });
+    await expect(fake.verifyEmail({ email: 'a@b.io', code: '482913', password: 'super-secret-pass' }, 'k')).resolves.toMatchObject({ passwordKept: true });
     const other = createFakeAuthSource({ signupPasswordMatches: false });
-    await expect(other.verifyEmail({ email: 'a@b.ru', code: '482913', password: 'super-secret-pass' }, 'k')).resolves.toMatchObject({ passwordKept: false });
-    await fake.login({ email: 'a@b.ru', password: 'super-secret-pass' }, 'k');
+    await expect(other.verifyEmail({ email: 'a@b.io', code: '482913', password: 'super-secret-pass' }, 'k')).resolves.toMatchObject({ passwordKept: false });
+    await fake.login({ email: 'a@b.io', password: 'super-secret-pass' }, 'k');
     await fake.resetPassword({ token: 'demo', password: 'super-secret-pass' }, 'k');
     expect(JSON.stringify(fake.state.calls)).not.toContain('super-secret-pass');
     expect(JSON.stringify(fake.state.calls)).not.toContain('482913');
@@ -142,7 +142,7 @@ describe('fake source', () => {
 
   it('asks for the second factor and locks after five wrong codes', async () => {
     const fake = createFakeAuthSource({ mfaRequired: true });
-    await expect(fake.login({ email: 'a@b.ru', password: 'pw' }, 'k')).resolves.toMatchObject({ kind: 'mfa' });
+    await expect(fake.login({ email: 'a@b.io', password: 'pw' }, 'k')).resolves.toMatchObject({ kind: 'mfa' });
     await expect(fake.submitMfa({ ticket: 't', backup_code: '7kq2-91xa' }, 'k')).resolves.toBeDefined();
     for (let i = 0; i < 4; i += 1) await expect(fake.submitMfa({ ticket: 't', code: '111111' }, 'k')).rejects.toMatchObject({ code: 'invalid_code' });
     await expect(fake.submitMfa({ ticket: 't', code: '111111' }, 'k')).rejects.toMatchObject({ code: 'account_locked' });

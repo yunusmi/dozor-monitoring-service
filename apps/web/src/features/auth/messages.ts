@@ -23,7 +23,7 @@ export const messages = defineMessages('auth', {
     oauthGoogle: 'Google',
     orEmail: 'или почта',
     workEmail: 'Рабочая почта',
-    emailPlaceholder: 'you@company.ru',
+    emailPlaceholder: 'you@company.io',
     passwordLabel: 'Пароль',
     continueBtn: 'Продолжить',
     alreadyHaveAccount: 'Уже есть аккаунт?',
@@ -181,7 +181,7 @@ export const messages = defineMessages('auth', {
 
     // Validation & Errors
     errEmailRequired: 'Введите рабочую почту.',
-    errEmailInvalid: 'Проверьте формат почты (например, you@company.ru).',
+    errEmailInvalid: 'Проверьте формат почты (например, you@company.io).',
     errEmailTooLong: 'Почта не должна превышать 254 символа.',
     errPasswordRequired: 'Введите пароль.',
     errPasswordTooShort: 'Пароль должен быть не короче 12 символов.',
@@ -241,7 +241,7 @@ export const messages = defineMessages('auth', {
     oauthGoogle: 'Google',
     orEmail: 'or email',
     workEmail: 'Work email',
-    emailPlaceholder: 'you@company.com',
+    emailPlaceholder: 'you@company.io',
     passwordLabel: 'Password',
     continueBtn: 'Continue',
     alreadyHaveAccount: 'Already have an account?',
@@ -389,7 +389,7 @@ export const messages = defineMessages('auth', {
     errOAuthState: 'The sign-in was not confirmed: the link is stale or was opened in another browser. Start over.',
 
     errEmailRequired: 'Enter your work email.',
-    errEmailInvalid: 'Check the email format (for example, you@company.com).',
+    errEmailInvalid: 'Check the email format (for example, you@company.io).',
     errEmailTooLong: 'Email must not exceed 254 characters.',
     errPasswordRequired: 'Enter your password.',
     errPasswordTooShort: 'Password must be at least 12 characters long.',

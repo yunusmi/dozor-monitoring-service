@@ -12,6 +12,29 @@ import type { SessionState } from '../session/store';
 import { useRegistry, useSessionState } from '../services';
 import { shellMessages } from './shell-messages';
 
+// Z4 defines the order inside each group. Append any unclassified settings
+// to Company so a new feature remains reachable.
+const groups = {
+  checksGroup: ['checks.all.nav', 'alerting.rules.nav', 'alerting.notifications.nav'],
+  teamGroup: ['team.members', 'team.tokens', 'secrets.nav', 'audit.nav', 'team.nav'],
+  companyGroup: ['company.nav', 'alerting.integrations.nav'],
+};
+
+export function settingsGroups(entries: readonly RegisteredNav[]) {
+  const remaining = new Map(entries.map((entry) => [entry.id, entry]));
+  const order = ['checksGroup', 'teamGroup', 'companyGroup'] as const;
+  return order.map((label) => {
+    const items: RegisteredNav[] = [];
+    for (const id of groups[label]) {
+      const entry = remaining.get(id);
+      if (entry) items.push(entry);
+      remaining.delete(id);
+    }
+    if (label === 'companyGroup') items.push(...remaining.values());
+    return { label, entries: items };
+  }).filter((group) => group.entries.length > 0);
+}
+
 export interface NavModel {
   readonly product: readonly RegisteredNav[];
   readonly settings: readonly RegisteredNav[];

@@ -2,8 +2,9 @@ import { Banner } from '@dozor/ui/banner';
 import { DozorLogo, DozorMark } from '@dozor/ui/brand';
 import { Button, IconButton } from '@dozor/ui/button';
 import { Drawer } from '@dozor/ui/drawer';
-import { IconRail, Sidebar, TopBar } from '@dozor/ui/shell';
+import { IconRail, IconRailItem, Sidebar, SidebarItem, TopBar } from '@dozor/ui/shell';
 import { Tag } from '@dozor/ui/tag';
+import { ArrowLeft } from '@phosphor-icons/react/dist/ssr/ArrowLeft';
 import { List } from '@phosphor-icons/react/dist/ssr/List';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { ShieldCheck } from '@phosphor-icons/react/dist/ssr/ShieldCheck';
@@ -21,7 +22,9 @@ import { DesktopAlerts } from './DesktopAlerts';
 import { StatusFavicon } from './favicon';
 import { shellMessages } from './shell-messages';
 import { ShellSlotContext, useLayout, type Layout } from './layout';
-import { NavItem, ProfileLink, envSwitchTarget, useLinkClick, useNavModel } from './nav';
+import { useSettingsReturn } from './settings-return';
+import './settings.css';
+import { NavItem, ProfileLink, SETTINGS_ENTRY_ID, settingsGroups, envSwitchTarget, useLinkClick, useNavModel } from './nav';
 import { OnCall, PreferenceButtons } from './OnCall';
 import { Palette } from './Palette';
 import { ProfileMenu, Switcher } from './ScopeMenu';
@@ -54,18 +57,31 @@ function Brand({ label, onNavigate, large = false }: { label: string; onNavigate
   );
 }
 
-function NavGroup({ layout, onNavigate }: { layout: Layout | 'drawer'; onNavigate?: () => void }) {
+function NavGroup({ layout, onNavigate, openSections, sections }: {
+  layout: Layout | 'drawer';
+  onNavigate?: () => void;
+  openSections?: () => void;
+  sections?: boolean;
+}) {
   const model = useNavModel();
   const t = appMessages.useT();
-  const entries = model.settingsMode ? model.settings : model.product;
+  const labels = shellMessages.useT();
+  const settings = sections || model.settingsMode;
   const variant = layout === 'rail' ? 'rail' : layout === 'drawer' ? 'drawer' : 'sidebar';
-  const items = entries.map((entry) => (
+  const item = (entry: (typeof model.product)[number]) => entry.id === SETTINGS_ENTRY_ID && openSections ? (
+    <SidebarItem key={entry.id} touch icon={<entry.icon size={20} aria-hidden="true" />} label={t('navSettings')} onClick={openSections} />
+  ) : (
     <NavItem key={entry.id} entry={entry} active={model.active?.id === entry.id} variant={variant} {...(onNavigate ? { onNavigate } : {})} />
+  );
+  if (settings) return settingsGroups(model.settings).map(({ label, entries }) => (
+    <div key={label} role="group" aria-label={labels(label)} className="app-nav-group">
+      {layout !== 'rail' && <span className="app-settings-label" aria-hidden="true">{labels(label)}</span>}
+      {entries.map(item)}
+    </div>
   ));
-  if (layout === 'rail') return <>{items}</>;
   return (
-    <div className="app-nav-group" role="group" aria-label={model.settingsMode ? t('navSettings') : t('navProduct')}>
-      {items}
+    <div className="app-nav-group" role="group" aria-label={t('navProduct')}>
+      {model.product.map(item)}
     </div>
   );
 }
@@ -114,13 +130,27 @@ function ShellBanners({ failed }: { failed: number }) {
   );
 }
 
-function WideSidebar() {
+function Back({ target, layout }: { target: string; layout: Layout }) {
+  const router = useRouter();
+  const label = shellMessages.useT()('back');
+  const icon = <ArrowLeft size={layout === 'wide' ? 18 : 22} aria-hidden="true" />;
+  const go = () => { void router.navigate({ href: target }); };
+  if (layout === 'narrow') return <IconButton variant="ghost" className="app-burger" label={label} icon={icon} onClick={go} />;
+  if (layout === 'rail') return <IconRailItem label={label} icon={icon} onClick={go} />;
+  return <SidebarItem className="app-settings-back" label={label} icon={icon} onClick={go} />;
+}
+
+function WideSidebar({ target }: { target: string }) {
   const t = appMessages.useT();
   const model = useNavModel();
   return (
     <Sidebar label={model.settingsMode ? t('navSettings') : t('navProduct')} className={model.settingsMode ? 'app-sidebar app-sidebar-settings' : 'app-sidebar'}>
-      <Brand label={model.settingsMode ? t('settingsHeading') : t('brand')} />
-      {!model.settingsMode && <Switcher />}
+      {model.settingsMode ? (
+        <>
+          <Back target={target} layout="wide" />
+          <span className="app-settings-title">{t('settingsHeading')}</span>
+        </>
+      ) : <><Brand label={t('brand')} /><Switcher /></>}
       <NavGroup layout="wide" />
       <div className="app-side-bottom">
         {!model.settingsMode && <OnCall />}
@@ -131,12 +161,13 @@ function WideSidebar() {
   );
 }
 
-function RailBar() {
+function RailBar({ target, settings }: { target: string; settings: boolean }) {
   const t = appMessages.useT();
   const click = useLinkClick();
   return (
     <IconRail label={t('navRail')} className="app-rail">
-      <a href="/" className="app-rail-mark" aria-label={t('brand')} onClick={click('/')}><DozorMark size={28} /></a>
+      {settings ? <Back target={target} layout="rail" /> :
+        <a href="/" className="app-rail-mark" aria-label={t('brand')} onClick={click('/')}><DozorMark size={28} /></a>}
       <NavGroup layout="rail" />
       <div className="app-rail-bottom"><ProfileMenu /></div>
     </IconRail>
@@ -152,6 +183,8 @@ export function Shell() {
   const router = useRouter();
   const title = usePageTitle();
   const [drawer, setDrawer] = useState(false);
+  const [sections, setSections] = useState(false);
+  const closeDrawer = () => { setDrawer(false); setSections(false); };
   const [palette, setPalette] = useState(false);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
 
@@ -174,6 +207,7 @@ export function Shell() {
   };
   const scopeKey = JSON.stringify(parts);
   const [ready, setReady] = useState<{ key: string; parts: ScopeParts }>({ key: scopeKey, parts });
+  const targetPath = useSettingsReturn(model.settingsMode, JSON.stringify([parts.user, parts.company, parts.env]), ready.key === scopeKey);
   const [gateError, setGateError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
   const [slow, setSlow] = useState(false);
@@ -219,10 +253,10 @@ export function Shell() {
   }, [router, registry, ready, scopeKey, authenticated, attempt]);
   // A choice made inside the drawer ends with the drawer closed (the page behind it is being replaced).
   useEffect(() => {
-    setDrawer(false);
+    closeDrawer();
   }, [scopeKey]);
   useEffect(() => {
-    if (layout !== 'narrow') setDrawer(false);
+    if (layout !== 'narrow') closeDrawer();
   }, [layout]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -270,12 +304,12 @@ export function Shell() {
     <PaletteContext value={paletteApi}>
       <ShellSlotContext value={slotValue}>
         <div className={`app-shell app-shell-${layout}`}>
-          {layout === 'wide' && <WideSidebar />}
-          {layout === 'rail' && <RailBar />}
+          {layout === 'wide' && <WideSidebar target={targetPath} />}
+          {layout === 'rail' && <RailBar target={targetPath} settings={model.settingsMode} />}
           <div className="app-column">
             {layout === 'narrow' && (
               <TopBar
-                leading={
+                leading={model.settingsMode ? <Back target={targetPath} layout="narrow" /> :
                   <IconButton
                     variant="ghost"
                     className="app-burger"
@@ -295,21 +329,24 @@ export function Shell() {
           {layout === 'narrow' && (
             <Drawer
               open={drawer}
-              onClose={() => { setDrawer(false); }}
+              onClose={closeDrawer}
               side="left"
-              title={<Brand label={t('brand')} large onNavigate={() => { setDrawer(false); }} />}
+              title={sections ? t('settingsHeading') : <Brand label={t('brand')} large onNavigate={closeDrawer} />}
               closeLabel={t('closeMenu')}
               className="app-drawer"
             >
-              <Switcher />
-              <nav aria-label={model.settingsMode ? t('navSettings') : t('navProduct')} className="app-drawer-nav">
-                <NavGroup layout="drawer" onNavigate={() => { setDrawer(false); }} />
+              {!sections && <Switcher />}
+              <nav aria-label={sections ? t('navSettings') : t('navProduct')} className="app-drawer-nav">
+                {sections && <SidebarItem autoFocus touch label={tShell('back')} icon={<ArrowLeft size={20} aria-hidden="true" />} onClick={closeDrawer} />}
+                <NavGroup layout="drawer" sections={sections} openSections={() => { setSections(true); }} onNavigate={closeDrawer} />
               </nav>
-              <div className="app-side-bottom">
-                <OnCall />
-                <ProfileLink touch onNavigate={() => { setDrawer(false); }} />
-                <PreferenceButtons />
-              </div>
+              {!sections && (
+                <div className="app-side-bottom">
+                  <OnCall />
+                  <ProfileLink touch onNavigate={closeDrawer} />
+                  <PreferenceButtons />
+                </div>
+              )}
             </Drawer>
           )}
         </div>

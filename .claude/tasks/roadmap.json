@@ -20153,7 +20153,7 @@
         "apps/status/src/pages/index.astro",
         "apps/status/src/i18n/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the root explains what the address is and links to dozor.run",
         "the answer does not reveal the list of pages",
@@ -20163,8 +20163,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2027-01-01T15:49:21.325Z"
     },
     {
       "id": "T-528",
@@ -20354,7 +20354,7 @@
         "apps/site/src/components/SiteFooter.astro",
         "apps/site/src/i18n/i18n.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every docs page links to both legal pages in its language",
         "built-site test checks the links resolve on dozor.run"
@@ -20363,8 +20363,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2027-01-01T15:49:21.149Z"
     },
     {
       "id": "T-535",

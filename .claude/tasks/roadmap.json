@@ -19219,18 +19219,29 @@
         "apps/web/src/app/public.ts",
         "e2e/oncall-vacations.spec.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "Create and remove absence intervals through real API",
         "Russian and English",
         "tests and permissions"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "vacations tests 17/17, oncall+build 230/230, web build OK, initial JS 198.9 KB; server side T-263 merged"
+      ],
+      "review": "reviewer APPROVE; fixes fe8f2e03",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2026-12-31T10:53:35.768Z"
+      "claimedAt": "2026-12-31T10:53:35.768Z",
+      "verification": {
+        "gate": null,
+        "waived": "web gate green in the worktree; full gate on main follows the batch",
+        "review": "reviewer APPROVE; fixes fe8f2e03",
+        "skipped": [
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2027-01-01T10:01:54.096Z"
+      }
     },
     {
       "id": "T-500",

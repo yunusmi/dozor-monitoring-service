@@ -2,6 +2,7 @@
 import { Cube } from '@phosphor-icons/react/dist/ssr/Cube';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { demoLoaders } from '../demo';
 import { featureLoaders } from '../discover';
 import { defineFeature } from '../features/contract';
 import { loadFeatures, type FeatureRegistry, type RegisteredNav } from '../features/registry';
@@ -38,8 +39,8 @@ beforeAll(async () => {
   real = await loadFeatures(featureLoaders, { strict: true, appBundle: appMessages });
 });
 
-function label(entry: RegisteredNav, locale: Locale): string {
-  const bundle = real.bundles.get(entry.label.ns);
+function label(entry: RegisteredNav, locale: Locale, registry: FeatureRegistry = real): string {
+  const bundle = registry.bundles.get(entry.label.ns);
   const text = bundle?.[locale][entry.label.key];
   if (typeof text !== 'string') throw new Error(`no ${locale} text for ${entry.label.ns}.${entry.label.key}`);
   return text;
@@ -195,6 +196,45 @@ describe('the menu of the handoff on the real features', () => {
     expect(profileTarget(real, signedIn('viewer'))).toBe('/profile');
     expect(profileTarget(real, { status: 'signed-out' })).toBeNull();
     expect(profileTarget({ routes: [] }, signedIn('owner'))).toBeNull();
+  });
+});
+
+// T-541: the public demo showed "Настройки" twice (the stub feature of app/demo/features/sections had its own entry next to the one the
+// shell adds). The demo registry is built as app/demo/static.tsx builds it: the real features plus the demo pages as optional loaders.
+describe('the menu of the public demo (real features + demo feature set)', () => {
+  let demo: FeatureRegistry;
+  beforeAll(async () => {
+    demo = await loadFeatures(featureLoaders, { strict: true, appBundle: appMessages, optionalLoaders: demoLoaders });
+  });
+
+  const SETTINGS_LABEL = { ru: 'Настройки', en: 'Settings' } as const;
+  const EXPECTED = { ru: [APP_MENU_RU, SETTINGS_MENU_RU], en: [APP_MENU_EN, SETTINGS_MENU_EN] } as const;
+
+  for (const locale of ['ru', 'en'] as const) {
+    it(`exactly one "${SETTINGS_LABEL[locale]}", in the real panel and in the demo (${locale})`, () => {
+      for (const [name, registry] of [['real', real], ['demo', demo]] as const) {
+        const model = buildNavModel(registry, signedIn('owner'), '/');
+        const product = model.product.map((e) => label(e, locale, registry));
+        const settings = model.settings.map((e) => label(e, locale, registry));
+        expect(product.filter((l) => l === SETTINGS_LABEL[locale]), name).toHaveLength(1);
+        expect(model.product.filter((e) => e.id === SETTINGS_ENTRY_ID), name).toHaveLength(1);
+        // the demo shows the menu of the handoff, the same as the panel
+        expect({ name, product, settings }).toEqual({ name, product: EXPECTED[locale][0], settings: EXPECTED[locale][1] });
+      }
+    });
+  }
+
+  it('no feature of the demo set brings a "Настройки" entry of its own (the shell adds the only one)', () => {
+    const labels = demo.navigation.flatMap((e) => [label(e, 'ru', demo), label(e, 'en', demo)]);
+    expect(labels.filter((l) => l === SETTINGS_LABEL.ru || l === SETTINGS_LABEL.en)).toEqual([]);
+    expect(new Set(demo.navigation.map((e) => e.id)).size).toBe(demo.navigation.length);
+  });
+
+  it('the demo pages give way to the real features of the same id, so every entry comes from a real feature', () => {
+    const demoIds = Object.keys(demoLoaders).map((path) => /\/features\/([^/]+)\/feature\.ts$/.exec(path)?.[1]);
+    expect(demoIds.length).toBeGreaterThan(0);
+    for (const id of demoIds) expect(real.features.some((f) => f.id === id), String(id)).toBe(true);
+    expect(demo.navigation.map((e) => e.id).sort()).toEqual(real.navigation.map((e) => e.id).sort());
   });
 });
 

@@ -32,7 +32,7 @@ export interface MailContent {
   readonly sender?: string | null | undefined;
   readonly badge?: { readonly text: string; readonly tone: MailTone } | null | undefined;
   readonly heading?: string | null | undefined;
-  /** What happened: one paragraph per item. */
+  /** What happened: one paragraph per item; a line break inside an item stays one (<br>). */
   readonly lead?: readonly string[] | undefined;
   /** HTML the caller made safe (a sanitised tenant template), after the lead. */
   readonly bodyHtml?: string | null | undefined;

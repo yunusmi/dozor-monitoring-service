@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { BRAND_FOOTER_PATH, BRAND_HEADER_PATH, type MailContent, mailHref, mailText, renderMail } from './index.ts';
+import { BRAND_FOOTER_PATH, BRAND_HEADER_PATH, type MailContent, mailHref, mailText, renderMail, textParts } from './index.ts';
 
 const ORIGIN = 'https://app.dozor.run';
 const HOSTILE = '<img src=x onerror=alert(1)>&"\'';
@@ -143,6 +143,25 @@ describe('renderMail: the layout of mails/', () => {
     const html = renderMail(DOWN.ru, { origin: ORIGIN }) ?? '';
     expect(renderMail(DOWN.ru, { origin: ORIGIN, maxBytes: Buffer.byteLength(html) })).toBe(html);
     expect(renderMail(DOWN.ru, { origin: ORIGIN, maxBytes: Buffer.byteLength(html) - 1 })).toBeNull();
+  });
+});
+
+describe('textParts', () => {
+  it('one block of `Label: value` lines is facts; anything else stays paragraphs with their line breaks', () => {
+    expect(textParts('Расписание: Backend\nСмена: 2 января 10:00')).toEqual({
+      lead: [],
+      facts: [
+        { label: 'Расписание', value: 'Backend' },
+        { label: 'Смена', value: '2 января 10:00' },
+      ],
+    });
+    expect(textParts('Сводка\nSSL: в норме\n\nАлерты: 3')).toEqual({ lead: ['Сводка\nSSL: в норме', 'Алерты: 3'], facts: [] });
+    expect(textParts('Ссылка: https://x.test/a')).toEqual({ lead: ['Ссылка: https://x.test/a'], facts: [] });
+    expect(textParts('Одно предложение без двоеточия.')).toEqual({ lead: ['Одно предложение без двоеточия.'], facts: [] });
+    // a paragraph keeps its line breaks in the HTML (escaped, <br>) and in the text
+    const content: MailContent = { subject: 's', lead: [`a ${HOSTILE}\r\nb`] };
+    expect(renderMail(content, { origin: ORIGIN })).toContain(`>a ${HOSTILE_ESCAPED}<br>b</p>`);
+    expect(mailText(content)).toBe(`a ${HOSTILE}\nb`);
   });
 });
 

@@ -41,7 +41,7 @@ import { type EngineParams, INTERIM_ENGINE_PARAMS } from './params.ts';
 import { type AlertRules, type CheckColumns, clampQuorum, cooldownsMs, effectiveColumns, RULE_BOUNDS } from './alert-rules.ts';
 import type { RealtimeStamp } from './realtime.ts';
 import { RulesCache, type RulesCacheOptions, type RulesLookup } from './rules-cache.ts';
-import { agentOf, expectedLocations, heartbeatRound, roundDeadline, trimHistory } from './rounds.ts';
+import { agentOf, ALL_CLOUD_LOCATIONS, expectedLocations, heartbeatRound, roundDeadline, trimHistory, withWorkingLocations } from './rounds.ts';
 import {
   type CheckRow,
   type Cursor,
@@ -63,6 +63,11 @@ export interface EngineOptions {
   readonly settleLimit?: number;
   /** The cache of the alert rules (rules-cache.ts): TTL and size. */
   readonly rulesCache?: RulesCacheOptions;
+  /**
+   * The cloud locations of the installation that have a probe (config.ts CLOUD_LOCATIONS, T-546). A round never waits for another one:
+   * it is not expected in a new round and not waited for in a stored one (rounds.ts). Absent: every known region (before T-546).
+   */
+  readonly cloudLocations?: readonly string[];
 }
 
 /** What one call did (for logs and tests). */
@@ -94,6 +99,7 @@ export class IncidentEngine {
   /** Heartbeat checks already reported as having no valid grace (once per check and process). */
   readonly #graceless = new Set<string>();
   readonly #rules: RulesCache;
+  readonly #working: ReadonlySet<string>;
 
   constructor(options: EngineOptions = {}) {
     this.#params = options.params ?? INTERIM_ENGINE_PARAMS;
@@ -102,6 +108,8 @@ export class IncidentEngine {
     this.#historyLimit = Math.min(options.historyLimit ?? 200, MAX_ROUNDS);
     this.#settleLimit = options.settleLimit ?? 20;
     this.#rules = new RulesCache(options.rulesCache);
+    const working = options.cloudLocations;
+    this.#working = working === undefined ? ALL_CLOUD_LOCATIONS : new Set(working.filter((location) => ALL_CLOUD_LOCATIONS.has(location)));
   }
 
   /**
@@ -140,7 +148,7 @@ export class IncidentEngine {
     }
     const agents = check.runFrom.map(agentOf).filter((id): id is string => id !== null);
     const offline = agents.length === 0 ? new Set<string>() : await new IncidentStore(scope.query, scope.orgId, this.#newId).offlineAgents(agents);
-    const expected = expectedLocations(check.runFrom, offline);
+    const expected = expectedLocations(check.runFrom, offline, this.#working);
     if (expected.length === 0) return null;
     const deadlineAt = roundDeadline(result.roundAt, check.intervalS, check.timeoutMs, this.#params.roundSlackMs);
     return { at: result.roundAt, deadlineAt, expected, trustedUntil };
@@ -197,7 +205,7 @@ export class IncidentEngine {
         } else if (roundExists !== true) await store.createRound(check.id, result.envId, result.roundAt, plan.deadlineAt, plan.expected);
       } else if (roundExists !== true) {
         const agents = check.runFrom.map(agentOf).filter((id): id is string => id !== null);
-        const expected = expectedLocations(check.runFrom, await store.offlineAgents(agents));
+        const expected = expectedLocations(check.runFrom, await store.offlineAgents(agents), this.#working);
         if (expected.length > 0) {
           const deadline = roundDeadline(result.roundAt, check.intervalS, check.timeoutMs, this.#params.roundSlackMs);
           await store.createRound(check.id, result.envId, result.roundAt, deadline, expected);
@@ -224,15 +232,17 @@ export class IncidentEngine {
     // largest flap, or the check's own) without a cached entry, and cut after. Rules changed to a longer window than was read, with a
     // full read: the history is read again with the right limit (one statement more, only right after such a change).
     const ticket = this.#rules.begin(store.orgId, envId);
-    const read = ticket.entry === undefined ? this.#historyReadOf(stored) : this.#historyLimitOf(applyAlertRules(stored, this.#params, ticket.entry.rules).check);
+    const read =
+      ticket.entry === undefined ? this.#historyReadOf(stored) : this.#historyLimitOf(applyAlertRules(stored, this.#params, ticket.entry.rules, this.#working).check);
     const load = await store.settleLoad(stored.id, envId, this.#settleLimit, read, ticket.known);
     const { check, params, version } = this.#withRules(store, stored, envId, this.#rules.finish(ticket, load.rules));
     const limit = this.#historyLimitOf(check);
     const firstAt = load.undecided[0]?.at;
-    const history =
+    const history = this.#judgedAsWorking(
       limit > read && load.history.length >= read && firstAt !== undefined
         ? await store.history(check.id, envId, firstAt, limit)
-        : load.history.slice(-limit);
+        : load.history.slice(-limit),
+    );
     let first = true;
     for (const round of load.undecided) {
       const preload = first ? { history, ...(cursor === undefined ? {} : { cursor }) } : {};
@@ -241,6 +251,11 @@ export class IncidentEngine {
       if (status === 'pending') break;
     }
     return report;
+  }
+
+  /** Stored rounds as they are judged: an undecided one never waits for a cloud location without a probe (rounds.ts, T-546). */
+  #judgedAsWorking(rounds: readonly Round[]): Round[] {
+    return rounds.map((round) => withWorkingLocations(round, this.#working));
   }
 
   /** How many rounds the flapping window of the check reads back at most. */
@@ -268,7 +283,7 @@ export class IncidentEngine {
         field: problem.field,
       });
     }
-    const applied = applyAlertRules(stored, this.#params, rules);
+    const applied = applyAlertRules(stored, this.#params, rules, this.#working);
     // The warnings of a check are given once per check and rules version (a change of the rules re-arms them, review M3).
     const key = `${store.orgId}/${stored.id}/${envId}`;
     if (applied.clamped && this.#clampedWarned.get(key) !== version) {
@@ -314,7 +329,7 @@ export class IncidentEngine {
       // A round left undecided behind the cursor (a newer one was decided while it waited). Once its deadline has passed it is judged
       // as it stands, as the window of the newer rounds already counted it, so it keeps that place and the sweep stops finding it.
       if (now >= target.deadlineAt) {
-        const round = (await store.history(check.id, envId, target.at, 1))[0];
+        const round = this.#judgedAsWorking(await store.history(check.id, envId, target.at, 1))[0];
         const judged = round === undefined || round.at !== target.at ? null : judgeRound(round, now, quorum);
         await store.storeVerdict(check.id, envId, target.at, judged?.status === 'judged' ? judged.verdict : 'blind');
       }
@@ -324,7 +339,7 @@ export class IncidentEngine {
     const flap = { n: check.flapN, m: check.flapM, window: p.flapWindow };
     const needed = Math.max(flap.n, flap.m);
     const limit = this.#historyLimitOf(check);
-    const read = preload.history ?? (await store.history(check.id, envId, target.at, limit));
+    const read = preload.history ?? this.#judgedAsWorking(await store.history(check.id, envId, target.at, limit));
     const history = trimHistory(read, needed, limit);
     // A round that still waits for a location decides nothing: nothing else is read for it.
     const current = history[history.length - 1];
@@ -614,9 +629,11 @@ export function applyAlertRules<C extends CheckColumns & Pick<CheckRow, 'kind' |
   check: C,
   params: EngineParams,
   rules: AlertRules,
+  working: ReadonlySet<string> = ALL_CLOUD_LOCATIONS,
 ): { check: C; params: EngineParams; clamped: boolean } {
   const { quorumFromRules, ...columns } = effectiveColumns(check, rules, params.rules.checkColumns);
-  const quorum = clampQuorum({ ...columns, quorumFromRules }, check.minLocations, countedLocations(check, params), params.rules.quorumAboveLocations);
+  const counted = countedLocations(check, params, working);
+  const quorum = clampQuorum({ ...columns, quorumFromRules }, check.minLocations, counted, params.rules.quorumAboveLocations);
   return {
     check: { ...check, ...columns, minLocations: quorum.minLocations },
     params: { ...params, repeat: { ...params.repeat, cooldownMs: cooldownsMs(rules, params.rules.zeroCooldownMs) } },
@@ -628,11 +645,17 @@ export function applyAlertRules<C extends CheckColumns & Pick<CheckRow, 'kind' |
  * The locations a check's quorum is counted over, from its configuration (core quorum.ts `selected`, as selectedLocations reads a
  * round): cloud locations alone when there are agents too (agents confirm alone, Q-41), unless agents count as locations. null: no
  * quorum (no cloud location: an agent-only check or a heartbeat, core confirms with any one agent whatever min_locations says).
+ * A cloud location outside `working` (no probe, T-546) is never expected, so it is not counted.
  */
-export function countedLocations(check: Pick<CheckRow, 'kind' | 'runFrom'>, params: Pick<EngineParams, 'quorum'>): number | null {
+export function countedLocations(
+  check: Pick<CheckRow, 'kind' | 'runFrom'>,
+  params: Pick<EngineParams, 'quorum'>,
+  working: ReadonlySet<string> = ALL_CLOUD_LOCATIONS,
+): number | null {
   if (check.kind === 'heartbeat') return null;
   const agents = check.runFrom.filter((location) => agentOf(location) !== null).length;
-  const clouds = check.runFrom.length - agents;
+  // Entries that are neither an agent nor a known region are counted as before; a known region only while it has a probe.
+  const clouds = check.runFrom.filter((location) => agentOf(location) === null && (!ALL_CLOUD_LOCATIONS.has(location) || working.has(location))).length;
   if (clouds === 0) return null;
   return params.quorum.agentWithClouds === 'counts_as_location' ? clouds + agents : clouds;
 }

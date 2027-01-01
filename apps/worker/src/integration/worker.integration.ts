@@ -6,6 +6,7 @@ import { parseKeyring } from '@dozor/crypto/keyring';
 import { Secret } from '@dozor/crypto/redact';
 import { uuidv7 } from '@dozor/database/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runQueue } from '../amqp/topology.ts';
 import { loadConfig } from '../config.ts';
 import { RunCapacityError } from '../jobs/consumer.ts';
 import { INTERIM_AGENT_OFFLINE_PARAMS } from '../agents/params.ts';
@@ -22,6 +23,7 @@ import {
   type Company,
   createCompany,
   DATABASE,
+  PG_PORT,
   dueOf,
   purgeQueues,
   REDIS_URL,
@@ -30,6 +32,7 @@ import {
   type System,
   systemDatabase,
   waitFor,
+  withAmqp,
 } from './support.ts';
 
 const KEY = `k1:active:${randomBytes(32).toString('base64')}`;
@@ -66,8 +69,8 @@ beforeEach(async () => {
 });
 
 const env = (over: Record<string, string> = {}) => ({
-  DATABASE_URL: `postgresql://dozor_app:dev-only-app@127.0.0.1:54329/${DATABASE}`,
-  DATABASE_SYSTEM_URL: `postgresql://dozor_system:dev-only-system@127.0.0.1:54329/${DATABASE}`,
+  DATABASE_URL: `postgresql://dozor_app:dev-only-app@127.0.0.1:${PG_PORT}/${DATABASE}`,
+  DATABASE_SYSTEM_URL: `postgresql://dozor_system:dev-only-system@127.0.0.1:${PG_PORT}/${DATABASE}`,
   AMQP_URL,
   REDIS_URL,
   ENCRYPTION_KEY: KEY,
@@ -233,6 +236,53 @@ describe('startWorker wiring (T-191)', () => {
       await worker.close(1_000);
     }
     expect(runner.closed()).toBe(1);
+  });
+});
+
+describe('working cloud locations wiring (T-546, DZ-30)', () => {
+  it('WORKER_LOCATIONS=fra, CLOUD_LOCATIONS unset: a fra+hel check runs only from fra, its round expects only fra, and the derived list is said', async () => {
+    const warnings: { event: string; fields: Readonly<Record<string, unknown>> }[] = [];
+    const logger: Logger = { ...silentLogger, warn: (event, fields = {}) => void warnings.push({ event, fields }) };
+    const ok = { outcome: 'ok' as const, latencyMs: 5, status: 200, error: null, payload: null };
+    const c = await createCompany(app, 1, ['fra', 'hel']);
+    const check = c.checkIds[0]!;
+    await app.tenant(c.orgId, async ({ query }) => {
+      await query("INSERT INTO check_due (org_id, check_id, due_at) VALUES ($1, $2, date_trunc('milliseconds', now()))", [c.orgId, check]);
+    });
+    const worker = await startWorker(loadConfig(env({ WORKER_LOCATIONS: 'fra', WORKER_SCHEDULER: 'on', CLOUD_LOCATIONS: '' })), {
+      logger,
+      runner: inProcessRunner(() => Promise.resolve(ok)),
+      runnerThreads: 4,
+      redisPrefix: redisPrefix(),
+      tickMs: 100,
+    });
+    let expected: unknown[] = [];
+    try {
+      await waitFor(
+        async () => {
+          const rows = await app.tenant(c.orgId, async ({ query }) => query('SELECT expected, verdict FROM check_rounds WHERE check_id = $1', [check]));
+          expected = rows.map((row) => (row['expected'] as { location: string }[]).map((e) => e.location));
+          return rows.length > 0 && rows[0]?.['verdict'] !== null;
+        },
+        20_000,
+        'the decided round of the check',
+      );
+    } finally {
+      await worker.close(1_000);
+    }
+    // The engine of the worker was given ['fra']: the round is decided by fra alone, at once.
+    expect(expected).toEqual([['fra']]);
+    // The scheduler of the worker was given ['fra']: no run for hel.
+    const helRuns = await withAmqp(async (model) => {
+      const channel = await model.createChannel();
+      const { messageCount } = await channel.checkQueue(runQueue('hel'));
+      await channel.close();
+      return messageCount;
+    });
+    expect(helRuns).toBe(0);
+    const derived = warnings.filter((w) => w.event === 'worker.cloud_locations_derived');
+    expect(derived).toHaveLength(1);
+    expect(derived[0]?.fields).toMatchObject({ cloudLocations: ['fra'], from: 'worker_locations' });
   });
 });
 

@@ -20388,20 +20388,23 @@
       "model": "sonnet",
       "deps": [
         "T-510",
-        "T-535",
-        "T-501"
+        "T-535"
       ],
       "owns": [
         "packages/ui/src/loader/**",
-        "packages/ui/package.json",
         "apps/web/index.html",
-        "apps/web/src/main.tsx",
         "apps/site/src/layouts/Base.astro",
         "apps/status/src/layouts/Base.astro",
         "apps/status/src/middleware.ts",
-        "apps/site/src/components/Landing.astro"
+        "apps/site/src/components/Landing.astro",
+        "apps/web/src/app/build/csp.ts",
+        "apps/web/src/app/build/build.test.ts",
+        "apps/status/src/pages/**/index.astro",
+        "apps/status/src/lib/loader.ts",
+        "apps/status/src/lib/loader.test.ts",
+        "apps/site/src/i18n/i18n.test.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the addresses, captions and durations match the table in LOADER.md, ru and en",
         "once per visit",
@@ -20419,8 +20422,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2027-01-01T11:17:38.495Z"
     },
     {
       "id": "T-538",

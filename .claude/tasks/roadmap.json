@@ -20337,7 +20337,9 @@
       "title": "[DZ-24] Tone: Dozor sends an alert to the person on call instead of waking somebody (panel, apps, README)",
       "agent": "frontend",
       "model": "sonnet",
-      "deps": [],
+      "deps": [
+        "T-501"
+      ],
       "owns": [
         "apps/web/src/features/policies/messages.ts",
         "apps/web/src/features/maintenance/messages.ts",
@@ -20372,7 +20374,8 @@
       "model": "sonnet",
       "deps": [
         "T-510",
-        "T-535"
+        "T-535",
+        "T-501"
       ],
       "owns": [
         "packages/ui/src/loader/**",
@@ -20450,14 +20453,16 @@
       "agent": "frontend",
       "model": "sonnet",
       "deps": [
-        "T-536"
+        "T-536",
+        "T-501"
       ],
       "owns": [
         "packages/ui/src/error-page/**",
         "packages/ui/package.json",
         "apps/web/src/features/states/**",
         "apps/web/src/app/router/**",
-        "apps/web/src/main.tsx"
+        "apps/web/src/main.tsx",
+        "apps/web/src/features/auth/**"
       ],
       "status": "TODO",
       "acceptance": [
@@ -20466,7 +20471,13 @@
         "503 retries by itself, 429 counts down from Retry-After, offline opens on the online event",
         "a chunk that fails to load after a release reloads once and then shows the update page, never a loop",
         "unsaved forms are not lost",
-        "reduced motion and keyboard focus checked"
+        "reduced motion and keyboard focus checked",
+        "texts word for word from ERRORS.md (ru and en), including the 404 variant for an incident (To incidents) and 410 for used or expired invite, reset and subscription links; an old reset link offers Request a new one",
+        "401 in the middle of work returns to the same address through safeNextPath; maintenance shows the planned end time",
+        "503 checks every 10 s, after five failures every 30 s; the phrase that checks and alerts run separately appears only on 500 in the panel",
+        "inside the panel the menu stays and the page takes the screen; without a session the page is full screen; no loader before an error page; no error details, stack or server addresses",
+        "the heading gets focus, the picture is aria-hidden, the countdown is announced once, the tab title names the reason (Страница не найдена · Dozor)",
+        "the shared part in packages/ui/src/error-page has no router or fetch dependency (T-540 builds the static pages from it); danger and warning tokens are reused, no second set (T-512)"
       ],
       "evidence": [],
       "review": null,
@@ -20502,7 +20513,13 @@
         "API, ws, agent, heartbeat and get.dozor.run answers do not change",
         "both nginx and Caddy are covered",
         "a customer domain with branding off shows no Dozor mark",
-        "smoke checks for the codes are added"
+        "smoke checks for the codes are added",
+        "static pages: 404 and 429 for the site and docs, 502/503/504 for every host; self-contained HTML built from packages/ui/src/error-page (no hand-kept copies), inline styles, no scripts or external files, CSP default-src none plus style-src unsafe-inline",
+        "language by /en/ in the path, otherwise Accept-Language; 503 refreshes with meta refresh 10; Cache-Control no-store on 5xx; noindex on all",
+        "the nginx error interception applies only to HTML pages; API, /ws, /agent, heartbeat and get.dozor.run answers compared before and after",
+        "status page 404 variants: a foreign status address (What is Dozor) and an unknown path on a customer domain (To service status); the status.dozor.run root is left to T-527",
+        "the web server 5xx page on a customer domain has no Dozor logo or line (the server does not know the T-538 switch)",
+        "shows locally the code and the look of: an unknown address on every site, a stopped application, a 429; live server config changes and deploy only with the owner yes (infra-nginx goes through server-infra)"
       ],
       "evidence": [],
       "review": null,

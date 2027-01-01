@@ -1,11 +1,16 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderApp, snapshotWithRole, takeUnexpectedErrors } from '../../app/test/helpers';
+import { ApiError, NetworkError } from '../../app/api/errors';
+import { defineFeature } from '../../app/features/contract';
+import { defineMessages } from '../../app/i18n/messages';
+import { fixtureLoaders, renderApp, snapshotWithRole, takeUnexpectedErrors } from '../../app/test/helpers';
 import { renderProbe, probeLoaders, type RoleOptions } from '../search/probe.test-utils';
 import { NoticeBanner, OfflineBanner } from './Banners';
-import { ErrorScreen } from './ErrorScreen';
+import { ErrorScreen, kindOfError } from './ErrorScreen';
 import { EMPTY_KINDS, ListEmpty, type EmptyKind } from './ListEmpty';
 import { messages } from './messages';
+import { guardImport, hasUnsavedForm, RELOAD_KEY, RELOAD_WINDOW_MS, reloadOnce, resetReloadState, UpdateRequiredError } from './update';
+import { useAutoRetry } from './useCountdown';
 
 let online = true;
 function setOnline(value: boolean): void {
@@ -134,77 +139,266 @@ describe('X7 empty states: the right next step per role', () => {
   });
 });
 
-describe('X8 error pages', () => {
-  it('not found: the big 404, and the way out leads to the overview; the incident wording leads to the list', async () => {
+describe('X8 error pages (ERRORS.md)', () => {
+  it('404 of an incident: its own words, "К инцидентам" leads to the list, the picture is hidden and the heading has the focus', async () => {
     const app = await renderProbe(<ErrorScreen kind="notFound" entity="incident" backTo="/incidents" />, role('viewer'));
-    expect(await screen.findByRole('heading', { name: 'Такого инцидента нет или у вас нет доступа' })).toBeTruthy();
-    expect(screen.getByText('404')).toBeTruthy();
-    expect(screen.getByText('Возможно, он в другом окружении или компании.')).toBeTruthy();
+    const heading = await screen.findByRole('heading', { level: 2, name: 'Такого инцидента нет' });
+    expect(screen.getByText('Возможно, он в другом окружении или компании, или у вас нет к нему доступа')).toBeTruthy();
+    expect(screen.getByText('Ошибка 404')).toBeTruthy();
+    expect(document.querySelector('.dze-art')?.getAttribute('aria-hidden')).toBe('true');
+    await waitFor(() => { expect(document.activeElement).toBe(heading); });
+    await waitFor(() => { expect(document.title).toBe('Инцидент не найден · Dozor'); });
+    expect(screen.getByRole('button', { name: 'Назад' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'К инцидентам' }));
     await waitFor(() => { expect(path(app)).toBe('/incidents'); });
-    cleanup();
-    await renderProbe(<ErrorScreen kind="notFound" />, role('viewer'));
-    expect((await screen.findByText('404')).querySelector('svg')).toBeTruthy();
-    expect(await screen.findByRole('heading', { name: 'Такой страницы нет' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'На главную' })).toBeTruthy();
   });
 
-  it('forbidden: says why and offers no retry (repeating does not help)', async () => {
-    await renderProbe(<ErrorScreen kind="forbidden" />, role('viewer'));
+  it('403: says why, leads home or back, no retry (repeating does not help)', async () => {
+    const app = await renderProbe(<ErrorScreen kind="forbidden" />, role('viewer'));
     expect(await screen.findByRole('heading', { name: 'Нет доступа' })).toBeTruthy();
+    expect(screen.getByText('Эту страницу открывают с другой ролью. Попросите доступ у администратора компании')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'На главную' }));
+    await waitFor(() => { expect(path(app)).toBe('/'); });
   });
 
-  it('server error: the retry runs the caller\'s retry', async () => {
+  it('500: the retry runs the caller\'s retry; the phrase about checks and alerts is here, with a way to write to us; red bars', async () => {
     const retry = vi.fn();
     await renderProbe(<ErrorScreen kind="server" onRetry={retry} />, role('viewer'));
-    expect(await screen.findByRole('heading', { name: 'Dozor не отвечает' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Что-то сломалось у нас' })).toBeTruthy();
+    expect(screen.getByText('Вы ни при чём. Проверки и алерты работают отдельно от этой страницы. Попробуйте ещё раз')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Написать нам' }).getAttribute('href')).toBe('mailto:contact@dozor.run');
+    expect(document.querySelector('.dze')?.getAttribute('data-tone')).toBe('bad');
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it('offline: retry without a network only says so; when the link returns it is announced and the retry works', async () => {
+  it('a failure is read by its kind: 429 waits, 502-504 check by themselves, no network is the offline page; no details are shown', async () => {
+    const limited = new ApiError({ code: 'rate_limited', status: 429, message: 'secret detail', headers: new Headers({ 'retry-after': '20' }) });
+    await renderProbe(<ErrorScreen kind="server" error={limited} onRetry={() => undefined} />, role('viewer'));
+    expect(await screen.findByRole('heading', { name: 'Слишком много запросов' })).toBeTruthy();
+    expect(screen.getByText('Мы ненадолго притормозили. Продолжить можно через 0:20')).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Повторить' }).disabled).toBe(true);
+    expect(document.body.textContent).not.toContain('secret detail');
+    cleanup();
+    await renderProbe(<ErrorScreen kind="server" error={new ApiError({ code: 'unknown_code', status: 503, message: 'upstream 10.0.0.7' })} />, role('viewer'));
+    expect(await screen.findByRole('heading', { name: 'Dozor сейчас не отвечает' })).toBeTruthy();
+    expect(screen.getByText('Скорее всего, это ненадолго. Страница проверит сама через 0:10')).toBeTruthy();
+    // the phrase about checks and alerts stands only on 500: if the whole server is down it would not be true
+    expect(document.body.textContent).not.toContain('Проверки и алерты работают отдельно');
+    expect(document.body.textContent).not.toContain('10.0.0.7');
+    expect(kindOfError(new NetworkError(new Error('x')), false)).toBe('offline');
+    expect(kindOfError(new TypeError('Failed to fetch dynamically imported module: /assets/a.js'), true)).toBe('update');
+    expect(kindOfError(new Error('boom'), true)).toBe('server');
+  });
+
+  it('429: the button turns on once the Retry-After countdown is over; the countdown is announced once', async () => {
+    const retry = vi.fn();
+    await renderProbe(<ErrorScreen kind="rateLimited" retryAfter={2} onRetry={retry} />, role('viewer'));
+    const button = await screen.findByRole('button', { name: 'Повторить' });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => { expect(screen.getAllByRole('status').some((s) => s.textContent === 'Мы ненадолго притормозили. Продолжить можно через 0:02')).toBe(true); });
+    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Повторить' }).disabled).toBe(false); }, { timeout: 4000 });
+    // the live region still says what it said once, not the current count
+    expect(screen.getAllByRole('status').some((s) => s.textContent === 'Мы ненадолго притормозили. Продолжить можно через 0:02')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('offline: retry without a network only says so; the page opens by itself on the online event', async () => {
     const retry = vi.fn();
     online = false;
     await renderProbe(<ErrorScreen kind="offline" onRetry={retry} />, role('viewer'));
-    await screen.findByRole('heading', { name: 'Нет связи' });
-    // the shell shows its own offline banner with its own retry: the one of the screen is meant here
-    const screenBox = (): HTMLElement => document.querySelector<HTMLElement>('.states-empty') ?? document.body;
-    fireEvent.click(within(screenBox()).getByRole('button', { name: 'Повторить' }));
+    await screen.findByRole('heading', { name: 'Нет интернета' });
+    const page = (): HTMLElement => document.querySelector<HTMLElement>('.dze') ?? document.body;
+    fireEvent.click(within(page()).getByRole('button', { name: 'Повторить' }));
     expect(retry).not.toHaveBeenCalled();
     expect(screen.getByText('Связи всё ещё нет')).toBeTruthy();
     setOnline(true);
-    expect(screen.getByText('Связь восстановлена')).toBeTruthy();
-    fireEvent.click(within(screenBox()).getByRole('button', { name: 'Повторить' }));
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it('maintenance: no retry button unless the caller can retry', async () => {
+  it('maintenance shows the planned end and checks by itself; without an end the sentence has no time; yellow bars', async () => {
     const retry = vi.fn();
-    await renderProbe(<ErrorScreen kind="maintenance" />, role('viewer'));
-    expect(await screen.findByRole('heading', { name: 'Плановые работы' })).toBeTruthy();
-    expect(within(screen.getByRole('main')).queryByRole('button')).toBeNull();
-    cleanup();
-    await renderProbe(<ErrorScreen kind="maintenance" onRetry={retry} />, role('viewer'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Повторить' }));
+    const until = new Date(2027, 0, 1, 15, 30);
+    await renderProbe(<ErrorScreen kind="maintenance" until={until} onRetry={retry} />, role('viewer'));
+    expect(await screen.findByText('Панель ненадолго недоступна. Закончим примерно в 15:30, страница откроется сама')).toBeTruthy();
+    expect(document.querySelector('.dze')?.getAttribute('data-tone')).toBe('warn');
+    fireEvent.click(screen.getByRole('button', { name: 'Проверить сейчас' }));
     expect(retry).toHaveBeenCalledTimes(1);
+    cleanup();
+    await renderProbe(<ErrorScreen kind="maintenance" />, role('viewer'));
+    expect(await screen.findByText('Панель ненадолго недоступна. Страница откроется сама')).toBeTruthy();
   });
 
-  it('English wording', async () => {
+  it('401 and 410: sign in again back to this address; an old reset link asks for a new one', async () => {
+    const login = Object.fromEntries(Object.entries(fixtureLoaders).filter(([p]) => p.includes('/login/')));
+    const app = await renderProbe(<ErrorScreen kind="signedOut" />, role('viewer'), { boot: { loaders: { ...probeLoaders, ...login } } });
+    expect(await screen.findByRole('heading', { name: 'Войдите ещё раз' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Войти' }));
+    await waitFor(() => { expect(path(app)).toBe('/login'); });
+    expect(new URLSearchParams(app.app.router.state.location.searchStr).get('next')).toBe('/probe');
+    cleanup();
+    await renderProbe(<ErrorScreen kind="gone" requestNewTo="/forgot-password" />, role('viewer'));
+    expect(await screen.findByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Запросить новую' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Войти' })).toBeNull();
+  });
+
+  it('update: "Обновить страницу" reloads', async () => {
+    const reload = vi.fn();
+    const original = window.location;
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...original, reload } });
+    try {
+      await renderProbe(<ErrorScreen kind="update" />, role('viewer'));
+      expect(await screen.findByRole('heading', { name: 'Вышла новая версия' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Обновить страницу' }));
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(window, 'location', { configurable: true, value: original });
+    }
+  });
+
+  it('English wording and the tab title of the reason', async () => {
     await renderProbe(<ErrorScreen kind="server" onRetry={() => undefined} />, { role: 'viewer', locale: 'en' });
-    expect(await screen.findByRole('heading', { name: 'Dozor is not responding' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Something broke on our side' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.getByText('Error 500')).toBeTruthy();
+    await waitFor(() => { expect(document.title).toBe('Server error · Dozor'); });
   });
 
-  it('the three pages are reachable by address, with a title, even for a signed-in member', async () => {
-    for (const [p, heading, title] of [['/offline', 'Нет связи', 'Нет связи'], ['/down-for-maintenance', 'Плановые работы', 'Плановые работы'], ['/server-error', 'Dozor не отвечает', 'Ошибка сервера']] as const) {
+  it('the three pages are reachable by address on the whole window, with an h1, a title and the language switch', async () => {
+    for (const [p, heading, title] of [['/offline', 'Нет интернета', 'Нет интернета'], ['/down-for-maintenance', 'Плановые работы', 'Плановые работы'], ['/server-error', 'Dozor сейчас не отвечает', 'Dozor не отвечает']] as const) {
       const { unmount } = await renderApp({ path: p, fake: { snapshot: snapshotWithRole('viewer') }, boot: { loaders: probeLoaders } });
       // the page is a lazy chunk loaded on the first visit: on a loaded machine that alone took more than the default 1 s (T-138)
-      expect(await screen.findByRole('heading', { level: 2, name: heading })).toBeTruthy();
-      // the bare layout has no h1 of its own: the page brings one
+      expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeTruthy();
       expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
-      await waitFor(() => { expect(document.title).toContain(title); });
+      expect(document.querySelector('.dze')?.hasAttribute('data-in')).toBe(false);
+      expect(screen.getByRole('button', { name: 'English' })).toBeTruthy();
+      await waitFor(() => { expect(document.title).toBe(`${title} · Dozor`); });
       unmount();
+    }
+  });
+
+  it('maintenance by address reads its planned end from ?until=', async () => {
+    const until = new Date(2027, 0, 1, 15, 30).toISOString();
+    await renderApp({ path: `/down-for-maintenance?until=${encodeURIComponent(until)}`, fake: { signedOut: true }, boot: { loaders: probeLoaders } });
+    expect(await screen.findByText('Панель ненадолго недоступна. Закончим примерно в 15:30, страница откроется сама')).toBeTruthy();
+  });
+
+  it('an unknown address shows 404 to a guest too, on the whole window, not the sign-in form', async () => {
+    const { app } = await renderApp({ path: '/no/such/page', fake: { signedOut: true } });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Такой страницы нет' })).toBeTruthy();
+    expect(app.router.state.location.pathname).toBe('/no/such/page');
+    expect(screen.queryByRole('navigation', { name: 'Основное меню' })).toBeNull();
+    await waitFor(() => { expect(document.title).toBe('Страница не найдена · Dozor'); });
+  });
+});
+
+describe('X8 automatic checks', () => {
+  function Auto({ check }: { check: () => void }) {
+    const { left, checkNow } = useAutoRetry(check);
+    return <button type="button" onClick={checkNow}>{left}</button>;
+  }
+
+  it('503 checks every 10 s, and every 30 s after five failures; "check now" starts the wait again', () => {
+    vi.useFakeTimers();
+    try {
+      const check = vi.fn();
+      render(<Auto check={check} />);
+      for (let i = 1; i <= 5; i += 1) {
+        act(() => { vi.advanceTimersByTime(10_000); });
+        expect(check).toHaveBeenCalledTimes(i);
+      }
+      act(() => { vi.advanceTimersByTime(20_000); });
+      expect(check).toHaveBeenCalledTimes(5);
+      act(() => { vi.advanceTimersByTime(10_000); });
+      expect(check).toHaveBeenCalledTimes(6);
+      fireEvent.click(screen.getByRole('button'));
+      expect(check).toHaveBeenCalledTimes(7);
+      expect(screen.getByRole('button').textContent).toBe('30');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('X8 a new version: reload once, never a loop', () => {
+  const memory = (): Pick<Storage, 'getItem' | 'setItem'> => {
+    const m = new Map<string, string>();
+    return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v); } };
+  };
+  afterEach(() => { resetReloadState(); });
+
+  it('the first missing chunk reloads, the second within the window shows the page', () => {
+    const storage = memory();
+    const reload = vi.fn();
+    expect(reloadOnce({ dirty: false, storage, reload, online: true, now: 1_000 })).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(1);
+    resetReloadState();
+    // after the reload the same file is still missing: no second reload
+    expect(reloadOnce({ dirty: false, storage, reload, online: true, now: 5_000 })).toBe(false);
+    expect(reload).toHaveBeenCalledTimes(1);
+    // a later release may reload again
+    expect(reloadOnce({ dirty: false, storage, reload, online: true, now: 5_000 + RELOAD_WINDOW_MS })).toBe(true);
+  });
+
+  it('never with an unsaved form, without network, or without storage to remember it', () => {
+    const reload = vi.fn();
+    expect(reloadOnce({ dirty: true, storage: memory(), reload, online: true })).toBe(false);
+    expect(reloadOnce({ dirty: false, storage: memory(), reload, online: false })).toBe(false);
+    expect(reloadOnce({ dirty: false, storage: null, reload, online: true })).toBe(false);
+    const broken = { getItem: () => { throw new Error('blocked'); }, setItem: () => undefined };
+    expect(reloadOnce({ dirty: false, storage: broken, reload, online: true })).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('an unsaved form: a leave guard of the router, or a field being typed into', () => {
+    expect(hasUnsavedForm({ _getBlockers: () => [{ enableBeforeUnload: () => true }] })).toBe(true);
+    expect(hasUnsavedForm({ _getBlockers: () => [{ enableBeforeUnload: () => false }] })).toBe(false);
+    const input = document.createElement('input');
+    document.body.append(input);
+    input.focus();
+    expect(hasUnsavedForm(null)).toBe(false);
+    input.value = 'draft';
+    expect(hasUnsavedForm(null)).toBe(true);
+    input.remove();
+  });
+
+  it('the route import: a missing chunk becomes the update page when it may not reload; other failures pass', async () => {
+    sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+    const chunk = guardImport(() => Promise.reject(new TypeError('Failed to fetch dynamically imported module: /assets/x.js')), () => false);
+    await expect(chunk()).rejects.toBeInstanceOf(UpdateRequiredError);
+    const other = guardImport(() => Promise.reject(new Error('boom')), () => false);
+    await expect(other()).rejects.toThrow('boom');
+    sessionStorage.removeItem(RELOAD_KEY);
+  });
+
+  it('a screen whose code is gone after a release shows the update page inside the shell', async () => {
+    const goneMessages = defineMessages('gone', { ru: { title: 'Пропало' }, en: { title: 'Gone' } });
+    sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+    try {
+      await renderProbe(null, role('viewer'), {
+        boot: {
+          loaders: {
+            ...probeLoaders,
+            '/src/features/gone/feature.ts': () =>
+              Promise.resolve({
+                default: defineFeature({
+                  id: 'gone',
+                  i18n: [goneMessages],
+                  routes: [{ id: 'gone.page', path: '/gone', access: { kind: 'role', minRole: 'viewer' }, title: goneMessages.ref('title'), component: () => Promise.reject(new TypeError('Failed to fetch dynamically imported module: /assets/gone-1.js')) }],
+                }),
+              }),
+          },
+        },
+        path: '/gone',
+      });
+      expect(await screen.findByRole('heading', { name: 'Вышла новая версия' })).toBeTruthy();
+      expect(screen.getByRole('navigation', { name: 'Основное меню' })).toBeTruthy();
+      await waitFor(() => { expect(document.title).toBe('Вышла новая версия · Dozor'); });
+    } finally {
+      sessionStorage.removeItem(RELOAD_KEY);
     }
   });
 });
@@ -343,8 +537,12 @@ describe('mounted in the app', () => {
   it('the not-found and forbidden pages of the router are the ErrorScreen of X8 (one wording, no second copy)', async () => {
     await renderApp({ width: 1440, path: '/nowhere', fake: { snapshot: snapshotWithRole('owner') } });
     expect(await screen.findByRole('heading', { name: 'Такой страницы нет' })).toBeTruthy();
-    expect(screen.getByText('Адрес неверный или страница переехала.')).toBeTruthy();
+    expect(screen.getByText('Возможно, в адресе опечатка или страница переехала')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'На главную' })).toBeTruthy();
+    // inside the panel: the menu stays and the page has no top row of its own
+    expect(screen.getByRole('navigation', { name: 'Основное меню' })).toBeTruthy();
+    expect(document.querySelector('.dze')?.getAttribute('data-in')).toBe('panel');
+    await waitFor(() => { expect(document.title).toBe('Страница не найдена · Dozor'); });
   });
 
   it('the components are reachable by other features through app/public', async () => {

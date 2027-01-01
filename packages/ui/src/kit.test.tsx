@@ -13,7 +13,7 @@ afterEach(cleanup);
 const SRC = join(process.cwd(), 'src');
 const COMPONENT_DIRS = [
   'avatar', 'banner', 'brand', 'button', 'card', 'checkbox', 'code-block', 'code-input', 'dialog', 'drawer', 'empty-state', 'field', 'input',
-  'kpi-card', 'menu', 'password-meter', 'progress', 'qr-code', 'radio', 'segmented', 'select', 'shell', 'sparkline', 'status-dot', 'table', 'tabs',
+  'kpi-card', 'loader', 'menu', 'password-meter', 'progress', 'qr-code', 'radio', 'segmented', 'select', 'shell', 'sparkline', 'status-dot', 'table', 'tabs',
   'tag', 'textarea', 'timeline-row', 'toast', 'toggle', 'tooltip', 'uptime-bars',
 ];
 const NOT_COMPONENTS = ['internal', 'tokens', 'testing', 'contrast', 'theme'];
@@ -171,7 +171,7 @@ describe('global CSS rules of the handoff', () => {
   });
 
   it('accent is never a large fill: a plain accent background only on marks of a few pixels', () => {
-    const allowed = ['dz-dot-problem', 'dz-bar-down', 'dz-progress-fill', 'dz-meter-seg-on', 'dz-radio', 'dz-rail-dot', 'dz-tl-key', 'dz-spark'];
+    const allowed = ['dz-dot-problem', 'dz-bar-down', 'dz-progress-fill', 'dzl-bars::before', 'dz-meter-seg-on', 'dz-radio', 'dz-rail-dot', 'dz-tl-key', 'dz-spark'];
     for (const f of stylesheets()) {
       const css = readFileSync(join(SRC, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
       for (const m of css.matchAll(/([^{}]+)\{([^{}]*background:\s*var\(--color-accent\)[^{}]*)\}/g)) {
@@ -215,4 +215,9 @@ describe('listeners and side effects are cleaned up', () => {
     unmount();
     expect(document.body.style.overflow).toBe('');
   });
+});
+
+it('the opening progress accent is masked into 4px marks', () => {
+  const css = readFileSync(join(SRC, 'loader/loader.css'), 'utf8');
+  expect(css).toMatch(/\.dzl-bars \{[^}]*mask: repeating-linear-gradient\(90deg, #000 0 4px, transparent 4px 9px\)/);
 });

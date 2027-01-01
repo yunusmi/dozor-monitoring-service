@@ -5,6 +5,12 @@
 //   AMQP_URL             RabbitMQ
 //   REDIS_URL            Redis: run claims
 //   WORKER_LOCATIONS     cloud locations this worker runs, comma separated (fra, hel, msk); empty = no runs
+//   CLOUD_LOCATIONS      (T-546, DZ-30) cloud locations of the whole installation that have a probe, comma separated, or `none` (agents
+//                        only). A round never waits for another location and the scheduler publishes no run for it, so a check that
+//                        still lists one (hel, msk) is judged by the working ones without a change of its data. WORKER_LOCATIONS must be
+//                        inside it. Unset or empty: WORKER_LOCATIONS of this process, or every known region when it runs none (the
+//                        behaviour before T-546). A single-server installation needs nothing; with several workers set the same value
+//                        on every one of them (the round of a check is created by whichever worker stores its first result).
 //   WORKER_SCHEDULER     'on' (default) or 'off'
 //   WORKER_PREFETCH      unacknowledged runs per location, 1..256, default 16 (capped by the runner's threads, see worker.ts)
 //   ENCRYPTION_KEY       the keyring of the API (packages/crypto keyring): the check runner decrypts the secrets a check references,
@@ -146,6 +152,12 @@ export interface WorkerConfig {
   readonly amqpUrl: string;
   readonly redisUrl: string;
   readonly locations: readonly CloudLocation[];
+  /**
+   * CLOUD_LOCATIONS (T-546): the cloud locations of the installation that have a probe. The incident engine never waits for another one
+   * and the scheduler publishes no run for it. loadConfig always sets it; absent is every known region (configurations built before
+   * T-546, what the engine did then).
+   */
+  readonly cloudLocations?: readonly CloudLocation[];
   readonly scheduler: boolean;
   readonly prefetch: number;
   /** null: WORKER_NOTIFIER=off, this process runs no relay and no delivery consumer. */
@@ -318,12 +330,27 @@ function brokerUrl(name: string, value: string | undefined, protocols: readonly 
   return value;
 }
 
-function locations(value: string | undefined): CloudLocation[] {
+function locations(value: string | undefined, name = 'WORKER_LOCATIONS'): CloudLocation[] {
   if (value === undefined || value.trim() === '') return [];
   const list = value.split(',').map((item) => item.trim());
   const unknown = list.filter((item) => !isCloudLocation(item));
-  if (unknown.length > 0) throw new ConfigError(`WORKER_LOCATIONS: unknown location (allowed: ${CLOUD_REGIONS.join(', ')})`);
+  if (unknown.length > 0) throw new ConfigError(`${name}: unknown location (allowed: ${CLOUD_REGIONS.join(', ')})`);
   return [...new Set(list)].filter(isCloudLocation);
+}
+
+/**
+ * CLOUD_LOCATIONS (T-546, DZ-30): the cloud locations of the installation that have a probe. Unset or empty: the locations of this
+ * worker (WORKER_LOCATIONS), or every known region when it runs none (what the engine did before the setting). `none`: no cloud location
+ * works (an installation with agents only). A location this worker runs must be in the list.
+ */
+function cloudLocations(value: string | undefined, runs: readonly CloudLocation[]): CloudLocation[] {
+  const unset = value === undefined || value.trim() === '';
+  const working: readonly CloudLocation[] = unset ? (runs.length > 0 ? runs : CLOUD_REGIONS) : value.trim() === 'none' ? [] : locations(value, 'CLOUD_LOCATIONS');
+  if (runs.some((location) => !working.includes(location))) {
+    throw new ConfigError('WORKER_LOCATIONS: a location this worker runs is not in CLOUD_LOCATIONS');
+  }
+  // The order of the regions, whatever the order of the value.
+  return CLOUD_REGIONS.filter((region) => working.includes(region));
 }
 
 function flag(name: string, value: string | undefined, fallback: boolean): boolean {
@@ -626,6 +653,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): W
     amqpUrl: brokerUrl('AMQP_URL', env['AMQP_URL'], ['amqp:', 'amqps:']),
     redisUrl: brokerUrl('REDIS_URL', env['REDIS_URL'], ['redis:', 'rediss:']),
     locations: runs,
+    cloudLocations: cloudLocations(env['CLOUD_LOCATIONS'], runs),
     scheduler,
     prefetch: integer('WORKER_PREFETCH', env['WORKER_PREFETCH'], 16, 1, 256),
     notifier: null,

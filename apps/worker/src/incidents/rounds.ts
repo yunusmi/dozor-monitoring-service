@@ -8,7 +8,8 @@ import { type ExpectedLocation, heartbeatRoundDeadline, MAX_ROUND_SPAN_MS, type 
 import { CLOUD_REGIONS } from '@dozor/contracts/common';
 import { HEARTBEAT_LOCATION } from '../checks/heartbeat/rules.ts';
 
-const CLOUD: ReadonlySet<string> = new Set(CLOUD_REGIONS);
+/** Every known cloud region: the working locations of an engine that was given none (before T-546). */
+export const ALL_CLOUD_LOCATIONS: ReadonlySet<string> = new Set(CLOUD_REGIONS);
 const AGENT = /^agent:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
 /** The agent id of an agent location, or null. */
@@ -17,19 +18,39 @@ export function agentOf(location: string): string | null {
 }
 
 /**
- * Who is expected to report in a round: every cloud location and every agent the check runs from. An agent that is offline when the
- * round is created is expected as offline (nobody waits for it, whatever it reports is no_data). Unknown entries are skipped.
+ * Who is expected to report in a round: every working cloud location (`working`, CLOUD_LOCATIONS of the installation, T-546) and every
+ * agent the check runs from. A cloud location outside `working` has no probe and is never waited for (DZ-30: a check created with
+ * fra and hel on an installation that runs only fra). An agent that is offline when the round is created is expected as offline
+ * (nobody waits for it, whatever it reports is no_data). Unknown entries are skipped.
  */
-export function expectedLocations(runFrom: readonly string[], offlineAgents: ReadonlySet<string>): ExpectedLocation[] {
+export function expectedLocations(
+  runFrom: readonly string[],
+  offlineAgents: ReadonlySet<string>,
+  working: ReadonlySet<string> = ALL_CLOUD_LOCATIONS,
+): ExpectedLocation[] {
   const out: ExpectedLocation[] = [];
   for (const location of new Set(runFrom)) {
-    if (CLOUD.has(location)) out.push({ location, source: 'cloud', offline: false });
+    if (ALL_CLOUD_LOCATIONS.has(location)) {
+      if (working.has(location)) out.push({ location, source: 'cloud', offline: false });
+    }
     else {
       const agent = agentOf(location);
       if (agent !== null) out.push({ location, source: 'agent', offline: offlineAgents.has(agent) });
     }
   }
   return out;
+}
+
+/**
+ * An undecided stored round as the engine judges it with the working locations (T-546): a cloud location outside `working` is not waited
+ * for, also in a round created before the list changed or by a worker with another list (a location that lost its probe during a
+ * failure). A decided round is read only by its instant and verdict and stays as it is. A round that would keep nobody stays as stored
+ * (it goes blind at its deadline, as before; core refuses a round without an expected location).
+ */
+export function withWorkingLocations(round: Round, working: ReadonlySet<string>): Round {
+  if (round.verdict !== null) return round;
+  const kept = round.expected.filter((e) => e.source !== 'cloud' || working.has(e.location));
+  return kept.length === round.expected.length || kept.length === 0 ? round : { ...round, expected: kept };
 }
 
 /**

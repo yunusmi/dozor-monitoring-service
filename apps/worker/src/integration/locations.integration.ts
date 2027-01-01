@@ -267,7 +267,8 @@ describe('DZ-30: a check of fra and hel on an installation whose only probe is f
       expect(await verdicts(c, check)).toEqual(['fail', 'fail', 'fail', 'ok']);
       expect(await statuses(c)).toEqual(['resolved']);
       expect(await reasons(c)).toEqual(['opened', 'recovery']);
-      expect(await queued('hel')).toBe(0);
+      // Only the run of slot 2, published before the change, is left for hel; none after it.
+      expect(await queued('hel')).toBe(1);
     } finally {
       await both.stop().catch(() => undefined);
       await worker?.stop();

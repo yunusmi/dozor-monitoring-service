@@ -13,7 +13,7 @@ import { createLogger, type Logger, silentLogger } from '../logger.ts';
 import { ResultWriter } from '../results/writer.ts';
 import type { RunResult } from '../runner/runner.ts';
 import { runKey } from '../schedule/slots.ts';
-import { type App, appDatabase, type Company, createCompany, DATABASE, removeAllChecks, type System, systemDatabase } from './support.ts';
+import { type App, appDatabase, type Company, createCompany, DATABASE, PG_PORT, removeAllChecks, type System, systemDatabase } from './support.ts';
 
 interface PgClient {
   connect(): Promise<void>;
@@ -458,7 +458,7 @@ describe('incident engine', () => {
     async function waitForLockWait(): Promise<void> {
       const load = createRequire(join(import.meta.dirname, '..', '..', '..', '..', 'packages', 'database', 'package.json'));
       const { Client } = load('pg') as { Client: new (options: { connectionString: string }) => PgClient };
-      const client = new Client({ connectionString: `postgresql://dozor_app:dev-only-app@127.0.0.1:54329/${DATABASE}` });
+      const client = new Client({ connectionString: `postgresql://dozor_app:dev-only-app@127.0.0.1:${PG_PORT}/${DATABASE}` });
       await client.connect();
       try {
         const until = Date.now() + 15_000;

@@ -1,7 +1,17 @@
 Dozor Agent — установка на узле с доступом к сервису
 
-1. Создайте агента в панели. Сохраните выданный токен в файле dozor-agent.token с правами 0600 и владельцем 65532:65532. Не вставляйте токен в командную строку.
-2. Укажите образ агента вашей сборки по неизменяемому digest и разрешённые сети назначения. Для собственной установки замените адрес панели.
+Создайте агента в панели. Токен не вставляйте в командную строку: его спросит установщик.
+
+Одна команда (Linux; Docker по умолчанию, --build собирает образ из открытого кода, --no-docker ставит службу systemd):
+
+curl -fsSL https://get.dozor.run/agent.sh | sh -s -- --url https://app.dozor.run --name office-1 --allow 10.0.0.0/8
+
+Что делает команда, написано в самом файле: https://get.dozor.run/agent.sh. Повторный запуск обновляет агента, --uninstall удаляет.
+Для собственной установки замените адрес панели. Поиск в сети включается только флагом --discovery.
+
+Вручную через Docker:
+1. Сохраните токен в файле dozor-agent.token с правами 0600 и владельцем 65532:65532.
+2. Укажите разрешённые сети назначения. Образ открытый, закреплён по версии и digest.
 3. Выполните в каталоге с файлом токена:
 
 docker run -d --name dozor-agent --restart=always \
@@ -10,6 +20,6 @@ docker run -d --name dozor-agent --restart=always \
   -e DOZOR_URL=https://app.dozor.run \
   -e DOZOR_TOKEN_FILE=/run/secrets/dozor_token \
   -e DOZOR_ALLOW_CIDRS="${DOZOR_ALLOW_CIDRS:?Укажите разрешённые сети}" \
-  -e AGENT_NAME=internal-1 "${DOZOR_AGENT_IMAGE:?Укажите проверенный образ агента}"
+  -e AGENT_NAME=internal-1 ghcr.io/yunusmi/dozor-agent:0.1.0-rc7@sha256:35661e21a86d9597c560f2c5f2a3a6a29519430a116700ce0235cca105bb9301
 
-4. Убедитесь в панели, что агент подключён. Подробности и сборка образа описаны в infra/agent/README.md.
+4. Убедитесь в панели, что агент подключён. Kubernetes, сборка из кода и проверка подписи: infra/agent/README.md.

@@ -15,12 +15,14 @@
 .dze-art { display: block; width: calc(100% + 64px); margin: 0 -32px; height: clamp(168px, 30vh, 230px); overflow: visible; }
 .dze-copy { display: flex; flex-direction: column; align-items: center; gap: 14px; max-width: 560px; }
 .dze-copy .dze-title { margin: 0; font-size: clamp(28px, 4vw, 40px); line-height: 1.12; font-weight: 500; letter-spacing: -.02em; text-wrap: balance; }
-.dze-title:focus:not(:focus-visible) { outline: none; }
+/* the heading takes the focus by script (tabindex -1, never by Tab): no ring, as in the mockup */
+.dze-title:focus { outline: none; }
 .dze-copy p { margin: 0; font-size: 17px; line-height: 1.55; color: var(--color-neutral-300); text-wrap: pretty; font-variant-numeric: tabular-nums; }
 .dze-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; padding-top: 10px; }
 .dze-acts .dz-btn { height: 44px; padding: 0 20px; font-size: 15px; }
 .dze-foot { display: flex; justify-content: space-between; gap: 20px; font-size: 13px; color: var(--color-neutral-400); font-variant-numeric: tabular-nums; }
-.dze-foot a { color: inherit; }
+.dze-foot a { color: inherit; text-decoration: none; }
+.dze-foot a:hover { text-decoration: underline; }
 .dze-foot-end { display: flex; align-items: center; gap: 6px; }
 /* inside the panel: the menu stays, the page takes the place of the screen (ER4) */
 .dze[data-in="panel"] { padding: 24px 24px 44px; grid-template-rows: minmax(0, 1fr) auto; }

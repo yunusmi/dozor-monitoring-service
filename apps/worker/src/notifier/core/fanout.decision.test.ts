@@ -54,6 +54,7 @@ const answer: Answer = (sql, values) => {
   if (sql.includes('FROM schedule_layers')) {
     return [{ schedule_id: SCHEDULE, kind: 'primary', rotation_days: 7, members: [BEFORE], offset_days: 0, restrictions: null }];
   }
+  if (sql.includes('FROM oncall_vacations')) return [];
   if (sql.includes('FROM schedule_overrides')) {
     const when = at(values[1]);
     const o = { id: '0190a1b2-c3d4-7e5f-8a9b-0000000000e1', schedule_id: SCHEDULE, kind: 'manual', user_id: AFTER, starts_at: new Date(HANDOFF), ends_at: new Date(HANDOFF + 3_600_000), created_by: null, created_at: new Date(DECISION - 3_600_000) };

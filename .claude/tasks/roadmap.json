@@ -9858,21 +9858,32 @@
         "apps/api/src/app/idempotency.test.ts",
         "apps/api/src/app/fixtures/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "Owner resumed Q-106 on 2026-12-31. Authorized management, org isolation, precise time boundaries and deterministic coverage",
         "reversible migration",
         "timeline, worker resolver and simulate skip a member on vacation",
         "tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "api oncall unit 60/60, worker 771, oncall.integration 58/58, migration 0004-26 up/down/up 7/7, ops+rls 827/827, gate GREEN (turbo api/contracts/core/database/worker)"
+      ],
+      "review": "reviewer r1 APPROVE with conditions; conditions fixed in e70d6e3a, capacity 9000/10000 in 33e420af (owner approved)",
       "blockers": [
         "Deferred by the owner (Q-106, 2026-12-20): no vacation calendar for now"
       ],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2026-12-31T10:53:35.451Z"
+      "claimedAt": "2026-12-31T10:53:35.451Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate GREEN in the worktree before merge",
+        "review": "reviewer r1 APPROVE with conditions; conditions fixed in e70d6e3a, capacity 9000/10000 in 33e420af (owner approved)",
+        "skipped": [
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2027-01-01T10:01:38.296Z"
+      }
     },
     {
       "id": "T-264",
@@ -19208,18 +19219,29 @@
         "apps/web/src/app/public.ts",
         "e2e/oncall-vacations.spec.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "Create and remove absence intervals through real API",
         "Russian and English",
         "tests and permissions"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "vacations tests 17/17, oncall+build 230/230, web build OK, initial JS 198.9 KB; server side T-263 merged"
+      ],
+      "review": "reviewer APPROVE; fixes fe8f2e03",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2026-12-31T10:53:35.768Z"
+      "claimedAt": "2026-12-31T10:53:35.768Z",
+      "verification": {
+        "gate": null,
+        "waived": "web gate green in the worktree; full gate on main follows the batch",
+        "review": "reviewer APPROVE; fixes fe8f2e03",
+        "skipped": [
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2027-01-01T10:01:54.096Z"
+      }
     },
     {
       "id": "T-500",
@@ -19269,39 +19291,44 @@
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "apps/web/src/app/demo",
+        "apps/web/src/app/demo/**",
         "apps/web/src/app/build/public-demo.ts",
         "apps/web/src/app/build/demo-guard.ts",
-        "apps/web/src/features/agents",
-        "apps/web/src/features/alerting",
-        "apps/web/src/features/analytics",
-        "apps/web/src/features/audit",
-        "apps/web/src/features/auth",
-        "apps/web/src/features/checks",
-        "apps/web/src/features/company",
-        "apps/web/src/features/deploys",
-        "apps/web/src/features/environments",
-        "apps/web/src/features/graph",
-        "apps/web/src/features/heartbeat",
-        "apps/web/src/features/imports",
-        "apps/web/src/features/incidents",
-        "apps/web/src/features/maintenance",
-        "apps/web/src/features/onboarding",
-        "apps/web/src/features/overview",
-        "apps/web/src/features/policies",
-        "apps/web/src/features/postmortem",
-        "apps/web/src/features/profile",
-        "apps/web/src/features/search",
-        "apps/web/src/features/secrets",
-        "apps/web/src/features/services",
-        "apps/web/src/features/slo",
-        "apps/web/src/features/states",
-        "apps/web/src/features/status",
-        "apps/web/src/features/team",
+        "apps/web/src/features/agents/**",
+        "apps/web/src/features/alerting/**",
+        "apps/web/src/features/analytics/**",
+        "apps/web/src/features/audit/**",
+        "apps/web/src/features/auth/**",
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/company/**",
+        "apps/web/src/features/deploys/**",
+        "apps/web/src/features/environments/**",
+        "apps/web/src/features/graph/**",
+        "apps/web/src/features/heartbeat/**",
+        "apps/web/src/features/imports/**",
+        "apps/web/src/features/incidents/**",
+        "apps/web/src/features/maintenance/**",
+        "apps/web/src/features/onboarding/**",
+        "apps/web/src/features/overview/**",
+        "apps/web/src/features/policies/**",
+        "apps/web/src/features/postmortem/**",
+        "apps/web/src/features/profile/**",
+        "apps/web/src/features/search/**",
+        "apps/web/src/features/secrets/**",
+        "apps/web/src/features/services/**",
+        "apps/web/src/features/slo/**",
+        "apps/web/src/features/states/**",
+        "apps/web/src/features/status/**",
+        "apps/web/src/features/team/**",
         "apps/web/src/features/contract.ts",
         "apps/web/src/main.tsx",
         "apps/web/package.json",
-        "e2e/demo"
+        "e2e/demo/**",
+        "apps/web/src/features/oncall/OnCallPage.tsx",
+        "infra/prod/demo/**",
+        "apps/web/src/app/session/**",
+        "apps/web/src/app/shell/**",
+        "e2e/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -19436,7 +19463,7 @@
         "apps/web/src/app/features/**",
         "apps/web/src/app/i18n/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "from an incident to settings and back returns to the same incident with its filters",
         "a direct link to settings goes back to the overview",
@@ -19444,12 +19471,23 @@
         "rail and phone layouts have the arrow with an accessible name",
         "keyboard and screen reader pass, ru and en"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "web 3136/3136 (executor), shell 173/173 + lint + typecheck (reviewer), Edge 1280/834/390"
+      ],
+      "review": "independent reviewer APPROVE (no critical; 1 important UX question to owner, minors in MINORS.md)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2027-01-01T09:07:54.723Z"
+      "claimedAt": "2027-01-01T09:07:54.723Z",
+      "verification": {
+        "gate": null,
+        "waived": "full gate on main follows the batch",
+        "review": "independent reviewer APPROVE (no critical; 1 important UX question to owner, minors in MINORS.md)",
+        "skipped": [
+          "prod compose and images (needs a filled environment file: docker compose -f infra/prod/compose.yml --env-file <env> config --quiet, infra/prod/dozor.sh build and a rehearsal in a separate project (T-406); CI later (T-122))"
+        ],
+        "at": "2027-01-01T10:02:19.555Z"
+      }
     },
     {
       "id": "T-507",
@@ -19588,7 +19626,7 @@
         "apps/site/src/i18n/legal.ts",
         "infra/prod/site/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every statement about retention, encryption and access is checked against the code",
         "self-hosted installs are named separately",
@@ -20105,6 +20143,81 @@
         "signup and sign-in placeholders use company.io in ru and en",
         "no .ru example domain left in apps/web (git grep)",
         "tests updated"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-530",
+      "phase": 1,
+      "priority": "P2",
+      "title": "All checks table scrolls horizontally on a phone (found during T-506 by Codex): apps/web/src/features/checks/checks.css:96",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/checks/checks.css"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "no horizontal scroll of the page at 390 and 360 px on /settings/checks (the table adapts or scrolls inside its own container with a visible affordance)",
+        "desktop layout unchanged",
+        "checked in a browser"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-531",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Cloud region label says Russia for the Frankfurt server (found during T-511 review): released images default DOZOR_REGIONS to ru (infra/prod/environment.example:18-19), so companies of dozor.run show region 'Россия' / operator panel 'РФ · Москва' and the AI summary would route to YandexGPT",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "infra/prod/environment.example",
+        "infra/prod/regions"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the dozor.run cloud shows its real location (Germany, Frankfurt) for new and existing companies",
+        "decide with the owner whether to rebuild images with an eu region and migrate org.region of existing companies (production migration needs the owner's yes)",
+        "AI provider routing follows the real region",
+        "self-hosted defaults documented"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-532",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Incidents list: the row link overlay (.inc-link::after) covers the header Analytics link, so Resolved/All cannot be clicked (found during T-501; fix ships in the T-501 branch, incidents.css)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-501"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/incidents.css"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "header links clickable over the list",
+        "covered by the T-501 review"
       ],
       "evidence": [],
       "review": null,

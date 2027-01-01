@@ -392,12 +392,13 @@ describe('navigation details', () => {
     expect(activeEntry([e('a', 'product', '/')], '/nowhere')).toBeNull();
   });
 
-  it('the drawer names its navigation "Настройки" on a settings page', async () => {
-    await renderApp({ width: 390, path: '/settings/members', fake: { snapshot: owner } });
-    await screen.findByRole('heading', { level: 1 });
-    fireEvent.click(screen.getByRole('button', { name: 'Открыть меню' }));
+  it('the drawer names its navigation "Настройки" when showing the section picker', async () => {
+    await renderApp({ width: 390, path: '/incidents', fake: { snapshot: owner } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Открыть меню' }));
     const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Настройки' }));
     expect(within(dialog).getByRole('navigation', { name: 'Настройки' })).toBeTruthy();
+    expect(within(dialog).queryByRole('navigation', { name: 'Основное меню' })).toBeNull();
   });
 
   it('Ctrl+K does not open the palette over the open drawer, and a palette closed with Ctrl+K opens empty next time', async () => {

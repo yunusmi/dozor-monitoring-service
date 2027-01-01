@@ -3,7 +3,7 @@
 import { NOTIFY_EVENTS, type RouteRow, type RuleSeverity, type RuleStep, type UserRule } from '@dozor/core/notify';
 import { MAX_ADMINS, type Schedule } from '@dozor/core/oncall';
 import { isUuid } from '@dozor/database/client';
-import { toCoreSchedule } from '../../escalation/schedules.ts';
+import { toCoreSchedule, VACATIONS_READ_LIMIT } from '../../escalation/schedules.ts';
 import type { ChannelRow, ContactRow, Person } from './audience.ts';
 import type { Query } from './rows.ts';
 
@@ -238,6 +238,10 @@ export async function loadSchedules(query: Query, orgId: string, atMs: number): 
     'SELECT schedule_id, kind, rotation_days, members, offset_days, restrictions FROM schedule_layers WHERE org_id = $1 ORDER BY schedule_id, kind, id',
     [orgId],
   );
+  const vacations = await query(
+    'SELECT user_id, starts_at, ends_at FROM oncall_vacations WHERE org_id = $1 AND ends_at > $2 AND starts_at <= $2 ORDER BY starts_at, id LIMIT $3',
+    [orgId, new Date(atMs), VACATIONS_READ_LIMIT],
+  );
   const overrides = await query(
     `SELECT id, schedule_id, kind, user_id, starts_at, ends_at, created_by, created_at FROM schedule_overrides
       WHERE org_id = $1 AND starts_at <= $2 AND ends_at > $2`,
@@ -250,7 +254,7 @@ export async function loadSchedules(query: Query, orgId: string, atMs: number): 
   for (const head of heads) {
     const id = str(head['id']);
     const own = (row: Readonly<Record<string, unknown>>): boolean => row['schedule_id'] === id;
-    const converted = toCoreSchedule({ schedule: head, layers: layers.filter(own), overrides: overrides.filter(own) }, members, atMs);
+    const converted = toCoreSchedule({ schedule: head, vacations, layers: layers.filter(own), overrides: overrides.filter(own) }, members, atMs);
     if (converted.problems.length > 0) problems.add('notifier.schedule_problems');
     if (converted.schedule === null) problems.add('notifier.schedule_unreadable');
     else schedules[id] = converted.schedule;

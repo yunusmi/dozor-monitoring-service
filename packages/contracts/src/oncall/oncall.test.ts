@@ -10,6 +10,7 @@ import {
   LayerSettingsRequest,
   LayerSettingsVersion,
   LayerView,
+  MAX_CALENDAR_VACATIONS,
   MAX_LAYER_MEMBERS,
   MAX_LISTED_OVERRIDES,
   MAX_LISTED_VACATIONS,
@@ -82,6 +83,12 @@ describe('T-261: copies of the limits of @dozor/core/oncall', () => {
     expect(MAX_REPORTED_PATHS).toBe(core.MAX_REPORTED_PATHS);
     expect(MAX_LISTED_OVERRIDES).toBe(core.MAX_OVERRIDES);
     expectTypeOf<(typeof SWAP_STATUSES)[number]>().toEqualTypeOf<core.SwapStatus>();
+  });
+
+  it('T-263: the listed vacations are core’s MAX_VACATIONS and hold the calendar plus one departure per member of both layers', () => {
+    expect(MAX_LISTED_VACATIONS).toBe(core.MAX_VACATIONS);
+    expect(MAX_CALENDAR_VACATIONS + 2 * MAX_LAYER_MEMBERS).toBeLessThanOrEqual(MAX_LISTED_VACATIONS);
+    expect(z.safeParse(vacationsList.response, Array.from({ length: MAX_CALENDAR_VACATIONS }, () => ({ id: ID, user_id: ID, starts_at: AT, ends_at: LATER }))).success).toBe(true);
   });
 });
 

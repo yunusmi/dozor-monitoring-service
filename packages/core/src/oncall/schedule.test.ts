@@ -132,6 +132,18 @@ test('overrides beat the layer, and the override row shows only covered time', (
   assert.equal(onCallAt(s, utc(2026, 3, 11, 12)).userId, 'b'); // end is exclusive
 });
 
+test('vacations suspend manual and swap cover until their exclusive end', () => {
+  const t = (h: number): number => utc(2026, 3, 10, h);
+  const old: Override = { id: 'old', kind: 'manual', createdAt: 0, userId: 'x', startsAt: t(0), endsAt: t(8) };
+  const s = weekly({ overrides: [old, { ...old, id: 'new', kind: 'swap', createdAt: 1, userId: 'y' }], vacations: [
+    { userId: 'x', startsAt: t(3), endsAt: t(5) },
+    { userId: 'y', startsAt: t(2), endsAt: t(6) },
+  ] });
+  assert.deepEqual(finalTimeline(s, t(0), t(8)).map((r) => [r.userId, r.start]), [
+    ['y', t(0)], ['x', t(2)], ['b', t(3)], ['x', t(5)], ['y', t(6)],
+  ]);
+});
+
 test('overlapping overrides: the later creation wins, whatever the span', () => {
   const t = (h: number): number => utc(2026, 3, 10, h);
   const mk = (id: string, userId: string, a: number, b: number, createdAt: number): Override => ({ id, kind: 'manual', userId, startsAt: t(a), endsAt: t(b), createdAt });
@@ -793,7 +805,7 @@ test('the engine agrees with a literal reading of the rules on random schedules'
     return null;
   };
   const literalPrimary = (s: Schedule, l: Layer, t: number): string | null => {
-    const over = s.overrides.filter((o) => o.startsAt <= t && t < o.endsAt).sort((x, y) => y.createdAt - x.createdAt || (x.id < y.id ? 1 : -1))[0];
+    const over = s.overrides.filter((o) => o.startsAt <= t && t < o.endsAt && !s.vacations.some((v) => v.userId === o.userId && v.startsAt <= t && t < v.endsAt)).sort((x, y) => y.createdAt - x.createdAt || (x.id < y.id ? 1 : -1))[0];
     return over ? over.userId : literalLayer(s, l, t);
   };
   for (let round = 0; round < 20; round++) {

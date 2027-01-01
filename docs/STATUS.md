@@ -1,5 +1,12 @@
 # Status
 
+## 2027-01-01 | rc7 batch
+- Merged and VERIFIED: T-263 vacations server (capacity 9000/10000, migration 0004-26), T-499 vacations web, T-506 settings way back (done in Codex, reviewed here). Contracts endpoint table green on main again (468/468).
+- In flight: T-511 legal pages (r2 review), T-510 landing (approved, merges after T-511: en.ts comment, legal pages in the built-site test), T-501 full demo (follow-ups: oncall demo switch, smoke.mjs, session fake name, DesktopAlerts; then review). T-532 (incidents row overlay) ships with T-501.
+- Then: full gate on main, owner pushes main + tag v0.1.0-rc7, deploy (backup, pull/up with the approved vacation migration, smoke, docs/demo release), stop.
+- Owner question from the T-506 review: on a phone, a settings page has the back arrow instead of the menu button, so moving to another settings section goes through "Назад в Dozor" and the menu again. Spec says exactly this; confirm or ask for a path to the section list.
+- Commits 7e8f32dd, c4166efb, cd4f9206 (Codex) carry a Co-Authored-By trailer; unpushed, owner decides whether to reword before the push.
+
 ## 2026-12-31 late | everything paused by the owner, resume 2027-01-01
 All agents stopped; every worktree is committed (WIP commits, nothing uncommitted). Resume each task from its branch:
 | Task | Worktree / branch | Head | Where it stopped |

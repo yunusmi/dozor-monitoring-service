@@ -90,7 +90,7 @@
     },
     {
       "id": "Q-11",
-      "text": "Telegram: one shared Dozor bot or a bot token per company (S6 shows secret telegram-bot-token, G3 shows @padel_alerts_bot)?",
+      "text": "Telegram: one shared Dozor bot or a bot token per company (S6 shows secret telegram-bot-token, G3 shows @company_alerts_bot)?",
       "status": "open"
     },
     {
@@ -2081,7 +2081,7 @@
         "round-2 fixes aaf1ddc; round 3 review requested",
         "round 3 (a20336278e9b50551): contracts boundary after main merge, isUnknownOutcome must equal !keyIsSettled; invite/verify keep input on unknown outcome",
         "fixing round 3 findings",
-        "review round 3 ACCEPT (a20336278e9b50551) at 41be84c; merged 82487af; after main merge web 1442/1443 (overview poll test flaky under load, 32/32 alone), lint/tc/build clean; dist grep: only padelapp placeholder of environments (pre-existing, T-163); check-diff OK 23 files; qa-live deferred to the final pass"
+        "review round 3 ACCEPT (a20336278e9b50551) at 41be84c; merged 82487af; after main merge web 1442/1443 (overview poll test flaky under load, 32/32 alone), lint/tc/build clean; dist grep: only CompanyApp placeholder of environments (pre-existing, T-163); check-diff OK 23 files; qa-live deferred to the final pass"
       ],
       "review": null,
       "blockers": [],
@@ -6340,7 +6340,7 @@
       "id": "T-163",
       "phase": 1,
       "priority": "P2",
-      "title": "Web: environment copy placeholders use example.com, not the demo customer domain padelapp.club (found during the T-036 build check)",
+      "title": "Web: environment copy placeholders use example.com, not the demo customer domain CompanyApp.club (found during the T-036 build check)",
       "agent": "frontend",
       "model": "sonnet",
       "deps": [],
@@ -6350,12 +6350,12 @@
       ],
       "status": "CONFIGURED",
       "acceptance": [
-        "dist grep for padelapp finds nothing",
+        "dist grep for CompanyApp finds nothing",
         "RU/EN placeholders updated",
         "tests pass"
       ],
       "evidence": [
-        "orchestrator review of the 4-string diff (RU/EN placeholders to example.com); environments 71/71, lint/tc/build clean, dist grep padelapp 0; merged"
+        "orchestrator review of the 4-string diff (RU/EN placeholders to example.com); environments 71/71, lint/tc/build clean, dist grep CompanyApp 0; merged"
       ],
       "review": null,
       "blockers": [],

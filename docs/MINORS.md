@@ -518,3 +518,8 @@ Each item: task it came from, where, what. Strike through when done.
 - incident-mail.ts:123 + load.ts grouped_count counts grouped incidents, not services.
 - load.ts:96-105 new joins covered only by fakeQuery tests; add a real-DB test.
 - infra/install/distribution.test.mjs flaked once under gate load.
+
+## T-540 (review 2027-01-02)
+- error-pages.smoke.mjs:83-92 only checks API, /ws, /agent, heartbeat, get answers are not branded; no before/after comparison evidence.
+- dozor.conf:52 Accept match catches text/html anywhere (q=0, after application/json).
+- dozor-error-pages.inc:20 status 5xx page sends X-Frame-Options DENY; matters only if status pages get embedded.

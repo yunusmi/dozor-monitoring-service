@@ -89,7 +89,7 @@ export const guides: Record<Guide, Article> = {
   },
   agent: {
     title: text('Установка агента', 'Installing an agent'),
-    intro: text('Агент проверяет внутренние сервисы через одно исходящее WSS-соединение с Dozor. Открывать входящие порты не требуется. Подойдёт любой Linux-сервер на amd64 или arm64: агент работает в Docker или службой systemd.', 'The agent checks internal services using one outbound WSS connection to Dozor. No inbound ports are required. Any Linux server on amd64 or arm64 will do: the agent runs in Docker or as a systemd service.'),
+    intro: text('Агент проверяет внутренние сервисы через одно исходящее WSS-соединение с Dozor. Открывать входящие порты не требуется. Подойдёт Linux-сервер на amd64 с Docker. С выпусков агента после 0.1.0-rc7 также arm64 и служба systemd без Docker.', 'The agent checks internal services using one outbound WSS connection to Dozor. No inbound ports are required. A Linux server on amd64 with Docker will do. Agent releases after 0.1.0-rc7 add arm64 and a systemd service without Docker.'),
     steps: [
       {
         title: text('Установите одной командой', 'Install with one command'),
@@ -103,9 +103,12 @@ export const guides: Record<Guide, Article> = {
       },
       {
         title: text('Токен, поиск, обновление и удаление', 'Token, discovery, updates and removal'),
-        body: text('Без терминала сохраните токен в файл и передайте --token-file ФАЙЛ. Токен хранится только в /etc/dozor-agent/token с правами 600. Поиск в сети включается только флагом --discovery СЕТИ. Повторный запуск обновляет агента и сохраняет токен, --new-token спрашивает его заново. --uninstall удаляет агента, а файл с токеном удаляет только после вопроса.', 'Without a terminal save the token in a file and pass --token-file FILE. The token is kept only in /etc/dozor-agent/token with mode 600. Discovery is on only with --discovery NETWORKS. A re-run updates the agent and keeps the token; --new-token asks for it again. --uninstall removes the agent and asks before deleting the token file.'),
+        body: text('Если установщику не у кого спросить токен, передайте его файлом через --token-file ФАЙЛ. Создайте файл первой строкой ниже в Bash или Zsh: токен вводится без отображения и не попадает в историю. Не записывайте токен через echo. Установщик копирует токен в /etc/dozor-agent/token с правами 600. Удалите свой файл после установки. Поиск в сети включается только флагом --discovery СЕТИ. Повторный запуск обновляет агента и сохраняет токен, --new-token спрашивает его заново. --uninstall удаляет агента, а файл с токеном удаляет только после вопроса.', 'When the installer has no terminal to ask for the token, pass it as a file with --token-file FILE. Create the file with the first line below in Bash or Zsh: the token is typed without echo and stays out of history. Never write the token with echo. The installer copies it to /etc/dozor-agent/token with mode 600. Delete your file after the install. Discovery is on only with --discovery NETWORKS. A re-run updates the agent and keeps the token; --new-token asks for it again. --uninstall removes the agent and asks before deleting the token file.'),
         command: [
-          'curl -fsSL https://get.dozor.run/agent.sh | sh -s -- --allow 10.0.0.0/8 --token-file /root/dozor-agent.token',
+          `bash -c 'set -eC; umask 077; read -rsp "Agent token: " token; test -n "$token"; printf "%s" "$token" > dozor-agent.token'`,
+          'curl -fsSL https://get.dozor.run/agent.sh | sh -s -- --allow 10.0.0.0/8 --token-file dozor-agent.token',
+          'rm -f dozor-agent.token',
+          '',
           'curl -fsSL https://get.dozor.run/agent.sh | sh -s -- --allow 10.0.0.0/8 --discovery 10.0.4.0/24',
           'curl -fsSL https://get.dozor.run/agent.sh | sh -s -- --allow 10.0.0.0/8 --new-token',
           'curl -fsSL https://get.dozor.run/agent.sh | sh -s -- --uninstall',
@@ -113,8 +116,8 @@ export const guides: Record<Guide, Article> = {
       },
       {
         title: text('Без установщика', 'Without the installer'),
-        body: text('Сохраните токен в файле dozor-agent.token с правами 600 и передайте владение пользователю образа. Задайте AGENT_IMAGE: открытый образ ghcr.io/yunusmi/dozor-agent с точной версией и digest из инструкции get.dozor.run/agent. Замените адрес панели и пример подсети.', 'Save the token in dozor-agent.token with permissions 600 and give the image user ownership. Set AGENT_IMAGE to the public image ghcr.io/yunusmi/dozor-agent with the exact version and digest from the guide at get.dozor.run/agent. Replace the sample dashboard address and subnet.'),
-        command: ['sudo chown 65532:65532 dozor-agent.token', ['docker run -d --name dozor-agent --restart=always', '  --read-only --cap-drop=ALL --security-opt no-new-privileges', '  -v "$PWD/dozor-agent.token:/run/secrets/dozor_token:ro"', '  -e DOZOR_URL=https://app.dozor.run', '  -e DOZOR_TOKEN_FILE=/run/secrets/dozor_token', '  -e DOZOR_ALLOW_CIDRS=10.10.1.0/24', '  "$AGENT_IMAGE"'].join(' \\' + '\n')].join('\n'),
+        body: text('Создайте файл dozor-agent.token первой строкой ниже в Bash или Zsh: токен вводится без отображения, файл получает права 600. Не записывайте токен через echo. Продолжайте, только если команда прошла успешно, затем передайте владение пользователю образа. Контейнер читает этот файл при каждом запуске, поэтому здесь его не удаляйте: удалите вместе с контейнером. Задайте AGENT_IMAGE: открытый образ ghcr.io/yunusmi/dozor-agent с точной версией и digest из инструкции get.dozor.run/agent. Замените адрес панели и пример подсети.', 'Create dozor-agent.token with the first line below in Bash or Zsh: the token is typed without echo and the file gets mode 600. Never write the token with echo. Continue only if the command succeeded, then give the image user ownership. The container reads this file on every start, so keep it here and delete it together with the container. Set AGENT_IMAGE to the public image ghcr.io/yunusmi/dozor-agent with the exact version and digest from the guide at get.dozor.run/agent. Replace the sample dashboard address and subnet.'),
+        command: [`bash -c 'set -eC; umask 077; read -rsp "Agent token: " token; test -n "$token"; printf "%s" "$token" > dozor-agent.token'`, 'sudo chown 65532:65532 dozor-agent.token', ['docker run -d --name dozor-agent --restart=always', '  --read-only --cap-drop=ALL --security-opt no-new-privileges', '  -v "$PWD/dozor-agent.token:/run/secrets/dozor_token:ro"', '  -e DOZOR_URL=https://app.dozor.run', '  -e DOZOR_TOKEN_FILE=/run/secrets/dozor_token', '  -e DOZOR_ALLOW_CIDRS=10.10.1.0/24', '  "$AGENT_IMAGE"'].join(' \\' + '\n')].join('\n'),
       },
       {
         title: text('Проверьте связь', 'Verify connectivity'),

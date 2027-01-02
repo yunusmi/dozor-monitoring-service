@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { CHECK_KINDS } from '@dozor/contracts/common';
 import { AgentCheck, MAX_AGENT_CHECKS } from '@dozor/contracts/agent-protocol';
 import { MAX_AGENT_RESULT_PAYLOAD_BYTES } from '@dozor/contracts/agents';
-import { nextRunAt } from '@dozor/core/checks';
+import { missingComparison, needsJsonBounds, nextRunAt, updateAgentPayload, UPDATE_AGENT } from '@dozor/core/checks';
 import { parseToken, verifyToken } from '@dozor/crypto/tokens';
 import { findAgentByHash, type JsonObject } from '@dozor/database/models/core';
 import { insertResults } from '@dozor/database/models/ops';
@@ -83,6 +83,7 @@ export interface ConfigSyncMessage {
 
 export interface BuiltSync {
   readonly message: ConfigSyncMessage;
+  readonly waitingForBounds?: boolean;
   /** Checks of the agent left out: their config does not pass the contract or has keys the agent's parser refuses. */
   readonly skipped: number;
 }
@@ -223,14 +224,30 @@ export class AgentStore {
   }
 
   /** The config.sync of this agent: its checks in its environments, null when the agent is gone. */
-  async configSync(agent: AgentPrincipal): Promise<BuiltSync | null> {
+  async configSync(agent: AgentPrincipal, jsonBounds: boolean | null = null): Promise<BuiltSync | null> {
     return this.db.tenant(agent.orgId, async ({ query }) => {
       const [row] = await query('SELECT env_ids FROM agents WHERE org_id = $1 AND id = $2', [agent.orgId, agent.agentId]);
       if (row === undefined) return null;
       const envIds = (Array.isArray(row['env_ids']) ? row['env_ids'] : []).map(str);
       const rows = await query(ASSIGNED_SQL, [agent.orgId, agentLocation(agent.agentId), envIds]);
-      return buildConfigSync(
-        rows.map((r) => ({
+      // Before hello, withhold these checks and their secrets. Only an explicit capability enables them.
+      const blocked = new Set(jsonBounds === true ? [] : rows.filter((r) => r['kind'] === 'http' && needsJsonBounds(r['config'])));
+      if (blocked.size > 0 && jsonBounds === false) {
+        // Outside a round, like an offline agent. A resync or run-now must not flood the history.
+        await query(
+          `INSERT INTO check_results_of_org (time, org_id, check_id, env_id, location, round_at, outcome, error, payload)
+           SELECT statement_timestamp(), $1, c.id, se.env_id, $2, NULL, 'no_data', $4, $6::jsonb
+             FROM checks c JOIN service_envs se ON se.org_id = c.org_id AND se.service_id = c.service_id AND se.enabled
+             JOIN environments e ON e.org_id = se.org_id AND e.id = se.env_id AND e.archived_at IS NULL
+            WHERE c.org_id = $1 AND c.id = ANY ($5::uuid[]) AND $2 = ANY (c.run_from) AND se.env_id = ANY ($3::uuid[])
+              AND (c.env_ids IS NULL OR se.env_id = ANY (c.env_ids))
+              AND NOT EXISTS (SELECT 1 FROM check_results_of_org r WHERE r.check_id = c.id AND r.env_id = se.env_id
+                AND r.location = $2 AND r.time >= statement_timestamp() - c.interval_s * interval '1 second')`,
+          [agent.orgId, agentLocation(agent.agentId), envIds, UPDATE_AGENT, [...new Set([...blocked].map((r) => str(r['id'])))], JSON.stringify(updateAgentPayload())],
+        );
+      }
+      const built = buildConfigSync(
+        rows.filter((r) => !blocked.has(r)).map((r) => ({
           checkId: str(r['id']),
           kind: str(r['kind']),
           config: r['config'],
@@ -240,6 +257,7 @@ export class AgentStore {
           baseUrl: typeof r['base_url'] === 'string' ? r['base_url'] : null,
         })),
       );
+      return blocked.size > 0 && jsonBounds === null ? { ...built, waitingForBounds: true } : built;
     });
   }
 
@@ -257,7 +275,7 @@ export class AgentStore {
     const location = agentLocation(agent.agentId);
     return this.db.tenant(agent.orgId, async ({ query }): Promise<WriteOutcome> => {
       const [check] = await query(
-        `SELECT c.interval_s FROM checks c
+        `SELECT c.interval_s, c.config FROM checks c
            JOIN agents a ON a.org_id = c.org_id AND a.id = $3
            JOIN service_envs se ON se.org_id = c.org_id AND se.service_id = c.service_id AND se.env_id = $4 AND se.enabled
            JOIN environments e ON e.org_id = se.org_id AND e.id = se.env_id AND e.archived_at IS NULL
@@ -275,6 +293,7 @@ export class AgentStore {
       );
       if (existing.some((row) => row['time'] instanceof Date && row['time'].getTime() === result.at)) return 'duplicate';
       const extra = existing.length > 0;
+      const stale = result.outcome === 'ok' && missingComparison(check['config'], message.payload);
       await insertResults(query, agent.orgId, [
         {
           time: new Date(result.at),
@@ -282,11 +301,11 @@ export class AgentStore {
           envId,
           location,
           roundAt: extra ? null : new Date(round),
-          outcome: result.outcome,
+          outcome: stale ? 'no_data' : result.outcome,
           latencyMs: result.latencyMs,
           status: result.status,
-          error: result.error,
-          payload: payloadOf(message.payload, droppedKeys, result.atFromAgent),
+          error: stale ? UPDATE_AGENT : result.error,
+          payload: stale ? updateAgentPayload() : payloadOf(message.payload, droppedKeys, result.atFromAgent),
         },
       ]);
       if (extra) return 'extra_run';

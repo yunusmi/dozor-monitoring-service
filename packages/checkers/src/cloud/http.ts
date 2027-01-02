@@ -8,6 +8,7 @@ import {
   type Issue,
   type JsonBody,
   type ParamValue,
+  comparisonText,
   describeValue,
   evaluateHttpResult,
   evaluateJsonPath,
@@ -238,7 +239,7 @@ function parseJson(body: Body, path: string): JsonBody {
 
 // The values a condition compares are customer data and may be the echoed secret. Secrets are replaced in the full
 // value before core shortens it: a cut secret could not be recognized any more.
-function withoutSecrets(evaluation: HttpEvaluation, expect: HttpExpect, body: JsonBody, redactor: Redactor): Pick<HttpEvaluation, 'error' | 'conditions'> {
+export function withoutSecrets(evaluation: HttpEvaluation, expect: HttpExpect, body: JsonBody, redactor: Redactor): Pick<HttpEvaluation, 'error' | 'conditions'> {
   const found = expect.json_path !== undefined && body.valid ? evaluateJsonPath(body.value, expect.json_path) : null;
   const describe = (value: unknown): string =>
     typeof value === 'object' && value !== null
@@ -247,17 +248,18 @@ function withoutSecrets(evaluation: HttpEvaluation, expect: HttpExpect, body: Js
         ? describeValue(redactor.value(value))
         : redactor.value(describeValue(value));
   const actual = found?.found === true ? describe(found.value) : null;
-  const expected = expect.equals === undefined ? null : describe(expect.equals);
+  const expected = expect.equals === undefined ? evaluation.conditions.find((c) => c.kind === 'json_path')?.expected ?? null : describe(expect.equals);
   const conditions = evaluation.conditions.map((c): HttpCondition => (c.kind === 'json_path' ? { ...c, expected, actual: c.actual === null ? null : actual } : c));
   const { error } = evaluation;
   if (error === null) return { error, conditions };
   const params: Record<string, ParamValue> = { ...error.params };
-  if (error.key === 'checks.http.json_path_mismatch') {
+  if (error.key === 'checks.http.json_path_mismatch' || error.key === 'checks.http.json_path_not_number' || error.key === 'checks.http.json_path_out_of_range') {
     params.expected = expected;
     params.actual = actual;
   }
   if (typeof params.path === 'string') params.path = redactor.value(params.path);
-  return { error: { ...error, params }, conditions };
+  const text = expect.gte === undefined && expect.lte === undefined ? error.text : comparisonText(error.key, actual, expect) ?? error.text;
+  return { error: { ...error, text, params }, conditions };
 }
 
 export async function runHttpCheck(env: ProbeEnv, config: HttpCheckConfig, options: HttpCheckOptions): Promise<HttpCheckResult> {

@@ -1,10 +1,12 @@
 // Every config the contract accepts either runs or is refused by the validate* function called when it is saved.
 import { DnsConfig, HttpConfig, MAX_PATH_LENGTH, SslConfig, TcpConfig } from '@dozor/contracts/common';
+import { evaluateHttpResult } from '@dozor/core/checks';
+import { Redactor } from './redact.ts';
 import { describe, expect, it } from 'vitest';
 import { toDnsConfig, toHttpConfig, toSslConfig, toTcpConfig } from './contract.ts';
 import { type DnsCheckConfig, type DnsCheckOptions, runDnsCheck, validateDnsCheck } from './dns.ts';
 import { MAX_HEADER_CHARS, type SecretInHeader, secretHeaderIssues } from './headers.ts';
-import { HTTP_METHODS, type HttpCheckConfig, type HttpCheckOptions, runHttpCheck, validateHttpCheck, validateHttpUrl } from './http.ts';
+import { HTTP_METHODS, type HttpCheckConfig, type HttpCheckOptions, runHttpCheck, validateHttpCheck, validateHttpUrl, withoutSecrets } from './http.ts';
 import { type SslCheckOptions, runSslCheck, validateSslCheck } from './ssl.ts';
 import { runTcpCheck, validateTcpCheck } from './tcp.ts';
 import { FakeDns, HTTP_OPTIONS, makeEnv } from './testing/fakes.ts';
@@ -38,6 +40,16 @@ const bypassing = (config: RawHttp): HttpCheckConfig => ({
 const env = makeEnv({ dialer: { dial: () => Promise.reject(new Error('no network in this test')) }, dns: new FakeDns({}) });
 
 describe('http', () => {
+  it('carries numeric bounds into judgments and redacts before producing incident text', () => {
+    const config = http({ expect: { status: 200, json_path: '$.n', gte: 0, lte: 50 } });
+    expect(config.expect).toMatchObject({ gte: 0, lte: 50 });
+    const body = { valid: true, value: { n: '57' } } as const;
+    const evaluation = evaluateHttpResult(config.expect, { kind: 'response', elapsedMs: 1, status: 200, body }, OPTIONS.rules);
+    const result = withoutSecrets(evaluation, config.expect, body, new Redactor([]));
+    expect(result.error?.text).toBe('значение 57, ожидалось не больше 50');
+    expect(result.conditions[1]).toMatchObject({ expected: '>= 0, <= 50', actual: '"57"', ok: false });
+    expect(JSON.stringify(withoutSecrets(evaluation, config.expect, body, new Redactor(['57'])))).not.toContain('57');
+  });
   it.each<readonly [string, object]>([
     ['minimal', {}],
     ...HTTP_METHODS.map((method) => [`method ${method}`, { method }] as const),
@@ -53,6 +65,7 @@ describe('http', () => {
     ['an empty header', { headers: [{ k: 'X-A', v: '' }] }],
     ['a secret with a prefix', { headers: [{ k: 'Authorization', secret: 'gateway-health-token', prefix: 'Bearer ' }] }],
     ['json_path and equals', { expect: { status: 200, json_path: 'body.status', equals: 'ok', max_ms: 600_000 } }],
+    ['inclusive bounds', { expect: { status: 200, json_path: '$.n', gte: 0, lte: 5 } }],
     ['json_path alone', { expect: { status: 200, json_path: '$.a' } }],
     ['equals false', { expect: { status: 200, json_path: '$.a', equals: false } }],
   ])('runs: %s', async (_name, config) => {

@@ -494,7 +494,7 @@ Each item: task it came from, where, what. Strike through when done.
 - public-demo.test.ts:151-161 checks static.tsx by source substrings.
 - search/useSearchSource.ts:6 comment says loaded on first search; it loads on mount.
 - public-demo.ts has no budgetPlugin; demo budgets are only in the task evidence.
-- padelapp left in environments.test.tsx, onboarding.test.tsx, onboarding/rules.test.ts.
+- CompanyApp left in environments.test.tsx, onboarding.test.tsx, onboarding/rules.test.ts.
 
 ## T-546 (review 2027-01-02)
 - CLOUD_LOCATIONS is not in infra/prod/environment.example (T-548 owns it) nor in the settings docs apps/site/src/i18n/settings.ts.

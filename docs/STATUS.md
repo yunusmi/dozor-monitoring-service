@@ -1,5 +1,11 @@
 # Status
 
+## 2027-01-02 afternoon | Production rc12 and rc13, agent 0.1.1
+- rc12 (e38dfa8a): T-540, T-563, T-559, T-564, T-507, T-553, T-561. Backup `dozor-20270102T101459Z.dump`. Dozor nginx files were replaced after `nginx -t` in a throwaway container, then nginx reloaded. Public release `releases/e38dfa8a` with docs, demo and get + agent.sh.
+- rc13 (f492ef4c): T-517, T-566. Backup `dozor-20270102T104057Z.dump`, `environment.rc12` kept, no infra/web/site/migration changes. Prod DOZOR_AGENT_IMAGE = agent 0.1.1 (digest 6945f988…). get.dozor.run/agent.sh serves 0.1.1. The agent 0.1.1 bundle is clean of the former name.
+- In flight: T-565 (48 h lookback, fresh EXPLAIN, tests) and T-567 (the remaining 38 files, CI guard, demo). Codex: T-551 round 2, T-568, T-515. A one-shot continuation is scheduled at 19:07.
+- Open: the red "Agent and recovery checks" on main (infra/install/test.sh). It passes in a local Linux container; the CI difference is not found yet.
+
 ## 2027-01-02 evening | package dozor-2027-01-02 registered, agent 0.1.0 released
 - Package `design_handoffs/dozor-2027-01-02` (DZ-44..DZ-64) is in the tracker as T-567..T-587, ordered against running work (deps per its TASKS.md table). T-556 lost the RC2 incident screen to T-570. Decisions are in docs/DECISIONS.md. No code yet: this starts after the current waves.
 - Drift from the package baseline bfe0c8e: the former client name is in 56 tracked files (the package says 52). T-567 (DZ-44) jumps the queue because it blocks public images. T-542 and T-562 now depend on it. Images rc10/rc11 must be rebuilt after it, and the old ones deleted, before any package goes public.

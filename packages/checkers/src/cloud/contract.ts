@@ -27,7 +27,7 @@ function toHeader(header: ContractHeader, secret: (name: string) => string, rule
 // `secret` returns the value for the environment of the run and throws when there is none. `rule`: how a secret becomes a
 // header value; the moment a secret is saved checks it with secretHeaderIssues and the same rule.
 export function toHttpConfig(config: ContractConfig['http'], baseUrl: string, secret: (name: string) => string, rule: SecretInHeader): HttpCheckConfig {
-  const { json_path: jsonPath, equals, max_ms: maxMs, status } = config.expect;
+  const { json_path: jsonPath, equals, gte, lte, max_ms: maxMs, status } = config.expect;
   return {
     baseUrl,
     method: config.method,
@@ -36,6 +36,8 @@ export function toHttpConfig(config: ContractConfig['http'], baseUrl: string, se
     expect: {
       status,
       ...(jsonPath === undefined ? {} : { json_path: jsonPath }),
+      ...(gte === undefined ? {} : { gte }),
+      ...(lte === undefined ? {} : { lte }),
       ...(equals === undefined ? {} : { equals }),
       ...(maxMs === undefined ? {} : { max_ms: maxMs }),
     },

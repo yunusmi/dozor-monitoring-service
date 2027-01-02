@@ -58,11 +58,29 @@ describe('when: times in the zone of the recipient', () => {
 });
 
 describe('incidentMailWords (mails/ down, esc, up)', () => {
-  it('down: the subject says what happened, no number; the reason, the time in the zone, the button and why', () => {
+  it('keeps one incident subject across every stage in each language', () => {
+    for (const locale of ['ru', 'en'] as const) {
+      const expected = locale === 'ru' ? 'Инцидент: payments-api, production' : 'Incident: payments-api, production';
+      for (const event of ['critical', 'warning', 'escalation', 'recovery'] as const) {
+        const words = incidentMailWords(facts({ locale, event }));
+        assert.equal(words.subject, expected);
+        assert.ok(words.preheader.includes(words.badge.text));
+      }
+    }
+  });
+
+  it('a warning turning critical keeps the subject without an environment', () => {
+    const warning = incidentMailWords(facts({ event: 'warning', envName: null }));
+    const critical = incidentMailWords(facts({ event: 'critical', envName: null }));
+    assert.equal(warning.subject, critical.subject);
+    assert.notEqual(warning.heading, critical.heading);
+  });
+
+  it('down: the subject names the place, no number; the reason, the time in the zone, the button and why', () => {
     const w = incidentMailWords(facts());
-    assert.equal(w.subject, 'Не отвечает: payments-api, production');
+    assert.equal(w.subject, 'Инцидент: payments-api, production');
     assert.ok(!w.subject.includes('143'));
-    assert.equal(w.preheader, 'Приходит 503 вместо 200, с 14:12');
+    assert.equal(w.preheader, 'Сбой. Приходит 503 вместо 200, с 14:12');
     assert.deepEqual(w.badge, { text: 'Сбой', tone: 'danger' });
     assert.equal(w.heading, 'payments-api не отвечает');
     assert.deepEqual(w.lead, ['Приходит 503 вместо 200']);
@@ -81,7 +99,7 @@ describe('incidentMailWords (mails/ down, esc, up)', () => {
     assert.deepEqual(incidentMailWords(facts({ likelyCause: 'postgres-main', reason: null, locale: 'en' })).lead, ['Likely because of postgres-main']);
     assert.ok(!JSON.stringify(incidentMailWords(facts())).includes('Похоже'));
     assert.deepEqual(incidentMailWords(facts({ reason: null })).lead, []);
-    assert.equal(incidentMailWords(facts({ reason: null })).preheader, 'С 14:12');
+    assert.equal(incidentMailWords(facts({ reason: null })).preheader, 'Сбой. С 14:12');
   });
 
   it('no link: no button and no note', () => {
@@ -92,20 +110,20 @@ describe('incidentMailWords (mails/ down, esc, up)', () => {
 
   it('en, warning, a company channel', () => {
     const w = incidentMailWords(facts({ locale: 'en', event: 'warning', audience: 'channel', reason: 'certificate expires in 9 days' }));
-    assert.equal(w.subject, 'Warning: payments-api, production');
+    assert.equal(w.subject, 'Incident: payments-api, production');
     assert.deepEqual(w.badge, { text: 'Warning', tone: 'warning' });
-    assert.equal(w.preheader, 'Certificate expires in 9 days, since 14:12');
+    assert.equal(w.preheader, 'Warning. Certificate expires in 9 days, since 14:12');
     assert.equal(w.footer, 'This came because this address gets the alerts of the company');
   });
 
   it('escalation: how long nobody took it; recovery: from and to, who fixed it, how many more', () => {
     const esc = incidentMailWords(facts({ event: 'escalation', audience: 'escalation', nowMs: STARTED + 5 * 60_000 }));
-    assert.equal(esc.subject, 'Никто не взял: payments-api не отвечает 5 минут');
+    assert.equal(esc.subject, 'Инцидент: payments-api, production');
     assert.equal(esc.heading, 'payments-api не отвечает 5 минут');
     assert.equal(esc.footer, 'Вы получили письмо, потому что вы следующий в очереди');
     const up = incidentMailWords(facts({ event: 'recovery', audience: 'recovery', locale: 'en', resolvedAtMs: STARTED + 14 * 60_000, handledBy: 'Anya Kovaleva', alsoAffected: 2 }));
-    assert.equal(up.subject, 'Recovered: payments-api, was down for 14 minutes');
-    assert.equal(up.preheader, 'From 14:12 to 14:26. Nothing to do');
+    assert.equal(up.subject, 'Incident: payments-api, production');
+    assert.equal(up.preheader, 'Recovered. It was down for 14 minutes, from 14:12 to 14:26. Nothing to do');
     assert.deepEqual(up.lead, ['It was down for 14 minutes, from 14:12 to 14:26']);
     assert.deepEqual(up.facts, [
       { label: 'Environment', value: 'production' },
@@ -130,7 +148,7 @@ describe('incidentMailWords (mails/ down, esc, up)', () => {
     assert.equal(mailValue('   '), null);
     assert.equal(mailValue('x'.repeat(400))?.length, 300);
     assert.equal(incidentMailWords(facts({ serviceName: ' ', title: 'API' })).heading, 'API не отвечает');
-    assert.equal(incidentMailWords(facts({ serviceName: null, title: '\u0000', envName: null })).subject, 'Не отвечает: без названия');
+    assert.equal(incidentMailWords(facts({ serviceName: null, title: '\u0000', envName: null })).subject, 'Инцидент: без названия');
     assert.ok(!incidentMailWords(facts({ serviceName: 'a\r\nBcc: x@y' })).subject.includes('\n'));
   });
 });

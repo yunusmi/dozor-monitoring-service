@@ -142,7 +142,7 @@ describe('EmailSender', () => {
     expect(t.sent[0]?.to).toBe('b@example.test');
     expect(t.sent[0]?.messageId).toBe('<dozor-77@notify.dozor.example>');
     expect(checkSubject(t.sent[0]?.subject ?? '')).toBeNull();
-    expect(t.sent[0]?.subject).toBe('Не отвечает: API, Prod');
+    expect(t.sent[0]?.subject).toBe('Инцидент: API, Prod');
   });
 
   it('a broken policy copy page has its built-in text and never reads a tenant template', async () => {
@@ -159,13 +159,13 @@ describe('EmailSender', () => {
   it('a person gets the subject and text in their language: en is English, ru and anything else Russian', async () => {
     const english = setup({ addresses: [], locale: 'en' });
     expect(await english.sender.handle(personRow(), signal)).toEqual({ kind: 'sent' });
-    expect(english.sent[0]?.subject).toBe('Down: API, Prod');
+    expect(english.sent[0]?.subject).toBe('Incident: API, Prod');
     expect(english.sent[0]?.text).toContain('API is down');
     expect(english.statements.filter((s) => s.sql.includes('FROM users u'))).toHaveLength(1);
     for (const locale of ['ru', null, undefined, 'de', 5, 'EN']) {
       const t = setup({ addresses: [], locale });
       await t.sender.handle(personRow(), signal);
-      expect(t.sent[0]?.subject).toBe('Не отвечает: API, Prod');
+      expect(t.sent[0]?.subject).toBe('Инцидент: API, Prod');
       expect(t.sent[0]?.text).toContain('API не отвечает');
     }
   });
@@ -173,7 +173,7 @@ describe('EmailSender', () => {
   it('a company channel has no language: Russian, and the locale of a user is not even read', async () => {
     const t = setup({ addresses: ['a@example.test'], locale: 'en' });
     await t.sender.handle(row('a@example.test'), signal);
-    expect(t.sent[0]?.subject).toBe('Не отвечает: API, Prod');
+    expect(t.sent[0]?.subject).toBe('Инцидент: API, Prod');
     expect(t.statements.some((s) => s.sql.includes('FROM users u'))).toBe(false);
   });
 
@@ -206,7 +206,7 @@ describe('EmailSender', () => {
     const order = sent.statements.map((s) => s.sql);
     expect(order.filter((sql) => sql.includes('FROM users u'))).toHaveLength(1);
     expect(order.findIndex((sql) => sql.includes('FROM users u'))).toBeGreaterThan(order.findIndex((sql) => sql.includes('FROM incidents i')));
-    expect(sent.sent[0]?.subject).toBe('Down: API, Prod');
+    expect(sent.sent[0]?.subject).toBe('Incident: API, Prod');
   });
 
   // T-431: the last failure comes with the incident (one statement) and fills {{check.error}} of the tenant's template
@@ -262,7 +262,7 @@ describe('EmailSender', () => {
     expect(await t.sender.handle(personRow(), signal)).toEqual({ kind: 'sent' });
     const html = expectMailLayout(t.sent[0]?.html, BRAND);
     expect(html).toContain('<html lang="en">');
-    expect(html).toContain('<title>Down: API, Prod</title>');
+    expect(html).toContain('<title>Incident: API, Prod</title>');
     expect(html).toContain('>Outage</span>');
     expect(html).toContain('>API is down</h1>');
     expect(html).toContain('>HTTP 503 &lt;b&gt;</p>');
@@ -321,16 +321,21 @@ describe('EmailSender', () => {
     const facts = { event: 'critical', incidentNumber: 12, title: 'payments-api · http', severity: 'critical', envName: 'production', serviceName: 'payments-api', startedAtMs: NOW, timeZone: 'UTC', locale: 'ru', checkError: 'Приходит 503 вместо 200', checkKind: 'http' } as const;
     const mail = { audience: 'on_call', incidentId: INCIDENT, nowMs: NOW + 5 * 60_000, resolvedAtMs: null, likelyCause: 'postgres-main', handledBy: null, alsoAffected: 0, timeZone: 'UTC', person: true } as const;
     const down = alertMail(texts, facts, mail, BRAND);
-    expect(down.subject).toBe('Не отвечает: payments-api, production');
+    // texts.subject is the built-in subject of render.ts; a company template changes only the body
+    const custom = alertMail({ ...texts, subject: 'Критический инцидент #12: payments-api', html: '<p>Custom</p>' }, facts, mail, BRAND);
+    expect(custom.subject).toBe('Инцидент: payments-api, production');
+    expect(custom.html).toContain('<title>Инцидент: payments-api, production</title>');
+    expect(custom.html).toContain('<p>Custom</p>');
+    expect(down.subject).toBe('Инцидент: payments-api, production');
     expect(down.text).toContain('Приходит 503 вместо 200. Похоже, из-за postgres-main');
     expect(down.html).toContain('Приходит 503 вместо 200, с 12:00');
     // without a cause the engine knows: no "Похоже" at all
     expect(alertMail(texts, facts, { ...mail, likelyCause: null }, BRAND).text).not.toContain('Похоже');
     const esc = alertMail(texts, { ...facts, event: 'escalation' }, { ...mail, audience: 'escalation' }, BRAND);
-    expect(esc.subject).toBe('Никто не взял: payments-api не отвечает 5 минут');
+    expect(esc.subject).toBe('Инцидент: payments-api, production');
     expect(esc.text).toContain('Вы получили письмо, потому что вы следующий в очереди');
     const up = alertMail(texts, { ...facts, event: 'recovery' }, { ...mail, audience: 'recovery', resolvedAtMs: NOW + 14 * 60_000, handledBy: 'Аня Ковалёва', alsoAffected: 2 }, BRAND);
-    expect(up.subject).toBe('Снова работает: payments-api, не отвечал 14 минут');
+    expect(up.subject).toBe('Инцидент: payments-api, production');
     expect(up.text).toContain('Не отвечал 14 минут, с 12:00 до 12:14');
     expect(up.text).toContain('Кто чинил: Аня Ковалёва\nЗатронуло: ещё 2 сервиса');
     expect(up.text).toContain(`Посмотреть, что было: ${BRAND}/incidents/${INCIDENT}`);

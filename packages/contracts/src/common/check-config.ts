@@ -96,9 +96,16 @@ export const HttpExpect = (m: Mode) =>
   obj(m, {
     status: HttpStatusExpectation,
     json_path: JsonPathText.optional(),
+    gte: z.number().min(-1e15).max(1e15).optional(),
+    lte: z.number().min(-1e15).max(1e15).optional(),
     equals: z.union([text(2000), z.number().min(-1e15).max(1e15), z.boolean()]).optional(),
     max_ms: PositiveMs.optional(),
-  }).check(z.refine((e) => e.equals === undefined || e.json_path !== undefined, { message: 'equals needs json_path', path: ['equals'] }));
+  }).check(
+    z.refine((e) => e.equals === undefined || e.json_path !== undefined, { message: 'equals needs json_path', path: ['equals'] }),
+    z.refine((e) => (e.gte === undefined && e.lte === undefined) || e.json_path !== undefined, { message: 'bounds need json_path', path: ['json_path'] }),
+    z.refine((e) => e.equals === undefined || (e.gte === undefined && e.lte === undefined), { message: 'bounds exclude equals', path: ['equals'] }),
+    z.refine((e) => e.gte === undefined || e.lte === undefined || e.gte <= e.lte, { message: 'lte must be at least gte', path: ['lte'] }),
+  );
 /** `rule`: `stored` by default (loading a stored check); the builders of written checks below pass `write`. */
 export const HttpConfig = (m: Mode, rule: HeaderRule = 'stored') =>
   obj(m, {

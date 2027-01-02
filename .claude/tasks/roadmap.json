@@ -19908,9 +19908,10 @@
         "apps/worker/src/results/agent-writer.test.ts",
         "apps/worker/src/results/agent-writer.ts",
         "packages/contracts/src/agent-protocol/index.ts",
-        "packages/contracts/src/checks/checks.test.ts"
+        "packages/contracts/src/checks/checks.test.ts",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "gte and lte need json_path and exclude equals",
         "numeric strings pass, NaN, null and empty text are a clear failure",
@@ -19918,12 +19919,21 @@
         "an agent older than this feature never answers ok for such a check: no_data with a text to update the agent",
         "the incident says the value and the expectation in words"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "executor: core 1256, contracts 467, checkers 3270, API 2094, agent 143, worker 45, integration 44 (agents+incidents); reviewer: core, contracts 470, worker 173, api agents 281, agent 43; main contracts 470 after merge"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02 APPROVE: no Hello field, support from hello.version >= 0.1.1, agent_update_required code, trimmed new-agent ok kept",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2027-01-01T16:19:55.522Z"
+      "claimedAt": "2027-01-01T16:19:55.522Z",
+      "verification": {
+        "gate": null,
+        "waived": "targeted and integration suites green; full gate with the rc13 batch",
+        "review": "reviewer 2 rounds 2027-01-02 APPROVE: no Hello field, support from hello.version >= 0.1.1, agent_update_required code, trimmed new-agent ok kept",
+        "skipped": [],
+        "at": "2027-01-02T10:34:27.821Z"
+      }
     },
     {
       "id": "T-518",
@@ -21640,7 +21650,9 @@
       ],
       "owns": [
         "apps/api/src/modules/overview/read.ts",
-        "packages/database/migrations/**"
+        "packages/database/migrations/**",
+        "apps/api/src/modules/overview/overview.integration.ts",
+        "apps/api/src/modules/overview/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -21667,7 +21679,7 @@
         "packages/core/src/notify/**",
         "apps/worker/src/notifier/email/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "down, warn, escalation and up emails of one incident have an identical subject in ru and en",
         "the status is in the preheader, label and heading",
@@ -21675,12 +21687,21 @@
         "admin/system emails unchanged",
         "tests assert equal subjects across the four kinds"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "executor: core notify 210, worker notifier 711; after fix worker notifier 711; on main after merge core 1229+29, worker notifier 713; check-diff 4 files"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02 APPROVE: one subject across four kinds ru/en, company template keeps it (fix a555ccca), threading untouched",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2027-01-02T09:18:47.239Z"
+      "claimedAt": "2027-01-02T09:18:47.239Z",
+      "verification": {
+        "gate": null,
+        "waived": "targeted suites green; full gate with the rc13 batch",
+        "review": "reviewer 2 rounds 2027-01-02 APPROVE: one subject across four kinds ru/en, company template keeps it (fix a555ccca), threading untouched",
+        "skipped": [],
+        "at": "2027-01-02T10:35:42.226Z"
+      }
     },
     {
       "id": "T-567",

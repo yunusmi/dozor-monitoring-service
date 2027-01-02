@@ -3,10 +3,12 @@
 // admin field of the descriptor), the domain check `status_page.domain` (admin). Every change is audited in the request transaction
 // (the outcome of a domain look-up in the short transaction that writes it).
 import { Controller, Inject, Optional } from '@nestjs/common';
+import { RateLimiter } from '../../app/rate-limit.ts';
 import { DbError } from '@dozor/database/client';
 import {
   StatusPageServerOptions,
   type StatusPageView,
+  statusPagesAvailability,
   statusPagesCreate,
   statusPagesList,
   statusPagesPreview,
@@ -16,6 +18,8 @@ import {
 import type { z } from 'zod';
 import {
   ApiError,
+  type ApiDatabase,
+  DATABASE,
   type AuditRecorder,
   callerOf,
   Ctx,
@@ -69,14 +73,20 @@ import {
 /** The action of the audit entry of step 3 of a look (step 1 records the endpoint id: the stamp). */
 const OUTCOME_ACTION = 'statusPages.verifyDomain.outcome';
 
+export const availabilityRate = () => new RateLimiter({ limit: 60, windowMs: 60_000 });
+export const STATUS_ORIGIN = Symbol('status.origin');
+
 type PageAnswer = z.input<typeof StatusPageView>;
 
-export function pageView(page: StoredPage, domains: ReadonlyMap<string, StoredDomain>): PageAnswer {
+export function pageView(page: StoredPage, domains: ReadonlyMap<string, StoredDomain>, origin: string | null = null): PageAnswer {
   const row = page.customDomain === null ? undefined : domains.get(page.customDomain);
   return {
     id: page.id,
     name: page.name,
     slug: page.slug,
+    public_url: page.customDomain !== null && page.domainVerifiedAt !== null
+      ? `https://${page.customDomain}`
+      : origin === null ? null : `${origin}/${page.slug}`,
     custom_domain: page.customDomain,
     domain_verified_at: page.domainVerifiedAt?.toISOString() ?? null,
     options: { ...page.options },
@@ -196,6 +206,8 @@ const componentsOf = (input: readonly { id?: string | undefined; name: string; s
 @Controller()
 export class StatusPagesController {
   constructor(
+    @Inject(DATABASE) private readonly database: ApiDatabase,
+    @Inject(STATUS_ORIGIN) private readonly origin: string | null,
     @Inject(DOMAIN_VERIFIER) private readonly verifier: DomainVerifier,
     @Inject(PROBE_GATE) private readonly gate: ProbeGate,
     @Inject(PUBLIC_FEED) private readonly feed: PublicFeed,
@@ -205,6 +217,25 @@ export class StatusPagesController {
     @Optional() @Inject(COUNT_SCAN_LIMIT) private readonly scanLimit: number = COUNT_SCAN,
   ) {}
 
+  private readonly availabilityRate = availabilityRate();
+
+  @Route(statusPagesAvailability)
+  availability(@Ctx() ctx: RequestContext<typeof statusPagesAvailability>): unknown {
+    const wait = this.availabilityRate.hit(tenantOf(ctx).orgId, ctx.now.getTime());
+    if (wait !== null) throw new ApiError('rate_limited', 'too many address checks', { headers: { 'retry-after': String(wait) } });
+    // Release the request connection before the cross-company RLS lookup, even with a pool of one.
+    const { slug } = ctx.query;
+    return detached<boolean>({
+      caps: { name: 'statusPages.availability', perProcess: 16, perCompany: 4, perCaller: 2, timeoutMs: 5000 },
+      probe: () => this.database.lookup('public', slug, async ({ query }) =>
+        (await query('SELECT 1 FROM status_pages WHERE slug = $1 LIMIT 1', [slug])).length === 0),
+      settle: { kind: 'none', run: (end) => {
+        if (end.kind === 'timed_out') throw new ApiError('unavailable', 'address check timed out');
+        return { available: end.value };
+      } },
+    });
+  }
+
   @Route(statusPagesList)
   async list(@Ctx() ctx: RequestContext<typeof statusPagesList>): Promise<unknown> {
     const tenant = tenantOf(ctx);
@@ -212,7 +243,7 @@ export class StatusPagesController {
     const limit = ctx.query.limit;
     const rows = await listPages(tenant, decodeCursor(ctx.query.cursor), limit);
     const domains = await domainsByName(tenant);
-    return toPage(rows, limit, (row) => ({ at: row.createdAt, id: row.id }), (row) => pageView(row, domains));
+    return toPage(rows, limit, (row) => ({ at: row.createdAt, id: row.id }), (row) => pageView(row, domains, this.origin));
   }
 
   @Route(statusPagesCreate)
@@ -231,7 +262,7 @@ export class StatusPagesController {
     await writeComponents(tenant, id, [], components);
     const created = await reloadPage(tenant, id);
     await ctx.audit.record({ objectType: 'status_page', objectId: created.id, after: pageAudit(created) });
-    return pageView(created, await domainsByName(tenant));
+    return pageView(created, await domainsByName(tenant), this.origin);
   }
 
   @Route(statusPagesUpdate)
@@ -268,7 +299,7 @@ export class StatusPagesController {
       evictSnapshots([before.slug, after.slug]);
       evictDomains([before.customDomain, after.customDomain]);
     });
-    return pageView(after, await domainsByName(tenant));
+    return pageView(after, await domainsByName(tenant), this.origin);
   }
 
   /**

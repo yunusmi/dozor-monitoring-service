@@ -274,45 +274,64 @@
 | T-503 | OWNER: Firebase (FCM) for Android push (T-497) | owner |  | ⬜ TODO |  |  |
 | T-504 | OWNER: Apple Push (APNs) for iOS push and Live Activity (T-497, needs a Mac and an Apple Developer account) | owner |  | ⬜ TODO |  |  |
 | T-505 | OWNER: switch on shift reminders and SLO burn alerts in production (T-497, no credentials needed) | owner |  | ⬜ TODO |  |  |
-| T-507 | [DZ-02] API: public_url of a status page and a check whether its address is free. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-508 | [DZ-03] Web: create a status page with a visible link, copy and open it, editor in plain words (mockups Z2, Z3). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | frontend | T-507 | ⬜ TODO |  |  |
 | T-512 | [DZ-07] Web: red for failures and yellow for degradation instead of the brand accent (mockup U9). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend |  | ⬜ TODO |  |  |
 | T-513 | [DZ-08] Mobile: the same status colours on iOS and Android. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | mobile | T-512 | ⬜ TODO |  |  |
 | T-514 | [DZ-09] API: connect a Telegram group without typing a chat id, tests through the shared bot. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | ⬜ TODO |  |  |
 | T-515 | [DZ-10] API: what happens tonight (who is woken, where, who is next) and a test of the whole chain. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | ⬜ TODO |  |  |
 | T-516 | [DZ-11] Web: the new Notifications page (mockup Z1). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | frontend | T-506, T-514, T-515 | ⬜ TODO |  |  |
-| T-517 | [DZ-12] Checks: compare a number of the JSON answer (gte, lte) in HTTP checks. Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-517 | [DZ-12] Checks: compare a number of the JSON answer (gte, lte) in HTTP checks. Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | backend |  | 🔍 IN_REVIEW |  |  |
 | T-518 | [DZ-13] Checks: active window (schedule of a check). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | backend | T-517 | ⬜ TODO |  |  |
 | T-519 | [DZ-14] Web: the form Business metric (mockup U4). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | frontend | T-518 | ⬜ TODO |  |  |
 | T-520 | [DZ-15] Checks: kind prometheus (a PromQL query). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | backend | T-518 | ⬜ TODO |  |  |
 | T-521 | [DZ-16] Web: the form of a Prometheus check with a preview (mockup U4a). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | frontend | T-519, T-520 | ⬜ TODO |  |  |
 | T-522 | [DZ-17] Checks: traceparent in HTTP checks and the trace link setting of a company. Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | backend | T-509 | ⬜ TODO |  |  |
-| T-523 | [DZ-18] Web: Open the trace in an incident and the trace link field (mockups U5, G4). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | frontend | T-522 | ⬜ TODO |  |  |
+| T-523 | [DZ-18] Web: Open the trace in an incident and the trace link field (mockups U5, G4). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | frontend | T-522, T-570 | ⬜ TODO |  |  |
 | T-524 | [DZ-19] Web: do not mix up production (mockup U8). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend | T-506 | ⬜ TODO |  |  |
 | T-525 | [DZ-20] Web: the last step of onboarding says what already works (mockup U7). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend | T-514 | ⬜ TODO |  |  |
 | T-526 | [DZ-21] Web: move from an own monitoring by pasting an .env (mockup U6). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend | T-514 | ⬜ TODO |  |  |
 | T-531 | Cloud region label says Russia for the Frankfurt server (found during T-511 review): released images default DOZOR_REGIONS to ru (infra/prod/environment.example:18-19), so companies of dozor.run show… | backend |  | ⬜ TODO |  |  |
 | T-538 | [DZ-26] Status page: one switch for the Dozor loader and the "Powered by Dozor" line, on by default (mockup Z3). Spec: design_handoffs/design_handoff_dozor/LOADER.md | implementer | T-507, T-508, T-537 | ⬜ TODO |  |  |
-| T-540 | [DZ-29] Site, docs, status page and web server: the same branded error pages instead of bare nginx text (mockups ER2, ER3, ER5). Spec: design_handoffs/design_handoff_dozor/ERRORS.md | implementer | T-539 | 🟡 IN_PROGRESS |  |  |
-| T-542 | OWNER: make the GHCR images public (dozor-api, worker, web, status, site, migrate, admin, agent, charts/dozor-agent) so self-hosters pull without a token; then update infra/prod/README.md and infra/i… | owner |  | ⬜ TODO |  |  |
+| T-542 | OWNER: make the GHCR images public (dozor-api, worker, web, status, site, migrate, admin, agent, charts/dozor-agent) so self-hosters pull without a token; then update infra/prod/README.md and infra/i… | owner | T-567 | ⬜ TODO |  |  |
 | T-545 | Yandex Metrica on dozor.run and docs.dozor.run (owner gives the counter ID) | frontend |  | ⛔ BLOCKED |  | owner: Metrica counter ID; confirm scope (site+docs only? Webvisor off?) |
 | T-547 | [DZ-31] One alert for one cause: before an alert about a service its confirmed dependency is checked first, at most 60 seconds. Spec: design_handoffs/dozor-next/URGENT.md | backend | T-546 | ⬜ TODO |  |  |
 | T-549 | [DZ-33] API: agent page data, token rotation, connected event, one source of install commands. Spec: design_handoffs/dozor-next/AGENTS.md | backend | T-548 | ⬜ TODO |  |  |
 | T-550 | [DZ-34] Web: agents explained, a three step connection that sees the agent come online, an agent page. Spec: design_handoffs/dozor-next/AGENTS.md | frontend | T-549 | ⬜ TODO |  |  |
-| T-551 | [DZ-35] Opening loader: new ending, the mark flies into the header or the whole screen fades, the circle is removed. Spec: design_handoffs/dozor-next/LOADER_ENDING.md | frontend |  | ⬜ TODO |  |  |
+| T-551 | [DZ-35] Opening loader: new ending, the mark flies into the header or the whole screen fades, the circle is removed. Spec: design_handoffs/dozor-next/LOADER_ENDING.md | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-552 | [DZ-36] Web: the new check form in plain words, refusals with a button that fixes them, domain confirmation. Spec: design_handoffs/dozor-next/CHECK_FORM.md | frontend | T-546 | ⬜ TODO |  |  |
 | T-553 | [DZ-37] API: what the services list and page need in one request: certificate days, usual response time, reason and who took it. Spec: design_handoffs/dozor-next/SERVICES.md | backend |  | 🔍 IN_REVIEW |  |  |
 | T-554 | [DZ-38] Web: services list with broken ones first, the service page with six tabs, one field to add a service, shared hints. Spec: design_handoffs/dozor-next/SERVICES.md | frontend | T-552, T-553 | ⬜ TODO |  |  |
-| T-555 | [DZ-39] Where a failure is seen from: the last results per location with a verdict in words. Spec: design_handoffs/dozor-next/CAUSE.md | frontend | T-546, T-550, T-554 | ⬜ TODO |  |  |
-| T-556 | [DZ-40] Outage rehearsal and an incident that shows its cause first. Spec: design_handoffs/dozor-next/CAUSE.md | frontend | T-547, T-554, T-555 | ⬜ TODO |  |  |
+| T-555 | [DZ-39] Where a failure is seen from: the last results per location with a verdict in words. Spec: design_handoffs/dozor-next/CAUSE.md | frontend | T-546, T-550, T-554, T-570 | ⬜ TODO |  |  |
+| T-556 | [DZ-40] Outage rehearsal. Spec: design_handoffs/dozor-next/CAUSE.md (2027-01-02: the RC2 incident screen moved to T-570/DZ-47; RC1 rehearsal and the graph link stay) | frontend | T-547, T-554, T-555, T-570 | ⬜ TODO |  |  |
 | T-558 | [DZ-42] Telegram: the reason in the message, all messages of an incident are updated after Take it and after recovery. Spec: design_handoffs/dozor-next/MESSAGES.md | backend | T-557 | ⬜ TODO |  |  |
 | T-559 | [DZ-43] Web: a card about a new critical incident on any page, a one time offer to turn on browser notifications. Spec: design_handoffs/dozor-next/MESSAGES.md | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-560 | [DZ-30] Part 2 (found during T-546): the API, panel, onboarding, import and Terraform take the installation list of working locations; new checks default to all working locations; saving a check with… | backend | T-546, T-517 | ⬜ TODO |  |  |
-| T-561 | Agent docs and get.dozor.run for the public agent (found during T-548): docs page (apps/site guides.ts, ru/en) shows agent.sh with --build, --no-docker, --discovery, --token-file, --new-token, --unin… | frontend | T-548 | ⬜ TODO |  |  |
-| T-562 | Live verification of the public agent (split from T-548): owner runs gh auth refresh -s read:packages so the registry layers and the former client name can be audited, decides deletions, flips dozor-… | backend | T-548 | ⛔ BLOCKED |  | owner: read:packages scope, visibility switch, agent release tag |
+| T-561 | Agent docs and get.dozor.run for the public agent (found during T-548): docs page (apps/site guides.ts, ru/en) shows agent.sh with --build, --no-docker, --discovery, --token-file, --new-token, --unin… | frontend | T-548 | 🟡 IN_PROGRESS |  |  |
+| T-562 | Live verification of the public agent (split from T-548): owner runs gh auth refresh -s read:packages so the registry layers and the former client name can be audited, decides deletions, flips dozor-… | backend | T-548, T-567 | ⛔ BLOCKED |  | owner: read:packages scope, visibility switch, agent release tag |
 | T-563 | Panel screens pass the real error to ErrorScreen (found during T-539): about 25 screens (IncidentsPage.tsx:66, ServicesPage.tsx:44, OverviewPage.tsx:173 and others) call ErrorScreen kind=server witho… | frontend | T-539 | 🟡 IN_PROGRESS |  |  |
-| T-564 | Recovery email threads under the outage email (found during T-557): the up mail carries In-Reply-To/References to the down mail's Message-ID so Gmail and Outlook show one thread (MESSAGES.md:21) | backend | T-557 | 🟡 IN_PROGRESS |  |  |
 | T-565 | Certificate days query reads every 30-day result per pair (found during T-553): add a latest-certificate read model or index so the overview does not scan all results | backend | T-553 | ⬜ TODO |  |  |
+| T-566 | One email subject per incident (found during T-564, owner 2027-01-02): every email of an incident (down, warn, escalation, up) carries the same subject, Инцидент: {place} / Incident: {place}, so Gmai… | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-567 | [DZ-44] Remove the former client name from the code, tests, hints and the public demo. Spec: design_handoffs/dozor-2027-01-02/SMALL.md | backend |  | ⬜ TODO |  |  |
+| T-568 | [DZ-45] Web: team and secrets fit a phone, no panel page is wider than the screen. Spec: design_handoffs/dozor-2027-01-02/SMALL.md | frontend |  | ⬜ TODO |  |  |
+| T-569 | [DZ-46] API: what the incident page and the overview need: the next person, the last similar incident, the affected services, the subscriber count. Spec: design_handoffs/dozor-2027-01-02/INCIDENT.md | backend | T-553 | ⬜ TODO |  |  |
+| T-570 | [DZ-47] Web: the incident page answers what broke, why, and who takes it. Spec: design_handoffs/dozor-2027-01-02/INCIDENT.md | frontend | T-569, T-512, T-563 | ⬜ TODO |  |  |
+| T-571 | [DZ-48] Web: the overview starts with one sentence instead of four banners. Spec: design_handoffs/dozor-2027-01-02/OVERVIEW.md | frontend | T-569, T-512, T-563, T-559 | ⬜ TODO |  |  |
+| T-572 | [DZ-49] Web: nested menu, the dependency map and the goals are linked, environments live only in settings. Spec: design_handoffs/dozor-2027-01-02/MENU.md | frontend | T-559 | ⬜ TODO |  |  |
+| T-573 | [DZ-50] API: my next shift and who is on call each day for two weeks. Spec: design_handoffs/dozor-2027-01-02/ONCALL.md | backend | T-515 | ⬜ TODO |  |  |
+| T-574 | [DZ-51] Web: on-call starts with who is on call, who is next and when is my shift. Spec: design_handoffs/dozor-2027-01-02/ONCALL.md | frontend | T-573 | ⬜ TODO |  |  |
+| T-575 | [DZ-52] Web: no text below 13 px, normal text 15-16 px. Spec: design_handoffs/dozor-2027-01-02/SMALL.md | frontend | T-570, T-571, T-574 | ⬜ TODO |  |  |
+| T-576 | [DZ-53] Runbook of a check: storage, API, in emails and Telegram. Spec: design_handoffs/dozor-2027-01-02/RUNBOOK.md | backend | T-517, T-560, T-558 | ⬜ TODO |  |  |
+| T-577 | [DZ-54] Web: the runbook editor with a live preview and the steps in the incident. Spec: design_handoffs/dozor-2027-01-02/RUNBOOK.md | frontend | T-576, T-570, T-552 | ⬜ TODO |  |  |
+| T-578 | [DZ-55] Mute a service for up to a day: own endpoint, rights of the service, an alert when it ends and the service is still down. Spec: design_handoffs/dozor-2027-01-02/MUTE.md | backend | T-547 | ⬜ TODO |  |  |
+| T-579 | [DZ-56] The mute button on the service, in the incident and in Telegram. Spec: design_handoffs/dozor-2027-01-02/MUTE.md | frontend | T-578, T-570, T-554 | ⬜ TODO |  |  |
+| T-580 | [DZ-57] Web Push on the server: a provider beside APNs and FCM, subscriptions, dead ones are shown. Spec: design_handoffs/dozor-2027-01-02/WEB_PUSH.md | backend | T-558 | ⬜ TODO |  |  |
+| T-581 | [DZ-58] Web Push in the panel: the steps for iPhone and Android, the service worker, devices in the profile. Spec: design_handoffs/dozor-2027-01-02/WEB_PUSH.md | frontend | T-580, T-516 | ⬜ TODO |  |  |
+| T-582 | [DZ-59] Alerts from Grafana, Alertmanager, Sentry and any request become incidents. Spec: design_handoffs/dozor-2027-01-02/INBOUND.md | backend | T-569 | ⬜ TODO |  |  |
+| T-583 | [DZ-60] Web: connect another system, see its first alert, map it to services. Spec: design_handoffs/dozor-2027-01-02/INBOUND.md | frontend | T-582 | ⬜ TODO |  |  |
+| T-584 | [DZ-61] Domain expiry: RDAP, WHOIS for .ru and .рф, reminders. Spec: design_handoffs/dozor-2027-01-02/DOMAIN.md | backend | T-518, T-520 | ⬜ TODO |  |  |
+| T-585 | [DZ-62] Web: domain expiry among the checks, a date by hand. Spec: design_handoffs/dozor-2027-01-02/DOMAIN.md | frontend | T-584, T-554 | ⬜ TODO |  |  |
+| T-586 | [DZ-63] Landing: the phone is alive, with the date and time of the visitor. Spec: design_handoffs/dozor-2027-01-02/PHONE.md | frontend | T-551, T-540 | ⬜ TODO |  |  |
+| T-587 | [DZ-64] External links open in a new tab. Spec: design_handoffs/dozor-2027-01-02/SMALL.md | frontend | T-586 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -440,7 +459,7 @@
 |---|---|---|---|---|---|---|
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 
-Closed: 176 — `tasks.mjs render --scope all`
+Closed: 179 — `tasks.mjs render --scope all`
 
 ## Open questions
 

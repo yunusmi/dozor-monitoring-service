@@ -1,12 +1,13 @@
+import { notificationDedupKey } from '@dozor/core/notify';
 import { checkSubject, type MailMessage, MailerError } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
 import type { TakenRow } from '../core/consumer.ts';
 import { expectMailLayout, HOSTILE, HOSTILE_ESCAPED } from '../core/brand.test-support.ts';
 import { fakeQuery, fakeTenant, memoryLogger } from '../core/fakes.test-support.ts';
 import { EMAIL_BODY_LIMIT } from '../core/params.ts';
-import { type Notice, oncallSwapPayload } from '../core/payload.ts';
+import { type Delivery, type Notice, oncallSwapPayload } from '../core/payload.ts';
 import { digestPayload } from '../digest/payload.ts';
-import { alertMail, EmailSender, incidentUrl, mailAudienceOf, mailOutcome, messageIdOf } from './email.ts';
+import { alertMail, EmailSender, incidentUrl, mailAudienceOf, mailOutcome, mailThread, messageIdOf, threadRootId } from './email.ts';
 
 const BRAND = 'https://app.dozor.example';
 
@@ -419,6 +420,153 @@ describe('EmailSender', () => {
   });
 });
 
+// ---- T-564: the recovery mail in the thread of the outage mail (MESSAGES.md line 21) ----
+
+describe('mail threads', () => {
+  const DOMAIN = 'notify.dozor.example';
+  type Audience = 'step0' | 'repeat' | 'escalation' | 'incident' | 'recovery';
+  /** The key the fan-out writes (core notificationDedupKey, as notifier/core/audience.ts builds it). */
+  const keyOf = (event: 'warning' | 'critical' | 'escalation' | 'recovery', recipient: string, ruleStep = 0, step = 0, repeat = 0) =>
+    notificationDedupKey({ orgId: ORG, subjectId: `${INCIDENT}#70`, event, recipient, deviceId: null, step, ruleStep, repeat });
+
+  const threadRow = (options: {
+    event: 'warning' | 'critical' | 'escalation' | 'recovery';
+    address?: string;
+    person?: boolean;
+    audience?: Audience;
+    severity?: 'warning' | 'critical';
+    ruleStep?: number;
+    id?: string;
+    key?: string;
+  }): TakenRow => {
+    const address = options.address ?? 'a@example.test';
+    const recipient = options.person === true ? `user:${USER}:${CONTACT}` : CHANNEL;
+    const audience = options.audience ?? (options.event === 'recovery' ? 'recovery' : options.event === 'escalation' ? 'escalation' : 'step0');
+    const payload: Delivery = {
+      v: 1,
+      source: 'delivery',
+      parent: '70',
+      key: options.key ?? keyOf(options.event, recipient, options.ruleStep ?? 0),
+      channel: 'email',
+      event: options.event,
+      subject: { type: 'incident', incidentId: INCIDENT, envId: ENV, severity: options.severity ?? 'critical', reason: 'opened', audience },
+      target: options.person === true ? { type: 'contact', userId: USER, contactId: CONTACT } : { type: 'channel', channelId: CHANNEL, address },
+      cancelOnAck: false,
+    };
+    return { orgId: ORG, id: options.id ?? '77', kind: 'notify', attempts: 0, maxAttempts: 5, createdAtMs: NOW, dueAtMs: null, nowMs: NOW, message: { kind: 'delivery', payload } };
+  };
+  const deliveryOf = (taken: TakenRow): Delivery => {
+    if (taken.message.kind !== 'delivery') throw new Error('a delivery was expected');
+    return taken.message.payload;
+  };
+  const SAFE_ID = /^<[A-Za-z0-9][A-Za-z0-9._+-]{0,127}@[A-Za-z0-9](?:[A-Za-z0-9.-]{0,120}[A-Za-z0-9])?>$/;
+
+  it('the outage mail gets a stable id per incident and mailbox; the recovery mail follows it up', async () => {
+    const t = setup({ addresses: ['a@example.test', 'b@example.test'] });
+    expect(await t.sender.handle(threadRow({ event: 'critical', id: '77' }), signal)).toEqual({ kind: 'sent' });
+    expect(await t.sender.handle(threadRow({ event: 'critical', id: '78' }), signal)).toEqual({ kind: 'sent' });
+    expect(await t.sender.handle(threadRow({ event: 'recovery', id: '79' }), signal)).toEqual({ kind: 'sent' });
+    const [down, again, up] = t.sent;
+    const root = threadRootId(INCIDENT, 'critical', 'a@example.test', DOMAIN);
+    expect(root).toMatch(new RegExp(`^<dozor-${INCIDENT}\\.critical\\.[0-9a-f]{22}@notify\\.dozor\\.example>$`));
+    // the same id for every attempt and every other row of the same first page (a retry after unknown is recognisable)
+    expect(down?.messageId).toBe(root);
+    expect(again?.messageId).toBe(root);
+    expect(down).not.toHaveProperty('inReplyTo');
+    expect(down).not.toHaveProperty('references');
+    // the recovery keeps the id of its row and points at the outage mail
+    expect(up?.messageId).toBe('<dozor-79@notify.dozor.example>');
+    expect(up?.inReplyTo).toBe(root);
+    expect(up?.references).toEqual([threadRootId(INCIDENT, 'warning', 'a@example.test', DOMAIN), root]);
+  });
+
+  it('the id is per incident, per outage event and per mailbox (case of the address aside); it never shows the address', () => {
+    const root = threadRootId(INCIDENT, 'critical', 'a@example.test', DOMAIN);
+    expect(threadRootId(INCIDENT, 'critical', 'A@Example.TEST', DOMAIN)).toBe(root);
+    expect(threadRootId(INCIDENT, 'critical', 'b@example.test', DOMAIN)).not.toBe(root);
+    expect(threadRootId(INCIDENT, 'warning', 'a@example.test', DOMAIN)).not.toBe(root);
+    expect(threadRootId(ENV, 'critical', 'a@example.test', DOMAIN)).not.toBe(root);
+    expect(root).not.toContain('example.test');
+    // the longest domain EmailSender takes still gives an id the mailer accepts (200 characters, 128 before the @)
+    const longest = `${'a'.repeat(61)}.${'b'.repeat(60)}`;
+    expect(() => new EmailSender({ app: fakeTenant(fakeQuery(() => NOW, () => undefined).query), logger: memoryLogger(), messageIdDomain: longest, mailer: { send: () => Promise.reject(new Error('unused')) } })).not.toThrow();
+    const id = threadRootId(INCIDENT, 'critical', 'a@example.test', longest);
+    expect(id.length).toBeLessThanOrEqual(200);
+    expect(id).toMatch(SAFE_ID);
+  });
+
+  it('a person and an address of a channel each get the thread of their own mailbox', async () => {
+    const t = setup({ addresses: ['ops@example.test'] });
+    await t.sender.handle(threadRow({ event: 'critical', person: true }), signal);
+    await t.sender.handle(threadRow({ event: 'recovery', person: true }), signal);
+    await t.sender.handle(threadRow({ event: 'critical', address: 'ops@example.test' }), signal);
+    await t.sender.handle(threadRow({ event: 'recovery', address: 'ops@example.test' }), signal);
+    const person = threadRootId(INCIDENT, 'critical', 'person@example.test', DOMAIN);
+    const channel = threadRootId(INCIDENT, 'critical', 'ops@example.test', DOMAIN);
+    expect(t.sent.map((m) => [m.to, m.messageId, m.inReplyTo])).toEqual([
+      ['person@example.test', person, undefined],
+      ['person@example.test', '<dozor-77@notify.dozor.example>', person],
+      ['ops@example.test', channel, undefined],
+      ['ops@example.test', '<dozor-77@notify.dozor.example>', channel],
+    ]);
+  });
+
+  it('a warning incident: the warning mail opens the thread and the recovery answers it', () => {
+    const down = mailThread(deliveryOf(threadRow({ event: 'warning', severity: 'warning' })), 'a@example.test', '77', DOMAIN);
+    const up = mailThread(deliveryOf(threadRow({ event: 'recovery', severity: 'warning' })), 'a@example.test', '78', DOMAIN);
+    const warning = threadRootId(INCIDENT, 'warning', 'a@example.test', DOMAIN);
+    expect(down).toEqual({ messageId: warning });
+    expect(up).toEqual({ messageId: '<dozor-78@notify.dozor.example>', inReplyTo: warning, references: [threadRootId(INCIDENT, 'critical', 'a@example.test', DOMAIN), warning] });
+  });
+
+  it('only the first page opens the thread: a repeat, a later step of a personal rule, an escalation and an unknown key keep the id of their row', () => {
+    const own = { messageId: '<dozor-77@notify.dozor.example>' };
+    const thread = (taken: TakenRow) => mailThread(deliveryOf(taken), 'a@example.test', '77', DOMAIN);
+    expect(thread(threadRow({ event: 'critical', audience: 'repeat' }))).toEqual(own);
+    expect(thread(threadRow({ event: 'critical', audience: 'incident' }))).toEqual(own);
+    expect(thread(threadRow({ event: 'critical', person: true, ruleStep: 1 }))).toEqual(own);
+    expect(thread(threadRow({ event: 'escalation' }))).toEqual(own);
+    expect(thread(threadRow({ event: 'critical', key: keyOf('critical', CHANNEL, 0, 1) }))).toEqual(own);
+    expect(thread(threadRow({ event: 'critical', key: keyOf('critical', CHANNEL, 0, 0, 2) }))).toEqual(own);
+    expect(thread(threadRow({ event: 'critical', key: 'email:a@example.test|1:0|1:0|1:0' }))).toEqual(own);
+    // the control: the first page of the same incident does open it
+    expect(thread(threadRow({ event: 'critical' }))).toEqual({ messageId: threadRootId(INCIDENT, 'critical', 'a@example.test', DOMAIN) });
+  });
+
+  it('a page about no incident (round_invalid) and the broken policy page are not threaded', async () => {
+    const t = setup({ addresses: ['a@example.test'] });
+    await t.sender.handle(roundRow('channel'), signal);
+    await t.sender.handle(row('a@example.test', false, 'escalation_invalid'), signal);
+    for (const mail of t.sent) {
+      expect(mail.messageId).toBe('<dozor-77@notify.dozor.example>');
+      expect(mail).not.toHaveProperty('inReplyTo');
+      expect(mail).not.toHaveProperty('references');
+    }
+  });
+
+  it('a tenant template keeps its body; only the headers of the thread are added', async () => {
+    const template = '<p><b>{{check.title}}</b></p>';
+    const t = setup({ addresses: ['a@example.test'], title: HOSTILE, template });
+    await t.sender.handle(threadRow({ event: 'recovery' }), signal);
+    const plain = setup({ addresses: ['a@example.test'], title: HOSTILE, template });
+    await plain.sender.handle(row('a@example.test'), signal);
+    expect(t.sent[0]?.html).toBe(`<p><b>${HOSTILE_ESCAPED}</b></p>`);
+    expect(t.sent[0]?.html).toBe(plain.sent[0]?.html);
+    expect(t.sent[0]?.inReplyTo).toBe(threadRootId(INCIDENT, 'critical', 'a@example.test', DOMAIN));
+  });
+
+  it('every id of the thread is one safe Message-ID: no CR, LF, space or address, whatever the address looks like', () => {
+    for (const address of ['leak@example.test', 'Leak.B+tag@Example.Test', "o'leak@example.test"]) {
+      const up = mailThread(deliveryOf(threadRow({ event: 'recovery', address })), address, '79', DOMAIN);
+      for (const id of [up.messageId, up.inReplyTo, ...(up.references ?? [])]) {
+        expect(id).toMatch(SAFE_ID);
+        expect(id).not.toMatch(/[\r\n\s]/);
+        expect(id?.toLowerCase()).not.toMatch(/leak|example\.test/);
+      }
+    }
+  });
+});
+
 // ---- notices (T-340): swap notices, digests, shift reminders, SLO burn alerts ----
 
 describe('EmailSender notices', () => {
@@ -475,6 +623,9 @@ describe('EmailSender notices', () => {
     expect(await sender.handle(noticeRow(toPerson(swap)), new AbortController().signal)).toEqual({ kind: 'sent' });
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ to: 'person@example.test', subject: 'Shift swap request from Anna', messageId: '<dozor-91@notify.dozor.example>', kind: 'notification' });
+    // T-564: a notice is about no incident: no thread headers
+    expect(sent[0]).not.toHaveProperty('inReplyTo');
+    expect(sent[0]).not.toHaveProperty('references');
     expect(sent[0]?.html).toBeUndefined();
     expect(sent[0]?.text.split('\n')[0]).toBe('Shift swap request from Anna');
     expect(checkSubject(sent[0]?.subject ?? '')).toBeNull();

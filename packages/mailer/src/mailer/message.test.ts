@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { testMessage } from '../testing/config.ts';
 import { MailerError } from './errors.ts';
 import { CORE_SUBJECTS } from '../testing/core-subjects.ts';
-import { checkMessage, checkSubject, encodeSubject, MAX_SUBJECT_CODE_POINTS } from './message.ts';
+import { checkMessage, checkSubject, encodeSubject, MAX_REFERENCES, MAX_SUBJECT_CODE_POINTS } from './message.ts';
 
 const LIMIT = 10_000;
 
@@ -134,6 +134,52 @@ describe('checkMessage', () => {
     ['html', { html: 'a\u0000b' }],
     ['html', { html: 'x'.repeat(LIMIT + 1) }],
   ])('refuses a bad %s', (field, overrides) => expect(refusedField(overrides)).toBe(field));
+
+  it('T-564: takes the thread headers as checked copies, and none when they are not given', () => {
+    const references = ['<dozor-a@notify.dozor.example.test>', '<dozor-b@notify.dozor.example.test>'];
+    const checked = checkMessage(testMessage({ inReplyTo: '<dozor-b@notify.dozor.example.test>', references }), LIMIT);
+    expect(checked.inReplyTo).toBe('<dozor-b@notify.dozor.example.test>');
+    expect(checked.references).toEqual(references);
+    expect(checked.references).not.toBe(references);
+    const plain = checkMessage(testMessage(), LIMIT);
+    expect(plain.inReplyTo).toBeUndefined();
+    expect(plain.references).toEqual([]);
+    expect(refusedField({ references: Array.from({ length: MAX_REFERENCES }, (_, i) => `<r-${i}@dozor.example.test>`) })).toBeUndefined();
+  });
+
+  const badIds: unknown[] = [
+    '<a@b.test>\r\nBcc: x@example.test',
+    '<a@b.test>\n',
+    '<a@b.test>\r',
+    '<a@b.test> <c@d.test>',
+    'a@b.test',
+    '<a b@c.test>',
+    '<>',
+    '',
+    `<${'a'.repeat(129)}@dozor.example.test>`,
+    5,
+    null,
+    ['<a@b.test>'],
+  ];
+  it.each(badIds.map((id, i) => [i, id] as const))('T-564: refuses in-reply-to %i, not cleaned', (_i, inReplyTo) => {
+    expect(refusedField({ inReplyTo })).toBe('inReplyTo');
+  });
+
+  it('T-564: refuses references that are not a short list of Message-IDs', () => {
+    for (const id of badIds) expect(refusedField({ references: [id] })).toBe('references');
+    expect(refusedField({ references: [] })).toBe('references');
+    expect(refusedField({ references: '<a@b.test>' })).toBe('references');
+    expect(refusedField({ references: null })).toBe('references');
+    expect(refusedField({ references: { 0: '<a@b.test>', length: 1 } })).toBe('references');
+    expect(refusedField({ references: Array.from({ length: MAX_REFERENCES + 1 }, (_, i) => `<r-${i}@dozor.example.test>`) })).toBe('references');
+    const hostile = new Proxy(['<a@b.test>'], {
+      get(target, key, receiver) {
+        if (key === '0') throw new Error('secret-detail');
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+    expect(refusedField({ references: hostile })).toBe('references');
+  });
 
   it('measures the body limit in UTF-8 bytes, exactly at the limit passes', () => {
     expect(refusedField({ text: 'x'.repeat(LIMIT) })).toBeUndefined();

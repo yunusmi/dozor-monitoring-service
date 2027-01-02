@@ -1,5 +1,19 @@
 # Status
 
+## 2027-01-02 evening | package dozor-2027-01-02 registered, agent 0.1.0 released
+- Package `design_handoffs/dozor-2027-01-02` (DZ-44..DZ-64) is in the tracker as T-567..T-587, ordered against running work (deps per its TASKS.md table). T-556 lost the RC2 incident screen to T-570. Decisions are in docs/DECISIONS.md. No code yet: this starts after the current waves.
+- Drift from the package baseline bfe0c8e: the former client name is in 56 tracked files (the package says 52). T-567 (DZ-44) jumps the queue because it blocks public images. T-542 and T-562 now depend on it. Images rc10/rc11 must be rebuilt after it, and the old ones deleted, before any package goes public.
+- GHCR: rc2..rc9 of the seven service images deleted (owner yes), old agent and chart packages deleted; `agent-v0.1.0` released (amd64+arm64, chart 0.1.0, signed assets). agent.sh, guide.txt and prod DOZOR_AGENT_IMAGE still name the deleted rc7: bump to 0.1.0 is pending (T-562).
+- Merged today: T-540, T-564, T-507. In review or fixing: T-553 (round 2), T-561, T-563, T-517 (Codex round 2). Codex also has T-551 and T-566. T-559 in progress.
+- Waves of the new package after the current ones: 1) T-567 then T-568; 2) T-569 -> T-570, T-571; T-572 after T-559; T-573 -> T-574; 3) T-576 -> T-577, T-578 -> T-579, T-580 -> T-581 (one after another); 4) T-586 -> T-587; 5) T-582 -> T-583, T-584 -> T-585, then T-575 last.
+- Owner actions from the package: Telegram key on prod (T-502); VAPID keys after T-580; phone check after T-581; review the mute plan before T-578 code; open outbound port 43 for WHOIS when T-584 asks.
+
+## 2027-01-02 day | Production rc11
+- Tag v0.1.0-rc11 at bfe0c8ea (T-546, T-548, T-539, T-557). Prod: backup `dozor-20270102T084929Z.dump`, `environment.rc10` kept, pull/up/smoke ok, no migrations.
+- Public release `releases/bfe0c8ea` (docs + demo with the branded error pages, get copied). All hosts 200, site 404 is branded.
+- In flight: T-553 (review fixes), T-559, T-540 (in review), T-563, T-564. Codex: T-507, T-517 (owner relaunches).
+- Owner-blocked unchanged: T-545 Metrica ID, R2 region, T-542/T-562 GHCR, T-502..T-505 credentials, prod min_locations count for T-560.
+
 ## 2027-01-01 night | Production rc10
 Live v0.1.0-rc10 at e6ec1e95 (owner pushed; Release images 53170396264 passed). Backup dozor-20270101T170749Z.dump first; environment.rc9 kept on the server; pull, up, smoke passed; no migrations. Public release /opt/dozor-public/releases/e6ec1e95 (docs and demo rebuilt, get copied), previous 5cfadfc4 kept.
 In rc10: T-501 full demo + T-532, T-509 dead G4 switches removed, T-541 one Settings item and new README screenshot, T-529 company.io examples, T-534 docs legal links, T-527 status root page, T-543 legal precision, T-544 admin dead code; harness: guard.remoteShellMain (main session may ssh, subagents never).

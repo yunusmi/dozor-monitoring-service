@@ -16,6 +16,7 @@ import {
   type TextLocale,
   textLocaleOf,
 } from '@dozor/core/notify';
+import { localizedComparison } from '@dozor/core/checks';
 import { personErrorText } from '../../checks/result.ts';
 import { EMAIL_BODY_LIMIT, MAX_VALUE_LENGTH } from './params.ts';
 import type { MessageEvent, SwapEvent } from './payload.ts';
@@ -53,7 +54,7 @@ export const FALLBACK_TITLE = BUILT_IN_WORDS.ru.fallbackTitle;
 
 /** The subject: fixed words and the title (or the fallback title), made safe by core as a whole; never empty. */
 export function subjectOf(facts: MessageFacts): string {
-  return builtInSubject(facts);
+  return builtInSubject({ ...facts, title: localizedComparison(facts.title, facts.locale) });
 }
 
 /**
@@ -65,7 +66,7 @@ export function templateContext(facts: MessageFacts): TemplateContext {
   const context: Record<string, string | number | null> = {
     'env.name': facts.envName,
     'service.name': facts.serviceName,
-    'check.title': facts.title,
+    'check.title': localizedComparison(facts.title, facts.locale),
     'check.error': personErrorText(facts.checkError ?? null, facts.checkKind ?? null, facts.locale),
     'incident.id': facts.incidentNumber,
     'incident.started_at': facts.startedAtMs,
@@ -76,7 +77,7 @@ export function templateContext(facts: MessageFacts): TemplateContext {
 
 /** The built-in plain text: fixed words and the facts, one per line. */
 export function builtInText(facts: MessageFacts): string {
-  return coreBuiltInText(facts);
+  return coreBuiltInText({ ...facts, title: localizedComparison(facts.title, facts.locale) });
 }
 
 export interface EmailTexts {

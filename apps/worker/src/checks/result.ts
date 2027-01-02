@@ -8,6 +8,7 @@
 // buffer); a refusal without a text is rendered with its params (which rule refused).
 // The error text is what a person reads (`HTTP 503`, `timeout 5000 ms`, `code (key=value)`); it never carries a secret: the checkers
 // do not put header values, passwords or bodies into their errors, and the bodies are not kept (previewMaxChars 0).
+import { localizedComparison } from '@dozor/core/checks';
 import type { HttpCheckResult, DnsCheckResult, Phases, SslCheckResult, TcpCheckResult } from '@dozor/checkers/cloud';
 import type { CodeSubject, CodeSubjects, Params } from '@dozor/checkers/data-shared';
 import { type CheckRun, type FailureCode, NOT_ABOUT_TARGET } from '@dozor/checkers/node';
@@ -473,6 +474,7 @@ const DENIAL_WORDS: Readonly<Record<TextLocale, Readonly<Record<DenialCode, { re
  */
 export function personErrorText(error: string | null, kind: string | null, locale: string | null | undefined): string | null {
   if (error === null || error.length > MAX_ERROR) return error;
+  if (kind === 'http') return localizedComparison(error, locale);
   const words = DENIAL_WORDS[textLocaleOf(locale)];
   const family = kind !== null && LOGIN_KINDS.has(kind) ? 'login' : 'token';
   for (const code of ['auth_failed', 'forbidden'] as const) {

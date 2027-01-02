@@ -574,6 +574,18 @@ export class IncidentStore {
     return rows.map((row) => toRound(row, results.get(ms(row['at']) ?? Number.NaN) ?? []));
   }
 
+  /** Only on opening, and only the error of this round. Never copy a response body into a title. */
+  async comparisonFailure(checkId: string, envId: string, at: number): Promise<string | null> {
+    const [row] = await this.#query(
+      `SELECT error FROM check_results_of_org WHERE check_id = $1 AND env_id = $2 AND round_at = $3
+        AND time >= $4 AND time <= $5 AND outcome = 'fail' AND payload->>'code' IN
+          ('checks.http.json_path_out_of_range', 'checks.http.json_path_not_number', 'checks.http.json_path_missing')
+        ORDER BY time DESC, location LIMIT 1`,
+      [checkId, envId, date(at), date(at - RESULT_LOOKBACK_MS), date(at + MAX_ROUND_SPAN_MS + RESULT_LOOKBACK_MS)],
+    );
+    return typeof row?.['error'] === 'string' ? row['error'] : null;
+  }
+
   async incident(id: string): Promise<Incident | null> {
     const rows = await this.#query(`SELECT ${INCIDENT_COLUMNS} FROM incidents WHERE org_id = $1 AND id = $2`, [this.#orgId, id]);
     return rows[0] === undefined ? null : toIncident(rows[0]);

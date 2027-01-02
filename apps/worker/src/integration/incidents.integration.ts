@@ -138,6 +138,20 @@ beforeEach(() => {
 });
 
 describe('incident engine', () => {
+  it('opens with the numeric reason of the failing round, not an earlier result', async () => {
+    const c = await createCompany(app, 1);
+    await schedule(c);
+    const check = c.checkIds[0]!;
+    const w = writer();
+    await round(w, c, check, 0, { fra: fail, hel: fail });
+    const bounded: RunResult = {
+      ...fail, status: 200, error: 'значение 57, ожидалось не больше 50',
+      payload: { code: 'checks.http.json_path_out_of_range' },
+    };
+    await round(w, c, check, 1, { fra: bounded, hel: bounded });
+    expect(await incidents(c)).toMatchObject([{ title: 'gateway: значение 57, ожидалось не больше 50' }]);
+  });
+
   it('opens after flap_n of flap_m confirmed rounds, notifies by the reason, and closes in the database on the first ok round', async () => {
     const c = await createCompany(app, 1);
     await schedule(c);

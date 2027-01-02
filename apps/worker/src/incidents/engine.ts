@@ -34,6 +34,7 @@ import { uuidv7 } from '@dozor/database/client';
 import type { Logger } from '../logger.ts';
 import { silentLogger } from '../logger.ts';
 import { openingRefusal } from './access.ts';
+import { isComparison } from '@dozor/core/checks';
 import { roundInvalidPayload } from '../notifier/core/payload.ts';
 import { type Notified, notificationsOf, recoveryOf } from './notifications.ts';
 import { ADMINS_POLICY_ID, chooseBinding, gapAfterStepZero, NO_GAP, type OpeningPolicy, openingPolicy } from './policy.ts';
@@ -445,7 +446,8 @@ export class IncidentEngine {
         // Set whenever the outcome is "open" (above); the fallback only satisfies the type.
         const policy = opening ?? (await this.#openingPolicy(store, check, envId, context));
         if (policy.problem !== null) this.#logger.warn('incident.policy_unusable', { ...where, problem: policy.problem });
-        const incident = { incident: outcome.incident, title: titleOf(check), policy };
+        const detail = check.kind === 'http' ? await store.comparisonFailure(check.id, envId, target.at) : null;
+        const incident = { incident: outcome.incident, title: titleOf(check, detail), policy };
         const payloads = notificationsOf(about(outcome.incident, outcome.events), this.#unknownReason);
         // T-379 "possibly caused by deploy X": the note of core is one more event of the opening statement (only after the fence of
         // decide, i.e. when `opens`; otherwise openIncident refuses the opening anyway). It sends nothing (not a `notified` event).
@@ -693,6 +695,10 @@ export const about = (incident: Incident, events: IncidentChange['events']): Not
 });
 
 /** The title of a check incident: the service and the kind of the check (a check has no name of its own). */
-export function titleOf(check: Pick<CheckRow, 'serviceName' | 'kind'>): string {
+export function titleOf(check: Pick<CheckRow, 'serviceName' | 'kind'>, detail: string | null = null): string {
+  if (detail !== null && isComparison(detail)) {
+    const prefix = [...check.serviceName].slice(0, TITLE_MAX - detail.length - 2).join('');
+    return `${prefix}: ${detail}`;
+  }
   return [...`${check.serviceName} · ${check.kind}`].slice(0, TITLE_MAX).join('');
 }

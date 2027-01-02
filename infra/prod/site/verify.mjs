@@ -10,6 +10,8 @@ const LANDING_PAGES = ['', 'privacy', 'terms'].flatMap((name) => ['', 'en'].map(
 const LEGAL = new Set(['privacy', 'terms']);
 // Besides pages, a host holds only the hashed assets and the shared root files that split.mjs lists.
 const SHARED_FILES = new Set(['favicon.ico', 'apple-touch-icon.png', 'og-image-1200x630.png']);
+// The 404 page of each language (T-540): self-contained (no script, no file of its own), not indexed, no canonical link.
+const NOT_FOUND = new Map([['404.html', 'ru'], [join('en', '404.html'), 'en']]);
 // Root files only dozor.run serves (T-510: the author's photo)
 const LANDING_FILES = new Set(['yunus-ashyrov-600.jpg', 'yunus-ashyrov-600.webp']);
 let checked = 0;
@@ -19,7 +21,14 @@ for (const host of hosts) {
   for (const file of files) {
     assert.ok(file.endsWith('.html') || file.split(sep)[0] === '_astro' || SHARED_FILES.has(file) || (host === 'dozor.run' && LANDING_FILES.has(file)), 'unexpected file on ' + host + ': ' + file);
   }
-  const pages = files.filter((p) => p.endsWith('.html'));
+  for (const [file, lang] of NOT_FOUND) {
+    assert.ok(files.includes(file), host + ': missing ' + file);
+    const html = readFileSync(join(dir, file), 'utf8');
+    assert.ok(html.startsWith('<!doctype html>\n<html lang="' + lang + '">'), host + '/' + file + ': language');
+    assert.match(html, /<meta name="robots" content="noindex">/, host + '/' + file);
+    assert.doesNotMatch(html, /<script|<link |\bsrc=|url\((?!#)/i, host + '/' + file + ': loads something');
+  }
+  const pages = files.filter((p) => p.endsWith('.html') && !NOT_FOUND.has(p));
   assert.ok(pages.includes('index.html') && pages.includes(join('en', 'index.html')), host);
   if (host === 'dozor.run') assert.deepEqual([...pages].sort(), LANDING_PAGES, 'pages of dozor.run');
   for (const page of pages) {

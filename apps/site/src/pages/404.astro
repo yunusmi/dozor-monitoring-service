@@ -1,0 +1,10 @@
+---
+// 404 of the site (dozor.run and docs.dozor.run; T-540, design_handoffs/design_handoff_dozor/ERRORS.md, mockup ER2): the same
+// self-contained page the web server serves, written by infra/prod/site/error-pages.mjs from packages/ui/src/error-page (never by
+// hand). The build places it at /404.html and /en/404.html; the static server of the site image answers an unknown address with the
+// Russian one and the code 404, infra-nginx picks the language by the address. No layout, no loader, no script: an error page opens at
+// once. English: en/404.astro.
+import page from '../../../../infra/prod/shared/nginx/_dozor_error/404.ru.html?raw';
+---
+
+<Fragment set:html={page} />

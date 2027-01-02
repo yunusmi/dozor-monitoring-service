@@ -20703,7 +20703,8 @@
         "infra/prod/shared/nginx/**",
         "infra/prod/shared/Caddyfile",
         "infra/prod/caddy/**",
-        "infra/prod/site/**"
+        "infra/prod/site/**",
+        "apps/status/src/app.test.ts"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

@@ -27,6 +27,8 @@ export { IncidentActions } from './shell/BottomSlot';
 export { useLayout } from './shell/layout';
 export type { Layout } from './shell/layout';
 export { useOpenPalette } from './shell/Shell';
+// The one sink of the errors the UI survives (T-563).
+export { reportError } from './report';
 // M13 desktop notifications: one rule and one stored choice for the profile switch and the shell's incident alerts.
 export { createBrowserDesktopApi, DEFAULT_PREFS, parseShift, readPrefs, shouldNotify, SNOOZE_CHOICES_MIN, writePrefs } from './shell/desktop';
 export type { AlertSeverity, DesktopApi, DesktopDecisionInput, DesktopPermission, DesktopPrefs, DesktopShowOptions, ShiftState } from './shell/desktop';

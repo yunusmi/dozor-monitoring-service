@@ -151,8 +151,9 @@ export function ProfileView({ source, desktop, clock }: ProfileViewProps) {
     retry: (count, error) => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1,
   });
 
-  if (me.isError && isApiError(me.error, 'forbidden')) return <ErrorScreen kind="forbidden" />;
-  if (me.isError) return <ErrorScreen kind="server" onRetry={() => { void me.refetch(); }} />;
+  // a failed refresh keeps the form and its draft: the error page is only for a screen that has no data yet
+  if (me.data === undefined && me.isError && isApiError(me.error, 'forbidden')) return <ErrorScreen kind="forbidden" />;
+  if (me.data === undefined && me.isError) return <ErrorScreen kind="server" error={me.error} onRetry={() => { void me.refetch(); }} />;
   if (me.isPending) return <p role="status" className="profile-meta">{t('loading')}</p>;
 
   const data = me.data;

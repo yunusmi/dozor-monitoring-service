@@ -8,6 +8,7 @@ import {
   Overview,
   ServiceHistory,
   ServiceHistoryQuery,
+  USUAL_WINDOW_DAYS,
   endpoints,
   overviewGet,
   servicesHistory,
@@ -45,6 +46,19 @@ describe('GET /overview (A1)', () => {
     expect(z.safeParse(Overview, answer({ ...fullService, days: ['up', 'sunny'] })).success).toBe(false);
     expect(z.safeParse(Overview, answer({ ...fullService, days: new Array<string>(OVERVIEW_DAYS + 1).fill('up') })).success).toBe(false);
     expect(z.safeParse(Overview, answer({ ...fullService, check_kinds: ['smtp'] })).success).toBe(false);
+  });
+
+  it('T-553: days of the certificate (negative once expired), usual and slow response times; an older answer without them still parses', () => {
+    const answer = (service: object) => ({ as_of: AT, env_id: null, truncated: true, services: [service], open_incidents: [], kpis: fullKpis });
+    const parsed = Overview.parse(answer({ ...fullService, ssl_days_left: -2, usual_ms: 92, slow_ms: 180 }));
+    expect(parsed.services[0]).toMatchObject({ ssl_days_left: -2, usual_ms: 92, slow_ms: 180 });
+    expect(parsed.truncated).toBe(true);
+    expect(z.safeParse(Overview, answer({ ...fullService, ssl_days_left: null, usual_ms: null, slow_ms: null })).success).toBe(true);
+    expect(z.safeParse(Overview, answer(fullService)).success).toBe(true);
+    expect(z.safeParse(Overview, answer({ ...fullService, ssl_days_left: 7.5 })).success).toBe(false);
+    expect(z.safeParse(Overview, answer({ ...fullService, usual_ms: -1 })).success).toBe(false);
+    expect(z.safeParse(Overview, answer({ ...fullService, slow_ms: 1.5 })).success).toBe(false);
+    expect(USUAL_WINDOW_DAYS).toBe(7);
   });
 
   it('null, not 0, for figures without data; a percent above 100 is refused', () => {

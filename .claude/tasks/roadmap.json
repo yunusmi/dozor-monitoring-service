@@ -21186,7 +21186,7 @@
         "packages/contracts/src/services/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "the list needs one request, no request per row",
         "certificate days and usual response time are added to the overview",
@@ -21194,12 +21194,21 @@
         "tenant isolation and environment scope tests",
         "the plan of the query is checked on a large company"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worktree gate GREEN at 92f1e690; after main merge contract 31/31, overview.integration 6/6; EXPLAIN (slot dozor_t553, 1001 services/3001 checks): readUsualLatency 1.3 s from the daily aggregate, no check_results scan; readCertificates 135.7 s raw scan -> T-565 P1 release blocker; main contracts rerun"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02: valid_to days, one statement per read, RLS views with org_id, additive contract; EXPLAIN attached",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2027-01-01T20:11:46.935Z"
+      "claimedAt": "2027-01-01T20:11:46.935Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate green in the worktree; merge brought T-507/T-563 code already gated",
+        "review": "reviewer 2 rounds 2027-01-02: valid_to days, one statement per read, RLS views with org_id, additive contract; EXPLAIN attached",
+        "skipped": [],
+        "at": "2027-01-02T09:50:21.494Z"
+      }
     },
     {
       "id": "T-554",
@@ -21396,7 +21405,7 @@
         "apps/web/src/app/shell/**",
         "apps/web/src/features/incidents/incident.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a new critical incident shows a card within seconds, one that was open before the page does not",
         "Take it is shown only when the role allows",
@@ -21466,18 +21475,27 @@
         "infra/prod/shared/nginx/dozor.conf",
         "infra/prod/site/error-pages.test.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "docs page ru and en matches infra/agent/README.md",
         "get.dozor.run/agent.sh and /agent serve the files from the release",
         "no 'private image' wording left"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worktree gate GREEN; site tests 25/25; node --test infra/prod/site infra/prod/shared infra/install 28/28; check-diff 6 files; main rerun after merge"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02 APPROVE: flags match agent.sh, exact nginx locations for agent.sh and its sigstore bundle, token file via read -rsp",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2027-01-02T09:02:34.826Z"
+      "claimedAt": "2027-01-02T09:02:34.826Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate green in the worktree; merge brought only already-gated main",
+        "review": "reviewer 2 rounds 2027-01-02 APPROVE: flags match agent.sh, exact nginx locations for agent.sh and its sigstore bundle, token file via read -rsp",
+        "skipped": [],
+        "at": "2027-01-02T09:54:23.312Z"
+      }
     },
     {
       "id": "T-562",
@@ -21538,21 +21556,31 @@
         "apps/web/src/features/secrets/SecretsPage.tsx",
         "apps/web/src/features/services/ServicePage.tsx",
         "apps/web/src/features/status/StatusPage.tsx",
-        "apps/web/src/features/states/screenErrors.test.tsx"
+        "apps/web/src/features/states/screenErrors.test.tsx",
+        "apps/web/src/app/public.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "every ErrorScreen call passes the error or a kind derived from it",
         "503 screens never show the checks-and-alerts phrase",
         "a test per kind through one screen",
         "grep finds no ErrorScreen kind=server without error"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worktree gate GREEN (@dozor/web 128 files, 3196 tests); after the app/public export: typecheck ok, vitest oncall+states+app 855/855; check-diff 18 files"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02 APPROVE: drafts survive failed refetch, retry counter cannot loop, report once; reportError now via app/public",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2027-01-02T08:46:36.715Z"
+      "claimedAt": "2027-01-02T08:46:36.715Z",
+      "verification": {
+        "gate": null,
+        "waived": "full web gate green in the worktree; the later change is a re-export covered by typecheck and 855 targeted tests",
+        "review": "reviewer 2 rounds 2027-01-02 APPROVE: drafts survive failed refetch, retry counter cannot loop, report once; reportError now via app/public",
+        "skipped": [],
+        "at": "2027-01-02T09:48:51.784Z"
+      }
     },
     {
       "id": "T-564",
@@ -21594,8 +21622,8 @@
     {
       "id": "T-565",
       "phase": 1,
-      "priority": "P2",
-      "title": "Certificate days query reads every 30-day result per pair (found during T-553): add a latest-certificate read model or index so the overview does not scan all results",
+      "priority": "P1",
+      "title": "Certificate days query reads every 30-day result per pair (found during T-553): add a latest-certificate read model or index so the overview does not scan all results [release blocker: readCertificates took 135.7 s on 1,001 services / 3,001 checks in the T-553 EXPLAIN]",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
@@ -21605,7 +21633,7 @@
         "apps/api/src/modules/overview/read.ts",
         "packages/database/migrations/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "EXPLAIN on a large company shows an index path",
         "overview latency within budget",
@@ -21615,8 +21643,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2027-01-02T09:50:36.777Z"
     },
     {
       "id": "T-566",
@@ -21662,7 +21690,7 @@
         "apps/web/src/features/checks/messages.ts",
         "apps/web/src/features/status/fake.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a case-insensitive search for the name finds nothing in apps, packages, infra, terraform and docs",
         "tests keep their meaning",
@@ -21674,8 +21702,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2027-01-02T09:50:36.916Z"
     },
     {
       "id": "T-568",
@@ -22309,6 +22337,29 @@
         "announced to a screen reader",
         "a test finds external links without a new tab",
         "README on GitHub is out of scope"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-588",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Profile «Уведомления»: note that nothing reaches the browser once the tab is closed (found during T-559, MESSAGES.md:41)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/profile/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the note is shown next to the desktop alerts switch in ru and en",
+        "it links to phone alerts once T-581 exists"
       ],
       "evidence": [],
       "review": null,

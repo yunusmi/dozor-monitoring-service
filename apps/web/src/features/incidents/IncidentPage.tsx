@@ -84,7 +84,7 @@ export function IncidentView({ source, incidentId }: { source: IncidentsSource; 
   if (query.isError && detail === undefined) {
     if (isApiError(query.error, 'not_found') || (isApiError(query.error) && query.error.status === 404)) return <ErrorScreen kind="notFound" entity="incident" backTo="/incidents" />;
     if (isApiError(query.error) && (query.error.status === 403 || query.error.code === 'forbidden')) return <ErrorScreen kind="forbidden" />;
-    return <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void refetch(); }} />;
+    return <ErrorScreen kind="server" error={query.error} headingLevel={2} onRetry={() => { void refetch(); }} />;
   }
   if (detail === undefined) return <p role="status" aria-busy="true" className="inc-quiet inc-pad">{t('loadingOne')}</p>;
 

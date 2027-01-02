@@ -136,8 +136,8 @@ export function SessionsView({ source }: { readonly source: AuthSource }) {
   }
 
   if (sessionsQuery.isError) {
-    const kind = sessionsQuery.error instanceof Error && sessionsQuery.error.name === 'NetworkError' ? 'offline' : 'server';
-    return <ErrorScreen kind={kind} onRetry={() => { void sessionsQuery.refetch(); }} />;
+    // the page follows the failure: no network, a 502-504, a 429 or a 500 (ERRORS.md)
+    return <ErrorScreen kind="server" error={sessionsQuery.error} onRetry={() => { void sessionsQuery.refetch(); }} />;
   }
 
   const sessions = sessionsQuery.data;

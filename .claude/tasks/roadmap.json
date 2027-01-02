@@ -21761,7 +21761,7 @@
         ".github/workflows/ci.yml",
         "scripts/ci/name-guard.test.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a case-insensitive search for the name finds nothing in apps, packages, infra, terraform and docs",
         "tests keep their meaning",

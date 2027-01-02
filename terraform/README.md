@@ -35,8 +35,8 @@ resource "dozor_service" "gateway" {
   owner_team = "Backend"
 
   envs = {
-    "0190a5b0-0000-7000-8000-0000000000e1" = { base_url = "https://gateway.padelapp.club" }                 # production
-    "0190a5b0-0000-7000-8000-0000000000e2" = { base_url = "https://stage.gateway.padelapp.club", enabled = false } # staging
+    "0190a5b0-0000-7000-8000-0000000000e1" = { base_url = "https://gateway.company.io" }                 # production
+    "0190a5b0-0000-7000-8000-0000000000e2" = { base_url = "https://stage.gateway.company.io", enabled = false } # staging
   }
 
   depends_on_services = [dozor_service.auth.id]

@@ -6,7 +6,7 @@ import {
 } from './index.ts';
 
 test('slugify: Latin, hyphens, transliteration', () => {
-  assert.equal(slugify('PadelApp'), 'padelapp');
+  assert.equal(slugify('CompanyApp'), 'companyapp');
   assert.equal(slugify('  Acme & Sons, Inc.  '), 'acme-sons-inc');
   assert.equal(slugify('Моя Компания'), 'moya-kompaniya');
   assert.equal(slugify('Щётка, ёлка: Южный'), 'shchetka-elka-yuzhnyy');
@@ -30,7 +30,7 @@ test('slugify cuts to the maximum length without a trailing hyphen', () => {
 });
 
 test('validateSlug', () => {
-  assert.deepEqual(validateSlug('padelapp'), { ok: true });
+  assert.deepEqual(validateSlug('companyapp'), { ok: true });
   assert.deepEqual(validateSlug('ab'), { ok: false, error: 'slug_too_short' });
   assert.deepEqual(validateSlug('a'.repeat(41)), { ok: false, error: 'slug_too_long' });
   for (const bad of ['-abc', 'abc-', 'a--b', 'ABC', 'a_b', 'a b', 'абв']) {
@@ -187,7 +187,7 @@ test('pages of the panel and the site are reserved; the list has no duplicates a
   assert.equal(new Set(DEFAULT_RESERVED_SLUGS).size, DEFAULT_RESERVED_SLUGS.length);
   for (const s of DEFAULT_RESERVED_SLUGS) assert.match(s, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
   // A company name that contains a reserved word is fine.
-  for (const s of ['channels-ru', 'my-settings', 'padelapp']) assert.deepEqual(validateSlug(s), { ok: true }, s);
+  for (const s of ['channels-ru', 'my-settings', 'companyapp']) assert.deepEqual(validateSlug(s), { ok: true }, s);
 });
 
 test('N6: one rule for invisible characters and separators in environment names', () => {

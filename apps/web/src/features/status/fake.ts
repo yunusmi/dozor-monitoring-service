@@ -147,7 +147,7 @@ export const SAMPLE_PREVIEW: PreviewFeed = {
 /** Demo page (the mockup of P1): a verified domain, five components. */
 export const SAMPLE_PAGES: readonly PageRow[] = [
   {
-    id: 'sp-padel',
+    id: 'sp-company',
     name: 'Acme Status',
     slug: 'acme',
     customDomain: 'status.acme.test',

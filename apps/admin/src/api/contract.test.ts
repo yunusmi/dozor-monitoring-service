@@ -90,6 +90,6 @@ describe('the fake answers like the contract', () => {
     const api = createFakeAdminApi();
     expect(RegionsResponse.safeParse(await api.regions({ credential: KEY })).success).toBe(true);
     expect(AbuseFlagsResponse.safeParse(await api.abuseFlags({ credential: KEY })).success).toBe(true);
-    expect(AbuseFlag.safeParse(await api.setFlag({ credential: KEY }, { org: FAKE_ORG.padel, flag: 'port_scan' })).success).toBe(true);
+    expect(AbuseFlag.safeParse(await api.setFlag({ credential: KEY }, { org: FAKE_ORG.company, flag: 'port_scan' })).success).toBe(true);
   });
 });

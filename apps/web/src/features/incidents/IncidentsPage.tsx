@@ -63,7 +63,7 @@ export function IncidentsView({ source }: { source: IncidentsSource }) {
 
   let body;
   if (result.isError && isApiError(result.error) && (result.error.status === 403 || result.error.code === 'forbidden')) body = <ErrorScreen kind="forbidden" />;
-  else if (result.isError) body = <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void result.refetch(); }} />;
+  else if (result.isError) body = <ErrorScreen kind="server" error={result.error} headingLevel={2} onRetry={() => { void result.refetch(); }} />;
   else if (result.isPending) body = <p role="status" aria-busy="true" className="inc-quiet inc-pad">{t('loading')}</p>;
   else if (rows.length === 0 && result.hasNextPage) {
     // the filter hides everything loaded so far, but the next page may hold matches

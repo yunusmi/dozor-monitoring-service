@@ -1,0 +1,477 @@
+[
+  {
+    "code": "DZ-44",
+    "title": "Remove the former client name from the code, tests, hints and the public demo",
+    "agent": "backend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "apps/admin/src/**",
+      "packages/core/src/config/**",
+      "packages/ui/src/testing/**",
+      "packages/checkers/src/k8s/**",
+      "terraform/**",
+      "apps/web/src/features/checks/messages.ts",
+      "apps/web/src/features/status/fake.ts"
+    ],
+    "acceptance": [
+      "a case-insensitive search for the name finds nothing in apps, packages, infra, terraform and docs",
+      "tests keep their meaning",
+      "CI refuses the name without spelling it in the rule",
+      "mobile sources change strings only",
+      "git history is not touched"
+    ],
+    "doc": "SMALL.md"
+  },
+  {
+    "code": "DZ-45",
+    "title": "Web: team and secrets fit a phone, no panel page is wider than the screen",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "apps/web/src/features/team/**",
+      "apps/web/src/features/secrets/**"
+    ],
+    "acceptance": [
+      "rows instead of wide tables at 390 and 360",
+      "the actions are visible without sideways scrolling",
+      "a test walks every panel page at 390 and 360"
+    ],
+    "doc": "SMALL.md"
+  },
+  {
+    "code": "DZ-46",
+    "title": "API: what the incident page and the overview need: the next person, the last similar incident, the affected services, the subscriber count",
+    "agent": "backend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "apps/api/src/modules/incidents/**",
+      "apps/api/src/modules/overview/**",
+      "packages/contracts/src/incidents/**"
+    ],
+    "acceptance": [
+      "the next person and the time come from the policy and the schedule",
+      "the similar incident is the last resolved one of the same check with what helped from its postmortem",
+      "nothing outside the environments of the person is named",
+      "one request for the page, no request per row",
+      "contract, unit and integration tests"
+    ],
+    "doc": "INCIDENT.md"
+  },
+  {
+    "code": "DZ-47",
+    "title": "Web: the incident page answers what broke, why, and who takes it",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [
+      "DZ-46"
+    ],
+    "owns": [
+      "apps/web/src/features/incidents/**"
+    ],
+    "acceptance": [
+      "the order of INCIDENT.md, Take it is the main button",
+      "three states and taken by somebody else",
+      "no cause known: said in words, nothing is invented",
+      "the affected services and the server answer are folded",
+      "on a phone Take it stays at the bottom",
+      "the cause card of T-556 (RC2) is not built twice",
+      "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+      "no text smaller than 13 px",
+      "the public demo shows the screen on sample data"
+    ],
+    "doc": "INCIDENT.md"
+  },
+  {
+    "code": "DZ-48",
+    "title": "Web: the overview starts with one sentence instead of four banners",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [
+      "DZ-46"
+    ],
+    "owns": [
+      "apps/web/src/features/overview/**"
+    ],
+    "acceptance": [
+      "the sentences of OVERVIEW.md, plurals by the rules of the language",
+      "what may stop an alert comes first in the list",
+      "broken services first",
+      "an empty list is not shown",
+      "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+      "no text smaller than 13 px",
+      "the public demo shows the screen on sample data"
+    ],
+    "doc": "OVERVIEW.md"
+  },
+  {
+    "code": "DZ-49",
+    "title": "Web: nested menu, the dependency map and the goals are linked, environments live only in settings",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "apps/web/src/app/shell/nav.tsx",
+      "apps/web/src/app/shell/Shell.tsx",
+      "apps/web/src/features/*/feature.ts"
+    ],
+    "acceptance": [
+      "every page of the panel is reachable by links",
+      "addresses do not change",
+      "the current page is announced",
+      "SLO is called Goals in the panel, the budget is shown as time",
+      "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+      "no text smaller than 13 px",
+      "the public demo shows the screen on sample data"
+    ],
+    "doc": "MENU.md"
+  },
+  {
+    "code": "DZ-50",
+    "title": "API: my next shift and who is on call each day for two weeks",
+    "agent": "backend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "apps/api/src/modules/oncall/**",
+      "packages/contracts/src/oncall/**",
+      "packages/core/src/oncall/**"
+    ],
+    "acceptance": [
+      "computed by the engine of core, with overrides, swaps and vacations",
+      "days without anybody are named",
+      "several schedules",
+      "integration tests around the handover"
+    ],
+    "doc": "ONCALL.md"
+  },
+  {
+    "code": "DZ-51",
+    "title": "Web: on-call starts with who is on call, who is next and when is my shift",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [
+      "DZ-50"
+    ],
+    "owns": [
+      "apps/web/src/features/oncall/**"
+    ],
+    "acceptance": [
+      "three answers, two weeks, the chain in words",
+      "nobody on call is red and says the admins get the alert",
+      "layers, order, restrictions and vacations are kept, one press away",
+      "nothing of the current page is lost",
+      "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+      "no text smaller than 13 px",
+      "the public demo shows the screen on sample data"
+    ],
+    "doc": "ONCALL.md"
+  },
+  {
+    "code": "DZ-52",
+    "title": "Web: no text below 13 px, normal text 15-16 px",
+    "agent": "frontend",
+    "priority": "P2",
+    "deps": [
+      "DZ-47",
+      "DZ-48",
+      "DZ-51"
+    ],
+    "owns": [
+      "packages/ui/src/**",
+      "apps/web/src/**/*.css"
+    ],
+    "acceptance": [
+      "a browser test measures every panel page",
+      "nothing overflows at 390 and 1280",
+      "contrast is not worse"
+    ],
+    "doc": "SMALL.md"
+  },
+  {
+    "code": "DZ-53",
+    "title": "Runbook of a check: storage, API, in emails and Telegram",
+    "agent": "backend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "packages/contracts/src/checks/**",
+      "apps/api/src/modules/checks/**",
+      "apps/worker/src/notifier/**",
+      "packages/core/src/notify/**",
+      "packages/database/migrations/**"
+    ],
+    "acceptance": [
+      "10 steps of 200 characters and one https link, of the check or else of the service",
+      "escaped everywhere, a tenant template can use it",
+      "two steps in Telegram, all of them in the email",
+      "audited",
+      "ticks of an incident are shared and get into the timeline"
+    ],
+    "doc": "RUNBOOK.md"
+  },
+  {
+    "code": "DZ-54",
+    "title": "Web: the runbook editor with a live preview and the steps in the incident",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [
+      "DZ-53",
+      "DZ-47"
+    ],
+    "owns": [
+      "apps/web/src/features/checks/**",
+      "apps/web/src/features/incidents/**"
+    ],
+    "acceptance": [
+      "the preview is made by the same code as the message",
+      "something like a key or a password is marked before saving",
+      "after the recovery: What helped, and an offer to add a step",
+      "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+      "no text smaller than 13 px",
+      "the public demo shows the screen on sample data"
+    ],
+    "doc": "RUNBOOK.md"
+  },
+  {
+    "code": "DZ-55",
+    "title": "Mute a service for up to a day: own endpoint, rights of the service, an alert when it ends and the service is still down",
+    "agent": "backend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "apps/api/src/modules/services/**",
+      "apps/worker/src/incidents/**",
+      "packages/core/src/incidents/**",
+      "packages/core/src/config/**",
+      "packages/database/migrations/**"
+    ],
+    "acceptance": [
+      "needs services.manage for this service, maintenance keeps its own right",
+      "failures are recorded",
+      "the mute ends and the service is down: the alert goes out at once, also after a worker restart",
+      "never on the status page",
+      "a dependent service joins the muted incident silently, its own failure is not hidden after the mute",
+      "audited, at most 24 hours"
+    ],
+    "doc": "MUTE.md"
+  },
+  {
+    "code": "DZ-56",
+    "title": "The mute button on the service, in the incident and in Telegram",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [
+      "DZ-55",
+      "DZ-47"
+    ],
+    "owns": [
+      "apps/web/src/features/services/**",
+      "apps/web/src/features/incidents/**",
+      "apps/api/src/modules/telegram/**"
+    ],
+    "acceptance": [
+      "who muted and until when is visible to everybody",
+      "unmute and 30 minutes more",
+      "the words differ from Quieter in an alert",
+      "Telegram checks the right of the person who pressed",
+      "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+      "no text smaller than 13 px",
+      "the public demo shows the screen on sample data"
+    ],
+    "doc": "MUTE.md"
+  },
+  {
+    "code": "DZ-57",
+    "title": "Web Push on the server: a provider beside APNs and FCM, subscriptions, dead ones are shown",
+    "agent": "backend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "apps/worker/src/notifier/push/**",
+      "apps/api/src/modules/push/**",
+      "apps/api/src/modules/me/**",
+      "packages/contracts/src/push/**",
+      "packages/contracts/src/me/**",
+      "packages/database/migrations/**"
+    ],
+    "acceptance": [
+      "the endpoint is https and passes the protection of webhooks against internal addresses",
+      "404 and 410 remove the subscription and mark the device",
+      "no address and no secret in the notification",
+      "keys only in the server settings",
+      "no new dependency without the yes of the owner",
+      "a test notification of the person only"
+    ],
+    "doc": "WEB_PUSH.md"
+  },
+  {
+    "code": "DZ-58",
+    "title": "Web Push in the panel: the steps for iPhone and Android, the service worker, devices in the profile",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [
+      "DZ-57"
+    ],
+    "owns": [
+      "apps/web/src/features/profile/**",
+      "apps/web/public/**",
+      "apps/web/src/app/build/**",
+      "apps/web/src/sw/**"
+    ],
+    "acceptance": [
+      "permission only by a press, a refusal explains the phone settings",
+      "the service worker caches no page, a release never opens an old panel",
+      "start_url is not changed and no id is added to the manifest",
+      "a device works only after the test alert",
+      "a tap opens the incident, also after a new sign-in",
+      "checked on a real iPhone (iOS 16.4 or newer) and a real Android",
+      "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+      "no text smaller than 13 px",
+      "the public demo shows the screen on sample data"
+    ],
+    "doc": "WEB_PUSH.md"
+  },
+  {
+    "code": "DZ-59",
+    "title": "Alerts from Grafana, Alertmanager, Sentry and any request become incidents",
+    "agent": "backend",
+    "priority": "P2",
+    "deps": [
+      "DZ-46"
+    ],
+    "owns": [
+      "apps/api/src/modules/inbound/**",
+      "packages/contracts/src/inbound/**",
+      "packages/core/src/inbound/**",
+      "apps/worker/src/inbound/**",
+      "infra/prod/shared/nginx/**",
+      "packages/database/migrations/**"
+    ],
+    "acceptance": [
+      "stored before the answer, parsed after it, nothing is lost on a restart",
+      "the same alert twice gives one incident, resolved closes it",
+      "each alert of a group has its own state",
+      "the key is stored as a hash, rotated, never logged",
+      "size and rate limits, a flood becomes one alert",
+      "everything from the request is escaped, links only https",
+      "tenant isolation tests, recorded payloads of each system"
+    ],
+    "doc": "INBOUND.md"
+  },
+  {
+    "code": "DZ-60",
+    "title": "Web: connect another system, see its first alert, map it to services",
+    "agent": "frontend",
+    "priority": "P2",
+    "deps": [
+      "DZ-59"
+    ],
+    "owns": [
+      "apps/web/src/features/inbound/**"
+    ],
+    "acceptance": [
+      "the steps of each system are checked on its current version",
+      "the page sees the first alert by itself",
+      "a silent source is visible",
+      "the incident says where it came from and links back",
+      "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+      "no text smaller than 13 px",
+      "the public demo shows the screen on sample data"
+    ],
+    "doc": "INBOUND.md"
+  },
+  {
+    "code": "DZ-61",
+    "title": "Domain expiry: RDAP, WHOIS for .ru and .рф, reminders",
+    "agent": "backend",
+    "priority": "P2",
+    "deps": [],
+    "owns": [
+      "packages/checkers/src/domain/**",
+      "packages/contracts/src/common/**",
+      "apps/worker/src/checks/**",
+      "apps/worker/src/schedule/**",
+      "packages/core/src/checks/**",
+      "packages/database/migrations/**"
+    ],
+    "acceptance": [
+      "one question a day per domain for all companies",
+      "an unknown date never makes an alert",
+      "the registrable domain by the public suffix list",
+      "30, 14, 7 days by email, one day before an alert",
+      "a renewal closes everything by itself",
+      "recorded answers of .com, .io, .ru, .рф"
+    ],
+    "doc": "DOMAIN.md"
+  },
+  {
+    "code": "DZ-62",
+    "title": "Web: domain expiry among the checks, a date by hand",
+    "agent": "frontend",
+    "priority": "P2",
+    "deps": [
+      "DZ-61"
+    ],
+    "owns": [
+      "apps/web/src/features/services/**"
+    ],
+    "acceptance": [
+      "added by itself like the certificate",
+      "no date: said in words, can be entered",
+      "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+      "no text smaller than 13 px",
+      "the public demo shows the screen on sample data"
+    ],
+    "doc": "DOMAIN.md"
+  },
+  {
+    "code": "DZ-63",
+    "title": "Landing: the phone is alive, with the date and time of the visitor",
+    "agent": "frontend",
+    "priority": "P2",
+    "deps": [],
+    "owns": [
+      "apps/site/src/components/Landing.astro",
+      "apps/site/src/i18n/**",
+      "apps/site/src/styles/**",
+      "apps/site/src/scripts/**"
+    ],
+    "acceptance": [
+      "date, time and every time inside come from the visitor, no wrong time is flashed",
+      "service, database and certificate scenarios, swipe up, services, shift, message to customers, summary",
+      "only the swipe strip catches the finger",
+      "timers stop when the phone is not visible",
+      "sound only after a press, reduced motion",
+      "keyboard and screen reader",
+      "ru and en, 390 and 1280",
+      "LCP and INP measured before and after"
+    ],
+    "doc": "PHONE.md"
+  },
+  {
+    "code": "DZ-64",
+    "title": "External links open in a new tab",
+    "agent": "frontend",
+    "priority": "P3",
+    "deps": [
+      "DZ-63"
+    ],
+    "owns": [
+      "packages/ui/src/external-link/**",
+      "apps/site/src/components/**",
+      "apps/web/src/**",
+      "apps/status/src/**"
+    ],
+    "acceptance": [
+      "the table of SMALL.md",
+      "one component with noopener, noreferrer from the panel",
+      "announced to a screen reader",
+      "a test finds external links without a new tab",
+      "README on GitHub is out of scope"
+    ],
+    "doc": "SMALL.md"
+  }
+]

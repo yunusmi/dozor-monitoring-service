@@ -19554,19 +19554,28 @@
         "apps/api/src/modules/status/**",
         "packages/contracts/src/status-pages/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "public_url = STATUS_PUBLIC_URL + slug, or https on a verified custom domain, null when STATUS_PUBLIC_URL is empty",
         "the address check needs the right to manage status pages and is rate limited",
         "a taken address is still refused on create",
         "contract, unit and integration tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "executor: contracts 469, API 2094, API integration 37, lint/typecheck; orchestrator: contracts 469 + openapi 85 after fix; main contracts rerun after merge"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02: RLS lookup scope, rate limit, unverified domain fallback ok; blocker loopback public_url fixed in e568406a, APPROVE",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2027-01-01T16:19:52.730Z"
+      "claimedAt": "2027-01-01T16:19:52.730Z",
+      "verification": {
+        "gate": null,
+        "waived": "targeted suites green in the worktree; full gate runs with the next release batch",
+        "review": "reviewer 2 rounds 2027-01-02: RLS lookup scope, rate limit, unverified domain fallback ok; blocker loopback public_url fixed in e568406a, APPROVE",
+        "skipped": [],
+        "at": "2027-01-02T09:22:37.147Z"
+      }
     },
     {
       "id": "T-508",
@@ -20083,7 +20092,8 @@
       "agent": "frontend",
       "model": "sonnet",
       "deps": [
-        "T-522"
+        "T-522",
+        "T-570"
       ],
       "owns": [
         "apps/web/src/features/incidents/**",
@@ -20792,7 +20802,9 @@
       "title": "OWNER: make the GHCR images public (dozor-api, worker, web, status, site, migrate, admin, agent, charts/dozor-agent) so self-hosters pull without a token; then update infra/prod/README.md and infra/install docs (no docker login for public images) and check an anonymous pull",
       "agent": "owner",
       "model": "sonnet",
-      "deps": [],
+      "deps": [
+        "T-567"
+      ],
       "owns": [
         "infra/install/README.md"
       ],
@@ -21174,7 +21186,7 @@
         "packages/contracts/src/services/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "the list needs one request, no request per row",
         "certificate days and usual response time are added to the overview",
@@ -21182,12 +21194,21 @@
         "tenant isolation and environment scope tests",
         "the plan of the query is checked on a large company"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worktree gate GREEN at 92f1e690; after main merge contract 31/31, overview.integration 6/6; EXPLAIN (slot dozor_t553, 1001 services/3001 checks): readUsualLatency 1.3 s from the daily aggregate, no check_results scan; readCertificates 135.7 s raw scan -> T-565 P1 release blocker; main contracts rerun"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02: valid_to days, one statement per read, RLS views with org_id, additive contract; EXPLAIN attached",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2027-01-01T20:11:46.935Z"
+      "claimedAt": "2027-01-01T20:11:46.935Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate green in the worktree; merge brought T-507/T-563 code already gated",
+        "review": "reviewer 2 rounds 2027-01-02: valid_to days, one statement per read, RLS views with org_id, additive contract; EXPLAIN attached",
+        "skipped": [],
+        "at": "2027-01-02T09:50:21.494Z"
+      }
     },
     {
       "id": "T-554",
@@ -21233,7 +21254,8 @@
       "deps": [
         "T-546",
         "T-550",
-        "T-554"
+        "T-554",
+        "T-570"
       ],
       "owns": [
         "apps/api/src/modules/checks/**",
@@ -21261,13 +21283,14 @@
       "id": "T-556",
       "phase": 1,
       "priority": "P2",
-      "title": "[DZ-40] Outage rehearsal and an incident that shows its cause first. Spec: design_handoffs/dozor-next/CAUSE.md",
+      "title": "[DZ-40] Outage rehearsal. Spec: design_handoffs/dozor-next/CAUSE.md (2027-01-02: the RC2 incident screen moved to T-570/DZ-47; RC1 rehearsal and the graph link stay)",
       "agent": "frontend",
       "model": "sonnet",
       "deps": [
         "T-547",
         "T-554",
-        "T-555"
+        "T-555",
+        "T-570"
       ],
       "owns": [
         "packages/core/src/incidents/**",
@@ -21281,11 +21304,11 @@
         "the rehearsal uses the function of the engine, not a copy",
         "it writes to nobody and creates nothing",
         "the button links the missing services and the number changes",
-        "the incident shows the likely cause, the affected services and the history in plain words",
         "the number of avoided alerts comes from real grouped incidents",
         "the graph is linked from the dependencies tab",
         "ru and en, 1280 and 390",
-        "the public demo shows the screens"
+        "the public demo shows the screens",
+        "the incident screen itself is T-570 (DZ-47, mockup IN1); this task only adds the rehearsal and the graph link"
       ],
       "evidence": [],
       "review": null,
@@ -21379,9 +21402,10 @@
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "apps/web/src/app/shell/**"
+        "apps/web/src/app/shell/**",
+        "apps/web/src/features/incidents/incident.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "a new critical incident shows a card within seconds, one that was open before the page does not",
         "Take it is shown only when the role allows",
@@ -21392,12 +21416,21 @@
         "ru and en, 1280 and 390, keyboard, screen reader",
         "the public demo shows the card"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worktree full gate failed only on the badge test, fixed in 143b66ff; incidents+shell+card 403 tests; build with budget 204445/204800; on main after merge typecheck ok, shell+incidents+states 517/517; check-diff 16 files"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02 APPROVE: card shows the check error, no request storm, grouped_into honest, labelled region, offer hidden in demo",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2027-01-01T21:02:13.568Z"
+      "claimedAt": "2027-01-01T21:02:13.568Z",
+      "verification": {
+        "gate": null,
+        "waived": "full web gate ran in the worktree; its only failure was fixed and covered by targeted runs",
+        "review": "reviewer 2 rounds 2027-01-02 APPROVE: card shows the check error, no request storm, grouped_into honest, labelled region, offer hidden in demo",
+        "skipped": [],
+        "at": "2027-01-02T10:04:47.777Z"
+      }
     },
     {
       "id": "T-560",
@@ -21447,20 +21480,31 @@
         "apps/site/src/i18n/guides.ts",
         "infra/install/install.sh",
         "apps/site/src/i18n/i18n.test.ts",
-        "infra/install/test.sh"
+        "infra/install/test.sh",
+        "infra/prod/shared/nginx/dozor.conf",
+        "infra/prod/site/error-pages.test.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "docs page ru and en matches infra/agent/README.md",
         "get.dozor.run/agent.sh and /agent serve the files from the release",
         "no 'private image' wording left"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worktree gate GREEN; site tests 25/25; node --test infra/prod/site infra/prod/shared infra/install 28/28; check-diff 6 files; main rerun after merge"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02 APPROVE: flags match agent.sh, exact nginx locations for agent.sh and its sigstore bundle, token file via read -rsp",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2027-01-02T09:02:34.826Z"
+      "claimedAt": "2027-01-02T09:02:34.826Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate green in the worktree; merge brought only already-gated main",
+        "review": "reviewer 2 rounds 2027-01-02 APPROVE: flags match agent.sh, exact nginx locations for agent.sh and its sigstore bundle, token file via read -rsp",
+        "skipped": [],
+        "at": "2027-01-02T09:54:23.312Z"
+      }
     },
     {
       "id": "T-562",
@@ -21470,7 +21514,8 @@
       "agent": "backend",
       "model": "sonnet",
       "deps": [
-        "T-548"
+        "T-548",
+        "T-567"
       ],
       "owns": [
         "docs/handoff/agent-image-audit.md"
@@ -21520,21 +21565,31 @@
         "apps/web/src/features/secrets/SecretsPage.tsx",
         "apps/web/src/features/services/ServicePage.tsx",
         "apps/web/src/features/status/StatusPage.tsx",
-        "apps/web/src/features/states/screenErrors.test.tsx"
+        "apps/web/src/features/states/screenErrors.test.tsx",
+        "apps/web/src/app/public.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "every ErrorScreen call passes the error or a kind derived from it",
         "503 screens never show the checks-and-alerts phrase",
         "a test per kind through one screen",
         "grep finds no ErrorScreen kind=server without error"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worktree gate GREEN (@dozor/web 128 files, 3196 tests); after the app/public export: typecheck ok, vitest oncall+states+app 855/855; check-diff 18 files"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02 APPROVE: drafts survive failed refetch, retry counter cannot loop, report once; reportError now via app/public",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2027-01-02T08:46:36.715Z"
+      "claimedAt": "2027-01-02T08:46:36.715Z",
+      "verification": {
+        "gate": null,
+        "waived": "full web gate green in the worktree; the later change is a re-export covered by typecheck and 855 targeted tests",
+        "review": "reviewer 2 rounds 2027-01-02 APPROVE: drafts survive failed refetch, retry counter cannot loop, report once; reportError now via app/public",
+        "skipped": [],
+        "at": "2027-01-02T09:48:51.784Z"
+      }
     },
     {
       "id": "T-564",
@@ -21576,8 +21631,8 @@
     {
       "id": "T-565",
       "phase": 1,
-      "priority": "P2",
-      "title": "Certificate days query reads every 30-day result per pair (found during T-553): add a latest-certificate read model or index so the overview does not scan all results",
+      "priority": "P1",
+      "title": "Certificate days query reads every 30-day result per pair (found during T-553): add a latest-certificate read model or index so the overview does not scan all results [release blocker: readCertificates took 135.7 s on 1,001 services / 3,001 checks in the T-553 EXPLAIN]",
       "agent": "backend",
       "model": "sonnet",
       "deps": [
@@ -21587,7 +21642,7 @@
         "apps/api/src/modules/overview/read.ts",
         "packages/database/migrations/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "EXPLAIN on a large company shows an index path",
         "overview latency within budget",
@@ -21597,8 +21652,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2027-01-02T09:50:36.777Z"
     },
     {
       "id": "T-566",
@@ -21626,6 +21681,701 @@
       "retries": 0,
       "claimedBy": "codex",
       "claimedAt": "2027-01-02T09:18:47.239Z"
+    },
+    {
+      "id": "T-567",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-44] Remove the former client name from the code, tests, hints and the public demo. Spec: design_handoffs/dozor-2027-01-02/SMALL.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/admin/src/**",
+        "packages/core/src/config/**",
+        "packages/ui/src/testing/**",
+        "packages/checkers/src/k8s/**",
+        "terraform/**",
+        "apps/web/src/features/checks/messages.ts",
+        "apps/web/src/features/status/fake.ts"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "a case-insensitive search for the name finds nothing in apps, packages, infra, terraform and docs",
+        "tests keep their meaning",
+        "CI refuses the name without spelling it in the rule",
+        "mobile sources change strings only",
+        "git history is not touched"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "backend",
+      "claimedAt": "2027-01-02T09:50:36.916Z"
+    },
+    {
+      "id": "T-568",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-45] Web: team and secrets fit a phone, no panel page is wider than the screen. Spec: design_handoffs/dozor-2027-01-02/SMALL.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/team/**",
+        "apps/web/src/features/secrets/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "rows instead of wide tables at 390 and 360",
+        "the actions are visible without sideways scrolling",
+        "a test walks every panel page at 390 and 360"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-569",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-46] API: what the incident page and the overview need: the next person, the last similar incident, the affected services, the subscriber count. Spec: design_handoffs/dozor-2027-01-02/INCIDENT.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-553"
+      ],
+      "owns": [
+        "apps/api/src/modules/incidents/**",
+        "apps/api/src/modules/overview/**",
+        "packages/contracts/src/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the next person and the time come from the policy and the schedule",
+        "the similar incident is the last resolved one of the same check with what helped from its postmortem",
+        "nothing outside the environments of the person is named",
+        "one request for the page, no request per row",
+        "contract, unit and integration tests"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-570",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-47] Web: the incident page answers what broke, why, and who takes it. Spec: design_handoffs/dozor-2027-01-02/INCIDENT.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-569",
+        "T-512",
+        "T-563"
+      ],
+      "owns": [
+        "apps/web/src/features/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the order of INCIDENT.md, Take it is the main button",
+        "three states and taken by somebody else",
+        "no cause known: said in words, nothing is invented",
+        "the affected services and the server answer are folded",
+        "on a phone Take it stays at the bottom",
+        "the cause card of T-556 (RC2) is not built twice",
+        "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+        "no text smaller than 13 px",
+        "the public demo shows the screen on sample data"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-571",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-48] Web: the overview starts with one sentence instead of four banners. Spec: design_handoffs/dozor-2027-01-02/OVERVIEW.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-569",
+        "T-512",
+        "T-563",
+        "T-559"
+      ],
+      "owns": [
+        "apps/web/src/features/overview/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the sentences of OVERVIEW.md, plurals by the rules of the language",
+        "what may stop an alert comes first in the list",
+        "broken services first",
+        "an empty list is not shown",
+        "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+        "no text smaller than 13 px",
+        "the public demo shows the screen on sample data"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-572",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-49] Web: nested menu, the dependency map and the goals are linked, environments live only in settings. Spec: design_handoffs/dozor-2027-01-02/MENU.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-559"
+      ],
+      "owns": [
+        "apps/web/src/app/shell/nav.tsx",
+        "apps/web/src/app/shell/Shell.tsx",
+        "apps/web/src/features/*/feature.ts"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "every page of the panel is reachable by links",
+        "addresses do not change",
+        "the current page is announced",
+        "SLO is called Goals in the panel, the budget is shown as time",
+        "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+        "no text smaller than 13 px",
+        "the public demo shows the screen on sample data"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-573",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-50] API: my next shift and who is on call each day for two weeks. Spec: design_handoffs/dozor-2027-01-02/ONCALL.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-515"
+      ],
+      "owns": [
+        "apps/api/src/modules/oncall/**",
+        "packages/contracts/src/oncall/**",
+        "packages/core/src/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "computed by the engine of core, with overrides, swaps and vacations",
+        "days without anybody are named",
+        "several schedules",
+        "integration tests around the handover"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-574",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-51] Web: on-call starts with who is on call, who is next and when is my shift. Spec: design_handoffs/dozor-2027-01-02/ONCALL.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-573"
+      ],
+      "owns": [
+        "apps/web/src/features/oncall/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "three answers, two weeks, the chain in words",
+        "nobody on call is red and says the admins get the alert",
+        "layers, order, restrictions and vacations are kept, one press away",
+        "nothing of the current page is lost",
+        "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+        "no text smaller than 13 px",
+        "the public demo shows the screen on sample data"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-575",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-52] Web: no text below 13 px, normal text 15-16 px. Spec: design_handoffs/dozor-2027-01-02/SMALL.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-570",
+        "T-571",
+        "T-574"
+      ],
+      "owns": [
+        "packages/ui/src/**",
+        "apps/web/src/**/*.css"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "a browser test measures every panel page",
+        "nothing overflows at 390 and 1280",
+        "contrast is not worse"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-576",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-53] Runbook of a check: storage, API, in emails and Telegram. Spec: design_handoffs/dozor-2027-01-02/RUNBOOK.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-517",
+        "T-560",
+        "T-558"
+      ],
+      "owns": [
+        "packages/contracts/src/checks/**",
+        "apps/api/src/modules/checks/**",
+        "apps/worker/src/notifier/**",
+        "packages/core/src/notify/**",
+        "packages/database/migrations/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "10 steps of 200 characters and one https link, of the check or else of the service",
+        "escaped everywhere, a tenant template can use it",
+        "two steps in Telegram, all of them in the email",
+        "audited",
+        "ticks of an incident are shared and get into the timeline"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-577",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-54] Web: the runbook editor with a live preview and the steps in the incident. Spec: design_handoffs/dozor-2027-01-02/RUNBOOK.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-576",
+        "T-570",
+        "T-552"
+      ],
+      "owns": [
+        "apps/web/src/features/checks/**",
+        "apps/web/src/features/incidents/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the preview is made by the same code as the message",
+        "something like a key or a password is marked before saving",
+        "after the recovery: What helped, and an offer to add a step",
+        "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+        "no text smaller than 13 px",
+        "the public demo shows the screen on sample data"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-578",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-55] Mute a service for up to a day: own endpoint, rights of the service, an alert when it ends and the service is still down. Spec: design_handoffs/dozor-2027-01-02/MUTE.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-547"
+      ],
+      "owns": [
+        "apps/api/src/modules/services/**",
+        "apps/worker/src/incidents/**",
+        "packages/core/src/incidents/**",
+        "packages/core/src/config/**",
+        "packages/database/migrations/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "needs services.manage for this service, maintenance keeps its own right",
+        "failures are recorded",
+        "the mute ends and the service is down: the alert goes out at once, also after a worker restart",
+        "never on the status page",
+        "a dependent service joins the muted incident silently, its own failure is not hidden after the mute",
+        "audited, at most 24 hours"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-579",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-56] The mute button on the service, in the incident and in Telegram. Spec: design_handoffs/dozor-2027-01-02/MUTE.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-578",
+        "T-570",
+        "T-554"
+      ],
+      "owns": [
+        "apps/web/src/features/services/**",
+        "apps/web/src/features/incidents/**",
+        "apps/api/src/modules/telegram/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "who muted and until when is visible to everybody",
+        "unmute and 30 minutes more",
+        "the words differ from Quieter in an alert",
+        "Telegram checks the right of the person who pressed",
+        "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+        "no text smaller than 13 px",
+        "the public demo shows the screen on sample data"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-580",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-57] Web Push on the server: a provider beside APNs and FCM, subscriptions, dead ones are shown. Spec: design_handoffs/dozor-2027-01-02/WEB_PUSH.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-558"
+      ],
+      "owns": [
+        "apps/worker/src/notifier/push/**",
+        "apps/api/src/modules/push/**",
+        "apps/api/src/modules/me/**",
+        "packages/contracts/src/push/**",
+        "packages/contracts/src/me/**",
+        "packages/database/migrations/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the endpoint is https and passes the protection of webhooks against internal addresses",
+        "404 and 410 remove the subscription and mark the device",
+        "no address and no secret in the notification",
+        "keys only in the server settings",
+        "no new dependency without the yes of the owner",
+        "a test notification of the person only"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-581",
+      "phase": 1,
+      "priority": "P1",
+      "title": "[DZ-58] Web Push in the panel: the steps for iPhone and Android, the service worker, devices in the profile. Spec: design_handoffs/dozor-2027-01-02/WEB_PUSH.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-580",
+        "T-516"
+      ],
+      "owns": [
+        "apps/web/src/features/profile/**",
+        "apps/web/public/**",
+        "apps/web/src/app/build/**",
+        "apps/web/src/sw/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "permission only by a press, a refusal explains the phone settings",
+        "the service worker caches no page, a release never opens an old panel",
+        "start_url is not changed and no id is added to the manifest",
+        "a device works only after the test alert",
+        "a tap opens the incident, also after a new sign-in",
+        "checked on a real iPhone (iOS 16.4 or newer) and a real Android",
+        "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+        "no text smaller than 13 px",
+        "the public demo shows the screen on sample data"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-582",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-59] Alerts from Grafana, Alertmanager, Sentry and any request become incidents. Spec: design_handoffs/dozor-2027-01-02/INBOUND.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-569"
+      ],
+      "owns": [
+        "apps/api/src/modules/inbound/**",
+        "packages/contracts/src/inbound/**",
+        "packages/core/src/inbound/**",
+        "apps/worker/src/inbound/**",
+        "infra/prod/shared/nginx/**",
+        "packages/database/migrations/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "stored before the answer, parsed after it, nothing is lost on a restart",
+        "the same alert twice gives one incident, resolved closes it",
+        "each alert of a group has its own state",
+        "the key is stored as a hash, rotated, never logged",
+        "size and rate limits, a flood becomes one alert",
+        "everything from the request is escaped, links only https",
+        "tenant isolation tests, recorded payloads of each system"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-583",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-60] Web: connect another system, see its first alert, map it to services. Spec: design_handoffs/dozor-2027-01-02/INBOUND.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-582"
+      ],
+      "owns": [
+        "apps/web/src/features/inbound/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the steps of each system are checked on its current version",
+        "the page sees the first alert by itself",
+        "a silent source is visible",
+        "the incident says where it came from and links back",
+        "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+        "no text smaller than 13 px",
+        "the public demo shows the screen on sample data"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-584",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-61] Domain expiry: RDAP, WHOIS for .ru and .рф, reminders. Spec: design_handoffs/dozor-2027-01-02/DOMAIN.md",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [
+        "T-518",
+        "T-520"
+      ],
+      "owns": [
+        "packages/checkers/src/domain/**",
+        "packages/contracts/src/common/**",
+        "apps/worker/src/checks/**",
+        "apps/worker/src/schedule/**",
+        "packages/core/src/checks/**",
+        "packages/database/migrations/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "one question a day per domain for all companies",
+        "an unknown date never makes an alert",
+        "the registrable domain by the public suffix list",
+        "30, 14, 7 days by email, one day before an alert",
+        "a renewal closes everything by itself",
+        "recorded answers of .com, .io, .ru, .рф"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-585",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-62] Web: domain expiry among the checks, a date by hand. Spec: design_handoffs/dozor-2027-01-02/DOMAIN.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-584",
+        "T-554"
+      ],
+      "owns": [
+        "apps/web/src/features/services/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "added by itself like the certificate",
+        "no date: said in words, can be entered",
+        "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+        "no text smaller than 13 px",
+        "the public demo shows the screen on sample data"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-586",
+      "phase": 1,
+      "priority": "P2",
+      "title": "[DZ-63] Landing: the phone is alive, with the date and time of the visitor. Spec: design_handoffs/dozor-2027-01-02/PHONE.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-551",
+        "T-540"
+      ],
+      "owns": [
+        "apps/site/src/components/Landing.astro",
+        "apps/site/src/i18n/**",
+        "apps/site/src/styles/**",
+        "apps/site/src/scripts/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "date, time and every time inside come from the visitor, no wrong time is flashed",
+        "service, database and certificate scenarios, swipe up, services, shift, message to customers, summary",
+        "only the swipe strip catches the finger",
+        "timers stop when the phone is not visible",
+        "sound only after a press, reduced motion",
+        "keyboard and screen reader",
+        "ru and en, 390 and 1280",
+        "LCP and INP measured before and after"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-587",
+      "phase": 1,
+      "priority": "P3",
+      "title": "[DZ-64] External links open in a new tab. Spec: design_handoffs/dozor-2027-01-02/SMALL.md",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [
+        "T-586"
+      ],
+      "owns": [
+        "packages/ui/src/external-link/**",
+        "apps/site/src/components/**",
+        "apps/web/src/**",
+        "apps/status/src/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the table of SMALL.md",
+        "one component with noopener, noreferrer from the panel",
+        "announced to a screen reader",
+        "a test finds external links without a new tab",
+        "README on GitHub is out of scope"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-588",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Profile «Уведомления»: note that nothing reaches the browser once the tab is closed (found during T-559, MESSAGES.md:41)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/profile/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the note is shown next to the desktop alerts switch in ru and en",
+        "it links to phone alerts once T-581 exists"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

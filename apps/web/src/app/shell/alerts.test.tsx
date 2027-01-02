@@ -6,7 +6,8 @@ import { DEMO_COMPANY_ID, DEMO_ENV_PROD_ID, DEMO_USER_ID } from '../session/fake
 import { renderApp, takeUnexpectedErrors } from '../test/helpers';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { counterTitle, FAVICON, faviconStatus, MAX_SEEN, newArrivals, NOTIFICATION_ICON, readTriggeredPage, type WatchedIncident } from './alerts';
+import { counterTitle, FAVICON, faviconStatus, NOTIFICATION_ICON } from './alerts';
+import { MAX_SEEN, newArrivals, readTriggeredPage, type WatchedIncident } from './watch';
 import { writePrefs } from './desktop';
 
 interface Shown { title: string; body: string | undefined; tag: string | undefined; onclick: (() => void) | null }
@@ -75,6 +76,16 @@ const OFF = (): Response => json({ on_shift: false, until: null });
 const switchOn = (snoozedUntil: number | null = null): void => { writePrefs(DEMO_USER_ID, { enabled: true, snoozedUntil }); };
 const iconLink = (): HTMLLinkElement | null => document.head.querySelector('link[rel="icon"][data-dozor-alert]');
 const watched = (s: Server): string[] => s.calls.filter((c) => c.includes('/incidents?'));
+/**
+ * The alerts have their baseline: the shift was read and the open incidents too. The incident card (T-559) reads the same shared
+ * query from the start, so the read the alerts use may be the card's one in flight (deduplicated) or their own right after.
+ */
+async function alertsBaseline(s: Server): Promise<void> {
+  await waitFor(() => { expect(shiftCalls(s)).toBeGreaterThan(0); expect(watched(s).length).toBeGreaterThan(0); });
+  await new Promise((r) => setTimeout(r, 100));
+}
+/** The card's own first read (T-559): at most one, whatever the alerts decide. */
+const cardReadsOnly = (s: Server): void => { expect(watched(s).length).toBeLessThanOrEqual(1); };
 
 beforeEach(() => {
   localStorage.clear();
@@ -133,7 +144,7 @@ describe('M13: incident events reach shouldNotify', () => {
     const s = server([]);
     switchOn(Date.now() + 3_600_000);
     const app = await open(s);
-    await waitFor(() => { expect(watched(s).length).toBeGreaterThan(0); });
+    await alertsBaseline(s);
     s.incidents = [row(3, 'warning'), row(4, 'critical')];
     incidentOpened(app);
     await waitFor(() => { expect(FakeNotification.shown).toHaveLength(1); });
@@ -145,7 +156,7 @@ describe('M13: incident events reach shouldNotify', () => {
     const s = server([]);
     switchOn();
     const app = await open(s);
-    await waitFor(() => { expect(watched(s).length).toBeGreaterThan(0); });
+    await alertsBaseline(s);
     s.incidents = [5, 6, 7, 8, 9].map((n) => row(n, 'critical'));
     incidentOpened(app);
     await waitFor(() => { expect(FakeNotification.shown).toHaveLength(1); });
@@ -261,22 +272,24 @@ describe('M13: a shift that ends while the tab is hidden (review round 2)', () =
 });
 
 describe('M13: deny by default', () => {
-  it('switch off: nothing is read, nothing is shown', async () => {
+  it('switch off: nothing of the alerts is read (the card reads the open incidents once), nothing is shown', async () => {
     const s = server([row(1, 'critical')]);
     await open(s);
     await new Promise((r) => setTimeout(r, 100));
-    expect(s.calls.filter((c) => c.includes('/me/shift') || c.includes('/incidents?'))).toEqual([]);
+    expect(shiftCalls(s)).toBe(0);
+    cardReadsOnly(s);
     expect(document.title).not.toMatch(/^\(/);
     expect(iconLink()).toBeNull();
   });
 
-  it.each(['default', 'denied'] as const)('permission %s: nothing is read', async (permission) => {
+  it.each(['default', 'denied'] as const)('permission %s: nothing of the alerts is read', async (permission) => {
     FakeNotification.permission = permission;
     const s = server([row(1, 'critical')]);
     switchOn();
     await open(s);
     await new Promise((r) => setTimeout(r, 100));
-    expect(s.calls.filter((c) => c.includes('/me/shift') || c.includes('/incidents?'))).toEqual([]);
+    expect(shiftCalls(s)).toBe(0);
+    cardReadsOnly(s);
   });
 
   it('a browser without notifications: nothing is read', async () => {
@@ -292,14 +305,14 @@ describe('M13: deny by default', () => {
     ['off shift', () => json({ on_shift: false, until: null })],
     ['a shift that cannot be read (isError)', () => json({ error: { code: 'internal', message: 'x' } }, 500)],
     ['an unreadable shift answer', () => json({ on_shift: 'yes' })],
-  ])('%s: the incidents are not even read, no counter, no icon', async (_name, shift) => {
+  ])('%s: the alerts do not read the incidents, no counter, no icon', async (_name, shift) => {
     const s = server([row(1, 'critical')]);
     s.shift = shift;
     switchOn();
     await open(s);
     await waitFor(() => { expect(s.calls.filter((c) => c.includes('/me/shift')).length).toBeGreaterThan(0); });
     await new Promise((r) => setTimeout(r, 100));
-    expect(watched(s)).toEqual([]);
+    cardReadsOnly(s);
     expect(document.title).not.toMatch(/^\(/);
     expect(iconLink()).toBeNull();
     expect(FakeNotification.shown).toEqual([]);
@@ -310,14 +323,14 @@ describe('alerts helpers', () => {
   it('reads only complete triggered items; a non-page is an error', () => {
     const good = row(1, 'critical');
     expect(readTriggeredPage({ items: [good, { ...good, id: '' }, { ...good, id: 'not-a-uuid' }, { ...good, id: `${good.id}/../x` }, { ...good, severity: 'info' }, { ...good, status: 'resolved' }, { ...good, number: 0 }, null] })).toEqual([
-      { id: good.id, number: 1, envId: DEMO_ENV_PROD_ID, severity: 'critical', title: 'incident 1' },
+      { id: good.id, number: 1, envId: DEMO_ENV_PROD_ID, severity: 'critical', title: 'incident 1', startedAt: null, manual: false },
     ]);
     expect(() => readTriggeredPage({})).toThrow();
     expect(() => readTriggeredPage(null)).toThrow();
   });
 
   it('the first look is the baseline; later only new ids; the memory is bounded', () => {
-    const a: WatchedIncident = { id: 'a', number: 1, envId: null, severity: 'warning', title: 'a' };
+    const a: WatchedIncident = { id: 'a', number: 1, envId: null, severity: 'warning', title: 'a', startedAt: null, manual: false };
     const b: WatchedIncident = { ...a, id: 'b', number: 2 };
     const first = newArrivals(null, [a]);
     expect(first.fresh).toEqual([]);

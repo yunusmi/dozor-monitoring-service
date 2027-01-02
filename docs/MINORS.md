@@ -534,3 +534,28 @@ Each item: task it came from, where, what. Strike through when done.
 - Message-ID hash of incident+address is unkeyed (address is in To anyway); HMAC would break open threads on rotation.
 - Recovery In-Reply-To points at the final severity thread id; escalation-only recipients get no threading. Document near mailThread in email.ts.
 - Acceptance wording: the domain is the operator setting NOTIFIER_MESSAGE_ID_DOMAIN (T-221), not sender/PUBLIC_URL.
+
+## T-507 (review 2027-01-02)
+- status.test.ts:54 tests only the RateLimiter factory; no route-level 429 with retry-after.
+- module.ts:20 parses all publicSettingsFromEnv at import just for the origin.
+- status.controller.ts:231 availability probe ignores its AbortSignal; with perCaller 2 fast typing gets 429: T-508 must show 429 as unknown, not taken.
+- build.test.ts "survive removing any one area" flakes at 5 s under load.
+
+## T-517 (review 2027-01-02)
+- Before hello (store.ts:234, session.ts:507) a capable agent gets config.sync without numeric checks, then a second sync: checks are unscheduled and rescheduled; check.test/run_now answer update-agent or not_assigned in that window.
+- Incident title stored in Russian (engine.ts:721-724); only notifications are translated, the web shows Russian to English users.
+
+## T-561 (review 2027-01-02)
+- Private-registry login wording left in infra/install/README.md:15, infra/prod/README.md:558-575, infra/prod/dozor.sh:13-14 (T-542 docs).
+- install.sh:77 swallows the dozor.sh pull login hint: says only Failed at dozor.sh pull.
+- T-563 r2: profile and status editor keep old data after a failed refresh with no sign of it (CheckFormPage tells the user).
+
+## T-553 (review 2027-01-02)
+- read.ts:390 earliest valid_to over the whole chain vs checks/cert.ts:85 leaf only: list and service page can show different days.
+- read.ts:295 LIMIT MAX_SSL_PAIRS without ORDER BY drops certificates silently, truncated stays false.
+
+## T-559 (review 2027-01-02)
+- Open-incidents read runs in every tab on load and on each incident.* event; no poll, so a dead WebSocket never refreshes the card.
+- Initial JS 204447 of 204800 bytes: about 350 bytes left for whatever ships next.
+- T-559 r2: region can be present but empty up to SETTLE_MS 2 s; card briefly disappears when the summary turns single (IncidentCards.tsx:241).
+- T-559 r2: card-error query under incidents re-reads /checks/{id}/results on every incident event while a card is open; add staleTime.

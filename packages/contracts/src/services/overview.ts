@@ -27,6 +27,8 @@ export const MAX_OVERVIEW_INCIDENTS = 200;
 export const OVERVIEW_DAYS = 90;
 export const MAX_OVERVIEW_REGIONS = 20;
 export const MAX_OVERVIEW_AGENTS = 50;
+/** Days of the usual response time (`usual_ms`, `slow_ms`) of a service: this many UTC days, the last one today. */
+export const USUAL_WINDOW_DAYS = 7;
 
 /**
  * State of one day from the results of that day: `none` without a judged result, `up` without a failure, `down` below the share of
@@ -60,6 +62,18 @@ export const OverviewService = z.object({
   agents: list(OverviewAgent, MAX_OVERVIEW_AGENTS),
   /** The last OVERVIEW_DAYS UTC days, oldest first; the last one is today. */
   days: list(DayState, OVERVIEW_DAYS),
+  // T-553 (SV1/SV2). The server always sends the three fields below; they are optional so that an answer of an older server (and the
+  // fixtures of clients written against it) stays valid: a client reads a missing one as null.
+  /**
+   * Whole days left of the certificate of the service that expires first (SSL checks in the environments shown, the earliest valid_to of
+   * the chain of the last result not older than the configured age, counted to now and rounded down once); negative once expired; null
+   * without such a result ("Сертификат").
+   */
+  ssl_days_left: z.int().nullable().optional(),
+  /** The usual response time: the median latency of the last USUAL_WINDOW_DAYS UTC days in milliseconds; null without an answer ("обычно"). */
+  usual_ms: z.int().min(0).nullable().optional(),
+  /** The slow answers of the same days: the p95 latency in milliseconds; null without an answer ("медленные ответы до"). */
+  slow_ms: z.int().min(0).nullable().optional(),
 });
 
 /** The incident another one was grouped into, as the probable cause (A1 banner); null when there is none or it is not visible. */

@@ -58,7 +58,7 @@ export function ServiceView({ source, deploys, serviceId, now, listPath = '/serv
 
   if (query.isError && isApiError(query.error, 'not_found')) return <ErrorScreen kind="notFound" backTo="/services" />;
   if (query.isError && isForbidden(query.error)) return <ErrorScreen kind="forbidden" />;
-  if (query.isError) return <ErrorScreen kind="server" onRetry={() => { void query.refetch(); }} />;
+  if (query.isError) return <ErrorScreen kind="server" error={query.error} onRetry={() => { void query.refetch(); }} />;
   if (query.isPending) return <p className="svc-quiet" role="status" aria-busy="true">{t('serviceLoading')}</p>;
 
   const service = query.data;

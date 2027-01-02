@@ -2,8 +2,7 @@
 # Linux, Docker Compose v2. Read infra/install/README.md before running.
 set -eu
 umask 077
-# The public script and archive do not grant access to the private image registry.
-printf '%s\n' 'Dozor rc4 requires GHCR read access to ghcr.io/yunusmi/dozor-* images. Sign in with docker login ghcr.io before installation.' >&2
+# The script, the archive and the ghcr.io/yunusmi/dozor-* images are public: no registry login is needed.
 version=v0.1.0-rc4
 digest=a5fb72d412d029f991dac37c558cd46a5d76f8bfd3a57735290faa7780bd862e
 root=${DOZOR_INSTALL_DIR:-"$HOME/dozor"}

@@ -758,7 +758,7 @@ async function badgeWith(respond: (url: URL) => Response) {
   const calls: URL[] = [];
   const fetchFn: typeof fetch = (input) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost');
-    calls.push(url);
+    if (url.searchParams.get('limit') !== '100') calls.push(url); // not the shell's own read of the open incidents (T-559 card, limit 100)
     return Promise.resolve(respond(url));
   };
   probe.node = <BadgeProbe />;

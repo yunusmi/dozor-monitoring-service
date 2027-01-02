@@ -15,13 +15,15 @@ import { useLayout } from '../layout';
 import { useLinkClick } from '../nav';
 import { watchKey, type WatchedIncident } from '../watch';
 import { cardMessages } from './messages';
-import { canTake, cardArrivals, CLOSE_AFTER_MS, minutesDown, nextShown, serviceOf, type CardDetail } from './model';
+import { canTake, cardArrivals, CLOSE_AFTER_MS, isStatusFailure, minutesDown, nextShown, serviceOf, type CardDetail } from './model';
 import type { CardSource } from './source';
 import './incident-card.css';
 
 const INCIDENTS: ReadonlySet<string> = new Set(['incidents']);
 const MEMBERS_STALE_MS = 5 * 60_000;
 const NAMES_SHOWN = 3;
+/** A card waits this long at most for its second line (the last error), so that it appears whole and is announced once. */
+const SETTLE_MS = 2000;
 
 const retryOnce = (count: number, error: unknown): boolean => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1;
 
@@ -92,6 +94,58 @@ function useIncidentLink(id: string | null, onDone: () => void): { href: string;
   return { href, onClick: click(href) };
 }
 
+/**
+ * The second line of a failure (WB1): what the check got ("Приходит 503 вместо 200", or the stored error text as the incident page shows
+ * it) and, only when the engine grouped this incident into another one, "Похоже, из-за <that service>". `ready` once the reads are
+ * done (or failed), at most SETTLE_MS after the card came: a card is shown whole, not rewritten while a screen reader reads it.
+ */
+function useProblemWords(source: CardSource, orgId: string, incident: WatchedIncident, detail: CardDetail | undefined, down: boolean, detailLoading: boolean) {
+  const t = cardMessages.useT();
+  const scope = { orgId, envId: null };
+  const checkId = detail?.rootCheckId ?? null;
+  const envId = detail?.envId ?? incident.envId;
+  const from = detail?.startedAt ?? incident.startedAt;
+  const failure = useQuery({
+    queryKey: queryKey(scope, 'incidents', 'card-error', incident.id),
+    queryFn: ({ signal }) => source.lastFailure(checkId ?? '', envId ?? '', from, signal),
+    enabled: down && checkId !== null && envId !== null,
+    retry: retryOnce,
+  });
+  const statusRule = failure.data !== undefined && failure.data !== null && isStatusFailure(failure.data);
+  const expected = useQuery({
+    // what a check expects is its setting, not live data: read once
+    queryKey: queryKey(scope, 'card-check', checkId),
+    queryFn: ({ signal }) => source.expectedStatus(checkId ?? '', signal),
+    enabled: statusRule && checkId !== null,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: retryOnce,
+  });
+  const causeId = detail?.groupedInto ?? null;
+  const causeDetail = useQuery({
+    queryKey: queryKey(scope, 'incidents', 'card', causeId),
+    queryFn: ({ signal }) => source.detail(causeId ?? '', signal),
+    enabled: causeId !== null,
+    retry: retryOnce,
+  });
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => { setLate(true); }, SETTLE_MS);
+    return () => { clearTimeout(timer); };
+  }, []);
+  const ready = late || !(detailLoading || failure.isLoading || expected.isLoading || causeDetail.isLoading);
+
+  const f = failure.data ?? null;
+  let problem: string | null = null;
+  if (f !== null) {
+    if (isStatusFailure(f)) problem = expected.data === undefined || expected.data === null ? `HTTP ${String(f.status)}` : t('returns', { code: f.status, expected: expected.data });
+    else if (f.error !== '') problem = f.error;
+    else if (f.status !== null) problem = `HTTP ${String(f.status)}`;
+  }
+  const c = causeDetail.data;
+  const cause = c === undefined ? null : serviceOf(c) ?? (c.title.trim() === '' ? null : c.title.trim());
+  return { ready, problem, cause };
+}
+
 /** One incident: down with "Беру" and "Открыть", then yours, taken by somebody else, or working again. */
 function SingleCard({ incident, open, source, orgId, onClose }: {
   incident: WatchedIncident;
@@ -118,6 +172,7 @@ function SingleCard({ incident, open, source, orgId, onClose }: {
     staleTime: MEMBERS_STALE_MS,
     retry: retryOnce,
   });
+  const words = useProblemWords(source, orgId, incident, detail.data, status === 'triggered', detail.isLoading);
   const key = useActionKey();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -183,10 +238,14 @@ function SingleCard({ incident, open, source, orgId, onClose }: {
     const who = ackedBy === null ? undefined : members.data?.get(ackedBy);
     return <Card tone="calm" mark="person" autoClose onClose={onClose} title={t('takenBy', { name: who ?? t('someone') })} />;
   }
+  if (!words.ready) return null;
   const env = company?.environments.find((e) => e.id === incident.envId)?.key;
   const grouped = detail.data?.grouped ?? 0;
+  // the fallback when the last error cannot be read: since when, where
   const since = incident.startedAt === null ? null : env === undefined ? t('sinceNoEnv', { time: format.time(incident.startedAt) }) : t('since', { time: format.time(incident.startedAt), env });
-  const body = grouped > 0 ? t('groupDown', { count: grouped }) : since;
+  const main = grouped > 0 ? t('groupDown', { count: grouped }) : words.problem ?? since;
+  const cause = words.cause === null ? null : t('cause', { service: words.cause });
+  const body = [main?.replace(/[.\s]+$/, ''), cause].filter((part): part is string => part !== undefined && part !== null && part !== '').join('. ');
   return (
     <Card
       tone="problem"
@@ -227,6 +286,7 @@ function ManyCard({ items, onClose }: { items: readonly WatchedIncident[]; onClo
  * is the baseline and never a card; only an answer read after the start counts as the baseline. At most one card.
  */
 export function IncidentCards({ source }: { source: CardSource }) {
+  const t = cardMessages.useT();
   const { company } = useSession();
   const orgId = company?.id ?? '';
   const [startedAt] = useState(() => Date.now());
@@ -253,5 +313,6 @@ export function IncidentCards({ source }: { source: CardSource }) {
   let card: ReactNode = null;
   if (shown.length > 1) card = <ManyCard items={shown} onClose={close} />;
   else if (first !== undefined) card = <SingleCard key={first.id} incident={first} open={watch.data?.some((i) => i.id === first.id) ?? true} source={source} orgId={orgId} onClose={close} />;
-  return <div className="app-incident-cards">{card}</div>;
+  // a labelled region while there is a card: keyboard and screen-reader users can jump to it (the failure inside stays role=alert)
+  return <div className="app-incident-cards" {...(card === null ? {} : { role: 'region', 'aria-label': t('region') })}>{card}</div>;
 }

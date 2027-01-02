@@ -8,7 +8,7 @@ import { renderApp, snapshotWithRole, takeUnexpectedErrors } from '../../test/he
 import { readPrefs } from '../desktop';
 import type { WatchedIncident } from '../watch';
 import { createFakeCardSource, DEMO_CARD_INCIDENT_ID } from './fake';
-import { canTake, cardArrivals, CLOSE_AFTER_MS, minutesDown, nextShown, readCardDetail, readMemberNames, serviceOf } from './model';
+import { canTake, cardArrivals, CLOSE_AFTER_MS, isStatusFailure, minutesDown, nextShown, readCardDetail, readExpectedStatus, readLastFailure, readMemberNames, serviceOf } from './model';
 
 const OTHER_ID = '00000000-0000-4000-8000-0000000000c9';
 const id = (n: number): string => `00000000-0000-4000-8000-00000000${String(n).padStart(4, '0')}`;
@@ -19,7 +19,7 @@ const row = (n: number, severity: Row['severity'] = 'critical', title = `svc-${S
   id: id(n), number: n, severity, title, env_id: DEMO_ENV_PROD_ID, status: 'triggered', started_at: STARTED, manual: false,
 });
 
-interface Detail { status: string; acked_by: string | null; started_at: string; resolved_at: string | null; root_service_id: string | null; events: unknown[] }
+interface Detail { status: string; acked_by: string | null; started_at: string; resolved_at: string | null; root_service_id: string | null; events: unknown[]; root_check_id?: string; env_id?: string; grouped_into?: string; title?: string }
 
 interface Server {
   incidents: Row[];
@@ -28,6 +28,9 @@ interface Server {
   shift: () => Response;
   calls: string[];
   posts: { path: string; key: string | null; body: string }[];
+  /** `GET /checks/{id}/results` and `GET /checks/{id}` of the failing check. */
+  results: () => Response;
+  check: () => Response;
 }
 
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -39,6 +42,8 @@ function server(incidents: Row[] = []): Server {
     shift: () => json({ on_shift: false, until: null }),
     calls: [],
     posts: [],
+    results: () => json({ error: { code: 'not_found', message: 'x' } }, 404),
+    check: () => json({ error: { code: 'not_found', message: 'x' } }, 404),
     ack: (incidentId) => {
       const d = detailOf(s, incidentId);
       d.status = 'acknowledged';
@@ -72,6 +77,8 @@ async function open(s: Server, options: Parameters<typeof renderApp>[0] = {}) {
       s.posts.push({ path, key: headers.get('Idempotency-Key'), body: typeof init.body === 'string' ? init.body : '' });
       return Promise.resolve(s.ack(ack[1]));
     }
+    if (/^\/checks\/[^/]+\/results$/.test(path)) return Promise.resolve(s.results());
+    if (/^\/checks\/[^/]+$/.test(path)) return Promise.resolve(s.check());
     const one = /^\/incidents\/([^/]+)$/.exec(path);
     if (one?.[1] !== undefined) return Promise.resolve(json(detailOf(s, one[1])));
     return Promise.resolve(json({ error: { code: 'not_found', message: 'x' } }, 404));
@@ -323,6 +330,55 @@ describe('T-559: the incident card of the panel', () => {
     expect(screen.getByRole('link', { name: 'Открыть' }).className).toContain('dz-btn-touch');
   });
 
+  it('the second line is the check error (WB1): "Приходит 503 вместо 200", read as the incident page reads it; no cause unless grouped', async () => {
+    const s = server([]);
+    const checkId = id(950);
+    s.results = () => json({ points: [
+      { time: '2027-01-02T11:13:00.000Z', env_id: DEMO_ENV_PROD_ID, location: 'fra', ok: false, outcome: 'fail', latency_ms: 80, status: 503, error: 'HTTP 503' },
+      { time: '2027-01-02T11:14:00.000Z', env_id: DEMO_ENV_PROD_ID, location: 'fra', ok: false, outcome: 'no_data', latency_ms: null, status: null, error: null },
+      { time: '2027-01-02T11:12:00.000Z', env_id: DEMO_ENV_PROD_ID, location: 'fra', ok: false, outcome: 'fail', latency_ms: 80, status: 500, error: 'HTTP 500' },
+    ] });
+    s.check = () => json({ id: checkId, kind: 'http', config: { method: 'GET', path: '/health', expect: { status: 200 } } });
+    const app = await open(s);
+    await baseline(s);
+    s.incidents = [row(18, 'critical', 'payments-api · http')];
+    Object.assign(detailOf(s, id(18)), { root_check_id: checkId, env_id: DEMO_ENV_PROD_ID });
+    event(app, 'incident.opened');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('payments-api не отвечаетПриходит 503 вместо 200');
+    const results = s.calls.find((c) => c.startsWith(`/checks/${checkId}/results`)) ?? '';
+    expect(new URLSearchParams(results.split('?')[1]).get('env')).toBe(DEMO_ENV_PROD_ID);
+    expect(new URLSearchParams(results.split('?')[1]).get('from')).toBe(STARTED);
+    // the labelled region that holds the card
+    expect(screen.getByRole('region', { name: 'Новые сбои' }).contains(alert)).toBe(true);
+  });
+
+  it('"Похоже, из-за …" only when the engine grouped it into another incident; another error is shown as it came', async () => {
+    const s = server([]);
+    s.results = () => json({ points: [{ time: '2027-01-02T11:13:00.000Z', env_id: DEMO_ENV_PROD_ID, location: 'fra', ok: false, outcome: 'fail', latency_ms: null, status: null, error: 'connect ECONNREFUSED\u202e 10.0.0.5:5432' }] });
+    const app = await open(s);
+    await baseline(s);
+    s.incidents = [row(19, 'critical', 'orders · http')];
+    Object.assign(detailOf(s, id(19)), { root_check_id: id(951), env_id: DEMO_ENV_PROD_ID, grouped_into: id(20) });
+    Object.assign(detailOf(s, id(20)), { title: 'postgres-main · tcp' });
+    event(app, 'incident.opened');
+    const alert = await screen.findByRole('alert');
+    // the bidi override is dropped: a hostile text cannot reorder the line
+    expect(alert.textContent).toBe('orders не отвечаетconnect ECONNREFUSED 10.0.0.5:5432. Похоже, из-за postgres-main');
+  });
+
+  it('the error cannot be read: the card falls back to since when and where', async () => {
+    const s = server([]);
+    s.results = () => json({ error: { code: 'internal', message: 'x' } }, 500);
+    const app = await open(s);
+    await baseline(s);
+    s.incidents = [row(21, 'critical', 'cdn · http')];
+    Object.assign(detailOf(s, id(21)), { root_check_id: id(952), env_id: DEMO_ENV_PROD_ID });
+    event(app, 'incident.opened');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/^cdn не отвечаетС \d\d:\d\d, production$/);
+  });
+
   it('English', async () => {
     localStorage.setItem('dozor.locale', 'en');
     const s = server([]);
@@ -401,7 +457,7 @@ describe('T-559: the one-time offer of browser notifications', () => {
 });
 
 describe('T-559: the demo source', () => {
-  it('nothing at first, then one critical incident that "Беру" takes as the demo user', async () => {
+  it('nothing at first, then the WB1 incident (503 instead of 200, likely postgres-main) that "Беру" takes as the demo user; off shift', async () => {
     vi.useFakeTimers();
     const changed = vi.fn();
     const fake = createFakeCardSource(changed, 1000);
@@ -410,6 +466,12 @@ describe('T-559: the demo source', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(changed).toHaveBeenCalledTimes(1);
     expect((await fake.watch(signal)).map((i) => i.id)).toEqual([DEMO_CARD_INCIDENT_ID]);
+    const shown = await fake.detail(DEMO_CARD_INCIDENT_ID, signal);
+    expect(shown.groupedInto).not.toBeNull();
+    expect((await fake.detail(shown.groupedInto ?? '', signal)).title).toBe('postgres-main · tcp');
+    expect(await fake.lastFailure(shown.rootCheckId ?? '', DEMO_ENV_PROD_ID, null, signal)).toEqual({ error: 'HTTP 503', status: 503 });
+    expect(await fake.expectedStatus(shown.rootCheckId ?? '', signal)).toBe('200');
+    expect((await fake.shift(signal)).onShift).toBe(false);
     expect((await fake.ack(DEMO_CARD_INCIDENT_ID, 'k')).ackedBy).toBe(DEMO_USER_ID);
     expect(await fake.watch(signal)).toEqual([]);
     fake.stop();
@@ -468,7 +530,17 @@ describe('T-559: the model', () => {
         { type: 'grouped', data: { serviceId: id(1) } }, { type: 'grouped', data: { serviceId: id(3) } }, { type: 'note', data: {} }, null,
       ],
     });
-    expect(d).toEqual({ status: 'acknowledged', ackedBy: OTHER_ID, startedAt: STARTED, resolvedAt: null, grouped: 2 });
+    expect(d).toEqual({ status: 'acknowledged', ackedBy: OTHER_ID, startedAt: STARTED, resolvedAt: null, grouped: 2, rootCheckId: null, envId: null, groupedInto: null, title: '', manual: false });
+    expect(readLastFailure({ points: [{ outcome: 'fail', time: STARTED, status: 503, error: 'HTTP 503' }, { outcome: 'fail', time: 'x', status: 500 }, { outcome: 'ok', time: '2027-01-02T12:00:00.000Z' }] })).toEqual({ error: 'HTTP 503', status: 503 });
+    expect(readLastFailure({ points: [{ outcome: 'no_data', time: STARTED }] })).toBeNull();
+    expect(() => readLastFailure({})).toThrow();
+    expect(readExpectedStatus({ config: { expect: { status: 200 } } })).toBe('200');
+    expect(readExpectedStatus({ config: { expect: { status: [200, 204] } } })).toBe('200, 204');
+    expect(readExpectedStatus({ config: { expect: { status: '2xx' } } })).toBe('2xx');
+    expect(readExpectedStatus({ config: { expect: { status: 'any' } } })).toBeNull();
+    expect(readExpectedStatus({ kind: 'tcp', config: {} })).toBeNull();
+    expect(isStatusFailure({ error: 'HTTP 503', status: 503 })).toBe(true);
+    expect(isStatusFailure({ error: 'timeout 5000 ms', status: 503 })).toBe(false);
     expect(readCardDetail({ status: 'triggered', acked_by: 'x' }).grouped).toBeUndefined();
     expect(() => readCardDetail({ status: 'gone' })).toThrow();
     expect(() => readCardDetail(null)).toThrow();

@@ -60,6 +60,17 @@ export interface CardDetail {
   readonly resolvedAt: string | null;
   /** Services grouped into this incident (events `grouped`); undefined when the answer had no events (the answer of ack). */
   readonly grouped: number | undefined;
+  /** The failing check and its environment: where the last error is read (source.ts). */
+  readonly rootCheckId: string | null;
+  readonly envId: string | null;
+  /**
+   * The incident this one was grouped into, i.e. the failure it depends on (`grouped_into`, core). The API does not send it yet
+   * (features/incidents/source.ts item 13, GAP): read when sent, and only then the card says `Похоже, из-за …` (MESSAGES.md:20).
+   */
+  readonly groupedInto: string | null;
+  /** Title and manual mark: the service name of a cause (`serviceOf`). Empty when the answer had none. */
+  readonly title: string;
+  readonly manual: boolean;
 }
 
 function readGrouped(events: unknown, root: unknown): number | undefined {
@@ -90,7 +101,55 @@ export function readCardDetail(raw: unknown): CardDetail {
     startedAt: readTime(r['started_at']),
     resolvedAt: readTime(r['resolved_at']),
     grouped: readGrouped(r['events'], r['root_service_id']),
+    rootCheckId: isUuid(r['root_check_id']) ? r['root_check_id'] : null,
+    envId: isUuid(r['env_id']) ? r['env_id'] : null,
+    groupedInto: isUuid(r['grouped_into']) ? r['grouped_into'] : null,
+    title: typeof r['title'] === 'string' ? r['title'].slice(0, 300) : '',
+    manual: r['manual'] === true,
   };
+}
+
+/** The newest failure of a check, as the card shows it. */
+export interface LastFailure {
+  /** The stored error text, control and format characters dropped; '' when there is none. */
+  readonly error: string;
+  readonly status: number | null;
+}
+
+const ERROR_MAX = 200;
+/** Text from the server shown in one line: control and format (bidi) characters dropped, so it cannot hide or reorder text. */
+const clean = (value: string): string => value.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, ERROR_MAX);
+
+/**
+ * `GET /checks/{id}/results` (`{points}`, newest first): the newest `outcome: fail` point, as the incident page reads it
+ * (features/incidents chain.ts lastFailure). `no_data` is not a failure; null when there is none.
+ */
+export function readLastFailure(raw: unknown): LastFailure | null {
+  if (typeof raw !== 'object' || raw === null || !('points' in raw) || !Array.isArray(raw.points)) throw new TypeError('results: no points');
+  let best: { at: number; failure: LastFailure } | null = null;
+  for (const point of raw.points as unknown[]) {
+    if (typeof point !== 'object' || point === null) continue;
+    const p = point as { outcome?: unknown; time?: unknown; error?: unknown; status?: unknown };
+    const at = typeof p.time === 'string' ? Date.parse(p.time) : Number.NaN;
+    if (p.outcome !== 'fail' || Number.isNaN(at) || (best !== null && at <= best.at)) continue;
+    const status = typeof p.status === 'number' && Number.isInteger(p.status) && p.status >= 100 && p.status <= 599 ? p.status : null;
+    best = { at, failure: { error: typeof p.error === 'string' ? clean(p.error) : '', status } };
+  }
+  return best?.failure ?? null;
+}
+
+/** The status an HTTP check expects (`GET /checks/{id}` config.expect.status: 200, [200, 204] or "2xx"), as words; null otherwise. */
+export function readExpectedStatus(raw: unknown): string | null {
+  const expect = (raw as { config?: { expect?: { status?: unknown } } } | null)?.config?.expect?.status;
+  if (typeof expect === 'number' && Number.isInteger(expect)) return String(expect);
+  if (typeof expect === 'string' && /^[1-5]xx$/.test(expect)) return expect;
+  if (Array.isArray(expect) && expect.length > 0 && expect.every((n) => typeof n === 'number' && Number.isInteger(n))) return expect.join(', ');
+  return null;
+}
+
+/** A failure of the status rule (core checks/http.ts writes the text `HTTP <status>`): the card says what came instead of what. */
+export function isStatusFailure(failure: LastFailure): failure is LastFailure & { readonly status: number } {
+  return failure.status !== null && (failure.error === '' || failure.error === `HTTP ${String(failure.status)}`);
 }
 
 /** Members' names by id (`GET /orgs/{org}/members`); a member without a name is left out (the card says "a teammate"). */

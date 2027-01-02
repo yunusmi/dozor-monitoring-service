@@ -2,7 +2,8 @@ import { defineMessages } from '../../i18n/messages';
 
 /**
  * T-559 (DZ-43): the incident card of the panel and the one-time offer of browser notifications. Texts of the handoff
- * (design_handoffs/dozor-next/TEXTS.md, "Карточка в панели (WB1)"); `since` is the Telegram line of the same file. Namespace
+ * (design_handoffs/dozor-next/TEXTS.md, "Карточка в панели (WB1)"); `returns`, `cause` and the fallback `since` are lines of the
+ * Telegram table of the same file, which the WB1 mockup shows in the card too. Namespace
  * `incidentCard`, in the lazy chunk of shell/live.tsx with the card itself.
  */
 export const cardMessages = defineMessages('incidentCard', {
@@ -15,6 +16,8 @@ export const cardMessages = defineMessages('incidentCard', {
       many: 'Вместе с ней не работают {count} сервисов',
       other: 'Вместе с ней не работают {count} сервиса',
     },
+    returns: 'Приходит {code} вместо {expected}',
+    cause: 'Похоже, из-за {service}',
     since: 'С {time}, {env}',
     sinceNoEnv: 'С {time}',
     take: 'Беру',
@@ -37,6 +40,8 @@ export const cardMessages = defineMessages('incidentCard', {
     region: 'New outages',
     down: '{service} is down',
     groupDown: { one: '{count} service is down with it', other: '{count} services are down with it' },
+    returns: 'Returns {code} instead of {expected}',
+    cause: 'Likely because of {service}',
     since: 'Since {time}, {env}',
     sinceNoEnv: 'Since {time}',
     take: 'Take it',

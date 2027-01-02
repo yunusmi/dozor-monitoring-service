@@ -50,8 +50,9 @@ export function ShellLive() {
   );
 }
 
+/** Not in the demo: its desktop alerts are off (DesktopAlerts.tsx), so an offer to turn them on would promise nothing. */
 export function ShellNotifyPrompt() {
   const source = useCardSource();
   const { snapshot, company } = useSession();
-  return source === null ? null : <NotifyPrompt key={`${snapshot.user.id}:${company?.id ?? ''}`} source={source} />;
+  return DEMO || source === null ? null : <NotifyPrompt key={`${snapshot.user.id}:${company?.id ?? ''}`} source={source} />;
 }

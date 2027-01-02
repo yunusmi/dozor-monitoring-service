@@ -326,6 +326,7 @@
 | T-586 | [DZ-63] Landing: the phone is alive, with the date and time of the visitor. Spec: design_handoffs/dozor-2027-01-02/PHONE.md | frontend | T-551, T-540 | ⬜ TODO |  |  |
 | T-587 | [DZ-64] External links open in a new tab. Spec: design_handoffs/dozor-2027-01-02/SMALL.md | frontend | T-586 | ⬜ TODO |  |  |
 | T-588 | Profile «Уведомления»: note that nothing reaches the browser once the tab is closed (found during T-559, MESSAGES.md:41) | frontend |  | ⬜ TODO |  |  |
+| T-589 | CI: agent checks job fetches full history so the installer bundle can archive its pinned revision (found during T-565) | claude |  | 🔍 IN_REVIEW |  |  |
 
 ## Phase 2 — Foundation
 

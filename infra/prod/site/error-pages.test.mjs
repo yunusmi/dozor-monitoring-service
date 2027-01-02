@@ -121,6 +121,21 @@ test('nginx: docs gets 404 and 429 pages; get.dozor.run keeps its answers', () =
   assert.ok(server('get.dozor.run').includes('location = / { try_files /install.sh =503; }'));
 });
 
+test('nginx: get.dozor.run serves agent.sh and its Cosign bundle before the final 404, with the server headers', () => {
+  const block = server('get.dozor.run');
+  const all = locations(block);
+  const heads = all.map((l) => l.head);
+  for (const [path, type] of [['/agent.sh', 'text/plain'], ['/agent.sh.sigstore.json', 'application/json']]) {
+    const index = heads.indexOf('= ' + path);
+    assert.ok(index >= 0, path);
+    assert.ok(index < heads.indexOf('/'), `${path} comes before location /`);
+    assert.equal(all[index].body.trim(), `default_type ${type}; try_files ${path} =404;`, path);
+  }
+  // an add_header inside a location would drop the inherited no-store, nosniff and HSTS headers
+  assert.match(serverLevel(block), /add_header Cache-Control "no-store" always;/);
+  for (const { head, body } of all) assert.doesNotMatch(body, /add_header|expires/, head);
+});
+
 /** A map of dozor.conf evaluated like nginx does (the first regex that matches, in order; ~* ignores case). */
 function nginxMap(name, value) {
   const body = new RegExp(`map \\$[\\w]+ \\$${name} \\{\\n([\\s\\S]*?)\\n\\}`).exec(conf)[1];

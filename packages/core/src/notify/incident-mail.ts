@@ -1,5 +1,5 @@
-// The words of an incident email (T-557, DZ-41; design_handoffs/dozor-next/mails down, warn, esc, up): the subject says what happened
-// ("Не отвечает: payments-api, production", no incident number), a hidden first line for the inbox, a label, the heading as a sentence,
+// The words of an incident email (T-557, DZ-41; design_handoffs/dozor-next/mails down, warn, esc, up): one subject per incident
+// ("Инцидент: payments-api, production", no incident number). The hidden inbox line, label and heading carry the status,
 // the reason (the error of the check in a person's words) and "Похоже, из-за …" only when the engine knows the cause, the facts with
 // times in the recipient's zone, the label of the one button and why the mail came. No "Take it" in a mail (owner decision: mail filters
 // open links on their own); the incident is taken on its page. The two pages of the admins with a built-in text only (round_invalid,
@@ -75,15 +75,11 @@ interface Words {
   readonly downFor: (name: string, d: string) => string;
   readonly warn: (name: string) => string;
   readonly up: (name: string) => string;
-  readonly subjectDown: (place: string) => string;
-  readonly subjectWarn: (place: string) => string;
-  readonly subjectEsc: (name: string, d: string) => string;
-  readonly subjectUp: (name: string, d: string) => string;
+  readonly subject: (place: string) => string;
   readonly likely: (cause: string) => string;
   readonly nobodyTook: string;
   readonly wasDown: (d: string, from: string, to: string) => string;
   readonly since: (clock: string) => string;
-  readonly fromTo: (from: string, to: string) => string;
   readonly nothingToDo: string;
   readonly started: string;
   readonly environment: string;
@@ -105,15 +101,11 @@ const WORDS: Readonly<Record<TextLocale, Words>> = {
     downFor: (name, d) => `${name} не отвечает ${d}`,
     warn: (name) => `${name} работает с проблемами`,
     up: (name) => `${name} снова работает`,
-    subjectDown: (place) => `Не отвечает: ${place}`,
-    subjectWarn: (place) => `Предупреждение: ${place}`,
-    subjectEsc: (name, d) => `Никто не взял: ${name} не отвечает ${d}`,
-    subjectUp: (name, d) => `Снова работает: ${name}, не отвечал ${d}`,
+    subject: (place) => `Инцидент: ${place}`,
     likely: (cause) => `Похоже, из-за ${cause}`,
     nobodyTook: 'Инцидент пока никто не взял, поэтому Dozor пишет вам',
     wasDown: (d, from, to) => `Не отвечал ${d}, с ${from} до ${to}`,
     since: (clock) => `с ${clock}`,
-    fromTo: (from, to) => `С ${from} до ${to}`,
     nothingToDo: 'Делать ничего не нужно',
     started: 'Началось',
     environment: 'Окружение',
@@ -140,15 +132,11 @@ const WORDS: Readonly<Record<TextLocale, Words>> = {
     downFor: (name, d) => `${name} is down for ${d}`,
     warn: (name) => `${name} has a problem`,
     up: (name) => `${name} is working again`,
-    subjectDown: (place) => `Down: ${place}`,
-    subjectWarn: (place) => `Warning: ${place}`,
-    subjectEsc: (name, d) => `Nobody took it: ${name} is down for ${d}`,
-    subjectUp: (name, d) => `Recovered: ${name}, was down for ${d}`,
+    subject: (place) => `Incident: ${place}`,
     likely: (cause) => `Likely because of ${cause}`,
     nobodyTook: 'Nobody has taken the incident yet, so Dozor is writing to you',
     wasDown: (d, from, to) => `It was down for ${d}, from ${from} to ${to}`,
     since: (clock) => `since ${clock}`,
-    fromTo: (from, to) => `From ${from} to ${to}`,
     nothingToDo: 'Nothing to do',
     started: 'Started',
     environment: 'Environment',
@@ -187,7 +175,7 @@ export function incidentMailWords(facts: IncidentMailFacts): IncidentMailWords {
   const handledBy = mailValue(facts.handledBy);
   const started = facts.startedAtMs;
   const place = env === null ? name : `${name}, ${env}`;
-  const subject = (text: string): string => safeSubject(text, MAX_SUBJECT_LENGTH);
+  const subject = safeSubject(w.subject(place), MAX_SUBJECT_LENGTH);
   const facts_: { label: string; value: string }[] = [];
   if (started !== null) facts_.push({ label: w.started, value: whenOf(started, facts.nowMs, zone, locale) });
   if (env !== null) facts_.push({ label: w.environment, value: env });
@@ -203,8 +191,8 @@ export function incidentMailWords(facts: IncidentMailFacts): IncidentMailWords {
       const since = started === null ? null : w.since(clockOf(started, zone));
       const head = [reason, since].filter((s): s is string => s !== null).join(reason === null ? '' : ', ');
       return {
-        subject: subject(critical ? w.subjectDown(place) : w.subjectWarn(place)),
-        preheader: head === '' ? place : head.charAt(0).toUpperCase() + head.slice(1),
+        subject,
+        preheader: `${critical ? w.badge.critical : w.badge.warning}. ${head === '' ? place : head.charAt(0).toUpperCase() + head.slice(1)}`,
         badge: critical ? { text: w.badge.critical, tone: 'danger' } : { text: w.badge.warning, tone: 'warning' },
         heading: critical ? w.down(name) : w.warn(name),
         lead,
@@ -218,8 +206,8 @@ export function incidentMailWords(facts: IncidentMailFacts): IncidentMailWords {
     case 'escalation': {
       const d = durationOf(started === null ? 0 : facts.nowMs - started, locale);
       return {
-        subject: subject(w.subjectEsc(name, d)),
-        preheader: reason ?? w.nobodyTook,
+        subject,
+        preheader: `${w.badge.escalation}. ${w.downFor(name, d)}`,
         badge: { text: w.badge.escalation, tone: 'danger' },
         heading: w.downFor(name, d),
         lead: [w.nobodyTook, ...lead],
@@ -245,8 +233,8 @@ export function incidentMailWords(facts: IncidentMailFacts): IncidentMailWords {
       const to = stamp(end);
       const more = typeof facts.alsoAffected === 'number' && Number.isSafeInteger(facts.alsoAffected) && facts.alsoAffected > 0 ? facts.alsoAffected : null;
       return {
-        subject: subject(w.subjectUp(name, d)),
-        preheader: from === null ? w.nothingToDo : `${w.fromTo(from, to)}. ${w.nothingToDo}`,
+        subject,
+        preheader: from === null ? `${w.badge.recovery}. ${w.nothingToDo}` : `${w.badge.recovery}. ${w.wasDown(d, from, to)}. ${w.nothingToDo}`,
         badge: { text: w.badge.recovery, tone: 'ok' },
         heading: w.up(name),
         lead: from === null ? [] : [w.wasDown(d, from, to)],

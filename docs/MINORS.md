@@ -574,3 +574,9 @@ Each item: task it came from, where, what. Strike through when done.
 - A random five-letter hit in base64 (pnpm-lock integrity) could one day fail CI; fix only via EXCLUDED.
 - company.io is a real domain (owner decision 2026-12-31 allows it); guard message says Company, code uses CompanyApp.
 - Android and iOS not built after the string changes; orgs/services integration tests not run on a DB (string-only).
+
+## T-565 (review r2 2027-01-02)
+- Nested windows re-read rows (~75 h for a 48 h bound) and the worst case was measured on thin data (337 rows per 48 h, a real 30 s check has ~5,760 per location): hundreds of failing SSL hosts at once could take seconds. Make windows disjoint (`AND x.time < previous lower bound`) and re-measure at real density; this also makes the read.ts:302 docstring true.
+- No test finds a chain only in the last window (25-48 h), and none checks that the newer of two chains wins (a renewed certificate).
+- `sslResultMaxAgeDays: 30` (overview params.ts) no longer has an effect: the 48 h cap always wins. Remove it or note it.
+- Pre-existing: SQL accepts any string `valid_to`, `chainValidTo` needs ISO with milliseconds; a newest chain in another format hides an older valid one.

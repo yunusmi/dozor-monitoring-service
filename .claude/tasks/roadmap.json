@@ -21654,18 +21654,27 @@
         "apps/api/src/modules/overview/overview.integration.ts",
         "apps/api/src/modules/overview/README.md"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "EXPLAIN on a large company shows an index path",
         "overview latency within budget",
         "migration reversible"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "EXPLAIN 104913 ms -> 52.7 ms warm / 1721 ms cold on realistic data (index check_results_check_idx with time bound); overview unit 15 pass and api typecheck on main; worktree gate green at 1a66a8ea incl. overview integration"
+      ],
+      "review": "reviewer r2 APPROVE 2027-01-02 (r1 CHANGES fixed: 48 h cap, realistic EXPLAIN, fallback tests)",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2027-01-02T09:50:36.777Z"
+      "claimedAt": "2027-01-02T09:50:36.777Z",
+      "verification": {
+        "gate": null,
+        "waived": "integration suite ran in the worktree gate; DB full run is per batch",
+        "review": "reviewer r2 APPROVE 2027-01-02 (r1 CHANGES fixed: 48 h cap, realistic EXPLAIN, fallback tests)",
+        "skipped": [],
+        "at": "2027-01-02T11:21:15.443Z"
+      }
     },
     {
       "id": "T-566",

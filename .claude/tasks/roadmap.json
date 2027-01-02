@@ -21624,7 +21624,7 @@
         "apps/api/src/modules/overview/read.ts",
         "packages/database/migrations/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "EXPLAIN on a large company shows an index path",
         "overview latency within budget",
@@ -21634,8 +21634,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2027-01-02T09:50:36.777Z"
     },
     {
       "id": "T-566",
@@ -21681,7 +21681,7 @@
         "apps/web/src/features/checks/messages.ts",
         "apps/web/src/features/status/fake.ts"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "a case-insensitive search for the name finds nothing in apps, packages, infra, terraform and docs",
         "tests keep their meaning",
@@ -21693,8 +21693,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2027-01-02T09:50:36.916Z"
     },
     {
       "id": "T-568",

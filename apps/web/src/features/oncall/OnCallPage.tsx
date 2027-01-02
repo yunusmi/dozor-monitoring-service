@@ -17,9 +17,7 @@ import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ErrorScreen, ListEmpty, isAbort, isApiError, queryKey, useApi, useFormat, useI18n, useSession } from '../../app/public';
-// not in app/public yet (T-563 owns): the one sink of the errors the UI survives
-import { reportError } from '../../app/report';
+import { ErrorScreen, ListEmpty, isAbort, isApiError, queryKey, reportError, useApi, useFormat, useI18n, useSession } from '../../app/public';
 import { Avatar } from './Avatar';
 import { LayerSettingsDialog } from './LayerSettingsDialog';
 import type { SettingsContext } from './layerSettings';

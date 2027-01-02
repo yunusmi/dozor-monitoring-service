@@ -6,7 +6,7 @@ import { Injectable, type INestApplication, Module } from '@nestjs/common';
 import { MAX_OVERVIEW_SERVICES, Overview } from '@dozor/contracts/services';
 import { parseKeyring } from '@dozor/crypto/keyring';
 import { uuidv7 } from '@dozor/database/client';
-import { insertResults } from '@dozor/database/models/ops';
+import { insertResults, type NewResult } from '@dozor/database/models/ops';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addMember, appDatabase, type Company, createCompany, createPerson, KEY, type Person } from '../../../test/support.ts';
 import { createApi } from '../../app/bootstrap.ts';
@@ -230,6 +230,70 @@ describe('the overview blocks of A1', () => {
     const prod = await read(`/overview?env=${a.envId}`);
     const histogram = [0, expiringInProd, 4];
     expect(prod.services.find((s) => s.id === alpha)).toMatchObject({ ssl_days_left: 9, usual_ms: percentileOf(histogram, 0.5, 100), slow_ms: percentileOf(histogram, 0.95, 100) });
+  });
+});
+
+describe('T-565: the newest readable certificate within 48 hours, looked up window by window', () => {
+  const HOUR = 60 * MINUTE;
+  let certOwner: Person;
+  let certs: Company;
+  let stagingEnv: string;
+  const ids = { chainAt3h: uuidv7(), chainAt2d: uuidv7(), noChain: uuidv7(), twoEnvs: uuidv7() };
+
+  beforeAll(async () => {
+    certOwner = await createPerson(db);
+    certs = await createCompany(db, certOwner);
+    const now = Date.now();
+    const at = (ms: number): Date => new Date(now - ms);
+    const chain = (daysLeft: number): NonNullable<NewResult['payload']> => ({ details: { chain: [{ subject: 'CN=example.com', valid_to: new Date(now + (daysLeft + 0.5) * DAY).toISOString() }] } });
+    const handshakeFailed: NonNullable<NewResult['payload']> = { details: { error: 'handshake failed' } };
+    stagingEnv = await db.tenant(certs.orgId, async ({ models, transaction, orgId }) => (await models.Environment.create({ orgId, name: 'Staging', key: 'staging', oncallEnabled: false }, { transaction })).id);
+    const checks = Object.fromEntries(Object.keys(ids).map((name) => [name, uuidv7()])) as Record<keyof typeof ids, string>;
+    await db.tenant(certs.orgId, async ({ query, orgId }) => {
+      const names = Object.keys(ids) as (keyof typeof ids)[];
+      await query(`INSERT INTO public.services (org_id, id, name, type) SELECT $1, unnest($2::uuid[]), unnest($3::text[]), 'http'`, [orgId, names.map((n) => ids[n]), names]);
+      await query(`INSERT INTO public.service_envs (org_id, service_id, env_id, base_url) SELECT $1, unnest($2::uuid[]), $3, NULL`, [orgId, names.map((n) => ids[n]), certs.envId]);
+      await query(`INSERT INTO public.service_envs (org_id, service_id, env_id, base_url) VALUES ($1, $2, $3, NULL)`, [orgId, ids.twoEnvs, stagingEnv]);
+      await query(`INSERT INTO public.checks (org_id, id, service_id, kind, config, run_from, min_locations) SELECT $1, unnest($2::uuid[]), unnest($3::uuid[]), 'ssl', $4::jsonb, ARRAY['fra'], 1`, [
+        orgId,
+        names.map((n) => checks[n]),
+        names.map((n) => ids[n]),
+        JSON.stringify({ host: 'example.com', port: 443 }),
+      ]);
+      const result = (check: string, envId: string, time: Date, payload: NonNullable<NewResult['payload']>): NewResult => ({
+        time, checkId: check, envId, location: 'fra', roundAt: null, outcome: payload === handshakeFailed ? ('fail' as const) : ('ok' as const), latencyMs: 80, status: null, error: null, payload,
+      });
+      await insertResults(query, orgId, [
+        // A chain 3 hours old under a newer failed handshake: the windows of 2 minutes to 2 hours hold only the failure, 1 day finds it.
+        result(checks.chainAt3h, certs.envId, at(3 * HOUR), chain(20)),
+        result(checks.chainAt3h, certs.envId, at(MINUTE), handshakeFailed),
+        // The same 2 days and an hour old: beyond the lookback, so unknown.
+        result(checks.chainAt2d, certs.envId, at(2 * DAY + HOUR), chain(20)),
+        result(checks.chainAt2d, certs.envId, at(MINUTE), handshakeFailed),
+        // No readable chain at all in 48 hours.
+        result(checks.noChain, certs.envId, at(MINUTE), handshakeFailed),
+        result(checks.noChain, certs.envId, at(10 * HOUR), handshakeFailed),
+        result(checks.noChain, certs.envId, at(40 * HOUR), handshakeFailed),
+        // Two environments found in different windows: production in the first (2 minutes), staging in the fourth (1 day 1 hour).
+        result(checks.twoEnvs, certs.envId, at(30_000), chain(30)),
+        result(checks.twoEnvs, stagingEnv, at(20 * HOUR), chain(12)),
+      ]);
+    });
+  });
+
+  it('a newer result without a chain does not hide an older chain within 48 hours; beyond them, or without any, the days are unknown', async () => {
+    const answer = await read('/overview', certOwner, certs);
+    const days = Object.fromEntries(answer.services.map((s) => [s.name, s.ssl_days_left]));
+    expect(days).toEqual({ chainAt2d: null, chainAt3h: 20, noChain: null, twoEnvs: 12 });
+    expect(answer.kpis.ssl_expiring).toBe(1);
+  });
+
+  it('each environment is resolved in its own window: the one shown decides the days', async () => {
+    const prod = await read(`/overview?env=${certs.envId}`, certOwner, certs);
+    expect(prod.services.find((s) => s.id === ids.twoEnvs)?.ssl_days_left).toBe(30);
+    const staging = await read(`/overview?env=${stagingEnv}`, certOwner, certs);
+    expect(staging.services.map((s) => [s.name, s.ssl_days_left])).toEqual([['twoEnvs', 12]]);
+    expect(staging.kpis.ssl_expiring).toBe(1);
   });
 });
 

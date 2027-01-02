@@ -37,6 +37,11 @@ beforeEach(() => {
   page(join('docs', 'api', 'index.html'), 'https://docs.dozor.run/api/');
   page(join('en', 'docs', 'index.html'), 'https://docs.dozor.run/en/');
   page(join('en', 'docs', 'api', 'index.html'), 'https://docs.dozor.run/en/api/');
+  // the 404 pages (T-540) as the build writes them: 404.html and en/404/index.html
+  for (const [file, lang] of [['404.html', 'ru'], [join('en', '404', 'index.html'), 'en']]) {
+    mkdirSync(dirname(join(dist, file)), { recursive: true });
+    writeFileSync(join(dist, file), `<!doctype html>\n<html lang="${lang}">\n<head>\n<meta name="robots" content="noindex">\n</head><body><a href="/">home</a></body></html>`);
+  }
   mkdirSync(join(dist, '_astro'));
   writeFileSync(join(dist, '_astro', 'site.css'), 'body{}');
   writeFileSync(join(dist, 'favicon.ico'), '');
@@ -55,7 +60,20 @@ test('the landing and the legal pages go to dozor.run only, the docs to docs.doz
   }
   for (const host of ['dozor.run', 'docs.dozor.run']) {
     assert.ok(existsSync(join(out, host, 'favicon.ico')) && existsSync(join(out, host, '_astro', 'site.css')), host);
+    // T-540: each host serves the 404 page of each language at /404.html and /en/404.html, never as a page of its own
+    assert.ok(existsSync(join(out, host, '404.html')) && existsSync(join(out, host, 'en', '404.html')), host + ' 404');
+    assert.ok(!existsSync(join(out, host, 'en', '404')), host + ' en/404/');
   }
+});
+
+test('split refuses a build without the 404 page of a language; verify refuses a 404 page that loads something', () => {
+  rmSync(join(dist, 'en', '404'), { recursive: true });
+  assert.match(fails('split.mjs', join(work, 'release'), dist), /missing en[\\/]404[\\/]index\.html/);
+  mkdirSync(join(dist, 'en', '404'));
+  writeFileSync(join(dist, 'en', '404', 'index.html'), '<!doctype html>\n<html lang="en">\n<meta name="robots" content="noindex"><script></script>');
+  const out = join(work, 'release');
+  run('split.mjs', out, dist);
+  assert.match(fails('verify.mjs', out), /en[\\/]404\.html: loads something/);
 });
 
 test('split refuses a page directory it has no host for, before writing anything', () => {
@@ -67,8 +85,8 @@ test('split refuses a page directory it has no host for, before writing anything
   assert.match(fails('split.mjs', join(work, 'release'), dist), /No host for en[\\/]pricing/);
 });
 
-test('split refuses root files it has no host for (404 page, sitemap, robots.txt) and files under en/', () => {
-  for (const file of ['404.html', 'sitemap-index.xml', 'robots.txt']) {
+test('split refuses root files it has no host for (sitemap, robots.txt, another error page) and files under en/', () => {
+  for (const file of ['500.html', 'sitemap-index.xml', 'robots.txt']) {
     writeFileSync(join(dist, file), '');
     assert.match(fails('split.mjs', join(work, 'release'), dist), new RegExp('No host for ' + file.replace('.', '\\.')));
     rmSync(join(dist, file));

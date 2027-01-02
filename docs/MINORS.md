@@ -528,3 +528,9 @@ Each item: task it came from, where, what. Strike through when done.
 - 503/429 auto-check is one refetch but the query client retries (App.tsx:26): up to 3 requests per 10 s.
 - TanStack v5 resets never-loaded queries to pending on refetch: error page -> loader -> error page flicker (ERRORS.md:64 says no loader before an error page).
 - failedChecks reset only on router onResolved (buildRouter.tsx:117); next outage on the same page starts at 30 s.
+
+## T-564 (review 2027-01-02)
+- Thread check relies on the notify:v2 dedup key tail; move the helper into core next to dedup.ts.
+- Message-ID hash of incident+address is unkeyed (address is in To anyway); HMAC would break open threads on rotation.
+- Recovery In-Reply-To points at the final severity thread id; escalation-only recipients get no threading. Document near mailThread in email.ts.
+- Acceptance wording: the domain is the operator setting NOTIFIER_MESSAGE_ID_DOMAIN (T-221), not sender/PUBLIC_URL.

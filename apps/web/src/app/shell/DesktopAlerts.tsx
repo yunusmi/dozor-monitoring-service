@@ -4,10 +4,11 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { queryKey } from '../api/keys';
 import { isAbort, isApiError } from '../api/errors';
 import { useApi, useSession } from '../services';
-import { FAVICON, MAX_SEPARATE_ALERTS, newArrivals, NOTIFICATION_ICON, readTriggeredPage, WATCH_LIMIT, type WatchedIncident } from './alerts';
+import { FAVICON, NOTIFICATION_ICON } from './alerts';
 import { createBrowserDesktopApi, parsePrefs, parseShift, readRawPrefs, shouldNotify, subscribePrefs, type DesktopApi } from './desktop';
 import { shellMessages } from './shell-messages';
 import { useTitleCounter } from './title-counter';
+import { fetchWatch, MAX_SEPARATE_ALERTS, newArrivals, watchKey, type WatchedIncident } from './watch';
 
 /** Fallback when no live event arrives (the WebSocket invalidates the `incidents` resource, this key included, on incident.* events). */
 const WATCH_POLL_MS = 30_000;
@@ -96,8 +97,8 @@ export function DesktopAlerts({ desktop }: { desktop?: DesktopApi }) {
   else onShiftSince.current ??= Date.now();
 
   const watch = useQuery({
-    queryKey: queryKey({ orgId, envId: null }, 'incidents', 'watch'),
-    queryFn: ({ signal }) => api.request({ path: '/incidents', query: { status: 'triggered', limit: WATCH_LIMIT }, signal, parse: readTriggeredPage }),
+    queryKey: watchKey(orgId),
+    queryFn: ({ signal }) => fetchWatch(api, signal),
     enabled: onShift,
     staleTime: 0,
     refetchInterval: WATCH_POLL_MS,

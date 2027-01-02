@@ -72,7 +72,7 @@ describe('source hygiene', () => {
   it('mentions no external host: CDN fonts, icon fonts, trackers, @import, URLs inside expressions', () => {
     // dozor.run and example.com appear only in docs samples and the default origin; the landing (T-510) links the demo, the code
     // on GitHub and the author's site.
-    const allowedHost = /^https?:\/\/(?:(?:(?:app|docs|demo)\.)?dozor\.run|(?:stage\.)?gateway\.example\.com|github\.com|yunus-mil\.io)$/;
+    const allowedHost = /^https?:\/\/(?:(?:(?:app|docs|demo|get)\.)?dozor\.run|(?:stage\.)?gateway\.example\.com|github\.com|yunus-mil\.io)$/;
     const sources = files(srcDir, /\.(astro|ts|css)$/).filter((file) => !file.endsWith('.test.ts'));
     for (const file of sources) {
       const text = readFileSync(file, 'utf8');

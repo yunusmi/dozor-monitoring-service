@@ -303,9 +303,7 @@
 | T-555 | [DZ-39] Where a failure is seen from: the last results per location with a verdict in words. Spec: design_handoffs/dozor-next/CAUSE.md | frontend | T-546, T-550, T-554, T-570 | ⬜ TODO |  |  |
 | T-556 | [DZ-40] Outage rehearsal. Spec: design_handoffs/dozor-next/CAUSE.md (2027-01-02: the RC2 incident screen moved to T-570/DZ-47; RC1 rehearsal and the graph link stay) | frontend | T-547, T-554, T-555, T-570 | ⬜ TODO |  |  |
 | T-558 | [DZ-42] Telegram: the reason in the message, all messages of an incident are updated after Take it and after recovery. Spec: design_handoffs/dozor-next/MESSAGES.md | backend | T-557 | ⬜ TODO |  |  |
-| T-559 | [DZ-43] Web: a card about a new critical incident on any page, a one time offer to turn on browser notifications. Spec: design_handoffs/dozor-next/MESSAGES.md | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-560 | [DZ-30] Part 2 (found during T-546): the API, panel, onboarding, import and Terraform take the installation list of working locations; new checks default to all working locations; saving a check with… | backend | T-546, T-517 | ⬜ TODO |  |  |
-| T-561 | Agent docs and get.dozor.run for the public agent (found during T-548): docs page (apps/site guides.ts, ru/en) shows agent.sh with --build, --no-docker, --discovery, --token-file, --new-token, --unin… | frontend | T-548 | 🟡 IN_PROGRESS |  |  |
 | T-562 | Live verification of the public agent (split from T-548): owner runs gh auth refresh -s read:packages so the registry layers and the former client name can be audited, decides deletions, flips dozor-… | backend | T-548, T-567 | ⛔ BLOCKED |  | owner: read:packages scope, visibility switch, agent release tag |
 | T-565 | Certificate days query reads every 30-day result per pair (found during T-553): add a latest-certificate read model or index so the overview does not scan all results [release blocker: readCertificat… | backend | T-553 | 🟡 IN_PROGRESS |  |  |
 | T-566 | One email subject per incident (found during T-564, owner 2027-01-02): every email of an incident (down, warn, escalation, up) carries the same subject, Инцидент: {place} / Incident: {place}, so Gmai… | backend |  | 🟡 IN_PROGRESS |  |  |
@@ -330,6 +328,7 @@
 | T-585 | [DZ-62] Web: domain expiry among the checks, a date by hand. Spec: design_handoffs/dozor-2027-01-02/DOMAIN.md | frontend | T-584, T-554 | ⬜ TODO |  |  |
 | T-586 | [DZ-63] Landing: the phone is alive, with the date and time of the visitor. Spec: design_handoffs/dozor-2027-01-02/PHONE.md | frontend | T-551, T-540 | ⬜ TODO |  |  |
 | T-587 | [DZ-64] External links open in a new tab. Spec: design_handoffs/dozor-2027-01-02/SMALL.md | frontend | T-586 | ⬜ TODO |  |  |
+| T-588 | Profile «Уведомления»: note that nothing reaches the browser once the tab is closed (found during T-559, MESSAGES.md:41) | frontend |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -457,7 +456,7 @@
 |---|---|---|---|---|---|---|
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 
-Closed: 181 — `tasks.mjs render --scope all`
+Closed: 183 — `tasks.mjs render --scope all`
 
 ## Open questions
 

@@ -20706,7 +20706,7 @@
         "infra/prod/site/**",
         "apps/status/src/app.test.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "dozor.run, docs, demo and status answer an unknown address with the branded page and the code 404",
         "502, 503 and 504 show a self-contained page without scripts while the application is down, and keep their code",
@@ -21425,7 +21425,7 @@
         "apps/site/src/i18n/guides.ts",
         "infra/install/install.sh"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "docs page ru and en matches infra/agent/README.md",
         "get.dozor.run/agent.sh and /agent serve the files from the release",
@@ -21435,8 +21435,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2027-01-02T09:02:34.826Z"
     },
     {
       "id": "T-562",
@@ -21482,7 +21482,21 @@
       "owns": [
         "apps/web/src/features/incidents/IncidentsPage.tsx",
         "apps/web/src/features/services/ServicesPage.tsx",
-        "apps/web/src/features/overview/OverviewPage.tsx"
+        "apps/web/src/features/overview/OverviewPage.tsx",
+        "apps/web/src/features/auth/SecurityPage.tsx",
+        "apps/web/src/features/auth/SessionsPage.tsx",
+        "apps/web/src/features/checks/CheckFormPage.tsx",
+        "apps/web/src/features/checks/ChecksPage.tsx",
+        "apps/web/src/features/checks/NewCheckPage.tsx",
+        "apps/web/src/features/incidents/IncidentPage.tsx",
+        "apps/web/src/features/oncall/OnCallPage.tsx",
+        "apps/web/src/features/policies/PoliciesPage.tsx",
+        "apps/web/src/features/postmortem/PostmortemPage.tsx",
+        "apps/web/src/features/profile/ProfilePage.tsx",
+        "apps/web/src/features/secrets/SecretsPage.tsx",
+        "apps/web/src/features/services/ServicePage.tsx",
+        "apps/web/src/features/status/StatusPage.tsx",
+        "apps/web/src/features/states/screenErrors.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -21512,19 +21526,28 @@
         "packages/mailer/src/mailer/**",
         "apps/worker/src/notifier/email/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "down mail gets a stable Message-ID per incident",
         "up mail references it",
         "test asserts headers",
         "tenant templates unaffected"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "gate GREEN in worktree (--skip-native); mailer 838/838, notifier 711/711; reviewer rerun email.test 35 + mailer 277; check-diff 7 files"
+      ],
+      "review": "reviewer APPROVE 2027-01-02: headers, CR/LF, retries, dedup ok; minors in MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2027-01-02T08:46:36.899Z"
+      "claimedAt": "2027-01-02T08:46:36.899Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate ran green in the worktree at 45f71365; merge brought only docs",
+        "review": "reviewer APPROVE 2027-01-02: headers, CR/LF, retries, dedup ok; minors in MINORS.md",
+        "skipped": [],
+        "at": "2027-01-02T09:08:18.077Z"
+      }
     },
     {
       "id": "T-565",

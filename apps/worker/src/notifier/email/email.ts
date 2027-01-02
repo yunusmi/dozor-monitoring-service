@@ -8,6 +8,7 @@
 // The scope of a mailer error is only a hint and decides nothing here (whoever chooses an address must not silence the others).
 // Notices (T-340: swap notices, digests, shift reminders, SLO burn alerts; source notice) are mailed the same way, with the plain built-in
 // text of notifier/oncall texts.ts in the recipient's language; an `unknown` result leaves no note (there is no incident).
+import { createHash } from 'node:crypto';
 import { type IncidentMailAudience, incidentMailWords, zoneOr } from '@dozor/core/notify';
 import { type BrandLang, brandOrigin, type MailContent, mailText, renderMail } from '@dozor/mailer/layout';
 import { type Mailer, MailerError } from '@dozor/mailer/mailer';
@@ -122,6 +123,61 @@ export function messageIdOf(outboxId: string, domain: string): string {
   return `<dozor-${outboxId}@${domain}>`;
 }
 
+// T-564 (MESSAGES.md line 21): the recovery mail lands in the thread of the outage mail. The first outage mail of an incident to a
+// mailbox gets a Message-ID that the recovery mail can compute again without a lookup: from the incident id (a lower-case UUID, checked
+// by the payload schema), the event and a hash of the address, on the configured sending domain of the deployment (messageIdDomain,
+// NOTIFIER_MESSAGE_ID_DOMAIN: never the name of the machine or another internal host). Only the outage events open a thread; warning and
+// critical each have their own id, so an incident that grew from a warning into a critical keeps both mails (a mail program hides a
+// second mail with an id it already holds). Every later mail of the same event (a repeat, a later step of a personal rule) keeps the
+// id of its row for the same reason. Mails without an incident (round_invalid, notices) are not threaded.
+
+/** The outage events, in the order an incident may pass them. */
+const THREAD_EVENTS = ['warning', 'critical'] as const;
+type ThreadEvent = (typeof THREAD_EVENTS)[number];
+
+/**
+ * core notificationDedupKey v2 ends with the length-prefixed step, ruleStep and repeat (digits only, so the last three parts are
+ * exactly what follows the last three `|`): all zero is the first mail of its audience to its recipient.
+ */
+const DEDUP_KEY_PREFIX = 'notify:v2:';
+const FIRST_OF_AUDIENCE = '|1:0|1:0|1:0';
+
+/**
+ * The Message-ID of the first `event` mail of an incident to one address; the address itself never appears in it. 74 characters before
+ * the domain, so that with the longest domain EmailSender takes (122) it stays within the 200 of the mailer.
+ */
+export function threadRootId(incidentId: string, event: ThreadEvent, address: string, domain: string): string {
+  const mailbox = createHash('sha256').update(`${incidentId}\n${address.toLowerCase()}`).digest('hex').slice(0, 22);
+  return `<dozor-${incidentId}.${event}.${mailbox}@${domain}>`;
+}
+
+/** The Message-ID and the thread headers of an alert mail. */
+export interface MailThread {
+  readonly messageId: string;
+  readonly inReplyTo?: string;
+  readonly references?: readonly string[];
+}
+
+/**
+ * The thread of an alert mail to `to`. The first outage mail of the step0 audience (the page that opens the incident) gets the thread
+ * id; the recovery mail follows up the outage mail of the incident's severity and references both outage ids (a reference to a mail the
+ * recipient never got is ignored by every mail program). Anything else keeps the id of its row, without thread headers.
+ */
+export function mailThread(delivery: Delivery, to: string, outboxId: string, domain: string): MailThread {
+  const own = messageIdOf(outboxId, domain);
+  const { subject, event } = delivery;
+  if (subject.type !== 'incident') return { messageId: own };
+  const root = (outage: ThreadEvent): string => threadRootId(subject.incidentId, outage, to, domain);
+  if (event === 'recovery') {
+    const latest = root(subject.severity);
+    const earlier = THREAD_EVENTS.filter((outage) => outage !== subject.severity).map(root);
+    return { messageId: own, inReplyTo: latest, references: [...earlier, latest] };
+  }
+  const opens = subject.audience === 'step0' && delivery.key.startsWith(DEDUP_KEY_PREFIX) && delivery.key.endsWith(FIRST_OF_AUDIENCE);
+  if (opens && (event === 'warning' || event === 'critical')) return { messageId: root(event) };
+  return { messageId: own };
+}
+
 /** What the mailer's error means for the outbox. Anything that is not a MailerError is a bug of this process: retried. */
 export function mailOutcome(error: unknown): Exclude<DeliveryOutcome, { kind: 'sent' | 'cancelled' }> {
   if (!(error instanceof MailerError)) return { kind: 'retry', reason: 'mail_error' };
@@ -156,6 +212,7 @@ export class EmailSender implements MessageHandler {
     const where = { orgId: row.orgId, outboxId: row.id };
     if (prepared.texts.problems.length > 0) this.#o.logger.warn('notifier.render_problems', { ...where, problems: prepared.texts.problems });
     const mail = alertMail(prepared.texts, prepared.facts, prepared.mail, this.#o.brandOrigin);
+    const thread = mailThread(delivery, prepared.to, row.id, this.#o.messageIdDomain);
     try {
       await this.#o.mailer.send(
         {
@@ -163,7 +220,9 @@ export class EmailSender implements MessageHandler {
           subject: mail.subject,
           text: mail.text,
           ...(mail.html === undefined ? {} : { html: mail.html }),
-          messageId: messageIdOf(row.id, this.#o.messageIdDomain),
+          messageId: thread.messageId,
+          ...(thread.inReplyTo === undefined ? {} : { inReplyTo: thread.inReplyTo }),
+          ...(thread.references === undefined ? {} : { references: thread.references }),
           kind: 'notification',
         },
         { signal },

@@ -21526,7 +21526,7 @@
         "packages/mailer/src/mailer/**",
         "apps/worker/src/notifier/email/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "down mail gets a stable Message-ID per incident",
         "up mail references it",

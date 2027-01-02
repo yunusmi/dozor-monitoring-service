@@ -301,17 +301,18 @@
 | T-550 | [DZ-34] Web: agents explained, a three step connection that sees the agent come online, an agent page. Spec: design_handoffs/dozor-next/AGENTS.md | frontend | T-549 | ⬜ TODO |  |  |
 | T-551 | [DZ-35] Opening loader: new ending, the mark flies into the header or the whole screen fades, the circle is removed. Spec: design_handoffs/dozor-next/LOADER_ENDING.md | frontend |  | ⬜ TODO |  |  |
 | T-552 | [DZ-36] Web: the new check form in plain words, refusals with a button that fixes them, domain confirmation. Spec: design_handoffs/dozor-next/CHECK_FORM.md | frontend | T-546 | ⬜ TODO |  |  |
-| T-553 | [DZ-37] API: what the services list and page need in one request: certificate days, usual response time, reason and who took it. Spec: design_handoffs/dozor-next/SERVICES.md | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-553 | [DZ-37] API: what the services list and page need in one request: certificate days, usual response time, reason and who took it. Spec: design_handoffs/dozor-next/SERVICES.md | backend |  | 🔍 IN_REVIEW |  |  |
 | T-554 | [DZ-38] Web: services list with broken ones first, the service page with six tabs, one field to add a service, shared hints. Spec: design_handoffs/dozor-next/SERVICES.md | frontend | T-552, T-553 | ⬜ TODO |  |  |
 | T-555 | [DZ-39] Where a failure is seen from: the last results per location with a verdict in words. Spec: design_handoffs/dozor-next/CAUSE.md | frontend | T-546, T-550, T-554 | ⬜ TODO |  |  |
 | T-556 | [DZ-40] Outage rehearsal and an incident that shows its cause first. Spec: design_handoffs/dozor-next/CAUSE.md | frontend | T-547, T-554, T-555 | ⬜ TODO |  |  |
-| T-557 | [DZ-41] Emails: one layout, the reason, the local time and a link to the incident. Spec: design_handoffs/dozor-next/MESSAGES.md | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-558 | [DZ-42] Telegram: the reason in the message, all messages of an incident are updated after Take it and after recovery. Spec: design_handoffs/dozor-next/MESSAGES.md | backend | T-557 | ⬜ TODO |  |  |
-| T-559 | [DZ-43] Web: a card about a new critical incident on any page, a one time offer to turn on browser notifications. Spec: design_handoffs/dozor-next/MESSAGES.md | frontend |  | ⬜ TODO |  |  |
+| T-559 | [DZ-43] Web: a card about a new critical incident on any page, a one time offer to turn on browser notifications. Spec: design_handoffs/dozor-next/MESSAGES.md | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-560 | [DZ-30] Part 2 (found during T-546): the API, panel, onboarding, import and Terraform take the installation list of working locations; new checks default to all working locations; saving a check with… | backend | T-546, T-517 | ⬜ TODO |  |  |
 | T-561 | Agent docs and get.dozor.run for the public agent (found during T-548): docs page (apps/site guides.ts, ru/en) shows agent.sh with --build, --no-docker, --discovery, --token-file, --new-token, --unin… | frontend | T-548 | ⬜ TODO |  |  |
 | T-562 | Live verification of the public agent (split from T-548): owner runs gh auth refresh -s read:packages so the registry layers and the former client name can be audited, decides deletions, flips dozor-… | backend | T-548 | ⛔ BLOCKED |  | owner: read:packages scope, visibility switch, agent release tag |
 | T-563 | Panel screens pass the real error to ErrorScreen (found during T-539): about 25 screens (IncidentsPage.tsx:66, ServicesPage.tsx:44, OverviewPage.tsx:173 and others) call ErrorScreen kind=server witho… | frontend | T-539 | ⬜ TODO |  |  |
+| T-564 | Recovery email threads under the outage email (found during T-557): the up mail carries In-Reply-To/References to the down mail's Message-ID so Gmail and Outlook show one thread (MESSAGES.md:21) | backend | T-557 | ⬜ TODO |  |  |
+| T-565 | Certificate days query reads every 30-day result per pair (found during T-553): add a latest-certificate read model or index so the overview does not scan all results | backend | T-553 | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 
@@ -439,7 +440,7 @@
 |---|---|---|---|---|---|---|
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 
-Closed: 175 — `tasks.mjs render --scope all`
+Closed: 176 — `tasks.mjs render --scope all`
 
 ## Open questions
 

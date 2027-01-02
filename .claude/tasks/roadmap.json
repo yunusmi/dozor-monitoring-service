@@ -21761,7 +21761,7 @@
         ".github/workflows/ci.yml",
         "scripts/ci/name-guard.test.mjs"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "a case-insensitive search for the name finds nothing in apps, packages, infra, terraform and docs",
         "tests keep their meaning",
@@ -21769,12 +21769,21 @@
         "mobile sources change strings only",
         "git history is not touched"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worktree gate GREEN (web, admin, core, ui, checkers, api, worker, contracts); name-guard OK on main after merge; git grep 0 files outside design_handoffs; name-guard.test 4/4; check-diff 56 files"
+      ],
+      "review": "reviewer 2027-01-02 APPROVE: 0 hits in apps/packages/docs/infra/terraform/e2e/scripts/.github, tests keep meaning, mobile strings only, CI guard wired in verify job",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2027-01-02T09:50:36.916Z"
+      "claimedAt": "2027-01-02T09:50:36.916Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate green in the worktree; merge brought only tracker and docs",
+        "review": "reviewer 2027-01-02 APPROVE: 0 hits in apps/packages/docs/infra/terraform/e2e/scripts/.github, tests keep meaning, mobile strings only, CI guard wired in verify job",
+        "skipped": [],
+        "at": "2027-01-02T11:07:05.467Z"
+      }
     },
     {
       "id": "T-568",

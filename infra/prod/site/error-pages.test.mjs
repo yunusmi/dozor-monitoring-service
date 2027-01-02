@@ -180,7 +180,7 @@ test('Caddy: the same generated block in both Caddyfiles, imported by every site
   assert.equal(blockOf(shared), blockOf(own));
   const block = blockOf(shared);
   assert.match(block, /handle_errors 502 503 504 \{/);
-  assert.match(block, /@dozor_error_html \{\n\t+method GET HEAD\n\t+header Accept \*text\/html\*\n\t+\}/);
+  assert.match(block, /@dozor_error_html \{\n\t+method GET HEAD\n\t+header Accept \*text\/html\*\n\t+not path \/api\/\* \/public\/\* \/ws \/agent\n\t+\}/);
   assert.ok(block.includes(`Content-Security-Policy "${STATIC_CSP}"`));
   assert.ok(block.includes('Cache-Control no-store') && block.includes('X-Robots-Tag noindex'));
   assert.equal(block.split(`HTML ${CADDY_CODE}`).length - 1, 2);

@@ -38,6 +38,9 @@ export function buildRaw(config: MailerConfig, message: CheckedMessage): Promise
         text: message.text,
         ...(message.html === undefined ? {} : { html: message.html }),
         messageId: message.messageId,
+        // T-564: the thread of a follow-up; checked Message-IDs only (checkMessage), absent when the message has none.
+        ...(message.inReplyTo === undefined ? {} : { inReplyTo: message.inReplyTo }),
+        ...(message.references.length === 0 ? {} : { references: [...message.references] }),
         // The only headers beyond the generated ones. The subject is encoded here and taken by the library as it is.
         headers: { Subject: { prepared: true, value: encodeSubject(message.subject) }, 'Auto-Submitted': 'auto-generated' },
       });

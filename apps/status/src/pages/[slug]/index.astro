@@ -6,6 +6,7 @@ import Base from '../../layouts/Base.astro';
 import ComponentList from '../../components/ComponentList.astro';
 import Maintenance from '../../components/Maintenance.astro';
 import Message from '../../components/Message.astro';
+import NotFoundScreen from '../../components/NotFoundScreen.astro';
 import PageHeader from '../../components/PageHeader.astro';
 import PastIncidents from '../../components/PastIncidents.astro';
 import StatusBanners from '../../components/StatusBanners.astro';
@@ -100,8 +101,6 @@ const path = isSlug(slug) ? pagePath(Astro.locals, slug) : '/';
       </Message>
     </Base>
   ) : (
-    <Base view={view} title={t(locale, 'meta.notFoundTitle')} path={path} noindex>
-      <Message title={t(locale, 'notFound.title')} text={t(locale, 'notFound.text')} />
-    </Base>
+    <NotFoundScreen view={view} variant="status" />
   )
 }

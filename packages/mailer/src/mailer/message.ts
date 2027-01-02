@@ -7,6 +7,8 @@ export type MailKind = (typeof MAIL_KINDS)[number];
 /** Subject length limit in code points (the same limit as `safeSubject` of the core package). */
 export const MAX_SUBJECT_CODE_POINTS = 200;
 const MAX_MESSAGE_ID_LENGTH = 200;
+/** At most this many ids in `references`: with the 200 characters of an id the header stays far below the 998 of a line. */
+export const MAX_REFERENCES = 4;
 
 export interface MailMessage {
   /** Exactly one plain address, see `isPlainAddress`. */
@@ -17,6 +19,10 @@ export interface MailMessage {
   readonly html?: string;
   /** `<local@domain>`; the caller keeps it stable per notification, so that a retry after "unknown" is recognisable. */
   readonly messageId: string;
+  /** T-564: the Message-ID this mail follows up (the In-Reply-To header), by the rules of `messageId`; refused, never cleaned. */
+  readonly inReplyTo?: string;
+  /** T-564: the Message-IDs of the thread, oldest first (the References header): 1..MAX_REFERENCES ids by the rules of `messageId`. */
+  readonly references?: readonly string[];
   readonly kind: MailKind;
 }
 
@@ -82,7 +88,14 @@ export interface CheckedMessage {
   readonly text: string;
   readonly html: string | undefined;
   readonly messageId: string;
+  readonly inReplyTo: string | undefined;
+  /** Empty when the message has no References header. */
+  readonly references: readonly string[];
   readonly kind: MailKind;
+}
+
+function isMessageId(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= MAX_MESSAGE_ID_LENGTH && MESSAGE_ID.test(value);
 }
 
 function refuse(field: string): MailerError {
@@ -98,9 +111,28 @@ function read(input: object, key: string): unknown {
   }
 }
 
+/** A copy of the ids of `references`, or null when it is not a list of 1..MAX_REFERENCES Message-IDs (an element is read once). */
+function referenceList(value: unknown): readonly string[] | null {
+  try {
+    if (!Array.isArray(value)) return null;
+    const length: unknown = value.length;
+    if (typeof length !== 'number' || length < 1 || length > MAX_REFERENCES) return null;
+    const ids: string[] = [];
+    for (let i = 0; i < length; i++) {
+      const id: unknown = Reflect.get(value, i);
+      if (!isMessageId(id)) return null;
+      ids.push(id);
+    }
+    return ids;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Checks a message the caller built. Only the six listed properties are read: a `{ path }` object in place of a body, an
- * `attachments` list or `headers` never reaches the library.
+ * Checks a message the caller built. Only the eight listed properties are read: a `{ path }` object in place of a body, an
+ * `attachments` list or `headers` never reaches the library. The thread headers (`inReplyTo`, `references`) take Message-IDs only,
+ * so no CR, LF, space or other character outside of one id reaches a header.
  */
 export function checkMessage(input: unknown, maxBodyBytes: number): CheckedMessage {
   if (typeof input !== 'object' || input === null) throw refuse('message');
@@ -109,13 +141,18 @@ export function checkMessage(input: unknown, maxBodyBytes: number): CheckedMessa
   const text = read(input, 'text');
   const html = read(input, 'html');
   const messageId = read(input, 'messageId');
+  const inReplyTo = read(input, 'inReplyTo');
+  const referencesValue = read(input, 'references');
   const kindValue = read(input, 'kind');
   const kind = MAIL_KINDS.find((candidate) => candidate === kindValue);
   if (kind === undefined) throw refuse('kind');
   if (!isPlainAddress(to)) throw refuse('to');
   if (typeof subject !== 'string' || checkSubject(subject) !== null) throw refuse('subject');
-  if (typeof messageId !== 'string' || messageId.length > MAX_MESSAGE_ID_LENGTH || !MESSAGE_ID.test(messageId)) throw refuse('messageId');
+  if (!isMessageId(messageId)) throw refuse('messageId');
+  if (inReplyTo !== undefined && !isMessageId(inReplyTo)) throw refuse('inReplyTo');
+  const references = referencesValue === undefined ? [] : referenceList(referencesValue);
+  if (references === null) throw refuse('references');
   if (typeof text !== 'string' || bodyProblem(text, maxBodyBytes) !== null) throw refuse('text');
   if (html !== undefined && (typeof html !== 'string' || bodyProblem(html, maxBodyBytes) !== null)) throw refuse('html');
-  return { to, subject, text, html, messageId, kind };
+  return { to, subject, text, html, messageId, inReplyTo, references, kind };
 }

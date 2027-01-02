@@ -67,7 +67,7 @@ export const VerifyDomainResult = z.object({
  * The page as the editor reads it (list, create, change; T-269): the page plus the TXT record that proves its custom domain, so the
  * editor shows it before the first check. null without a custom domain. StatusPage itself stays as it was (additive).
  */
-export const StatusPageView = StatusPage.extend({ public_url: z.httpUrl().nullable(), domain_challenge: DnsChallenge.nullable() });
+export const StatusPageView = StatusPage.extend({ public_url: z.url({ protocol: /^https?$/ }).nullable(), domain_challenge: DnsChallenge.nullable() });
 
 /** States of the editor's preview: the public states plus `unknown`, a day or a component without any judged result. */
 export const PREVIEW_STATES = ['operational', 'degraded', 'partial_outage', 'major_outage', 'maintenance', 'unknown'] as const;

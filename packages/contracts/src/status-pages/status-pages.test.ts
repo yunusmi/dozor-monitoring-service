@@ -27,6 +27,17 @@ const page = { public_url: null, id: ID, name: 'Acme', slug: 'acme', custom_doma
 const challenge = { type: 'TXT', name: '_dozor-verification.status.acme.io', content: 'dozor-verification=abc' };
 
 describe('status pages contract (T-269, additive)', () => {
+  it('public_url accepts https, loopback http (dev stands) and null; other schemes are refused (T-507)', () => {
+    const view = (public_url: string | null) => StatusPageView.safeParse({ ...page, public_url, domain_challenge: null }).success;
+    expect(view('https://status.acme.io')).toBe(true);
+    expect(view('https://dozor.run/s/acme')).toBe(true);
+    expect(view('http://localhost:4321/acme')).toBe(true);
+    expect(view('http://127.0.0.1:4321/acme')).toBe(true);
+    expect(view(null)).toBe(true);
+    expect(view('javascript:alert(1)')).toBe(false);
+    expect(view('ftp://acme.io/x')).toBe(false);
+  });
+
   it('StatusPage is unchanged: a page without domain_challenge still parses', () => {
     expect(StatusPage.safeParse(page).success).toBe(true);
     expect(Object.keys(StatusPage.shape)).not.toContain('domain_challenge');

@@ -20,7 +20,7 @@ export const guides: Record<Guide, Article> = {
     steps: [
       {
         title: text('Выберите способ установки', 'Choose an installation method'),
-        body: text('Далее описана установка из исходников. Если у вас есть доступ к закрытым образам в GHCR, можно вместо неё использовать установщик get.dozor.run для v0.1.0-rc4. Сначала скачайте и проверьте скрипт, затем выполните docker login ghcr.io. Скрипт и архив общедоступны, образы требуют права на чтение.', 'The steps below use a source checkout. If you have read access to private GHCR images, you can instead use the installer at get.dozor.run for v0.1.0-rc4. Download and review the script first, then run docker login ghcr.io. The script and archive are public. Image access is separate.'),
+        body: text('Далее описана установка из исходников. Вместо неё можно использовать установщик get.dozor.run для v0.1.0-rc4. Сначала скачайте и проверьте скрипт. Скрипт, архив и образы в GHCR открыты, docker login ghcr.io не нужен.', 'The steps below use a source checkout. You can instead use the installer at get.dozor.run for v0.1.0-rc4. Download and review the script first. The script, the archive and the GHCR images are public, so docker login ghcr.io is not needed.'),
       },
       {
         title: text('Если выбрали установщик', 'If using the installer'),
@@ -37,7 +37,7 @@ export const guides: Record<Guide, Article> = {
       },
       {
         title: text('Получите образы', 'Prepare images'),
-        body: text('Если нужны свои регионы, задайте DOZOR_REGIONS до сборки. Для локальной сборки оставьте DOZOR_IMAGE_PREFIX пустым и запустите ./dozor.sh build в чистой рабочей копии. Запишите напечатанный тег в DOZOR_VERSION. Для готовых образов укажите префикс своего реестра и тег выпуска, войдите в реестр и выполните ./dozor.sh pull.', 'Set DOZOR_REGIONS before building if you need custom regions. To build locally leave DOZOR_IMAGE_PREFIX empty, run ./dozor.sh build in a clean checkout and set DOZOR_VERSION to the printed tag. For prebuilt images set the registry prefix and release tag, authenticate with the registry and run ./dozor.sh pull.'),
+        body: text('Если нужны свои регионы, задайте DOZOR_REGIONS до сборки. Для локальной сборки оставьте DOZOR_IMAGE_PREFIX пустым и запустите ./dozor.sh build в чистой рабочей копии. Запишите напечатанный тег в DOZOR_VERSION. Для готовых образов укажите префикс реестра и тег выпуска и выполните ./dozor.sh pull. Вход нужен только в собственное закрытое зеркало.', 'Set DOZOR_REGIONS before building if you need custom regions. To build locally leave DOZOR_IMAGE_PREFIX empty, run ./dozor.sh build in a clean checkout and set DOZOR_VERSION to the printed tag. For prebuilt images set the registry prefix and release tag, then run ./dozor.sh pull. Sign in only to a private mirror of your own.'),
       },
       {
         title: text('Запустите службы', 'Start the services'),
@@ -89,17 +89,32 @@ export const guides: Record<Guide, Article> = {
   },
   agent: {
     title: text('Установка агента', 'Installing an agent'),
-    intro: text('Агент проверяет внутренние сервисы через одно исходящее WSS-соединение с Dozor. Открывать входящие порты не требуется.', 'The agent checks internal services using one outbound WSS connection to Dozor. No inbound ports are required.'),
+    intro: text('Агент проверяет внутренние сервисы через одно исходящее WSS-соединение с Dozor. Открывать входящие порты не требуется. Подойдёт любой Linux-сервер на amd64 или arm64: агент работает в Docker или службой systemd.', 'The agent checks internal services using one outbound WSS connection to Dozor. No inbound ports are required. Any Linux server on amd64 or arm64 will do: the agent runs in Docker or as a systemd service.'),
     steps: [
       {
-        title: text('Подготовьте доступ', 'Prepare access'),
-        body: text('Добавьте агента в панели и сохраните его токен в файле dozor-agent.token с правами 600. Не вставляйте токен в командную строку. Передайте владение пользователю образа.', 'Add an agent in the dashboard and save its token in dozor-agent.token with permissions 600. Keep the token out of command history. Give the image user ownership.'),
-        command: 'sudo chown 65532:65532 dozor-agent.token',
+        title: text('Установите одной командой', 'Install with one command'),
+        body: text('Создайте агента в панели. Токен не вставляйте в командную строку: установщик спросит его сам и не покажет на экране. В --allow перечислите только сети, которые нужно проверять, это обязательный параметр. Для собственной установки замените адрес панели в --url. Что делает команда, написано в самом файле get.dozor.run/agent.sh, прочитайте его перед запуском. Образ открытый и закреплён по версии и digest, вход в реестр не нужен. В конце скрипт сообщает, что агент на связи, или что мешает: сеть, токен или Docker.', 'Create an agent in the dashboard. Keep the token out of the command line: the installer asks for it and does not echo it. List in --allow only the networks the checks need; it is required. For a self-hosted installation put its address in --url. The file get.dozor.run/agent.sh is everything the command does; read it before running it. The image is public and pinned by version and digest, so no registry sign-in is needed. At the end the script reports that the agent is connected, or which of network, token or Docker is the problem.'),
+        command: 'curl -fsSL https://get.dozor.run/agent.sh | sh -s -- --url https://app.dozor.run --name office-1 --allow 10.0.0.0/8',
       },
       {
-        title: text('Запустите проверенный образ', 'Run a verified image'),
-        body: text('Инструкция get.dozor.run/agent доступна без авторизации. Для закрытого образа нужны права чтения и вход в реестр. Задайте AGENT_IMAGE с точным тегом или дайджестом вашего образа. Замените адрес панели и пример подсети. В DOZOR_ALLOW_CIDRS перечислите только сети, которые нужно проверять.', 'The guide at get.dozor.run/agent is public. Private images require registry sign-in and read access. Set AGENT_IMAGE to your image with a pinned version or digest. Replace the sample dashboard address and subnet. Limit DOZOR_ALLOW_CIDRS to the networks that checks actually need.'),
-        command: ['docker run -d --name dozor-agent --restart=always', '  --read-only --cap-drop=ALL --security-opt no-new-privileges', '  -v "$PWD/dozor-agent.token:/run/secrets/dozor_token:ro"', '  -e DOZOR_URL=https://app.dozor.run', '  -e DOZOR_TOKEN_FILE=/run/secrets/dozor_token', '  -e DOZOR_ALLOW_CIDRS=10.10.1.0/24', '  "$AGENT_IMAGE"'].join(' \\' + '\n'),
+        title: text('Выберите способ запуска', 'Choose how it runs'),
+        body: text('По умолчанию агент запускается в Docker из открытого образа. --build собирает образ на вашем сервере из открытого кода этого выпуска, закреплённого по коммиту. Версия такой сборки помечена +source. У своей сборки нет нашей подписи: доверие к ней строится на том, что код собран у вас. --no-docker ставит службу systemd 247 или новее со встроенным Node.js и проверяет архив по SHA256SUMS, а при установленном cosign и подпись выпуска. Поддерживаются amd64 и arm64. Образ для arm64, --build и --no-docker работают с выпусков агента после 0.1.0-rc7.', 'By default the agent runs in Docker from the public image. --build builds the image on your server from the public source of this release, pinned by commit. Such a build is versioned +source. Your own build carries no signature of ours: the trust comes from building the code yourself. --no-docker installs a systemd 247+ service with bundled Node.js and checks the archive against SHA256SUMS, and the release signature when cosign is installed. Both amd64 and arm64 are supported. The arm64 image, --build and --no-docker work with agent releases after 0.1.0-rc7.'),
+        command: 'curl -fsSL https://get.dozor.run/agent.sh | sh -s -- --allow 10.0.0.0/8 --build\ncurl -fsSL https://get.dozor.run/agent.sh | sh -s -- --allow 10.0.0.0/8 --no-docker',
+      },
+      {
+        title: text('Токен, поиск, обновление и удаление', 'Token, discovery, updates and removal'),
+        body: text('Без терминала сохраните токен в файл и передайте --token-file ФАЙЛ. Токен хранится только в /etc/dozor-agent/token с правами 600. Поиск в сети включается только флагом --discovery СЕТИ. Повторный запуск обновляет агента и сохраняет токен, --new-token спрашивает его заново. --uninstall удаляет агента, а файл с токеном удаляет только после вопроса.', 'Without a terminal save the token in a file and pass --token-file FILE. The token is kept only in /etc/dozor-agent/token with mode 600. Discovery is on only with --discovery NETWORKS. A re-run updates the agent and keeps the token; --new-token asks for it again. --uninstall removes the agent and asks before deleting the token file.'),
+        command: [
+          'curl -fsSL https://get.dozor.run/agent.sh | sh -s -- --allow 10.0.0.0/8 --token-file /root/dozor-agent.token',
+          'curl -fsSL https://get.dozor.run/agent.sh | sh -s -- --allow 10.0.0.0/8 --discovery 10.0.4.0/24',
+          'curl -fsSL https://get.dozor.run/agent.sh | sh -s -- --allow 10.0.0.0/8 --new-token',
+          'curl -fsSL https://get.dozor.run/agent.sh | sh -s -- --uninstall',
+        ].join('\n'),
+      },
+      {
+        title: text('Без установщика', 'Without the installer'),
+        body: text('Сохраните токен в файле dozor-agent.token с правами 600 и передайте владение пользователю образа. Задайте AGENT_IMAGE: открытый образ ghcr.io/yunusmi/dozor-agent с точной версией и digest из инструкции get.dozor.run/agent. Замените адрес панели и пример подсети.', 'Save the token in dozor-agent.token with permissions 600 and give the image user ownership. Set AGENT_IMAGE to the public image ghcr.io/yunusmi/dozor-agent with the exact version and digest from the guide at get.dozor.run/agent. Replace the sample dashboard address and subnet.'),
+        command: ['sudo chown 65532:65532 dozor-agent.token', ['docker run -d --name dozor-agent --restart=always', '  --read-only --cap-drop=ALL --security-opt no-new-privileges', '  -v "$PWD/dozor-agent.token:/run/secrets/dozor_token:ro"', '  -e DOZOR_URL=https://app.dozor.run', '  -e DOZOR_TOKEN_FILE=/run/secrets/dozor_token', '  -e DOZOR_ALLOW_CIDRS=10.10.1.0/24', '  "$AGENT_IMAGE"'].join(' \\' + '\n')].join('\n'),
       },
       {
         title: text('Проверьте связь', 'Verify connectivity'),

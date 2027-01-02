@@ -21538,9 +21538,10 @@
         "apps/web/src/features/secrets/SecretsPage.tsx",
         "apps/web/src/features/services/ServicePage.tsx",
         "apps/web/src/features/status/StatusPage.tsx",
-        "apps/web/src/features/states/screenErrors.test.tsx"
+        "apps/web/src/features/states/screenErrors.test.tsx",
+        "apps/web/src/app/public.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "every ErrorScreen call passes the error or a kind derived from it",
         "503 screens never show the checks-and-alerts phrase",

@@ -19552,8 +19552,7 @@
       "deps": [],
       "owns": [
         "apps/api/src/modules/status/**",
-        "packages/contracts/src/status-pages/**",
-        "packages/contracts/src/endpoint-table.ts"
+        "packages/contracts/src/status-pages/**"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -19900,8 +19899,7 @@
         "apps/worker/src/results/agent-writer.test.ts",
         "apps/worker/src/results/agent-writer.ts",
         "packages/contracts/src/agent-protocol/index.ts",
-        "packages/contracts/src/checks/checks.test.ts",
-        "packages/contracts/src/endpoint-table.ts"
+        "packages/contracts/src/checks/checks.test.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

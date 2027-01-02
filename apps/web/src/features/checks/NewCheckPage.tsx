@@ -65,7 +65,7 @@ export function NewCheckView({ source, services, backTo, now }: NewCheckProps) {
 
   let body;
   if (list.data === undefined && list.isError && isForbidden(list.error)) body = <ErrorScreen kind="forbidden" />;
-  else if (list.data === undefined && list.isError) body = <ErrorScreen kind="server" onRetry={retry} />;
+  else if (list.data === undefined && list.isError) body = <ErrorScreen kind="server" error={list.error} onRetry={retry} />;
   else if (list.data === undefined) body = <p role="status" className="chk-quiet">{t('pickLoading')}</p>;
   else if (list.data.length === 0) {
     body = <EmptyState icon={<SquaresFour size={30} />} titleLevel={2} title={t('pickNoServicesTitle')} description={t('pickNoServicesText')} action={<Link to="/services/new">{t('pickNoServicesCta')}</Link>} />;

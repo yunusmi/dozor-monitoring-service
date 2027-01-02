@@ -2,14 +2,14 @@
 // services (kinds, locations, count), daily strips, MTTA, expiring certificates and the SLO target. Raw statements of the scope under
 // the RLS of the company (the API has no models for results and incidents); every list is bounded, nothing is read per service.
 import { CHECK_KINDS, type CheckKind } from '@dozor/contracts/common';
+import { sslDaysLeft } from '@dozor/core/checks';
 import { objectView, type Subject, type ViewedObject } from '@dozor/core/config';
 import { isUuid } from '@dozor/database/client';
 import { FoundationError } from '../../app/index.ts';
 import { countOf, type DayCount } from '../services/history.ts';
-import type { OpenIncident } from '../services/overview.ts';
+import { type OpenIncident, percentileOf } from '../services/overview.ts';
 import type { Tenant } from '../services/store.ts';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 /** Open incidents read before the visibility filter. */
 export const MAX_OPEN_READ = 1000;
 /** (SSL check, environment) pairs looked at for expiring certificates. */
@@ -227,32 +227,67 @@ export async function readMtta(tenant: Tenant, envIds: readonly string[], since:
   return Math.round(n);
 }
 
-/** The last certificate result of a (check, environment) pair: when, and the days left it reported then. */
+/** The last certificate result of a (check, environment) pair: the service of the check and when its chain expires first (epoch ms). */
 export interface CertificateLook {
-  readonly at: Date;
-  readonly daysLeft: number;
+  readonly serviceId: string;
+  readonly validToMs: number;
 }
 
-/** Certificates whose days left, counted on to `now`, are at most `days` (an expired one too). */
+/** Certificates in the chain of one result that are read; a real chain has 2-4. */
+export const MAX_CHAIN_READ = 20;
+const ISO_MS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+/**
+ * The earliest `valid_to` of a stored chain (`details.chain[*].valid_to`, ISO with milliseconds as the worker writes it, the same
+ * reading as checks/cert.ts); null without a readable one. The stored `days_left` is not used: it was rounded down when the check ran,
+ * and counting days on from it rounds twice (T-553 review).
+ */
+export function chainValidTo(chain: unknown): number | null {
+  if (!Array.isArray(chain)) return null;
+  let first: number | null = null;
+  for (const entry of chain.slice(0, MAX_CHAIN_READ) as unknown[]) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const value = (entry as Record<string, unknown>)['valid_to'];
+    if (typeof value !== 'string' || !ISO_MS.test(value)) continue;
+    const ms = Date.parse(value);
+    if (!Number.isFinite(ms) || new Date(ms).toISOString() !== value) continue;
+    if (first === null || ms < first) first = ms;
+  }
+  return first;
+}
+
+/** Certificates whose whole days left as of `now` (core sslDaysLeft) are at most `days` (an expired one too). */
 export function expiringCount(looks: readonly CertificateLook[], now: Date, days: number): number {
-  return looks.filter((look) => look.daysLeft - (now.getTime() - look.at.getTime()) / DAY_MS <= days).length;
+  return looks.filter((look) => sslDaysLeft(look.validToMs, now.getTime()) <= days).length;
+}
+
+/** Per service: whole days left as of `now` (core sslDaysLeft: rounded down once, negative once expired) of the certificate that expires first. */
+export function daysLeftByService(looks: readonly CertificateLook[], now: Date): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const look of looks) {
+    const days = sslDaysLeft(look.validToMs, now.getTime());
+    const seen = out.get(look.serviceId);
+    if (seen === undefined || days < seen) out.set(look.serviceId, days);
+  }
+  return out;
 }
 
 /**
- * The last result with a number of days left of every SSL check of the services shown in every environment shown where it runs
- * (the service has the environment, and the own list of the check names it or is null), not older than `since`.
+ * The last result with a readable certificate chain of every SSL check of the services shown in every environment shown where it runs
+ * (the service has the environment, and the own list of the check names it or is null), not older than `since`. Known cost (T-553
+ * query plan, tracked as T-565): the security-barrier view keeps the ordered LIMIT 1 from reaching the index.
  */
 export async function readCertificates(tenant: Tenant, serviceIds: readonly string[], envIds: readonly string[], since: Date): Promise<CertificateLook[]> {
   if (serviceIds.length === 0 || envIds.length === 0) return [];
   const rows = await tenant.query(
-    `SELECT r.time, r.days_left
+    `SELECT c.service_id::text AS service_id, r.chain
        FROM public.checks AS c
        CROSS JOIN unnest($3::uuid[]) AS shown_env
        CROSS JOIN LATERAL (
-         SELECT x.time, x.payload->'details'->>'days_left' AS days_left
+         SELECT x.payload #> '{details,chain}' AS chain
            FROM public.check_results_of_org AS x
           WHERE x.org_id = c.org_id AND x.check_id = c.id AND x.env_id = shown_env AND x.time >= $4
-            AND jsonb_typeof(x.payload->'details'->'days_left') = 'number'
+            AND jsonb_path_exists(x.payload, '$.details.chain[*].valid_to ? (@.type() == "string")')
           ORDER BY x.time DESC LIMIT 1
        ) AS r
       WHERE c.org_id = $1 AND c.kind = 'ssl' AND c.service_id = ANY ($2::uuid[]) AND (c.env_ids IS NULL OR shown_env = ANY (c.env_ids))
@@ -261,9 +296,55 @@ export async function readCertificates(tenant: Tenant, serviceIds: readonly stri
     [tenant.orgId, [...serviceIds], [...envIds], since, MAX_SSL_PAIRS],
   );
   return rows.flatMap((row) => {
-    const daysLeft = Number(row['days_left']);
-    return Number.isFinite(daysLeft) ? [{ at: dateOf(row['time'], 'result time'), daysLeft }] : [];
+    const validToMs = chainValidTo(row['chain']);
+    return validToMs === null ? [] : [{ serviceId: str(row['service_id'], 'service id'), validToMs }];
   });
+}
+
+/** The usual response time of a service and its slow answers (milliseconds), null without an answer with a latency. */
+export interface UsualLatency {
+  readonly usual: number | null;
+  readonly slow: number | null;
+}
+
+/**
+ * Per service: the median and the p95 latency of the UTC days since `from` (a UTC midnight) of its checks in the environments shown
+ * (T-553, SV1/SV2 "обычно", "медленные ответы до"). One statement for every service: the daily histograms (uptime_daily, the same
+ * histogram as the hourly aggregate, results with a latency only, T-323) are added up per service and bucket in the database, and only
+ * the buckets that hold an answer come back, so the answer is a few rows per service. The cap of a percentile is the slowest answer of
+ * the same days. Days, not hours: on a company of 1000 services and 3000 checks in two environments the hourly rows of 7 days (1M wide
+ * rows) took 16 s, the daily ones 1 s (T-553 query plan).
+ */
+export async function readUsualLatency(tenant: Tenant, serviceIds: readonly string[], envIds: readonly string[], from: Date): Promise<Map<string, UsualLatency>> {
+  const out = new Map<string, UsualLatency>();
+  if (serviceIds.length === 0 || envIds.length === 0) return out;
+  const rows = await tenant.query(
+    // No column list after the alias (the SQL guard refuses a name before "("): the count is bin.bin, its place bin.ordinality.
+    `SELECT c.service_id::text AS service_id, bin.ordinality::int AS i, sum(bin.bin)::float8 AS n, max(h.latency_max)::float8 AS peak
+       FROM public.uptime_daily_of_org AS h
+       JOIN public.checks AS c ON c.org_id = h.org_id AND c.id = h.check_id
+       CROSS JOIN LATERAL unnest(h.latency_histogram) WITH ORDINALITY AS bin
+      WHERE h.org_id = $1 AND h.bucket >= $2 AND h.env_id = ANY ($3::uuid[]) AND c.service_id = ANY ($4::uuid[]) AND bin.bin > 0
+      GROUP BY c.service_id, bin.ordinality`,
+    [tenant.orgId, from, [...envIds], [...serviceIds]],
+  );
+  const added = new Map<string, { histogram: number[]; peak: number | null }>();
+  for (const row of rows) {
+    const id = str(row['service_id'], 'service id');
+    const index = Number(row['i']) - 1; // ORDINALITY counts from 1, the histogram from 0 (the bucket below 0)
+    const count = Number(row['n']);
+    if (!Number.isInteger(index) || index < 0 || !Number.isFinite(count)) throw new FoundationError('overview: a latency bucket is broken');
+    const entry = added.get(id) ?? { histogram: [], peak: null };
+    entry.histogram[index] = count;
+    const peak = row['peak'];
+    if (peak !== null && peak !== undefined && Number.isFinite(Number(peak))) entry.peak = Math.max(entry.peak ?? 0, Number(peak));
+    added.set(id, entry);
+  }
+  for (const [id, { histogram, peak }] of added) {
+    const dense = Array.from(histogram, (n) => n ?? 0);
+    out.set(id, { usual: percentileOf(dense, 0.5, peak), slow: percentileOf(dense, 0.95, peak) });
+  }
+  return out;
 }
 
 /** The strictest target (percent) of the SLOs that name a service shown; null without one. */

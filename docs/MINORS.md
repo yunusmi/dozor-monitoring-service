@@ -544,3 +544,7 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-517 (review 2027-01-02)
 - Before hello (store.ts:234, session.ts:507) a capable agent gets config.sync without numeric checks, then a second sync: checks are unscheduled and rescheduled; check.test/run_now answer update-agent or not_assigned in that window.
 - Incident title stored in Russian (engine.ts:721-724); only notifications are translated, the web shows Russian to English users.
+
+## T-561 (review 2027-01-02)
+- Private-registry login wording left in infra/install/README.md:15, infra/prod/README.md:558-575, infra/prod/dozor.sh:13-14 (T-542 docs).
+- install.sh:77 swallows the dozor.sh pull login hint: says only Failed at dozor.sh pull.

@@ -21475,18 +21475,27 @@
         "infra/prod/shared/nginx/dozor.conf",
         "infra/prod/site/error-pages.test.mjs"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "docs page ru and en matches infra/agent/README.md",
         "get.dozor.run/agent.sh and /agent serve the files from the release",
         "no 'private image' wording left"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worktree gate GREEN; site tests 25/25; node --test infra/prod/site infra/prod/shared infra/install 28/28; check-diff 6 files; main rerun after merge"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02 APPROVE: flags match agent.sh, exact nginx locations for agent.sh and its sigstore bundle, token file via read -rsp",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2027-01-02T09:02:34.826Z"
+      "claimedAt": "2027-01-02T09:02:34.826Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate green in the worktree; merge brought only already-gated main",
+        "review": "reviewer 2 rounds 2027-01-02 APPROVE: flags match agent.sh, exact nginx locations for agent.sh and its sigstore bundle, token file via read -rsp",
+        "skipped": [],
+        "at": "2027-01-02T09:54:23.312Z"
+      }
     },
     {
       "id": "T-562",

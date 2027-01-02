@@ -115,15 +115,15 @@ describe('environments', () => {
   });
 
   it('copy: the dry run writes nothing, the copy rewrites matched hosts and switches off the rest', async () => {
-    const api = await newService('copy-api', [{ env_id: a.envId, base_url: 'https://api.padelapp.club', enabled: true }]);
+    const api = await newService('copy-api', [{ env_id: a.envId, base_url: 'https://api.company.io', enabled: true }]);
     const db1 = await newService('copy-db', [{ env_id: a.envId, base_url: 'db.internal:5432', enabled: true }]);
-    // padelapp.club is not confirmed: the check the copy moves onto copy-api.padelapp.club runs at the slowest the limits allow (Q-06, T-213).
+    // company.io is not confirmed: the check the copy moves onto copy-api.company.io runs at the slowest the limits allow (Q-06, T-213).
     const checkId = await db.tenant(a.orgId, async ({ models, transaction, orgId }) => (await models.Check.create({ orgId, serviceId: api, kind: 'http', config: {}, intervalS: 300, runFrom: ['fra'], envIds: [a.envId] }, { transaction })).id);
-    const body = { name: 'Copy', key: 'copy', rewrite: { from: '{service}.padelapp.club', to: 'copy-{service}.padelapp.club' }, copy: {} };
+    const body = { name: 'Copy', key: 'copy', rewrite: { from: '{service}.company.io', to: 'copy-{service}.company.io' }, copy: {} };
     const preview = await call(`/environments/${a.envId}/copy?dry_run=true`, { method: 'POST', body });
     expect(preview.status).toBe(200);
     const items = preview.body['items'] as { service_id: string; to_url: string; matched: boolean }[];
-    expect(items.find((i) => i.service_id === api)).toMatchObject({ to_url: 'https://copy-api.padelapp.club', matched: true });
+    expect(items.find((i) => i.service_id === api)).toMatchObject({ to_url: 'https://copy-api.company.io', matched: true });
     expect(items.find((i) => i.service_id === db1)).toMatchObject({ matched: false });
     expect(((await call('/environments')).body as unknown as { key: string }[]).some((e) => e.key === 'copy')).toBe(false);
 
@@ -132,7 +132,7 @@ describe('environments', () => {
     expect(copied.body).toMatchObject({ key: 'copy', copied_from: a.envId, oncall_enabled: false });
     const copyId = copied.body['id'] as string;
     const apiEnvs = Service.parse((await call(`/services/${api}`)).body).envs;
-    expect(apiEnvs.find((e) => e.env_id === copyId)).toEqual({ env_id: copyId, base_url: 'https://copy-api.padelapp.club', enabled: true });
+    expect(apiEnvs.find((e) => e.env_id === copyId)).toEqual({ env_id: copyId, base_url: 'https://copy-api.company.io', enabled: true });
     const dbEnvs = Service.parse((await call(`/services/${db1}`)).body).envs;
     expect(dbEnvs.find((e) => e.env_id === copyId)).toEqual({ env_id: copyId, base_url: 'db.internal:5432', enabled: false });
     const envIds = await db.tenant(a.orgId, async ({ models, transaction }) => (await models.Check.findOne({ where: { id: checkId }, transaction }))?.envIds);

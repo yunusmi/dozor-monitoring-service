@@ -90,16 +90,16 @@ describe('changes through canChange', () => {
 
 describe('environment copy', () => {
   const sources: CopySource[] = [
-    { service: service(S1, 'api', []), env: { envId: PROD, baseUrl: 'https://api.padelapp.club', addressVia: 'cloud', enabled: true } },
+    { service: service(S1, 'api', []), env: { envId: PROD, baseUrl: 'https://api.company.io', addressVia: 'cloud', enabled: true } },
     { service: service(S2, 'db', []), env: { envId: PROD, baseUrl: 'db.internal:5432', addressVia: 'cloud', enabled: true } },
   ];
-  const body = { name: 'Stage', key: 'stage', rewrite: { from: '{service}.padelapp.club', to: 'stage-{service}.padelapp.club' }, copy: { checks: true, rules: true, secrets: false, oncall: false } };
+  const body = { name: 'Stage', key: 'stage', rewrite: { from: '{service}.company.io', to: 'stage-{service}.company.io' }, copy: { checks: true, rules: true, secrets: false, oncall: false } };
 
   it('a matched host is rewritten; an unmatched address is copied as is and switched off', () => {
     const plan = planCopy(body, [{ id: PROD, name: 'Production', key: 'production', oncallEnabled: true, copiedFrom: null, createdAt: AT, archivedAt: null }], sources);
     expect(plan.valid).toBe(true);
     expect(plannedRows(plan, sources)).toEqual([
-      { serviceId: S1, baseUrl: 'https://stage-api.padelapp.club', addressVia: 'cloud', enabled: true },
+      { serviceId: S1, baseUrl: 'https://stage-api.company.io', addressVia: 'cloud', enabled: true },
       { serviceId: S2, baseUrl: 'db.internal:5432', addressVia: 'cloud', enabled: false },
     ]);
     const preview = CopyPreview.parse(previewOf(plan, copyReport(body.copy, null)));

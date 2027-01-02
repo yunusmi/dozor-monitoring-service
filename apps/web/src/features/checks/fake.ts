@@ -77,7 +77,7 @@ export const FAKE_CHECKS: readonly StoredCheck[] = [
     id: '00000000-0000-4000-8000-000000000c02',
     serviceId: FAKE_SERVICE.id,
     kind: 'postgres',
-    config: { host: 'pg-main.db.acme.test', port: 6432, db: 'padel', user: 'monitor_ro', password: { secret: 'pg-monitor-password' }, ssl: true, reject_unauthorized: false, ca: { secret: 'yc-root-ca' } },
+    config: { host: 'pg-main.db.acme.test', port: 6432, db: 'companyapp', user: 'monitor_ro', password: { secret: 'pg-monitor-password' }, ssl: true, reject_unauthorized: false, ca: { secret: 'yc-root-ca' } },
     severity: 'warning',
     intervalS: 60,
     timeoutMs: 5000,

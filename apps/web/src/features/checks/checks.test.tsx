@@ -321,7 +321,7 @@ describe('S4: an HTTP endpoint', () => {
     await mount();
     fireEvent.click(within(await screen.findByRole('group', { name: 'Тип проверки' })).getByRole('radio', { name: 'Postgres' }));
     type(await field('Хост'), 'pg.internal');
-    type(await field('База'), 'padel');
+    type(await field('База'), 'companyapp');
     type(await field('Пользователь'), 'monitor_ro');
     type(await field(/^Пароль/), 'pg-monitor-password');
     await runTest();
@@ -420,7 +420,7 @@ describe('G1 and K1: the other kinds', () => {
     await pick('Postgres');
     type(await field('Хост'), 'pg-main.db.acme.test');
     type(await field('Порт'), '6432');
-    type(await field('База'), 'padel');
+    type(await field('База'), 'companyapp');
     type(await field('Пользователь'), 'monitor_ro');
     // only secrets of the right type are offered
     const password = (await field(/^Пароль/)) as HTMLSelectElement;
@@ -432,7 +432,7 @@ describe('G1 and K1: the other kinds', () => {
     expect(screen.queryByLabelText('CA-сертификат')).toBeNull();
     fireEvent.click(screen.getByRole('switch', { name: 'Подключаться по SSL' }));
     await runTest();
-    expect(fake.calls.tests[0]).toMatchObject({ kind: 'postgres', service_id: FAKE_SERVICE.id, run_from: 'fra', config: { host: 'pg-main.db.acme.test', port: 6432, db: 'padel', user: 'monitor_ro', password: { secret: 'pg-monitor-password' }, ssl: true } });
+    expect(fake.calls.tests[0]).toMatchObject({ kind: 'postgres', service_id: FAKE_SERVICE.id, run_from: 'fra', config: { host: 'pg-main.db.acme.test', port: 6432, db: 'companyapp', user: 'monitor_ro', password: { secret: 'pg-monitor-password' }, ssl: true } });
   });
 
   it('each kind shows its own fields, from the mockup K1', async () => {
@@ -696,7 +696,7 @@ describe('the test request as the API serves it (T-167)', () => {
     fireEvent.click(within(screen.getByRole('group', { name: 'Тип проверки' })).getByRole('radio', { name: 'Postgres' }));
     type(await field('Хост'), 'pg.internal');
     type(await field('Порт'), '5432');
-    type(await field('База'), 'padel');
+    type(await field('База'), 'companyapp');
     type(await field('Пользователь'), 'monitor_ro');
     type(await field(/^Пароль/), 'pg-monitor-password');
     onlyTheAgent();
@@ -762,7 +762,7 @@ describe('T-426: a denial of the target in words (Q-59: an expired token must no
   const postgres = async (): Promise<void> => {
     await pick('Postgres');
     type(await field('Хост'), 'pg-main.db.acme.test');
-    type(await field('База'), 'padel');
+    type(await field('База'), 'companyapp');
     type(await field('Пользователь'), 'monitor_ro');
     type(await field(/^Пароль/), 'pg-monitor-password');
   };

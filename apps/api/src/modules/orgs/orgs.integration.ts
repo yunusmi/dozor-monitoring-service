@@ -202,7 +202,7 @@ async function team() {
 }
 
 describe('POST /orgs', () => {
-  const body = { name: 'Падел Клуб', timezone: 'Europe/Moscow', environments: [{ name: 'Production', key: 'production' }, { name: 'Staging', key: 'staging' }] };
+  const body = { name: 'Компания Клуб', timezone: 'Europe/Moscow', environments: [{ name: 'Production', key: 'production' }, { name: 'Staging', key: 'staging' }] };
 
   it('creates the company, its environments and the creator as owner, all audited', async () => {
     const person = await createPerson(db);
@@ -210,7 +210,7 @@ describe('POST /orgs', () => {
     expect(answer.status).toBe(201);
     const org = Org.parse(answer.body);
     expect(org).toMatchObject({ name: body.name, region: 'ru', timezone: 'Europe/Moscow', ai_enabled: true });
-    expect(org.slug).toMatch(/^padel-klub(-\d+)?$/);
+    expect(org.slug).toMatch(/^kompaniya-klub(-\d+)?$/);
     const company: Company = { orgId: org.id, slug: org.slug, envId: '' };
     expect(await roleOf(company, person.userId)).toBe('owner');
     const envs = await db.tenant(org.id, ({ models, transaction }) => models.Environment.findAll({ order: [['key', 'ASC']], transaction }));
@@ -221,7 +221,7 @@ describe('POST /orgs', () => {
     // The same name again: the next free slug.
     const second = Org.parse((await call('/orgs', person, { method: 'POST', body, key: randomUUID() })).body);
     expect(second.slug).not.toBe(org.slug);
-    expect(second.slug.startsWith('padel-klub')).toBe(true);
+    expect(second.slug.startsWith('kompaniya-klub')).toBe(true);
   });
 
   it('environments are checked by core: production, key length; nothing is left behind', async () => {
@@ -1113,7 +1113,7 @@ describe('invites', () => {
 
   it('preview: company, address, role, names of the scope, sender, expiry; no ids, token or hash; not cached, nothing written, not single-use', async () => {
     const t = await team();
-    await named(t, 'Падел Клуб', 'Аня Ковалёва');
+    await named(t, 'Компания Клуб', 'Аня Ковалёва');
     const address = email();
     const created = Invite.parse((await invite(t, t.admin, { email: address, role: 'engineer', env_scope: [t.staging], teams: ['Платформа', 'SRE'] })).body);
     const token = tokenOf(created.id).token.expose();
@@ -1126,7 +1126,7 @@ describe('invites', () => {
     expect(InvitePreview.parse(body)).toEqual(body);
     // T-249: the teams as stored, in their order
     expect(body).toEqual({
-      org_name: 'Падел Клуб',
+      org_name: 'Компания Клуб',
       email: address,
       role: 'engineer',
       env_scope: ['staging'],

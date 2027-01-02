@@ -43,7 +43,7 @@ describe('ids, slugs, enums', () => {
     expect(Uuid.safeParse(`${ID} `).success).toBe(false);
   });
   it('slug: 3..40, lower-case, single hyphens', () => {
-    for (const ok of ['abc', 'padel-app', 'a1b']) expect(Slug.safeParse(ok).success, ok).toBe(true);
+    for (const ok of ['abc', 'company-app', 'a1b']) expect(Slug.safeParse(ok).success, ok).toBe(true);
     for (const bad of ['ab', 'a'.repeat(41), 'Abc', 'a--b', '-ab', 'ab-', 'a b', 'ab_c']) expect(Slug.safeParse(bad).success, bad).toBe(false);
     expect(Slug.safeParse('a'.repeat(40)).success).toBe(true);
     expect(Slug.safeParse('a'.repeat(3)).success).toBe(true);

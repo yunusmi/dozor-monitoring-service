@@ -47,7 +47,7 @@ class FakeIncidentsSource(
         val now = clock()
         // T-398: each one names its root check (the sparkline of D4); the check ids are those of FakeServicesSource.
         add(Incident("inc-147", 147, Severity.CRITICAL, IncidentStatus.TRIGGERED, "gateway: /push-api/health \u2192 503", now - 14 * 60_000, null, null, null, false, now + 252_000, envId = ENV, rootCheckId = "chk-gw-push"))
-        add(Incident("inc-146", 146, Severity.WARNING, IncidentStatus.TRIGGERED, "SSL auth.padelapp.club \u2014 9 \u0434\u043d\u0435\u0439", now - 9 * 3_600_000, null, null, null, false, null, envId = ENV, rootCheckId = "chk-auth-health"))
+        add(Incident("inc-146", 146, Severity.WARNING, IncidentStatus.TRIGGERED, "SSL auth.company.io \u2014 9 \u0434\u043d\u0435\u0439", now - 9 * 3_600_000, null, null, null, false, null, envId = ENV, rootCheckId = "chk-auth-health"))
         add(Incident("inc-145", 145, Severity.CRITICAL, IncidentStatus.ACKNOWLEDGED, "queue: backlog 12k", now - 3_600_000, now - 3_000_000, meId, null, false, null, envId = ENV, rootCheckId = "chk-rabbit"))
         add(Incident("inc-144", 144, Severity.WARNING, IncidentStatus.RESOLVED, "mailer: timeout 5000 ms", now - 30 * 3_600_000, null, null, now - 29 * 3_600_000, false, null, envId = ENV, rootCheckId = "chk-mailer-health"))
     }

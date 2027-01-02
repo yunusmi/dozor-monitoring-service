@@ -57,7 +57,7 @@ describe('G1 "All checks"', () => {
     expect(within(ssl).getByText('облако')).toBeTruthy();
     expect(within(ssl).getByRole('img', { name: 'Предупреждение' })).toBeTruthy();
     expect(within(rowOf('https://gateway.acme.test/push-api/health')).getByRole('img', { name: 'Сбой' })).toBeTruthy();
-    const pg = rowOf('pg-main.db.acme.test:6432/padel');
+    const pg = rowOf('pg-main.db.acme.test:6432/companyapp');
     expect(within(pg).getByText('Postgres')).toBeTruthy();
     expect(within(pg).getByText('агент')).toBeTruthy();
     const node = rowOf('http://10.0.0.5:9100');

@@ -106,8 +106,8 @@ describe('what the cache clearing cannot attribute, and companies that disappear
     const { app, fake } = await renderApp({ width: 1440, path: '/incidents', fake: { snapshot: owner } });
     await screen.findByRole('heading', { level: 1 });
     const BACK = ['dozor', '00000000-0000-4000-8000-0000000000a2', 'all', 'incidents', 'list'];
-    const padel = owner.companies.find((c) => c.id === '00000000-0000-4000-8000-0000000000a2');
-    if (padel === undefined) throw new Error('fixture');
+    const companyApp = owner.companies.find((c) => c.id === '00000000-0000-4000-8000-0000000000a2');
+    if (companyApp === undefined) throw new Error('fixture');
     app.queryClient.setQueryData(BACK, { fetchedAs: 'old rights' });
     fake.state.snapshot = { ...owner, companies: owner.companies.filter((c) => c.id !== '00000000-0000-4000-8000-0000000000a2') };
     await act(async () => { await app.services.session.load(); });

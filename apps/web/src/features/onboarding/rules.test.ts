@@ -11,10 +11,10 @@ describe('company', () => {
     expect(companyNameProblem('   ')).toBe('empty');
     expect(companyNameProblem('a'.repeat(121))).toBe('long');
     expect(companyNameProblem('a'.repeat(120))).toBeNull();
-    expect(companyNameProblem('PadelApp')).toBeNull();
+    expect(companyNameProblem('CompanyApp')).toBeNull();
   });
   it('the address preview is the slug of the name', () => {
-    expect(slugPreview('  PadelApp Club ')).toBe('padelapp-club');
+    expect(slugPreview('  CompanyApp Club ')).toBe('companyapp-club');
     expect(slugPreview('!!!')).toBe('');
   });
   it('time zones: only IANA names', () => {

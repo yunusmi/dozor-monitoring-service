@@ -177,7 +177,7 @@ function slugScope(taken: (slug: string) => boolean) {
 describe('slug of a new company', () => {
   it('the name itself when it is free', async () => {
     const { scope, insert } = slugScope(() => false);
-    expect(await withFreeSlug(scope, 'Падел Клуб', insert)).toBe('padel-klub');
+    expect(await withFreeSlug(scope, 'Компания Клуб', insert)).toBe('kompaniya-klub');
   });
 
   it('a taken slug moves on to the numbered ones', async () => {

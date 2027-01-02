@@ -1,0 +1,70 @@
+---
+// One error page of the status page, the whole document (T-540; ERRORS.md, mockup ER5): the picture, heading, text and buttons of
+// packages/ui/src/error-page, no logo on top, the code and "Работает на Dozor" in the footer. The markup is the kit's, rendered by
+// infra/prod/site/error-pages.mjs into error-screen.generated.ts and cut at its slots; this page fills them (Astro escapes every
+// value, customer text never goes into set:html). No script, like every page of this app; no loader before an error page.
+import '../../../../packages/ui/src/tokens/tokens.css';
+import '../../../../packages/ui/src/tokens/base.css';
+import '../../../../packages/ui/src/button/button.css';
+import '../../../../packages/ui/src/error-page/error-page.css';
+import { fill } from '../../../../packages/ui/src/error-page/model';
+import DozorMark from './DozorMark.astro';
+import { errorTexts } from './error-screen';
+import { ERROR_SCREEN_PARTS } from './error-screen.generated';
+import { DOZOR_SITE_URL } from '../lib/config';
+import type { ViewState } from '../lib/view-state';
+
+interface Props {
+  view: ViewState;
+  /** notFound: 404 (ER5); gone: 410, a used or expired subscription link. */
+  kind: keyof typeof ERROR_SCREEN_PARTS;
+  code: number;
+  title: string;
+  text: string;
+  /** The tab title before " · Dozor". */
+  tab: string;
+}
+
+const { view, kind, code, title, text, tab } = Astro.props;
+const { locale, theme } = view;
+const texts = errorTexts(locale);
+const [beforeTitle, beforeText, beforeActions, beforeFootStart, beforeFootEnd, end] = ERROR_SCREEN_PARTS[kind];
+---
+
+<!doctype html>
+<html lang={locale} data-theme={theme === 'light' ? 'light' : undefined}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content={theme} />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>{`${tab} · Dozor`}</title>
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  </head>
+  <body>
+    <main id="main" class="sp-error" data-code={code}>
+      <Fragment set:html={beforeTitle} />{title}<Fragment set:html={beforeText} />{text}<Fragment set:html={beforeActions} /><slot /><Fragment
+        set:html={beforeFootStart}
+      />{fill(texts.errorCode, { code })}<Fragment set:html={beforeFootEnd} /><a class="sp-error-powered" href={DOZOR_SITE_URL}
+        ><DozorMark size={18} />{texts.poweredBy}</a
+      ><Fragment set:html={end} />
+    </main>
+  </body>
+</html>
+
+<style is:global>
+  html,
+  body {
+    height: 100%;
+  }
+  .sp-error {
+    display: grid;
+    min-height: 100%;
+  }
+  .sp-error-powered {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+</style>

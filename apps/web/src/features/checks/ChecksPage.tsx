@@ -239,7 +239,7 @@ function CheckLine({ row, mayEdit, readingSsl }: { row: Row; mayEdit: boolean; r
 function useAllChecksSource(): AllChecksSource | null {
   const api = useApi();
   const http = useMemo(() => createHttpAllChecksSource(api), [api]);
-  const demo = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const demo = import.meta.env.DOZOR_DEMO_DATA;
   const [fake, setFake] = useState<AllChecksSource | null>(null);
   useEffect(() => {
     if (!demo) return;

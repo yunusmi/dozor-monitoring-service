@@ -9,8 +9,6 @@ import { isAbort, isApiError, queryKey, useApi, useSession } from '../../app/pub
 const OPEN_STATUSES = ['triggered', 'acknowledged'] as const;
 const LIMIT = 200;
 const POLL_MS = 30_000;
-/** Demo mode has no API; the demo page itself shows the fake list. */
-const DEMO = import.meta.env.DEV && import.meta.env.MODE === 'demo';
 
 export interface BadgePage {
   readonly count: number;
@@ -34,13 +32,18 @@ export function useOpenBadge(): number | undefined {
   const result = useQuery({
     queryKey: queryKey(scope, 'incidents', 'badge'),
     queryFn: async ({ signal }) => {
+      // demo data: the open incidents of the demo's one fake (the list shows the same); a production build drops this branch and the import
+      if (import.meta.env.DOZOR_DEMO_DATA) {
+        const demo = await (await import('./useSource')).loadDemoIncidents();
+        return (await demo.list({ view: 'open', envId, assignee: null, from: null, cursor: null, signal })).items.length;
+      }
       const counts = await Promise.all(
         OPEN_STATUSES.map((status) => api.request({ path: '/incidents', query: { status, limit: LIMIT, ...(envId === null ? {} : { env: envId }) }, signal, parse: readBadgePage })),
       );
       // a lower bound when a page was full: the shell's badge takes a number only, so "200+" is shown as 200 (source.ts, item 10)
       return counts.reduce((a, b) => a + b.count, 0);
     },
-    enabled: !DEMO && orgId !== '',
+    enabled: orgId !== '',
     refetchInterval: POLL_MS,
     retry: (count, error) => !isAbort(error) && !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 1,
   });

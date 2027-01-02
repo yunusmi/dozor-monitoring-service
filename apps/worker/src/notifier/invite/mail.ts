@@ -12,13 +12,12 @@
 import { decrypt, DecryptError } from '@dozor/crypto/envelope';
 import type { Keyring } from '@dozor/crypto/keyring';
 import { verifyToken } from '@dozor/crypto/tokens';
-import { brandedTextHtml } from '@dozor/mailer/layout';
 import type { Mailer } from '@dozor/mailer/mailer';
 import type { DeliveryOutcome, InviteHandler, TakenInviteRow } from '../core/consumer.ts';
 import { EMAIL_BODY_LIMIT, SCOPE_TIMEOUT_MS } from '../core/params.ts';
 import type { Query, TenantRunner } from '../core/rows.ts';
 import { mailOutcome, messageIdOf } from '../email/email.ts';
-import { renderInviteMail } from './render.ts';
+import { inviteMailHtml, renderInviteMail } from './render.ts';
 
 export interface InviteMailOptions {
   readonly app: TenantRunner;
@@ -26,7 +25,7 @@ export interface InviteMailOptions {
   /** ENCRYPTION_KEY: opens the token of the row. */
   readonly keyring: Keyring;
   /**
-   * PUBLIC_URL of the web app (the API's): the link of the letter and (T-485) the origin of the brand images of its HTML part; null: the
+   * PUBLIC_URL of the web app (the API's): the link of the letter and (T-485, T-557) the origin of the mark and the button of its HTML part; null: the
    * letter carries the invite code and is plain text only.
    */
   readonly publicUrl: string | null;
@@ -96,7 +95,8 @@ export class InviteMailSender implements InviteHandler {
     const orgName = text(org?.['name']);
     if (orgName === null) return { status: 'cancel', reason: 'invite_gone' };
     const { subject, text: body } = renderInviteMail({ orgName, expiresAtMs: expiresAt, locale, token }, this.#o.publicUrl);
-    const html = brandedTextHtml({ origin: this.#o.publicUrl, lang: locale, title: subject, text: body, maxBytes: EMAIL_BODY_LIMIT });
+    // T-557: the layout of mails/invite with the button to the link; the text part keeps the link
+    const html = inviteMailHtml({ orgName, expiresAtMs: expiresAt, locale, token }, this.#o.publicUrl, row.nowMs, EMAIL_BODY_LIMIT) ?? undefined;
     return { status: 'send', to, subject, text: body, html };
   }
 }

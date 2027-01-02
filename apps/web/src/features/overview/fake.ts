@@ -56,7 +56,7 @@ export const SAMPLE_OVERVIEW: OverviewSnapshot = {
     svc({ id: 's-rmq', name: 'rabbitmq', agents: ['acme-dc-1'], checkKinds: ['rabbitmq'], state: 'ok', p95Ms: 6, uptimePct: 100 }),
     svc({ id: 's-kafka', name: 'events-kafka', agents: ['acme-dc-2'], checkKinds: ['kafka'], state: 'ok', days: bars([], [41, 42]), p95Ms: null, uptimePct: 99.98 }),
     svc({ id: 's-bill', name: 'billing-nightly', checkKinds: ['heartbeat'], state: 'ok', p95Ms: null, uptimePct: 100 }),
-    svc({ id: 's-auth', name: 'auth.acme.io', regions: ALL_REGIONS, checkKinds: ['ssl', 'dns'], state: 'ok', p95Ms: 120, uptimePct: 100 }),
+    svc({ id: 's-auth', name: 'auth.acme.test', regions: ALL_REGIONS, checkKinds: ['ssl', 'dns'], state: 'ok', p95Ms: 120, uptimePct: 100 }),
   ],
   incidents: [
     {
@@ -81,3 +81,89 @@ export const EMPTY_OVERVIEW: OverviewSnapshot = {
   incidents: [],
   kpis: { servicesTotal: 0, servicesOk: 0, openIncidents: 0, checksTotal: 0, mttaSeconds: null, sslExpiring: 0, uptime30dPct: null, sloTargetPct: null },
 };
+
+interface DemoEnv { readonly id: string; readonly key: string }
+
+const DAY_MS = 86_400_000;
+const STATES: readonly string[] = ['ok', 'warning', 'critical', 'no_data', 'maintenance'];
+/** The check kind a service of this type has when the fake lists no checks for it (the services fake details only gateway and auth). */
+const KIND_OF_TYPE: Readonly<Record<string, string>> = { http: 'http', postgres: 'postgres', redis: 'redis', rabbitmq: 'rabbitmq', kafka: 'kafka', server: 'tcp', cron: 'heartbeat' };
+
+/**
+ * The overview of the demo, read from the demo's own fakes the way the API builds it from the data: the services with their checks
+ * (features/services) and the open incidents (features/incidents). So the banner opens the incident of the list, a row opens its service,
+ * and the badge of the menu, the KPI and the list agree. The 90-day bars are drawn from the incidents of the last days.
+ */
+export function createDemoOverviewSource(envs: readonly DemoEnv[], orgId: string): OverviewSource {
+  return {
+    async load({ envId }, signal) {
+      const [{ loadDemoServices }, { loadDemoIncidents }] = await Promise.all([import('../services/useSource'), import('../incidents/useSource')]);
+      const [services, incidents] = await Promise.all([loadDemoServices(envs), loadDemoIncidents()]);
+      const now = Date.now();
+      const rows = await services.list(envId, signal);
+      const page = await incidents.list({ view: 'all', envId, assignee: null, from: null, cursor: null, signal });
+      const open = page.items.filter((i) => i.status !== 'resolved');
+      const members = await incidents.members(orgId, signal);
+      const sslChecks = new Set<string>();
+      let checksTotal = 0;
+      const list = await Promise.all(rows.map(async (s, index): Promise<OverviewService> => {
+        const checks = await services.checks(s.id, envId, signal);
+        checksTotal += Math.max(checks.length, s.summary?.checks ?? 0);
+        for (const c of checks) if (c.kind === 'ssl') sslChecks.add(c.id);
+        const places = [...new Set(checks.flatMap((c) => c.runFrom))].sort();
+        const p95 = checks.map((c) => c.stats?.p95Ms ?? null).filter((v): v is number => v !== null);
+        const days: DayState[] = Array.from({ length: 90 }, (_, d) => {
+          const day = now - (89 - d) * DAY_MS;
+          const hit = page.items.find((i) => i.root_service_id === s.id && Math.abs(Date.parse(i.started_at) - day) < DAY_MS / 2);
+          if (hit !== undefined) return hit.severity === 'critical' ? 'down' : 'degraded';
+          // a quiet history: now and then a degraded day, most services none
+          return (d * 11 + index * 37) % 97 === 0 ? 'degraded' : 'up';
+        });
+        const state = s.summary?.state ?? 'no_data';
+        return {
+          id: s.id,
+          name: s.name,
+          state: STATES.includes(state) ? (state as OverviewService['state']) : 'no_data',
+          checkKinds: checks.length > 0 ? [...new Set(checks.map((c) => c.kind))] : [KIND_OF_TYPE[s.type] ?? s.type],
+          regions: places.filter((p) => !p.startsWith('agent:')),
+          agents: places.filter((p) => p.startsWith('agent:')).map((p) => ({ id: p.slice('agent:'.length), name: p.slice('agent:'.length) })),
+          days,
+          p95Ms: p95.length === 0 ? null : Math.max(...p95),
+          uptimePct: Math.round((100 - days.filter((x) => x === 'down').length * 0.09 - days.filter((x) => x === 'degraded').length * 0.02) * 100) / 100,
+        };
+      }));
+      const acked = page.items.filter((i) => i.acked_at !== null);
+      const mtta = acked.length === 0 ? null : Math.round(acked.reduce((sum, i) => sum + (Date.parse(i.acked_at ?? i.started_at) - Date.parse(i.started_at)) / 1000, 0) / acked.length);
+      const uptimes = list.map((s) => s.uptimePct).filter((v): v is number => v !== null);
+      return {
+        asOf: new Date(now).toISOString(),
+        truncated: false,
+        services: list,
+        incidents: open.map((i) => ({
+          id: i.id,
+          number: i.number,
+          title: i.title,
+          serviceId: i.root_service_id,
+          startedAt: i.started_at,
+          status: i.status,
+          ackedAt: i.acked_at,
+          ackedByName: members.find((m) => m.user_id === i.acked_by)?.name ?? null,
+          cause: null,
+        })),
+        kpis: {
+          servicesTotal: list.length,
+          servicesOk: list.filter((s) => s.state === 'ok').length,
+          openIncidents: open.length,
+          checksTotal,
+          mttaSeconds: mtta,
+          sslExpiring: open.filter((i) => i.root_check_id !== null && sslChecks.has(i.root_check_id)).length,
+          uptime30dPct: uptimes.length === 0 ? null : Math.round((uptimes.reduce((a, b) => a + b, 0) / uptimes.length) * 100) / 100,
+          sloTargetPct: 99.9,
+        },
+      };
+    },
+    subscribe() {
+      return () => undefined;
+    },
+  };
+}

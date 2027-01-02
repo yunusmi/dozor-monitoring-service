@@ -59,7 +59,15 @@ Not fenced: a service_envs row or a dependency created while the opening runs.
 `check_rounds` rows are created by the engine with the first result of a round (dozor_system cannot insert them; the scheduler only sets
 `round_at`). Expected = cloud locations and agents of `run_from` at that moment (offline agents as offline; while the cloud runs of the
 check are paused, T-353 `cloud_paused_reason`, only its agents: store.ts `runFromOf`, so the round is judged as an agent-only check is and
-an incident the check opened can resolve; a paused cloud-only check gets no round); deadline = slot + interval +
+an incident the check opened can resolve; a paused cloud-only check gets no round). A cloud location is expected only while it is in
+the working locations of the installation (T-546, DZ-30: `CLOUD_LOCATIONS` of config.ts, `EngineOptions.cloudLocations`; unset, the
+`WORKER_LOCATIONS` of the process, or every region when it runs none): a check that still lists `hel` or `msk` on an installation that
+runs only `fra` is judged by `fra` at once, never at the deadline. A stored undecided round stops waiting for a location that left the
+list (rounds.ts `withWorkingLocations`, at read time, so a location that loses its probe during a failure does not hold the rounds until
+their deadline), and the quorum counts only working locations (`countedLocations`). The scheduler publishes no run for a location outside
+the list (`SchedulerOptions.cloudLocations`). A check that runs only from locations outside the list (e.g. only `hel` on an installation
+of `fra`) gets no runs and no rounds, so nothing is monitored for it until T-560 migrates such checks to the working locations.
+Deadline = slot + interval +
 timeout + run margin + write timeout of the consumer (20 s). A round older than the cursor is never created; a cursor further in the
 future than the clock skew is not trusted (core round.ts). A round left undecided behind the cursor is judged as it stands once its
 deadline passed, so the sweep stops finding it. A round core cannot decide (`invalid`) is logged at error level and closed as blind

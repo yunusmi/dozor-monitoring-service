@@ -224,9 +224,9 @@ export function OverviewView({ source, notices, now }: { source: OverviewSource;
   );
 }
 
-/** In `vite --mode demo` (development only) the screen runs on the fake sources: there is no server. */
+/** With demo data (`vite --mode demo`, the public demo) the screen runs on the fake sources: the overview is read from the demo's services and incidents. */
 function useDemoSources(): { overview: OverviewSource; notices: NoticeSource } | null {
-  const demo = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const demo = import.meta.env.DOZOR_DEMO_DATA;
   const { company } = useSession();
   const envIds = useMemo(() => (company?.environments ?? []).map((e) => e.id), [company]);
   const [sources, setSources] = useState<{ overview: OverviewSource; notices: NoticeSource } | null>(null);
@@ -234,9 +234,9 @@ function useDemoSources(): { overview: OverviewSource; notices: NoticeSource } |
     if (!demo) return;
     void Promise.all([import('./fake'), import('../states/fakeNotices')]).then(([m, n]) => {
       const sample = n.sampleNotices(Date.now(), envIds);
-      setSources({ overview: m.createFakeOverviewSource(m.SAMPLE_OVERVIEW), notices: n.createFakeNoticeSource(sample.agents, sample.secrets, { telegram: sample.telegram }) });
+      setSources({ overview: m.createDemoOverviewSource(company?.environments ?? [], company?.id ?? ''), notices: n.createFakeNoticeSource(sample.agents, sample.secrets, { telegram: sample.telegram }) });
     });
-  }, [demo, envIds]);
+  }, [demo, envIds, company]);
   return sources;
 }
 
@@ -244,7 +244,7 @@ export default function OverviewPage() {
   const api = useApi();
   const http = useMemo(() => ({ overview: createHttpOverviewSource(api), notices: createHttpNoticeSource(api) }), [api]);
   const demo = useDemoSources();
-  const demoMode = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const demoMode = import.meta.env.DOZOR_DEMO_DATA;
   if (demoMode && demo === null) return null;
   const sources = demo ?? http;
   return <OverviewView source={sources.overview} notices={sources.notices} />;

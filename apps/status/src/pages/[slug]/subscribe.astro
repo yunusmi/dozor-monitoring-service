@@ -6,6 +6,7 @@ import { PUBLIC_CACHE_SECONDS } from '@dozor/contracts/public';
 import Base from '../../layouts/Base.astro';
 import Icon from '../../components/Icon.astro';
 import Message from '../../components/Message.astro';
+import NotFoundScreen from '../../components/NotFoundScreen.astro';
 import PageHeader from '../../components/PageHeader.astro';
 import { t, type MessageKey } from '../../i18n';
 import { getComponents, isSlug, pagePath, pageUrl, subscribeEmail } from '../../lib/api';
@@ -96,9 +97,7 @@ const feedUrl = isSlug(slug) ? pageUrl(Astro.locals, slug, '/feed.rss', publicOr
 
 {
   notFound || !isSlug(slug) ? (
-    <Base view={view} title={t(locale, 'meta.notFoundTitle')} path="/" noindex>
-      <Message title={t(locale, 'notFound.title')} text={t(locale, 'notFound.text')} />
-    </Base>
+    <NotFoundScreen view={view} variant="status" />
   ) : showSent ? (
     <Base view={view} title={t(locale, 'meta.subscribeTitle', { name })} path={path} keep={{ sent: '1' }} slug={slug} noindex>
       <PageHeader slot="header" view={view} slug={slug} name={name} subscribe={false} />

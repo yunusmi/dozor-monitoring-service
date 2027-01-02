@@ -14,7 +14,7 @@ export function useTeamSource(): TeamSource | null {
   const { company } = useSession();
   const orgId = company?.id ?? '';
   const http = useMemo(() => createHttpTeamSource(api, orgId), [api, orgId]);
-  const demoMode = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const demoMode = import.meta.env.DOZOR_DEMO_DATA;
   const [demo, setDemo] = useState<TeamSource | null>(demoSource);
   useEffect(() => {
     if (!demoMode || demoSource !== null) return undefined;

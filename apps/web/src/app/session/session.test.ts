@@ -203,7 +203,7 @@ describe('SessionStore', () => {
     expect(JSON.parse(localStorage.getItem(SCOPE_STORAGE_KEY) ?? 'null')).toEqual({ companyId: '00000000-0000-4000-8000-0000000000a1', envId: '00000000-0000-4000-8000-0000000000b2' });
     store.select('00000000-0000-4000-8000-0000000000a2', null);
     state = store.getState();
-    expect(state.status === 'authenticated' && state.company?.name).toBe('PadelApp');
+    expect(state.status === 'authenticated' && state.company?.name).toBe('Northwind Labs');
     expect(state.status === 'authenticated' && state.environment?.id).toBe('00000000-0000-4000-8000-0000000000b3');
     const again = new SessionStore(createFakeBootstrap(), localStorage);
     await again.load();

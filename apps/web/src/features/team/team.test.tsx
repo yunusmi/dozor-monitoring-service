@@ -90,7 +90,7 @@ describe('T1 members: roles and the list', () => {
   });
 
   it('disables the actions on the owner for an admin, with the reason', async () => {
-    const source = createFakeTeamSource({ members: [{ user_id: 'u-boss', name: 'Босс', email: 'boss@x.ru', role: 'owner', env_scope: null, teams: [] }, ...createFakeTeamSource().members] });
+    const source = createFakeTeamSource({ members: [{ user_id: 'u-boss', name: 'Босс', email: 'boss@x.io', role: 'owner', env_scope: null, teams: [] }, ...createFakeTeamSource().members] });
     await team(source, { role: 'admin' });
     await openMenu('Действия: Босс');
     const role = await screen.findByRole('menuitem', { name: /Изменить роль/ });
@@ -98,10 +98,10 @@ describe('T1 members: roles and the list', () => {
     expect(role.textContent).toContain('только владелец');
   });
 
-  const boss = { user_id: 'u-boss', name: 'Босс', email: 'boss@x.ru', role: 'owner', env_scope: null, teams: [] };
+  const boss = { user_id: 'u-boss', name: 'Босс', email: 'boss@x.io', role: 'owner', env_scope: null, teams: [] };
 
   it('keeps the last owner: no removal, no role change, with the reasons', async () => {
-    const members = [boss, { user_id: ME, name: 'Вы', email: 'you@x.ru', role: 'admin', env_scope: null, teams: [] }];
+    const members = [boss, { user_id: ME, name: 'Вы', email: 'you@x.io', role: 'admin', env_scope: null, teams: [] }];
     // the screen's viewer is an owner by the session while the only owner of the list is somebody else: exactly the last-owner rule
     await team(createFakeTeamSource({ members }), OWNER);
     await openMenu('Действия: Босс');
@@ -111,7 +111,7 @@ describe('T1 members: roles and the list', () => {
   });
 
   it('does not offer a co-owner a role change (it would demote them) or a limited scope; removing is still possible', async () => {
-    const members = [boss, { ...boss, user_id: ME, name: 'Вы', email: 'you@x.ru' }];
+    const members = [boss, { ...boss, user_id: ME, name: 'Вы', email: 'you@x.io' }];
     const source = createFakeTeamSource({ members });
     await team(source, OWNER);
     await openMenu('Действия: Босс');
@@ -277,8 +277,8 @@ describe('T2 invites', () => {
   it('marks an expired invite with a word and keeps the pending one plain', async () => {
     await team(createFakeTeamSource());
     const table = await screen.findByRole('table', { name: 'Приглашения' });
-    expect(within(within(table).getByText('dima@padelapp.club').closest('tr')!).getByText('Ожидает')).toBeTruthy();
-    expect(within(within(table).getByText('stas@padelapp.club').closest('tr')!).getByText('Истекло')).toBeTruthy();
+    expect(within(within(table).getByText('dima@acme.test').closest('tr')!).getByText('Ожидает')).toBeTruthy();
+    expect(within(within(table).getByText('stas@acme.test').closest('tr')!).getByText('Истекло')).toBeTruthy();
     expect(screen.getByText('2 приглашения')).toBeTruthy();
   });
 
@@ -298,13 +298,13 @@ describe('T2 invites', () => {
     fireEvent.change(email, { target: { value: 'not-an-email' } });
     click(send);
     expect(await within(dialog).findByText('Это не похоже на адрес почты.')).toBeTruthy();
-    fireEvent.change(email, { target: { value: 'igor@padelapp.club' } });
+    fireEvent.change(email, { target: { value: 'igor@acme.test' } });
     expect(await within(dialog).findByText('Этот человек уже в команде.')).toBeTruthy();
-    fireEvent.change(email, { target: { value: 'dima@padelapp.club' } });
+    fireEvent.change(email, { target: { value: 'dima@acme.test' } });
     expect(await within(dialog).findByText('Этому адресу уже отправлено приглашение.')).toBeTruthy();
     expect(source.calls).not.toContain('createInvite');
 
-    fireEvent.change(email, { target: { value: 'new@padelapp.club' } });
+    fireEvent.change(email, { target: { value: 'new@acme.test' } });
     fireEvent.change(within(dialog).getByRole('combobox', { name: 'Роль' }), { target: { value: 'viewer' } });
     click(within(dialog).getByRole('checkbox', { name: 'Все окружения' }));
     click(within(dialog).getByRole('checkbox', { name: 'staging' }));
@@ -314,10 +314,10 @@ describe('T2 invites', () => {
     click(within(dialog).getByRole('checkbox', { name: 'production' }));
     click(send);
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
-    const created = source.invites.find((i) => i.email === 'new@padelapp.club');
+    const created = source.invites.find((i) => i.email === 'new@acme.test');
     expect(created).toMatchObject({ role: 'viewer', env_scope: ['00000000-0000-4000-8000-0000000000b1'] });
-    expect(await screen.findByText('Приглашение отправлено: new@padelapp.club')).toBeTruthy();
-    expect(await screen.findByText('new@padelapp.club')).toBeTruthy();
+    expect(await screen.findByText('Приглашение отправлено: new@acme.test')).toBeTruthy();
+    expect(await screen.findByText('new@acme.test')).toBeTruthy();
     expect(document.activeElement).toBe(trigger);
   });
 
@@ -330,7 +330,7 @@ describe('T2 invites', () => {
     expect(within(dialog).getByText('Необязательно. Через запятую: человек войдёт в эти команды, когда примет приглашение.')).toBeTruthy();
     // no maxLength: a browser would cut a pasted list silently (jsdom does not, so the attribute itself is checked)
     expect(teams.hasAttribute('maxlength')).toBe(false);
-    fireEvent.change(within(dialog).getByLabelText(/Эл\. почта/), { target: { value: 'team@padelapp.club' } });
+    fireEvent.change(within(dialog).getByLabelText(/Эл\. почта/), { target: { value: 'team@acme.test' } });
     const send = within(dialog).getByRole('button', { name: 'Отправить приглашение' });
 
     // 21 labels of 80 characters pasted: the whole value reaches the parser, and the form says "at most 20" instead of dropping one
@@ -357,15 +357,15 @@ describe('T2 invites', () => {
     expect(teams.getAttribute('aria-invalid')).not.toBe('true');
     click(send);
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
-    expect(source.invites.find((i) => i.email === 'team@padelapp.club')).toMatchObject({ teams: ['Backend', 'ML'] });
+    expect(source.invites.find((i) => i.email === 'team@acme.test')).toMatchObject({ teams: ['Backend', 'ML'] });
 
     // without teams the invite names none
     click(await screen.findByRole('button', { name: 'Пригласить' }));
     const second = await screen.findByRole('dialog', { name: 'Пригласить в команду' });
-    fireEvent.change(within(second).getByLabelText(/Эл\. почта/), { target: { value: 'plain@padelapp.club' } });
+    fireEvent.change(within(second).getByLabelText(/Эл\. почта/), { target: { value: 'plain@acme.test' } });
     click(within(second).getByRole('button', { name: 'Отправить приглашение' }));
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
-    expect(source.invites.find((i) => i.email === 'plain@padelapp.club')).toMatchObject({ teams: [] });
+    expect(source.invites.find((i) => i.email === 'plain@acme.test')).toMatchObject({ teams: [] });
   });
 
   it('T-249: the teams field speaks English', async () => {
@@ -381,7 +381,7 @@ describe('T2 invites', () => {
   async function resendLimited(error: ApiError, who: Who = OWNER) {
     const source = createFakeTeamSource({ fail: (c) => (c === 'resendInvite' ? error : null) });
     await team(source, who);
-    click(await screen.findByRole('button', { name: who.locale === 'en' ? 'Send again: stas@padelapp.club' : 'Отправить ещё раз: stas@padelapp.club' }));
+    click(await screen.findByRole('button', { name: who.locale === 'en' ? 'Send again: stas@acme.test' : 'Отправить ещё раз: stas@acme.test' }));
     const dialog = await screen.findByRole('dialog');
     click(within(dialog).getByRole('button', { name: who.locale === 'en' ? 'Send' : 'Отправить' }));
     return dialog;
@@ -413,7 +413,7 @@ describe('T2 invites', () => {
     await team(source);
     click(await screen.findByRole('button', { name: 'Пригласить' }));
     const dialog = await screen.findByRole('dialog', { name: 'Пригласить в команду' });
-    fireEvent.change(within(dialog).getByLabelText(/Эл\. почта/), { target: { value: 'new@padelapp.club' } });
+    fireEvent.change(within(dialog).getByLabelText(/Эл\. почта/), { target: { value: 'new@acme.test' } });
     click(within(dialog).getByRole('button', { name: 'Отправить приглашение' }));
     expect(await within(dialog).findByText('Слишком много приглашений. Попробуйте через 1 минуту.')).toBeTruthy();
   });
@@ -421,25 +421,25 @@ describe('T2 invites', () => {
   it('asks before resending and before revoking, and does nothing on cancel', async () => {
     const source = createFakeTeamSource();
     await team(source);
-    click(await screen.findByRole('button', { name: 'Отправить ещё раз: stas@padelapp.club' }));
+    click(await screen.findByRole('button', { name: 'Отправить ещё раз: stas@acme.test' }));
     let dialog = await screen.findByRole('dialog', { name: 'Отправить приглашение ещё раз?' });
-    expect(dialog.textContent).toContain('stas@padelapp.club');
+    expect(dialog.textContent).toContain('stas@acme.test');
     click(within(dialog).getByRole('button', { name: 'Отмена' }));
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
     expect(source.calls).not.toContain('resendInvite');
 
-    click(screen.getByRole('button', { name: 'Отправить ещё раз: stas@padelapp.club' }));
+    click(screen.getByRole('button', { name: 'Отправить ещё раз: stas@acme.test' }));
     dialog = await screen.findByRole('dialog');
     click(within(dialog).getByRole('button', { name: 'Отправить' }));
     await waitFor(() => { expect(source.calls).toContain('resendInvite'); });
     // the link is new: the invite is pending now
-    await waitFor(() => { expect(within(rowOf('stas@padelapp.club')).getByText('Ожидает')).toBeTruthy(); });
+    await waitFor(() => { expect(within(rowOf('stas@acme.test')).getByText('Ожидает')).toBeTruthy(); });
 
-    click(screen.getByRole('button', { name: 'Отозвать: dima@padelapp.club' }));
+    click(screen.getByRole('button', { name: 'Отозвать: dima@acme.test' }));
     dialog = await screen.findByRole('alertdialog', { name: 'Отозвать приглашение?' });
     click(within(dialog).getByRole('button', { name: 'Отозвать' }));
-    await waitFor(() => { expect(screen.queryByText('dima@padelapp.club')).toBeNull(); });
-    expect(source.invites.map((i) => i.email)).toEqual(['stas@padelapp.club']);
+    await waitFor(() => { expect(screen.queryByText('dima@acme.test')).toBeNull(); });
+    expect(source.invites.map((i) => i.email)).toEqual(['stas@acme.test']);
   });
 
   it('shows an empty state and an error with a retry for the invites', async () => {
@@ -451,7 +451,7 @@ describe('T2 invites', () => {
     expect(await screen.findByText('Не удалось загрузить список')).toBeTruthy();
     fail = false;
     click(screen.getByRole('button', { name: 'Повторить' }));
-    expect(await screen.findByText('dima@padelapp.club')).toBeTruthy();
+    expect(await screen.findByText('dima@acme.test')).toBeTruthy();
   });
 });
 

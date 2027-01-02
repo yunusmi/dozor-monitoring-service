@@ -31,7 +31,7 @@ describe('X1 profile', () => {
   it('shows the account, the personal rules, language and time zone (Russian)', async () => {
     await mount();
     expect(await screen.findByRole('heading', { level: 1, name: 'Мой профиль' })).toBeTruthy();
-    expect(screen.getAllByText('you@padelapp.example').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('anna@acme.test').length).toBeGreaterThan(0);
     const section = await screen.findByRole('region', { name: 'Мои правила оповещения' });
     const rules = await within(section).findByRole('list');
     expect(within(rules).getAllByText('Push сразу')).toHaveLength(2);

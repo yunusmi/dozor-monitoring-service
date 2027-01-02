@@ -155,7 +155,7 @@ export function SecretsView({ source }: { source: SecretsSource }) {
 
 /** In `vite --mode demo` (development only) the screen runs on the fake source: there is no server yet. */
 function useDemoSource(): SecretsSource | null {
-  const demo = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const demo = import.meta.env.DOZOR_DEMO_DATA;
   const [source, setSource] = useState<SecretsSource | null>(null);
   useEffect(() => {
     if (!demo) return;
@@ -168,7 +168,7 @@ export default function SecretsPage() {
   const api = useApi();
   const http = useMemo(() => createHttpSecretsSource(api), [api]);
   const demo = useDemoSource();
-  const demoMode = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const demoMode = import.meta.env.DOZOR_DEMO_DATA;
   if (demoMode && demo === null) return null;
   return <SecretsView source={demo ?? http} />;
 }

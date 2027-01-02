@@ -159,7 +159,7 @@ describe('company and environment switcher', () => {
     fireEvent.keyDown(trigger, { key: 'ArrowDown' });
     const items = await screen.findAllByRole('menuitem');
     // the current environment and the current company are marked in text (a check mark alone is aria-hidden)
-    expect(items.map((i) => i.textContent)).toEqual(['production (текущее)', 'staging', 'Acme (текущее)', 'PadelApp']);
+    expect(items.map((i) => i.textContent)).toEqual(['production (текущее)', 'staging', 'Acme (текущее)', 'Northwind Labs']);
     expect(document.activeElement).toBe(items[0]);
     fireEvent.keyDown(items[0] as HTMLElement, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(items[1]);
@@ -192,18 +192,18 @@ describe('company and environment switcher', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it('switching the company re-applies the role: an owner of Acme is only a viewer in PadelApp', async () => {
+  it('switching the company re-applies the role: an owner of Acme is only a viewer in Northwind Labs', async () => {
     const { app: booted } = await app(834, '/settings/members');
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Team page');
     fireEvent.click(screen.getByRole('button', { name: /Профиль/ }));
-    const padel = (await screen.findAllByRole('menuitem')).find((i) => i.textContent === 'PadelApp');
+    const padel = (await screen.findAllByRole('menuitem')).find((i) => i.textContent === 'Northwind Labs');
     fireEvent.click(padel as HTMLElement);
     // CHANGED (was: "Нет доступа" at the same page): the page of the old company is left, not re-guarded in place
     await waitFor(() => { expect(booted.router.state.location.pathname).toBe('/'); });
     expect(screen.queryByText('Team page')).toBeNull();
-    // and the admin page of Acme is closed to this viewer of PadelApp
+    // and the admin page of Acme is closed to this viewer of Northwind Labs
     await act(async () => { await booted.router.navigate({ to: '/settings/members' }); });
-    expect(await screen.findByText('Нет доступа')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Нет доступа' })).toBeTruthy();
   });
 
   it('shows the environment of the on-call block for the current environment and "nobody" when unknown', async () => {
@@ -224,7 +224,7 @@ describe('compact layouts keep scope, theme and language in the profile menu', (
     await app(834);
     fireEvent.click(screen.getByRole('button', { name: /Профиль: Аня Ковалёва/ }));
     const labels = (await screen.findAllByRole('menuitem')).map((i) => i.textContent);
-    expect(labels).toEqual(['production (текущее)', 'staging', 'Acme (текущее)', 'PadelApp', 'Документация', 'Светлая тема', 'English']);
+    expect(labels).toEqual(['production (текущее)', 'staging', 'Acme (текущее)', 'Northwind Labs', 'Документация', 'Светлая тема', 'English']);
   });
 });
 
@@ -469,7 +469,7 @@ describe('landmarks, skip link, focus and titles', () => {
 describe('role guards (deny by default)', () => {
   it('a viewer opening an admin page sees "no access" inside the shell, and the page code is not shown', async () => {
     await renderApp({ width: 1440, path: '/settings/members', fake: { snapshot: snapshotWithRole('viewer') } });
-    expect(await screen.findByText('Нет доступа')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Нет доступа' })).toBeTruthy();
     expect(screen.queryByText('Team page')).toBeNull();
     expect(screen.getByRole('navigation', { name: 'Основное меню' })).toBeTruthy();
   });
@@ -477,7 +477,7 @@ describe('role guards (deny by default)', () => {
   it('every role below admin is denied, admin and owner are let in', async () => {
     for (const role of ['viewer', 'engineer']) {
       const { unmount } = await renderApp({ width: 1440, path: '/settings/members', fake: { snapshot: snapshotWithRole(role) } });
-      expect(await screen.findByText('Нет доступа'), role).toBeTruthy();
+      expect(await screen.findByRole('heading', { name: 'Нет доступа' }), role).toBeTruthy();
       unmount();
       cleanup();
     }
@@ -491,7 +491,7 @@ describe('role guards (deny by default)', () => {
 
   it('a role the client does not know is denied everywhere that asks for a role', async () => {
     await renderApp({ width: 1440, path: '/incidents', fake: { snapshot: snapshotWithRole('auditor') } });
-    expect(await screen.findByText('Нет доступа')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Нет доступа' })).toBeTruthy();
   });
 
   it('without a session a protected page sends the user to the sign-in route with a safe return address', async () => {
@@ -505,7 +505,8 @@ describe('role guards (deny by default)', () => {
   it('without a session and without a sign-in route the built-in "sign in required" screen is shown (no loop)', async () => {
     const loaders = Object.fromEntries(Object.entries(fixtureLoaders).filter(([path]) => !path.includes('/login/')));
     await renderApp({ width: 1440, path: '/incidents', fake: { signedOut: true }, boot: { loaders } });
-    expect(await screen.findByText('Нужно войти')).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Войдите ещё раз' })).toBeTruthy();
+    expect(screen.queryByRole('navigation')).toBeNull();
   });
 
   it('a bootstrap failure shows a retry instead of a blank page, and retrying loads the session', async () => {
@@ -519,10 +520,10 @@ describe('role guards (deny by default)', () => {
     const reported: unknown[] = [];
     const previous = setErrorSink((e) => reported.push(e));
     await renderApp({ width: 1440, path: '/incidents', boot: { bootstrap } });
-    expect(await screen.findByText('Не удалось загрузить данные аккаунта')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Что-то сломалось у нас' })).toBeTruthy();
     failing = false;
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
-    await waitFor(() => { expect(screen.queryByText('Не удалось загрузить данные аккаунта')).toBeNull(); });
+    await waitFor(() => { expect(screen.queryByRole('heading', { name: 'Что-то сломалось у нас' })).toBeNull(); });
     setErrorSink(previous);
   });
 
@@ -545,10 +546,10 @@ describe('role guards (deny by default)', () => {
 describe('X8 boundaries', () => {
   it('an unknown address is the not-found screen inside the shell, with a way back', async () => {
     await renderApp({ width: 1440, path: '/nowhere', fake: { snapshot: owner } });
-    expect(await screen.findByText('Такой страницы нет')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Такой страницы нет' })).toBeTruthy();
     expect(screen.getByRole('navigation', { name: 'Основное меню' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'На главную' })).toBeTruthy();
-    await waitFor(() => { expect(document.title).toBe('Такой страницы нет · Dozor'); });
+    await waitFor(() => { expect(document.title).toBe('Страница не найдена · Dozor'); });
   });
 
   it('a screen that throws shows the error boundary inside the shell, is reported, and does not take the app down', async () => {
@@ -558,7 +559,7 @@ describe('X8 boundaries', () => {
     console.error = () => undefined;
     try {
       const { app: booted } = await renderApp({ width: 1440, path: '/incidents/boom', fake: { snapshot: owner } });
-      expect(await screen.findByText('Что-то пошло не так')).toBeTruthy();
+      expect(await screen.findByRole('heading', { name: 'Что-то сломалось у нас' })).toBeTruthy();
       expect(screen.getByRole('navigation', { name: 'Основное меню' })).toBeTruthy();
       expect(reported.some((e) => e instanceof Error && e.message === 'boom')).toBe(true);
       await act(async () => { await booted.router.navigate({ to: '/incidents' }); });

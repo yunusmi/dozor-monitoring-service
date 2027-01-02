@@ -67,7 +67,7 @@ function loginCard(): HTMLElement {
 async function fillLogin(password = SECRET_PASSWORD): Promise<BoundFunctions<typeof queries>> {
   await screen.findByRole('heading', { name: 'С возвращением' });
   const form = within(loginCard());
-  fireEvent.change(form.getByLabelText(/Почта/), { target: { value: 'you@company.ru' } });
+  fireEvent.change(form.getByLabelText(/Почта/), { target: { value: 'you@company.io' } });
   fireEvent.change(form.getByLabelText(/Пароль/), { target: { value: password } });
   return form;
 }
@@ -96,7 +96,7 @@ describe('sign-in and sign-up (O1)', () => {
     expect(document.getElementById(describedBy)?.textContent).toContain('Введите рабочую почту');
     expect(source.state.calls).toEqual([]);
 
-    fireEvent.change(email, { target: { value: 'you@company.ru' } });
+    fireEvent.change(email, { target: { value: 'you@company.io' } });
     fireEvent.click(form.getByRole('button', { name: 'Войти' }));
     const pw = form.getByLabelText(/Пароль/);
     await waitFor(() => { expect(pw.getAttribute('aria-invalid')).toBe('true'); });
@@ -109,7 +109,7 @@ describe('sign-in and sign-up (O1)', () => {
     const pane = (await screen.findByRole('heading', { name: 'Создать аккаунт' })).closest('section');
     if (pane === null) throw new Error('no sign-up pane');
     const s = within(pane);
-    fireEvent.change(s.getByLabelText(/Рабочая почта/), { target: { value: 'you@company.ru' } });
+    fireEvent.change(s.getByLabelText(/Рабочая почта/), { target: { value: 'you@company.io' } });
     fireEvent.change(s.getByLabelText(/Пароль/), { target: { value: 'short' } });
     expect(s.getByRole('meter').getAttribute('aria-valuetext')).toBe('Слабый');
     fireEvent.click(s.getByRole('button', { name: 'Продолжить' }));
@@ -124,16 +124,16 @@ describe('sign-in and sign-up (O1)', () => {
     const pane = (await screen.findByRole('heading', { name: 'Создать аккаунт' })).closest('section');
     if (pane === null) throw new Error('no sign-up pane');
     const s = within(pane);
-    fireEvent.change(s.getByLabelText(/Рабочая почта/), { target: { value: 'you@company.ru' } });
+    fireEvent.change(s.getByLabelText(/Рабочая почта/), { target: { value: 'you@company.io' } });
     fireEvent.change(s.getByLabelText(/Пароль/), { target: { value: SECRET_PASSWORD } });
     fireEvent.click(s.getByRole('button', { name: 'Продолжить' }));
     await waitFor(() => { expect(path(app)).toBe('/verify-email'); });
     expect(app.app.router.state.location.search).toMatchObject({ next: '/services' });
     // the address travels by sessionStorage, not by the URL
-    expect(app.app.router.state.location.href).not.toContain('company.ru');
-    expect(sessionStorage.getItem(PENDING_EMAIL_KEY)).toBe('you@company.ru');
+    expect(app.app.router.state.location.href).not.toContain('company.io');
+    expect(sessionStorage.getItem(PENDING_EMAIL_KEY)).toBe('you@company.io');
     // the password is kept in memory for the code screen and nowhere else
-    expect(readPendingSignupPassword('you@company.ru')).toBe(SECRET_PASSWORD);
+    expect(readPendingSignupPassword('you@company.io')).toBe(SECRET_PASSWORD);
     expect(JSON.stringify({ ...localStorage })).not.toContain(SECRET_PASSWORD);
     expect(JSON.stringify({ ...sessionStorage })).not.toContain(SECRET_PASSWORD);
     expect(app.app.router.state.location.href).not.toContain(SECRET_PASSWORD);
@@ -267,21 +267,21 @@ describe('sign-in and sign-up (O1)', () => {
 });
 
 describe('email code (A1)', () => {
-  const open = (options: FakeAuthOptions = {}, query = '', email: string | null = 'you@company.ru') => {
+  const open = (options: FakeAuthOptions = {}, query = '', email: string | null = 'you@company.io') => {
     if (email !== null) rememberPendingEmail(email);
     const source = createFakeAuthSource(options);
     return { source, page: renderProbe(<VerifyEmailView source={source} />, { path: `/probe${query}` }) };
   };
 
   it('a pasted code is submitted at once and signs the user in', async () => {
-    rememberPendingSignupPassword('you@company.ru', SECRET_PASSWORD);
+    rememberPendingSignupPassword('you@company.io', SECRET_PASSWORD);
     const { source, page } = open({}, '?next=%2Fservices');
     const app = await page;
     await screen.findByRole('heading', { name: 'Проверьте почту' });
-    expect(screen.getByText('you@company.ru')).toBeTruthy();
+    expect(screen.getByText('you@company.io')).toBeTruthy();
     await pasteCode('482913');
     await waitFor(() => { expect(path(app)).toBe('/services'); });
-    expect(source.state.calls[0]).toBe('verifyEmail:you@company.ru');
+    expect(source.state.calls[0]).toBe('verifyEmail:you@company.io');
   });
 
   it('a wrong and an expired code are shown at the field, the cells are emptied, the focus returns to the code', async () => {
@@ -319,16 +319,16 @@ describe('email code (A1)', () => {
   });
 
   it('ignores an address in the URL; shows the field when the stored one is unusable', async () => {
-    const { page } = open({}, '?email=evil%40x.ru', 'not-an-email');
+    const { page } = open({}, '?email=evil%40x.io', 'not-an-email');
     await page;
     expect(await screen.findByLabelText(/Почта/)).toBeTruthy();
-    expect(screen.queryByText('evil@x.ru')).toBeNull();
+    expect(screen.queryByText('evil@x.io')).toBeNull();
   });
 
   it('a resend for an unknown address answers like a success', async () => {
     const source = createFakeAuthSource();
     source.resendVerification = () => Promise.reject(new ApiError({ code: 'not_found', status: 404, message: 'x' }));
-    rememberPendingEmail('ghost@company.ru');
+    rememberPendingEmail('ghost@company.io');
     await renderProbe(<VerifyEmailView source={source} resendCooldownSeconds={0} />, { path: '/probe' });
     await screen.findByRole('heading', { name: 'Проверьте почту' });
     fireEvent.click(await screen.findByRole('button', { name: 'Отправить ещё раз' }));
@@ -339,7 +339,7 @@ describe('email code (A1)', () => {
   it('a validation_failed that names the email goes to the email field', async () => {
     const source = createFakeAuthSource({ failWith: () => new ApiError({ code: 'validation_failed', status: 400, field: 'email', message: 'x' }) });
     await renderProbe(<ForgotPasswordView source={source} />);
-    fireEvent.change(await screen.findByLabelText(/Рабочая почта/), { target: { value: 'ghost@company.ru' } });
+    fireEvent.change(await screen.findByLabelText(/Рабочая почта/), { target: { value: 'ghost@company.io' } });
     fireEvent.click(screen.getByRole('button', { name: 'Отправить ссылку' }));
     await screen.findByText(/Проверьте формат почты/);
     expect(screen.getByLabelText(/Рабочая почта/).getAttribute('aria-invalid')).toBe('true');
@@ -357,7 +357,7 @@ describe('password reset (A2)', () => {
   it('forgot: the same neutral answer whatever the server says about the address', async () => {
     for (const options of [{}, { failWith: fail('not_found', 404) }]) {
       await renderProbe(<ForgotPasswordView source={createFakeAuthSource(options)} />);
-      fireEvent.change(await screen.findByLabelText(/Рабочая почта/), { target: { value: 'ghost@company.ru' } });
+      fireEvent.change(await screen.findByLabelText(/Рабочая почта/), { target: { value: 'ghost@company.io' } });
       fireEvent.click(screen.getByRole('button', { name: 'Отправить ссылку' }));
       await screen.findByText(/Если аккаунт с такой почтой существует/);
       cleanup();
@@ -366,7 +366,7 @@ describe('password reset (A2)', () => {
 
   it('forgot: a failure is shown, an invalid address is stopped on the client', async () => {
     await renderProbe(<ForgotPasswordView source={createFakeAuthSource({ failWith: fail('rate_limited', 429) })} />);
-    fireEvent.change(await screen.findByLabelText(/Рабочая почта/), { target: { value: 'ghost@company.ru' } });
+    fireEvent.change(await screen.findByLabelText(/Рабочая почта/), { target: { value: 'ghost@company.io' } });
     fireEvent.click(screen.getByRole('button', { name: 'Отправить ссылку' }));
     expect((await screen.findByRole('alert')).textContent).toContain('Слишком много запросов');
     cleanup();
@@ -396,10 +396,13 @@ describe('password reset (A2)', () => {
     expect(document.body.textContent).not.toMatch(/30 минут/);
   });
 
-  it('reset without a token says the link is invalid', async () => {
-    await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />);
-    expect(await screen.findByRole('heading', { name: 'Ссылка недействительна' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Запросить новую ссылку' })).toBeTruthy();
+  it('reset without a token is the 410 page of a dead link, with "Запросить новую" instead of "Войти"', async () => {
+    const app = await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Ссылка больше не работает' })).toBeTruthy();
+    expect(screen.getByText('Ошибка 410')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Войти' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Запросить новую' }));
+    await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/forgot-password'); });
   });
 
   it('reset checks length and the confirmation, then saves and leaves no password behind', async () => {
@@ -424,13 +427,14 @@ describe('password reset (A2)', () => {
     expect(JSON.stringify(source.state.calls)).not.toContain(SECRET_PASSWORD);
   });
 
-  it('an expired token and a leaked password are explained and the fields are emptied', async () => {
+  it('an expired token becomes the 410 page and a leaked password is explained; no password stays behind', async () => {
     await renderProbe(<ResetPasswordView source={createFakeAuthSource({ failWith: fail('token_expired') })} />, { path: '/probe#token=old' });
     fireEvent.change(await screen.findByLabelText(/^Пароль/), { target: { value: SECRET_PASSWORD } });
     fireEvent.change(screen.getByLabelText(/Ещё раз/), { target: { value: SECRET_PASSWORD } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить пароль' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('Срок действия ссылки истёк');
-    expect(input(/^Пароль/).value).toBe('');
+    expect(await screen.findByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Запросить новую' })).toBeTruthy();
+    expect(dumpedDom()).not.toContain(SECRET_PASSWORD);
     cleanup();
 
     await renderProbe(<ResetPasswordView source={createFakeAuthSource({ failWith: fail('password_leaked') })} />, { path: '/probe#token=demo' });
@@ -449,7 +453,7 @@ describe('invitation (A5)', () => {
     const app = await renderProbe(<InviteAcceptView source={source} />, { path: '/probe#token=demo' });
     expect(await screen.findByRole('status')).toBeTruthy();
     await screen.findByRole('button', { name: 'Присоединиться' });
-    expect(screen.getByText('PadelApp')).toBeTruthy();
+    expect(screen.getByText('Acme')).toBeTruthy();
     expect(screen.getByText('Инженер')).toBeTruthy();
     // the preview is fetched once, not again on every render
     expect(source.state.calls.filter((c) => c.startsWith('invitePreview'))).toHaveLength(1);
@@ -514,27 +518,26 @@ describe('invitation (A5)', () => {
   it('an old ?token= invitation link is shown as expired and is never sent to the server (Q-88)', async () => {
     const source = createFakeAuthSource();
     const app = await renderProbe(<InviteAcceptView source={source} />, { path: '/probe?token=old-secret' });
-    expect(await screen.findByRole('heading', { name: 'Приглашение устарело' })).toBeTruthy();
-    expect(screen.getByText(/Попросите администратора/)).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
+    expect(screen.getByText('Ею уже воспользовались, или её срок вышел. Попросите новую у того, кто её прислал')).toBeTruthy();
     await waitFor(() => { expect(app.app.router.state.location.href).not.toContain('old-secret'); });
-    // the cleaned address must not turn the screen into "invalid": the legacy state is read once, before the address is cleaned
-    expect(screen.getByRole('heading', { name: 'Приглашение устарело' })).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'Приглашение недействительно' })).toBeNull();
+    // the cleaned address keeps the page of the dead link
+    expect(screen.getByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
     expect(source.state.calls.filter((c) => c.startsWith('invite'))).toEqual([]);
     expect(screen.queryByRole('button', { name: 'Присоединиться' })).toBeNull();
-    expect(screen.getByRole('link', { name: 'Ко входу' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Войти' })).toBeTruthy();
   });
 
-  it('a missing token and an unknown invitation each have a screen with a way out', async () => {
+  it('a missing token and a used, expired or unknown invitation are the 410 page of a dead link, with "Войти"', async () => {
     await renderProbe(<InviteAcceptView source={createFakeAuthSource()} />);
-    expect(await screen.findByRole('heading', { name: 'Приглашение недействительно' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
     cleanup();
 
-    await renderProbe(<InviteAcceptView source={createFakeAuthSource()} />, { path: '/probe#token=other' });
-    expect(await screen.findByRole('heading', { name: 'Приглашение недействительно' })).toBeTruthy();
-    expect(screen.getByText(/недействительна или уже использована/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Повторить' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Ко входу' })).toBeTruthy();
+    const app = await renderProbe(<InviteAcceptView source={createFakeAuthSource()} />, { path: '/probe#token=other' });
+    expect(await screen.findByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
+    expect(screen.getByText('Ошибка 410')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Войти' }));
+    await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/login'); });
   });
 
   it('a preview that fails on the network or the server names that, never "may already have been applied", and retries (T-160)', async () => {
@@ -776,7 +779,7 @@ describe('sessions (A6)', () => {
 });
 
 describe('QR code', () => {
-  const URL = 'otpauth://totp/Dozor:you@padelapp.club?secret=JBSWY3DPEHPK3PXP&issuer=Dozor';
+  const URL = 'otpauth://totp/Dozor:you@acme.test?secret=JBSWY3DPEHPK3PXP&issuer=Dozor';
 
   async function openSetup(): Promise<HTMLElement> {
     await renderProbe(<SecurityView source={createFakeAuthSource()} />, { path: '/probe' });
@@ -885,7 +888,7 @@ describe('round 2 details', () => {
   it('a logout that answers 401 counts as signed out', async () => {
     const source = createFakeAuthSource();
     source.logout = () => Promise.reject(new ApiError({ code: 'unauthenticated', status: 401, message: 'x' }));
-    rememberPendingEmail('you@company.ru');
+    rememberPendingEmail('you@company.io');
     const app = await renderProbe(<SessionsView source={source} />, { path: '/probe' });
     fireEvent.click(await screen.findByRole('button', { name: 'Выйти' }));
     await waitFor(() => { expect(path(app)).toBe('/login'); });
@@ -911,7 +914,7 @@ describe('round 2 details', () => {
   });
 
   it('the pending email is dropped after the code is accepted', async () => {
-    rememberPendingEmail('you@company.ru');
+    rememberPendingEmail('you@company.io');
     await renderProbe(<VerifyEmailView source={createFakeAuthSource()} />, { path: '/probe' });
     await pasteCode('482913');
     await waitFor(() => { expect(sessionStorage.getItem(PENDING_EMAIL_KEY)).toBeNull(); });
@@ -1003,7 +1006,7 @@ describe('unknown outcome of invitation and email code (round 3)', () => {
   });
 
   it('email code: the code is kept, the same key is replayed, and the session is read again', async () => {
-    rememberPendingEmail('you@company.ru');
+    rememberPendingEmail('you@company.io');
     const source = createFakeAuthSource();
     const original = source.verifyEmail.bind(source);
     const keys: string[] = [];
@@ -1025,8 +1028,8 @@ describe('unknown outcome of invitation and email code (round 3)', () => {
   });
 
   it('email code: if the server had confirmed it, the re-read session signs in; whether the password was kept is not known, so it says so (T-205)', async () => {
-    rememberPendingEmail('you@company.ru');
-    rememberPendingSignupPassword('you@company.ru', SECRET_PASSWORD);
+    rememberPendingEmail('you@company.io');
+    rememberPendingSignupPassword('you@company.io', SECRET_PASSWORD);
     const source = createFakeAuthSource({ failWith: boom });
     const app = await renderProbe(<VerifyEmailView source={source} />, { path: '/probe?next=%2Fservices', fake: { signedOut: true } });
     app.fake.state = { ...app.fake.state, signedOut: false };
@@ -1039,8 +1042,8 @@ describe('unknown outcome of invitation and email code (round 3)', () => {
   });
 
   it('email code: a lost answer, then a retry that says the password did not match, shows the mismatch, not "unknown" (T-205)', async () => {
-    rememberPendingEmail('you@company.ru');
-    rememberPendingSignupPassword('you@company.ru', SECRET_PASSWORD);
+    rememberPendingEmail('you@company.io');
+    rememberPendingSignupPassword('you@company.io', SECRET_PASSWORD);
     const source = createFakeAuthSource({ signupPasswordMatches: false });
     const original = source.verifyEmail.bind(source);
     let first = true;
@@ -1067,7 +1070,7 @@ describe('unknown outcome of invitation and email code (round 3)', () => {
   });
 
   it('email code: a lost answer without a password sent is the plain "set a new password" notice', async () => {
-    rememberPendingEmail('you@company.ru');
+    rememberPendingEmail('you@company.io');
     const app = await renderProbe(<VerifyEmailView source={createFakeAuthSource({ failWith: boom })} />, { path: '/probe', fake: { signedOut: true } });
     app.fake.state = { ...app.fake.state, signedOut: false };
     await pasteCode('482913');
@@ -1102,25 +1105,25 @@ describe('reset link fragment and sign-up password (T-164)', () => {
   it('an old ?token= link is shown as expired and is never sent to the server', async () => {
     const source = createFakeAuthSource();
     const app = await renderProbe(<ResetPasswordView source={source} />, { path: '/probe?token=old-secret' });
-    expect(await screen.findByRole('heading', { name: 'Ссылка устарела' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Запросить новую ссылку' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Запросить новую' })).toBeTruthy();
     await waitFor(() => { expect(app.app.router.state.location.href).not.toContain('old-secret'); });
-    expect(screen.getByRole('heading', { name: 'Ссылка устарела' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
     expect(resetCalls(source)).toEqual([]);
     expect(screen.queryByLabelText(/^Пароль/)).toBeNull();
   });
 
   it('an empty or oversized fragment token counts as no token', async () => {
     await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />, { path: `/probe#token=${'a'.repeat(513)}` });
-    expect(await screen.findByRole('heading', { name: 'Ссылка недействительна' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
     cleanup();
     await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />, { path: '/probe#token=%20' });
-    expect(await screen.findByRole('heading', { name: 'Ссылка недействительна' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
   });
 
   it('verify-email sends the sign-up password, and the person goes on', async () => {
-    rememberPendingEmail('you@company.ru');
-    rememberPendingSignupPassword('You@Company.ru', SECRET_PASSWORD);
+    rememberPendingEmail('you@company.io');
+    rememberPendingSignupPassword('You@Company.io', SECRET_PASSWORD);
     const source = createFakeAuthSource();
     const original = source.verifyEmail.bind(source);
     const bodies: unknown[] = [];
@@ -1128,13 +1131,13 @@ describe('reset link fragment and sign-up password (T-164)', () => {
     const app = await renderProbe(<VerifyEmailView source={source} />, { path: '/probe?next=%2Fservices' });
     await pasteCode('482913');
     await waitFor(() => { expect(path(app)).toBe('/services'); });
-    expect(bodies).toEqual([{ email: 'you@company.ru', code: '482913', password: SECRET_PASSWORD }]);
-    expect(readPendingSignupPassword('you@company.ru')).toBeNull();
+    expect(bodies).toEqual([{ email: 'you@company.io', code: '482913', password: SECRET_PASSWORD }]);
+    expect(readPendingSignupPassword('you@company.io')).toBeNull();
     expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain(SECRET_PASSWORD);
   });
 
   it('without the password (reload) the body has none and the person is told to set a new one', async () => {
-    rememberPendingEmail('you@company.ru');
+    rememberPendingEmail('you@company.io');
     const source = createFakeAuthSource();
     const original = source.verifyEmail.bind(source);
     const bodies: object[] = [];
@@ -1151,8 +1154,8 @@ describe('reset link fragment and sign-up password (T-164)', () => {
   });
 
   it('a password that was sent but not kept (someone else signed up first) is shown, not passed over (T-205)', async () => {
-    rememberPendingEmail('you@company.ru');
-    rememberPendingSignupPassword('you@company.ru', SECRET_PASSWORD);
+    rememberPendingEmail('you@company.io');
+    rememberPendingSignupPassword('you@company.io', SECRET_PASSWORD);
     const source = createFakeAuthSource({ signupPasswordMatches: false });
     const bodies: object[] = [];
     const original = source.verifyEmail.bind(source);
@@ -1162,31 +1165,31 @@ describe('reset link fragment and sign-up password (T-164)', () => {
     expect(await screen.findByRole('heading', { name: 'Почта подтверждена' })).toBeTruthy();
     expect(screen.getByText(/не совпал с сохранённым/)).toBeTruthy();
     expect(screen.queryByText(/Пароль нужно задать заново/)).toBeNull();
-    expect(bodies).toEqual([{ email: 'you@company.ru', code: '482913', password: SECRET_PASSWORD }]);
+    expect(bodies).toEqual([{ email: 'you@company.io', code: '482913', password: SECRET_PASSWORD }]);
     expect(path(app)).toBe('/probe');
-    expect(readPendingSignupPassword('you@company.ru')).toBeNull();
+    expect(readPendingSignupPassword('you@company.io')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Продолжить' }));
     await waitFor(() => { expect(path(app)).toBe('/services'); });
   });
 
   it('an answer that does not say (a server before T-205): with a password sent the page cannot tell and says so', async () => {
-    rememberPendingEmail('you@company.ru');
-    rememberPendingSignupPassword('you@company.ru', SECRET_PASSWORD);
+    rememberPendingEmail('you@company.io');
+    rememberPendingSignupPassword('you@company.io', SECRET_PASSWORD);
     const app = await renderProbe(<VerifyEmailView source={createFakeAuthSource({ signupPasswordMatches: 'unsaid' })} />, { path: '/probe' });
     await pasteCode('482913');
     expect(await screen.findByText(/Если на почту пришло письмо со ссылкой/)).toBeTruthy();
     expect(path(app)).toBe('/probe');
     cleanup();
     // without a password sent the server always clears it: the plain notice
-    rememberPendingEmail('you@company.ru');
+    rememberPendingEmail('you@company.io');
     await renderProbe(<VerifyEmailView source={createFakeAuthSource({ signupPasswordMatches: 'unsaid' })} />, { path: '/probe' });
     await pasteCode('482913');
     expect(await screen.findByText(/Пароль нужно задать заново/)).toBeTruthy();
   });
 
   it('the stored password of another address is not sent', async () => {
-    rememberPendingEmail('you@company.ru');
-    rememberPendingSignupPassword('other@company.ru', SECRET_PASSWORD);
+    rememberPendingEmail('you@company.io');
+    rememberPendingSignupPassword('other@company.io', SECRET_PASSWORD);
     const source = createFakeAuthSource();
     const bodies: object[] = [];
     const original = source.verifyEmail.bind(source);
@@ -1199,8 +1202,8 @@ describe('reset link fragment and sign-up password (T-164)', () => {
   });
 
   it('the password is not sent after the address was edited on the code screen', async () => {
-    rememberPendingEmail('you@company.ru');
-    rememberPendingSignupPassword('you@company.ru', SECRET_PASSWORD);
+    rememberPendingEmail('you@company.io');
+    rememberPendingSignupPassword('you@company.io', SECRET_PASSWORD);
     const source = createFakeAuthSource();
     const bodies: object[] = [];
     const original = source.verifyEmail.bind(source);
@@ -1211,7 +1214,7 @@ describe('reset link fragment and sign-up password (T-164)', () => {
     };
     await renderProbe(<VerifyEmailView source={source} />, { path: '/probe' });
     await pasteCode('482913');
-    fireEvent.change(await screen.findByLabelText(/Рабочая почта|Почта/), { target: { value: 'other@company.ru' } });
+    fireEvent.change(await screen.findByLabelText(/Рабочая почта|Почта/), { target: { value: 'other@company.io' } });
     await pasteCode('482913');
     await screen.findByRole('heading', { name: 'Почта подтверждена' });
     expect(bodies).toHaveLength(2);
@@ -1238,16 +1241,16 @@ describe('reset link fragment and sign-up password (T-164)', () => {
     await screen.findByLabelText(/^Пароль/);
     first.unmount();
     await renderProbe(<ResetPasswordView source={createFakeAuthSource()} />, { path: '/probe' });
-    expect(await screen.findByRole('heading', { name: 'Ссылка недействительна' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Ссылка больше не работает' })).toBeTruthy();
   });
 
   it('leaving the code screen drops the password from memory', async () => {
-    rememberPendingEmail('you@company.ru');
-    rememberPendingSignupPassword('you@company.ru', SECRET_PASSWORD);
+    rememberPendingEmail('you@company.io');
+    rememberPendingSignupPassword('you@company.io', SECRET_PASSWORD);
     await renderProbe(<VerifyEmailView source={createFakeAuthSource()} />, { path: '/probe' });
     await screen.findByRole('heading', { name: 'Проверьте почту' });
     cleanup();
-    expect(readPendingSignupPassword('you@company.ru')).toBeNull();
+    expect(readPendingSignupPassword('you@company.io')).toBeNull();
   });
 });
 

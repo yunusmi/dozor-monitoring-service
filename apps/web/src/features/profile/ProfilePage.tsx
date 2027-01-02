@@ -201,7 +201,7 @@ export function ProfileView({ source, desktop, clock }: ProfileViewProps) {
 
 /** In `vite --mode demo` (development only) the screen runs on the fake source: there is no server yet. */
 function useDemo(): { source: ProfileSource; desktop: DesktopApi } | null {
-  const demo = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const demo = import.meta.env.DOZOR_DEMO_DATA;
   const [value, setValue] = useState<{ source: ProfileSource; desktop: DesktopApi } | null>(null);
   useEffect(() => {
     if (!demo) return;
@@ -214,7 +214,7 @@ export default function ProfilePage() {
   const api = useApi();
   const http = useMemo(() => createHttpProfileSource(api), [api]);
   const demo = useDemo();
-  const demoMode = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const demoMode = import.meta.env.DOZOR_DEMO_DATA;
   if (demoMode && demo === null) return null;
   return <ProfileView source={demo?.source ?? http} {...(demo === null ? {} : { desktop: demo.desktop })} />;
 }

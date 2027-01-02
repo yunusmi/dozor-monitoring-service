@@ -1,7 +1,8 @@
 image:
-  # Private GHCR image. Configure imagePullSecrets for the namespace.
+  # Public GHCR image (linux/amd64 and linux/arm64): no registry login and no pull secret. The tag defaults to the chart's appVersion,
+  # which the release sets to its own version.
   repository: ghcr.io/yunusmi/dozor-agent
-  # tag is ignored when digest is set; pin by digest in production
+  # tag is ignored when digest is set; pin by digest in production (image.txt of the release)
   tag: ""
   digest: ""
   pullPolicy: IfNotPresent
@@ -68,4 +69,5 @@ nodeSelector: {}
 tolerations: []
 affinity: {}
 podAnnotations: {}
+# Only for a private mirror of the image; the public image needs none.
 imagePullSecrets: []

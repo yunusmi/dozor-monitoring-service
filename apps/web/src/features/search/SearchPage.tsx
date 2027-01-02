@@ -1,9 +1,8 @@
 import { useNavigate } from '@tanstack/react-router';
-import { useMemo } from 'react';
-import { useApi } from '../../app/public';
 import { SearchBox } from './SearchBox';
 import { messages } from './messages';
-import { createHttpSearchSource, type SearchSource } from './source';
+import type { SearchSource } from './source';
+import { useSearchSource } from './useSearchSource';
 
 /** Does the router's own history hold an earlier entry? (A deep link opened in a new tab has none: "back" would leave the app.) */
 function hasInAppHistory(): boolean {
@@ -31,7 +30,5 @@ export function SearchView({ source }: { source: SearchSource }) {
 }
 
 export default function SearchPage() {
-  const api = useApi();
-  const source = useMemo(() => createHttpSearchSource(api), [api]);
-  return <SearchView source={source} />;
+  return <SearchView source={useSearchSource()} />;
 }

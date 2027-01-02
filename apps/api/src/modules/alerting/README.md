@@ -11,7 +11,6 @@ notification rules, alert rules and the daily digest. Contracts: `@dozor/contrac
 | `GET/PUT /routes` | view / integrations.manage (admin, Q-54) | documents.controller.ts |
 | `GET/PUT /templates/{event}/{channel}` | view / integrations.manage (admin, Q-54) | documents.controller.ts |
 | `GET/PUT /me/notification-rules` | org.leave (viewer, reach `self`, INTERIM: T-311) | documents.controller.ts |
-| `GET/PUT /integrations` | view / integrations.manage (admin) | contract only, **no server** (T-311: needs a table and an owner answer) |
 | `GET/PUT /alert-rules` | rules.view / rules.manage (engineer, environments) | rules.controller.ts |
 | `GET/PUT /digest` | view / org.settings (admin, Q-54) | rules.controller.ts |
 
@@ -31,7 +30,6 @@ UPDATE (it is deleted).
 | secrets usage.ts `channelUses` counting the webhook and telegram channels that name a secret | live (T-177, T-370): delete, rename, retype refused with 409 naming them |
 | personal rules of env-limited members | live (T-311): the routes name the `self` action of core, see below |
 | `/me/shift` | live in the oncall module (T-311) |
-| `/integrations` | contract only (T-311): no table to keep the switches (a migration) and no integration exists yet (owner question) |
 | test of a shared-bot telegram channel | nothing is sent; the answer says whether the chat is confirmed (T-311, T-372) |
 | test of a company-bot telegram, email and push channel | live (T-333): the bot's message from the API, email from the API to members' verified sign-in emails, push through the outbox to the caller's phones (worker notifier/channel-test); integration tests |
 | default template text | live (T-334): a never-saved template answers the built-in default of core in the caller's language |

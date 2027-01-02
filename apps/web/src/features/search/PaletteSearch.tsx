@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { useApi, type PaletteSearchItem, type PaletteSearchProps } from '../../app/public';
+import { useEffect, useRef } from 'react';
+import type { PaletteSearchItem, PaletteSearchProps } from '../../app/public';
 import { messages } from './messages';
 import { ICONS } from './icons';
-import { createHttpSearchSource } from './source';
 import { GROUP_TITLE, useSearchRows } from './useSearchRows';
+import { useSearchSource } from './useSearchSource';
 
 /**
  * X6 inside the palette: a headless component the palette mounts while it is open and the field is not empty. It reports the rows
@@ -12,8 +12,7 @@ import { GROUP_TITLE, useSearchRows } from './useSearchRows';
  */
 export default function PaletteSearch({ query, onReport }: PaletteSearchProps) {
   const t = messages.useT();
-  const api = useApi();
-  const source = useMemo(() => createHttpSearchSource(api), [api]);
+  const source = useSearchSource();
   const { text, rows, settled, failed } = useSearchRows(source, query, 200);
   // `t` and the rows change identity on every render; the palette re-renders this component whenever a report arrives, so a report may
   // only be sent when its CONTENT changed (a report per render would loop).

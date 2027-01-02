@@ -18,13 +18,13 @@ export interface FakeOptions {
 /** Demo data of the Q3 mockup (Grafana alert rules; the last one stays in Grafana). */
 export const SAMPLE_PREVIEW: ImportPreviewData = {
   found: [
-    { kind: 'service', name: 'padelapp' },
+    { kind: 'service', name: 'acme-web' },
     { kind: 'http', name: 'Service Down' },
     { kind: 'ssl', name: 'SSL < 7 days' },
     { kind: 'monitor', name: 'Бизнес: бронирования/час' },
   ],
   mapped: [
-    { kind: 'service', name: 'padelapp', target: 'service' },
+    { kind: 'service', name: 'acme-web', target: 'service' },
     { kind: 'http', name: 'Service Down', target: 'HTTP-проверки' },
     { kind: 'ssl', name: 'SSL < 7 days', target: 'SSL-проверки' },
   ],

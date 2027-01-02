@@ -40,7 +40,8 @@ describe('a failed background probe', () => {
       fireEvent.change(await screen.findByLabelText('Draft'), { target: { value: 'unsaved text' } });
       fake.state.error = new NetworkError(new Error('offline'));
       await act(async () => { await app.services.session.load(); });
-      expect(screen.queryByText('Не удалось загрузить данные аккаунта')).toBeNull();
+      // no error page of any kind (a lost link would be the 503 page, not the 500 one)
+      expect(document.querySelector('.dze')).toBeNull();
       expect(screen.getByRole('navigation', { name: 'Настройки' })).toBeTruthy();
       expect(screen.getByDisplayValue('unsaved text')).toBeTruthy();
       expect(reported.some((e) => e instanceof NetworkError)).toBe(true);
@@ -93,7 +94,7 @@ describe('another account, a changed role or a changed scope without a sign-out'
     await screen.findByTestId('secret');
     fake.state.snapshot = snapshotWithRole('viewer');
     await act(async () => { await app.services.session.load(); });
-    expect(await screen.findByText('Нет доступа')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Нет доступа' })).toBeTruthy();
     expect(screen.queryByTestId('secret')).toBeNull();
   });
 
@@ -102,7 +103,7 @@ describe('another account, a changed role or a changed scope without a sign-out'
     await screen.findByTestId('secret');
     fake.state.snapshot = snapshotWithRole('admin', { unrestrictedScope: false });
     await act(async () => { await app.services.session.load(); });
-    expect(await screen.findByText('Нет доступа')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Нет доступа' })).toBeTruthy();
     expect(screen.queryByTestId('secret')).toBeNull();
   });
 
@@ -175,12 +176,12 @@ describe('a switch whose navigation fails', () => {
       expect((await screen.findByTestId('entity')).textContent).toBe('INC-A');
       const spy = vi.spyOn(app.router, 'navigate').mockRejectedValueOnce(new Error('chunk failed'));
       act(() => { app.services.session.select('00000000-0000-4000-8000-0000000000a2', null); });
-      expect(await screen.findByText('Что-то пошло не так')).toBeTruthy();
+      expect(await screen.findByRole('heading', { name: 'Что-то сломалось у нас' })).toBeTruthy();
       expect(screen.queryByTestId('entity')).toBeNull();
       spy.mockRestore();
       fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
       await waitFor(() => { expect(app.router.state.location.pathname).toBe('/'); });
-      expect(screen.queryByText('Что-то пошло не так')).toBeNull();
+      expect(screen.queryByRole('heading', { name: 'Что-то сломалось у нас' })).toBeNull();
       expect(reported.some((e) => e instanceof Error && e.message === 'chunk failed')).toBe(true);
     } finally {
       setErrorSink(previous);

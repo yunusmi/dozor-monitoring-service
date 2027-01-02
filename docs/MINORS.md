@@ -7,9 +7,9 @@ Each item: task it came from, where, what. Strike through when done.
 - m1 `apps/api/src/modules/oncall/shift.controller.ts:31-41`: /me/shift reads every schedule and up to 2001 overrides per schedule on each poll; narrow to schedules where the caller is a layer member or has an override, group overrides once (fix before /me/shift sees real load).
 - m2 `apps/api/src/modules/oncall/shift.test.ts`: tests only in UTC; add a DST crossing, reserve layer with samePersonBothLayers=forbid, a departed member covered by the caller.
 - m3 `apps/api/src/modules/oncall/oncall.integration.ts`: no test for a limited member whose environments are all gone (env_scope_denied).
-- m5 `packages/contracts/src/alerting/index.ts:78,83`: IntegrationId closed enum and items cap in response mode reject a future fifth integration; settle with Q-122.
-- m6 `packages/contracts/src/oncall/oncall.test.ts:30-41`: the integrations contract test belongs in an alerting contracts test.
-- m7 `packages/contracts/src/alerting/index.ts:79-80`: AlertHistoryDays up to 3650 is not tied to retention; settle with Q-122.
+- m5 (resolved by T-509: code removed) `packages/contracts/src/alerting/index.ts:78,83`: IntegrationId closed enum and items cap in response mode reject a future fifth integration; settle with Q-122.
+- m6 (resolved by T-509: code removed) `packages/contracts/src/oncall/oncall.test.ts:30-41`: the integrations contract test belongs in an alerting contracts test.
+- m7 (resolved by T-509: code removed) `packages/contracts/src/alerting/index.ts:79-80`: AlertHistoryDays up to 3650 is not tied to retention; settle with Q-122.
 
 ## T-336 (web route clash)
 - ~~`apps/web/src/features/search/actions.ts:36`: the "silence" action goes to `/maintenance/new`, which X4 does not register (only `/maintenance`); the search test checks only the pathname. Other action targets there are assumed paths too (Q-46); fix with the menu task.~~ superseded (triage 2026-12-23)
@@ -481,3 +481,56 @@ Each item: task it came from, where, what. Strike through when done.
 - Loader captions live in markup.ts/startup.ts outside i18n (runs before the app); note the exception.
 - Vary: Sec-Fetch-Site is ignored by CDNs such as Cloudflare (cosmetic).
 - Demo is detected by the connect-src 'none' substring in csp.ts (fragile).
+
+## T-534, T-527, T-543, T-544 (batch review 2027-01-01)
+- T-534: SiteFooter.astro:60 dropped the .site-footer-landing scope, so flex-wrap and gap apply to every non-landing footer (harmless).
+- T-527: root.test.ts renders through the Astro container, so CSP and cache-control of / are not asserted.
+- T-543: owner question, where the R2 bucket is located (the privacy text names only Frankfurt for storage).
+- T-544: App.test.tsx:88 compares only labels.slice(0, 6); an extra menu item would not fail it (outside T-544 owns).
+
+## T-501 (review 2027-01-01)
+- overview/fake.ts:96-168 and search/fake.ts:37-61 (demo sources) have no unit tests; only e2e/demo/menu.mjs, outside the gate.
+- overview/fake.ts:88 copies STATES instead of SERVICE_STATES from contracts.
+- public-demo.test.ts:151-161 checks static.tsx by source substrings.
+- search/useSearchSource.ts:6 comment says loaded on first search; it loads on mount.
+- public-demo.ts has no budgetPlugin; demo budgets are only in the task evidence.
+- padelapp left in environments.test.tsx, onboarding.test.tsx, onboarding/rules.test.ts.
+
+## T-546 (review 2027-01-02)
+- CLOUD_LOCATIONS is not in infra/prod/environment.example (T-548 owns it) nor in the settings docs apps/site/src/i18n/settings.ts.
+- A check that runs only from non-working locations gets no rounds until the T-560 migration; an incident it opened never closes.
+- locations.integration.ts legacy case describes the old behaviour (bug reproduction).
+
+## T-548 (review 2027-01-02)
+- TLS, non-443 port, 401 from a private package and rc7 on arm64 all end in the "allow port 443" message (Docker error shown above).
+- test.sh has no stub test of the --no-docker happy path (unit content, SHA256SUMS, cosign) or of --build.
+- source.Dockerfile installs pnpm by version, not by integrity hash; environment.example sets the agent image by tag without digest (install.ts parses repo:tag, T-549).
+- Actions pinned by major tag, as in the rest of the repo.
+- Owner: remove the test container t548-systemd and images dozor-agent-t548:* and dozor-agent:0.1.0-rc7-source (guard blocks agents).
+
+## T-539 (review 2027-01-02)
+- defaultPreload intent: a lost chunk on mere hover reloads the page without a click (dirty forms are protected).
+- OnCallPage.tsx:476: one block error at level 2 changes the tab title of the whole screen and draws a full page inside the block.
+- A guest at an unknown address sees 404, not unavailable, when the bootstrap failed (acceptable).
+
+## T-557 (review 2027-01-02)
+- incident-mail.ts:111,146: recovery after a warning still says was down; severity not passed to the words.
+- incident-mail.ts:123 + load.ts grouped_count counts grouped incidents, not services.
+- load.ts:96-105 new joins covered only by fakeQuery tests; add a real-DB test.
+- infra/install/distribution.test.mjs flaked once under gate load.
+
+## T-540 (review 2027-01-02)
+- error-pages.smoke.mjs:83-92 only checks API, /ws, /agent, heartbeat, get answers are not branded; no before/after comparison evidence.
+- dozor.conf:52 Accept match catches text/html anywhere (q=0, after application/json).
+- dozor-error-pages.inc:20 status 5xx page sends X-Frame-Options DENY; matters only if status pages get embedded.
+
+## T-563 (review 2027-01-02)
+- 503/429 auto-check is one refetch but the query client retries (App.tsx:26): up to 3 requests per 10 s.
+- TanStack v5 resets never-loaded queries to pending on refetch: error page -> loader -> error page flicker (ERRORS.md:64 says no loader before an error page).
+- failedChecks reset only on router onResolved (buildRouter.tsx:117); next outage on the same page starts at 30 s.
+
+## T-564 (review 2027-01-02)
+- Thread check relies on the notify:v2 dedup key tail; move the helper into core next to dedup.ts.
+- Message-ID hash of incident+address is unkeyed (address is in To anyway); HMAC would break open threads on rotation.
+- Recovery In-Reply-To points at the final severity thread id; escalation-only recipients get no threading. Document near mailThread in email.ts.
+- Acceptance wording: the domain is the operator setting NOTIFIER_MESSAGE_ID_DOMAIN (T-221), not sender/PUBLIC_URL.

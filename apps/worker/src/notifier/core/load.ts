@@ -63,7 +63,19 @@ export function lastFailureOf(row: Readonly<Record<string, unknown>>): LastFailu
   return { checkError: typeof error === 'string' ? error : null, checkKind: typeof kind === 'string' ? kind : null };
 }
 
-export interface IncidentRow extends LastFailure {
+/**
+ * T-557: what the incident email says besides the incident itself: when it was resolved, who took it (users.name of acked_by while a
+ * member), the service of the incident it was grouped into (the failure it depends on: "Похоже, из-за …", only when the engine grouped
+ * it) and how many incidents were grouped into it. Read with the incident in one statement.
+ */
+export interface IncidentMailRow {
+  readonly resolvedAtMs: number | null;
+  readonly ackedByName: string | null;
+  readonly causeName: string | null;
+  readonly groupedCount: number;
+}
+
+export interface IncidentRow extends LastFailure, IncidentMailRow {
   readonly id: string;
   readonly number: number;
   readonly title: string;
@@ -81,10 +93,16 @@ export interface IncidentRow extends LastFailure {
 export async function loadIncident(query: Query, orgId: string, incidentId: string): Promise<IncidentRow | null> {
   const rows = await query(
     `SELECT i.id, i.number, i.title, i.status, i.severity, i.env_id, i.started_at, i.escalation_policy_snapshot,
-            i.escalation_plan_base, i.escalation_level, e.name AS env_name, s.name AS service_name, ${LAST_FAILURE_COLUMNS}
+            i.escalation_plan_base, i.escalation_level, e.name AS env_name, s.name AS service_name, ${LAST_FAILURE_COLUMNS},
+            i.resolved_at, au.name AS acked_by_name, coalesce(gs.name, gi.title) AS cause_name,
+            (SELECT count(*) FROM incidents c WHERE c.org_id = i.org_id AND c.grouped_into = i.id) AS grouped_count
        FROM incidents i
        JOIN environments e ON e.org_id = i.org_id AND e.id = i.env_id
        LEFT JOIN services s ON s.org_id = i.org_id AND s.id = i.root_service_id
+       LEFT JOIN memberships am ON am.org_id = i.org_id AND am.user_id = i.acked_by
+       LEFT JOIN users au ON au.id = am.user_id
+       LEFT JOIN incidents gi ON gi.org_id = i.org_id AND gi.id = i.grouped_into
+       LEFT JOIN services gs ON gs.org_id = gi.org_id AND gs.id = gi.root_service_id
        ${LAST_FAILURE_JOINS}
       WHERE i.org_id = $1 AND i.id = $2`,
     [orgId, incidentId],
@@ -105,7 +123,25 @@ export async function loadIncident(query: Query, orgId: string, incidentId: stri
     snapshot: row['escalation_policy_snapshot'],
     planBase: Number(row['escalation_plan_base']),
     escalationLevel: Number(row['escalation_level']),
+    resolvedAtMs: ms(row['resolved_at']),
+    ackedByName: typeof row['acked_by_name'] === 'string' ? row['acked_by_name'] : null,
+    causeName: typeof row['cause_name'] === 'string' ? row['cause_name'] : null,
+    groupedCount: groupedCount(row['grouped_count']),
   };
+}
+
+/** count(*) comes as a bigint string from pg; anything that is not a small non-negative integer is 0. */
+function groupedCount(value: unknown): number {
+  const n = typeof value === 'string' ? Number(value) : typeof value === 'number' ? value : Number.NaN;
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+
+/** T-557: the language and the zone of a member, for the texts of a mail; null values when the member or a value is missing. */
+export async function loadRecipient(query: Query, orgId: string, userId: string): Promise<{ locale: string | null; timeZone: string | null }> {
+  const rows = await query('SELECT u.locale, u.timezone FROM users u JOIN memberships m ON m.user_id = u.id AND m.org_id = $1 WHERE u.id = $2', [orgId, userId]);
+  const locale = rows[0]?.['locale'];
+  const timeZone = rows[0]?.['timezone'];
+  return { locale: typeof locale === 'string' ? locale : null, timeZone: typeof timeZone === 'string' ? timeZone : null };
 }
 
 export async function loadChannels(query: Query, orgId: string): Promise<ChannelRow[]> {

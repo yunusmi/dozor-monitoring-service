@@ -20,7 +20,6 @@
 import { webhookCanonicalString } from '@dozor/core/notify';
 import { signWebhook } from '@dozor/crypto/hmac';
 import { type Keyring, type StatusWebhookRef, statusWebhookSecret, statusWebhookSecrets } from '@dozor/crypto/keyring';
-import { brandedTextHtml } from '@dozor/mailer/layout';
 import type { Mailer } from '@dozor/mailer/mailer';
 import type { Logger } from '../../logger.ts';
 import type { DeliveryOutcome, StatusHandler, TakenStatusRow } from '../core/consumer.ts';
@@ -35,7 +34,7 @@ import { webhookOutcome } from '../webhook/webhook.ts';
 import { confirmUrl, KEEP_UNSUBSCRIBE_HASH, pageUrl, type StatusLinks, UNSUBSCRIBE_HASHES, unsubscribeLink, unsubscribeUrl, webhookConfirmLink } from './links.ts';
 import { STATUS_TELEGRAM_PARAMS, type StatusTelegramParams } from './params.ts';
 import type { StatusDelivery } from './payload.ts';
-import { isUpdateState, maintenanceTexts, type PageFacts, type StatusTexts, type TextChannel, updateTexts, type WebhookEvent, webhookBody } from './render.ts';
+import { isUpdateState, maintenanceMailHtml, maintenanceTexts, type PageFacts, type StatusTexts, type TextChannel, updateMailHtml, updateTexts, type WebhookEvent, webhookBody } from './render.ts';
 
 export type { StatusLinks } from './links.ts';
 
@@ -83,7 +82,7 @@ const isSubscriberType = (value: unknown): value is SubscriberType => typeof val
 const PRIVATE_CHAT = /^[1-9][0-9]{0,19}$/;
 
 type Send =
-  | { readonly channel: 'email'; readonly to: string; readonly texts: StatusTexts }
+  | { readonly channel: 'email'; readonly to: string; readonly texts: StatusTexts; readonly html: string | null }
   | { readonly channel: 'telegram'; readonly chatId: string; readonly text: string }
   | { readonly channel: 'webhook'; readonly url: string; readonly body: string; readonly event: string; readonly ref: StatusWebhookRef };
 
@@ -164,9 +163,9 @@ export class StatusMailSender implements StatusHandler {
     if (mailer === undefined || domain === undefined) return { kind: 'retry', reason: 'status.no_sender_email' };
     try {
       const { subject, text: body } = send.texts;
-      // T-485: the page has no language of its own yet, the text is Russian first
-      const html = brandedTextHtml({ origin: this.#o.brandOrigin, lang: 'ru', title: subject, text: body, maxBytes: EMAIL_BODY_LIMIT });
-      await mailer.send({ to: send.to, subject, text: body, ...(html === undefined ? {} : { html }), messageId: messageIdOf(row.id, domain), kind: 'notification' }, { signal });
+      // T-557: the layout of mails/status (made in #prepare, where the update is read); the text part keeps both languages and the links
+      const { html } = send;
+      await mailer.send({ to: send.to, subject, text: body, ...(html === null ? {} : { html }), messageId: messageIdOf(row.id, domain), kind: 'notification' }, { signal });
       return { kind: 'sent' };
     } catch (error) {
       return mailOutcome(error);
@@ -298,7 +297,10 @@ export class StatusMailSender implements StatusHandler {
     }
     const channel: TextChannel = type;
     const texts = found.kind === 'update' ? updateTexts(facts, found.facts, channel) : maintenanceTexts(facts, found.facts, channel);
-    return type === 'email' ? { status: 'send', channel: 'email', to: value, texts } : { status: 'send', channel: 'telegram', chatId: value, text: texts.text };
+    if (type !== 'email') return { status: 'send', channel: 'telegram', chatId: value, text: texts.text };
+    const origin = this.#o.brandOrigin;
+    const html = found.kind === 'update' ? updateMailHtml(facts, found.facts, origin, EMAIL_BODY_LIMIT) : maintenanceMailHtml(facts, found.facts, origin, EMAIL_BODY_LIMIT);
+    return { status: 'send', channel: 'email', to: value, texts, html };
   }
 
   #canSend(type: SubscriberType): boolean {

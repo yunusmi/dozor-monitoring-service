@@ -49,7 +49,7 @@ describe('switching the company', () => {
     const { app } = await renderApp({ width: 1440, path: '/incidents/INC-A', fake: { snapshot: owner } });
     expect((await screen.findByTestId('entity')).textContent).toBe('INC-A');
     fireEvent.change(screen.getByLabelText('Заметка'), { target: { value: 'draft written for company A' } });
-    const choose = await opened('PadelApp');
+    const choose = await opened('Northwind Labs');
     const rec = recordDom();
     choose();
     await waitFor(() => { expect(app.router.state.location.pathname).toBe('/'); });
@@ -58,7 +58,7 @@ describe('switching the company', () => {
     expect(screen.queryByTestId('entity')).toBeNull();
     expect(screen.queryByDisplayValue('draft written for company A')).toBeNull();
     // no rendered state has the new company in the header and the old entity or draft in the page
-    expect(rec.texts.filter((t) => t.includes('PadelApp') && t.includes('INC-A'))).toEqual([]);
+    expect(rec.texts.filter((t) => t.includes('Northwind Labs') && t.includes('INC-A'))).toEqual([]);
   });
 
   it('an admin page of the old company is not rendered even for one frame for the viewer of the new one', async () => {
@@ -69,7 +69,7 @@ describe('switching the company', () => {
     act(() => { app.services.session.select('00000000-0000-4000-8000-0000000000a2', null); });
     await waitFor(() => { expect(app.router.state.location.pathname).toBe('/'); });
     rec.stop();
-    expect(rec.texts.filter((t) => t.includes('Team page') && t.includes('PadelApp'))).toEqual([]);
+    expect(rec.texts.filter((t) => t.includes('Team page') && t.includes('Northwind Labs'))).toEqual([]);
     expect(screen.queryByText('Team page')).toBeNull();
   });
 });
@@ -120,7 +120,7 @@ describe('limited environment scope', () => {
 
   it('opening the page by its address is refused for the limited admin', async () => {
     await renderApp({ width: 1440, path: '/settings/environments', fake: { snapshot: limited } });
-    expect(await screen.findByText('Нет доступа')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Нет доступа' })).toBeTruthy();
   });
 });
 
@@ -292,7 +292,7 @@ describe('sign-in and sign-out cycle', () => {
     cleanup();
     const previous = setErrorSink(() => undefined);
     await renderApp({ width: 1440, path: '/welcome', fake: { error: new Error('down') } });
-    expect(await screen.findByText('Не удалось загрузить данные аккаунта')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Что-то сломалось у нас' })).toBeTruthy();
     expect(screen.queryByText('Нет доступа')).toBeNull();
     setErrorSink(previous);
   });

@@ -1,4 +1,6 @@
 name: Release signed agent
+# agent-vX.Y.Z: the signed bundle, the Linux archives with Node.js (x64, arm64), the public image for linux/amd64 and linux/arm64,
+# the Helm chart and infra/install/agent/agent.sh with this release pinned. Nothing is published before both architectures ran.
 on:
   push:
     tags: ['agent-v*']
@@ -7,46 +9,112 @@ concurrency:
   group: agent-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  publish:
+  build:
     if: github.repository == 'yunusmi/dozor-monitoring-service'
     permissions:
-      contents: write
-      packages: write
-      id-token: write
+      contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - id: version
+        name: Version from the tag
+        run: |
+          version=${GITHUB_REF_NAME#agent-v}
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @dozor/agent build
-      - run: bash infra/agent/ci/tools.sh release
+      - name: Build the agent with the release version
+        run: pnpm --filter @dozor/agent build "--define:DOZOR_AGENT_VERSION=\"$VERSION\""
+      - run: bash infra/agent/ci/tools.sh
       - run: bash infra/agent/ci/chart.sh
-      - name: Build and verify signed files and runtime
+      - name: Build and verify signed files, runtime and Linux archives
         run: |
-          version=${GITHUB_REF_NAME#agent-v}
-          bash infra/agent/ci/package.sh "$version"
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-      - name: Publish image, SBOM, signatures and chart
+          bash infra/agent/ci/package.sh "$VERSION"
+          test "$(docker run --rm --network none --read-only --cap-drop ALL "dozor-agent:$VERSION" --version)" = "$VERSION"
+          bash infra/agent/ci/archive.sh "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The same files on an arm64 machine: the image built natively and the arm64 archive must start and report the version.
+  verify-arm64:
+    needs: build
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+      - run: |
+          set -euo pipefail
+          (cd release && sha256sum --check --ignore-missing SHA256SUMS)
+          docker build --build-arg "VERSION=$VERSION" -t "dozor-agent:$VERSION" -f infra/agent/Dockerfile release
+          test "$(docker run --rm --network none --read-only --cap-drop ALL "dozor-agent:$VERSION" --version)" = "$VERSION"
+          tar -xzf "release/dozor-agent-$VERSION-linux-arm64.tar.gz" -C "$RUNNER_TEMP"
+          test "$("$RUNNER_TEMP/dozor-agent-$VERSION-linux-arm64/dozor-agent" --version)" = "$VERSION"
+
+  publish:
+    needs: [build, verify-arm64]
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+      - run: bash infra/agent/ci/tools.sh release
+      - name: Publish image, SBOM, signatures, chart and the pinned install script
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          (cd release && sha256sum --check SHA256SUMS)
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           repo=ghcr.io/yunusmi/dozor-agent
           bash infra/agent/ci/unused.sh "$VERSION"
+          # The image only copies the signed file onto the multi-arch base: no RUN step, so arm64 needs no emulation.
           docker buildx create --driver docker-container --use
-          docker buildx build --push --sbom=true --provenance=mode=min --metadata-file "$RUNNER_TEMP/meta.json" \
+          docker buildx build --push --platform linux/amd64,linux/arm64 --sbom=true --provenance=mode=min \
+            --metadata-file "$RUNNER_TEMP/meta.json" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             -t "$repo:$VERSION" -f infra/agent/Dockerfile --build-arg "VERSION=$VERSION" release
           digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/meta.json")
           [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          for platform in linux/amd64 linux/arm64; do
+            docker buildx imagetools inspect "$repo@$digest" --format '{{ json .Manifest }}' | jq -e --arg p "$platform" \
+              '[.manifests[] | select((.platform.os + "/" + .platform.architecture) == $p)] | length == 1' >/dev/null
+          done
           docker buildx imagetools inspect "$repo@$digest" --format '{{ json .SBOM }}' | jq -e 'select(. != null and . != {})' > release/sbom.json
           identity="https://github.com/$GITHUB_REPOSITORY/.github/workflows/agent-release.yml@$GITHUB_REF"
           issuer=https://token.actions.githubusercontent.com
@@ -57,7 +125,21 @@ jobs:
           (cd release && sha256sum "$chart" sbom.json image.txt >> SHA256SUMS)
           cosign sign-blob --yes --bundle release/manifest.sigstore.json release/SHA256SUMS
           cosign verify-blob --bundle release/manifest.sigstore.json --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" release/SHA256SUMS
+          # agent.sh pins this release: the version, the image digest, the hash of the final SHA256SUMS (so it is not listed in
+          # it) and the commit of the tag, which --build downloads instead of the movable tag.
+          sums=$(sha256sum release/SHA256SUMS | cut -d ' ' -f 1)
+          [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]
+          sed -e "s/^version=.*/version=$VERSION/" -e "s/^digest=.*/digest=${digest#sha256:}/" -e "s/^sums=.*/sums=$sums/" \
+            -e "s/^commit=.*/commit=$GITHUB_SHA/" infra/install/agent/agent.sh > release/agent.sh
+          grep -qx "commit=$GITHUB_SHA" release/agent.sh
+          grep -qx "version=$VERSION" release/agent.sh
+          grep -qx "digest=${digest#sha256:}" release/agent.sh
+          grep -qx "sums=$sums" release/agent.sh
+          cosign sign-blob --yes --bundle release/agent.sh.sigstore.json release/agent.sh
           helm push "release/$chart" oci://ghcr.io/yunusmi/charts
           helm pull oci://ghcr.io/yunusmi/charts/dozor-agent --version "$VERSION" -d "$RUNNER_TEMP"
           cmp "$RUNNER_TEMP/$chart" "release/$chart"
-          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false --title "Dozor agent $VERSION" --notes "Signed Linux bundle, image digest, SBOM and Helm chart." release/*
+          prerelease=()
+          if [[ $VERSION == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag "${prerelease[@]}" --latest=false --title "Dozor agent $VERSION" \
+            --notes "Signed Linux bundle and archives with Node.js (x64, arm64), multi-arch image digest, SBOM, Helm chart and the pinned agent.sh." release/*

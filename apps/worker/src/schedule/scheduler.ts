@@ -36,6 +36,11 @@ export interface SchedulerOptions {
   readonly tickMs?: number;
   /** Time limit of one claim transaction. Must stay above the broker's publisher confirm timeout (DEFAULT_CONFIRM_TIMEOUT_MS, 5 s). */
   readonly scopeTimeoutMs?: number;
+  /**
+   * The cloud locations of the installation that have a probe (config.ts CLOUD_LOCATIONS, T-546): no run is published for another one
+   * (nobody would take it, the round does not wait for it). Absent: every known region (before T-546).
+   */
+  readonly cloudLocations?: readonly string[];
 }
 
 /** Default claim scope; longer than the broker's confirm timeout, so a blocked broker fails the publish (one warning) before the scope does. */
@@ -107,6 +112,7 @@ export class Scheduler {
   #lastSeedAt = Number.NEGATIVE_INFINITY;
   #brokerDown = false;
   readonly #scopeTimeoutMs: number;
+  readonly #working: ReadonlySet<string> | null;
   #timer: NodeJS.Timeout | null = null;
   #running: Promise<unknown> | null = null;
   #stopped = true;
@@ -128,6 +134,7 @@ export class Scheduler {
     this.#tickMs = options.tickMs ?? 1_000;
     this.#scopeTimeoutMs = options.scopeTimeoutMs ?? DEFAULT_SCOPE_TIMEOUT_MS;
     this.#seedEveryMs = options.seedEveryMs ?? 10_000;
+    this.#working = options.cloudLocations === undefined ? null : new Set(options.cloudLocations);
   }
 
   /** Ticks every `tickMs` until `stop`; a failed tick is logged and the next one tries again. */
@@ -226,6 +233,7 @@ export class Scheduler {
           const envIds = cloudEnvironments(row.env_ids, envs.get(`${row.org_id}/${row.service_id}`) ?? []);
           for (const envId of envIds) {
             for (const location of cloudLocations(row.run_from)) {
+              if (this.#working !== null && !this.#working.has(location)) continue;
               const job: RunJob = {
                 v: 1,
                 key: runKey(row.org_id, row.check_id, envId, location, plan.slotAt),

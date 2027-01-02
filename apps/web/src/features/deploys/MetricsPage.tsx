@@ -116,7 +116,7 @@ export function MetricsView({ source, serviceId }: { source: ServiceOpsSource; s
 export default function MetricsPage() {
   const api = useApi();
   const serviceId = useServiceId();
-  const loadDemo = import.meta.env.DEV && import.meta.env.MODE === 'demo' ? () => import('./fake').then((m) => m.createFakeServiceOpsSource()) : null;
+  const loadDemo = import.meta.env.DOZOR_DEMO_DATA ? () => import('./fake').then((m) => m.createFakeServiceOpsSource()) : null;
   const source = useDemoOrHttp<ServiceOpsSource>(() => createHttpServiceOpsSource(api), loadDemo, [api]);
   return source === null || serviceId === undefined ? null : <MetricsView source={source} serviceId={serviceId} />;
 }

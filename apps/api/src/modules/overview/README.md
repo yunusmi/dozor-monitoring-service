@@ -22,10 +22,14 @@ GET /overview?env= → {as_of, env_id, truncated, services[], open_incidents[], 
   service: the daily histograms are added up per service and bucket in the database, only buckets with answers come back (days, not
   hours: 1 s instead of 16 s on 1000 services, 3000 checks, two environments). The list of services needs no other request; the
   fields are optional in the contract for answers of older servers.
-- **Known cost.** The certificates (`ssl_expiring`, `ssl_days_left`) read the newest raw result with a chain per (SSL check, environment) through
-  `check_results_of_org`; the security-barrier view keeps the ordered LIMIT 1 from reaching the index, so every result of 30 days
-  of each pair is read (T-553 query plan). Days are counted from the earliest `details.chain[*].valid_to` with the core `sslDaysLeft`.
-  The database-side fix is tracked as T-565.
+- **Certificates (T-565).** `ssl_expiring` and `ssl_days_left` come from the newest raw result with a readable chain per (SSL check,
+  environment), read through `check_results_of_org`, and only if it is at most 48 hours old (DECISIONS 2027-01-02): an older one or none
+  makes the days unknown (`null`, not counted). The security-barrier view hands rows up unordered, so an ordered LIMIT 1 over 30 days
+  sorted every result of each pair (135.7 s on 1000 services, T-553 query plan). So `readCertificates` asks the same LIMIT 1 over
+  growing windows (`CERTIFICATE_WINDOWS`: 2 min, 15 min, 2 h, 1 day 1 h, 48 h), and `COALESCE` stops at the first window with a chain.
+  Each window is an index range of `check_results_check_idx` in the chunks its bound leaves. Days are counted from the earliest
+  `details.chain[*].valid_to` with the core `sslDaysLeft`.
 - **Interim parameters** (`params.ts`, open questions): MTTA over 30 days without maintenance incidents (Q-37); certificates expiring
-  within 14 days counted from the last result not older than 30 days; SLO target the strictest of the services shown; agent names
-  hidden from limited members (Q-57); day states per `services/read-params.ts` (Q-33).
+  within 14 days counted from the last result not older than 30 days (`sslResultMaxAgeDays`; the 48 h lookback above is stricter);
+  SLO target the strictest of the services shown; agent names hidden from limited members (Q-57); day states per
+  `services/read-params.ts` (Q-33).

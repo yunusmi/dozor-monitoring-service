@@ -1,5 +1,11 @@
 # Status
 
+## 2027-01-02 day | Production rc11
+- Tag v0.1.0-rc11 at bfe0c8ea (T-546, T-548, T-539, T-557). Prod: backup `dozor-20270102T084929Z.dump`, `environment.rc10` kept, pull/up/smoke ok, no migrations.
+- Public release `releases/bfe0c8ea` (docs + demo with the branded error pages, get copied). All hosts 200, site 404 is branded.
+- In flight: T-553 (review fixes), T-559, T-540 (in review), T-563, T-564. Codex: T-507, T-517 (owner relaunches).
+- Owner-blocked unchanged: T-545 Metrica ID, R2 region, T-542/T-562 GHCR, T-502..T-505 credentials, prod min_locations count for T-560.
+
 ## 2027-01-01 night | Production rc10
 Live v0.1.0-rc10 at e6ec1e95 (owner pushed; Release images 53170396264 passed). Backup dozor-20270101T170749Z.dump first; environment.rc9 kept on the server; pull, up, smoke passed; no migrations. Public release /opt/dozor-public/releases/e6ec1e95 (docs and demo rebuilt, get copied), previous 5cfadfc4 kept.
 In rc10: T-501 full demo + T-532, T-509 dead G4 switches removed, T-541 one Settings item and new README screenshot, T-529 company.io examples, T-534 docs legal links, T-527 status root page, T-543 legal precision, T-544 admin dead code; harness: guard.remoteShellMain (main session may ssh, subagents never).

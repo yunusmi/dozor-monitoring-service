@@ -21,6 +21,7 @@ import { apiModule as overview } from './module.ts';
 
 const USER_HEADER = 'x-test-user';
 const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
 
 @Injectable()
 class HeaderAuthenticator implements Authenticator {
@@ -124,7 +125,8 @@ describe('the overview blocks of A1', () => {
       run_from: ['fra', `agent:${agentId}`],
       min_locations: 1,
     });
-    // The SSL checks the https hosts brought: 9 days left in production, 40 in dev.
+    // The SSL checks the https hosts brought, checked 10 minutes ago: valid_to 9.5 days after the check in production (the worker stored
+    // days_left 9), 40.5 in dev. Counted from valid_to it is still 9 (40) whole days now; counting on from days_left would say 8 (39).
     const ssl = await db.tenant(a.orgId, ({ query, orgId }) => query(`SELECT id::text AS id, env_ids::text[] AS env_ids FROM public.checks WHERE org_id = $1 AND service_id = $2 AND kind = 'ssl'`, [orgId, alpha]));
     expect(ssl.length).toBeGreaterThan(0);
     const results = ssl.flatMap((row) => {
@@ -142,7 +144,7 @@ describe('the overview blocks of A1', () => {
           latencyMs: 50,
           status: null,
           error: null,
-          payload: { details: { days_left: envId === a.envId ? 9 : 40 } },
+          payload: { details: { days_left: envId === a.envId ? 9 : 40, chain: [{ subject: 'CN=example.com', valid_to: new Date(now - 10 * MINUTE + (envId === a.envId ? 9.5 : 40.5) * DAY).toISOString(), days_left: envId === a.envId ? 9 : 40 }] } },
         };
       });
     });
@@ -195,8 +197,8 @@ describe('the overview blocks of A1', () => {
 
   it('T-553 per service: days of the certificate that expires first, usual and slow response times of 7 days; null without data', async () => {
     const answer = await read('/overview');
-    // 9 days left 10 minutes ago in production is 8 whole days now; dev (40) expires later.
-    expect(answer.services[0]).toMatchObject({ name: 'alpha', ssl_days_left: 8 });
+    // valid_to 9.5 days after a check 10 minutes ago: 9 whole days now (the stored days_left counted on would give 8); dev expires later.
+    expect(answer.services[0]).toMatchObject({ name: 'alpha', ssl_days_left: 9 });
     // The days of both environments: four answers of 100 ms (http, production) and one of 50 ms per certificate result.
     const histogram = [0, expiringInProd + certificatesInDev, 4];
     expect(answer.services[0]).toMatchObject({ usual_ms: percentileOf(histogram, 0.5, 100), slow_ms: percentileOf(histogram, 0.95, 100) });
@@ -212,7 +214,7 @@ describe('the overview blocks of A1', () => {
     expect(answer.open_incidents[0]?.cause).toBeNull();
     expect(answer.kpis).toMatchObject({ services_total: 1, open_incidents: 1, mtta: null, ssl_expiring: 0 });
     // T-553: the certificate and the answers of dev only (50 ms), nothing of production.
-    expect(answer.services[0]).toMatchObject({ ssl_days_left: 39, usual_ms: 50, slow_ms: 50 });
+    expect(answer.services[0]).toMatchObject({ ssl_days_left: 40, usual_ms: 50, slow_ms: 50 });
     expect((await call(`/overview?env=${a.envId}`, { user: devOnly })).body.error?.code).toBe('not_found');
   });
 
@@ -224,10 +226,10 @@ describe('the overview blocks of A1', () => {
     // Its root incident is of production, an environment not shown: the cause is not named although beta is visible to the owner.
     expect(answer.open_incidents[0]?.cause).toBeNull();
     expect(answer.kpis).toMatchObject({ mtta: null, ssl_expiring: 0, slo_target: 99.9 });
-    expect(answer.services[0]).toMatchObject({ ssl_days_left: 39, usual_ms: 50, slow_ms: 50 });
+    expect(answer.services[0]).toMatchObject({ ssl_days_left: 40, usual_ms: 50, slow_ms: 50 });
     const prod = await read(`/overview?env=${a.envId}`);
     const histogram = [0, expiringInProd, 4];
-    expect(prod.services.find((s) => s.id === alpha)).toMatchObject({ ssl_days_left: 8, usual_ms: percentileOf(histogram, 0.5, 100), slow_ms: percentileOf(histogram, 0.95, 100) });
+    expect(prod.services.find((s) => s.id === alpha)).toMatchObject({ ssl_days_left: 9, usual_ms: percentileOf(histogram, 0.5, 100), slow_ms: percentileOf(histogram, 0.95, 100) });
   });
 });
 

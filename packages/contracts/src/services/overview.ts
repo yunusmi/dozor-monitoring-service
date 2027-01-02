@@ -65,8 +65,9 @@ export const OverviewService = z.object({
   // T-553 (SV1/SV2). The server always sends the three fields below; they are optional so that an answer of an older server (and the
   // fixtures of clients written against it) stays valid: a client reads a missing one as null.
   /**
-   * Whole days left of the certificate of the service that expires first (SSL checks in the environments shown, the last result not
-   * older than the configured age, counted on to now, rounded down); negative once expired; null without such a result ("Сертификат").
+   * Whole days left of the certificate of the service that expires first (SSL checks in the environments shown, the earliest valid_to of
+   * the chain of the last result not older than the configured age, counted to now and rounded down once); negative once expired; null
+   * without such a result ("Сертификат").
    */
   ssl_days_left: z.int().nullable().optional(),
   /** The usual response time: the median latency of the last USUAL_WINDOW_DAYS UTC days in milliseconds; null without an answer ("обычно"). */

@@ -9,7 +9,7 @@ import { DAY_PARAMS } from '../services/read-params.ts';
 import type { StoredService } from '../services/store.ts';
 import { apiModule } from './module.ts';
 import { OVERVIEW_PARAMS } from './params.ts';
-import { type BannerIncident, daysLeftByService, expiringCount, fit, seesIncident, summaryOf } from './read.ts';
+import { type BannerIncident, type CertificateLook, chainValidTo, daysLeftByService, expiringCount, fit, MAX_CHAIN_READ, seesIncident, summaryOf } from './read.ts';
 import { buildOverview, type OverviewInput, stripOf, stripStart, usualStart } from './shape.ts';
 
 const DAY = 24 * 3600 * 1000;
@@ -34,6 +34,8 @@ function incident(over: Partial<BannerIncident> = {}): BannerIncident {
 }
 
 const figures = (counted: number, failed: number, recent: number): Figures => ({ counted, failed, p95: 120, recent });
+/** A certificate of a service that expires `days` (fractional) after NOW. */
+const cert = (serviceId: string, days: number): CertificateLook => ({ serviceId, validToMs: NOW.getTime() + days * DAY });
 
 function input(over: Partial<OverviewInput> = {}): OverviewInput {
   return {
@@ -53,7 +55,7 @@ function input(over: Partial<OverviewInput> = {}): OverviewInput {
     agentNames: new Map([[A1, 'acme-dc-1']]),
     days: new Map(),
     mtta: 100,
-    certificates: [{ serviceId: S1, at: NOW, daysLeft: 9 }],
+    certificates: [cert(S1, 9.5)],
     latency: new Map([[S1, { usual: 92, slow: 180 }]]),
     sloTarget: 99.9,
     params: OVERVIEW_PARAMS,
@@ -78,26 +80,31 @@ describe('checks of a service', () => {
 });
 
 describe('expiring certificates', () => {
-  it('at most the configured days left as of now, an expired one too; days pass since the look', () => {
+  it('at most the configured whole days left as of now (core sslDaysLeft), an expired one too', () => {
     const days = OVERVIEW_PARAMS.sslExpiringDays;
-    expect(expiringCount([{ serviceId: S1, at: NOW, daysLeft: days }], NOW, days)).toBe(1);
-    expect(expiringCount([{ serviceId: S1, at: NOW, daysLeft: days + 0.01 }], NOW, days)).toBe(0);
-    expect(expiringCount([{ serviceId: S1, at: NOW, daysLeft: -3 }], NOW, days)).toBe(1);
-    // 20 days left a week ago is 13 now
-    expect(expiringCount([{ serviceId: S1, at: new Date(NOW.getTime() - 7 * DAY), daysLeft: 20 }], NOW, days)).toBe(1);
-    expect(expiringCount([{ serviceId: S1, at: new Date(NOW.getTime() - 5 * DAY), daysLeft: 20 }], NOW, days)).toBe(0);
+    expect(expiringCount([cert(S1, days)], NOW, days)).toBe(1);
+    // days + 0.99 is still `days` whole days
+    expect(expiringCount([cert(S1, days + 0.99)], NOW, days)).toBe(1);
+    expect(expiringCount([cert(S1, days + 1)], NOW, days)).toBe(0);
+    expect(expiringCount([cert(S1, -3)], NOW, days)).toBe(1);
   });
 
-  it('per service the certificate that expires first, whole days as of now, negative once expired (T-553)', () => {
-    const looks = [
-      { serviceId: S1, at: new Date(NOW.getTime() - 7 * DAY), daysLeft: 82 },
-      { serviceId: S1, at: NOW, daysLeft: 90 },
-      // 10 days left 2.5 days ago: 7.5 now, said as 7
-      { serviceId: S2, at: new Date(NOW.getTime() - 2.5 * DAY), daysLeft: 10 },
-      { serviceId: DB, at: new Date(NOW.getTime() - 3 * DAY), daysLeft: 2.5 },
-    ];
+  it('per service the certificate that expires first, rounded down once from valid_to; the last day is 0, not -1 (T-553)', () => {
+    const looks = [cert(S1, 75.9), cert(S1, 90), cert(S2, 7.5), cert(DB, -0.5)];
     expect(daysLeftByService(looks, NOW)).toEqual(new Map([[S1, 75], [S2, 7], [DB, -1]]));
+    expect(daysLeftByService([cert(S1, 0.5)], NOW).get(S1)).toBe(0);
     expect(daysLeftByService([], NOW).size).toBe(0);
+  });
+
+  it('valid_to of a stored chain: the earliest readable one; anything else is no reading (T-553)', () => {
+    const at = (days: number): string => new Date(NOW.getTime() + days * DAY).toISOString();
+    expect(chainValidTo([{ valid_to: at(80) }, { valid_to: at(30) }, { valid_to: at(900) }])).toBe(NOW.getTime() + 30 * DAY);
+    expect(chainValidTo([{ valid_to: null }, { valid_to: '2027-01-01' }, { valid_to: '2027-02-30T00:00:00.000Z' }, 'x', null, { valid_to: at(9) }])).toBe(NOW.getTime() + 9 * DAY);
+    expect(chainValidTo([{ valid_to: null }])).toBeNull();
+    expect(chainValidTo({ valid_to: at(9) })).toBeNull();
+    expect(chainValidTo(null)).toBeNull();
+    // only the first MAX_CHAIN_READ entries are read
+    expect(chainValidTo([...Array.from({ length: MAX_CHAIN_READ }, () => ({ valid_to: at(50) })), { valid_to: at(1) }])).toBe(NOW.getTime() + 50 * DAY);
   });
 });
 
@@ -134,7 +141,7 @@ describe('the answer', () => {
     expect(answer.services[0]).toMatchObject({ id: S1, ssl_days_left: 9, usual_ms: 92, slow_ms: 180 });
     expect(answer.services[1]).toMatchObject({ id: S2, ssl_days_left: null, usual_ms: null, slow_ms: null });
     // A certificate or a latency of a service that is not in the answer changes nothing.
-    const other = buildOverview(input({ certificates: [{ serviceId: DB, at: NOW, daysLeft: 1 }], latency: new Map([[DB, { usual: 5, slow: 9 }]]) }));
+    const other = buildOverview(input({ certificates: [cert(DB, 1)], latency: new Map([[DB, { usual: 5, slow: 9 }]]) }));
     expect(other.services.map((s) => [s.ssl_days_left, s.usual_ms, s.slow_ms])).toEqual([[null, null, null], [null, null, null]]);
   });
 

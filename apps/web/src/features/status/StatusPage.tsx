@@ -154,8 +154,9 @@ export function StatusView({ source }: { source: StatusPagesSource }) {
   const page = pages.find((p) => p.id === chosen) ?? pages[0];
 
   let body;
-  if (list.isError && isApiError(list.error, 'forbidden')) body = <ErrorScreen kind="forbidden" />;
-  else if (list.isError) body = <ErrorScreen kind="server" error={list.error} headingLevel={2} onRetry={() => { void list.refetch(); }} />;
+  // a failed refresh keeps the editor and its unpublished edits: the error page is only for a screen that has no data yet
+  if (list.data === undefined && list.isError && isApiError(list.error, 'forbidden')) body = <ErrorScreen kind="forbidden" />;
+  else if (list.data === undefined && list.isError) body = <ErrorScreen kind="server" error={list.error} headingLevel={2} onRetry={() => { void list.refetch(); }} />;
   else if (list.isPending) body = <p role="status" className="status-quiet dz-text-muted">{t('loading')}</p>;
   else if (page === undefined) {
     body = (
@@ -177,7 +178,7 @@ export function StatusView({ source }: { source: StatusPagesSource }) {
         <h1 className="status-title">{t('title')}</h1>
         {/* The API has no draft or unpublished page: what is saved is public. The tag tells whether the editor holds unpublished edits;
             grey either way (nothing here is a problem). */}
-        {page !== undefined && list.isSuccess && <Tag variant={dirty ? 'outline' : 'neutral'} data-testid="status-published">{t(dirty ? 'tagDirty' : 'tagPublished')}</Tag>}
+        {page !== undefined && list.data !== undefined && <Tag variant={dirty ? 'outline' : 'neutral'} data-testid="status-published">{t(dirty ? 'tagDirty' : 'tagPublished')}</Tag>}
         {pages.length > 1 && page !== undefined && (
           <Select aria-label={t('pickPage')} className="status-pick" value={page.id} onChange={(e) => { const id = e.target.value; guard(() => { setChosen(id); setDirty(false); }); }}>
             {pages.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}

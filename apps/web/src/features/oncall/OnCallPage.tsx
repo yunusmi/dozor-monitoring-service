@@ -18,6 +18,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ErrorScreen, ListEmpty, isAbort, isApiError, queryKey, useApi, useFormat, useI18n, useSession } from '../../app/public';
+// not in app/public yet (T-563 owns): the one sink of the errors the UI survives
+import { reportError } from '../../app/report';
 import { Avatar } from './Avatar';
 import { LayerSettingsDialog } from './LayerSettingsDialog';
 import type { SettingsContext } from './layerSettings';
@@ -261,7 +263,9 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
     [row, win.data, vac.data],
   );
   const invalid = core !== null && problemsOf(core).length > 0;
-  // the failure of the computation is kept for the error page: it is a 500 of the interface (ERRORS.md), not of the network
+  // The failure of the computation is kept for the error page: it is a 500 of the interface (ERRORS.md), not of the network.
+  // «Повторить» counts an attempt, so the rows are computed again even when the refetch brings the same data.
+  const [attempt, setAttempt] = useState(0);
   const computed = useMemo((): { rows: ReturnType<typeof computeRows> | null; failure: unknown } => {
     if (core === null || grid === null || invalid) return { rows: null, failure: null };
     try {
@@ -269,8 +273,17 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
     } catch (failure) {
       return { rows: null, failure };
     }
-  }, [core, grid, invalid, win.data?.server]);
+    // `attempt` only forces the recomputation
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [core, grid, invalid, win.data?.server, attempt]);
   const rows = computed.rows;
+  // surfaced once per failure (not swallowed); the ref keeps a strict-mode second run of the effect from reporting it twice
+  const reportedFailure = useRef<unknown>(null);
+  useEffect(() => {
+    if (computed.failure === null || reportedFailure.current === computed.failure) return;
+    reportedFailure.current = computed.failure;
+    reportError(computed.failure);
+  }, [computed.failure]);
 
   // The overrides of the shown days with their ids (the list and its Delete, T-367).
   const shownFrom = grid === null ? 0 : gridFrom(grid);
@@ -479,7 +492,7 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
   else if (grid === null) board = <Banner tone="problem" title={t('invalidTitle')}>{t('invalidText')}</Banner>;
   else if (win.isPending) board = <p role="status" className="oncall-quiet oncall-pad">{t('loading')}</p>;
   else if (invalid) board = <Banner tone="problem" title={t('invalidTitle')}>{t('invalidText')}</Banner>;
-  else if (rows === null) board = <ErrorScreen kind="server" error={computed.failure} headingLevel={2} onRetry={() => { void win.refetch(); }} />;
+  else if (rows === null) board = <ErrorScreen kind="server" error={computed.failure} headingLevel={2} onRetry={() => { setAttempt((n) => n + 1); void win.refetch(); }} />;
   else {
     const days = Array.from({ length: DAYS_SHOWN }, (_, i) => grid.firstDay + i);
     board = (

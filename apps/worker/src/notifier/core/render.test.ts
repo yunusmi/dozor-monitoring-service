@@ -143,6 +143,20 @@ describe('{{check.error}} (T-431)', () => {
     expect(html({ checkError: 'forbidden' })).toBe('Ошибка: доступ запрещён (403): у токена нет прав.');
   });
 
+  it('translates the stable agent update code for a recipient', () => {
+    expect(personErrorText('agent_update_required', 'http', 'ru')).toContain('обновите агента');
+    expect(personErrorText('agent_update_required', 'http', 'en')).toContain('update the agent');
+  });
+
+  it('uses the recipient language for numeric HTTP incidents and template variables', () => {
+    const detail = 'значение 57, ожидалось не больше 50';
+    const message = facts({ title: 'Orders: ' + detail, checkKind: 'http', checkError: detail, locale: 'en' });
+    expect(subjectOf(message)).toContain('Orders: value 57, expected at most 50');
+    expect(builtInText(message)).toContain('Orders: value 57, expected at most 50');
+    expect(templateContext(message)['check.error']).toBe('value 57, expected at most 50');
+    expect(subjectOf({ ...message, locale: 'ru' })).toContain(detail);
+  });
+
   it('a recipient without a language or with another one reads Russian; the context is exactly personErrorText', () => {
     for (const locale of [undefined, null, '', 'EN', 'de', 'ru']) {
       expect(html({ checkError: 'auth_failed', checkKind: 'redis', locale })).toBe('Ошибка: доступ запрещён: проверьте или обновите учётные данные.');

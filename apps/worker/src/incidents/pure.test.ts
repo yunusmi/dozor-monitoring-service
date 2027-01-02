@@ -494,6 +494,8 @@ describe('selected locations of a round', () => {
 
 describe('title', () => {
   it('names the service and the kind, bounded', () => {
+    expect(titleOf({ serviceName: 'Orders', kind: 'http' }, 'значение 57, ожидалось не больше 50')).toBe('Orders: значение 57, ожидалось не больше 50');
+    expect(titleOf({ serviceName: 'Orders', kind: 'http' }, 'private text')).toBe('Orders · http');
     expect(titleOf({ serviceName: 'gateway', kind: 'http' })).toBe('gateway · http');
     expect([...titleOf({ serviceName: 'x'.repeat(400), kind: 'http' })]).toHaveLength(300);
   });

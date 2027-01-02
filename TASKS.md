@@ -280,7 +280,6 @@
 | T-514 | [DZ-09] API: connect a Telegram group without typing a chat id, tests through the shared bot. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | ⬜ TODO |  |  |
 | T-515 | [DZ-10] API: what happens tonight (who is woken, where, who is next) and a test of the whole chain. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | ⬜ TODO |  |  |
 | T-516 | [DZ-11] Web: the new Notifications page (mockup Z1). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | frontend | T-506, T-514, T-515 | ⬜ TODO |  |  |
-| T-517 | [DZ-12] Checks: compare a number of the JSON answer (gte, lte) in HTTP checks. Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | backend |  | 🔍 IN_REVIEW |  |  |
 | T-518 | [DZ-13] Checks: active window (schedule of a check). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | backend | T-517 | ⬜ TODO |  |  |
 | T-519 | [DZ-14] Web: the form Business metric (mockup U4). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | frontend | T-518 | ⬜ TODO |  |  |
 | T-520 | [DZ-15] Checks: kind prometheus (a PromQL query). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | backend | T-518 | ⬜ TODO |  |  |
@@ -306,7 +305,7 @@
 | T-560 | [DZ-30] Part 2 (found during T-546): the API, panel, onboarding, import and Terraform take the installation list of working locations; new checks default to all working locations; saving a check with… | backend | T-546, T-517 | ⬜ TODO |  |  |
 | T-562 | Live verification of the public agent (split from T-548): owner runs gh auth refresh -s read:packages so the registry layers and the former client name can be audited, decides deletions, flips dozor-… | backend | T-548, T-567 | ⛔ BLOCKED |  | owner: read:packages scope, visibility switch, agent release tag |
 | T-565 | Certificate days query reads every 30-day result per pair (found during T-553): add a latest-certificate read model or index so the overview does not scan all results [release blocker: readCertificat… | backend | T-553 | 🟡 IN_PROGRESS |  |  |
-| T-566 | One email subject per incident (found during T-564, owner 2027-01-02): every email of an incident (down, warn, escalation, up) carries the same subject, Инцидент: {place} / Incident: {place}, so Gmai… | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-566 | One email subject per incident (found during T-564, owner 2027-01-02): every email of an incident (down, warn, escalation, up) carries the same subject, Инцидент: {place} / Incident: {place}, so Gmai… | backend |  | 🔍 IN_REVIEW |  |  |
 | T-567 | [DZ-44] Remove the former client name from the code, tests, hints and the public demo. Spec: design_handoffs/dozor-2027-01-02/SMALL.md | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-568 | [DZ-45] Web: team and secrets fit a phone, no panel page is wider than the screen. Spec: design_handoffs/dozor-2027-01-02/SMALL.md | frontend |  | ⬜ TODO |  |  |
 | T-569 | [DZ-46] API: what the incident page and the overview need: the next person, the last similar incident, the affected services, the subscriber count. Spec: design_handoffs/dozor-2027-01-02/INCIDENT.md | backend | T-553 | ⬜ TODO |  |  |
@@ -456,7 +455,7 @@
 |---|---|---|---|---|---|---|
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 
-Closed: 183 — `tasks.mjs render --scope all`
+Closed: 184 — `tasks.mjs render --scope all`
 
 ## Open questions
 

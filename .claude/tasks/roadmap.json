@@ -19552,9 +19552,10 @@
       "deps": [],
       "owns": [
         "apps/api/src/modules/status/**",
-        "packages/contracts/src/status-pages/**"
+        "packages/contracts/src/status-pages/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "public_url = STATUS_PUBLIC_URL + slug, or https on a verified custom domain, null when STATUS_PUBLIC_URL is empty",
         "the address check needs the right to manage status pages and is rate limited",
@@ -19886,9 +19887,23 @@
         "packages/contracts/src/common/check-config.ts",
         "packages/checkers/src/cloud/**",
         "apps/api/src/modules/checks/**",
-        "apps/api/src/modules/agents/**"
+        "apps/api/src/modules/agents/**",
+        "apps/agent/src/agent.test.ts",
+        "apps/agent/src/agent.ts",
+        "apps/worker/src/checks/result.ts",
+        "apps/worker/src/incidents/engine.ts",
+        "apps/worker/src/incidents/pure.test.ts",
+        "apps/worker/src/incidents/store.ts",
+        "apps/worker/src/integration/incidents.integration.ts",
+        "apps/worker/src/notifier/core/render.test.ts",
+        "apps/worker/src/notifier/core/render.ts",
+        "apps/worker/src/results/agent-writer.test.ts",
+        "apps/worker/src/results/agent-writer.ts",
+        "packages/contracts/src/agent-protocol/index.ts",
+        "packages/contracts/src/checks/checks.test.ts",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "gte and lte need json_path and exclude equals",
         "numeric strings pass, NaN, null and empty text are a clear failure",

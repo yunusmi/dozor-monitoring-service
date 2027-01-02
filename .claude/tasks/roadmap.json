@@ -21475,7 +21475,7 @@
         "infra/prod/shared/nginx/dozor.conf",
         "infra/prod/site/error-pages.test.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "docs page ru and en matches infra/agent/README.md",
         "get.dozor.run/agent.sh and /agent serve the files from the release",

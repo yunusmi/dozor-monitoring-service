@@ -557,3 +557,5 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-559 (review 2027-01-02)
 - Open-incidents read runs in every tab on load and on each incident.* event; no poll, so a dead WebSocket never refreshes the card.
 - Initial JS 204447 of 204800 bytes: about 350 bytes left for whatever ships next.
+- T-559 r2: region can be present but empty up to SETTLE_MS 2 s; card briefly disappears when the summary turns single (IncidentCards.tsx:241).
+- T-559 r2: card-error query under incidents re-reads /checks/{id}/results on every incident event while a card is open; add staleTime.

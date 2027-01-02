@@ -21405,7 +21405,7 @@
         "apps/web/src/app/shell/**",
         "apps/web/src/features/incidents/incident.test.tsx"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "a new critical incident shows a card within seconds, one that was open before the page does not",
         "Take it is shown only when the role allows",
@@ -21416,12 +21416,21 @@
         "ru and en, 1280 and 390, keyboard, screen reader",
         "the public demo shows the card"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worktree full gate failed only on the badge test, fixed in 143b66ff; incidents+shell+card 403 tests; build with budget 204445/204800; on main after merge typecheck ok, shell+incidents+states 517/517; check-diff 16 files"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02 APPROVE: card shows the check error, no request storm, grouped_into honest, labelled region, offer hidden in demo",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2027-01-01T21:02:13.568Z"
+      "claimedAt": "2027-01-01T21:02:13.568Z",
+      "verification": {
+        "gate": null,
+        "waived": "full web gate ran in the worktree; its only failure was fixed and covered by targeted runs",
+        "review": "reviewer 2 rounds 2027-01-02 APPROVE: card shows the check error, no request storm, grouped_into honest, labelled region, offer hidden in demo",
+        "skipped": [],
+        "at": "2027-01-02T10:04:47.777Z"
+      }
     },
     {
       "id": "T-560",

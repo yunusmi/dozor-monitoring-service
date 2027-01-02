@@ -273,27 +273,46 @@ export function daysLeftByService(looks: readonly CertificateLook[], now: Date):
 }
 
 /**
+ * Windows (ages back from the database clock, newest first) in which readCertificates looks for the newest certificate of a pair
+ * before it falls back to everything since `since`. Each is about four times the one before, so the window that finds the newest
+ * result of a healthy check (at most an interval old, 30 s to a day, contracts MIN_INTERVAL_S and MAX_INTERVAL_S) holds a few rounds
+ * of it, never 30 days of them; the last one covers a daily check with some delay.
+ */
+export const CERTIFICATE_WINDOWS = ['2 minutes', '15 minutes', '2 hours', '1 day 1 hour'] as const;
+
+/** The newest readable chain of the pair (c, shown_env) in the results from `from` on, null without one. */
+const newestChainFrom = (from: string): string =>
+  `(SELECT x.payload #> '{details,chain}' FROM public.check_results_of_org AS x
+     WHERE x.org_id = c.org_id AND x.check_id = c.id AND x.env_id = shown_env AND x.time >= ${from}
+       AND jsonb_path_exists(x.payload, '$.details.chain[*].valid_to ? (@.type() == "string")')
+     ORDER BY x.time DESC LIMIT 1)`;
+
+/**
  * The last result with a readable certificate chain of every SSL check of the services shown in every environment shown where it runs
- * (the service has the environment, and the own list of the check names it or is null), not older than `since`. Known cost (T-553
- * query plan, tracked as T-565): the security-barrier view keeps the ordered LIMIT 1 from reaching the index.
+ * (the service has the environment, and the own list of the check names it or is null), not older than `since`.
+ *
+ * T-565: the security-barrier view check_results_of_org hands its rows up unordered (even with enable_sort off), so an ORDER BY
+ * time DESC LIMIT 1 through it sorts every result of the range and cannot stop at the first entry of check_results_check_idx
+ * (org_id, check_id, env_id, time DESC); over 30 days that was 135.7 s on 1000 services and 3000 checks (T-553 query plan). So the
+ * range is narrowed instead: the same ordered LIMIT 1 is asked over the windows of CERTIFICATE_WINDOWS, newest first, and last over
+ * everything since `since`. COALESCE evaluates only the arguments it needs, so a pair stops at the first window that has a readable
+ * chain, and that window holds its newest one overall (every window runs up to now and beyond). Each window is an index range of
+ * check_results_check_idx in the chunks that the bound leaves (excluded at startup); only a pair without a readable chain in the last
+ * day reads what the old statement read. OFFSET 0 keeps the subquery from being pulled up, which would evaluate COALESCE twice.
  */
 export async function readCertificates(tenant: Tenant, serviceIds: readonly string[], envIds: readonly string[], since: Date): Promise<CertificateLook[]> {
   if (serviceIds.length === 0 || envIds.length === 0) return [];
+  const windows = CERTIFICATE_WINDOWS.map((_, i) => newestChainFrom(`greatest($4, now() - $${6 + i}::interval)`));
   const rows = await tenant.query(
     `SELECT c.service_id::text AS service_id, r.chain
        FROM public.checks AS c
        CROSS JOIN unnest($3::uuid[]) AS shown_env
-       CROSS JOIN LATERAL (
-         SELECT x.payload #> '{details,chain}' AS chain
-           FROM public.check_results_of_org AS x
-          WHERE x.org_id = c.org_id AND x.check_id = c.id AND x.env_id = shown_env AND x.time >= $4
-            AND jsonb_path_exists(x.payload, '$.details.chain[*].valid_to ? (@.type() == "string")')
-          ORDER BY x.time DESC LIMIT 1
-       ) AS r
+       CROSS JOIN LATERAL (SELECT COALESCE(${[...windows, newestChainFrom('$4')].join(', ')}) AS chain OFFSET 0) AS r
       WHERE c.org_id = $1 AND c.kind = 'ssl' AND c.service_id = ANY ($2::uuid[]) AND (c.env_ids IS NULL OR shown_env = ANY (c.env_ids))
         AND EXISTS (SELECT 1 FROM public.service_envs AS se WHERE se.org_id = c.org_id AND se.service_id = c.service_id AND se.env_id = shown_env)
+        AND r.chain IS NOT NULL
       LIMIT $5`,
-    [tenant.orgId, [...serviceIds], [...envIds], since, MAX_SSL_PAIRS],
+    [tenant.orgId, [...serviceIds], [...envIds], since, MAX_SSL_PAIRS, ...CERTIFICATE_WINDOWS],
   );
   return rows.flatMap((row) => {
     const validToMs = chainValidTo(row['chain']);

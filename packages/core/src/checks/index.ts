@@ -13,6 +13,8 @@ export type {
   HttpCondition,
   HttpEvaluation,
 } from './http.ts';
+export { comparisonText, localizedComparison, isComparison } from './comparison.ts';
+export { needsJsonBounds, missingComparison, UPDATE_AGENT } from './bounds.ts';
 export { evaluateHttpResult, statusMatches, describeStatus, describeValue } from './http.ts';
 export type {
   ThresholdMetric,

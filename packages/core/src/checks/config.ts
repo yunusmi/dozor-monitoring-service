@@ -73,10 +73,19 @@ export function validateHttpExpect(expect: HttpExpect, rules: HttpRules): Valida
   else if (typeof s === 'string') statusOk = /^[1-5]xx$/.test(s);
   else statusOk = Array.isArray(s) && s.length > 0 && s.every(okCode);
   if (!statusOk) issues.push({ key: 'checks.config.expect_status_invalid', params: {} });
+  const numeric = expect.gte !== undefined || expect.lte !== undefined;
+  if (numeric) {
+    if (expect.json_path === undefined) issues.push({ key: 'checks.config.bounds_without_json_path', params: {} });
+    if (expect.equals !== undefined) issues.push({ key: 'checks.config.bounds_with_equals', params: {} });
+    if ((expect.gte !== undefined && (!Number.isFinite(expect.gte) || Math.abs(expect.gte) > 1e15)) || (expect.lte !== undefined && (!Number.isFinite(expect.lte) || Math.abs(expect.lte) > 1e15))
+      || (expect.gte !== undefined && expect.lte !== undefined && expect.gte > expect.lte)) {
+      issues.push({ key: 'checks.config.bounds_invalid', params: {} });
+    }
+  }
   if (expect.json_path !== undefined) {
     if (typeof expect.json_path !== 'string' || parseJsonPath(expect.json_path) === null) {
       issues.push({ key: 'checks.config.json_path_invalid', params: { path: shownPath(expect.json_path) } });
-    } else if (expect.equals === undefined && rules.jsonPathWithoutEquals === 'reject') {
+    } else if (!numeric && expect.equals === undefined && rules.jsonPathWithoutEquals === 'reject') {
       issues.push({ key: 'checks.config.equals_required', params: {} });
     }
   } else if (expect.equals !== undefined) {

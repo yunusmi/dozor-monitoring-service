@@ -41,7 +41,7 @@ export function ServicesView({ source }: { source: ServicesSource }) {
   let body;
   if (envId === null) body = <p className="svc-quiet" role="status">{t('noEnv')}</p>;
   else if (list.isError && isForbidden(list.error)) body = <ErrorScreen kind="forbidden" headingLevel={2} />;
-  else if (list.isError) body = <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void list.refetch(); }} />;
+  else if (list.isError) body = <ErrorScreen kind="server" error={list.error} headingLevel={2} onRetry={() => { void list.refetch(); }} />;
   else if (list.isPending) body = <p className="svc-quiet" role="status" aria-busy="true">{t('loading')}</p>;
   else if (rows.length === 0) body = <ListEmpty kind="services" />;
   else if (shown.length === 0) {

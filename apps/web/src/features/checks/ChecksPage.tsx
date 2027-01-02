@@ -113,7 +113,7 @@ export function AllChecksView({ source }: { source: AllChecksSource }) {
   let body;
   if (envId === null) body = <p className="chk-quiet" role="status">{t('allNoEnvs')}</p>;
   else if (query.isError && isForbidden(query.error)) body = <ErrorScreen kind="forbidden" headingLevel={2} />;
-  else if (query.isError) body = <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void query.refetch(); }} />;
+  else if (query.isError) body = <ErrorScreen kind="server" error={query.error} headingLevel={2} onRetry={() => { void query.refetch(); }} />;
   else if (query.isPending) body = <p className="chk-quiet" role="status" aria-busy="true">{t('allLoading')}</p>;
   else if (rows.length === 0) {
     body = <EmptyState icon={<Pulse size={30} />} titleLevel={2} title={t('allEmptyTitle')} description={t('allEmptyText')} action={<Link to="/services">{t('allEmptyCta')}</Link>} />;

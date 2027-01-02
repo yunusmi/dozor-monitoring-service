@@ -22335,6 +22335,29 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-588",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Profile «Уведомления»: note that nothing reaches the browser once the tab is closed (found during T-559, MESSAGES.md:41)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/profile/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the note is shown next to the desktop alerts switch in ru and en",
+        "it links to phone alerts once T-581 exists"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
     }
   ]
 }

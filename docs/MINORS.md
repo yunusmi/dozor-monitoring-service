@@ -553,3 +553,7 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-553 (review 2027-01-02)
 - read.ts:390 earliest valid_to over the whole chain vs checks/cert.ts:85 leaf only: list and service page can show different days.
 - read.ts:295 LIMIT MAX_SSL_PAIRS without ORDER BY drops certificates silently, truncated stays false.
+
+## T-559 (review 2027-01-02)
+- Open-incidents read runs in every tab on load and on each incident.* event; no poll, so a dead WebSocket never refreshes the card.
+- Initial JS 204447 of 204800 bytes: about 350 bytes left for whatever ships next.

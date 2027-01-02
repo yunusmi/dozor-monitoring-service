@@ -330,6 +330,7 @@
 | T-585 | [DZ-62] Web: domain expiry among the checks, a date by hand. Spec: design_handoffs/dozor-2027-01-02/DOMAIN.md | frontend | T-584, T-554 | ⬜ TODO |  |  |
 | T-586 | [DZ-63] Landing: the phone is alive, with the date and time of the visitor. Spec: design_handoffs/dozor-2027-01-02/PHONE.md | frontend | T-551, T-540 | ⬜ TODO |  |  |
 | T-587 | [DZ-64] External links open in a new tab. Spec: design_handoffs/dozor-2027-01-02/SMALL.md | frontend | T-586 | ⬜ TODO |  |  |
+| T-588 | Profile «Уведомления»: note that nothing reaches the browser once the tab is closed (found during T-559, MESSAGES.md:41) | frontend |  | ⬜ TODO |  |  |
 
 ## Phase 2 — Foundation
 

@@ -21186,7 +21186,7 @@
         "packages/contracts/src/services/**",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "the list needs one request, no request per row",
         "certificate days and usual response time are added to the overview",
@@ -21194,12 +21194,21 @@
         "tenant isolation and environment scope tests",
         "the plan of the query is checked on a large company"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worktree gate GREEN at 92f1e690; after main merge contract 31/31, overview.integration 6/6; EXPLAIN (slot dozor_t553, 1001 services/3001 checks): readUsualLatency 1.3 s from the daily aggregate, no check_results scan; readCertificates 135.7 s raw scan -> T-565 P1 release blocker; main contracts rerun"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02: valid_to days, one statement per read, RLS views with org_id, additive contract; EXPLAIN attached",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2027-01-01T20:11:46.935Z"
+      "claimedAt": "2027-01-01T20:11:46.935Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate green in the worktree; merge brought T-507/T-563 code already gated",
+        "review": "reviewer 2 rounds 2027-01-02: valid_to days, one statement per read, RLS views with org_id, additive contract; EXPLAIN attached",
+        "skipped": [],
+        "at": "2027-01-02T09:50:21.494Z"
+      }
     },
     {
       "id": "T-554",
@@ -21604,8 +21613,8 @@
     {
       "id": "T-565",
       "phase": 1,
-      "priority": "P2",
-      "title": "Certificate days query reads every 30-day result per pair (found during T-553): add a latest-certificate read model or index so the overview does not scan all results",
+      "priority": "P1",
+      "title": "Certificate days query reads every 30-day result per pair (found during T-553): add a latest-certificate read model or index so the overview does not scan all results [release blocker: readCertificates took 135.7 s on 1,001 services / 3,001 checks in the T-553 EXPLAIN]",
       "agent": "backend",
       "model": "sonnet",
       "deps": [

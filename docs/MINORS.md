@@ -549,3 +549,7 @@ Each item: task it came from, where, what. Strike through when done.
 - Private-registry login wording left in infra/install/README.md:15, infra/prod/README.md:558-575, infra/prod/dozor.sh:13-14 (T-542 docs).
 - install.sh:77 swallows the dozor.sh pull login hint: says only Failed at dozor.sh pull.
 - T-563 r2: profile and status editor keep old data after a failed refresh with no sign of it (CheckFormPage tells the user).
+
+## T-553 (review 2027-01-02)
+- read.ts:390 earliest valid_to over the whole chain vs checks/cert.ts:85 leaf only: list and service page can show different days.
+- read.ts:295 LIMIT MAX_SSL_PAIRS without ORDER BY drops certificates silently, truncated stays false.

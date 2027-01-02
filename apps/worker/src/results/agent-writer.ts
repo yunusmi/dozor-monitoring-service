@@ -35,6 +35,8 @@ import { silentLogger } from '../logger.ts';
 import { gridAtOrBefore } from '../schedule/slots.ts';
 import { incidentsChanged, writeResultEvents } from './realtime.ts';
 
+import { missingComparison, UPDATE_AGENT } from '@dozor/core/checks';
+
 export type AgentWriteOutcome =
   | 'written'
   /** The same run (check, environment, agent, at) is stored already. */
@@ -44,7 +46,7 @@ export type AgentWriteOutcome =
   /** Not a check of this agent in this environment (any more), or the agent, check or company is gone: dropped. */
   | 'not_assigned';
 
-const ASSIGNED_SQL = `SELECT c.interval_s FROM agents a
+const ASSIGNED_SQL = `SELECT c.interval_s, c.config FROM agents a
   JOIN checks c ON c.org_id = a.org_id AND c.id = $2
   JOIN service_envs se ON se.org_id = c.org_id AND se.service_id = c.service_id AND se.env_id = $4 AND se.enabled
   JOIN environments e ON e.org_id = se.org_id AND e.id = se.env_id AND e.archived_at IS NULL
@@ -147,7 +149,7 @@ export class AgentResultWriter {
       engine.failed = true;
       throw error;
     }
-    const row = toRow(result, location, roundAt);
+    const row = toRow(result, location, roundAt, assigned['config']);
     let stored: StoredResult;
     try {
       stored = await storeResultOnce(query, orgId, row, new Date(roundAt - RESULT_LOOKBACK_MS), plan);
@@ -189,18 +191,19 @@ export class AgentResultWriter {
 }
 
 /** The row of a result, bounded again to what the table accepts (the API bounds it already; a message is not trusted to). */
-export function toRow(result: AgentResult, location: string, roundAt: number): NewResult {
+export function toRow(result: AgentResult, location: string, roundAt: number, config?: unknown): NewResult {
+  const stale = result.outcome === 'ok' && missingComparison(config, result.payload);
   return {
     time: new Date(result.at),
     checkId: result.check_id,
     envId: result.env_id,
     location,
     roundAt: new Date(roundAt),
-    outcome: result.outcome,
+    outcome: stale ? 'no_data' : result.outcome,
     latencyMs: result.latency_ms,
     status: result.status,
-    error: result.outcome === 'ok' || result.error === null ? null : [...result.error].slice(0, 1000).join(''),
-    payload: payloadOf(result.payload),
+    error: stale ? UPDATE_AGENT : result.outcome === 'ok' || result.error === null ? null : [...result.error].slice(0, 1000).join(''),
+    payload: stale ? { outcome: 'no_data', judges_target: false } : payloadOf(result.payload),
   };
 }
 

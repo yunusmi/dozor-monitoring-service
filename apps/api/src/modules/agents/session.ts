@@ -30,6 +30,7 @@
 // MAX_UNCONFIRMED_BYTES, one message of at most 64 KiB may pass it): beyond that the queue waits for confirms. Their bytes count in
 // the registry like waiting frames, and toward the fair share of the session (updateGlobal, T-318).
 import { randomUUID } from 'node:crypto';
+import { needsJsonBounds, UPDATE_AGENT } from '@dozor/core/checks';
 import { CheckRunNow } from '@dozor/contracts/agent-protocol';
 import type { Logger } from '../../app/index.ts';
 import { type AgentTestOutcome, type AgentTestRequest, answerOf, checkTestText, MAX_TESTS_WAITING, testWaitMs } from './check-test.ts';
@@ -126,6 +127,7 @@ export class AgentSession implements LiveConnection {
   private readonly budget: AgentBudget;
   /** config.sync builds started, and the last one's result (run_now shares a build started after it was asked). */
   private syncsStarted = 0;
+  private jsonBounds: boolean | null = null;
   private lastBuilt: { readonly seq: number; readonly result: BuiltSync | 'too_large' } | null = null;
   private readonly dropped = new Map<string, number>();
   private lastDropLog = 0;
@@ -273,6 +275,12 @@ export class AgentSession implements LiveConnection {
    */
   test(request: AgentTestRequest, signal?: AbortSignal): Promise<AgentTestOutcome> {
     if (this.closed || signal?.aborted === true || this.socket.readyState !== OPEN) return Promise.resolve({ outcome: 'not_connected' });
+    if (request.kind === 'http' && needsJsonBounds(request.config) && this.jsonBounds !== true) {
+      return Promise.resolve({ outcome: 'answer', answer: {
+        ok: false, status: null, latency_ms: null, phases: { dns: null, tcp: null, tls: null, ttfb: null },
+        body_preview: null, assertions: [], error: UPDATE_AGENT,
+      } });
+    }
     if (this.tests.size >= MAX_TESTS_WAITING) return Promise.resolve({ outcome: 'busy' });
     const requestId = randomUUID();
     const text = checkTestText(requestId, request);
@@ -496,6 +504,11 @@ export class AgentSession implements LiveConnection {
         this.enqueue(async () => {
           this.lastSeenWrite = at;
           this.comeBack(await this.deps.store.seen(this.agent, message.version), at);
+          if (this.jsonBounds === null) {
+            this.jsonBounds = message.json_bounds === true;
+            const last = this.lastBuilt?.result;
+            if (last !== 'too_large' && last?.waitingForBounds === true) await this.sync();
+          }
         }, size);
         return;
       case 'heartbeat':
@@ -630,7 +643,7 @@ export class AgentSession implements LiveConnection {
   private async sync(): Promise<BuiltSync | 'gone' | 'too_large'> {
     this.syncsStarted += 1;
     const seq = this.syncsStarted;
-    const built = await this.deps.store.configSync(this.agent);
+    const built = await this.deps.store.configSync(this.agent, this.jsonBounds);
     if (built === null) {
       this.close(AGENT_CLOSE.removed, 'removed');
       return 'gone';

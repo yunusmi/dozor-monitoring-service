@@ -91,12 +91,12 @@ async function register(company: Company, envIds: string[], name = 'dc-1') {
   return CreatedAgent.parse(answer.body);
 }
 
-async function agentCheck(company: Company, agentIds: string[], envId: string, name: string): Promise<string> {
+async function agentCheck(company: Company, agentIds: string[], envId: string, name: string, numeric = false): Promise<string> {
   return db.tenant(company.orgId, async ({ models, transaction, orgId }) => {
     const service = await models.Service.create({ orgId, name, type: 'postgres' }, { transaction });
     await models.ServiceEnv.create({ orgId, serviceId: service.id, envId, baseUrl: null, addressVia: 'agent' }, { transaction });
     const check = await models.Check.create(
-      { orgId, serviceId: service.id, kind: 'tcp', config: { host: 'db.internal', port: 5432 }, runFrom: agentIds.map((id) => `agent:${id}`), intervalS: 30, timeoutMs: 5000 },
+      { orgId, serviceId: service.id, kind: numeric ? 'http' : 'tcp', config: numeric ? { method: 'GET', path: '/', expect: { status: 200, json_path: '$.n', gte: 0 } } : { host: 'db.internal', port: 5432 }, runFrom: agentIds.map((id) => `agent:${id}`), intervalS: 30, timeoutMs: 5000 },
       { transaction },
     );
     return check.id;
@@ -219,6 +219,37 @@ describe('the gateway', () => {
     const row = await db.tenant(a.orgId, ({ models, transaction }) => models.Agent.findOne({ where: { id: mine.agent.id }, transaction }));
     expect(row?.status).toBe('online');
     client.socket.close();
+  });
+
+  it('withholds bounds until hello, reports no_data on legacy agents and rejects buffered success', async () => {
+    const created = await register(a, [a.envId], 'bounds');
+    const id = await agentCheck(a, [created.agent.id], a.envId, `bounds-${randomUUID().slice(0, 6)}`, true);
+    for (const capable of [false, true]) {
+      const client = await connect(created.token);
+      try {
+        await waitFor(() => client.messages.length > 0);
+        expect(client.messages[0]).toMatchObject({ type: 'config.sync', checks: [] });
+        const hello = { type: 'hello', version: '0.0.0', hostname: 'h', networks: [] };
+        client.socket.send(JSON.stringify(capable ? { ...hello, json_bounds: true } : hello));
+        if (capable) {
+          await waitFor(() => client.messages.length > 1);
+          expect(client.messages[1]).toMatchObject({ checks: [{ id, config: { expect: { gte: 0 } } }] });
+        } else {
+          const pongs: unknown[] = [];
+          client.socket.on('pong', (data) => pongs.push(data));
+          client.socket.send(JSON.stringify({ type: 'result', check_id: id, env_id: a.envId, ok: true, latency_ms: 5, error: null,
+            payload: { outcome: 'ok', at: new Date(Date.now() - 1000).toISOString() } }));
+          client.socket.ping(Buffer.from([0, 0, 0, 7]));
+          await waitFor(() => pongs.length === 1);
+          const stored = await results(a, id);
+          expect(stored).toHaveLength(2);
+          for (const row of stored) expect(row).toMatchObject({ outcome: 'no_data', error: 'Нет данных: обновите агента для сравнения чисел в JSON.' });
+        }
+      } finally {
+        client.socket.close();
+        await client.closed;
+      }
+    }
   });
 
   it('a result is stored once (de-duplicated on check, environment, agent and at) with the engine in its transaction; the pong follows the storage', async () => {

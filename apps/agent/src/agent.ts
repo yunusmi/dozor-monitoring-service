@@ -164,7 +164,7 @@ export class Agent {
     const networks = (this.deps.networks ?? localNetworks)();
     // discovery starts after the first connection (once per process)
     setImmediate(() => this.afterOpen());
-    return { type: 'hello', version: AGENT_VERSION, hostname: this.settings.name, networks: [...networks].slice(0, 100) };
+    return { type: 'hello', json_bounds: true, version: AGENT_VERSION, hostname: this.settings.name, networks: [...networks].slice(0, 100) };
   }
 
   private message(message: ServerMessage): void {

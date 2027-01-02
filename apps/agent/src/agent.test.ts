@@ -308,7 +308,7 @@ describe('agent', () => {
       discoveryProbe: (address, port) => (probed.push(`${address}:${port}`), Promise.resolve(address === '10.0.4.1' && port === 5432)),
     });
     await g.waitFor(() => g.last().messages.some((m) => (m as { type: string }).type === 'discover.result'));
-    expect(g.last().messages[0]).toMatchObject({ type: 'hello' });
+    expect(g.last().messages[0]).toMatchObject({ type: 'hello', json_bounds: true });
     expect(g.last().messages.find((m) => (m as { type: string }).type === 'discover.result')).toEqual({ type: 'discover.result', items: [{ kind: 'postgres', host: '10.0.4.1', port: 5432 }] });
     // 192.168.0.0/30 is not in DOZOR_ALLOW_CIDRS: never touched
     expect(probed.some((p) => p.startsWith('192.168.'))).toBe(false);

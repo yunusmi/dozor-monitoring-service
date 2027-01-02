@@ -19911,7 +19911,7 @@
         "packages/contracts/src/checks/checks.test.ts",
         "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "gte and lte need json_path and exclude equals",
         "numeric strings pass, NaN, null and empty text are a clear failure",
@@ -19919,12 +19919,21 @@
         "an agent older than this feature never answers ok for such a check: no_data with a text to update the agent",
         "the incident says the value and the expectation in words"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "executor: core 1256, contracts 467, checkers 3270, API 2094, agent 143, worker 45, integration 44 (agents+incidents); reviewer: core, contracts 470, worker 173, api agents 281, agent 43; main contracts 470 after merge"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02 APPROVE: no Hello field, support from hello.version >= 0.1.1, agent_update_required code, trimmed new-agent ok kept",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2027-01-01T16:19:55.522Z"
+      "claimedAt": "2027-01-01T16:19:55.522Z",
+      "verification": {
+        "gate": null,
+        "waived": "targeted and integration suites green; full gate with the rc13 batch",
+        "review": "reviewer 2 rounds 2027-01-02 APPROVE: no Hello field, support from hello.version >= 0.1.1, agent_update_required code, trimmed new-agent ok kept",
+        "skipped": [],
+        "at": "2027-01-02T10:34:27.821Z"
+      }
     },
     {
       "id": "T-518",
@@ -21668,7 +21677,7 @@
         "packages/core/src/notify/**",
         "apps/worker/src/notifier/email/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "down, warn, escalation and up emails of one incident have an identical subject in ru and en",
         "the status is in the preheader, label and heading",

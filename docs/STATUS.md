@@ -1,10 +1,11 @@
 # Status
 
-## 2027-01-02 late afternoon | Production rc14, images clean of the former name
+## 2027-01-02 late afternoon | Production rc14 and rc15, images clean of the former name
 - rc14 (9eb6e26e): T-567. Backup `dozor-20270102T111008Z.dump`, `environment.rc13` kept, no infra/site/migration changes. Smoke green.
 - Public release `releases/9eb6e26e`: the rc12 release with the rebuilt demo (T-567 demo data); get.dozor.run keeps agent.sh 0.1.1.
 - Image audit of all six rc14 images on the server: no former-name hits in files, history or config; no prod IP; secret-like hits are the node binary and a test fixture in migrate (/repo). Next (owner's yes): delete rc10-rc13 versions, then flip the packages to Public (T-542), then T-562.
-- T-565: review fixes done (48 h cap, EXPLAIN 104.9 s -> 52.7 ms on realistic data, fallback tests); review round 2 running.
+- rc15 (c3cfa3f5): T-565 verified (review r2 APPROVE): certificate days look back at most 48 h; EXPLAIN 104.9 s -> 52.7 ms warm / 1.7 s cold on realistic data. Backup `dozor-20270102T112414Z.dump`, `environment.rc14` kept, smoke green, no api errors after start.
+- T-589 (in review until CI proves it): the "Agent and recovery checks" job was red because its shallow checkout lacks the revision that infra/install/bundle.mjs archives; the job now fetches full history.
 
 ## 2027-01-02 afternoon | Production rc12 and rc13, agent 0.1.1
 - rc12 (e38dfa8a): T-540, T-563, T-559, T-564, T-507, T-553, T-561. Backup `dozor-20270102T101459Z.dump`. Dozor nginx files were replaced after `nginx -t` in a throwaway container, then nginx reloaded. Public release `releases/e38dfa8a` with docs, demo and get + agent.sh.

@@ -1,5 +1,5 @@
 // The answer of GET /overview from what read.ts and the figures of the services module read. Pure: tested without a database.
-import { MAX_OVERVIEW_AGENTS, MAX_OVERVIEW_INCIDENTS, MAX_OVERVIEW_REGIONS, OVERVIEW_DAYS, type Overview } from '@dozor/contracts/services';
+import { MAX_OVERVIEW_AGENTS, MAX_OVERVIEW_INCIDENTS, MAX_OVERVIEW_REGIONS, OVERVIEW_DAYS, type Overview, USUAL_WINDOW_DAYS } from '@dozor/contracts/services';
 import { SERVICE_TYPES } from '@dozor/contracts/common';
 import { objectView, type Subject } from '@dozor/core/config';
 import type { z } from 'zod';
@@ -9,7 +9,7 @@ import { type Figures, stateOf, uptimeOf } from '../services/overview.ts';
 import type { DayParams } from '../services/read-params.ts';
 import type { StoredService } from '../services/store.ts';
 import type { OverviewParams } from './params.ts';
-import { type BannerIncident, type CertificateLook, type CheckSummary, expiringCount, type RootIncident } from './read.ts';
+import { type BannerIncident, type CertificateLook, type CheckSummary, daysLeftByService, expiringCount, type RootIncident, type UsualLatency } from './read.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -22,6 +22,9 @@ function serviceTypeOf(type: string): (typeof SERVICE_TYPES)[number] {
 
 /** The first UTC day of the strips: OVERVIEW_DAYS days, the last one today. */
 export const stripStart = (now: Date): Date => new Date(Math.floor(now.getTime() / DAY_MS) * DAY_MS - (OVERVIEW_DAYS - 1) * DAY_MS);
+
+/** The first UTC day of the usual response time: USUAL_WINDOW_DAYS days, the last one today. */
+export const usualStart = (now: Date): Date => new Date(Math.floor(now.getTime() / DAY_MS) * DAY_MS - (USUAL_WINDOW_DAYS - 1) * DAY_MS);
 
 /** One state per UTC day, oldest first, the last one today (core classification, DayParams). */
 export function stripOf(counts: readonly DayCount[], now: Date, params: DayParams): ('none' | 'up' | 'degraded' | 'down')[] {
@@ -53,6 +56,8 @@ export interface OverviewInput {
   readonly days: ReadonlyMap<string, readonly DayCount[]>;
   readonly mtta: number | null;
   readonly certificates: readonly CertificateLook[];
+  /** Usual and slow response times per service (USUAL_WINDOW_DAYS). */
+  readonly latency: ReadonlyMap<string, UsualLatency>;
   readonly sloTarget: number | null;
   readonly params: OverviewParams;
   readonly dayParams: DayParams;
@@ -74,6 +79,7 @@ export function buildOverview(input: OverviewInput): z.input<typeof Overview> {
   const services = input.services.slice(0, input.maxServices);
   const states = services.map((s) => stateOf(s.id, input.incidents, input.figures.get(s.id)));
   const namesShown = input.subject.envScope === null || input.params.agentNamesForLimited;
+  const daysLeft = daysLeftByService(input.certificates, input.now);
   let counted = 0;
   let failed = 0;
   let checks = 0;
@@ -109,6 +115,9 @@ export function buildOverview(input: OverviewInput): z.input<typeof Overview> {
           })
           .slice(0, MAX_OVERVIEW_AGENTS),
         days: stripOf(input.days.get(s.id) ?? [], input.now, input.dayParams),
+        ssl_days_left: daysLeft.get(s.id) ?? null,
+        usual_ms: input.latency.get(s.id)?.usual ?? null,
+        slow_ms: input.latency.get(s.id)?.slow ?? null,
       };
     }),
     open_incidents: input.incidents.slice(0, MAX_OVERVIEW_INCIDENTS).map((i) => ({

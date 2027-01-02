@@ -170,7 +170,7 @@ export function OverviewView({ source, notices, now }: { source: OverviewSource;
 
   let body;
   if (data === undefined && query.isError && isApiError(query.error, 'forbidden')) body = <ErrorScreen kind="forbidden" />;
-  else if (data === undefined && query.isError) body = <ErrorScreen kind="server" headingLevel={2} onRetry={retry} />;
+  else if (data === undefined && query.isError) body = <ErrorScreen kind="server" error={query.error} headingLevel={2} onRetry={retry} />;
   else if (data === undefined) body = <p role="status" className="overview-quiet dz-text-muted">{t('loading')}</p>;
   else {
     const k = data.kpis;

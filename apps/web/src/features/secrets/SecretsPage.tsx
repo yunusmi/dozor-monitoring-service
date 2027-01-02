@@ -70,7 +70,7 @@ export function SecretsView({ source }: { source: SecretsSource }) {
 
   let body;
   if (list.isError && isApiError(list.error, 'forbidden')) body = <ErrorScreen kind="forbidden" />;
-  else if (list.isError) body = <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void list.refetch(); }} />;
+  else if (list.isError) body = <ErrorScreen kind="server" error={list.error} headingLevel={2} onRetry={() => { void list.refetch(); }} />;
   else if (list.isPending) body = <p role="status" className="secrets-quiet dz-text-muted">{t('loading')}</p>;
   else if (rows.length === 0) {
     body = (

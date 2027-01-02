@@ -246,9 +246,15 @@ describe('live connection wired to the session', () => {
 describe('sign-in and sign-out cycle', () => {
   const unauthenticated = (): Promise<Response> =>
     Promise.resolve(new Response(JSON.stringify({ error: { code: 'unauthenticated', message: 'no session' } }), { status: 401, headers: { 'Content-Type': 'application/json' } }));
+  // The shell's own read of the open incidents (T-559 incident card, at start) is answered, so that the 401 comes from the call the
+  // test makes, after it has put data in the cache; a 401 of that read itself signs out the same way.
+  const unauthenticatedButShell: typeof fetch = (input) =>
+    String(input instanceof Request ? input.url : input).includes('status=triggered')
+      ? Promise.resolve(new Response(JSON.stringify({ items: [], next_cursor: null }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      : unauthenticated();
 
   it('a 401 from any API call signs out once, clears the cache and lands on sign-in with the return address; signing in goes back; signing out clears again', async () => {
-    const { app, fake } = await renderApp({ width: 1440, path: '/incidents', fake: { snapshot: owner }, boot: { fetch: () => unauthenticated() } });
+    const { app, fake } = await renderApp({ width: 1440, path: '/incidents', fake: { snapshot: owner }, boot: { fetch: unauthenticatedButShell } });
     expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Инциденты');
     app.queryClient.setQueryData(['dozor', '00000000-0000-4000-8000-0000000000a1', 'all', 'incidents'], { secret: 1 });
     await act(async () => { await app.services.api.request({ path: '/incidents', parse: (r) => r }).catch(() => undefined); });

@@ -200,8 +200,8 @@ export function SecurityView({ source }: { readonly source: AuthSource }) {
   }
 
   if (meQuery.isError) {
-    const kind = meQuery.error instanceof Error && meQuery.error.name === 'NetworkError' ? 'offline' : 'server';
-    return <ErrorScreen kind={kind} onRetry={() => { void meQuery.refetch(); }} />;
+    // the page follows the failure: no network, a 502-504, a 429 or a 500 (ERRORS.md)
+    return <ErrorScreen kind="server" error={meQuery.error} onRetry={() => { void meQuery.refetch(); }} />;
   }
 
   return (

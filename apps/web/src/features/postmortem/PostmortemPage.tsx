@@ -242,7 +242,7 @@ export function PostmortemView({ source, incidentId }: { source: PostmortemSourc
   if (fatal !== null) {
     if (notFoundLike(fatal)) return <ErrorScreen kind="notFound" entity="incident" backTo="/incidents" />;
     if (forbiddenLike(fatal)) return <ErrorScreen kind="forbidden" />;
-    return <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void ctxQ.refetch(); void pmQ.refetch(); }} />;
+    return <ErrorScreen kind="server" error={fatal} headingLevel={2} onRetry={() => { void ctxQ.refetch(); void pmQ.refetch(); }} />;
   }
   if (ctx === undefined || pmQ.isPending) return <p role="status" className="pm-quiet pm-loading">{t('loading')}</p>;
 

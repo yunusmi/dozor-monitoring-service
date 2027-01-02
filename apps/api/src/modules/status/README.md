@@ -3,6 +3,7 @@
 | Endpoint | Who | What |
 |---|---|---|
 | `GET /api/v1/status-pages` | `status_page.view` | pages, newest first (keyset by created_at, id), each with its components and `domain_challenge` (`StatusPageView`) |
+| `GET /api/v1/status-pages/availability?slug=...` | `status_page.manage` | `{ available }` only, 60 requests per company per minute per process. Does not reserve the slug. |
 | `POST /api/v1/status-pages` | `status_page.manage` (engineer; `custom_domain` admin) | create with components (array order = display order) |
 | `PATCH /api/v1/status-pages/{id}` | same | change; `components` replaces the list |
 | `POST /api/v1/status-pages/{id}/verify-domain` | `status_page.domain` (admin) | looks for the TXT proof now |

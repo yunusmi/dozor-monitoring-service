@@ -21393,7 +21393,8 @@
       "model": "sonnet",
       "deps": [],
       "owns": [
-        "apps/web/src/app/shell/**"
+        "apps/web/src/app/shell/**",
+        "apps/web/src/features/incidents/incident.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

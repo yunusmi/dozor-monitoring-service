@@ -21526,19 +21526,28 @@
         "packages/mailer/src/mailer/**",
         "apps/worker/src/notifier/email/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "down mail gets a stable Message-ID per incident",
         "up mail references it",
         "test asserts headers",
         "tenant templates unaffected"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "gate GREEN in worktree (--skip-native); mailer 838/838, notifier 711/711; reviewer rerun email.test 35 + mailer 277; check-diff 7 files"
+      ],
+      "review": "reviewer APPROVE 2027-01-02: headers, CR/LF, retries, dedup ok; minors in MINORS.md",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2027-01-02T08:46:36.899Z"
+      "claimedAt": "2027-01-02T08:46:36.899Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate ran green in the worktree at 45f71365; merge brought only docs",
+        "review": "reviewer APPROVE 2027-01-02: headers, CR/LF, retries, dedup ok; minors in MINORS.md",
+        "skipped": [],
+        "at": "2027-01-02T09:08:18.077Z"
+      }
     },
     {
       "id": "T-565",

@@ -21405,7 +21405,7 @@
         "apps/web/src/app/shell/**",
         "apps/web/src/features/incidents/incident.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "a new critical incident shows a card within seconds, one that was open before the page does not",
         "Take it is shown only when the role allows",

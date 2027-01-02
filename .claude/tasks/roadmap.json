@@ -21758,7 +21758,8 @@
         "packages/contracts/src/review.test.ts",
         "packages/contracts/src/round4.test.ts",
         "scripts/ci/name-guard.mjs",
-        ".github/workflows/ci.yml"
+        ".github/workflows/ci.yml",
+        "scripts/ci/name-guard.test.mjs"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

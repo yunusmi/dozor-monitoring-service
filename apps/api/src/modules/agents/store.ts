@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { CHECK_KINDS } from '@dozor/contracts/common';
 import { AgentCheck, MAX_AGENT_CHECKS } from '@dozor/contracts/agent-protocol';
 import { MAX_AGENT_RESULT_PAYLOAD_BYTES } from '@dozor/contracts/agents';
-import { missingComparison, needsJsonBounds, nextRunAt, UPDATE_AGENT } from '@dozor/core/checks';
+import { missingComparison, needsJsonBounds, nextRunAt, updateAgentPayload, UPDATE_AGENT } from '@dozor/core/checks';
 import { parseToken, verifyToken } from '@dozor/crypto/tokens';
 import { findAgentByHash, type JsonObject } from '@dozor/database/models/core';
 import { insertResults } from '@dozor/database/models/ops';
@@ -236,14 +236,14 @@ export class AgentStore {
         // Outside a round, like an offline agent. A resync or run-now must not flood the history.
         await query(
           `INSERT INTO check_results_of_org (time, org_id, check_id, env_id, location, round_at, outcome, error, payload)
-           SELECT statement_timestamp(), $1, c.id, se.env_id, $2, NULL, 'no_data', $4, '{"outcome":"no_data","judges_target":false}'::jsonb
+           SELECT statement_timestamp(), $1, c.id, se.env_id, $2, NULL, 'no_data', $4, $6::jsonb
              FROM checks c JOIN service_envs se ON se.org_id = c.org_id AND se.service_id = c.service_id AND se.enabled
              JOIN environments e ON e.org_id = se.org_id AND e.id = se.env_id AND e.archived_at IS NULL
             WHERE c.org_id = $1 AND c.id = ANY ($5::uuid[]) AND $2 = ANY (c.run_from) AND se.env_id = ANY ($3::uuid[])
               AND (c.env_ids IS NULL OR se.env_id = ANY (c.env_ids))
               AND NOT EXISTS (SELECT 1 FROM check_results_of_org r WHERE r.check_id = c.id AND r.env_id = se.env_id
                 AND r.location = $2 AND r.time >= statement_timestamp() - c.interval_s * interval '1 second')`,
-          [agent.orgId, agentLocation(agent.agentId), envIds, UPDATE_AGENT, [...new Set([...blocked].map((r) => str(r['id'])))]],
+          [agent.orgId, agentLocation(agent.agentId), envIds, UPDATE_AGENT, [...new Set([...blocked].map((r) => str(r['id'])))], JSON.stringify(updateAgentPayload())],
         );
       }
       const built = buildConfigSync(
@@ -305,7 +305,7 @@ export class AgentStore {
           latencyMs: result.latencyMs,
           status: result.status,
           error: stale ? UPDATE_AGENT : result.error,
-          payload: stale ? { outcome: 'no_data', judges_target: false } : payloadOf(message.payload, droppedKeys, result.atFromAgent),
+          payload: stale ? updateAgentPayload() : payloadOf(message.payload, droppedKeys, result.atFromAgent),
         },
       ]);
       if (extra) return 'extra_run';

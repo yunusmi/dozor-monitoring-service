@@ -1,6 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { comparisonText, localizedComparison, missingComparison } from './index.ts';
+import { comparisonText, localizedComparison, missingComparison, supportsJsonBounds } from './index.ts';
+
+test('numeric comparisons start at the first capable stable agent', () => {
+  for (const v of ['0.0.0', '0.1.0', '0.1.0+source', '0.1.1-rc.2', '1.0', '1.0.0-01', '01.2.3', 'unknown']) {
+    assert.equal(supportsJsonBounds(v), false, v);
+  }
+  for (const v of ['0.1.1', '0.1.1+source', '0.1.10', '0.2.0-rc.1', '1.0.0']) assert.equal(supportsJsonBounds(v), true, v);
+});
 
 test('buffered successes must prove the current comparison', () => {
   const config = { expect: { gte: 0 } };

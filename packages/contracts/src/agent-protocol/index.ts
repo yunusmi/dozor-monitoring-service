@@ -119,7 +119,6 @@ export type ServerToAgent = z.infer<typeof ServerToAgent>;
 
 export const Hello = z.strictObject({
   type: z.literal('hello'),
-  json_bounds: z.boolean().optional(),
   version: text(64, 1),
   hostname: text(253, 1),
   /** Networks the agent sees (CIDR), for discovery and "which agent can reach this host". */

@@ -1395,9 +1395,9 @@ describe('check.test of a draft (T-410)', () => {
     const { socket, session } = start(fakeStore([]));
     await session.idle();
     const draft = { ...TEST, kind: 'http', config: { method: 'GET', path: '/', expect: { status: 200, json_path: '$.n', lte: 0 } } };
-    expect(await session.test(draft)).toMatchObject({ outcome: 'answer', answer: { ok: false, error: 'Нет данных: обновите агента для сравнения чисел в JSON.' } });
+    expect(await session.test(draft)).toMatchObject({ outcome: 'answer', answer: { ok: false, error: 'agent_update_required' } });
     expect(sentTests(socket)).toEqual([]);
-    socket.emit('message', Buffer.from(JSON.stringify({ type: 'hello', version: '0.0.0', hostname: 'h', networks: [], json_bounds: true })), false);
+    socket.emit('message', Buffer.from(JSON.stringify({ type: 'hello', version: '0.1.1+source', hostname: 'h', networks: [] })), false);
     await session.idle();
     const pending = session.test(draft);
     const [sent] = sentTests(socket);

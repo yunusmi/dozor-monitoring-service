@@ -229,21 +229,26 @@ describe('the gateway', () => {
       try {
         await waitFor(() => client.messages.length > 0);
         expect(client.messages[0]).toMatchObject({ type: 'config.sync', checks: [] });
-        const hello = { type: 'hello', version: '0.0.0', hostname: 'h', networks: [] };
-        client.socket.send(JSON.stringify(capable ? { ...hello, json_bounds: true } : hello));
+        const hello = { type: 'hello', version: capable ? '0.1.1' : '0.1.0', hostname: 'h', networks: [] };
+        client.socket.send(JSON.stringify(hello));
         if (capable) {
           await waitFor(() => client.messages.length > 1);
           expect(client.messages[1]).toMatchObject({ checks: [{ id, config: { expect: { gte: 0 } } }] });
+        }
+        const pongs: unknown[] = [];
+        client.socket.on('pong', (data) => pongs.push(data));
+        client.socket.send(JSON.stringify({ type: 'result', check_id: id, env_id: a.envId, ok: true, latency_ms: 5, error: null,
+          payload: { outcome: 'ok', details_dropped: true, ...(capable ? {} : { bounds_supported: true }), at: new Date(Date.now() - (capable ? 1000 : 35_000)).toISOString() } }));
+        client.socket.ping(Buffer.from([0, 0, 0, 7]));
+        await waitFor(() => pongs.length === 1);
+        const stored = await results(a, id);
+        if (capable) {
+          expect(stored.filter((row) => row['outcome'] === 'ok')).toHaveLength(1);
         } else {
-          const pongs: unknown[] = [];
-          client.socket.on('pong', (data) => pongs.push(data));
-          client.socket.send(JSON.stringify({ type: 'result', check_id: id, env_id: a.envId, ok: true, latency_ms: 5, error: null,
-            payload: { outcome: 'ok', at: new Date(Date.now() - 1000).toISOString() } }));
-          client.socket.ping(Buffer.from([0, 0, 0, 7]));
-          await waitFor(() => pongs.length === 1);
-          const stored = await results(a, id);
           expect(stored).toHaveLength(2);
-          for (const row of stored) expect(row).toMatchObject({ outcome: 'no_data', error: 'Нет данных: обновите агента для сравнения чисел в JSON.' });
+          for (const row of stored) expect(row).toMatchObject({
+            outcome: 'no_data', error: 'agent_update_required', payload: { subject: 'agent', code: 'agent_update_required', judges_target: false },
+          });
         }
       } finally {
         client.socket.close();

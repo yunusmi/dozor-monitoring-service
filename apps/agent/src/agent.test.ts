@@ -308,7 +308,9 @@ describe('agent', () => {
       discoveryProbe: (address, port) => (probed.push(`${address}:${port}`), Promise.resolve(address === '10.0.4.1' && port === 5432)),
     });
     await g.waitFor(() => g.last().messages.some((m) => (m as { type: string }).type === 'discover.result'));
-    expect(g.last().messages[0]).toMatchObject({ type: 'hello', json_bounds: true });
+    // Older servers validate hello as a strict object. Even one extra key breaks reconnects.
+    expect(Object.keys(g.last().messages[0] as object).sort()).toEqual(['hostname', 'networks', 'type', 'version']);
+    expect(g.last().messages[0]).toMatchObject({ type: 'hello', version: '0.0.0' });
     expect(g.last().messages.find((m) => (m as { type: string }).type === 'discover.result')).toEqual({ type: 'discover.result', items: [{ kind: 'postgres', host: '10.0.4.1', port: 5432 }] });
     // 192.168.0.0/30 is not in DOZOR_ALLOW_CIDRS: never touched
     expect(probed.some((p) => p.startsWith('192.168.'))).toBe(false);

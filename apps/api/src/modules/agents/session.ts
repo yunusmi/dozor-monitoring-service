@@ -30,7 +30,7 @@
 // MAX_UNCONFIRMED_BYTES, one message of at most 64 KiB may pass it): beyond that the queue waits for confirms. Their bytes count in
 // the registry like waiting frames, and toward the fair share of the session (updateGlobal, T-318).
 import { randomUUID } from 'node:crypto';
-import { needsJsonBounds, UPDATE_AGENT } from '@dozor/core/checks';
+import { needsJsonBounds, supportsJsonBounds, UPDATE_AGENT } from '@dozor/core/checks';
 import { CheckRunNow } from '@dozor/contracts/agent-protocol';
 import type { Logger } from '../../app/index.ts';
 import { type AgentTestOutcome, type AgentTestRequest, answerOf, checkTestText, MAX_TESTS_WAITING, testWaitMs } from './check-test.ts';
@@ -487,12 +487,17 @@ export class AgentSession implements LiveConnection {
       case 'result':
         this.enqueue(async () => {
           const sink = this.deps.results;
+          // Overwrite the reserved flag even if an old client supplied it. Both writers see the same evidence.
+          const payload = message.payload;
+          const result = payload !== null && (payload['details_dropped'] === true || 'bounds_supported' in payload)
+            ? { ...message, payload: { ...payload, bounds_supported: this.jsonBounds === true } }
+            : message;
           if (sink === undefined) {
-            const outcome = await this.deps.store.writeResult(this.agent, message, at, decoded.droppedKeys);
+            const outcome = await this.deps.store.writeResult(this.agent, result, at, decoded.droppedKeys);
             this.count(outcome);
             if (outcome !== 'written' && outcome !== 'duplicate' && outcome !== 'extra_run') this.noteDropped(outcome, at);
           } else {
-            const submitted = await sink.submit(this.agent, message, at, decoded.droppedKeys);
+            const submitted = await sink.submit(this.agent, result, at, decoded.droppedKeys);
             this.count(submitted.outcome);
             if (submitted.outcome === 'queued') await this.track(submitted.confirmed, submitted.bytes);
             else this.noteDropped(submitted.outcome, at);
@@ -505,7 +510,7 @@ export class AgentSession implements LiveConnection {
           this.lastSeenWrite = at;
           this.comeBack(await this.deps.store.seen(this.agent, message.version), at);
           if (this.jsonBounds === null) {
-            this.jsonBounds = message.json_bounds === true;
+            this.jsonBounds = supportsJsonBounds(message.version);
             const last = this.lastBuilt?.result;
             if (last !== 'too_large' && last?.waitingForBounds === true) await this.sync();
           }

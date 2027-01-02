@@ -14,7 +14,7 @@ export type {
   HttpEvaluation,
 } from './http.ts';
 export { comparisonText, localizedComparison, isComparison } from './comparison.ts';
-export { needsJsonBounds, missingComparison, UPDATE_AGENT } from './bounds.ts';
+export { needsJsonBounds, missingComparison, MIN_JSON_BOUNDS_VERSION, supportsJsonBounds, updateAgentPayload, UPDATE_AGENT, UPDATE_AGENT_TEXT } from './bounds.ts';
 export { evaluateHttpResult, statusMatches, describeStatus, describeValue } from './http.ts';
 export type {
   ThresholdMetric,

@@ -35,7 +35,7 @@ import { silentLogger } from '../logger.ts';
 import { gridAtOrBefore } from '../schedule/slots.ts';
 import { incidentsChanged, writeResultEvents } from './realtime.ts';
 
-import { missingComparison, UPDATE_AGENT } from '@dozor/core/checks';
+import { missingComparison, updateAgentPayload, UPDATE_AGENT } from '@dozor/core/checks';
 
 export type AgentWriteOutcome =
   | 'written'
@@ -203,7 +203,7 @@ export function toRow(result: AgentResult, location: string, roundAt: number, co
     latencyMs: result.latency_ms,
     status: result.status,
     error: stale ? UPDATE_AGENT : result.outcome === 'ok' || result.error === null ? null : [...result.error].slice(0, 1000).join(''),
-    payload: stale ? { outcome: 'no_data', judges_target: false } : payloadOf(result.payload),
+    payload: stale ? updateAgentPayload() : payloadOf(result.payload),
   };
 }
 

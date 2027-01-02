@@ -22,7 +22,12 @@ describe('agent result row', () => {
   it('refuses buffered successes without the active HTTP comparison', () => {
     const config = { expect: { lte: 50 } };
     const ok = { ...result, outcome: 'ok' as const, error: null };
-    expect(toRow(ok, 'agent:x', 0, config).outcome).toBe('no_data');
+    expect(toRow(ok, 'agent:x', 0, config)).toMatchObject({
+      outcome: 'no_data', error: 'agent_update_required', payload: { code: 'agent_update_required', subject: 'agent' },
+    });
+    const compact = { ...ok, payload: { details_dropped: true, bounds_supported: true } };
+    expect(toRow(compact, 'agent:x', 0, config).outcome).toBe('ok');
+    expect(toRow({ ...ok, payload: { details_dropped: true } }, 'agent:x', 0, config).outcome).toBe('no_data');
     const assertions = [{ name: 'json_path', ok: true, expected: '<= 50' }];
     expect(toRow({ ...ok, payload: { assertions } }, 'agent:x', 0, config).outcome).toBe('ok');
   });

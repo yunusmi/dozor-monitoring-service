@@ -540,3 +540,7 @@ Each item: task it came from, where, what. Strike through when done.
 - module.ts:20 parses all publicSettingsFromEnv at import just for the origin.
 - status.controller.ts:231 availability probe ignores its AbortSignal; with perCaller 2 fast typing gets 429: T-508 must show 429 as unknown, not taken.
 - build.test.ts "survive removing any one area" flakes at 5 s under load.
+
+## T-517 (review 2027-01-02)
+- Before hello (store.ts:234, session.ts:507) a capable agent gets config.sync without numeric checks, then a second sync: checks are unscheduled and rescheduled; check.test/run_now answer update-agent or not_assigned in that window.
+- Incident title stored in Russian (engine.ts:721-724); only notifications are translated, the web shows Russian to English users.

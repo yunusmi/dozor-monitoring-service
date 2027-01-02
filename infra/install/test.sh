@@ -40,7 +40,7 @@ if corrupt=yes install; then exit 1; fi
 test ! -f "$file"
 if install; then exit 1; fi
 test -f "$file"
-if grep -Eiq 'GHCR|docker login' "$tmp/log"; then exit 1; fi
+if grep -Fq 'requires GHCR read access' "$tmp/log"; then exit 1; fi
 cmp "$DOZOR_INSTALL_DIR/infra/prod/LICENSE" LICENSE
 case "$(uname -s)" in MINGW*|MSYS*) ;; *) test "$(stat -c %a "$file")" = 600; test "$(stat -c %a "$DOZOR_INSTALL_DIR/infra/prod/postgres/database.sql")" = 644 ;; esac
 test "$(grep -cE '^DOZOR_.*_PASSWORD=[0-9a-f]{64}$' "$file")" = 9

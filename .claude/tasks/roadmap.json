@@ -21654,7 +21654,7 @@
         "apps/api/src/modules/overview/overview.integration.ts",
         "apps/api/src/modules/overview/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "EXPLAIN on a large company shows an index path",
         "overview latency within budget",

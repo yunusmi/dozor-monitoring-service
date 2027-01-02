@@ -116,6 +116,14 @@ describe('built site', () => {
       }
       const targets = new Map([...pages.values()].map(({ url, html }) => [url, html]));
       for (const [file, { lang, url, html }] of pages) {
+        if (new URL(url).hostname === 'docs.dozor.run') {
+          const footer = html.match(/<footer\b[^>]*>([\s\S]*?)<\/footer>/)?.[1];
+          for (const legal of ['privacy', 'terms']) {
+            const dest = 'https://dozor.run/' + (lang === 'en' ? 'en/' : '') + legal + '/';
+            expect(footer, file).toContain('href="' + dest + '"');
+            expect(targets.has(dest), dest).toBe(true);
+          }
+        }
         expect(html, file).toContain('href="https://app.dozor.run/');
         expect(html, file).toContain('<link rel="canonical" href="' + url + '"');
         expect(html, file).toContain('<html lang="' + lang + '"');

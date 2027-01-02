@@ -27,7 +27,7 @@ export interface FakeAuthOptions {
 
 const DEFAULT_USER: AuthUser = {
   id: '11111111-1111-4111-8111-111111111111',
-  email: 'you@padelapp.club',
+  email: 'you@acme.test',
   name: 'Аня Ковалёва',
   locale: 'ru',
   timezone: 'Europe/Moscow',
@@ -82,8 +82,8 @@ const INITIAL_SESSIONS: readonly AuthSessionDevice[] = [
 ];
 
 const SAMPLE_INVITE: InvitePreview = {
-  orgName: 'PadelApp',
-  email: 'dima@padelapp.club',
+  orgName: 'Acme',
+  email: 'dima@acme.test',
   role: 'engineer',
   envScope: ['production', 'staging'],
   inviterName: 'Аня Ковалёва',
@@ -236,7 +236,7 @@ export function createFakeAuthSource(options: FakeAuthOptions = {}): FakeAuthSou
       state.calls.push('setupMfa');
       await pause(signal);
       return {
-        otpauth_url: 'otpauth://totp/Dozor:you@padelapp.club?secret=JBSWY3DPEHPK3PXP&issuer=Dozor',
+        otpauth_url: 'otpauth://totp/Dozor:you@acme.test?secret=JBSWY3DPEHPK3PXP&issuer=Dozor',
         secret: 'JBSWY3DPEHPK3PXP',
       };
     },

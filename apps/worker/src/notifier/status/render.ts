@@ -3,6 +3,7 @@
 // line (safeSubject), the body without control, bidi or lone surrogate characters (stripUnsafe keeps LF and tab). Every mail carries the
 // unsubscribe link; times are shown in the time zone of the company and in UTC.
 import { capCodePoints, isValidTimeZone, localParts, MAX_SUBJECT_LENGTH, offsetMs, safeSubject, stripUnsafe } from '@dozor/core/notify';
+import { type MailContent, type MailTone, renderMail } from '@dozor/mailer/layout';
 
 export type UpdateState = 'investigating' | 'identified' | 'monitoring' | 'resolved' | 'maintenance';
 
@@ -213,4 +214,76 @@ export function webhookBody(
     case 'subscription.active':
       return JSON.stringify({ ...base, signing_secret: what.signingSecret, ...tail });
   }
+}
+
+/** The tone of the label of a state in the layout of mails/status: solved is calm, anything still open a warning. */
+const STATE_TONES: Readonly<Record<UpdateState, MailTone>> = { investigating: 'warning', identified: 'warning', monitoring: 'warning', resolved: 'ok', maintenance: 'warning' };
+
+/** The paragraphs of a customer message (a blank line separates them; a line break inside stays). */
+const paragraphs = (message: string): string[] =>
+  body(message)
+    .split(/\n[ \t]*\n/)
+    .map((p) => p.trim())
+    .filter((p) => p !== '');
+
+/** The parts every status mail shares (mails/status): it writes as the company, the button to the page, unsubscribe and "Работает на Dozor". */
+function statusContent(page: PageFacts, subject: string): Pick<MailContent, 'lang' | 'subject' | 'sender' | 'button' | 'footer' | 'footerLinks' | 'poweredBy'> {
+  const name = line(page.name, MAX_NAME) || 'Статус';
+  return {
+    lang: 'ru',
+    subject,
+    sender: name,
+    button: { label: 'Открыть статус', href: page.url },
+    footer: [`Вы подписались на новости о работе ${name}`, `You subscribed to updates from ${name}`],
+    footerLinks: [{ label: 'Отписаться / Unsubscribe', href: page.unsubscribeUrl }],
+    poweredBy: 'Работает на Dozor',
+  };
+}
+
+/**
+ * T-557: the HTML part of a status update mail in the layout of mails/status (the page has no language of its own: Russian, with the
+ * English state and time in the note, as the text part has both). Null without a usable PUBLIC_URL or larger than `maxBytes`.
+ */
+export function updateMailHtml(page: PageFacts, update: UpdateFacts, origin: string | null | undefined, maxBytes: number): string | null {
+  const state = STATES[update.state];
+  const { subject } = updateTexts(page, update);
+  const name = line(page.name, MAX_NAME) || 'Статус';
+  const at = formatInstant(update.atMs, page.timeZone);
+  const message = paragraphs(update.message);
+  const content: MailContent = {
+    ...statusContent(page, subject),
+    preheader: message[0] ?? state.ru,
+    badge: { text: state.ru, tone: STATE_TONES[update.state] },
+    heading: `Новое обновление на странице статуса «${name}»`,
+    lead: message,
+    facts: [
+      { label: 'Состояние', value: state.ru },
+      { label: 'Время', value: at },
+    ],
+    note: `A new update on the status page "${name}": ${state.en}, ${at}`,
+  };
+  return renderMail(content, { origin, maxBytes });
+}
+
+/** T-557: the HTML part of a maintenance mail in the layout of mails/status (see updateMailHtml). */
+export function maintenanceMailHtml(page: PageFacts, planned: MaintenanceFacts, origin: string | null | undefined, maxBytes: number): string | null {
+  const { subject } = maintenanceTexts(page, planned);
+  const name = line(page.name, MAX_NAME) || 'Статус';
+  const title = line(planned.title, MAX_SUBJECT_LENGTH);
+  const starts = formatInstant(planned.startsAtMs, page.timeZone);
+  const ends = formatInstant(planned.endsAtMs, page.timeZone);
+  const message = paragraphs(planned.message);
+  const content: MailContent = {
+    ...statusContent(page, subject),
+    preheader: `Начало: ${starts}`,
+    badge: { text: STATES.maintenance.ru, tone: STATE_TONES.maintenance },
+    heading: title === '' ? `Плановые работы: ${name}` : title,
+    lead: [`Запланированы работы, которые затронут страницу статуса «${name}».`, ...message],
+    facts: [
+      { label: 'Начало', value: starts },
+      { label: 'Окончание', value: ends },
+    ],
+    note: `Scheduled maintenance affects the status page "${name}"${title === '' ? '' : `: ${title}`}. Starts ${starts}, ends ${ends}`,
+  };
+  return renderMail(content, { origin, maxBytes });
 }

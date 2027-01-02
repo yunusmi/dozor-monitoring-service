@@ -51,7 +51,7 @@ const HOST: Readonly<Record<string, string>> = { production: '', staging: 'stage
 
 type Spec = readonly [name: string, type: string, owner: string | null, state: string | null, checks: number, deps: readonly string[]];
 
-/** After the mockup S2 (PadelApp production). */
+/** After the mockup S2 (Acme production). */
 const SPECS: readonly Spec[] = [
   ['auth', 'http', 'Backend', 'ok', 3, ['postgresql', 'redis']],
   ['gateway', 'http', 'Backend', 'critical', 5, ['auth', 'rabbitmq']],
@@ -74,7 +74,7 @@ export function sampleServices(envs: readonly { id: string; key: string }[] = FA
     managed_by: null,
     envs: envs.map((e) => ({
       env_id: e.id,
-      base_url: type === 'cron' ? null : type === 'http' ? `https://${HOST[e.key] ?? `${e.key}.`}${name}.padelapp.club` : `${HOST[e.key] ?? `${e.key}.`}${name}.internal:${type === 'postgres' ? 6432 : 5672}`,
+      base_url: type === 'cron' ? null : type === 'http' ? `https://${HOST[e.key] ?? `${e.key}.`}${name}.acme.test` : `${HOST[e.key] ?? `${e.key}.`}${name}.internal:${type === 'postgres' ? 6432 : 5672}`,
       enabled: true,
     })),
     deps: deps.map((d) => ({ depends_on_id: idOf.get(d) ?? uuid(999), source: d === 'redis' ? 'traffic' : 'manual', confirmed: d !== 'redis' })),
@@ -93,9 +93,13 @@ export function sampleChecks(): Record<string, CheckRow[]> {
     [uuid(2)]: [
       check(201, 'http', { http: { method: 'GET', path: '/api', status: '200', jsonPath: null, equals: null, maxMs: null }, stats: { p95Ms: 92, recent: bars(24) } }),
       check(202, 'http', { http: { method: 'GET', path: '/push-api/health', status: '200', jsonPath: 'body.status', equals: 'ok', maxMs: null }, stats: { p95Ms: 503, recent: bars(24, [22, 23]) } }),
-      check(203, 'ssl', { intervalS: 21_600, ssl: { host: 'gateway.padelapp.club', port: 443, warnDays: 14, critDays: 3 } }),
+      check(203, 'ssl', { intervalS: 21_600, ssl: { host: 'gateway.acme.test', port: 443, warnDays: 14, critDays: 3 } }),
     ],
-    [uuid(1)]: [check(101, 'http', { http: { method: 'GET', path: '/health', status: '2xx', jsonPath: null, equals: null, maxMs: 2000 }, stats: { p95Ms: 41, recent: bars(24) } })],
+    [uuid(1)]: [
+      check(101, 'http', { http: { method: 'GET', path: '/health', status: '2xx', jsonPath: null, equals: null, maxMs: 2000 }, stats: { p95Ms: 41, recent: bars(24) } }),
+      // the certificate of INC-146 of features/incidents/fake.ts (its root check, the same id)
+      check(805, 'ssl', { severity: 'warning', intervalS: 21_600, ssl: { host: 'auth.acme.test', port: 443, warnDays: 14, critDays: 3 } }),
+    ],
   };
 }
 
@@ -103,7 +107,7 @@ export function sampleChecks(): Record<string, CheckRow[]> {
 export function sampleResults(now: Date = new Date()): Record<string, RawResult[]> {
   const validTo = new Date(now.getTime() + 75 * 86_400_000 + 3_600_000).toISOString();
   const time = new Date(now.getTime() - 3_600_000).toISOString();
-  const cert = { issuer: "Let's Encrypt R11", validTo, daysLeft: 75, san: ['gateway.padelapp.club', '*.gateway.padelapp.club'], tls: 'TLSv1.3' };
+  const cert = { issuer: "Let's Encrypt R11", validTo, daysLeft: 75, san: ['gateway.acme.test', '*.gateway.acme.test'], tls: 'TLSv1.3' };
   return { [uuid(203)]: [{ time, location: 'fra', outcome: 'ok', error: null, cert }] };
 }
 

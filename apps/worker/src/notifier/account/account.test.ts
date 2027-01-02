@@ -1,7 +1,7 @@
 import { type MailMessage, MailerError, type SendResult } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
 import { DeliveryConsumer, type MessageHandler, type TakenAccountRow } from '../core/consumer.ts';
-import { expectBranded, HOSTILE, HOSTILE_ESCAPED } from '../core/brand.test-support.ts';
+import { expectMailLayout, HOSTILE, HOSTILE_ESCAPED } from '../core/brand.test-support.ts';
 import { fakeQuery, fakeSystem, memoryLogger } from '../core/fakes.test-support.ts';
 import { NO_SENDER_WAIT_MS } from '../core/params.ts';
 import type { Query } from '../core/rows.ts';
@@ -239,13 +239,16 @@ function sender(world: World = {}, failures: Error[] = [], brandOrigin: string |
 
 const BRAND = 'https://app.dozor.example';
 
-describe('AccountMailSender: the branded HTML part (T-485)', () => {
-  it('ownership_email: the brand images on PUBLIC_URL, the names escaped, the text unchanged', async () => {
+describe('AccountMailSender: the HTML part in the layout of mails/ (T-485, T-557)', () => {
+  it('ownership_email: the mark on PUBLIC_URL, the names escaped, the text with the link of the button under it', async () => {
     const t = sender({ company: HOSTILE }, [], BRAND);
     expect(await t.handler.handle(row(OWNERSHIP_KIND, ownership('new_owner', 'en')), signal)).toEqual({ kind: 'sent' });
     const [sent] = t.mail.sent;
-    expect(sent?.text).toBe(renderOwnershipMail({ recipient: 'new_owner', locale: 'en', company: HOSTILE, other: 'Иван Секретов' }).text);
-    const html = expectBranded(sent?.html, BRAND);
+    const words = renderOwnershipMail({ recipient: 'new_owner', locale: 'en', company: HOSTILE, other: 'Иван Секретов' }).text;
+    expect(sent?.text).toBe(`${words}\n\nOpen the members: ${BRAND}/settings/team`);
+    const html = expectMailLayout(sent?.html, BRAND);
+    expect(html).toContain('>Company ownership transferred</h1>');
+    expect(html).toContain(`<a href="${BRAND}/settings/team"`);
     expect(html).toContain('<html lang="en">');
     expect(html).toContain(HOSTILE_ESCAPED);
     expect(html).not.toContain('<img src=x');
@@ -254,11 +257,12 @@ describe('AccountMailSender: the branded HTML part (T-485)', () => {
   it('telegram_moved_email in Russian; without PUBLIC_URL plain text only', async () => {
     const t = sender({}, [], BRAND);
     expect(await t.handler.handle(row(TELEGRAM_MOVED_KIND, moved()), signal)).toEqual({ kind: 'sent' });
-    expect(t.mail.sent[0]?.text).toBe(renderTelegramMovedMail('ru').text);
-    expect(expectBranded(t.mail.sent[0]?.html, BRAND)).toContain('<html lang="ru">');
+    expect(t.mail.sent[0]?.text).toBe(`${renderTelegramMovedMail('ru').text}\n\nОткрыть профиль: ${BRAND}/profile`);
+    expect(expectMailLayout(t.mail.sent[0]?.html, BRAND)).toContain('<html lang="ru">');
     const plain = sender();
     await plain.handler.handle(row(TELEGRAM_MOVED_KIND, moved()), signal);
     expect(plain.mail.sent[0]?.html).toBeUndefined();
+    expect(plain.mail.sent[0]?.text).toBe(renderTelegramMovedMail('ru').text);
   });
 });
 

@@ -6,7 +6,7 @@ import { ArrowLeft } from '@phosphor-icons/react/dist/ssr/ArrowLeft';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { isApiError, useActionKey } from '../../app/public';
+import { ErrorScreen, isApiError, useActionKey } from '../../app/public';
 import { PasswordRequirements } from './PasswordRequirements';
 import { messages } from './messages';
 import type { AuthSource } from './source';
@@ -27,7 +27,6 @@ export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
   // state. An old link with `?token=` is never used (the query was logged on the way): it is shown as expired.
   const entryKey = useRouterState({ select: (s) => s.location.state.__TSR_key });
   const [token] = useState(() => captureResetToken(routerHash, entryKey));
-  const [legacyQuery] = useState(() => token === null && new URLSearchParams(searchStr).has('token'));
   useEffect(() => {
     if (searchStr.includes('token') || routerHash.includes('token')) void navigate({ to: '.', search: {}, hash: '', replace: true });
   }, [searchStr, routerHash, navigate]);
@@ -41,31 +40,14 @@ export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
   const [serverLeaked, setServerLeaked] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
+  const [gone, setGone] = useState(false);
 
   const passwordRef = useRef<HTMLInputElement>(null);
   const confirmRef = useRef<HTMLInputElement>(null);
 
-  if (token === null) {
-    return (
-      <div className="auth-bare-wrap">
-        <section className="auth-card-shell" aria-labelledby="reset-heading">
-          <Link to="/login" className="auth-back-link">
-            <ArrowLeft size={15} aria-hidden="true" />
-            {t('backToLogin')}
-          </Link>
-          <div className="auth-header">
-            <h1 id="reset-heading" className="auth-title">{legacyQuery ? t('resetExpiredTitle') : t('resetInvalidTokenTitle')}</h1>
-            <p className="auth-subtitle">{legacyQuery ? t('resetExpiredText') : t('resetInvalidTokenText')}</p>
-          </div>
-          <div className="auth-actions">
-            <Button variant="primary" onClick={() => { void navigate({ to: '/forgot-password' }); }}>
-              {t('resetRequestNewLink')}
-            </Button>
-          </div>
-        </section>
-      </div>
-    );
-  }
+  // 410 (ERRORS.md): no token, an old `?token=` link, or a token the server refused as used or expired. The page of a dead link, with
+  // "Запросить новую" instead of "Войти": a new reset email is the way forward.
+  if (token === null || gone) return <ErrorScreen kind="gone" placement="screen" requestNewTo="/forgot-password" />;
 
   if (done) {
     return (
@@ -116,6 +98,10 @@ export function ResetPasswordView({ source }: { readonly source: AuthSource }) {
       if (!isUnknownOutcome(error)) {
         setPassword('');
         setConfirm('');
+      }
+      if (isApiError(error, 'token_invalid') || isApiError(error, 'token_expired') || isApiError(error, 'not_found')) {
+        setGone(true);
+        return;
       }
       const msgKey = mapAuthError(error, 'reset');
       if (isApiError(error, 'password_leaked')) {

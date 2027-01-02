@@ -14,7 +14,7 @@ export { validateConfig, isLoopbackIp, MAX_BODY_BYTES, MAX_SERVER_BYTES, MAX_TIM
 export type { MailerConfig, MailerLimits, MailerTimeouts, TlsMode } from './config.ts';
 export { MailerError } from './errors.ts';
 export type { MailerErrorCode, Outcome, Scope, Stage } from './errors.ts';
-export { checkSubject, MAIL_KINDS, MAX_SUBJECT_CODE_POINTS } from './message.ts';
+export { checkSubject, MAIL_KINDS, MAX_REFERENCES, MAX_SUBJECT_CODE_POINTS } from './message.ts';
 export type { MailKind, MailMessage } from './message.ts';
 export { Secret, secret } from './secret.ts';
 export type { Resolver, SendResult } from './send.ts';

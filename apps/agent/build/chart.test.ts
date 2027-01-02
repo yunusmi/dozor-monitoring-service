@@ -54,3 +54,40 @@ describe('Dockerfile', () => {
     expect(dockerfile).not.toMatch(/latest/);
   });
 });
+
+describe('source.Dockerfile (build from the public source)', () => {
+  const dockerfile = read('source.Dockerfile');
+  const ignore = read('source.Dockerfile.dockerignore');
+
+  it('pins both base images by digest and runs like the release image', () => {
+    const bases = [...dockerfile.matchAll(/^ARG (BUILD_IMAGE|RUN_IMAGE)=(\S+)$/gm)].map((m) => m[2]);
+    expect(bases).toHaveLength(2);
+    for (const base of bases) expect(base).toMatch(/:[\w.-]+@sha256:[0-9a-f]{64}$/);
+    expect(dockerfile).toMatch(/^USER 65532:65532$/m);
+    expect(dockerfile).not.toMatch(/^(HEALTHCHECK|EXPOSE)/m);
+    expect(dockerfile).not.toMatch(/latest/);
+    expect(dockerfile).toContain('ENTRYPOINT ["/nodejs/bin/node", "/app/agent.cjs"]');
+  });
+
+  it('takes the version from the build argument, marked +source, and checks the result', () => {
+    expect(dockerfile).toContain('--define:DOZOR_AGENT_VERSION=\\"${VERSION}+source\\"');
+    expect(dockerfile).toContain('test "$(node apps/agent/dist/agent.cjs --version)" = "${VERSION}+source"');
+  });
+
+  it('builds the JavaScript on the build platform, so arm64 needs no emulation', () => {
+    expect(dockerfile).toMatch(/^FROM --platform=\$BUILDPLATFORM \$\{BUILD_IMAGE\} AS build$/m);
+  });
+
+  it('keeps the context to the workspace files and never takes installs, builds or secrets', () => {
+    expect(ignore.split('\n')[2]).toBe('*');
+    for (const line of ['**/node_modules', '**/dist', '**/.env', '**/.env.*']) expect(ignore).toContain(line);
+    expect(dockerfile).not.toMatch(/^COPY \. /m);
+  });
+});
+
+describe('release archives and the install script', () => {
+  it('the Node bundled into the Linux archives is the version of .nvmrc', () => {
+    const node = readFileSync(join(infra, '..', '..', '.nvmrc'), 'utf8').trim();
+    expect(read('ci', 'archive.sh')).toContain(`node_version=${node}\n`);
+  });
+});

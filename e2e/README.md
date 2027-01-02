@@ -8,6 +8,8 @@ Playwright scenarios of the two clickable prototypes of the handoff, on a LOCAL 
 | `prototype2.spec.ts` | sign-up and setup (screens 24-31): sign-up, email code, onboarding, environment, on-call, escalation policy, SLO, alert rules |
 | `contract.spec.ts` | the contract between panel and API (T-374): sign-up, code and first company from the panel without a CSRF cookie (D1), the companies from `GET /me/orgs` (D2), `X-Dozor-Org` on every company path without `{org}`, none on account routes (D3), the wizard redirect of an account without a company (T-375) |
 
+The public demo (T-501) has its own offline pass, outside the stand: build it (`pnpm --filter @dozor/web exec vite build --config src/app/build/public-demo.ts`), then `node e2e/demo/menu.mjs [screenshot folder]` opens every menu entry in ru and en and fails on a placeholder, an empty page, a console error or any network request.
+
 Projects: `desktop` 1440x900, `tablet` 768x1024 (touch), `mobile` 390x844 (iPhone 13 profile, chromium), each `-dark` and `-light`
 (viewport emulation in Chromium, not an OS simulator or a device), plus `contract`. Every project runs the panel exactly as it ships
 against the real API: there is no test shim (the contract bridge of T-120 was removed with T-374). Every screen visited gets a full-page screenshot and

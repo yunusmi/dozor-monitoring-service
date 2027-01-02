@@ -1,0 +1,6 @@
+---
+// 404 of the site in English (T-540): the page of ../404.astro, written by infra/prod/site/error-pages.mjs.
+import page from '../../../../../infra/prod/shared/nginx/_dozor_error/404.en.html?raw';
+---
+
+<Fragment set:html={page} />

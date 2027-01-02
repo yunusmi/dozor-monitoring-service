@@ -675,7 +675,7 @@ function CheckForm({ source, serviceId, service, check, back, secrets, agents, n
 
 /** In `vite --mode demo` (development only) the screen runs on the fake source: there is no server yet. */
 function useDemoSource(): CheckFormSource | null {
-  const demo = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const demo = import.meta.env.DOZOR_DEMO_DATA;
   const [source, setSource] = useState<CheckFormSource | null>(null);
   useEffect(() => {
     if (!demo) return;
@@ -707,7 +707,7 @@ export default function CheckFormPage() {
   const api = useApi();
   const http = useMemo(() => createHttpCheckFormSource(api), [api]);
   const demo = useDemoSource();
-  const demoMode = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const demoMode = import.meta.env.DOZOR_DEMO_DATA;
   const params: unknown = useParams({ strict: false });
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
   const serviceId = stringParam(params, 'serviceId');

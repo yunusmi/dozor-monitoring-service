@@ -219,11 +219,11 @@ describe('the recent results from the API', () => {
     expect(parseRawResults({ step: null, next_cursor: null, points: [] })).toEqual([]);
   });
 
-  const wire = { issuer: "CN=R11, O=Let's Encrypt, C=US", valid_to: '2027-02-14T10:00:00.000Z', days_left: 71, san: ['gateway.padelapp.club', '*.gateway.padelapp.club'], tls: 'TLSv1.3' };
+  const wire = { issuer: "CN=R11, O=Let's Encrypt, C=US", valid_to: '2027-02-14T10:00:00.000Z', days_left: 71, san: ['gateway.acme.test', '*.gateway.acme.test'], tls: 'TLSv1.3' };
 
   it('reads the certificate the API serves on a point (T-350): issuer, expiry, the server\'s days, names, protocol', () => {
     expect(parseRawResults({ step: null, next_cursor: null, points: [{ ...raw, cert: wire }] })[0]?.cert).toEqual({
-      issuer: "CN=R11, O=Let's Encrypt, C=US", validTo: '2027-02-14T10:00:00.000Z', daysLeft: 71, san: ['gateway.padelapp.club', '*.gateway.padelapp.club'], tls: 'TLSv1.3',
+      issuer: "CN=R11, O=Let's Encrypt, C=US", validTo: '2027-02-14T10:00:00.000Z', daysLeft: 71, san: ['gateway.acme.test', '*.gateway.acme.test'], tls: 'TLSv1.3',
     });
     expect(readServedCert({ ...wire, issuer: null, san: null, tls: null })).toEqual({ issuer: null, validTo: wire.valid_to, daysLeft: 71, san: null, tls: null });
     expect(readServedCert({ ...wire, issuer: '  ' })?.issuer).toBeNull();
@@ -336,9 +336,9 @@ describe('K4 on the rows of G1', () => {
 
   it('a served certificate shows issuer, expiry, names and protocol under the host; the server\'s days carry the warning colour of the row', async () => {
     const fake = await mount(sampleSsl(NOW));
-    const meta = await screen.findByText(/^Let's Encrypt R11 · до \d{1,2} дек\.? 2026(?: г\.)? · SAN: auth\.padelapp\.club · TLS 1\.3$/);
+    const meta = await screen.findByText(/^Let's Encrypt R11 · до \d{1,2} дек\.? 2026(?: г\.)? · SAN: auth\.acme\.test · TLS 1\.3$/);
     expect(meta.className).toContain('chk-cert-warn');
-    const row = rowOf('auth.padelapp.club:443 · истекает через 9 дней');
+    const row = rowOf('auth.acme.test:443 · истекает через 9 дней');
     expect(row.className).toBe('chk-row-warn');
     expect(within(row).getByRole('img', { name: 'Предупреждение' })).toBeTruthy();
     // every SSL check of the list has its results read (the row itself carries no certificate)
@@ -349,19 +349,19 @@ describe('K4 on the rows of G1', () => {
     await mount({ latest: () => result('ok'), cert: () => seen(40, { validTo: at(2), issuer: 'GlobalSign', tls: null }) });
     const quiet = await screen.findByText(/^GlobalSign · до \d{1,2} дек\.? 2026(?: г\.)?$/);
     expect(quiet.className).toContain('chk-cert-quiet');
-    expect(within(rowOf('auth.padelapp.club:443 · истекает через 40 дней')).getByRole('img', { name: 'Работает' })).toBeTruthy();
+    expect(within(rowOf('auth.acme.test:443 · истекает через 40 дней')).getByRole('img', { name: 'Работает' })).toBeTruthy();
     cleanup();
     await mount({ latest: () => result('fail', 'checks.ssl.host_mismatch'), cert: () => seen(40, { issuer: 'GlobalSign', tls: null }) });
     const bad = await screen.findByText(/^GlobalSign · до .* · сертификат выписан на другое имя$/);
     expect(bad.className).toContain('chk-cert-bad');
-    expect(within(rowOf('auth.padelapp.club:443 · истекает через 40 дней')).getByRole('img', { name: 'Сбой' })).toBeTruthy();
+    expect(within(rowOf('auth.acme.test:443 · истекает через 40 дней')).getByRole('img', { name: 'Сбой' })).toBeTruthy();
   });
 
   it('without a reading the newest result speaks: critical is a failure with the accent; the request is per check and environment', async () => {
     const fake = await mount({ latest: () => result('fail', 'checks.ssl.critical') });
     const text = await screen.findByText('сертификат вот-вот истечёт');
     expect(text.className).toContain('chk-cert-bad');
-    const row = rowOf('auth.padelapp.club:443');
+    const row = rowOf('auth.acme.test:443');
     expect(row.className).toBe('chk-row-bad');
     expect(within(row).getByRole('img', { name: 'Сбой' })).toBeTruthy();
     // only the locations the check runs from now count (its run_from)
@@ -380,7 +380,7 @@ describe('K4 on the rows of G1', () => {
     await mount({ latest: () => result('ok') });
     const ok = await screen.findByText('сертификат в порядке');
     expect(ok.className).toContain('chk-cert-quiet');
-    expect(within(rowOf('auth.padelapp.club:443')).getByRole('img', { name: 'Работает' })).toBeTruthy();
+    expect(within(rowOf('auth.acme.test:443')).getByRole('img', { name: 'Работает' })).toBeTruthy();
     cleanup();
     await mount({ latest: () => result('fail', '<b>unable to verify</b>') });
     expect(await screen.findByText('проверка не прошла: <b>unable to verify</b>')).toBeTruthy();
@@ -391,7 +391,7 @@ describe('K4 on the rows of G1', () => {
     const expired = await screen.findByText('сертификат истёк');
     expect(expired.className).toContain('chk-cert-bad');
     expect(screen.queryByText(/checks\.ssl/)).toBeNull();
-    expect(within(rowOf('auth.padelapp.club:443')).getByRole('img', { name: 'Сбой' })).toBeTruthy();
+    expect(within(rowOf('auth.acme.test:443')).getByRole('img', { name: 'Сбой' })).toBeTruthy();
     cleanup();
     await mount({ latest: () => result('fail', 'DEPTH_ZERO_SELF_SIGNED_CERT') });
     expect(await screen.findByText('самоподписанный сертификат (DEPTH_ZERO_SELF_SIGNED_CERT)')).toBeTruthy();
@@ -400,13 +400,13 @@ describe('K4 on the rows of G1', () => {
   it('nothing in the window is "no data", never valid; a failed read is said and the row stays without data', async () => {
     await mount();
     expect(await screen.findByText('нет данных о сертификате')).toBeTruthy();
-    expect(within(rowOf('auth.padelapp.club:443')).getByRole('img', { name: 'Нет данных' })).toBeTruthy();
+    expect(within(rowOf('auth.acme.test:443')).getByRole('img', { name: 'Нет данных' })).toBeTruthy();
     cleanup();
     await mount({ fail: (c) => (c === 'latest' ? new ApiError({ code: 'internal', status: 500, message: 'x' }) : null) });
     expect(await screen.findByText('Не удалось прочитать результат 1 SSL-проверки: она показана без данных о сертификате.')).toBeTruthy();
     expect(screen.getByText('нет данных о сертификате')).toBeTruthy();
     // the rest of the list is there
-    expect(screen.getByText('https://auth.padelapp.club/api')).toBeTruthy();
+    expect(screen.getByText('https://auth.acme.test/api')).toBeTruthy();
   });
 
   it('English', async () => {
@@ -425,7 +425,7 @@ describe('K4 on the page of a saved SSL check', () => {
     id: '00000000-0000-4000-8000-000000000c05',
     serviceId: FAKE_SERVICE.id,
     kind: 'ssl',
-    config: { host: 'gateway.padelapp.club', port: 443, warn_days: 14, crit_days: 3 },
+    config: { host: 'gateway.acme.test', port: 443, warn_days: 14, crit_days: 3 },
     severity: 'critical',
     intervalS: 21_600,
     timeoutMs: 5000,
@@ -448,7 +448,7 @@ describe('K4 on the page of a saved SSL check', () => {
     expect(cards).toHaveLength(2);
     expect(await within(cards[0]!).findByText('сертификат скоро истечёт')).toBeTruthy();
     expect(within(cards[0]!).getByText('production')).toBeTruthy();
-    expect(within(cards[0]!).getByText('gateway.padelapp.club')).toBeTruthy();
+    expect(within(cards[0]!).getByText('gateway.acme.test')).toBeTruthy();
     expect(cards[0]!.querySelector('.dz-card-problem')).not.toBeNull();
     expect(await within(cards[1]!).findByText('сертификат в порядке')).toBeTruthy();
     expect(cards[1]!.querySelector('.dz-card-problem')).toBeNull();
@@ -511,7 +511,7 @@ describe('K4 on the page of a saved SSL check', () => {
 describe('CertPanel with a served certificate', () => {
   it('shows the days as a tag, the bar and the issuer with the expiry, per the mockup', async () => {
     const source: LatestResultSource = { latest: () => Promise.resolve({ result: result('ok'), cert: seen(9) }) };
-    await renderProbe(<CertPanel source={source} checkId="c1" target="auth.padelapp.club" runFrom={['fra']} envs={[{ id: 'e1', name: 'production' }]} thresholds={T14_3} />, OWNER);
+    await renderProbe(<CertPanel source={source} checkId="c1" target="auth.acme.test" runFrom={['fra']} envs={[{ id: 'e1', name: 'production' }]} thresholds={T14_3} />, OWNER);
     expect(await screen.findByText('9 дней')).toBeTruthy();
     expect(screen.getByRole('progressbar', { name: '9 дней' }).getAttribute('aria-valuenow')).toBe('10');
     expect(screen.getByText(/^Let's Encrypt R11 · до 13 дек\.? 2026/).className).toContain('chk-cert-warn');
@@ -521,7 +521,7 @@ describe('CertPanel with a served certificate', () => {
   it('a newer, worse result is said on its own line with its own time, never under the time of the certificate', async () => {
     const newer = result('fail', 'checks.ssl.host_mismatch', 'fra', '2026-12-04T11:00:00.000Z');
     const source: LatestResultSource = { latest: () => Promise.resolve({ result: newer, cert: seen(40, { at: '2026-12-01T08:00:00.000Z' }) }) };
-    await renderProbe(<CertPanel source={source} checkId="c1" target="auth.padelapp.club" runFrom={['fra']} envs={[{ id: 'e1', name: 'production' }]} thresholds={T14_3} />, OWNER);
+    await renderProbe(<CertPanel source={source} checkId="c1" target="auth.acme.test" runFrom={['fra']} envs={[{ id: 'e1', name: 'production' }]} thresholds={T14_3} />, OWNER);
     const problem = await screen.findByText('сертификат выписан на другое имя');
     const certLine = screen.getByText(/^Let's Encrypt R11 · до/);
     expect(certLine.textContent).not.toContain('другое имя');

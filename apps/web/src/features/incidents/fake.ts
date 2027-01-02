@@ -55,14 +55,17 @@ const CHECK_MAIL = uuid(806);
 const CHECK_PG = uuid(807);
 const MINUTE = 60_000;
 
-/** The services of the sample (A2 chain): checkout-web -> push-worker -> gateway (root of INC-147) -> postgres-main. */
+/**
+ * The services of the sample (A2 chain): checkout-web -> push-worker -> gateway (root of INC-147) -> postgres-main. gateway, auth and the
+ * database carry the ids of the same services in features/services/fake.ts, so the demo links an incident to its service page.
+ */
 export const SERVICE = {
-  gateway: uuid(701),
+  gateway: uuid(2),
   push: uuid(702),
   web: uuid(703),
-  db: uuid(704),
+  db: uuid(5),
   mailer: uuid(705),
-  auth: uuid(706),
+  auth: uuid(1),
 } as const;
 /** Members of the sample: the session user (ACTOR), a named colleague, one with an e-mail only. */
 export const MEMBER = { igor: uuid(77), oleg: uuid(78) } as const;
@@ -161,7 +164,7 @@ export function sampleIncidents(now: number): IncidentDetailRecord[] {
       ],
     },
     {
-      ...base, id: uuid(2), number: 146, severity: 'warning', status: 'acknowledged', title: 'SSL auth.padelapp.club истекает через 9 дней', root_service_id: SERVICE.auth, root_check_id: CHECK_SSL,
+      ...base, id: uuid(2), number: 146, severity: 'warning', status: 'acknowledged', title: 'SSL auth.acme.test истекает через 9 дней', root_service_id: SERVICE.auth, root_check_id: CHECK_SSL,
       started_at: at(9 * 60 * MINUTE), acked_at: at(8 * 60 * MINUTE), acked_by: uuid(77), resolved_at: null, escalated: false, escalate_at: null,
       events: [
         event(11, 9 * 60 * MINUTE, 'opened', { reason: 'Warning' }),

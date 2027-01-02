@@ -1,0 +1,349 @@
+[
+  {
+    "code": "DZ-30",
+    "title": "Checks never wait for a cloud location that has no probe: one list of working locations per installation, used by the panel, onboarding, import and the engine",
+    "agent": "backend",
+    "priority": "P0",
+    "deps": [],
+    "owns": [
+      "packages/contracts/src/common/**",
+      "packages/core/src/incidents/**",
+      "packages/core/src/checks/**",
+      "packages/database/src/incidents/**",
+      "packages/database/migrations/**",
+      "apps/worker/src/config.ts",
+      "apps/worker/src/incidents/**",
+      "apps/worker/src/schedule/**",
+      "apps/api/src/modules/checks/**",
+      "apps/web/src/features/checks/**",
+      "apps/web/src/features/imports/**",
+      "apps/web/src/features/onboarding/**"
+    ],
+    "acceptance": [
+      "a failing test first: a check with fra and hel, only fra answers, the incident opens late and never closes by itself",
+      "the list of working locations comes from the server settings and the API gives it to the panel",
+      "new checks use the working locations by default in the form, onboarding and import",
+      "a check with a location that has no probe is refused with the reason",
+      "the engine does not wait for a location outside the list, so old checks work without a data change",
+      "outage and recovery on one location, a second location lost during an outage, a location added later",
+      "the migration of old checks is ready and is not applied to production without the owner's yes"
+    ],
+    "doc": "URGENT.md"
+  },
+  {
+    "code": "DZ-31",
+    "title": "One alert for one cause: before an alert about a service its confirmed dependency is checked first, at most 60 seconds",
+    "agent": "backend",
+    "priority": "P0",
+    "deps": [
+      "DZ-30"
+    ],
+    "owns": [
+      "packages/core/src/incidents/**",
+      "packages/database/src/incidents/**",
+      "packages/database/migrations/**",
+      "apps/worker/src/incidents/**",
+      "apps/worker/src/schedule/**",
+      "apps/worker/src/jobs/**"
+    ],
+    "acceptance": [
+      "one-alert.mts with the new rules: exactly one alert in at least 99% of 2000 runs when the links are set",
+      "a service without dependencies is alerted without any extra delay",
+      "the dependency is alive or cannot be checked: the alert about the service comes after at most 60 seconds of waiting",
+      "open incidents of dependent services that nobody took join the incident of the cause; taken ones stay",
+      "no links and three or more failures within two minutes: one common alert",
+      "a worker restart during the wait loses no alert",
+      "integration test with the real queue and database, not only the pure rules"
+    ],
+    "doc": "URGENT.md"
+  },
+  {
+    "code": "DZ-32",
+    "title": "Agent for everyone: audited public image, one install command, build from the public source, a systemd install without Docker, amd64 and arm64",
+    "agent": "backend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "infra/agent/**",
+      "infra/install/**",
+      ".github/workflows/agent-release.yml",
+      ".github/workflows/agent-checks.yml",
+      "apps/agent/build/**",
+      "apps/agent/src/version.ts",
+      "infra/prod/environment.example"
+    ],
+    "acceptance": [
+      "every version of the agent image and chart is audited for secrets, internal addresses and the former client name before the owner makes it public",
+      "docker pull and helm pull work without a login, output attached",
+      "agent.sh installs on a clean Ubuntu without a GitHub login and the agent shows up as connected",
+      "the same with --build and with --no-docker, a second run is safe, --uninstall works",
+      "the token is not in ps, docker inspect, history or logs",
+      "a wrong token, a closed port 443 and a missing Docker give three different messages",
+      "amd64 and arm64",
+      "a source build reports its version and is marked as a source build",
+      "CI builds source.Dockerfile",
+      "docs in ru and en no longer call the image private"
+    ],
+    "doc": "AGENT_INSTALL.md"
+  },
+  {
+    "code": "DZ-33",
+    "title": "API: agent page data, token rotation, connected event, one source of install commands",
+    "agent": "backend",
+    "priority": "P1",
+    "deps": [
+      "DZ-32"
+    ],
+    "owns": [
+      "apps/api/src/modules/agents/**",
+      "packages/contracts/src/agents/**",
+      "packages/contracts/src/ws/**"
+    ],
+    "acceptance": [
+      "rotation shows the new token once, the old one stops working at once and its connection is closed",
+      "rotation needs the same right as creating an agent and is audited without the token",
+      "one request gives state, last seen, disconnects of the week, networks, version and checks of an agent",
+      "a connected event reaches the panel of the same company only",
+      "install commands exist only in the API and use the public image",
+      "contract, unit and integration tests"
+    ],
+    "doc": "AGENTS.md"
+  },
+  {
+    "code": "DZ-34",
+    "title": "Web: agents explained, a three step connection that sees the agent come online, an agent page",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [
+      "DZ-33"
+    ],
+    "owns": [
+      "apps/web/src/features/agents/**"
+    ],
+    "acceptance": [
+      "the diagram, list and empty state of AG1",
+      "step 3 reacts to the connected event and explains two minutes of silence",
+      "discovery is off until the person turns it on",
+      "every shown way to install works",
+      "delete asks and names the checks left without an agent",
+      "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+      "the public demo shows the screens on sample data"
+    ],
+    "doc": "AGENTS.md"
+  },
+  {
+    "code": "DZ-35",
+    "title": "Opening loader: new ending, the mark flies into the header or the whole screen fades, the circle is removed",
+    "agent": "frontend",
+    "priority": "P2",
+    "deps": [],
+    "owns": [
+      "packages/ui/src/loader/**",
+      "apps/site/src/layouts/Base.astro",
+      "apps/status/src/layouts/Base.astro",
+      "apps/web/index.html"
+    ],
+    "acceptance": [
+      "home where the header has a visible mark, fade elsewhere, the circle is gone",
+      "the mark lands exactly on the header mark at 390, 1280 and 1900",
+      "the header mark always comes back: normal end, reduced motion, safety timer",
+      "it still cannot be skipped and keeps all rules of T-537",
+      "the status page has no script, the CSP is not loosened",
+      "durations stay 3.5 s and 2.3 s"
+    ],
+    "doc": "LOADER_ENDING.md"
+  },
+  {
+    "code": "DZ-36",
+    "title": "Web: the new check form in plain words, refusals with a button that fixes them, domain confirmation",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [
+      "DZ-30"
+    ],
+    "owns": [
+      "apps/web/src/features/checks/**",
+      "apps/web/src/features/company/**"
+    ],
+    "acceptance": [
+      "a check of an unconfirmed domain starts with 5 minutes and is saved at the first try",
+      "locked intervals explain why before saving",
+      "every refusal code of CHECK_FORM.md has its own text and button, an unknown code names the field",
+      "the domain dialog and list work through the existing API, not_found, unreachable and 429 differ",
+      "one location is a line without checkboxes",
+      "the other kinds of checks use the same layout and words",
+      "ru and en, 1280 and 390, keyboard, screen reader",
+      "the public demo shows the screens"
+    ],
+    "doc": "CHECK_FORM.md"
+  },
+  {
+    "code": "DZ-37",
+    "title": "API: what the services list and page need in one request: certificate days, usual response time, reason and who took it",
+    "agent": "backend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "apps/api/src/modules/overview/**",
+      "apps/api/src/modules/services/**",
+      "packages/contracts/src/orgs/**"
+    ],
+    "acceptance": [
+      "the list needs one request, no request per row",
+      "certificate days and usual response time are added to the overview",
+      "a truncated answer says so",
+      "tenant isolation and environment scope tests",
+      "the plan of the query is checked on a large company"
+    ],
+    "doc": "SERVICES.md"
+  },
+  {
+    "code": "DZ-38",
+    "title": "Web: services list with broken ones first, the service page with six tabs, one field to add a service, shared hints",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [
+      "DZ-36",
+      "DZ-37"
+    ],
+    "owns": [
+      "apps/web/src/features/services/**",
+      "apps/web/src/features/deploys/**",
+      "apps/web/src/features/heartbeat/**",
+      "packages/ui/src/hint/**"
+    ],
+    "acceptance": [
+      "order and words of SV1, filters with numbers, search",
+      "six tabs in the address, the old addresses lead to them",
+      "the three states of SV2, delete only at the bottom of settings",
+      "dependencies are set, confirmed and removed on the page, a cycle is explained",
+      "one hint component with the texts of TEXTS.md: opens by a press, closes by Esc, a press outside or again",
+      "ru and en, 1280 and 390, dark and light, keyboard, screen reader",
+      "the public demo shows the screens"
+    ],
+    "doc": "SERVICES.md"
+  },
+  {
+    "code": "DZ-39",
+    "title": "Where a failure is seen from: the last results per location with a verdict in words",
+    "agent": "frontend",
+    "priority": "P2",
+    "deps": [
+      "DZ-30",
+      "DZ-34",
+      "DZ-38"
+    ],
+    "owns": [
+      "apps/api/src/modules/checks/**",
+      "packages/core/src/checks/**",
+      "apps/web/src/features/services/**",
+      "apps/web/src/features/incidents/**"
+    ],
+    "acceptance": [
+      "one line per location with the last 30 results",
+      "the verdict table of CAUSE.md is a pure function with tests",
+      "the verdict always says likely",
+      "one location is called not enough and offers an agent",
+      "an agent check of a public address is verified",
+      "ru and en, 1280 and 390"
+    ],
+    "doc": "CAUSE.md"
+  },
+  {
+    "code": "DZ-40",
+    "title": "Outage rehearsal and an incident that shows its cause first",
+    "agent": "frontend",
+    "priority": "P2",
+    "deps": [
+      "DZ-31",
+      "DZ-38",
+      "DZ-39"
+    ],
+    "owns": [
+      "packages/core/src/incidents/**",
+      "apps/api/src/modules/incidents/**",
+      "packages/contracts/src/incidents/**",
+      "apps/web/src/features/incidents/**",
+      "apps/web/src/features/graph/**"
+    ],
+    "acceptance": [
+      "the rehearsal uses the function of the engine, not a copy",
+      "it writes to nobody and creates nothing",
+      "the button links the missing services and the number changes",
+      "the incident shows the likely cause, the affected services and the history in plain words",
+      "the number of avoided alerts comes from real grouped incidents",
+      "the graph is linked from the dependencies tab",
+      "ru and en, 1280 and 390",
+      "the public demo shows the screens"
+    ],
+    "doc": "CAUSE.md"
+  },
+  {
+    "code": "DZ-41",
+    "title": "Emails: one layout, the reason, the local time and a link to the incident",
+    "agent": "backend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "packages/mailer/src/layout/**",
+      "packages/core/src/notify/**",
+      "apps/worker/src/notifier/**",
+      "apps/api/src/modules/auth/mail.ts",
+      "apps/api/src/modules/public/mail.ts"
+    ],
+    "acceptance": [
+      "an incident email has a working link in the HTML and in the text part",
+      "the reason and the time in the zone of the recipient are in the email",
+      "the layout matches mails/ in ru and en",
+      "all other letters use the same layout",
+      "values are escaped, tenant templates still work",
+      "Gmail, Outlook and iPhone Mail, dark theme, blocked images: screenshots attached",
+      "without PUBLIC_URL there is no button and nothing breaks"
+    ],
+    "doc": "MESSAGES.md"
+  },
+  {
+    "code": "DZ-42",
+    "title": "Telegram: the reason in the message, all messages of an incident are updated after Take it and after recovery",
+    "agent": "backend",
+    "priority": "P1",
+    "deps": [
+      "DZ-41"
+    ],
+    "owns": [
+      "apps/worker/src/notifier/**",
+      "apps/api/src/modules/telegram/**",
+      "packages/database/migrations/**"
+    ],
+    "acceptance": [
+      "the texts of TG1, ru and en",
+      "taking an incident from Telegram, the panel or the app updates every sent message and removes the button",
+      "recovery updates the first message and sends a reply",
+      "a deleted or unchanged message is not an error and is not retried",
+      "the limits of Telegram are respected",
+      "integration test: taken in the panel, updated in Telegram"
+    ],
+    "doc": "MESSAGES.md"
+  },
+  {
+    "code": "DZ-43",
+    "title": "Web: a card about a new critical incident on any page, a one time offer to turn on browser notifications",
+    "agent": "frontend",
+    "priority": "P1",
+    "deps": [],
+    "owns": [
+      "apps/web/src/app/shell/**"
+    ],
+    "acceptance": [
+      "a new critical incident shows a card within seconds, one that was open before the page does not",
+      "Take it is shown only when the role allows",
+      "taken by somebody else: the card says who and closes",
+      "two failures at once give one card with a number",
+      "the card never takes the focus and is announced",
+      "the browser prompt opens only by a press, the refusal is remembered",
+      "ru and en, 1280 and 390, keyboard, screen reader",
+      "the public demo shows the card"
+    ],
+    "doc": "MESSAGES.md"
+  }
+]

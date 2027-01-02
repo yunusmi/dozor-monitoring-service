@@ -60,7 +60,7 @@ describe('K1 for a saved check: prefill', () => {
 
   it('opens a Postgres check with its secrets, SSL switch, agent and environment', async () => {
     await edit({}, PG.id);
-    expect((await field('Хост') as HTMLInputElement).value).toBe('rc1a-pg.mdb.yandexcloud.net');
+    expect((await field('Хост') as HTMLInputElement).value).toBe('pg-main.db.acme.test');
     expect(screen.getByLabelText<HTMLInputElement>('Порт').value).toBe('6432');
     expect(screen.getByLabelText<HTMLSelectElement>(/^Пароль/).value).toBe('pg-monitor-password');
     expect(screen.getByLabelText<HTMLSelectElement>('CA-сертификат').value).toBe('yc-root-ca');
@@ -285,17 +285,17 @@ describe('the model of a saved check', () => {
     ['http', HTTP.config],
     ['http', { method: 'POST', path: '/v1/ping?x=1', headers: [{ k: 'X-Trace', v: 'dozor' }], expect: { status: [200, 204], json_path: '$.ok', equals: true, max_ms: 1500 } }],
     ['http', { method: 'HEAD', path: '/', expect: { status: '2xx' } }],
-    ['tcp', { host: 'smtp.padelapp.club', port: 587, banner: '220' }],
+    ['tcp', { host: 'smtp.acme.test', port: 587, banner: '220' }],
     ['tcp', { host: '10.0.0.7', port: 22 }],
     ['postgres', PG.config],
     ['postgres', { host: 'pg.internal', port: 5432, db: 'padel', user: 'monitor_ro', password: { secret: 'pg-monitor-password' }, ssl: false, reject_unauthorized: false }],
     ['rabbitmq', { mgmt_url: 'https://rabbit.internal:15671', auth: { secret: 'rabbitmq-admin' }, ca: { secret: 'yc-root-ca' }, reject_unauthorized: true, vhost: 'prod', queues: 'orders-*', max_ready: 500, no_consumers_s: 60 }],
     ['k8s', { api_url: 'https://k8s.internal:6443', token: { secret: 'k8s-token' }, ca: { secret: 'yc-root-ca' }, namespace: 'prod', selector: 'app.kubernetes.io/part-of=padel', min_ready_pct: 100, max_restarts_10m: 3 }],
     ['k8s', { api_url: 'https://k8s.internal', token: { secret: 'k8s-token' }, namespace: 'default', selector: 'app=x', min_ready_pct: 50, max_restarts_10m: 0 }],
-    ['ssl', { host: 'gateway.padelapp.club', port: 443, warn_days: 14, crit_days: 3 }],
+    ['ssl', { host: 'gateway.acme.test', port: 443, warn_days: 14, crit_days: 3 }],
     ['kafka', { brokers: ['k1:9092', 'k2:9092'], tls: false, min_brokers: 1, sasl: 'scram-sha-512', auth: { secret: 'kafka-mon' }, groups: 'events-*', max_lag: 5000, crit_lag: 50000 }],
     ['node', { url: 'http://10.0.0.5:9100', disk: [80, 95], mem: [85, 95], cpu: [90, null] }],
-    ['dns', { name: 'padelapp.club', type: 'A', expect_cidr: '84.201.0.0/16', max_ms: 300 }],
+    ['dns', { name: 'acme.test', type: 'A', expect_cidr: '84.201.0.0/16', max_ms: 300 }],
     ['redis', { host: 'redis.internal', port: 6379, tls: true, reject_unauthorized: true, password: { secret: 'redis-password' }, min_hit_rate: 80 }],
   ])('%s: the saved config comes back unchanged, and an edit of severity only does not send it', (kind, config) => {
     const check = stored(kind, config);
@@ -357,7 +357,7 @@ describe('the model of a saved check', () => {
   describe('environments of a saved check after an edit (never widened to "every environment" silently)', () => {
     const [prod, stage] = svc.envs.map((e) => e.envId) as [string, string];
     const qa = '00000000-0000-4000-8000-0000000000e3';
-    const withQa: typeof svc = { ...svc, envs: [...svc.envs, { envId: qa, baseUrl: 'https://gateway.qa.padelapp.club', enabled: true, label: 'qa' }] };
+    const withQa: typeof svc = { ...svc, envs: [...svc.envs, { envId: qa, baseUrl: 'https://gateway.qa.acme.test', enabled: true, label: 'qa' }] };
     const plan = (check: StoredCheck, service: typeof svc, edit: (d: Draft) => Draft = (d) => d) => {
       const draft = edit({ ...draftFromCheck(check, 'http', service, ctx), values: { ...draftFromCheck(check, 'http', service, ctx).values, severity: 'warning' } });
       const built = build(draft, service, ctx);

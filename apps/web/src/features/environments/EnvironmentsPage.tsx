@@ -157,8 +157,7 @@ export function EnvironmentsView({ source }: { source: EnvironmentsSource }) {
   );
 }
 
-/** Demo mode (`vite --mode demo`) has no API: it brings the fake source. A production build never reaches that branch. */
-const DEMO = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+// Demo data (import.meta.env.DOZOR_DEMO_DATA, app/demo/env.d.ts: `vite --mode demo` or the public demo build) has no API: the fake source is loaded instead; a production build drops the branch and the import.
 
 function DemoPage() {
   const [source, setSource] = useState<EnvironmentsSource | null>(null);
@@ -177,5 +176,5 @@ function HttpPage() {
 }
 
 export default function EnvironmentsPage() {
-  return DEMO ? <DemoPage /> : <HttpPage />;
+  return import.meta.env.DOZOR_DEMO_DATA ? <DemoPage /> : <HttpPage />;
 }

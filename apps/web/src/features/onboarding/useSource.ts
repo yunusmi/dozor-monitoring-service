@@ -2,8 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useApi } from '../../app/public';
 import { createHttpOnboardingSource, type OnboardingSource } from './source';
 
-/** Demo mode (`vite --mode demo`) has no API: it brings the fake source. A production build never reaches that branch (the constant is false, the import is dropped). */
-const DEMO = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+// Demo data (import.meta.env.DOZOR_DEMO_DATA, app/demo/env.d.ts: `vite --mode demo` or the public demo build) has no API: the fake source is loaded instead; a production build drops the branch and the import.
 
 let demoSource: Promise<OnboardingSource> | null = null;
 
@@ -30,10 +29,10 @@ export function useOnboardingSource(): OnboardingSource | null {
   const http = useMemo(() => createHttpOnboardingSource(api), [api]);
   const [demo, setDemo] = useState<OnboardingSource | null>(null);
   useEffect(() => {
-    if (!DEMO) return undefined;
+    if (!import.meta.env.DOZOR_DEMO_DATA) return undefined;
     let alive = true;
     void loadDemo().then((s) => { if (alive) setDemo(s); });
     return () => { alive = false; };
   }, []);
-  return DEMO ? demo : http;
+  return import.meta.env.DOZOR_DEMO_DATA ? demo : http;
 }

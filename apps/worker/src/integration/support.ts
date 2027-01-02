@@ -22,7 +22,8 @@ export const SLOT = process.env['DOZOR_IT_SLOT'] ?? 't035';
 if (!/^t[0-9]{3}[a-z]?$/.test(SLOT)) throw new Error('DOZOR_IT_SLOT must look like t035 or t035b');
 export const DATABASE = `dozor_${SLOT}`;
 const HOST = '127.0.0.1';
-const PG_PORT = 54329;
+/** The Postgres port of the stand: DOZOR_DEV_PG_PORT when the stand was started with that override (infra/dev/README.md), else 54329. */
+export const PG_PORT = /^\d{1,5}$/.test(process.env['DOZOR_DEV_PG_PORT'] ?? '') ? Number(process.env['DOZOR_DEV_PG_PORT']) : 54329;
 export const AMQP_URL = `amqp://slot_${SLOT}:dev-only-rabbit-${SLOT}@${HOST}:56729/slot_${SLOT}`;
 export const REDIS_URL = `redis://:dev-only-redis@${HOST}:63799`;
 export const OWNER_URL = `postgresql://dozor_owner:dev-only-owner@${HOST}:${PG_PORT}/${DATABASE}`;

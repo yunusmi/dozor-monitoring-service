@@ -1,97 +1,84 @@
-import { DozorMark } from '@dozor/ui/brand';
-import { Button } from '@dozor/ui/button';
-import { EmptyState } from '@dozor/ui/empty-state';
-import { Lock } from '@phosphor-icons/react/dist/ssr/Lock';
-import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
-import { WifiSlash } from '@phosphor-icons/react/dist/ssr/WifiSlash';
-import { Wrench } from '@phosphor-icons/react/dist/ssr/Wrench';
-import { useNavigate } from '@tanstack/react-router';
-import { useState, type ReactNode } from 'react';
-import { messages } from './messages';
-import { useOnline } from './useOnline';
+import { lazy, Suspense, type ReactNode } from 'react';
+// Internal paths, not app/public: public re-exports this component (see messages.ts).
+import { ApiError, NetworkError, TimeoutError } from '../../app/api/errors';
+import { Boundary } from '../../app/Boundary';
+import { isChunkLoadError } from './update';
 import './states.css';
 
-/** X8: the pages of an error of Dozor itself. */
-export type ErrorKind = 'notFound' | 'forbidden' | 'noCompany' | 'offline' | 'server' | 'maintenance';
+/**
+ * The error pages of Dozor itself (ERRORS.md, mockups ER1-ER8). `noCompany` is not an error page of the table: a signed-in account
+ * without a company, shown in the same frame as "no access" but with its own words and no way out (it creates or joins one).
+ */
+export type ErrorKind = 'notFound' | 'forbidden' | 'noCompany' | 'signedOut' | 'gone' | 'rateLimited' | 'server' | 'unavailable' | 'maintenance' | 'offline' | 'update';
 
 export interface ErrorScreenProps {
   kind: ErrorKind;
-  /** notFound: the missing thing; `incident` is the wording of the mockup ("Такого инцидента нет или у вас нет доступа"). */
+  /** notFound: the missing thing; `incident` has its own words and leads to the incidents ("К инцидентам"). */
   entity?: 'page' | 'incident';
-  /** Where the way out leads and its label when it is not the overview (incident: "К инцидентам"). */
+  /** Where "На главную" (or "К инцидентам") leads; default the overview. */
   backTo?: string;
-  /** Retry makes sense for offline and server errors only; without it the default is "go to the overview" / invalidate. */
+  /** The attempt of "Повторить" / "Проверить сейчас" and of the automatic checks (503, maintenance, offline). */
   onRetry?: () => void;
-  headingLevel?: 2 | 3;
+  /** Default 1 on a screen of its own, 2 inside the panel. */
+  headingLevel?: 1 | 2 | 3;
+  /** Default: `panel` inside the signed-in panel (the menu stays), `screen` anywhere else. */
+  placement?: 'screen' | 'panel';
+  /** `server`: the failure itself; a 429, a 502-504 or a lost network then gets its own page. Never shown. */
+  error?: unknown;
+  /** rateLimited: the seconds of Retry-After (default: read from `error`). */
+  retryAfter?: number;
+  /** maintenance: the planned end; without it the sentence has no time. */
+  until?: Date | null;
+  /** gone: a reset link offers "Запросить новую" that leads here instead of "Войти". */
+  requestNewTo?: string;
 }
 
-
-export function ErrorScreen({ kind, entity = 'page', backTo, onRetry, headingLevel = 2 }: ErrorScreenProps) {
-  const t = messages.useT();
-  const navigate = useNavigate();
-  const online = useOnline();
-  const [tried, setTried] = useState(false);
-  const home = (to: string) => () => { void navigate({ to }); };
-
-  let icon: ReactNode;
-  let title: string;
-  let text: string;
-  let action: ReactNode;
-  switch (kind) {
-    case 'notFound': {
-      const incident = entity === 'incident';
-      icon = <span className="states-code">{!incident && <DozorMark size={36} />}404</span>;
-      title = t(incident ? 'notFoundIncidentTitle' : 'notFoundPageTitle');
-      text = t(incident ? 'notFoundIncidentText' : 'notFoundPageText');
-      action = <Button variant="secondary" onClick={home(backTo ?? '/')}>{t(incident ? 'notFoundIncidentCta' : 'errorHome')}</Button>;
-      break;
-    }
-    case 'forbidden':
-      icon = <Lock size={30} />;
-      title = t('forbiddenTitle');
-      text = t('forbiddenText');
-      action = <Button variant="secondary" onClick={home(backTo ?? '/')}>{t('errorHome')}</Button>;
-      break;
-    case 'noCompany':
-      // a signed-in account that belongs to no company yet is not "missing a role": it has to create or join one (no way out offered here)
-      icon = <Lock size={30} />;
-      title = t('noCompanyTitle');
-      text = t('noCompanyText');
-      action = undefined;
-      break;
-    case 'offline':
-      icon = <WifiSlash size={30} />;
-      title = t('offlineTitle');
-      text = t('offlineText');
-      // a retry while the browser still sees no network does nothing but say so; the same line announces the return of the link
-      action = (
-        <>
-          <Button
-            variant="secondary"
-            onClick={() => {
-              setTried(true);
-              if (online) (onRetry ?? home(backTo ?? '/'))();
-            }}
-          >
-            {t('errorRetry')}
-          </Button>
-          <p role="status" className="states-hint dz-text-muted">{online ? t('backOnline') : tried ? t('stillOffline') : ''}</p>
-        </>
-      );
-      break;
-    case 'server':
-      icon = <Warning size={30} />;
-      title = t('serverTitle');
-      text = t('serverText');
-      action = <Button variant="secondary" onClick={onRetry ?? home(backTo ?? '/')}>{t('errorRetry')}</Button>;
-      break;
-    case 'maintenance':
-      icon = <Wrench size={30} />;
-      title = t('maintenanceTitle');
-      text = t('maintenanceText');
-      // maintenance ends by itself; "try again" asks whether it has
-      action = onRetry === undefined ? undefined : <Button variant="secondary" onClick={onRetry}>{t('errorRetry')}</Button>;
-      break;
+/** The page a failure deserves: a 429 waits, a 502-504 checks by itself, no network waits for it, a missing chunk is a new version. */
+export function kindOfError(error: unknown, online: boolean = typeof navigator === 'undefined' || navigator.onLine): ErrorKind {
+  if (!online && (error instanceof NetworkError || error instanceof TimeoutError || isChunkLoadError(error))) return 'offline';
+  if (isChunkLoadError(error)) return 'update';
+  if (error instanceof ApiError) {
+    if (error.status === 429) return 'rateLimited';
+    if (error.status === 502 || error.status === 503 || error.status === 504) return 'unavailable';
   }
-  return <EmptyState className={kind === 'notFound' ? 'states-empty states-404' : 'states-empty'} icon={icon} titleLevel={headingLevel} title={title} description={text} action={action} />;
+  if (error instanceof NetworkError || error instanceof TimeoutError) return 'unavailable';
+  return 'server';
+}
+
+const loadView = () => import('./ErrorScreenView');
+const View = lazy(loadView);
+
+/**
+ * Loads the body of the error pages ahead of need (main.tsx calls it once the panel is up): the update page must show when the files of
+ * the release are gone, and the offline page when the network is.
+ */
+export function preloadErrorScreen(): void {
+  void loadView().catch(() => undefined);
+}
+
+const Crash = lazy(() => loadView().then((m) => ({ default: m.CrashScreen })));
+
+/**
+ * The 500 page of the whole window for App.tsx, when the router itself failed: the same chunk as the other pages (already preloaded).
+ * `fallback` is shown only if even that chunk cannot be had (the files of the release are gone and the network with them).
+ */
+export function CrashScreen({ fallback }: { fallback: ReactNode }) {
+  return (
+    <Boundary fallback={fallback}>
+      <Suspense fallback={null}>
+        <Crash />
+      </Suspense>
+    </Boundary>
+  );
+}
+
+export function ErrorScreen(props: ErrorScreenProps) {
+  const requested = props.kind === 'server' && props.error !== undefined ? kindOfError(props.error) : props.kind;
+  // the kind decides the hooks a page needs: a page of another kind is another component (its countdown starts from zero).
+  // No loader before an error page (ERRORS.md): nothing is shown for the moment the body may still be loading.
+  return (
+    <Suspense fallback={null}>
+      <View key={requested} {...props} kind={requested} />
+    </Suspense>
+  );
 }

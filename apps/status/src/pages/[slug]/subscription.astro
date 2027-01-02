@@ -3,8 +3,13 @@
 // GET never confirms or unsubscribes: it only shows a button (and reads the page name from the public status answer, T-295). Mail scanners and link previews open links with GET, so a GET must neither confirm
 // nor unsubscribe. The button POSTs the token (in the body, not in the URL) and only then the API is asked.
 // The token is personal: no caching, no referrer, not indexed.
+// An expired link gets the 410 page of the error pages (T-540, ERRORS.md: "Ссылка больше не работает"); a link of no page the 404 of
+// a status address that is nobody's. A confirm or a stop that was already done is done again (the API answers it), so no link is "used".
 import Base from '../../layouts/Base.astro';
+import ErrorScreen from '../../components/ErrorScreen.astro';
 import Message from '../../components/Message.astro';
+import NotFoundScreen from '../../components/NotFoundScreen.astro';
+import { errorTexts } from '../../components/error-screen';
 import PageHeader from '../../components/PageHeader.astro';
 import { t, type MessageKey } from '../../i18n';
 import { isSlug, pagePath, sendSubscriptionToken } from '../../lib/api';
@@ -66,16 +71,24 @@ const RESULT: Record<LinkOutcome, { title: MessageKey; text: MessageKey; problem
   rate_limited: { title: 'error.title', text: 'subscription.rateLimitedText', problem: true, again: false },
   error: { title: 'error.title', text: 'subscription.errorText', problem: true, again: false },
 };
-const result = outcome === null ? null : RESULT[outcome];
+const result = outcome === null || outcome === 'expired' ? null : RESULT[outcome];
+const gone = errorTexts(locale);
 // Keep the token only in the form, never in the language/theme links of a result page.
 const keep: Record<string, string> = outcome === null && request !== 'broken' ? { [request.action]: request.token } : {};
 ---
 
 {
   !isSlug(slug) ? (
-    <Base view={view} title={t(locale, 'meta.notFoundTitle')} path="/" noindex>
-      <Message title={t(locale, 'notFound.title')} text={t(locale, 'notFound.text')} />
-    </Base>
+    <NotFoundScreen view={view} variant="status" />
+  ) : outcome === 'expired' ? (
+    <ErrorScreen view={view} kind="gone" code={410} title={gone.goneTitle} text={gone.goneText} tab={gone.tabGone}>
+      <a class="dz-btn dz-btn-primary" href={subscribeLink}>
+        {t(locale, 'subscription.subscribeAgain')}
+      </a>
+      <a class="dz-btn dz-btn-secondary" href={statusLink}>
+        {t(locale, 'subscription.openStatus')}
+      </a>
+    </ErrorScreen>
   ) : (
     <Base view={view} title={t(locale, 'meta.subscriptionTitle', { name })} path={path} keep={keep} slug={slug} noindex>
       <PageHeader slot="header" view={view} slug={slug} name={name} subscribe={false} />

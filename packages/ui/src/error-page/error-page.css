@@ -1,0 +1,64 @@
+/* Error pages of Dozor (ERRORS.md; handoff designs/dozor-errors.css, mockups ER1-ER8). One system: the pulse line, the sign "D" and the
+   bars of the last checks tell what happened. Plain CSS without scripts or external files: the static pages of the web server (T-540)
+   inline this same file.
+   Red and yellow are the status tokens --color-danger and --color-warning (T-512 owns them). Until the kit defines them, the values of the
+   handoff (designs/dozor-theme.css) stand in as fallbacks: defined tokens always win, so this is not a second set. */
+.dze { --dze-danger: var(--color-danger, #f0616d); --dze-warning: var(--color-warning, #f2b544); }
+:root[data-theme="light"] .dze { --dze-danger: var(--color-danger, #b72a37); --dze-warning: var(--color-warning, #b87700); }
+
+.dze { position: relative; min-height: 100%; box-sizing: border-box; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: 24px 32px 44px; background: var(--color-bg); color: var(--color-text); font-family: var(--font-body, Inter, system-ui, sans-serif); overflow: hidden; container-type: inline-size; }
+.dze-top { display: flex; align-items: center; gap: 24px; font-size: 14px; color: var(--color-neutral-300); }
+.dze-logo { display: flex; align-items: center; gap: 8px; margin-right: auto; font-size: 18px; font-weight: 500; color: var(--color-text); text-decoration: none; }
+.dze-lang { border: 0; background: none; padding: 10px 0; font: inherit; color: inherit; cursor: pointer; }
+.dze-lang:hover { color: var(--color-text); }
+.dze-main { align-self: center; display: flex; flex-direction: column; align-items: center; gap: 36px; text-align: center; padding: 20px 0; min-width: 0; }
+.dze-art { display: block; width: calc(100% + 64px); margin: 0 -32px; height: clamp(168px, 30vh, 230px); overflow: visible; }
+.dze-copy { display: flex; flex-direction: column; align-items: center; gap: 14px; max-width: 560px; }
+.dze-copy .dze-title { margin: 0; font-size: clamp(28px, 4vw, 40px); line-height: 1.12; font-weight: 500; letter-spacing: -.02em; text-wrap: balance; }
+/* the heading takes the focus by script (tabindex -1, never by Tab): no ring, as in the mockup */
+.dze-title:focus { outline: none; }
+.dze-copy p { margin: 0; font-size: 17px; line-height: 1.55; color: var(--color-neutral-300); text-wrap: pretty; font-variant-numeric: tabular-nums; }
+.dze-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; padding-top: 10px; }
+.dze-acts .dz-btn { height: 44px; padding: 0 20px; font-size: 15px; }
+.dze-foot { display: flex; justify-content: space-between; gap: 20px; font-size: 13px; color: var(--color-neutral-400); font-variant-numeric: tabular-nums; }
+.dze-foot a { color: inherit; text-decoration: none; }
+.dze-foot a:hover { text-decoration: underline; }
+.dze-foot-end { display: flex; align-items: center; gap: 6px; }
+/* inside the panel: the menu stays, the page takes the place of the screen (ER4) */
+.dze[data-in="panel"] { padding: 24px 24px 44px; grid-template-rows: minmax(0, 1fr) auto; }
+@container (max-width: 600px) { .dze-art { height: 164px; } .dze-main { gap: 28px; } .dze-copy p { font-size: 16px; } }
+@media (max-width: 600px) { .dze { padding: 20px 20px 40px; } .dze-top { padding-top: 8px; } }
+
+/* the picture */
+.dze-l, .dze-d, .dze-n { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.dze-l { stroke: var(--color-neutral-600); stroke-width: 6; }
+.dze-l.is-dim { stroke: var(--color-neutral-700); } .dze-l.is-dash { stroke-dasharray: 2 22; stroke: var(--color-neutral-700); } .dze-l.is-bad { stroke: var(--dze-danger); }
+.dze-d { stroke: var(--color-text); stroke-width: 20; } .dze-d.is-dim { stroke: var(--color-neutral-700); } .dze-d.is-dash { stroke-dasharray: .1 32.06; }
+.dze-n { stroke: var(--color-text); stroke-width: 20; }
+.dze-dot { fill: var(--color-accent); transform-box: fill-box; transform-origin: center; }
+.dze-dot.is-bad { fill: var(--dze-danger); } .dze-dot.is-warn { fill: var(--dze-warning); } .dze-dot.is-off { fill: var(--color-neutral-700); }
+.dze-ring { fill: none; stroke: var(--color-accent); stroke-width: 6; stroke-linecap: round; transform-box: fill-box; transform-origin: center; }
+.dze-go { fill: none; stroke: var(--color-accent); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 90 2000; }
+.dze-mask { fill: var(--color-bg); }
+.dze-erase { fill: var(--color-bg); stroke: var(--color-bg); stroke-width: 40; stroke-linejoin: round; }
+@keyframes dze-run { from { stroke-dashoffset: 90; } to { stroke-dashoffset: -760; } }
+@keyframes dze-look { 0%, 12% { transform: none; } 20%, 34% { transform: translate(20px, -16px); } 42%, 56% { transform: translate(24px, 14px); } 64%, 78% { transform: translate(2px, 20px); } 88%, 100% { transform: none; } }
+@keyframes dze-knock { 0%, 100% { stroke-dashoffset: 90; } 60% { stroke-dashoffset: -560; opacity: 1; } 75%, 99% { stroke-dashoffset: -560; opacity: 0; } }
+@keyframes dze-blink { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+@keyframes dze-turn { to { transform: rotate(360deg); } }
+@keyframes dze-build { from { stroke-dashoffset: 451; } 70%, to { stroke-dashoffset: 0; } }
+@keyframes dze-push { from { transform: translateX(-120px); } }
+@keyframes dze-new { 0%, 20% { transform: translate(-44px, -26px); opacity: 0; } 60%, 100% { transform: none; opacity: 1; } }
+.dze-run { animation: dze-run 3.4s linear infinite; } .dze-look { animation: dze-look 6s ease-in-out infinite; } .dze-knock { animation: dze-knock 2.8s cubic-bezier(.4, .2, .3, 1) infinite; }
+.dze-blink { animation: dze-blink 2s ease-in-out infinite; } .dze-turn { animation: dze-turn 2.4s linear infinite; }
+.dze-build { stroke-dasharray: 451; animation: dze-build 3.6s ease-in-out infinite; } .dze-push { animation: dze-push 2.2s linear infinite; } .dze-new { animation: dze-new 3.2s ease-in-out infinite; }
+
+/* the bars at the bottom: the last checks */
+.dze-bars { position: absolute; left: 0; right: 0; bottom: 0; height: 16px; background: var(--color-neutral-800); -webkit-mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 9px); mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 9px); }
+.dze-bars::after { content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 0; }
+.dze[data-tone="bad"] .dze-bars::after { width: 162px; background: var(--dze-danger); } .dze[data-tone="warn"] .dze-bars::after { width: 162px; background: var(--dze-warning); }
+.dze[data-tone="gap"] .dze-bars::after { width: 27px; right: 30%; background: var(--color-bg); } .dze[data-tone="off"] .dze-bars::after { width: 162px; background: var(--color-bg); }
+.dze-still * { animation-play-state: paused !important; }
+/* reduced motion: a still picture (the moving accent pieces go, the sign under construction stands whole) */
+@media (prefers-reduced-motion: reduce) { .dze * { animation: none !important; } .dze-go { display: none; } .dze-build { stroke-dashoffset: 0; } }
+@media (forced-colors: active) { .dze-d, .dze-n, .dze-l { stroke: CanvasText; } .dze-dot { fill: Highlight; } .dze-bars { background: CanvasText; } }

@@ -125,8 +125,6 @@ export const ENDPOINT_TABLE: readonly string[] = [
   "policies.simulate POST /api/v1/escalation-policies/{id}/simulate auth=S+B resp=200:application/json role=viewer action=policies.view flags=--- p604dbe33q-b93d3de5c r8a8471f5",
   "alertRules.get GET /api/v1/alert-rules auth=S+B resp=200:application/json role=viewer action=rules.view flags=--- p-q-b- r9d3759d2",
   "alertRules.put PUT /api/v1/alert-rules auth=S+B resp=200:application/json role=engineer action=rules.manage flags=--A p-q-b9d3759d2 r9d3759d2",
-  "integrations.get GET /api/v1/integrations auth=S+B resp=200:application/json role=viewer action=view flags=--- p-q-b- r4803d66c",
-  "integrations.put PUT /api/v1/integrations auth=S+B resp=200:application/json role=admin action=integrations.manage flags=--A p-q-b4803d66c r4803d66c",
   "channels.list GET /api/v1/channels auth=S+B resp=200:application/json role=viewer action=view flags=--- p-q-b- r341d79cc",
   "channels.create POST /api/v1/channels auth=S+B resp=201:application/json role=admin action=integrations.manage flags=IRA p-q-bf25f830e rb979d2c8",
   "channels.update PATCH /api/v1/channels/{id} auth=S+B resp=200:application/json role=admin action=integrations.manage flags=--A p604dbe33q-b17e888ee rb979d2c8",

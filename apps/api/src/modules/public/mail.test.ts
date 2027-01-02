@@ -4,7 +4,7 @@
 import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
 import { parseKeyring } from '@dozor/crypto/keyring';
-import { BRAND_FOOTER_PATH, BRAND_HEADER_PATH } from '@dozor/mailer/layout';
+import { BRAND_HEADER_PATH } from '@dozor/mailer/layout';
 import { MailerError, type MailMessage, type SendResult } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
 import { createApi } from '../../app/bootstrap.ts';
@@ -505,7 +505,8 @@ describe('the module wires the limits of its settings (T-439 review B1)', () => 
     try {
       app.get<SubscriptionMailer>(SUBSCRIPTION_MAILER, { strict: false }).send(confirm());
       await flush();
-      expect(fake.sent[0]?.html).toContain(`<img src="https://app.dozor.example${BRAND_HEADER_PATH}" width="600"`);
+      expect(fake.sent[0]?.html).toContain('<meta name="color-scheme" content="light">');
+      expect(fake.sent[0]?.html).not.toContain(BRAND_HEADER_PATH);
       fake.finish();
       await flush();
     } finally {
@@ -566,11 +567,11 @@ describe('drop lines (T-439)', () => {
   });
 });
 
-describe('T-485: the branded HTML part of subscription mail', () => {
+describe('T-485, T-557: the HTML part of subscription mail in the layout of mails/status', () => {
   const BRAND = 'https://app.dozor.example';
   const HOSTILE = '<img src=x onerror=alert(1)>&"';
 
-  it('confirm and manage: the brand images on PUBLIC_URL, the page name escaped, the links links, the text unchanged', async () => {
+  it('confirm and manage: as the page, the page name escaped, the button and unsubscribe links, the text unchanged', async () => {
     const fake = fakeMailer();
     const mailer = new SmtpSubscriptionMailer(fake.transport, logs().logger, { limits: { slots: 2, perHour: 100 }, now: () => 0, brandOrigin: BRAND });
     const mails = [
@@ -583,12 +584,15 @@ describe('T-485: the branded HTML part of subscription mail', () => {
       const sent = fake.sent[index];
       expect(sent?.text).toBe(renderSubscriptionMail(mail).text);
       const html = sent?.html ?? '';
-      expect(html).toContain(`<img src="${BRAND}${BRAND_HEADER_PATH}" width="600" height="100" alt="Dozor"`);
-      expect(html).toContain(`<img src="${BRAND}${BRAND_FOOTER_PATH}" width="18" height="18" alt=""`);
-      expect(html.match(/<img /g)).toHaveLength(2);
-      expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;&amp;&quot;');
+      // T-557 (mails/status): the page writes, its name on top instead of the header image; no image at all
+      expect(html).not.toContain(BRAND_HEADER_PATH);
+      expect(html).not.toMatch(/<img |data:|cid:/);
+      expect(html).toContain('<span style="font-size:17px;font-weight:600;color:#24262c;">&lt;img src=x onerror=alert(1)&gt;&amp;&quot;</span>');
       expect(html).not.toContain('<img src=x');
+      const button = mail.kind === 'manage' ? mail.pageUrl : mail.confirmUrl;
+      expect(html).toContain(`<a href="${button}" style="display:inline-block;`);
       expect(html).toContain(`<a href="${mail.unsubscribeUrl}"`);
+      expect(html).toContain('Работает на Dozor');
       expect(html).toContain('<html lang="ru">');
     }
     fake.finish();

@@ -33,21 +33,21 @@ describe('company', () => {
 
 describe('addresses', () => {
   it('http:// is refused, also for a public host', () => {
-    expect(parseAddress('http://auth.padelapp.club/api')).toEqual({ ok: false, problem: 'https' });
+    expect(parseAddress('http://auth.acme.test/api')).toEqual({ ok: false, problem: 'https' });
   });
   it('https with a path gives base, host, port and path', () => {
-    expect(parseAddress('https://auth.padelapp.club/api')).toEqual({ ok: true, value: { baseUrl: 'https://auth.padelapp.club', host: 'auth.padelapp.club', port: 443, path: '/api' } });
+    expect(parseAddress('https://auth.acme.test/api')).toEqual({ ok: true, value: { baseUrl: 'https://auth.acme.test', host: 'auth.acme.test', port: 443, path: '/api' } });
     expect(parseAddress('https://a.example.com:8443')).toEqual({ ok: true, value: { baseUrl: 'https://a.example.com:8443', host: 'a.example.com', port: 8443, path: '/' } });
   });
   it('internal and malformed addresses are refused (the cloud must not knock on them)', () => {
     for (const bad of ['https://10.0.0.5/health', 'https://localhost/', 'https://intranet/health', 'https://[::1]/']) expect(parseAddress(bad)).toEqual({ ok: false, problem: 'internal' });
-    for (const bad of ['', '   ', 'auth.padelapp.club', 'ftp://a.example.com', 'https://user:pw@a.example.com/', 'https://a.example.com/x?y=1']) {
+    for (const bad of ['', '   ', 'auth.acme.test', 'ftp://a.example.com', 'https://user:pw@a.example.com/', 'https://a.example.com/x?y=1']) {
       const r = parseAddress(bad);
       expect(r.ok).toBe(false);
     }
   });
   it('a name is suggested from the first label', () => {
-    expect(nameFromUrl('https://auth.padelapp.club/api')).toBe('auth');
+    expect(nameFromUrl('https://auth.acme.test/api')).toBe('auth');
     expect(nameFromUrl('nonsense')).toBe('');
   });
   it('pasted text: one address per line, blank lines dropped', () => {

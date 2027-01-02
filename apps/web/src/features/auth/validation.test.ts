@@ -25,9 +25,9 @@ describe('email', () => {
     expect(validateEmail('   ')).toBe('errEmailRequired');
     expect(validateEmail('you')).toBe('errEmailInvalid');
     expect(validateEmail('you@company')).toBe('errEmailInvalid');
-    expect(validateEmail('a b@c.ru')).toBe('errEmailInvalid');
-    expect(validateEmail(`${'a'.repeat(250)}@b.ru`)).toBe('errEmailTooLong');
-    expect(validateEmail(' you@company.ru ')).toBeNull();
+    expect(validateEmail('a b@c.io')).toBe('errEmailInvalid');
+    expect(validateEmail(`${'a'.repeat(250)}@b.io`)).toBe('errEmailTooLong');
+    expect(validateEmail(' you@company.io ')).toBeNull();
   });
 });
 
@@ -37,8 +37,8 @@ describe('passwords', () => {
     expect(validateNewPassword('a'.repeat(11))).toBe('errPasswordTooShort');
     expect(validateNewPassword('a'.repeat(12))).toBeNull();
     expect(validateNewPassword('a'.repeat(257))).toBe('errPasswordTooLong');
-    expect(validateNewPassword('You@Company.ru', ' you@company.ru ')).toBe('errPasswordMatchesEmail');
-    expect(validateNewPassword('another-long-pass', 'you@company.ru')).toBeNull();
+    expect(validateNewPassword('You@Company.io', ' you@company.io ')).toBe('errPasswordMatchesEmail');
+    expect(validateNewPassword('another-long-pass', 'you@company.io')).toBeNull();
   });
 
   it('an existing password is not length-checked (an old account is not locked out by a new rule)', () => {

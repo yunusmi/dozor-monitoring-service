@@ -434,43 +434,32 @@ describe('N5 templates', () => {
   });
 });
 
-describe('G4 environments and integrations', () => {
+describe('G4 environments and deploys', () => {
   it('links to environments instead of repeating them', async () => {
     const { app } = await open('integrations');
-    await screen.findByRole('list', { name: 'Интеграции' });
-    fireEvent.click(screen.getByRole('button', { name: 'Окружения' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Окружения' }));
     await waitFor(() => { expect(app.app.router.state.location.pathname).toBe('/settings/environments'); });
   });
 
-  it('integrations not served yet (404, Q-122): a quiet note, no retry, no error, no save bar (T-167)', async () => {
-    const get = vi.fn<AlertingSource['getIntegrations']>().mockRejectedValue(new ApiError({ code: 'not_found', status: 404, message: 'no' }));
-    await open('integrations', ADMIN, (s) => ({ ...s, getIntegrations: get }));
-    await screen.findByText('Интеграции и срок хранения истории пока не настраиваются.');
-    expect(get).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole('list', { name: 'Интеграции' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Повторить' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Сохранить' })).toBeNull();
-    expect(screen.getByLabelText('Пример команды для CI').textContent).toContain('$DOZOR_CI_TOKEN');
-  });
-
-  it('shows the deploy example without a token, toggles and saves, and blocks a bad retention', async () => {
-    const { source } = await open('integrations');
-    const put = vi.spyOn(source, 'putIntegrations');
+  it('shows the deploy example without a token and no switch, field or save bar without a feature behind it (T-509, Q-122)', async () => {
+    await open('integrations');
     const code = await screen.findByLabelText('Пример команды для CI');
     expect(code.textContent).toContain('$DOZOR_CI_TOKEN');
-    fireEvent.click(await screen.findByRole('switch', { name: 'Включить: OpenTelemetry' }));
-    const days = screen.getByRole('textbox', { name: 'Хранить историю алертов, дней' });
-    type(days, '0');
-    expect(screen.getByText(/^От 1 до 3\s?650$/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Сохранить' }).hasAttribute('disabled')).toBe(true);
-    type(days, '60');
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
-    await waitFor(() => { expect(put).toHaveBeenCalledTimes(1); });
-    expect(put.mock.calls[0]?.[0].alertHistoryDays).toBe(60);
-    expect(put.mock.calls[0]?.[0].items.find((i) => i.id === 'opentelemetry')?.enabled).toBe(true);
+    expect(screen.getByText('Деплой-аннотации')).toBeTruthy();
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Интеграции' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Сохранить' })).toBeNull();
+  });
+
+  it('reads the same in English', async () => {
+    await open('integrations', { role: 'admin', locale: 'en' });
+    await screen.findByRole('heading', { name: 'Environments and integrations', level: 1 });
+    expect(screen.getByText('Environments and deploy annotations.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Environments' })).toBeTruthy();
+    expect(screen.queryByRole('switch')).toBeNull();
   });
 });
-
 
 const deferred = <T,>() => {
   let resolve!: (v: T) => void;
@@ -607,18 +596,6 @@ describe('G3 partial failure and unknown outcomes', () => {
     await screen.findByText('Возможно, уже сохранено');
     await waitFor(() => { expect(get.mock.calls.length).toBeGreaterThan(before); });
     expect(screen.getAllByRole('button', { name: 'Сохранить' }).some((x) => !x.hasAttribute('disabled'))).toBe(true);
-  });
-
-  it('integrations: no answer says it may be saved and keeps the edit', async () => {
-    const { source } = await open('integrations');
-    const get = vi.spyOn(source, 'getIntegrations');
-    vi.spyOn(source, 'putIntegrations').mockRejectedValue(new Error('network'));
-    fireEvent.click(await screen.findByRole('switch', { name: 'Включить: GitHub' }));
-    const before = get.mock.calls.length;
-    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
-    await screen.findByText('Возможно, уже сохранено');
-    await waitFor(() => { expect(get.mock.calls.length).toBeGreaterThan(before); });
-    expect(screen.getByRole('switch', { name: 'Включить: GitHub' }).getAttribute('aria-checked')).toBe('true');
   });
 
   it('routes keep the rows of an event this client does not know', async () => {

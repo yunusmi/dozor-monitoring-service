@@ -349,7 +349,7 @@ export default function ImportsPage() {
   const [source, setSource] = useState<ImportsSource | null>(null);
   useEffect(() => {
     let alive = true;
-    if (import.meta.env.DEV && import.meta.env.MODE === 'demo') void import('./fake').then((m) => { if (alive) setSource(m.createFakeImportsSource()); });
+    if (import.meta.env.DOZOR_DEMO_DATA) void import('./fake').then((m) => { if (alive) setSource(m.createFakeImportsSource()); });
     else setSource(createHttpImportsSource(api));
     return () => { alive = false; };
   }, [api]);

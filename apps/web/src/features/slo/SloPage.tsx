@@ -250,7 +250,7 @@ export function SloView({ source }: { source: SloSource }) {
 
 export default function SloPage() {
   const api = useApi();
-  const loadDemo = import.meta.env.DEV && import.meta.env.MODE === 'demo' ? () => import('./fake').then((m) => m.createFakeSloSource(m.SAMPLE_SLOS)) : null;
+  const loadDemo = import.meta.env.DOZOR_DEMO_DATA ? () => import('./fake').then((m) => m.createFakeSloSource(m.SAMPLE_SLOS)) : null;
   const source = useDemoOrHttp<SloSource>(() => createHttpSloSource(api), loadDemo, [api]);
   if (source === null) return null;
   return <SloView source={source} />;

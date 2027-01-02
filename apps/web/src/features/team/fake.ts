@@ -147,17 +147,17 @@ function member(user_id: string, name: string | null, email: string, role: strin
 }
 
 export const SAMPLE_MEMBERS: readonly TeamMember[] = [
-  member(ME, 'Вы', 'you@padelapp.club', 'owner', null, ['Backend']),
-  member('u-anya', 'Аня Ковалёва', 'anya@padelapp.club', 'admin', null, ['Backend']),
-  member('u-igor', 'Игорь Савин', 'igor@padelapp.club', 'engineer', [ENV_PROD, ENV_STAGING], ['Backend', 'Platform']),
-  member('u-mark', 'Марк Лебедев', 'mark@padelapp.club', 'engineer', null, ['ML']),
-  member('u-olya', 'Оля Петрова', 'olya@padelapp.club', 'viewer', [ENV_STAGING], ['Поддержка']),
+  member(ME, 'Вы', 'you@acme.test', 'owner', null, ['Backend']),
+  member('u-anya', 'Аня Ковалёва', 'anya@acme.test', 'admin', null, ['Backend']),
+  member('u-igor', 'Игорь Савин', 'igor@acme.test', 'engineer', [ENV_PROD, ENV_STAGING], ['Backend', 'Platform']),
+  member('u-mark', 'Марк Лебедев', 'mark@acme.test', 'engineer', null, ['ML']),
+  member('u-olya', 'Оля Петрова', 'olya@acme.test', 'viewer', [ENV_STAGING], ['Поддержка']),
 ];
 
 export function sampleInvites(now: number): TeamInvite[] {
   return [
-    { id: 'inv-dima', email: 'dima@padelapp.club', role: 'engineer', env_scope: null, teams: ['Backend'], expires_at: new Date(now + 5 * DAY).toISOString(), accepted_at: null },
-    { id: 'inv-old', email: 'stas@padelapp.club', role: 'viewer', env_scope: [ENV_STAGING], teams: [], expires_at: new Date(now - 2 * DAY).toISOString(), accepted_at: null },
+    { id: 'inv-dima', email: 'dima@acme.test', role: 'engineer', env_scope: null, teams: ['Backend'], expires_at: new Date(now + 5 * DAY).toISOString(), accepted_at: null },
+    { id: 'inv-old', email: 'stas@acme.test', role: 'viewer', env_scope: [ENV_STAGING], teams: [], expires_at: new Date(now - 2 * DAY).toISOString(), accepted_at: null },
   ];
 }
 

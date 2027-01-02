@@ -193,8 +193,9 @@ OAUTH_GOOGLE_CLIENT_ID=
 OAUTH_GOOGLE_CLIENT_SECRET=
 
 # ======================== Агенты (необязательно) ========================
-# Образ агента для команд установки, например registry.example.ru/dozor/agent:1.0.0. Пусто: заглушка <registry>/agent:<version>.
-DOZOR_AGENT_IMAGE=
+# Образ агента для команд установки: открытый образ с точной версией (linux/amd64 и linux/arm64). Своя сборка или зеркало задают
+# свой, например registry.example.com/dozor/agent:1.0.0. Пусто: заглушка <registry>/agent:<version>.
+DOZOR_AGENT_IMAGE=ghcr.io/yunusmi/dozor-agent:0.1.0-rc7
 # Где опубликованы файлы релиза агента (URL). Пусто: заглушка <release-url>.
 DOZOR_AGENT_DOWNLOAD=
 

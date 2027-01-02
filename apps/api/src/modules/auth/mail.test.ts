@@ -1,4 +1,4 @@
-// T-485: the branded HTML part of sign-in mail. No mail server: the transport keeps what it is given.
+// T-485, T-557: the HTML part of sign-in mail in the layout of mails/. No mail server: the transport keeps what it is given.
 import 'reflect-metadata';
 import { randomBytes } from 'node:crypto';
 import { parseKeyring } from '@dozor/crypto/keyring';
@@ -37,26 +37,35 @@ const MAILS: readonly AuthMail[] = [
   { kind: 'password_changed', to: 'a@example.test', locale: 'ru' },
 ];
 
-describe('sign-in mail: the branded HTML part (T-485)', () => {
-  it.each(MAILS.map((mail) => [`${mail.kind} ${mail.locale}`, mail] as const))('%s: brand images on PUBLIC_URL, the text unchanged', async (_name, mail) => {
+describe('sign-in mail: the HTML part in the layout of mails/ (T-485, T-557)', () => {
+  it.each(MAILS.map((mail) => [`${mail.kind} ${mail.locale}`, mail] as const))('%s: the 22 px mark on PUBLIC_URL, no header image, the text unchanged', async (_name, mail) => {
     const t = transport();
     await createAuthMailer(t.transport, logger, BRAND).deliver(mail);
     const [sent] = t.sent;
     expect(sent?.text).toBe(renderAuthMail(mail).text);
     expect(sent?.subject).toBe(renderAuthMail(mail).subject);
     const html = sent?.html ?? '';
-    expect(html).toContain(`<img src="${BRAND}${BRAND_HEADER_PATH}" width="600" height="100" alt="Dozor"`);
-    expect(html).toContain(`<img src="${BRAND}${BRAND_FOOTER_PATH}" width="18" height="18" alt=""`);
-    expect(html.match(/<img /g)).toHaveLength(2);
+    expect(html).not.toContain(BRAND_HEADER_PATH);
+    expect(html).toContain(`<img src="${BRAND}${BRAND_FOOTER_PATH}" width="22" height="22" alt=""`);
+    expect(html).toContain('&nbsp;Dozor</span>');
+    expect(html.match(/<img /g)).toHaveLength(1);
     expect(html).toContain(`<html lang="${mail.locale}">`);
     expect(html).not.toMatch(/<script|<b>/);
   });
 
-  it('the code is in the body, a reset link is a link with its value escaped', () => {
-    expect(renderAuthHtml(MAILS[0] as AuthMail, BRAND)).toContain('Ваш код подтверждения: 123456');
+  it('the code is shown large (mails/code), a reset link is the button with its value escaped, a token without a link is escaped text', () => {
+    const code = renderAuthHtml(MAILS[0] as AuthMail, BRAND) ?? '';
+    expect(code).toContain('>Ваш код</h1>');
+    expect(code).toContain('font-size:38px;line-height:1.2;font-weight:600;letter-spacing:.08em;color:#24262c;">123456</p>');
     const reset = renderAuthHtml(MAILS[4] as AuthMail, BRAND) ?? '';
-    expect(reset).toContain(`<a href="${BRAND}/reset#token=t2&amp;x=1"`);
-    expect(renderAuthHtml(MAILS[5] as AuthMail, BRAND)).toContain('&lt;script&gt;t3&lt;/script&gt;');
+    expect(reset).toContain(`<a href="${BRAND}/reset#token=t2&amp;x=1" style="display:inline-block;`);
+    expect(reset).toContain('>Set a new password</a>');
+    const token = renderAuthHtml(MAILS[5] as AuthMail, BRAND) ?? '';
+    expect(token).toContain('Код для сброса: &lt;script&gt;t3&lt;/script&gt;');
+    expect(token).not.toContain('Задать новый пароль</a>');
+    // a sign-up attempt without a reset link has no button
+    expect(renderAuthHtml(MAILS[3] as AuthMail, BRAND)).not.toContain('Reset the password</a>');
+    expect(renderAuthHtml(MAILS[2] as AuthMail, BRAND)).toContain(`<a href="${BRAND}/reset#token=t1"`);
   });
 
   it('without PUBLIC_URL (or with one that is not an https origin) the mail is plain text only, as before', async () => {
@@ -102,7 +111,7 @@ describe('the sign-in core wires PUBLIC_URL as the brand origin (T-485)', () => 
 
   it('with PUBLIC_URL the mail has the layout on it; without, plain text only', async () => {
     const [branded] = await sentWith({ PUBLIC_URL: 'https://app.dozor.example' });
-    expect(branded?.html).toContain(`<img src="https://app.dozor.example${BRAND_HEADER_PATH}" width="600"`);
+    expect(branded?.html).toContain(`<img src="https://app.dozor.example${BRAND_FOOTER_PATH}" width="22"`);
     expect(branded?.text).toBe(renderAuthMail(MAILS[0] as AuthMail).text);
     const [plain] = await sentWith({});
     expect(plain?.html).toBeUndefined();

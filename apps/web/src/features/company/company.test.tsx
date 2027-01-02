@@ -47,8 +47,8 @@ describe('X2 company and plan', () => {
     expect(await screen.findByText('16 · 41')).toBeTruthy();
     expect(screen.getByText('1 приглашение ждёт ответа')).toBeTruthy();
     expect(screen.getByText('в 3 окружениях')).toBeTruthy();
-    expect(await screen.findByDisplayValue('PadelApp')).toBeTruthy();
-    expect(screen.getByDisplayValue('app.dozor.run/padelapp')).toBeTruthy();
+    expect(await screen.findByDisplayValue('Acme')).toBeTruthy();
+    expect(screen.getByDisplayValue('app.dozor.run/acme')).toBeTruthy();
     expect(screen.queryByLabelText('Хранение данных')).toBeNull();
     expect(screen.getByRole('link', { name: 'Экспорт' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Выйти' })).toBeTruthy();
@@ -64,17 +64,17 @@ describe('X2 company and plan', () => {
   it('saves a changed name and says so', async () => {
     const source = createFakeCompanySource();
     await page(source);
-    const input = await screen.findByDisplayValue('PadelApp');
-    fireEvent.change(input, { target: { value: 'PadelApp Club' } });
+    const input = await screen.findByDisplayValue('Acme');
+    fireEvent.change(input, { target: { value: 'Acme Club' } });
     click(screen.getByRole('button', { name: 'Сохранить' }));
-    await waitFor(() => { expect(source.info().name).toBe('PadelApp Club'); });
+    await waitFor(() => { expect(source.info().name).toBe('Acme Club'); });
     expect(await screen.findByText('Сохранено')).toBeTruthy();
   });
 
   it('refuses an empty name and an unknown time zone without calling the server', async () => {
     const source = createFakeCompanySource();
     await page(source);
-    fireEvent.change(await screen.findByDisplayValue('PadelApp'), { target: { value: '  ' } });
+    fireEvent.change(await screen.findByDisplayValue('Acme'), { target: { value: '  ' } });
     fireEvent.change(screen.getByDisplayValue('Europe/Moscow'), { target: { value: 'Mars/Base' } });
     click(screen.getByRole('button', { name: 'Сохранить' }));
     expect(await screen.findByText('Укажите название.')).toBeTruthy();
@@ -85,7 +85,7 @@ describe('X2 company and plan', () => {
   it('says "may already be saved" when the outcome is unknown, and refreshes', async () => {
     const source = createFakeCompanySource({ fail: (c) => (c === 'update' ? new ApiError({ code: 'invalid_response', status: 200, message: 'x', mayHaveBeenApplied: true }) : null) });
     await page(source);
-    fireEvent.change(await screen.findByDisplayValue('PadelApp'), { target: { value: 'Другое' } });
+    fireEvent.change(await screen.findByDisplayValue('Acme'), { target: { value: 'Другое' } });
     click(screen.getByRole('button', { name: 'Сохранить' }));
     expect(await screen.findByText('Изменение могло сохраниться')).toBeTruthy();
     await waitFor(() => { expect(source.calls.filter((c) => c === 'get').length).toBeGreaterThan(1); });
@@ -94,7 +94,7 @@ describe('X2 company and plan', () => {
   it('shows a 403 as a refusal', async () => {
     const source = createFakeCompanySource({ fail: (c) => (c === 'update' ? new ApiError({ code: 'forbidden', status: 403, message: 'no' }) : null) });
     await page(source);
-    fireEvent.change(await screen.findByDisplayValue('PadelApp'), { target: { value: 'Другое' } });
+    fireEvent.change(await screen.findByDisplayValue('Acme'), { target: { value: 'Другое' } });
     click(screen.getByRole('button', { name: 'Сохранить' }));
     expect(await screen.findByText('Не удалось сохранить')).toBeTruthy();
     expect(screen.getByText('У вас нет прав на это действие.')).toBeTruthy();
@@ -107,7 +107,7 @@ describe('X2 company and plan', () => {
     expect((await screen.findAllByText('Не удалось загрузить данные компании')).length).toBeGreaterThan(0);
     fail = false;
     click(screen.getAllByRole('button', { name: 'Повторить' })[0]!);
-    expect(await screen.findByDisplayValue('PadelApp')).toBeTruthy();
+    expect(await screen.findByDisplayValue('Acme')).toBeTruthy();
   });
 
   it('shows an error with a retry, never zeros, when the usage cannot be read', async () => {
@@ -122,7 +122,7 @@ describe('X2 company and plan', () => {
     expect(screen.queryByRole('link', { name: 'Экспорт' })).toBeNull();
     cleanup();
     await page(createFakeCompanySource(), { role: 'viewer' });
-    const name = await screen.findByDisplayValue('PadelApp');
+    const name = await screen.findByDisplayValue('Acme');
     expect((name as HTMLInputElement).readOnly).toBe(true);
     expect(screen.queryByRole('button', { name: 'Сохранить' })).toBeNull();
     expect(screen.getByText('Менять данные компании могут владелец и админ.')).toBeTruthy();
@@ -132,7 +132,7 @@ describe('X2 company and plan', () => {
     const source = createFakeCompanySource();
     await page(source, { role: 'engineer', unrestrictedScope: false });
     expect(screen.queryByText('Бесплатный')).toBeNull();
-    expect(screen.queryByDisplayValue('PadelApp')).toBeNull();
+    expect(screen.queryByDisplayValue('Acme')).toBeNull();
     expect(screen.getByRole('button', { name: 'Выйти' }).hasAttribute('disabled')).toBe(false);
     expect(source.calls).toEqual([]);
   });
@@ -141,14 +141,14 @@ describe('X2 company and plan', () => {
     const source = createFakeCompanySource();
     await page(source, { role: 'superuser' }).catch(() => undefined);
     expect(screen.queryByRole('button', { name: 'Выйти' })).toBeNull();
-    expect(screen.queryByDisplayValue('PadelApp')).toBeNull();
+    expect(screen.queryByDisplayValue('Acme')).toBeNull();
     expect(source.calls).toEqual([]);
   });
 
   it('denies by itself what the route lets through: a viewer sees no export and no editable form', async () => {
     // the probe route admits any viewer, so this is the component's own decision, not the route's
     await page(createFakeCompanySource(), { role: 'viewer' });
-    await screen.findByDisplayValue('PadelApp');
+    await screen.findByDisplayValue('Acme');
     expect(screen.queryByRole('link', { name: 'Экспорт' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Сохранить' })).toBeNull();
   });
@@ -400,7 +400,7 @@ describe('transferring the ownership (T-383)', () => {
 
   it('warns about the company-required 2FA in the confirmation', async () => {
     await page(createFakeCompanySource({ info: { ...SAMPLE_INFO, mfa_required: true } }));
-    await screen.findByDisplayValue('PadelApp');
+    await screen.findByDisplayValue('Acme');
     const dialog = await openDialog();
     expect(within(dialog).getByText(/В компании обязательна 2FA/)).toBeTruthy();
   });
@@ -568,7 +568,7 @@ describe('step-up of the transfer (T-420)', () => {
 
   it('the HTTP source reads the own second factor from GET /me', async () => {
     const paths: string[] = [];
-    const me = { id: ME, email: 'me@padelapp.club', name: null, locale: 'ru', timezone: 'Europe/Moscow', mfa_enabled: true, created_at: '2026-06-01T10:00:00.000Z' };
+    const me = { id: ME, email: 'me@acme.test', name: null, locale: 'ru', timezone: 'Europe/Moscow', mfa_enabled: true, created_at: '2026-06-01T10:00:00.000Z' };
     const api = { request: (options: { path: string; parse: (raw: unknown) => unknown }) => { paths.push(options.path); return Promise.resolve(options.parse(me)); } };
     const http = createHttpCompanySource(api as unknown as Parameters<typeof createHttpCompanySource>[0], SAMPLE_INFO.id);
     expect(await http.ownSecondFactor(new AbortController().signal)).toBe(true);
@@ -591,7 +591,7 @@ describe('company-required two-factor authentication (T-382)', () => {
     expect(screen.getByText(/сразу потеряют доступ/)).toBeTruthy();
     click(screen.getByRole('button', { name: 'Сохранить' }));
     await waitFor(() => { expect(source.info().mfa_required).toBe(true); });
-    expect(source.patches).toEqual([{ name: 'PadelApp', timezone: 'Europe/Moscow', aiEnabled: true, mfaRequired: true }]);
+    expect(source.patches).toEqual([{ name: 'Acme', timezone: 'Europe/Moscow', aiEnabled: true, mfaRequired: true }]);
     await waitFor(async () => { expect((await toggle()).getAttribute('aria-checked')).toBe('true'); });
     expect(screen.queryByText(/сразу потеряют доступ/)).toBeNull();
   });
@@ -601,7 +601,7 @@ describe('company-required two-factor authentication (T-382)', () => {
     await page(source);
     click(await toggle());
     click(await toggle());
-    fireEvent.change(screen.getByDisplayValue('PadelApp'), { target: { value: 'PadelApp Club' } });
+    fireEvent.change(screen.getByDisplayValue('Acme'), { target: { value: 'Acme Club' } });
     click(screen.getByRole('button', { name: 'Сохранить' }));
     await waitFor(() => { expect(source.patches.length).toBe(1); });
     expect(source.patches[0]).not.toHaveProperty('mfaRequired');
@@ -622,7 +622,7 @@ describe('company-required two-factor authentication (T-382)', () => {
     expect(sw.hasAttribute('disabled')).toBe(true);
     expect(sw.getAttribute('aria-checked')).toBe('true');
     expect(screen.getByText(/Меняет только владелец\./)).toBeTruthy();
-    fireEvent.change(screen.getByDisplayValue('PadelApp'), { target: { value: 'Renamed' } });
+    fireEvent.change(screen.getByDisplayValue('Acme'), { target: { value: 'Renamed' } });
     click(screen.getByRole('button', { name: 'Сохранить' }));
     await waitFor(() => { expect(source.patches.length).toBe(1); });
     expect(source.patches[0]).not.toHaveProperty('mfaRequired');

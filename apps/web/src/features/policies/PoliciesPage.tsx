@@ -118,7 +118,7 @@ export function PoliciesView({ source, now = Date.now }: { source: PoliciesSourc
 
 /** In `vite --mode demo` (development only) the screen runs on the fake source: there is no server yet. */
 function useDemoSource(): PoliciesSource | null {
-  const demo = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const demo = import.meta.env.DOZOR_DEMO_DATA;
   const [source, setSource] = useState<PoliciesSource | null>(null);
   useEffect(() => {
     if (!demo) return;
@@ -133,7 +133,7 @@ export default function PoliciesPage() {
   const orgId = company?.id ?? '';
   const http = useMemo(() => createHttpPoliciesSource(api, orgId), [api, orgId]);
   const demo = useDemoSource();
-  const demoMode = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const demoMode = import.meta.env.DOZOR_DEMO_DATA;
   if (demoMode && demo === null) return null;
   return <PoliciesView source={demo ?? http} />;
 }

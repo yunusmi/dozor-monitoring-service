@@ -7,6 +7,7 @@ import { isRetryable } from './api/errors';
 import { isScopedKey, KEY_ROOT } from './api/keys';
 import { setLinkState } from './api/link';
 import { startRealtime, type ChannelLike, type RealtimeOptions } from './api/realtime';
+import { CrashScreen } from '../features/states/ErrorScreen';
 import { Boundary } from './Boundary';
 import { appMessages } from './i18n/app-messages';
 import type { TimeZonePolicy } from './i18n/format';
@@ -237,7 +238,8 @@ function LocalizedApp({ children, timeZonePolicy, strictI18n }: { children: Reac
   );
 }
 
-function AppCrashed() {
+/** The last resort under the branded 500 page: only if even the chunk of the error pages cannot be loaded. */
+function AppCrashedPlain() {
   const t = appMessages.useT();
   return (
     <main className="app-bare">
@@ -260,7 +262,7 @@ export function App({ services, queryClient, router, realtime, timeZonePolicy, s
             <Boundary fallback={null}>
               <RealtimeConnector queryClient={queryClient} config={realtime} />
             </Boundary>
-            <Boundary fallback={<AppCrashed />}>
+            <Boundary fallback={<CrashScreen fallback={<AppCrashedPlain />} />}>
               <RouterProvider router={router} />
             </Boundary>
           </LocalizedApp>

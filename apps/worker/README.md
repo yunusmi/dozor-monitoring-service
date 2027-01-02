@@ -27,6 +27,15 @@ the run queues of the slot's vhost: a slot belongs to one run at a time.
 runs), `WORKER_SCHEDULER` (`on`/`off`), `WORKER_PREFETCH` (1..256), `ENCRYPTION_KEY`, `JANITOR_HEARTBEAT_RUNS_DAYS` (1..3650, INTERIM Q-120 30) and `JANITOR_COMPANIES_PER_TICK` (1..10000, 100, a page; see "On-call swaps and the janitor"). A remote broker or Redis needs TLS (`amqps:`,
 `rediss:`). Template: [.env.example](.env.example).
 
+- `CLOUD_LOCATIONS` (T-546, DZ-30): the cloud locations of the whole installation that have a probe, comma separated (`fra,hel,msk`),
+  or `none` (agents only). A round never waits for another location and the scheduler publishes no run for it, so a check that still
+  lists `hel` or `msk` on an installation that runs only `fra` is judged by `fra` at once (no late alert, the incident closes by
+  itself). `WORKER_LOCATIONS` must be inside the list (else `ConfigError`). **Unset or empty** (the production compose passes an empty
+  value by default): `WORKER_LOCATIONS` of this process, or every region when it runs none (the behaviour before T-546). One server
+  needs nothing. **With several workers, set the same `CLOUD_LOCATIONS` on all of them**: the round of a check is created by whichever
+  worker stores its first result, with that worker's list. A worker with the scheduler and a derived list logs
+  `worker.cloud_locations_derived` (the list and where it comes from) once at every start.
+
 - `ENCRYPTION_KEY`: the keyring of the API (same value, `<id>:active:<base64 of 32 bytes>[,<id>:decrypt:...]`). The check runner
   decrypts the secrets a check references just before a run. **Required when `WORKER_LOCATIONS` is set**; when it is set it is checked
   even without locations. A missing or malformed key stops the start with `ConfigError` `ENCRYPTION_KEY: <code>` (the code of the

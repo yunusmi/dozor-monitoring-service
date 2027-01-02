@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { MailerError } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
 import type { TakenStatusRow } from '../core/consumer.ts';
-import { expectBranded, HOSTILE, HOSTILE_ESCAPED } from '../core/brand.test-support.ts';
+import { HOSTILE, HOSTILE_ESCAPED } from '../core/brand.test-support.ts';
 import { fakeQuery, fakeSystem, fakeTenant, memoryLogger } from '../core/fakes.test-support.ts';
 import { CHILDREN_SQL } from './children.ts';
 import { StatusFanout } from './fanout.ts';
@@ -177,7 +177,7 @@ describe('the mail to one subscriber', () => {
     expect(sent[0]?.text).toContain(`https://status.example.test/acme/subscription?unsubscribe=${token}`);
   });
 
-  it('T-485: the branded HTML part has the images on PUBLIC_URL (not the status host), the customer text escaped, the text unchanged', async () => {
+  it('T-557: the HTML part in the layout of mails/status: as the company, no image, the customer text escaped, the text unchanged', async () => {
     const brand = 'https://app.dozor.example';
     const hostile = { ...update, message: `Чиним ${HOSTILE}` };
     const { sender, sent } = senderFor({ subscriber: active, page: { ...page, name: HOSTILE }, update: hostile }, undefined, brand);
@@ -186,11 +186,19 @@ describe('the mail to one subscriber', () => {
     const unsubscribe = `https://status.example.test/acme/subscription?unsubscribe=${token}`;
     const facts = { name: HOSTILE, url: 'https://status.example.test/acme', unsubscribeUrl: unsubscribe, timeZone: 'UTC' };
     expect(sent[0]?.text).toBe(updateTexts(facts, { state: 'resolved', message: hostile.message, atMs: NOW - 60_000 }).text);
-    const html = expectBranded(sent[0]?.html, brand);
+    const html = sent[0]?.html ?? '';
     expect(html).toContain('<html lang="ru">');
-    expect(html).toContain(HOSTILE_ESCAPED);
+    // the company writes: its name on top instead of the Dozor mark, so there is no image at all; "Работает на Dozor" at the bottom
+    expect(html).not.toMatch(/<img |data:|cid:/);
+    expect(html).toContain(`<span style="font-size:17px;font-weight:600;color:#24262c;">${HOSTILE_ESCAPED}</span>`);
+    expect(html).toContain('Работает на Dozor');
+    expect(html).toContain('>Решено</span>');
+    expect(html).toContain(`Чиним ${HOSTILE_ESCAPED}`);
     expect(html).not.toContain('<img src=x');
+    // the button to the page and the unsubscribe link, both on the status host
+    expect(html).toContain('<a href="https://status.example.test/acme" style="display:inline-block;');
     expect(html).toContain(`<a href="${unsubscribe}"`);
+    expect(html).toContain('max-width:600px');
     // without PUBLIC_URL: plain text only, as before
     const plain = senderFor({ subscriber: active, page, update });
     await plain.sender.handle(taken({ kind: 'status_delivery', payload: delivery() }), signal);

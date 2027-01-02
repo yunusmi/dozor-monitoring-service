@@ -5,6 +5,9 @@ export const ru = {
   'meta.description': 'Текущее состояние, история за 90 дней и прошлые инциденты {name}.',
   'meta.subscribeTitle': '{name}: подписка на обновления',
   'meta.subscriptionTitle': '{name}: подписка',
+  'root.title': 'Публичные статус-страницы компаний в Dozor',
+  'root.text': 'Проверьте адрес: он выглядит как status.company.io или status.dozor.run/company',
+  'root.link': 'Что такое Dozor',
   'meta.notFoundTitle': 'Статус-страница не найдена',
   'meta.errorTitle': 'Статус временно недоступен',
 

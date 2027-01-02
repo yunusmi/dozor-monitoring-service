@@ -7,7 +7,7 @@
 // The mails of published updates and maintenance are the worker's (apps/worker/src/notifier/status).
 // T-439: both kinds share a slot share of the process mailer and an hourly budget of the process (SmtpSubscriptionMailer below).
 import { randomUUID } from 'node:crypto';
-import { brandedTextHtml } from '@dozor/mailer/layout';
+import { type MailContent, renderMail } from '@dozor/mailer/layout';
 import { MailerError } from '@dozor/mailer/mailer';
 import type { Logger } from '../../app/index.ts';
 import { RateLimiter } from '../../app/rate-limit.ts';
@@ -90,12 +90,32 @@ export function renderSubscriptionMail(mail: AnySubscriptionMail): { subject: st
 const MAX_HTML_BYTES = 100_000;
 
 /**
- * T-485: the HTML part of a mail, its text (renderSubscriptionMail, unchanged) as escaped paragraphs in the Dozor layout with the brand
- * images on `brandOrigin`; undefined without a usable origin (the mail is plain text only). Russian first, like the text.
+ * The HTML part of a mail in the layout of mails/status (T-557; T-485 before): it writes as the status page (its name on top), one
+ * button (confirm, or open the page), the unsubscribe link and "Работает на Dozor" at the bottom; the English words in the note, as the
+ * text has both languages. Undefined without a usable origin (the mail is plain text only). The text part is unchanged.
  */
 export function renderSubscriptionHtml(mail: AnySubscriptionMail, brandOrigin: string | null): string | undefined {
-  const { subject, text } = renderSubscriptionMail(mail);
-  return brandedTextHtml({ origin: brandOrigin, lang: 'ru', title: subject, text, maxBytes: MAX_HTML_BYTES });
+  const { subject } = renderSubscriptionMail(mail);
+  const name = oneLine(mail.pageName, 120);
+  const confirm = mail.kind !== 'manage';
+  const content: MailContent = {
+    lang: 'ru',
+    subject,
+    sender: name === '' ? null : name,
+    preheader: confirm ? 'Подтвердите подписку, ссылка действует 7 дней' : 'Этот адрес уже подписан',
+    heading: confirm ? 'Подтвердите подписку' : 'Вы уже подписаны',
+    lead: confirm
+      ? [`Вы (или кто-то с вашим адресом) подписались на обновления статус-страницы «${name}». Без подтверждения писем не будет`]
+      : [`Этот адрес уже подписан на обновления статус-страницы «${name}», ничего менять не нужно. Чтобы выбрать другие компоненты, отпишитесь и подпишитесь снова`],
+    button: confirm ? { label: 'Подтвердить подписку', href: mail.confirmUrl } : { label: 'Открыть статус', href: mail.pageUrl },
+    note: confirm
+      ? `Confirm your subscription to "${name}": the link is valid for 7 days. If it was not you, ignore this email.`
+      : `This address is subscribed to "${name}" already, nothing needs to change.`,
+    footer: [confirm ? 'Если вы не подписывались, ничего делать не нужно' : `Вы подписались на новости о работе ${name}`],
+    footerLinks: [{ label: 'Отписаться / Unsubscribe', href: mail.unsubscribeUrl }],
+    poweredBy: 'Работает на Dozor',
+  };
+  return renderMail(content, { origin: brandOrigin, maxBytes: MAX_HTML_BYTES }) ?? undefined;
 }
 
 /** Hour of the budget of subscription mail. */

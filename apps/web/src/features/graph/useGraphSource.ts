@@ -8,7 +8,7 @@ let demoSource: GraphSource | null = null;
 export function useGraphSource(): GraphSource | null {
   const api = useApi();
   const http = useMemo(() => createHttpGraphSource(api), [api]);
-  const demoMode = import.meta.env.DEV && import.meta.env.MODE === 'demo';
+  const demoMode = import.meta.env.DOZOR_DEMO_DATA;
   const [demo, setDemo] = useState<GraphSource | null>(demoSource);
   useEffect(() => {
     if (!demoMode || demoSource !== null) return undefined;

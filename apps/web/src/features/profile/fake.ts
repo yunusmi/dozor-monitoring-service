@@ -1,7 +1,7 @@
 import type { DesktopApi, DesktopPermission } from '../../app/public';
 import type { PersonalRule, PersonalRules, ProfileMe, ProfilePatch, ProfileSource, PushDevice, RulesWrite, ShiftState } from './source';
 
-export const SAMPLE_ME: ProfileMe = { id: 'u-fake-1', email: 'you@padelapp.example', name: 'Анна Демо', locale: 'ru', timezone: 'Europe/Moscow', mfaEnabled: true };
+export const SAMPLE_ME: ProfileMe = { id: 'u-fake-1', email: 'anna@acme.test', name: 'Аня Ковалёва', locale: 'ru', timezone: 'Europe/Moscow', mfaEnabled: true };
 
 export const SAMPLE_RULES: readonly PersonalRule[] = [
   { severity: 'critical', steps: [{ channel: 'push', delaySeconds: 0 }, { channel: 'telegram', delaySeconds: 120 }, { channel: 'email', delaySeconds: 600 }], quietHours: null, onlyOnShift: false },

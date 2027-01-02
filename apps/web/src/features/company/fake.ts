@@ -29,8 +29,8 @@ const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStar
 
 export const SAMPLE_INFO: CompanyInfo = {
   id: uuid(100),
-  name: 'PadelApp',
-  slug: 'padelapp',
+  name: 'Acme',
+  slug: 'acme',
   region: 'eu',
   timezone: 'Europe/Moscow',
   ai_enabled: true,
@@ -41,7 +41,7 @@ export const SAMPLE_INFO: CompanyInfo = {
 /** The user of the demo session (app/session/fake.ts): the first member is "you". */
 export const ME = FAKE_SNAPSHOT.user.id;
 
-const member = (n: number, name: string, role: string): CompanyMember => ({ user_id: n === 1 ? ME : uuid(n), email: `u${n}@padelapp.club`, name, role, env_scope: null, teams: [] });
+const member = (n: number, name: string, role: string): CompanyMember => ({ user_id: n === 1 ? ME : uuid(n), email: `u${n}@acme.test`, name, role, env_scope: null, teams: [] });
 
 export const SAMPLE_MEMBERS: readonly CompanyMember[] = [member(1, 'Вы', 'owner'), member(2, 'Алексей Кузнецов', 'admin'), member(3, 'Игорь Савин', 'engineer')];
 

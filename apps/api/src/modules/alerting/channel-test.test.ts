@@ -2,12 +2,10 @@
 import type { Dialer, DnsQuery, DnsTransport } from '@dozor/checkers/cloud';
 import 'reflect-metadata';
 import { Secret } from '@dozor/crypto/redact';
-import { BRAND_FOOTER_PATH, BRAND_HEADER_PATH, brandedHtml, escapeHtml, textToHtml } from '@dozor/mailer/layout';
+import { BRAND_FOOTER_PATH, BRAND_HEADER_PATH, escapeHtml, textToHtml } from '@dozor/mailer/layout';
 import { type MailMessage, MailerError, type SendResult } from '@dozor/mailer/mailer';
 import { describe, expect, it } from 'vitest';
 import { readChannelTest } from '../../../../worker/src/notifier/channel-test/payload.ts';
-import type { EmailTexts } from '../../../../worker/src/notifier/core/render.ts';
-import { alertHtml } from '../../../../worker/src/notifier/email/email.ts';
 import { PROCESS_MAILER_SLOTS, SMTP_MAILER, type SmtpTransport } from '../mail/mailer.ts';
 import { processMail } from '../mail/module.ts';
 import { channelTestMailSlotsFromEnv } from '../mail/shares.ts';
@@ -278,7 +276,7 @@ describe('ProductionChannelTester email', () => {
   });
 });
 
-describe('the HTML part of the test mail (T-492)', () => {
+describe('the HTML part of the test mail (T-492, T-557)', () => {
   const ORIGIN = 'https://dozor.example.test';
 
   it('renders the selected template with safe examples inside a labelled test, preserving the plain part', async () => {
@@ -289,19 +287,19 @@ describe('the HTML part of the test mail (T-492)', () => {
     const tester = new ProductionChannelTester({ env: { PUBLIC_URL: ORIGIN } }, { transport: m.transport });
     const request = { type: 'email', channelId: CHANNEL, to: ['anna@example.com'], skipped: false, preview } as const;
     expect(await tester.test(request, live())).toEqual({ ok: true, error: null });
-    const bodyHtml = textToHtml(EMAIL_TEST_TEXT.text) + preview;
-    expect(m.sent[0]?.message).toMatchObject({
-      ...EMAIL_TEST_TEXT,
-      html: brandedHtml({ origin: ORIGIN, lang: 'ru', title: EMAIL_TEST_TEXT.subject, bodyHtml }),
-    });
-    expect(testMailHtml(null, preview)).toBe(bodyHtml);
+    expect(m.sent[0]?.message).toMatchObject({ ...EMAIL_TEST_TEXT, html: testMailHtml(ORIGIN, preview) });
+    // T-557: the rendered template under the paragraphs of the test notice, inside the one layout
+    const html = m.sent[0]?.message.html ?? '';
+    expect(html).toContain(`\n${preview}\n`);
+    expect(html.indexOf(preview)).toBeGreaterThan(html.indexOf('канал работает'));
+    expect(testMailHtml(null, preview)).toBe(textToHtml(EMAIL_TEST_TEXT.text) + preview);
   });
 
   it('rejects empty or invalid previews and never passes through tenant scripts', () => {
     for (const source of ['', '  ', '{{not.known}}', 'legacy\u0000text', '<script>alert(1)</script>']) expect(renderTestPreview(source)).toBeNull();
   });
 
-  it('with PUBLIC_URL: the Dozor layout with absolute brand image URLs around the escaped text; the text part is unchanged', async () => {
+  it('with PUBLIC_URL: the layout of mails/ (the 22 px mark, no header image) around the escaped text; the text part is unchanged', async () => {
     const m = mail();
     const tester = new ProductionChannelTester({ env: { PUBLIC_URL: ORIGIN } }, { transport: m.transport });
     expect(await tester.test(email(['anna@example.com', 'boris@example.com']), live())).toEqual({ ok: true, error: null });
@@ -310,8 +308,9 @@ describe('the HTML part of the test mail (T-492)', () => {
       expect(message.text).toBe(EMAIL_TEST_TEXT.text);
       expect(message.subject).toBe(EMAIL_TEST_TEXT.subject);
       const html = message.html ?? '';
-      expect(html).toContain(`<img src="${ORIGIN}${BRAND_HEADER_PATH}"`);
-      expect(html).toContain(`<img src="${ORIGIN}${BRAND_FOOTER_PATH}"`);
+      expect(html).not.toContain(BRAND_HEADER_PATH);
+      expect(html).toContain(`<img src="${ORIGIN}${BRAND_FOOTER_PATH}" width="22" height="22"`);
+      expect(html).toContain('>Тестовое письмо</h1>');
       expect(html).toContain('<html lang="ru">');
       expect(html).toContain(`<title>${escapeHtml(EMAIL_TEST_TEXT.subject)}</title>`);
       // both parts say the same: every paragraph of the text, escaped
@@ -321,11 +320,11 @@ describe('the HTML part of the test mail (T-492)', () => {
     }
   });
 
-  it('is the HTML of a real alert mail of a built-in text (worker notifier/email alertHtml), not a layout of its own', () => {
-    const texts: EmailTexts = { subject: EMAIL_TEST_TEXT.subject, text: EMAIL_TEST_TEXT.text, problems: [] };
-    const alert = alertHtml(texts, ORIGIN, 'ru');
-    expect(testMailHtml(ORIGIN)).toBe(alert);
-    expect(testMailHtml(ORIGIN)).toBe(brandedHtml({ origin: ORIGIN, lang: 'ru', title: EMAIL_TEST_TEXT.subject, bodyHtml: textToHtml(EMAIL_TEST_TEXT.text) }));
+  it('is in the one layout of every mail (the card, the mark and the word Dozor of mails/), not a layout of its own', () => {
+    const html = testMailHtml(ORIGIN) ?? '';
+    expect(html).toContain('max-width:600px;background-color:#ffffff;border-collapse:separate;border-radius:14px;');
+    expect(html).toContain('&nbsp;Dozor</span>');
+    expect(html.match(/<img /g)).toHaveLength(1);
   });
 
   it('escapes what it shows: markup in the text never becomes markup', () => {
@@ -356,7 +355,7 @@ describe('the HTML part of the test mail (T-492)', () => {
     const m = mail();
     const tester = new ProductionChannelTester({ env: {} }, { transport: m.transport, brandOrigin: 'http://localhost:5173' });
     await tester.test(email(['anna@example.com']), live());
-    expect(m.sent[0]?.message.html).toContain('<img src="http://localhost:5173/brand/email-header-1200x200.png"');
+    expect(m.sent[0]?.message.html).toContain('<img src="http://localhost:5173/brand/email-footer-mark-36.png" width="22"');
     expect(() => new ProductionChannelTester({ env: { PUBLIC_URL: 'http://dozor.example.test' } }, { transport: null })).toThrow(/PUBLIC_URL/);
     expect(() => new ProductionChannelTester({ env: { PUBLIC_URL: `${ORIGIN}/app` } }, { transport: null })).toThrow(/PUBLIC_URL/);
   });

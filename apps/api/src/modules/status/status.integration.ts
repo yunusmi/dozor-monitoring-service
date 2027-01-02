@@ -127,7 +127,7 @@ beforeAll(async () => {
     clock: () => now,
     probes,
     modules: [
-      { name: 'status', module: statusModule(verifier) },
+      { name: 'status', module: statusModule(verifier, undefined, undefined, undefined, 'https://pages.example') },
       { name: 'public', module: publicModule({ settings, mailer, limits: { address: { limit: 1000, windowMs: 60_000 }, email: { limit: 2, windowMs: 3_600_000 } } }) },
       { name: 'auth', module: AuthModule, authenticators: [HeaderAuthenticator] },
     ],
@@ -151,12 +151,21 @@ describe('status pages (editor)', () => {
     const created = await call('/api/v1/status-pages', { method: 'POST', body: { name: 'Acme', slug, options: { subscriptions: true }, components: [{ name: 'API', service_ids: [serviceId] }] } });
     expect(created.status, created.text).toBe(201);
     expect(StatusPageView.safeParse(created.body).success).toBe(true);
+    expect(created.body['public_url']).toBe(`https://pages.example/${slug}`);
     pageId = String(created.body['id']);
     const components = created.body['components'] as { id: string; name: string }[];
     componentId = components[0]?.id ?? '';
     expect(created.body['domain_challenge']).toBeNull();
     const audit = await db.tenant(a.orgId, ({ models, transaction }) => models.AuditLog.count({ where: { objectType: 'status_page', objectId: pageId }, transaction }));
     expect(audit).toBe(1);
+  });
+
+  it('checks availability across companies without identifying the owner', async () => {
+    const url = '/api/v1/status-pages/availability?slug=';
+    expect((await call(url + slug, { user: viewer })).status).toBe(403);
+    expect((await call(url + 'bad_slug', { user: engineer })).status).toBe(400);
+    expect((await call(url + slug, { company: b })).body).toEqual({ available: false });
+    expect((await call(url + 'new-' + slug, { user: engineer })).body).toEqual({ available: true });
   });
 
   it('slug taken across companies: 409 slug_taken on the field; unknown service: 422', async () => {
@@ -184,6 +193,7 @@ describe('status pages (editor)', () => {
     expect(found.body).toMatchObject({ verified: true, domain_verified_at: now.toISOString() });
     const list = await call('/api/v1/status-pages', { user: viewer });
     expect(list.status).toBe(200);
+    expect(list.body['items']).toContainEqual(expect.objectContaining({ id: pageId, public_url: 'https://status.acme-test.com' }));
     expect((list.body['items'] as { id: string; domain_verified_at: string | null }[]).find((p) => p.id === pageId)?.domain_verified_at).toBe(now.toISOString());
   });
 

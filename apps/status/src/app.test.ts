@@ -483,7 +483,7 @@ describe('mail links: /<slug>/subscription', () => {
     answer = { status: 400, body: { error: { code: 'token_expired', message: 'expired' } } };
     const expired = await post('/acme/subscription', [['action', 'confirm'], ['token', 'v1.old.mac']]);
     expect(expired.status).toBe(410);
-    expect(await expired.text()).toContain('Срок действия ссылки истёк');
+    expect(await expired.text()).toContain('Ссылка больше не работает');
     posts.length = 0;
     const broken = await get('/acme/subscription');
     expect(broken.status).toBe(400);

@@ -518,3 +518,33 @@ Each item: task it came from, where, what. Strike through when done.
 - incident-mail.ts:123 + load.ts grouped_count counts grouped incidents, not services.
 - load.ts:96-105 new joins covered only by fakeQuery tests; add a real-DB test.
 - infra/install/distribution.test.mjs flaked once under gate load.
+
+## T-540 (review 2027-01-02)
+- error-pages.smoke.mjs:83-92 only checks API, /ws, /agent, heartbeat, get answers are not branded; no before/after comparison evidence.
+- dozor.conf:52 Accept match catches text/html anywhere (q=0, after application/json).
+- dozor-error-pages.inc:20 status 5xx page sends X-Frame-Options DENY; matters only if status pages get embedded.
+
+## T-563 (review 2027-01-02)
+- 503/429 auto-check is one refetch but the query client retries (App.tsx:26): up to 3 requests per 10 s.
+- TanStack v5 resets never-loaded queries to pending on refetch: error page -> loader -> error page flicker (ERRORS.md:64 says no loader before an error page).
+- failedChecks reset only on router onResolved (buildRouter.tsx:117); next outage on the same page starts at 30 s.
+
+## T-564 (review 2027-01-02)
+- Thread check relies on the notify:v2 dedup key tail; move the helper into core next to dedup.ts.
+- Message-ID hash of incident+address is unkeyed (address is in To anyway); HMAC would break open threads on rotation.
+- Recovery In-Reply-To points at the final severity thread id; escalation-only recipients get no threading. Document near mailThread in email.ts.
+- Acceptance wording: the domain is the operator setting NOTIFIER_MESSAGE_ID_DOMAIN (T-221), not sender/PUBLIC_URL.
+
+## T-507 (review 2027-01-02)
+- status.test.ts:54 tests only the RateLimiter factory; no route-level 429 with retry-after.
+- module.ts:20 parses all publicSettingsFromEnv at import just for the origin.
+- status.controller.ts:231 availability probe ignores its AbortSignal; with perCaller 2 fast typing gets 429: T-508 must show 429 as unknown, not taken.
+- build.test.ts "survive removing any one area" flakes at 5 s under load.
+
+## T-517 (review 2027-01-02)
+- Before hello (store.ts:234, session.ts:507) a capable agent gets config.sync without numeric checks, then a second sync: checks are unscheduled and rescheduled; check.test/run_now answer update-agent or not_assigned in that window.
+- Incident title stored in Russian (engine.ts:721-724); only notifications are translated, the web shows Russian to English users.
+
+## T-561 (review 2027-01-02)
+- Private-registry login wording left in infra/install/README.md:15, infra/prod/README.md:558-575, infra/prod/dozor.sh:13-14 (T-542 docs).
+- install.sh:77 swallows the dozor.sh pull login hint: says only Failed at dozor.sh pull.

@@ -21483,7 +21483,7 @@
         "apps/web/src/features/services/ServicesPage.tsx",
         "apps/web/src/features/overview/OverviewPage.tsx"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "every ErrorScreen call passes the error or a kind derived from it",
         "503 screens never show the checks-and-alerts phrase",
@@ -21494,8 +21494,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "frontend",
+      "claimedAt": "2027-01-02T08:46:36.715Z"
     },
     {
       "id": "T-564",
@@ -21511,7 +21511,7 @@
         "packages/mailer/src/mailer/**",
         "apps/worker/src/notifier/email/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "down mail gets a stable Message-ID per incident",
         "up mail references it",
@@ -21522,8 +21522,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "backend",
+      "claimedAt": "2027-01-02T08:46:36.899Z"
     },
     {
       "id": "T-565",

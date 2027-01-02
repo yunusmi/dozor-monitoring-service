@@ -8,6 +8,8 @@ export interface HttpExpect {
   readonly status: number | readonly number[] | string;
   readonly json_path?: string;
   readonly equals?: JsonScalar;
+  readonly gte?: number;
+  readonly lte?: number;
   readonly max_ms?: number;
 }
 
@@ -91,8 +93,19 @@ export function describeValue(value: unknown): string {
   return String(value);
 }
 
+function decimal(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value !== 'string' || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value.trim())) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
 export function evaluateHttpResult(expect: HttpExpect, outcome: HttpOutcome, rules: HttpRules): HttpEvaluation {
-  const expectedValue = expect.json_path === undefined || expect.equals === undefined ? null : describeValue(expect.equals);
+  const { gte, lte } = expect;
+  const numeric = gte !== undefined || lte !== undefined;
+  const expectedValue = numeric
+    ? [gte === undefined ? '' : '>= ' + String(gte), lte === undefined ? '' : '<= ' + String(lte)].filter(Boolean).join(', ')
+    : expect.json_path === undefined || expect.equals === undefined ? null : describeValue(expect.equals);
 
   if (outcome.kind !== 'response') {
     const conditions: HttpCondition[] = [
@@ -124,7 +137,7 @@ export function evaluateHttpResult(expect: HttpExpect, outcome: HttpOutcome, rul
     let ok = false;
     let actual: string | null = null;
     let failure: CheckError | null = null;
-    if (expect.equals === undefined && rules.jsonPathWithoutEquals === 'reject') {
+    if (!numeric && expect.equals === undefined && rules.jsonPathWithoutEquals === 'reject') {
       failure = { key: 'checks.http.equals_missing', text: null, params: { path: expect.json_path } };
     } else if (!outcome.body.valid) {
       failure = { key: 'checks.http.body_not_json', text: null, params: { path: expect.json_path } };
@@ -134,6 +147,17 @@ export function evaluateHttpResult(expect: HttpExpect, outcome: HttpOutcome, rul
         failure = { key: 'checks.http.json_path_invalid', text: null, params: { path: expect.json_path } };
       } else if (!found.found) {
         failure = { key: 'checks.http.json_path_missing', text: null, params: { path: expect.json_path } };
+      } else if (numeric) {
+        const value = decimal(found.value);
+        actual = describeValue(found.value);
+        ok = value !== null && (gte === undefined || value >= gte) && (lte === undefined || value <= lte);
+        if (!ok) {
+          failure = {
+            key: value === null ? 'checks.http.json_path_not_number' : 'checks.http.json_path_out_of_range',
+            text: null,
+            params: { path: expect.json_path, actual, expected: expectedValue },
+          };
+        }
       } else {
         actual = describeValue(found.value);
         ok = expect.equals === undefined ? true : scalarEquals(expect.equals, found.value, rules.looseTextEquality);

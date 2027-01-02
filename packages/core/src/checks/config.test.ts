@@ -106,6 +106,10 @@ test('Q-36 rules reach validation: single status form, json_path without equals'
   assert.deepEqual(keys(validateHttpExpect({ status: '2xx' }, single)), ['checks.config.expect_status_invalid']);
   const reject: HttpRules = { ...RULES, jsonPathWithoutEquals: 'reject' };
   assert.deepEqual(keys(validateHttpExpect({ status: 200, json_path: '$.id' }, reject)), ['checks.config.equals_required']);
+  assert.deepEqual(validateHttpExpect({ status: 200, json_path: '$.id', gte: 0, lte: 0 }, reject), { ok: true });
+  for (const fields of [{ lte: 0 }, { json_path: '$', equals: false, gte: 1 }, { json_path: '$', gte: 3, lte: 2 }, { json_path: '$', gte: Infinity }]) {
+    assert.equal(validateHttpExpect({ status: 200, ...fields }, RULES).ok, false);
+  }
   assert.deepEqual(validateHttpExpect({ status: 200, json_path: '$.id' }, RULES), { ok: true });
 });
 

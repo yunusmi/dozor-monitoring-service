@@ -13,6 +13,16 @@ const response = (status: number, value: unknown, elapsedMs = 100): HttpOutcome 
   body: { valid: true, value },
 });
 
+test('inclusive numeric bounds accept decimal strings only and distinguish missing values', () => {
+  const limits = { status: 200, json_path: '$.n', gte: -1, lte: 1000 };
+  for (const n of [-1, 0, '42', '4.2', '1e3']) assert.equal(evalHttp(limits, response(200, { n })).ok, true);
+  for (const n of [null, '', ' ', 'NaN', NaN, '0xff', '1e999', true, [], {}]) {
+    assert.equal(evalHttp(limits, response(200, { n })).error?.key, 'checks.http.json_path_not_number');
+  }
+  for (const n of [-2, 1001]) assert.equal(evalHttp(limits, response(200, { n })).error?.key, 'checks.http.json_path_out_of_range');
+  assert.equal(evalHttp(limits, response(200, {})).error?.key, 'checks.http.json_path_missing');
+});
+
 test('json_path: dots, indexes, quotes and the body.status spelling', () => {
   assert.deepEqual(parseJsonPath('$.a.b[0]'), ['a', 'b', 0]);
   assert.deepEqual(parseJsonPath('body.status'), ['status']);

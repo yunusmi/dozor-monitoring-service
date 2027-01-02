@@ -98,6 +98,7 @@ export function alertMail(texts: EmailTexts, facts: MessageFacts, mail: AlertMai
   });
   const content: MailContent = {
     lang,
+    // one subject per incident (T-566): a company template has only a body, never its own subject
     subject: words.subject,
     preheader: words.preheader,
     badge: words.badge,
@@ -113,7 +114,7 @@ export function alertMail(texts: EmailTexts, facts: MessageFacts, mail: AlertMai
   const tenant = texts.html;
   const layout = tenant === undefined ? content : { ...content, badge: null, heading: null, lead: [], facts: [], bodyHtml: tenant };
   const html = renderMail(layout, { origin, maxBytes: EMAIL_BODY_LIMIT }) ?? tenant;
-  return { subject: words.subject, text, ...(html === undefined ? {} : { html }) };
+  return { subject: content.subject, text, ...(html === undefined ? {} : { html }) };
 }
 
 const DOMAIN = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,120}[A-Za-z0-9])?$/;

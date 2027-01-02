@@ -188,6 +188,10 @@ describe('check config is a discriminated union over every kind of DATA_MODEL', 
     expect(mk({ status: '6xx' })).toBe(false);
     expect(mk({ status: [] })).toBe(false);
     expect(mk({})).toBe(false);
+    expect(mk({ status: 200, gte: 0 })).toBe(false);
+    expect(mk({ status: 200, json_path: '$.n', equals: false, lte: 0 })).toBe(false);
+    expect(mk({ status: 200, json_path: '$.n', gte: 2, lte: 1 })).toBe(false);
+    expect(mk({ status: 200, json_path: '$.n', gte: 1, lte: 1 })).toBe(true);
     expect(mk({ status: 200, equals: 'ok' })).toBe(false);
     expect(mk({ status: 200, json_path: '$.s', equals: 'ok' })).toBe(true);
     expect(mk({ status: 200, max_ms: 0 })).toBe(false);

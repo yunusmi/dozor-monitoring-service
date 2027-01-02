@@ -19837,7 +19837,7 @@
         "packages/contracts/src/oncall/**",
         "packages/core/src/oncall/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the answer comes from the schedule, policy, personal rules and routes, computed in core",
         "gaps are named: nobody on call, critical goes nowhere",
@@ -19848,8 +19848,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2027-01-02T10:36:20.978Z"
     },
     {
       "id": "T-516",
@@ -19908,9 +19908,10 @@
         "apps/worker/src/results/agent-writer.test.ts",
         "apps/worker/src/results/agent-writer.ts",
         "packages/contracts/src/agent-protocol/index.ts",
-        "packages/contracts/src/checks/checks.test.ts"
+        "packages/contracts/src/checks/checks.test.ts",
+        "packages/contracts/src/endpoint-table.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "gte and lte need json_path and exclude equals",
         "numeric strings pass, NaN, null and empty text are a clear failure",
@@ -19918,12 +19919,21 @@
         "an agent older than this feature never answers ok for such a check: no_data with a text to update the agent",
         "the incident says the value and the expectation in words"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "executor: core 1256, contracts 467, checkers 3270, API 2094, agent 143, worker 45, integration 44 (agents+incidents); reviewer: core, contracts 470, worker 173, api agents 281, agent 43; main contracts 470 after merge"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02 APPROVE: no Hello field, support from hello.version >= 0.1.1, agent_update_required code, trimmed new-agent ok kept",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2027-01-01T16:19:55.522Z"
+      "claimedAt": "2027-01-01T16:19:55.522Z",
+      "verification": {
+        "gate": null,
+        "waived": "targeted and integration suites green; full gate with the rc13 batch",
+        "review": "reviewer 2 rounds 2027-01-02 APPROVE: no Hello field, support from hello.version >= 0.1.1, agent_update_required code, trimmed new-agent ok kept",
+        "skipped": [],
+        "at": "2027-01-02T10:34:27.821Z"
+      }
     },
     {
       "id": "T-518",
@@ -21640,7 +21650,9 @@
       ],
       "owns": [
         "apps/api/src/modules/overview/read.ts",
-        "packages/database/migrations/**"
+        "packages/database/migrations/**",
+        "apps/api/src/modules/overview/overview.integration.ts",
+        "apps/api/src/modules/overview/README.md"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -21667,7 +21679,7 @@
         "packages/core/src/notify/**",
         "apps/worker/src/notifier/email/**"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "down, warn, escalation and up emails of one incident have an identical subject in ru and en",
         "the status is in the preheader, label and heading",
@@ -21675,12 +21687,21 @@
         "admin/system emails unchanged",
         "tests assert equal subjects across the four kinds"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "executor: core notify 210, worker notifier 711; after fix worker notifier 711; on main after merge core 1229+29, worker notifier 713; check-diff 4 files"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02 APPROVE: one subject across four kinds ru/en, company template keeps it (fix a555ccca), threading untouched",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2027-01-02T09:18:47.239Z"
+      "claimedAt": "2027-01-02T09:18:47.239Z",
+      "verification": {
+        "gate": null,
+        "waived": "targeted suites green; full gate with the rc13 batch",
+        "review": "reviewer 2 rounds 2027-01-02 APPROVE: one subject across four kinds ru/en, company template keeps it (fix a555ccca), threading untouched",
+        "skipped": [],
+        "at": "2027-01-02T10:35:42.226Z"
+      }
     },
     {
       "id": "T-567",
@@ -21697,7 +21718,47 @@
         "packages/checkers/src/k8s/**",
         "terraform/**",
         "apps/web/src/features/checks/messages.ts",
-        "apps/web/src/features/status/fake.ts"
+        "apps/web/src/features/status/fake.ts",
+        "apps/android/app/src/demo/java/dev/dozor/core/company/FakeCompanySource.kt",
+        "apps/android/app/src/demo/java/dev/dozor/incidents/FakeIncidentsSource.kt",
+        "apps/android/app/src/main/java/dev/dozor/profile/ProfileScreen.kt",
+        "apps/android/app/src/main/java/dev/dozor/shell/CompanyScreens.kt",
+        "apps/android/app/src/test/java/dev/dozor/core/company/CompanyMappingTest.kt",
+        "apps/android/app/src/test/java/dev/dozor/core/company/CompanyStoreOfflineTest.kt",
+        "apps/android/app/src/test/java/dev/dozor/core/company/CompanyStoreTest.kt",
+        "apps/android/app/src/test/java/dev/dozor/core/offline/OfflineCacheTest.kt",
+        "apps/android/app/src/testDemo/java/dev/dozor/core/company/FakeCompanySourceTest.kt",
+        "apps/api/src/modules/checks/cert.test.ts",
+        "apps/api/src/modules/orgs/orgs.integration.ts",
+        "apps/api/src/modules/orgs/orgs.test.ts",
+        "apps/api/src/modules/services/services.integration.ts",
+        "apps/api/src/modules/services/services.test.ts",
+        "apps/ios/Core/Source/FakeDozorSource.swift",
+        "apps/ios/README.md",
+        "apps/ios/Tests/OnCallLogicTests.swift",
+        "apps/ios/Widgets/Extension/DozorWidgets.swift",
+        "apps/ios/Widgets/Shared/WidgetModels.swift",
+        "apps/web/src/app/shell/round3.test.tsx",
+        "apps/web/src/app/shell/shell.test.tsx",
+        "apps/web/src/features/checks/all.test.tsx",
+        "apps/web/src/features/checks/checks.test.tsx",
+        "apps/web/src/features/checks/edit.test.tsx",
+        "apps/web/src/features/checks/fake.ts",
+        "apps/web/src/features/checks/fakeList.ts",
+        "apps/web/src/features/checks/model.test.ts",
+        "apps/web/src/features/environments/environments.test.tsx",
+        "apps/web/src/features/onboarding/onboarding.test.tsx",
+        "apps/web/src/features/onboarding/rules.test.ts",
+        "apps/worker/src/jobs/digest/content.ts",
+        "apps/worker/src/notifier/digest/digest.test.ts",
+        "e2e/prototype2.spec.ts",
+        "packages/contracts/src/checks/checks.test.ts",
+        "packages/contracts/src/common/common.test.ts",
+        "packages/contracts/src/environments/index.ts",
+        "packages/contracts/src/review.test.ts",
+        "packages/contracts/src/round4.test.ts",
+        "scripts/ci/name-guard.mjs",
+        ".github/workflows/ci.yml"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [
@@ -21726,7 +21787,7 @@
         "apps/web/src/features/team/**",
         "apps/web/src/features/secrets/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "rows instead of wide tables at 390 and 360",
         "the actions are visible without sideways scrolling",
@@ -21736,8 +21797,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2027-01-02T10:36:20.834Z"
     },
     {
       "id": "T-569",

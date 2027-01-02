@@ -559,3 +559,11 @@ Each item: task it came from, where, what. Strike through when done.
 - Initial JS 204447 of 204800 bytes: about 350 bytes left for whatever ships next.
 - T-559 r2: region can be present but empty up to SETTLE_MS 2 s; card briefly disappears when the summary turns single (IncidentCards.tsx:241).
 - T-559 r2: card-error query under incidents re-reads /checks/{id}/results on every incident event while a card is open; add staleTime.
+
+## T-517 (review r2 2027-01-02)
+- A trimmed ok of a new agent buffered before a config change counts as ok (no bounds evidence in it).
+- Release rule: agent-v0.1.1 must be built from a commit that contains T-517, or trimmed oks of 0.1.1 pass as ok.
+
+## T-566 (review 2027-01-02)
+- Escalation preheader repeats the heading and lost the reason/whose turn (esc mockup).
+- Preheaders start with the label word, unlike design_handoffs/dozor-next/mails; mockup titles still show old subjects.

@@ -1391,6 +1391,22 @@ describe('check.test of a draft (T-410)', () => {
   const sentTests = (socket: FakeSocket): { type: string; request_id: string; check: { id: string; kind: string; targets: unknown; timeout_ms: number } }[] =>
     socket.sent.map((text) => JSON.parse(text) as { type: string; request_id: string; check: { id: string; kind: string; targets: unknown; timeout_ms: number } }).filter((m) => m.type === 'check.test');
 
+  it('never sends a numeric draft without a capability in hello', async () => {
+    const { socket, session } = start(fakeStore([]));
+    await session.idle();
+    const draft = { ...TEST, kind: 'http', config: { method: 'GET', path: '/', expect: { status: 200, json_path: '$.n', lte: 0 } } };
+    expect(await session.test(draft)).toMatchObject({ outcome: 'answer', answer: { ok: false, error: 'agent_update_required' } });
+    expect(sentTests(socket)).toEqual([]);
+    socket.emit('message', Buffer.from(JSON.stringify({ type: 'hello', version: '0.1.1+source', hostname: 'h', networks: [] })), false);
+    await session.idle();
+    const pending = session.test(draft);
+    const [sent] = sentTests(socket);
+    expect(sent?.check).toMatchObject({ config: { expect: { lte: 0 } } });
+    socket.emit('message', answerFrame(sent?.request_id ?? ''), false);
+    expect((await pending).outcome).toBe('answer');
+    session.close(1000, 'done');
+  });
+
   it('sends check.test with a request id of its own and answers with the test.result of that id', async () => {
     const { socket, session } = start(fakeStore([]));
     await session.idle();

@@ -329,5 +329,6 @@
 | 2027-01-02 | On-call starts with who is on call now, who is next and when my shift is (owner; T-573, T-574). No text below 13 px (owner; the number is a recommendation; T-575). |
 | 2027-01-02 | Mute is allowed to everyone who may change the service; maintenance keeps its own right (owner; T-578). Alerts to phones go through browser Web Push until the apps are in stores (owner; T-580, T-581). Voice calls for critical alerts are postponed (owner accepted the recommendation). |
 | 2027-01-02 | Inbound alerts from Grafana, Alertmanager, Sentry and any request (owner; T-582). Domain expiry is checked like the certificate (owner; T-584). The landing phone is live with the visitor's date and time (owner; T-586). External links open in a new tab; the GitHub README is left alone because GitHub does not support it (owner; T-587). |
+| 2027-01-02 | Certificate days in the services list look back at most 48 h for the newest readable chain; older means unknown (a host failing the handshake for 2 days is down and has an incident). Keeps the overview within the 30 s scope timeout (orchestrator recommendation; T-565). |
 
 Open product questions are not decided here: see `questions` in `.claude/tasks/roadmap.json` (Q-01 ... Q-62).

@@ -209,6 +209,33 @@ describe('header injection through the message', () => {
     },
   );
 
+  it('T-564: a follow-up carries exactly one In-Reply-To and one References header with the given ids, nothing more', async () => {
+    const fake = await server();
+    const down = '<dozor-incident-1-critical-ab@notify.dozor.example.test>';
+    const warn = '<dozor-incident-1-warning-ab@notify.dozor.example.test>';
+    await mailer(testConfig(fake.port)).send(testMessage({ inReplyTo: down, references: [warn, down] }));
+    const raw = fake.messages[0]?.raw ?? '';
+    const parsed = parseMessage(raw);
+    expect(parsed.header('In-Reply-To')).toEqual([down]);
+    expect(parsed.header('References')).toEqual([`${warn} ${down}`]);
+    expect(parsed.header('Message-ID')).toEqual(['<n-1@dozor.example.test>']);
+    expect(topHeaders(raw)).toEqual(EXPECTED_HEADERS.concat(['content-type', 'in-reply-to', 'references']).sort());
+  });
+
+  it.each([
+    ['inReplyTo', { inReplyTo: '<a@b.test>\r\nBcc: attacker@example.test' }],
+    ['inReplyTo', { inReplyTo: '<a@b.test> <c@d.test>' }],
+    ['references', { references: ['<a@b.test>\r\nBcc: attacker@example.test'] }],
+    ['references', { references: ['<a@b.test>', 'c@d.test\nBcc: attacker@example.test'] }],
+    ['references', { references: '<a@b.test>\r\nBcc: attacker@example.test' }],
+  ])('T-564: refuses a bad %s and opens no connection', async (field, overrides) => {
+    const fake = await server();
+    const error = await failure(mailer(testConfig(fake.port)).send(testMessage(overrides)));
+    expect(error).toMatchObject({ code: 'invalid_message', outcome: 'permanent', field });
+    expect(fake.connections()).toBe(0);
+    expect(dump(error)).not.toContain('Bcc');
+  });
+
   it('a clean subject that only looks suspicious arrives as one Subject header and no extra header', async () => {
     const fake = await server();
     const subject = 'Re: Bcc: attacker@example.test; To: x@example.test (not a header)';
@@ -332,7 +359,7 @@ describe('files and URLs are never read from the message', () => {
       const config = testConfig(1);
       const forged = (text: unknown): CheckedMessage => {
         // Deliberately bypasses the checks of checkMessage to prove the library switches.
-        const message: unknown = { to: 'user@example.test', subject: 's', text, html: undefined, messageId: '<a@b.test>', kind: 'notification' };
+        const message: unknown = { to: 'user@example.test', subject: 's', text, html: undefined, messageId: '<a@b.test>', inReplyTo: undefined, references: [], kind: 'notification' };
         return message as CheckedMessage;
       };
       for (const text of [{ path: secretFile }, { href: `http://127.0.0.1:${port}/x` }]) {

@@ -298,7 +298,7 @@
 | T-547 | [DZ-31] One alert for one cause: before an alert about a service its confirmed dependency is checked first, at most 60 seconds. Spec: design_handoffs/dozor-next/URGENT.md | backend | T-546 | ⬜ TODO |  |  |
 | T-549 | [DZ-33] API: agent page data, token rotation, connected event, one source of install commands. Spec: design_handoffs/dozor-next/AGENTS.md | backend | T-548 | ⬜ TODO |  |  |
 | T-550 | [DZ-34] Web: agents explained, a three step connection that sees the agent come online, an agent page. Spec: design_handoffs/dozor-next/AGENTS.md | frontend | T-549 | ⬜ TODO |  |  |
-| T-551 | [DZ-35] Opening loader: new ending, the mark flies into the header or the whole screen fades, the circle is removed. Spec: design_handoffs/dozor-next/LOADER_ENDING.md | frontend |  | ⬜ TODO |  |  |
+| T-551 | [DZ-35] Opening loader: new ending, the mark flies into the header or the whole screen fades, the circle is removed. Spec: design_handoffs/dozor-next/LOADER_ENDING.md | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-552 | [DZ-36] Web: the new check form in plain words, refusals with a button that fixes them, domain confirmation. Spec: design_handoffs/dozor-next/CHECK_FORM.md | frontend | T-546 | ⬜ TODO |  |  |
 | T-553 | [DZ-37] API: what the services list and page need in one request: certificate days, usual response time, reason and who took it. Spec: design_handoffs/dozor-next/SERVICES.md | backend |  | 🔍 IN_REVIEW |  |  |
 | T-554 | [DZ-38] Web: services list with broken ones first, the service page with six tabs, one field to add a service, shared hints. Spec: design_handoffs/dozor-next/SERVICES.md | frontend | T-552, T-553 | ⬜ TODO |  |  |
@@ -311,6 +311,7 @@
 | T-562 | Live verification of the public agent (split from T-548): owner runs gh auth refresh -s read:packages so the registry layers and the former client name can be audited, decides deletions, flips dozor-… | backend | T-548 | ⛔ BLOCKED |  | owner: read:packages scope, visibility switch, agent release tag |
 | T-563 | Panel screens pass the real error to ErrorScreen (found during T-539): about 25 screens (IncidentsPage.tsx:66, ServicesPage.tsx:44, OverviewPage.tsx:173 and others) call ErrorScreen kind=server witho… | frontend | T-539 | 🟡 IN_PROGRESS |  |  |
 | T-565 | Certificate days query reads every 30-day result per pair (found during T-553): add a latest-certificate read model or index so the overview does not scan all results | backend | T-553 | ⬜ TODO |  |  |
+| T-566 | One email subject per incident (found during T-564, owner 2027-01-02): every email of an incident (down, warn, escalation, up) carries the same subject, Инцидент: {place} / Incident: {place}, so Gmai… | backend |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 

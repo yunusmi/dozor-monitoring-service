@@ -21111,7 +21111,7 @@
         "apps/status/src/layouts/Base.astro",
         "apps/web/index.html"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "home where the header has a visible mark, fade elsewhere, the circle is gone",
         "the mark lands exactly on the header mark at 390, 1280 and 1900",
@@ -21124,8 +21124,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2027-01-02T09:18:47.838Z"
     },
     {
       "id": "T-552",
@@ -21599,6 +21599,33 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-566",
+      "phase": 1,
+      "priority": "P2",
+      "title": "One email subject per incident (found during T-564, owner 2027-01-02): every email of an incident (down, warn, escalation, up) carries the same subject, Инцидент: {place} / Incident: {place}, so Gmail and Outlook thread them; the status moves to the preheader, label and heading",
+      "agent": "backend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "packages/core/src/notify/**",
+        "apps/worker/src/notifier/email/**"
+      ],
+      "status": "IN_PROGRESS",
+      "acceptance": [
+        "down, warn, escalation and up emails of one incident have an identical subject in ru and en",
+        "the status is in the preheader, label and heading",
+        "tenant templates keep their own subject",
+        "admin/system emails unchanged",
+        "tests assert equal subjects across the four kinds"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "codex",
+      "claimedAt": "2027-01-02T09:18:47.239Z"
     }
   ]
 }

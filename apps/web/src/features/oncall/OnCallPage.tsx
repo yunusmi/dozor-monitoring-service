@@ -261,14 +261,16 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
     [row, win.data, vac.data],
   );
   const invalid = core !== null && problemsOf(core).length > 0;
-  const rows = useMemo(() => {
-    if (core === null || grid === null || invalid) return null;
+  // the failure of the computation is kept for the error page: it is a 500 of the interface (ERRORS.md), not of the network
+  const computed = useMemo((): { rows: ReturnType<typeof computeRows> | null; failure: unknown } => {
+    if (core === null || grid === null || invalid) return { rows: null, failure: null };
     try {
-      return computeRows(core, grid, win.data?.server);
-    } catch {
-      return null;
+      return { rows: computeRows(core, grid, win.data?.server), failure: null };
+    } catch (failure) {
+      return { rows: null, failure };
     }
   }, [core, grid, invalid, win.data?.server]);
+  const rows = computed.rows;
 
   // The overrides of the shown days with their ids (the list and its Delete, T-367).
   const shownFrom = grid === null ? 0 : gridFrom(grid);
@@ -319,9 +321,9 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
 
   // A failed RE-read keeps the data shown (and an open new-schedule dialog with its key and draft, see `frame` below): only a first read
   // that failed is an error screen.
-  if (schedules.isError && schedules.data === undefined) return isForbidden(schedules.error) ? <ErrorScreen kind="forbidden" /> : <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void schedules.refetch(); }} />;
+  if (schedules.isError && schedules.data === undefined) return isForbidden(schedules.error) ? <ErrorScreen kind="forbidden" /> : <ErrorScreen kind="server" error={schedules.error} headingLevel={2} onRetry={() => { void schedules.refetch(); }} />;
   if (schedules.isPending || people.isPending) return <p role="status" className="oncall-quiet oncall-pad">{t('loading')}</p>;
-  if (people.isError && people.data === undefined) return isForbidden(people.error) ? <ErrorScreen kind="forbidden" /> : <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void people.refetch(); }} />;
+  if (people.isError && people.data === undefined) return isForbidden(people.error) ? <ErrorScreen kind="forbidden" /> : <ErrorScreen kind="server" error={people.error} headingLevel={2} onRetry={() => { void people.refetch(); }} />;
 
   // R1 mockup: «Подмена» (ghost) and «+ Расписание» (primary) at the right of the title. With no schedule at all the empty state's own
   // «Создать расписание» is the one step, so the header does not repeat it.
@@ -473,11 +475,11 @@ export function OnCallView({ source, now = Date.now }: OnCallViewProps) {
   const settingsLayer = settingsFor === null ? undefined : row.layers.find((l) => l.kind === settingsFor);
 
   let board;
-  if (win.isError) board = <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void win.refetch(); }} />;
+  if (win.isError) board = <ErrorScreen kind="server" error={win.error} headingLevel={2} onRetry={() => { void win.refetch(); }} />;
   else if (grid === null) board = <Banner tone="problem" title={t('invalidTitle')}>{t('invalidText')}</Banner>;
   else if (win.isPending) board = <p role="status" className="oncall-quiet oncall-pad">{t('loading')}</p>;
   else if (invalid) board = <Banner tone="problem" title={t('invalidTitle')}>{t('invalidText')}</Banner>;
-  else if (rows === null) board = <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void win.refetch(); }} />;
+  else if (rows === null) board = <ErrorScreen kind="server" error={computed.failure} headingLevel={2} onRetry={() => { void win.refetch(); }} />;
   else {
     const days = Array.from({ length: DAYS_SHOWN }, (_, i) => grid.firstDay + i);
     board = (

@@ -152,7 +152,7 @@ export function ProfileView({ source, desktop, clock }: ProfileViewProps) {
   });
 
   if (me.isError && isApiError(me.error, 'forbidden')) return <ErrorScreen kind="forbidden" />;
-  if (me.isError) return <ErrorScreen kind="server" onRetry={() => { void me.refetch(); }} />;
+  if (me.isError) return <ErrorScreen kind="server" error={me.error} onRetry={() => { void me.refetch(); }} />;
   if (me.isPending) return <p role="status" className="profile-meta">{t('loading')}</p>;
 
   const data = me.data;

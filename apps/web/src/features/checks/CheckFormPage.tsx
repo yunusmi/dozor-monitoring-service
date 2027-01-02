@@ -130,13 +130,13 @@ export function CheckFormView({ source, serviceId, mode = CREATE, backTo, now = 
   // the blocking screens are for a service that was never read; once there is data, a failed refresh keeps the form (and its draft) and says so
   if (service.data === undefined && service.isError && isForbidden(service.error)) return <ErrorScreen kind="forbidden" />;
   if (service.data === undefined && service.isError && isApiError(service.error, 'not_found')) return <ErrorScreen kind="notFound" />;
-  if (service.data === undefined && service.isError) return <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void service.refetch(); }} />;
+  if (service.data === undefined && service.isError) return <ErrorScreen kind="server" error={service.error} headingLevel={2} onRetry={() => { void service.refetch(); }} />;
 
   let check: StoredCheck | null = null;
   if (editId !== null) {
     if (saved.data === undefined && saved.isError && isForbidden(saved.error)) return <ErrorScreen kind="forbidden" />;
     if (saved.data === undefined && saved.isError && isApiError(saved.error, 'not_found')) return <CheckGone back={back} />;
-    if (saved.data === undefined && saved.isError) return <ErrorScreen kind="server" headingLevel={2} onRetry={() => { void saved.refetch(); }} />;
+    if (saved.data === undefined && saved.isError) return <ErrorScreen kind="server" error={saved.error} headingLevel={2} onRetry={() => { void saved.refetch(); }} />;
     if (saved.data === undefined) return <p role="status" className="chk-quiet chk-page">{t('loadingCheck')}</p>;
     // a check of another service under this address is not this check (fails closed)
     if (saved.data.serviceId !== serviceId) return <CheckGone back={back} />;

@@ -323,5 +323,6 @@
 | 2027-01-01 | An alert about a service with a confirmed dependency may come up to one minute later so that one cause gives one alert; services without dependencies are never delayed (owner; T-547, DZ-31). |
 | 2027-01-01 | The agent image is public and the agent can be built from the public source on the customer server; a Linux systemd install without Docker is the third path (owner, systemd path recommended; T-548, DZ-32). Before the owner makes the packages public, all old versions are audited for keys, internal addresses and the former client name. |
 | 2027-01-01 | The CH1 table "what goes where" is the default notification routing (recommendation, owner saw it; ask again before changing defaults; T-516). Emails carry no Take it button because mail filters open links (recommendation; T-557). |
+| 2027-01-02 | Every email of one incident (down, warn, escalation, up) carries one subject, `Инцидент: {place}` / `Incident: {place}`, so Gmail and Outlook thread them together with the T-564 headers; the status lives in the preheader, label and heading (owner; T-566). |
 
 Open product questions are not decided here: see `questions` in `.claude/tasks/roadmap.json` (Q-01 ... Q-62).

@@ -523,3 +523,8 @@ Each item: task it came from, where, what. Strike through when done.
 - error-pages.smoke.mjs:83-92 only checks API, /ws, /agent, heartbeat, get answers are not branded; no before/after comparison evidence.
 - dozor.conf:52 Accept match catches text/html anywhere (q=0, after application/json).
 - dozor-error-pages.inc:20 status 5xx page sends X-Frame-Options DENY; matters only if status pages get embedded.
+
+## T-563 (review 2027-01-02)
+- 503/429 auto-check is one refetch but the query client retries (App.tsx:26): up to 3 requests per 10 s.
+- TanStack v5 resets never-loaded queries to pending on refetch: error page -> loader -> error page flicker (ERRORS.md:64 says no loader before an error page).
+- failedChecks reset only on router onResolved (buildRouter.tsx:117); next outage on the same page starts at 30 s.

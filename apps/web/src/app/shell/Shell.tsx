@@ -9,7 +9,7 @@ import { List } from '@phosphor-icons/react/dist/ssr/List';
 import { Warning } from '@phosphor-icons/react/dist/ssr/Warning';
 import { ShieldCheck } from '@phosphor-icons/react/dist/ssr/ShieldCheck';
 import { Outlet, useRouter, useRouterState } from '@tanstack/react-router';
-import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, Suspense, createContext, lazy, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { OfflineBanner } from '../../features/states/Banners';
 import { Boundary } from '../Boundary';
@@ -18,7 +18,6 @@ import { ErrorPage, PendingPage } from '../router/pages';
 import { usePageTitle } from '../router/title';
 import { useServices, useSessionState } from '../services';
 import { SECOND_FACTOR_SETUP_PATH } from '../session/second-factor';
-import { DesktopAlerts } from './DesktopAlerts';
 import { StatusFavicon } from './favicon';
 import { shellMessages } from './shell-messages';
 import { ShellSlotContext, useLayout, type Layout } from './layout';
@@ -40,6 +39,10 @@ interface ScopeParts {
 
 /** After this long a switch that is still running is announced as slow (with a retry); it is NOT failed, the navigation goes on. */
 const GATE_SLOW_MS = 10_000;
+
+// M13 desktop alerts, the T-559 incident card and its offer of notifications: one lazy chunk (the first download has a budget).
+const ShellLive = lazy(() => import('./live').then((m) => ({ default: m.ShellLive })));
+const ShellNotifyPrompt = lazy(() => import('./live').then((m) => ({ default: m.ShellNotifyPrompt })));
 
 const PaletteContext = createContext<{ readonly open: () => void }>({ open: () => undefined });
 
@@ -110,13 +113,16 @@ function SecondFactorBanner() {
   );
 }
 
-function ShellBanners({ failed }: { failed: number }) {
+function ShellBanners({ failed, scopeKey }: { failed: number; scopeKey: string }) {
   const t = appMessages.useT();
   const router = useRouter();
   const queryClient = useQueryClient();
   return (
     <div className="app-banners">
       <SecondFactorBanner />
+      <Boundary fallback={null} resetKey={scopeKey}>
+        <Suspense fallback={null}><ShellNotifyPrompt /></Suspense>
+      </Boundary>
       <OfflineBanner onRetry={() => { void router.invalidate(); void queryClient.refetchQueries({ type: 'active' }); }} />
       {failed > 0 && (
         <Banner
@@ -279,7 +285,7 @@ export function Shell() {
   const failed = registry.failures.length;
   const main = (
     <main id={MAIN_ID} tabIndex={-1} className="app-main">
-      <ShellBanners failed={failed} />
+      <ShellBanners failed={failed} scopeKey={scopeKey} />
       {gateError !== null ? (
         <ErrorPage error={gateError} reset={() => { setGateError(null); setAttempt((n) => n + 1); }} />
       ) : ready.key === scopeKey ? (
@@ -351,9 +357,9 @@ export function Shell() {
           )}
         </div>
         <Palette open={palette} onClose={() => { setPalette(false); }} />
-        {/* M13: notifications, the tab counter and icon. A failure there costs the alerts, never the panel. */}
+        {/* M13: notifications, the tab counter and icon; T-559: the incident card. A failure there costs them, never the panel. */}
         <Boundary fallback={null} resetKey={scopeKey}>
-          <DesktopAlerts />
+          <Suspense fallback={null}><ShellLive /></Suspense>
         </Boundary>
         {/* T-483: the live favicon (ok / incident / offline) and "(N)" of the open incidents in the tab title. */}
         <Boundary fallback={null} resetKey={scopeKey}>

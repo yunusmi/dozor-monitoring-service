@@ -21405,7 +21405,7 @@
         "apps/web/src/app/shell/**",
         "apps/web/src/features/incidents/incident.test.tsx"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "a new critical incident shows a card within seconds, one that was open before the page does not",
         "Take it is shown only when the role allows",
@@ -21416,12 +21416,21 @@
         "ru and en, 1280 and 390, keyboard, screen reader",
         "the public demo shows the card"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worktree full gate failed only on the badge test, fixed in 143b66ff; incidents+shell+card 403 tests; build with budget 204445/204800; on main after merge typecheck ok, shell+incidents+states 517/517; check-diff 16 files"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02 APPROVE: card shows the check error, no request storm, grouped_into honest, labelled region, offer hidden in demo",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2027-01-01T21:02:13.568Z"
+      "claimedAt": "2027-01-01T21:02:13.568Z",
+      "verification": {
+        "gate": null,
+        "waived": "full web gate ran in the worktree; its only failure was fixed and covered by targeted runs",
+        "review": "reviewer 2 rounds 2027-01-02 APPROVE: card shows the check error, no request storm, grouped_into honest, labelled region, offer hidden in demo",
+        "skipped": [],
+        "at": "2027-01-02T10:04:47.777Z"
+      }
     },
     {
       "id": "T-560",
@@ -21475,18 +21484,27 @@
         "infra/prod/shared/nginx/dozor.conf",
         "infra/prod/site/error-pages.test.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "docs page ru and en matches infra/agent/README.md",
         "get.dozor.run/agent.sh and /agent serve the files from the release",
         "no 'private image' wording left"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worktree gate GREEN; site tests 25/25; node --test infra/prod/site infra/prod/shared infra/install 28/28; check-diff 6 files; main rerun after merge"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02 APPROVE: flags match agent.sh, exact nginx locations for agent.sh and its sigstore bundle, token file via read -rsp",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2027-01-02T09:02:34.826Z"
+      "claimedAt": "2027-01-02T09:02:34.826Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate green in the worktree; merge brought only already-gated main",
+        "review": "reviewer 2 rounds 2027-01-02 APPROVE: flags match agent.sh, exact nginx locations for agent.sh and its sigstore bundle, token file via read -rsp",
+        "skipped": [],
+        "at": "2027-01-02T09:54:23.312Z"
+      }
     },
     {
       "id": "T-562",
@@ -22328,6 +22346,29 @@
         "announced to a screen reader",
         "a test finds external links without a new tab",
         "README on GitHub is out of scope"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": null,
+      "claimedAt": null
+    },
+    {
+      "id": "T-588",
+      "phase": 1,
+      "priority": "P2",
+      "title": "Profile «Уведомления»: note that nothing reaches the browser once the tab is closed (found during T-559, MESSAGES.md:41)",
+      "agent": "frontend",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        "apps/web/src/features/profile/**"
+      ],
+      "status": "TODO",
+      "acceptance": [
+        "the note is shown next to the desktop alerts switch in ru and en",
+        "it links to phone alerts once T-581 exists"
       ],
       "evidence": [],
       "review": null,

@@ -322,7 +322,7 @@ describe('the copy dialog: preview (dry run) before apply', () => {
 
     const changes: (() => void)[] = [
       () => { type(field(/Название новой копии/), 'Preview EU 2'); },
-      () => { type(field('Было'), '{service}.padelapp.com'); },
+      () => { type(field('Было'), '{service}.company.io'); },
       () => { type(field('Станет'), 'x.{service}.acme.test'); },
       () => { fireEvent.click(within(dialog).getByRole('checkbox', { name: /Секреты/ })); },
       () => { fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Дежурства' })); },

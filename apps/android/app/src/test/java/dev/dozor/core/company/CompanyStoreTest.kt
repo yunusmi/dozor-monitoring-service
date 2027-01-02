@@ -16,12 +16,12 @@ import org.junit.Test
 /** The company of the session: choice, persistence per account, lost membership, generation, late answers. */
 class CompanyStoreTest {
     private val acme = Company("a1", "Acme", "acme", "Europe/Moscow", CompanyRole.ENGINEER)
-    private val padel = Company("b2", "PadelApp", "padelapp", "Europe/Moscow", CompanyRole.ADMIN)
+    private val companyApp = Company("b2", "CompanyApp", "companyapp", "Europe/Moscow", CompanyRole.ADMIN)
     private val zeta = Company("c3", "Zeta", "zeta", "UTC", CompanyRole.VIEWER)
 
     /** A scripted `/me/orgs`: answers [list], or waits on [gate] when one is set, or fails with [failure]. */
     private inner class Source : CompanySource {
-        var list: List<Company> = listOf(acme, padel)
+        var list: List<Company> = listOf(acme, companyApp)
         var failure: ApiException? = null
         var gate: CompletableDeferred<List<Company>>? = null
         var reads = 0
@@ -59,11 +59,11 @@ class CompanyStoreTest {
     @Test
     fun severalCompaniesWithoutAChoiceAskThePersonAndNothingIsCurrent() = runBlocking {
         start()
-        assertEquals(CompanyState.Choose(listOf(acme, padel)), store.state.value)
+        assertEquals(CompanyState.Choose(listOf(acme, companyApp)), store.state.value)
         assertNull(store.currentId())
         val before = store.generation.value
         store.select("b2")
-        assertEquals(padel, ready().company)
+        assertEquals(companyApp, ready().company)
         assertEquals("b2", store.currentId())
         assertEquals("b2", choices.read()?.companyId)
         assertTrue(store.generation.value > before)
@@ -80,9 +80,9 @@ class CompanyStoreTest {
 
     @Test
     fun theStoredChoiceOfThisAccountIsKeptAndAnotherAccountsIsNot() {
-        choices.write(StoredChoice("ru|u-1", "b2", "PadelApp"))
+        choices.write(StoredChoice("ru|u-1", "b2", "CompanyApp"))
         start("u-1")
-        assertEquals(padel, ready().company)
+        assertEquals(companyApp, ready().company)
         runBlocking { store.ended() }
         start("u-9") // another account on the same phone: never inherits the choice
         assertTrue(store.state.value is CompanyState.Choose)
@@ -92,7 +92,7 @@ class CompanyStoreTest {
 
     @Test
     fun theSameUserInAnotherRegionIsAnotherAccount() {
-        choices.write(StoredChoice("eu|u-1", "b2", "PadelApp"))
+        choices.write(StoredChoice("eu|u-1", "b2", "CompanyApp"))
         start("u-1")
         assertTrue(store.state.value is CompanyState.Choose)
     }
@@ -112,13 +112,13 @@ class CompanyStoreTest {
 
     @Test
     fun aLostMembershipDropsTheChoiceSaysSoAndAsksAgain() = runBlocking {
-        source.list = listOf(acme, padel, zeta)
+        source.list = listOf(acme, companyApp, zeta)
         start()
         store.select("b2")
         val g = store.generation.value
         source.list = listOf(acme, zeta)
         store.load()
-        assertEquals(CompanyNotice.Lost("PadelApp"), store.notice.value)
+        assertEquals(CompanyNotice.Lost("CompanyApp"), store.notice.value)
         assertEquals(CompanyState.Choose(listOf(acme, zeta)), store.state.value)
         assertNull(store.currentId())
         assertNull(choices.read())
@@ -134,7 +134,7 @@ class CompanyStoreTest {
         store.select("b2")
         source.list = listOf(acme)
         store.load()
-        assertEquals(CompanyNotice.Lost("PadelApp"), store.notice.value)
+        assertEquals(CompanyNotice.Lost("CompanyApp"), store.notice.value)
         assertEquals(acme, ready().company)
         assertEquals("a1", choices.read()?.companyId)
         assertEquals(1, left)
@@ -235,18 +235,18 @@ class CompanyStoreTest {
 
     @Test
     fun anOlderAnswerThatArrivesLastIsDropped() = runBlocking {
-        source.list = listOf(acme, padel)
+        source.list = listOf(acme, companyApp)
         start()
         store.select("b2")
         val first = CompletableDeferred<List<Company>>()
         source.gate = first
         val older = async(Dispatchers.Unconfined) { store.load() } // waits
         source.gate = null
-        source.list = listOf(acme, padel)
+        source.list = listOf(acme, companyApp)
         store.load() // the newer answer: b2 still there
         first.complete(listOf(acme)) // the older answer says b2 is gone: must not win
         older.await()
-        assertEquals(padel, ready().company)
+        assertEquals(companyApp, ready().company)
         assertNull(store.notice.value)
     }
 
@@ -278,9 +278,9 @@ class CompanyStoreTest {
     @Test
     fun theResolverRules() {
         assertEquals(CompanyResolver.Outcome.None, CompanyResolver.resolve(emptyList(), "a1"))
-        assertEquals(CompanyResolver.Outcome.Pick(padel), CompanyResolver.resolve(listOf(acme, padel), "b2"))
+        assertEquals(CompanyResolver.Outcome.Pick(companyApp), CompanyResolver.resolve(listOf(acme, companyApp), "b2"))
         assertEquals(CompanyResolver.Outcome.Pick(acme), CompanyResolver.resolve(listOf(acme), "zz"))
-        assertEquals(CompanyResolver.Outcome.Choose, CompanyResolver.resolve(listOf(acme, padel), "zz"))
-        assertEquals(CompanyResolver.Outcome.Choose, CompanyResolver.resolve(listOf(acme, padel), null))
+        assertEquals(CompanyResolver.Outcome.Choose, CompanyResolver.resolve(listOf(acme, companyApp), "zz"))
+        assertEquals(CompanyResolver.Outcome.Choose, CompanyResolver.resolve(listOf(acme, companyApp), null))
     }
 }

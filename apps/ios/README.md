@@ -161,7 +161,7 @@ T-101 adds: slider state, escalation countdown (injected clock), offline queue i
   Keychain copy follow (`SessionManager.updateUser`). The language is remembered in `AppleLanguages` and applies after a restart. The four
   switches map to `GET/PUT /me/notification-rules`: Critical and Warning = a rule of that severity exists, "Только в мою смену" = `only_on_shift`,
   "Тихие часы 00-08" = `quiet_hours` on every rule except Critical. "Recovery" and "Тестовый алерт" are not built (no contract field or endpoint),
-  nor are the Telegram row and the role line ("PadelApp · Инженер"; `Me` has no role).
+  nor are the Telegram row and the role line ("CompanyApp · Инженер"; `Me` has no role).
 - **Names of people (known gap, tracked for T-030)**: user ids become names through `GET /orgs/{org}/members`, but the session carries no company
   reference and no contract endpoint tells a client its company. So `HTTPDozorSource.orgRef` is nil, `members()` returns an empty list, and the
   real-server app shows the placeholder "Участник abcd" (first four characters of the id) for everyone except "Вы". The swap list is the same.
@@ -199,7 +199,7 @@ T-101 adds: slider state, escalation countdown (injected clock), offline queue i
 ## Follow-ups (not in T-100)
 
 - Phosphor icons (SF Symbols are used now) and bundling the Inter font (`Font.custom("Inter")` falls back to the system font).
-- QR sign-in from the web panel (`POST /me/pairing-code`) and live server check on M1 ("Dozor v1.2 · PadelApp").
+- QR sign-in from the web panel (`POST /me/pairing-code`) and live server check on M1 ("Dozor v1.2 · CompanyApp").
 - Token refresh: the contracts have no refresh endpoint yet. A 401 on an authorized call signs the user out locally.
 - Incident `ai_summary` and status-page updates (B2 "Статус") are not shown yet.
 - Password reset by link (needs a universal link), OAuth sign-in, push (critical alerts).

@@ -49,7 +49,7 @@ describe('config and options', () => {
   it('the sample of the contract is a valid config in both directions', () => {
     expect(CONFIGS.k8s('req').safeParse(K8S_SAMPLE).success).toBe(true);
     expect(k8sConfigProblem(K8S_SAMPLE, rules)).toBeNull();
-    for (const selector of ['a=b,c!=d', 'env in (a, b)', '!x', 'app.kubernetes.io/part-of=padel']) expect(k8sConfigProblem({ ...K8S_SAMPLE, selector }, rules)).toBeNull();
+    for (const selector of ['a=b,c!=d', 'env in (a, b)', '!x', 'app.kubernetes.io/part-of=shop']) expect(k8sConfigProblem({ ...K8S_SAMPLE, selector }, rules)).toBeNull();
   });
   it.each([
     ['fails', 0, 'max_restarts_10m'],

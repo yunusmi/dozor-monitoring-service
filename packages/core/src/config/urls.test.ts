@@ -13,7 +13,7 @@ const code = (s: string, o = HTTPS) => {
 };
 
 test('http gives the literal "нужен https" error', () => {
-  const r = parseBaseUrl('http://gateway.padelapp.club', HTTPS);
+  const r = parseBaseUrl('http://gateway.company.io', HTTPS);
   assert.ok(!r.ok);
   assert.equal(r.error.code, 'base_url_https_required');
   assert.equal(r.error.message, 'нужен https');
@@ -21,15 +21,15 @@ test('http gives the literal "нужен https" error', () => {
 });
 
 test('Q-39: http is accepted for checks through an agent', () => {
-  const r = parseBaseUrl('http://gateway.padelapp.club/api/', AGENT);
+  const r = parseBaseUrl('http://gateway.company.io/api/', AGENT);
   assert.ok(r.ok);
-  assert.deepEqual(r.value, { url: 'http://gateway.padelapp.club/api', scheme: 'http', host: 'gateway.padelapp.club', port: 80 });
+  assert.deepEqual(r.value, { url: 'http://gateway.company.io/api', scheme: 'http', host: 'gateway.company.io', port: 80 });
   assert.equal(code('ftp://a.b', AGENT), 'base_url_scheme_unsupported');
 });
 
 test('other rejections', () => {
   assert.equal(code(''), 'base_url_empty');
-  assert.equal(code('gateway.padelapp.club'), 'base_url_invalid');
+  assert.equal(code('gateway.company.io'), 'base_url_invalid');
   assert.equal(code('ftp://a.b'), 'base_url_scheme_unsupported');
   assert.equal(code('https://u:p@a.b'), 'base_url_has_credentials');
   assert.equal(code('https://a.b/x?y=1'), 'base_url_has_query_or_fragment');
@@ -65,9 +65,9 @@ test('IDN hosts are stored as punycode', () => {
 });
 
 test('https base URL is normalised', () => {
-  const r = parseBaseUrl(' HTTPS://Gateway.PadelApp.club:8443/api/// ', HTTPS);
+  const r = parseBaseUrl(' HTTPS://Gateway.Company.io:8443/api/// ', HTTPS);
   assert.ok(r.ok);
-  assert.deepEqual(r.value, { url: 'https://gateway.padelapp.club:8443/api', scheme: 'https', host: 'gateway.padelapp.club', port: 8443 });
+  assert.deepEqual(r.value, { url: 'https://gateway.company.io:8443/api', scheme: 'https', host: 'gateway.company.io', port: 8443 });
   const d = parseBaseUrl('https://a.b/', HTTPS);
   assert.ok(d.ok);
   assert.deepEqual(d.value, { url: 'https://a.b', scheme: 'https', host: 'a.b', port: 443 });

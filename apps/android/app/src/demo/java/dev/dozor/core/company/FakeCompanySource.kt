@@ -51,7 +51,7 @@ class FakeCompanySource(
         // Every environment for both, so the M4 actions ("Проверить сейчас", "Тишина 1 ч") can be seen in demoDebug.
         val DEFAULT_COMPANIES = listOf(
             Company("11111111-1111-4111-8111-111111111111", "Acme", "acme", "Europe/Moscow", CompanyRole.ENGINEER, EnvScope.All),
-            Company("22222222-2222-4222-8222-222222222222", "PadelApp", "padelapp", "Europe/Moscow", CompanyRole.ADMIN, EnvScope.All),
+            Company("22222222-2222-4222-8222-222222222222", "CompanyApp", "companyapp", "Europe/Moscow", CompanyRole.ADMIN, EnvScope.All),
         )
 
         val DEFAULT_MEMBERS = listOf(

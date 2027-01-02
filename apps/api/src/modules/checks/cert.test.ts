@@ -9,7 +9,7 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 const stored = (leaf: Record<string, unknown> = {}, tls: unknown = 'TLSv1.3', kind: unknown = 'ssl', chainType: unknown = 'array'): StoredCertParts => ({
   kind,
   chainType,
-  leaf: { subject: 'CN=gateway.padelapp.club', issuer: "CN=R11, O=Let's Encrypt, C=US", valid_to: iso(NOW + 75 * DAY + 3_600_000), days_left: 3, self_signed: false, ...leaf },
+  leaf: { subject: 'CN=gateway.company.io', issuer: "CN=R11, O=Let's Encrypt, C=US", valid_to: iso(NOW + 75 * DAY + 3_600_000), days_left: 3, self_signed: false, ...leaf },
   tls,
 });
 
@@ -32,7 +32,7 @@ describe('certOf: the certificate of a stored SSL result', () => {
   });
 
   it('names (SAN) when the result stores them; null when it does not (the worker does not yet)', () => {
-    expect(certOf(stored({ alt_names: ['gateway.padelapp.club', '*.gateway.padelapp.club'] }), NOW)?.san).toEqual(['gateway.padelapp.club', '*.gateway.padelapp.club']);
+    expect(certOf(stored({ alt_names: ['gateway.company.io', '*.gateway.company.io'] }), NOW)?.san).toEqual(['gateway.company.io', '*.gateway.company.io']);
     expect(certOf(stored({ alt_names: [] }), NOW)?.san).toEqual([]);
     expect(certOf(stored({ alt_names: null }), NOW)?.san).toBeNull();
     expect(certOf(stored(), NOW)?.san).toBeNull();

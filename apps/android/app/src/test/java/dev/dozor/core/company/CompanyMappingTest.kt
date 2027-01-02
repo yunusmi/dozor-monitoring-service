@@ -24,7 +24,7 @@ class CompanyMappingTest {
 
     @Test
     fun theContractShapeIsReadWithUnknownKeysAndRoles() {
-        val list = orgs("""{"items":[${org("a1", "Acme", "owner")},${org("b2", "PadelApp", "auditor")}],"truncated":false,"more":true}""")
+        val list = orgs("""{"items":[${org("a1", "Acme", "owner")},${org("b2", "CompanyApp", "auditor")}],"truncated":false,"more":true}""")
         assertEquals(listOf("a1", "b2"), list.items.map { it.id })
         assertEquals(CompanyRole.OWNER, list.items[0].role)
         assertEquals(CompanyRole.UNKNOWN, list.items[1].role) // a role of a newer server is not mistaken for one this release knows

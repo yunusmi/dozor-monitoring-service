@@ -74,7 +74,7 @@ export function sampleListedChecks(): Record<string, ListedCheck[]> {
       base(0xc01, FAKE_SERVICE.id, 'http', { method: 'GET', path: '/push-api/health', expect: { status: 200 } }, { stats: { p95Ms: 503, recent: up(24, [23]) } }),
     ],
     [uuid(0xa03)]: [
-      base(0xc21, uuid(0xa03), 'postgres', { host: 'pg-main.db.acme.test', port: 6432, db: 'padel', user: 'monitor_ro', password: { secret: 'pg-monitor-password' }, ssl: true, reject_unauthorized: false }, { runFrom: [`agent:${uuid(0xb01)}`], minLocations: 1 }),
+      base(0xc21, uuid(0xa03), 'postgres', { host: 'pg-main.db.acme.test', port: 6432, db: 'companyapp', user: 'monitor_ro', password: { secret: 'pg-monitor-password' }, ssl: true, reject_unauthorized: false }, { runFrom: [`agent:${uuid(0xb01)}`], minLocations: 1 }),
     ],
     [uuid(0xa04)]: [
       base(0xc31, uuid(0xa04), 'node', { url: 'http://10.0.0.5:9100', disk: [80, 95], mem: [85, 95], cpu: [90, null] }, { intervalS: 60, runFrom: [`agent:${uuid(0xb01)}`], minLocations: 1, stats: null }),

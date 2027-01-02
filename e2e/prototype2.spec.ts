@@ -44,7 +44,7 @@ test('sign-up, email code and onboarding (24, 25, 26)', async ({ page, qa, compa
     await expect(page.getByText('Шаг 1 из 4')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Расскажите о компании' })).toBeVisible();
     await qa.screen('onboarding-company');
-    await page.getByRole('textbox', { name: 'Название компании' }).fill('QA Padel');
+    await page.getByRole('textbox', { name: 'Название компании' }).fill('QA CompanyApp');
     await expect(page.getByRole('radiogroup', { name: 'Где хранить данные' })).toHaveCount(0);
     await expect(page.getByRole('checkbox', { name: 'production' })).toBeChecked();
     await expect(page.getByRole('checkbox', { name: 'production' })).toBeDisabled();
@@ -52,7 +52,7 @@ test('sign-up, email code and onboarding (24, 25, 26)', async ({ page, qa, compa
     await expect(page.getByRole('heading', { name: 'Что будем проверять?' })).toBeVisible();
     // the company the wizard created is the account's, as GET /me/orgs answers it (the panel loads the same call, T-374)
     const orgs = await api<{ items: { name: string; role: string }[] }>(page, companyState, 'GET', '/me/orgs');
-    expect(orgs.items.map((o) => [o.name, o.role])).toEqual([['QA Padel', 'owner']]);
+    expect(orgs.items.map((o) => [o.name, o.role])).toEqual([['QA CompanyApp', 'owner']]);
   });
 
   await test.step('O3 services (25): http:// is refused with "нужен https"; nothing is saved until an address answers', async () => {
@@ -98,7 +98,7 @@ test('S1 environments: a new one is created, a duplicate name is refused, a copy
   companyState,
 }) => {
   await signUpWithCompany(page, companyState, 'env');
-  await heartbeatCheck(page, companyState, 'gateway', 'https://gateway.padel.e2e.test/api');
+  await heartbeatCheck(page, companyState, 'gateway', 'https://gateway.company.e2e.test/api');
   await page.goto('/settings/environments');
   const list = page.getByRole('list', { name: 'Окружения компании' });
   await expect(list.getByRole('listitem')).toHaveCount(2);
@@ -129,16 +129,16 @@ test('S1 environments: a new one is created, a duplicate name is refused, a copy
     await expect(list.getByRole('listitem')).toHaveCount(3);
   });
 
-  await test.step('copy of production with the rule {service}.padel.e2e.test -> stage.{service}.padel.e2e.test', async () => {
+  await test.step('copy of production with the rule {service}.company.e2e.test -> stage.{service}.company.e2e.test', async () => {
     await page.getByRole('button', { name: 'Копировать окружение production' }).click();
     const copy = page.getByRole('dialog');
     await expect(copy).toBeVisible();
     await copy.getByRole('textbox', { name: 'Название новой копии' }).fill('stage');
-    await copy.getByRole('textbox', { name: 'Было' }).fill('{service}.padel.e2e.test');
-    await copy.getByRole('textbox', { name: 'Станет' }).fill('stage.{service}.padel.e2e.test');
+    await copy.getByRole('textbox', { name: 'Было' }).fill('{service}.company.e2e.test');
+    await copy.getByRole('textbox', { name: 'Станет' }).fill('stage.{service}.company.e2e.test');
     await copy.getByRole('button', { name: /^(Показать|Обновить) превью$/ }).click();
     const preview = copy.getByRole('list', { name: 'Пересчитанные адреса сервисов' });
-    await expect(preview).toContainText('stage.gateway.padel.e2e.test');
+    await expect(preview).toContainText('stage.gateway.company.e2e.test');
     await expect(copy.getByText(/по правилу 1/).first()).toBeVisible();
     await qa.screen('environment-copy-preview');
     await copy.getByRole('button', { name: 'Создать копию' }).click();

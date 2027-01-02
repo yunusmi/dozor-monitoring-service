@@ -19,7 +19,7 @@ struct WidgetServiceRow: Codable, Equatable, Sendable {
 
 /// Services of one environment (the one the services screen shows).
 struct WidgetServicesData: Codable, Equatable, Sendable {
-    /// "PadelApp": shown before the environment name; nil shows the environment only.
+    /// "CompanyApp": shown before the environment name; nil shows the environment only.
     var projectName: String?
     var envName: String
     var ok: Int

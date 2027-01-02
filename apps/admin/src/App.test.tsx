@@ -54,7 +54,7 @@ describe('sign-in and the operator credential', () => {
     const inner = api.companies.bind(api);
     await signIn({ ...api, companies: (request: AdminRequest, query: PageQuery & { region: RegionFilter }) => { seen.push(request.credential); return inner(request, query); } });
     expect(document.querySelector('.adm-brand .dz-mark-small')).toBeTruthy();
-    await screen.findByText('PadelApp');
+    await screen.findByText('CompanyApp');
     expect(seen).toContain(KEY);
     expect(JSON.stringify({ ...localStorage })).not.toContain('dz_op_');
     expect(JSON.stringify({ ...sessionStorage })).not.toContain('dz_op_');
@@ -73,10 +73,10 @@ describe('sign-in and the operator credential', () => {
 
   it('sign out returns to the sign-in and forgets the data', async () => {
     await signIn(createFakeAdminApi());
-    await screen.findByText('PadelApp');
+    await screen.findByText('CompanyApp');
     fireEvent.click(screen.getByRole('button', { name: 'Выйти' }));
     expect(screen.getByRole('heading', { name: 'Вход оператора' })).toBeTruthy();
-    expect(screen.queryByText('PadelApp')).toBeNull();
+    expect(screen.queryByText('CompanyApp')).toBeNull();
   });
 });
 
@@ -98,7 +98,7 @@ describe('companies (Q5)', () => {
     const scanner = within(table).getByText('scan-bot-4471').closest('tr');
     expect(scanner?.textContent).toContain('подозрение: сканер');
     expect(scanner?.textContent).toContain('подозрение: сотни проверок сразу');
-    const quiet = within(table).getByText('PadelApp').closest('tr');
+    const quiet = within(table).getByText('CompanyApp').closest('tr');
     expect(quiet?.textContent).toContain('активна');
     expect(quiet?.textContent).not.toContain('подозрение');
     expect(within(table).getByText('nomad-dev').closest('tr')?.textContent).toContain('неактивна');
@@ -107,7 +107,7 @@ describe('companies (Q5)', () => {
 
   it('the KPIs read the contract totals: companies, both measures of active, deliveries by channel, runs per region', async () => {
     await signIn(createFakeAdminApi());
-    await screen.findByText('PadelApp');
+    await screen.findByText('CompanyApp');
     expect(screen.getByText('1 284')).toBeTruthy();
     expect(screen.getByText('+86 за 30 дн')).toBeTruthy();
     expect(screen.getByText('Активных за 7 дн')).toBeTruthy();
@@ -125,11 +125,11 @@ describe('companies (Q5)', () => {
     const regions: RegionFilter[] = [];
     const inner = api.companies.bind(api);
     await signIn({ ...api, companies: (request, query) => { regions.push(query.region); return inner(request, query); } });
-    await screen.findByText('PadelApp');
+    await screen.findByText('CompanyApp');
     expect(screen.queryByText(/по всей платформе/)).toBeNull();
     fireEvent.click(screen.getByLabelText('EU · Франкфурт'));
     expect(await screen.findByText('Kinetic Labs')).toBeTruthy();
-    expect(screen.queryByText('PadelApp')).toBeNull();
+    expect(screen.queryByText('CompanyApp')).toBeNull();
     expect(regions).toEqual(['all', 'eu']);
     expect(screen.getByText(/по всей платформе/)).toBeTruthy();
   });
@@ -157,7 +157,7 @@ describe('companies (Q5)', () => {
     expect(await screen.findByText('Не удалось загрузить данные')).toBeTruthy();
     expect(screen.getByText('Сервер не отвечает. Попробуйте ещё раз.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
-    expect(await screen.findByText('PadelApp')).toBeTruthy();
+    expect(await screen.findByText('CompanyApp')).toBeTruthy();
   });
 
   it('a route the key may not use shows "not available for this key"', async () => {
@@ -185,16 +185,16 @@ describe('companies (Q5)', () => {
       ...createFakeAdminApi(),
       companies: (_request, query) => {
         cursors.push(query.cursor);
-        if (query.cursor === FAKE_ORG.padel) return Promise.resolve(companiesPage([{ id: second, name: 'Second Page Co', flags: [] }]));
-        return Promise.resolve(companiesPage([{ id: FAKE_ORG.padel, name: 'PadelApp', flags: [] }], { next_cursor: FAKE_ORG.padel }));
+        if (query.cursor === FAKE_ORG.company) return Promise.resolve(companiesPage([{ id: second, name: 'Second Page Co', flags: [] }]));
+        return Promise.resolve(companiesPage([{ id: FAKE_ORG.company, name: 'CompanyApp', flags: [] }], { next_cursor: FAKE_ORG.company }));
       },
     };
     await signIn(api);
-    await screen.findByText('PadelApp');
+    await screen.findByText('CompanyApp');
     fireEvent.click(screen.getByRole('button', { name: 'Показать ещё' }));
     expect(await screen.findByText('Second Page Co')).toBeTruthy();
-    expect(screen.getByText('PadelApp')).toBeTruthy();
-    expect(cursors).toEqual([null, FAKE_ORG.padel]);
+    expect(screen.getByText('CompanyApp')).toBeTruthy();
+    expect(cursors).toEqual([null, FAKE_ORG.company]);
     expect(screen.queryByRole('button', { name: 'Показать ещё' })).toBeNull();
   });
 
@@ -205,8 +205,8 @@ describe('companies (Q5)', () => {
       companies: (_request, query) => {
         calls.push(query.cursor);
         return Promise.resolve(
-          companiesPage([{ id: query.cursor === null ? FAKE_ORG.padel : FAKE_ORG.kinetic, name: query.cursor === null ? 'First' : 'Again', flags: [] }], {
-            next_cursor: FAKE_ORG.padel,
+          companiesPage([{ id: query.cursor === null ? FAKE_ORG.company : FAKE_ORG.kinetic, name: query.cursor === null ? 'First' : 'Again', flags: [] }], {
+            next_cursor: FAKE_ORG.company,
           }),
         );
       },
@@ -217,13 +217,13 @@ describe('companies (Q5)', () => {
     expect(await screen.findByText('Ответ сервера не удалось прочитать. Данные не показаны.')).toBeTruthy();
     expect(screen.queryByText('Again')).toBeNull();
     expect(screen.getByText('First')).toBeTruthy();
-    expect(calls).toEqual([null, FAKE_ORG.padel]);
+    expect(calls).toEqual([null, FAKE_ORG.company]);
   });
 
   it('a company asking for its deletion is tagged', async () => {
     const [first] = (FAKE_COMPANIES as { companies: object[] }).companies;
     await signIn(createFakeAdminApi({ companies: companiesPage([{ ...first, deleting: true }]) }));
-    const row = (await screen.findByText('PadelApp')).closest('tr');
+    const row = (await screen.findByText('CompanyApp')).closest('tr');
     expect(row?.textContent).toContain('удаляется');
   });
 
@@ -236,7 +236,7 @@ describe('companies (Q5)', () => {
   it('never shows details of checks that an answer happens to carry', async () => {
     const [first] = (FAKE_COMPANIES as { companies: object[] }).companies;
     await signIn(createFakeAdminApi({ companies: companiesPage([{ ...first, checkList: [{ url: 'https://leak.example/health' }] }]) }));
-    await screen.findByText('PadelApp');
+    await screen.findByText('CompanyApp');
     expect(document.body.textContent).not.toContain('leak.example');
   });
 });
@@ -336,7 +336,7 @@ describe('session end', () => {
     const clear = vi.spyOn(QueryClient.prototype, 'clear').mockImplementation(() => { order.push('clear'); });
     try {
       await signIn(createFakeAdminApi());
-      await screen.findByText('PadelApp');
+      await screen.findByText('CompanyApp');
       fireEvent.click(screen.getByRole('button', { name: 'Выйти' }));
       expect(order).toEqual(['cancel', 'clear']);
     } finally {
@@ -356,7 +356,7 @@ describe('language', () => {
 
   it('switches to English and back', async () => {
     await signIn(createFakeAdminApi());
-    await screen.findByText('PadelApp');
+    await screen.findByText('CompanyApp');
     fireEvent.click(screen.getByRole('button', { name: 'Язык: en' }));
     expect(screen.getByRole('heading', { name: 'Companies' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Language: ru' }));

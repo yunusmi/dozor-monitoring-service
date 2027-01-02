@@ -48,7 +48,7 @@ fun CompanyRole.labelRes(): Int = when (this) {
     CompanyRole.UNKNOWN -> R.string.role_unknown
 }
 
-/** "PadelApp · Инженер" (M5). */
+/** "CompanyApp · Инженер" (M5). */
 @Composable
 fun companyLine(company: Company): String =
     stringResource(R.string.company_role_line, company.label, stringResource(company.role.labelRes()))

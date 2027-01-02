@@ -11,11 +11,11 @@ it('reads operator activity by cursor, shows company names and ignores snapshots
   const api = createFakeAdminApi();
   const entry = {
     id: FAKE_ORG.scanner, operator_name: 'Support', action: 'admin.flags.set', at: '2026-12-24T09:00:00Z',
-    org_id: FAKE_ORG.padel, name: 'Example Workspace', object_type: 'abuse_flag', object_id: 'check_burst', diff: 'hidden snapshot',
+    org_id: FAKE_ORG.company, name: 'Example Workspace', object_type: 'abuse_flag', object_id: 'check_burst', diff: 'hidden snapshot',
   };
   const spy = vi.spyOn(api, 'audit')
     .mockResolvedValueOnce({ items: [entry], next_cursor: entry.id })
-    .mockResolvedValueOnce({ items: [{ ...entry, id: FAKE_ORG.padel, action: 'admin.flags.clear' }], next_cursor: null });
+    .mockResolvedValueOnce({ items: [{ ...entry, id: FAKE_ORG.company, action: 'admin.flags.clear' }], next_cursor: null });
   await signIn(api);
   open('Аудит админов');
   expect(await screen.findByText('Support')).toBeTruthy();

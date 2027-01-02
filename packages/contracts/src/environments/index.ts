@@ -23,7 +23,7 @@ export const EnvironmentSummary = z.object({
 export const EnvironmentListItem = Environment.extend({ summary: EnvironmentSummary });
 export const CreateEnvironmentRequest = z.strictObject({ name: Name, key: EnvKey, oncall_enabled: z.boolean().optional() });
 
-/** Host pattern with the `{service}` substitution (BUSINESS_LOGIC 2), e.g. `{service}.padelapp.club`. */
+/** Host pattern with the `{service}` substitution (BUSINESS_LOGIC 2), e.g. `{service}.company.io`. */
 export const HostPattern = text(253, 1).regex(/^[a-z0-9.{}-]+$/);
 export const CopyEnvironmentRequest = z.strictObject({
   name: Name,

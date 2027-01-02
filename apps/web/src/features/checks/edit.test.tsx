@@ -288,9 +288,9 @@ describe('the model of a saved check', () => {
     ['tcp', { host: 'smtp.acme.test', port: 587, banner: '220' }],
     ['tcp', { host: '10.0.0.7', port: 22 }],
     ['postgres', PG.config],
-    ['postgres', { host: 'pg.internal', port: 5432, db: 'padel', user: 'monitor_ro', password: { secret: 'pg-monitor-password' }, ssl: false, reject_unauthorized: false }],
+    ['postgres', { host: 'pg.internal', port: 5432, db: 'companyapp', user: 'monitor_ro', password: { secret: 'pg-monitor-password' }, ssl: false, reject_unauthorized: false }],
     ['rabbitmq', { mgmt_url: 'https://rabbit.internal:15671', auth: { secret: 'rabbitmq-admin' }, ca: { secret: 'yc-root-ca' }, reject_unauthorized: true, vhost: 'prod', queues: 'orders-*', max_ready: 500, no_consumers_s: 60 }],
-    ['k8s', { api_url: 'https://k8s.internal:6443', token: { secret: 'k8s-token' }, ca: { secret: 'yc-root-ca' }, namespace: 'prod', selector: 'app.kubernetes.io/part-of=padel', min_ready_pct: 100, max_restarts_10m: 3 }],
+    ['k8s', { api_url: 'https://k8s.internal:6443', token: { secret: 'k8s-token' }, ca: { secret: 'yc-root-ca' }, namespace: 'prod', selector: 'app.kubernetes.io/part-of=shop', min_ready_pct: 100, max_restarts_10m: 3 }],
     ['k8s', { api_url: 'https://k8s.internal', token: { secret: 'k8s-token' }, namespace: 'default', selector: 'app=x', min_ready_pct: 50, max_restarts_10m: 0 }],
     ['ssl', { host: 'gateway.acme.test', port: 443, warn_days: 14, crit_days: 3 }],
     ['kafka', { brokers: ['k1:9092', 'k2:9092'], tls: false, min_brokers: 1, sasl: 'scram-sha-512', auth: { secret: 'kafka-mon' }, groups: 'events-*', max_lag: 5000, crit_lag: 50000 }],
@@ -399,7 +399,7 @@ describe('the model of a saved check', () => {
 
   describe('fields the form hides keep their saved values', () => {
     it.each([
-      ['postgres without SSL keeps its CA and verification', 'postgres', { host: 'pg.internal', port: 5432, db: 'padel', user: 'monitor_ro', password: { secret: 'pg-monitor-password' }, ssl: false, reject_unauthorized: true, ca: { secret: 'yc-root-ca' } }],
+      ['postgres without SSL keeps its CA and verification', 'postgres', { host: 'pg.internal', port: 5432, db: 'companyapp', user: 'monitor_ro', password: { secret: 'pg-monitor-password' }, ssl: false, reject_unauthorized: true, ca: { secret: 'yc-root-ca' } }],
       ['redis without TLS keeps verification off', 'redis', { host: 'redis.internal', port: 6379, tls: false, reject_unauthorized: false }],
       ['rabbitmq over http keeps verification off', 'rabbitmq', { mgmt_url: 'http://rabbit.internal:15672', auth: { secret: 'rabbitmq-admin' }, reject_unauthorized: false, vhost: '/', queues: '*', max_ready: 1000, no_consumers_s: 120 }],
     ])('%s', (_name, kind, config) => {

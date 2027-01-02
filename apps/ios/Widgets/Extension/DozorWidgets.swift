@@ -86,7 +86,7 @@ struct DozorIncidentsWidget: Widget {
 enum WidgetSamples {
     static func snapshot(now: Date) -> WidgetSnapshot {
         let services: WidgetServicesData = WidgetServicesData(
-            projectName: "PadelApp",
+            projectName: "CompanyApp",
             envName: "production",
             ok: 15,
             total: 16,

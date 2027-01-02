@@ -66,7 +66,7 @@ private const val MAX_ZONES_SHOWN = 80
 @Composable
 fun ProfileScreen(
     vm: ProfileViewModel,
-    /** The company of the session (M5: "PadelApp · Инженер" under the name); null: the person is in none. */
+    /** The company of the session (M5: "CompanyApp · Инженер" under the name); null: the person is in none. */
     company: Company?,
     companies: List<Company>,
     onPickCompany: (String) -> Unit,

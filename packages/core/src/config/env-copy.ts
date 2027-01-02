@@ -14,9 +14,9 @@ const PLACEHOLDER = '{service}';
 const SENTINEL = 'xqzsvcqzx';
 
 export interface RewriteRule {
-  /** Host template of the source environment, e.g. `{service}.padelapp.club`. */
+  /** Host template of the source environment, e.g. `{service}.company.io`. */
   readonly from: string;
-  /** Host template of the new environment, e.g. `stage.{service}.padelapp.club`. */
+  /** Host template of the new environment, e.g. `stage.{service}.company.io`. */
   readonly to: string;
 }
 

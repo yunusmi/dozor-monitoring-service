@@ -14,7 +14,7 @@ const invalid = (fn: () => unknown): void => {
 
 const health = (components: unknown, extra: object = {}): unknown => ({ state: 'ok', components, unmonitored: [], checked_at: '2026-12-24T09:00:00.000Z', ...extra });
 const page = (companies: unknown, extra: object = {}): unknown => ({ totals: FAKE_TOTALS, companies, next_cursor: null, window_days: 30, ...extra });
-const ORG = FAKE_ORG.padel;
+const ORG = FAKE_ORG.company;
 const X = '0b6f2c1e-2222-4a8e-9a51-000000000001';
 const uid = (i: number): string => `0b6f2c1e-3333-4a8e-9a51-${String(i).padStart(12, '0')}`;
 
@@ -156,9 +156,9 @@ describe('normalizeCompanies (CompaniesResponse of the contract)', () => {
     const answer = normalizeCompanies(FAKE_COMPANIES);
     expect(answer.companies).toHaveLength(6);
     expect(answer.companies[0]).toEqual({
-      id: FAKE_ORG.padel,
-      name: 'PadelApp',
-      slug: 'padelapp',
+      id: FAKE_ORG.company,
+      name: 'CompanyApp',
+      slug: 'companyapp',
       inactiveDays: null,
       region: 'ru',
       deleting: false,

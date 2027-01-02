@@ -4,7 +4,7 @@ import { isOperatorCredential } from '../auth/credential';
 import { AdminApiError, type AdminApi, type AdminRequest, type FlagTarget, type PageQuery, type RegionFilter, type SignupFlag } from './types';
 
 export const FAKE_ORG = {
-  padel: '0b6f2c1e-1111-4a8e-9a51-000000000001',
+  company: '0b6f2c1e-1111-4a8e-9a51-000000000001',
   kinetic: '0b6f2c1e-1111-4a8e-9a51-000000000002',
   potok: '0b6f2c1e-1111-4a8e-9a51-000000000003',
   nomad: '0b6f2c1e-1111-4a8e-9a51-000000000004',
@@ -69,7 +69,7 @@ export const FAKE_TOTALS = {
 export const FAKE_COMPANIES: unknown = {
   totals: FAKE_TOTALS,
   companies: [
-    row(FAKE_ORG.padel, 'PadelApp', 'padelapp', 'ru', 6, 41, 4, 'active'),
+    row(FAKE_ORG.company, 'CompanyApp', 'companyapp', 'ru', 6, 41, 4, 'active'),
     row(FAKE_ORG.kinetic, 'Kinetic Labs', 'kinetic', 'eu', 24, 480, 19, 'active'),
     row(FAKE_ORG.potok, 'Сервис-Поток', 'servpotok', 'ru', 9, 96, 7, 'noisy_alerts'),
     row(FAKE_ORG.nomad, 'nomad-dev', 'nomad', 'eu', 1, 20, 0, 'inactive'),
@@ -92,7 +92,7 @@ export const FAKE_SIGNUPS: unknown = {
       flags: ['many_companies_same_address', 'check_burst'],
     },
     {
-      org_id: FAKE_ORG.padel,
+      org_id: FAKE_ORG.company,
       created_at: '2026-12-23T12:00:00.000Z',
       address_known: false,
       companies_from_address: null,

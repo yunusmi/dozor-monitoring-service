@@ -16,11 +16,11 @@ const FILLED: Readonly<Record<CheckKind, Record<string, string>>> = {
   ssl: { host: 'gateway.acme.test' },
   dns: { name: 'gateway.acme.test', resolver: '1.1.1.1', expect_cidr: '84.201.0.0/16' },
   tcp: { host: 'smtp.acme.test', port: '587', banner: '220' },
-  postgres: { host: 'pg-main.db.acme.test', port: '6432', db: 'padel', user: 'monitor_ro', password: 'pg-monitor-password', ca: 'yc-root-ca' },
+  postgres: { host: 'pg-main.db.acme.test', port: '6432', db: 'companyapp', user: 'monitor_ro', password: 'pg-monitor-password', ca: 'yc-root-ca' },
   redis: { host: 'redis.internal', username: 'monitor', password: 'redis-password', tls: '1', min_hit_rate: '80', max_mem_pct: '90' },
   rabbitmq: { mgmt_url: 'http://rabbit.internal:15672', auth: 'rabbitmq-admin' },
   kafka: { brokers: 'kafka-1:9092, kafka-2:9092', sasl: 'scram-sha-512', auth: 'kafka-mon', groups: 'events-*', min_brokers: '2' },
-  k8s: { api_url: 'https://k8s.internal:6443', token: 'k8s-token', namespace: 'prod', selector: 'app.kubernetes.io/part-of=padel' },
+  k8s: { api_url: 'https://k8s.internal:6443', token: 'k8s-token', namespace: 'prod', selector: 'app.kubernetes.io/part-of=shop' },
   node: { url: 'http://10.0.0.5:9100' },
   heartbeat: { cron: '*/5 * * * *' },
 };

@@ -90,7 +90,7 @@
     },
     {
       "id": "Q-11",
-      "text": "Telegram: one shared Dozor bot or a bot token per company (S6 shows secret telegram-bot-token, G3 shows @padel_alerts_bot)?",
+      "text": "Telegram: one shared Dozor bot or a bot token per company (S6 shows secret telegram-bot-token, G3 shows @company_alerts_bot)?",
       "status": "open"
     },
     {
@@ -2081,7 +2081,7 @@
         "round-2 fixes aaf1ddc; round 3 review requested",
         "round 3 (a20336278e9b50551): contracts boundary after main merge, isUnknownOutcome must equal !keyIsSettled; invite/verify keep input on unknown outcome",
         "fixing round 3 findings",
-        "review round 3 ACCEPT (a20336278e9b50551) at 41be84c; merged 82487af; after main merge web 1442/1443 (overview poll test flaky under load, 32/32 alone), lint/tc/build clean; dist grep: only padelapp placeholder of environments (pre-existing, T-163); check-diff OK 23 files; qa-live deferred to the final pass"
+        "review round 3 ACCEPT (a20336278e9b50551) at 41be84c; merged 82487af; after main merge web 1442/1443 (overview poll test flaky under load, 32/32 alone), lint/tc/build clean; dist grep: only CompanyApp placeholder of environments (pre-existing, T-163); check-diff OK 23 files; qa-live deferred to the final pass"
       ],
       "review": null,
       "blockers": [],
@@ -6340,7 +6340,7 @@
       "id": "T-163",
       "phase": 1,
       "priority": "P2",
-      "title": "Web: environment copy placeholders use example.com, not the demo customer domain padelapp.club (found during the T-036 build check)",
+      "title": "Web: environment copy placeholders use example.com, not the demo customer domain CompanyApp.club (found during the T-036 build check)",
       "agent": "frontend",
       "model": "sonnet",
       "deps": [],
@@ -6350,12 +6350,12 @@
       ],
       "status": "CONFIGURED",
       "acceptance": [
-        "dist grep for padelapp finds nothing",
+        "dist grep for CompanyApp finds nothing",
         "RU/EN placeholders updated",
         "tests pass"
       ],
       "evidence": [
-        "orchestrator review of the 4-string diff (RU/EN placeholders to example.com); environments 71/71, lint/tc/build clean, dist grep padelapp 0; merged"
+        "orchestrator review of the 4-string diff (RU/EN placeholders to example.com); environments 71/71, lint/tc/build clean, dist grep CompanyApp 0; merged"
       ],
       "review": null,
       "blockers": [],
@@ -19837,7 +19837,7 @@
         "packages/contracts/src/oncall/**",
         "packages/core/src/oncall/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the answer comes from the schedule, policy, personal rules and routes, computed in core",
         "gaps are named: nobody on call, critical goes nowhere",
@@ -19848,8 +19848,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2027-01-02T10:36:20.978Z"
     },
     {
       "id": "T-516",
@@ -21654,7 +21654,7 @@
         "apps/api/src/modules/overview/overview.integration.ts",
         "apps/api/src/modules/overview/README.md"
       ],
-      "status": "IN_PROGRESS",
+      "status": "IN_REVIEW",
       "acceptance": [
         "EXPLAIN on a large company shows an index path",
         "overview latency within budget",
@@ -21718,9 +21718,50 @@
         "packages/checkers/src/k8s/**",
         "terraform/**",
         "apps/web/src/features/checks/messages.ts",
-        "apps/web/src/features/status/fake.ts"
+        "apps/web/src/features/status/fake.ts",
+        "apps/android/app/src/demo/java/dev/dozor/core/company/FakeCompanySource.kt",
+        "apps/android/app/src/demo/java/dev/dozor/incidents/FakeIncidentsSource.kt",
+        "apps/android/app/src/main/java/dev/dozor/profile/ProfileScreen.kt",
+        "apps/android/app/src/main/java/dev/dozor/shell/CompanyScreens.kt",
+        "apps/android/app/src/test/java/dev/dozor/core/company/CompanyMappingTest.kt",
+        "apps/android/app/src/test/java/dev/dozor/core/company/CompanyStoreOfflineTest.kt",
+        "apps/android/app/src/test/java/dev/dozor/core/company/CompanyStoreTest.kt",
+        "apps/android/app/src/test/java/dev/dozor/core/offline/OfflineCacheTest.kt",
+        "apps/android/app/src/testDemo/java/dev/dozor/core/company/FakeCompanySourceTest.kt",
+        "apps/api/src/modules/checks/cert.test.ts",
+        "apps/api/src/modules/orgs/orgs.integration.ts",
+        "apps/api/src/modules/orgs/orgs.test.ts",
+        "apps/api/src/modules/services/services.integration.ts",
+        "apps/api/src/modules/services/services.test.ts",
+        "apps/ios/Core/Source/FakeDozorSource.swift",
+        "apps/ios/README.md",
+        "apps/ios/Tests/OnCallLogicTests.swift",
+        "apps/ios/Widgets/Extension/DozorWidgets.swift",
+        "apps/ios/Widgets/Shared/WidgetModels.swift",
+        "apps/web/src/app/shell/round3.test.tsx",
+        "apps/web/src/app/shell/shell.test.tsx",
+        "apps/web/src/features/checks/all.test.tsx",
+        "apps/web/src/features/checks/checks.test.tsx",
+        "apps/web/src/features/checks/edit.test.tsx",
+        "apps/web/src/features/checks/fake.ts",
+        "apps/web/src/features/checks/fakeList.ts",
+        "apps/web/src/features/checks/model.test.ts",
+        "apps/web/src/features/environments/environments.test.tsx",
+        "apps/web/src/features/onboarding/onboarding.test.tsx",
+        "apps/web/src/features/onboarding/rules.test.ts",
+        "apps/worker/src/jobs/digest/content.ts",
+        "apps/worker/src/notifier/digest/digest.test.ts",
+        "e2e/prototype2.spec.ts",
+        "packages/contracts/src/checks/checks.test.ts",
+        "packages/contracts/src/common/common.test.ts",
+        "packages/contracts/src/environments/index.ts",
+        "packages/contracts/src/review.test.ts",
+        "packages/contracts/src/round4.test.ts",
+        "scripts/ci/name-guard.mjs",
+        ".github/workflows/ci.yml",
+        "scripts/ci/name-guard.test.mjs"
       ],
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "acceptance": [
         "a case-insensitive search for the name finds nothing in apps, packages, infra, terraform and docs",
         "tests keep their meaning",
@@ -21728,12 +21769,21 @@
         "mobile sources change strings only",
         "git history is not touched"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worktree gate GREEN (web, admin, core, ui, checkers, api, worker, contracts); name-guard OK on main after merge; git grep 0 files outside design_handoffs; name-guard.test 4/4; check-diff 56 files"
+      ],
+      "review": "reviewer 2027-01-02 APPROVE: 0 hits in apps/packages/docs/infra/terraform/e2e/scripts/.github, tests keep meaning, mobile strings only, CI guard wired in verify job",
       "blockers": [],
       "retries": 0,
       "claimedBy": "backend",
-      "claimedAt": "2027-01-02T09:50:36.916Z"
+      "claimedAt": "2027-01-02T09:50:36.916Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate green in the worktree; merge brought only tracker and docs",
+        "review": "reviewer 2027-01-02 APPROVE: 0 hits in apps/packages/docs/infra/terraform/e2e/scripts/.github, tests keep meaning, mobile strings only, CI guard wired in verify job",
+        "skipped": [],
+        "at": "2027-01-02T11:07:05.467Z"
+      }
     },
     {
       "id": "T-568",
@@ -21747,7 +21797,7 @@
         "apps/web/src/features/team/**",
         "apps/web/src/features/secrets/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "rows instead of wide tables at 390 and 360",
         "the actions are visible without sideways scrolling",
@@ -21757,8 +21807,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2027-01-02T10:36:20.834Z"
     },
     {
       "id": "T-569",
@@ -22397,6 +22447,28 @@
       "retries": 0,
       "claimedBy": null,
       "claimedAt": null
+    },
+    {
+      "id": "T-589",
+      "phase": 1,
+      "priority": "P2",
+      "title": "CI: agent checks job fetches full history so the installer bundle can archive its pinned revision (found during T-565)",
+      "agent": "claude",
+      "model": "sonnet",
+      "deps": [],
+      "owns": [
+        ".github/workflows/agent-checks.yml"
+      ],
+      "status": "IN_REVIEW",
+      "acceptance": [
+        "distribution.test.mjs green in the Agent and recovery checks workflow on main"
+      ],
+      "evidence": [],
+      "review": null,
+      "blockers": [],
+      "retries": 0,
+      "claimedBy": "orchestrator",
+      "claimedAt": "2027-01-02T11:17:35.306Z"
     }
   ]
 }

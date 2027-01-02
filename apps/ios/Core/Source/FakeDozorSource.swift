@@ -38,9 +38,9 @@ actor FakeDozorSource: DozorSource {
     // Services, on-call and profile (demo data in `+ Demo` below).
     static let demoOrgMembers: [OrgMember] = [
         OrgMember(userID: "00000000-0000-4000-8000-000000000001", email: "demo@dozor.test", name: nil),
-        OrgMember(userID: "00000000-0000-4000-8000-000000000002", email: "mark@padelapp.club", name: "Марк Лебедев"),
-        OrgMember(userID: "00000000-0000-4000-8000-000000000003", email: "igor@padelapp.club", name: "Игорь Савин"),
-        OrgMember(userID: "00000000-0000-4000-8000-000000000004", email: "anna@padelapp.club", name: "Аня Ковалёва")
+        OrgMember(userID: "00000000-0000-4000-8000-000000000002", email: "mark@company.io", name: "Марк Лебедев"),
+        OrgMember(userID: "00000000-0000-4000-8000-000000000003", email: "igor@company.io", name: "Игорь Савин"),
+        OrgMember(userID: "00000000-0000-4000-8000-000000000004", email: "anna@company.io", name: "Аня Ковалёва")
     ]
     static let demoScheduleID: String = "00000000-0000-4000-8000-0000000005c1"
     static let demoPrimaryLayerID: String = "00000000-0000-4000-8000-0000000005a1"
@@ -191,7 +191,7 @@ actor FakeDozorSource: DozorSource {
             escalated: false, lastNotifiedAt: now.addingTimeInterval(-60), policyID: nil, escalateAt: now.addingTimeInterval(5 * 60))
         let warning: Incident = Incident(
             id: warningIncidentID, number: 146, envID: demoEnvID, rootCheckID: nil, rootServiceID: nil, severity: .warning, status: .triggered,
-            title: "SSL auth.padelapp.club: 9 days left", startedAt: now.addingTimeInterval(-9 * 3600), ackedAt: nil, ackedBy: nil, resolvedAt: nil,
+            title: "SSL auth.company.io: 9 days left", startedAt: now.addingTimeInterval(-9 * 3600), ackedAt: nil, ackedBy: nil, resolvedAt: nil,
             escalated: false, lastNotifiedAt: nil, policyID: nil, escalateAt: now.addingTimeInterval(20 * 60))
         let resolved: Incident = Incident(
             id: resolvedIncidentID, number: 145, envID: demoEnvID, rootCheckID: nil, rootServiceID: nil, severity: .warning, status: .resolved,
@@ -370,7 +370,7 @@ extension FakeDozorSource {
             let offset: Int = pair.offset
             let row: (String, String, ServiceState) = pair.element
             return Service(id: FakeDozorSource.demoServiceID(offset), name: row.0, type: row.1, ownerTeam: "Backend",
-                    envs: [ServiceEnvLink(envID: FakeDozorSource.demoEnvID, baseURL: row.0 + ".padelapp.club", enabled: true)])
+                    envs: [ServiceEnvLink(envID: FakeDozorSource.demoEnvID, baseURL: row.0 + ".company.io", enabled: true)])
         }
         let start: Int = cursor.flatMap { Int($0) } ?? 0
         guard start >= 0, start <= all.count else { throw fail(422, "validation_failed") }

@@ -168,6 +168,12 @@ jobs:
           put permissions/ci/ci_app '{"configure":".*","write":".*","read":".*"}'
       - name: Test infra/dev/db.sh (fake docker, no containers touched)
         run: sh infra/dev/db.test.sh
+      # DZ-44 (T-567): the former client name stays out of the open repository. The rule keeps only hashes of the word;
+      # its own test plants the word built from char codes. design_handoffs is excluded.
+      - name: The former client name does not come back (hashed rule)
+        run: |
+          node --test scripts/ci/name-guard.test.mjs
+          node scripts/ci/name-guard.mjs
       - run: pnpm install --frozen-lockfile
       # packages/ui has browser tests (*.browser.test.*): without Chromium they are red. Playwright is a devDependency of
       # apps/web (no new dependency); the harness of the tests finds the browser in ~/.cache/ms-playwright.

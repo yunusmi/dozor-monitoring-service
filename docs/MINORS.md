@@ -494,7 +494,7 @@ Each item: task it came from, where, what. Strike through when done.
 - public-demo.test.ts:151-161 checks static.tsx by source substrings.
 - search/useSearchSource.ts:6 comment says loaded on first search; it loads on mount.
 - public-demo.ts has no budgetPlugin; demo budgets are only in the task evidence.
-- padelapp left in environments.test.tsx, onboarding.test.tsx, onboarding/rules.test.ts.
+- CompanyApp left in environments.test.tsx, onboarding.test.tsx, onboarding/rules.test.ts.
 
 ## T-546 (review 2027-01-02)
 - CLOUD_LOCATIONS is not in infra/prod/environment.example (T-548 owns it) nor in the settings docs apps/site/src/i18n/settings.ts.
@@ -567,3 +567,10 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-566 (review 2027-01-02)
 - Escalation preheader repeats the heading and lost the reason/whose turn (esc mockup).
 - Preheaders start with the label word, unlike design_handoffs/dozor-next/mails; mockup titles still show old subjects.
+
+## T-567 (review 2027-01-02)
+- Guard: five lowercase letters hashed with sha256 are brute-forceable and the test spells them in char codes; meets "do not reinsert", not secrecy. Prefer an injected dummy hash in the test.
+- Guard misses \u-escaped Cyrillic, punycode and hyphen-split forms (none today).
+- A random five-letter hit in base64 (pnpm-lock integrity) could one day fail CI; fix only via EXCLUDED.
+- company.io is a real domain (owner decision 2026-12-31 allows it); guard message says Company, code uses CompanyApp.
+- Android and iOS not built after the string changes; orgs/services integration tests not run on a DB (string-only).

@@ -10,8 +10,8 @@ const common = { run_from: ['fra', 'hel'] };
 
 const samples: Record<string, object> = {
   http: { method: 'GET', path: '/health', headers: [{ k: 'Authorization', secret: 'api-token', prefix: 'Bearer ' }], expect: { status: 200, json_path: '$.ok', equals: true, max_ms: 800 } },
-  ssl: { host: 'padelapp.club' },
-  dns: { name: 'padelapp.club', type: 'A', max_ms: 200 },
+  ssl: { host: 'company.io' },
+  dns: { name: 'company.io', type: 'A', max_ms: 200 },
   tcp: { host: '10.0.0.5', port: 5432 },
   postgres: { host: 'db', port: 5432, db: 'app', user: 'dozor', password: { secret: 'pg-password' }, ssl: true, reject_unauthorized: true, ca: { secret: 'pg-ca' } },
   redis: { host: 'redis', port: 6379, username: 'dozor', password: { secret: 'redis-password' }, tls: false, reject_unauthorized: true, min_hit_rate: 80, max_mem_pct: 90 },

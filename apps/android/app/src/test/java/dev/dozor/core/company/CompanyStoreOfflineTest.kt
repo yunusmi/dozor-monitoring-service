@@ -21,10 +21,10 @@ import org.junit.Test
 /** T-397: the offline cache follows the company store's scope, and a restart without a connection uses the last choice. */
 class CompanyStoreOfflineTest {
     private val acme = Company("a1", "Acme", "acme", "Europe/Moscow", CompanyRole.ENGINEER, EnvScope.All)
-    private val padel = Company("b2", "PadelApp", "padelapp", "Europe/Moscow", CompanyRole.ADMIN, EnvScope.All)
+    private val companyApp = Company("b2", "CompanyApp", "companyapp", "Europe/Moscow", CompanyRole.ADMIN, EnvScope.All)
 
     private inner class Source : CompanySource {
-        var list: List<Company> = listOf(acme, padel)
+        var list: List<Company> = listOf(acme, companyApp)
         var failure: ApiException? = null
 
         override suspend fun companies(): CompanyList {
@@ -70,7 +70,7 @@ class CompanyStoreOfflineTest {
 
     @Test
     fun aRestartWithoutAConnectionShowsTheLastCompanyUnconfirmedAndItsSavedLists() = runBlocking {
-        source.list = listOf(acme, padel)
+        source.list = listOf(acme, companyApp)
         store.started("ru", "u-1")
         store.select("b2")
         assertTrue(saveNow())
@@ -84,7 +84,7 @@ class CompanyStoreOfflineTest {
         assertFalse(r.confirmed)
         assertTrue(restarted.unconfirmed)
         assertEquals("b2", r.company.id)
-        assertEquals("PadelApp", r.company.label)
+        assertEquals("CompanyApp", r.company.label)
         assertEquals(CompanyRole.UNKNOWN, r.company.role) // role-gated actions stay hidden until the server says
         assertEquals(EnvScope.Unknown, r.company.envScope)
         assertEquals(listOf(r.company), r.companies) // no switcher offline
@@ -95,7 +95,7 @@ class CompanyStoreOfflineTest {
 
     @Test
     fun theServerConfirmingTheSameCompanyKeepsWhatIsShown() = runBlocking {
-        choices.write(StoredChoice("ru|u-1", "b2", "PadelApp"))
+        choices.write(StoredChoice("ru|u-1", "b2", "CompanyApp"))
         source.failure = ApiException(ApiErrorCode.TIMEOUT)
         store.started("ru", "u-1")
         assertFalse(ready().confirmed)
@@ -104,7 +104,7 @@ class CompanyStoreOfflineTest {
         source.failure = null
         store.load()
         assertTrue(ready().confirmed)
-        assertEquals(padel, ready().company) // the real role and scope now
+        assertEquals(companyApp, ready().company) // the real role and scope now
         assertEquals(g, store.generation.value) // the screens keep their data
         assertEquals(0, left)
         assertNotNull(loadNow())
@@ -112,14 +112,14 @@ class CompanyStoreOfflineTest {
 
     @Test
     fun theServerSayingTheCompanyIsGoneWipesItsSavedLists() = runBlocking {
-        choices.write(StoredChoice("ru|u-1", "b2", "PadelApp"))
+        choices.write(StoredChoice("ru|u-1", "b2", "CompanyApp"))
         source.failure = ApiException(ApiErrorCode.NETWORK)
         store.started("ru", "u-1")
         assertTrue(saveNow())
         source.failure = null
         source.list = listOf(acme)
         store.load()
-        assertEquals(CompanyNotice.Lost("PadelApp"), store.notice.value)
+        assertEquals(CompanyNotice.Lost("CompanyApp"), store.notice.value)
         assertEquals(acme, ready().company)
         assertTrue(storage.files.isEmpty())
         assertNull(loadNow())
@@ -127,7 +127,7 @@ class CompanyStoreOfflineTest {
 
     @Test
     fun withoutAStoredChoiceOfThisAccountTheFailureIsShown() = runBlocking {
-        choices.write(StoredChoice("ru|u-9", "b2", "PadelApp")) // another account's choice
+        choices.write(StoredChoice("ru|u-9", "b2", "CompanyApp")) // another account's choice
         source.failure = ApiException(ApiErrorCode.NETWORK)
         store.started("ru", "u-1")
         assertEquals(CompanyState.Failed(ApiErrorCode.NETWORK), store.state.value)
@@ -136,7 +136,7 @@ class CompanyStoreOfflineTest {
 
     @Test
     fun anAnswerOfTheServerIsNeverSecondGuessed() = runBlocking {
-        choices.write(StoredChoice("ru|u-1", "b2", "PadelApp"))
+        choices.write(StoredChoice("ru|u-1", "b2", "CompanyApp"))
         source.failure = ApiException(ApiErrorCode.UNAVAILABLE, 503)
         store.started("ru", "u-1")
         assertEquals(CompanyState.Failed(ApiErrorCode.UNAVAILABLE), store.state.value)

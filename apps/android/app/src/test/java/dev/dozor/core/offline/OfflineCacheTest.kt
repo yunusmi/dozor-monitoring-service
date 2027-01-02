@@ -25,7 +25,7 @@ class OfflineCacheTest {
     private val cache = OfflineCache(storage, { now }, maxAgeMillis = 60_000, maxBytes = 2_000)
 
     private val anna = CacheScope("ru|u-1", "acme")
-    private val annaOther = CacheScope("ru|u-1", "padel")
+    private val annaOther = CacheScope("ru|u-1", "companyapp")
     private val boris = CacheScope("ru|u-2", "acme")
     private val payload = Payload(listOf("a", "b"))
 
@@ -217,7 +217,7 @@ class OfflineCacheTest {
     fun aSlotThatNamesAnotherScopeIsNeverShown() {
         save(anna)
         // A file edited (or left by a bug) to name another company while this one is current.
-        storage.files[CacheSlot.SERVICES.fileName] = storage.files.values.single().replace("\"org\":\"acme\"", "\"org\":\"padel\"")
+        storage.files[CacheSlot.SERVICES.fileName] = storage.files.values.single().replace("\"org\":\"acme\"", "\"org\":\"companyapp\"")
         assertNull(load())
         assertTrue(storage.files.isEmpty())
     }

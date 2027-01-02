@@ -41,7 +41,7 @@ describe('abuse and limits: reading', () => {
     const scanner = within(signups).getByText(SCANNER).closest('tr');
     expect(scanner?.textContent).toContain('подозрение: много компаний с одного адреса');
     expect(scanner?.textContent).toContain('не считается');
-    const quiet = within(signups).getByText(FAKE_ORG.padel).closest('tr');
+    const quiet = within(signups).getByText(FAKE_ORG.company).closest('tr');
     expect(quiet?.textContent).toContain('нет');
     expect(quiet?.textContent).toContain('адрес не сохранён');
     expect(quiet?.textContent).not.toContain('подозрение');
@@ -120,10 +120,10 @@ describe('abuse and limits: reading', () => {
     const api = createFakeAdminApi();
     const read = vi.spyOn(api, 'limits');
     await openAbuse(api);
-    await screen.findByRole('option', { name: /PadelApp/ });
+    await screen.findByRole('option', { name: /CompanyApp/ });
     expect(read).not.toHaveBeenCalled();
     const select = screen.getByRole('combobox', { name: 'Выберите компанию' });
-    fireEvent.change(select, { target: { value: FAKE_ORG.padel } });
+    fireEvent.change(select, { target: { value: FAKE_ORG.company } });
     expect(await screen.findByText('Всего проверок в компании: 41')).toBeTruthy();
     expect(screen.getByText(/до 20 проверок.*300 с/)).toBeTruthy();
     expect(screen.getByText(/Статистика по неподтверждённым доменам недоступна/)).toBeTruthy();
@@ -142,7 +142,7 @@ describe('abuse and limits: reading', () => {
         cursors.push(query.cursor);
         return Promise.resolve(
           query.cursor === null
-            ? { ...page, next_cursor: FAKE_ORG.padel }
+            ? { ...page, next_cursor: FAKE_ORG.company }
             : { items: [{ org_id: next, created_at: '2026-12-20T00:00:00Z', address_known: false, companies_from_address: null, checks_in_first_window: 1, refused_targets: null, flags: [] }], next_cursor: null, thresholds: page.thresholds },
         );
       },
@@ -151,7 +151,7 @@ describe('abuse and limits: reading', () => {
     await signupsTable();
     fireEvent.click(screen.getByRole('button', { name: 'Показать ещё' }));
     expect(await screen.findByText(next)).toBeTruthy();
-    expect(cursors).toEqual([null, FAKE_ORG.padel]);
+    expect(cursors).toEqual([null, FAKE_ORG.company]);
   });
 });
 

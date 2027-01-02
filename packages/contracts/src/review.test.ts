@@ -147,13 +147,13 @@ describe('a name that could be an id is refused where an id is also accepted', (
   });
   it('service names in a deploy and in a service', () => {
     const base = { env: 'production', version: '1.0', deployed_by: 'ci' };
-    expect(CreateDeployRequest.safeParse({ ...base, service: 'padel-api' }).success).toBe(true);
+    expect(CreateDeployRequest.safeParse({ ...base, service: 'company-api' }).success).toBe(true);
     expect(CreateDeployRequest.safeParse({ ...base, service: ID }).success).toBe(true); // an id
     expect(CreateDeployRequest.safeParse({ ...base, service: uuid.replace('7C1A', 'zzzz') }).success).toBe(true); // not uuid-shaped: a name
     expect(CreateServiceRequest.safeParse({ name: ID, type: 'http' }).success).toBe(false);
     // in a union with the id the uuid-shaped value is read as an id, so the name schema is checked on its own
     expect(NameNotUuid.safeParse(ID).success).toBe(false);
-    expect(NameNotUuid.safeParse('padel-api').success).toBe(true);
+    expect(NameNotUuid.safeParse('company-api').success).toBe(true);
   });
 });
 
@@ -280,7 +280,7 @@ describe('on-call timeline', () => {
 
 describe('organisations, members, policies', () => {
   const env = (key: string): object => ({ name: key, key });
-  const org = (environments: object[]): boolean => CreateOrgRequest.safeParse({ name: 'Padel', region: 'ru', timezone: 'Europe/Moscow', environments }).success;
+  const org = (environments: object[]): boolean => CreateOrgRequest.safeParse({ name: 'CompanyApp', region: 'ru', timezone: 'Europe/Moscow', environments }).success;
   it('production is mandatory and keys are unique', () => {
     expect(org([env('production'), env('stage')])).toBe(true);
     expect(org([env('stage')])).toBe(false);

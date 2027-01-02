@@ -1,5 +1,5 @@
 // The content of a digest (BUSINESS_LOGIC 6: "сервисы, инфраструктура, ресурсы, SSL, алерты за 24 ч"; G3: one summary per environment,
-// "Production — сводка за 01.12 Сервисы 11/11 · Инфра 3/3 SSL: auth.padelapp.club — 9 дн. Алерты за 24 ч: 4 · критичных 1 · открытых 0"),
+// "Production — сводка за 01.12 Сервисы 11/11 · Инфра 3/3 SSL: auth.company.io — 9 дн. Алерты за 24 ч: 4 · критичных 1 · открытых 0"),
 // read in the scope of the company (dozor_app), every statement bounded:
 //   - services / infrastructure / resources: the enabled services of the environment whose type the policy puts in the section
 //     (INTERIM, params.ts); a service is down while it has an open incident (not resolved) as root service in that environment;

@@ -58,7 +58,7 @@ describe('O2 company and environments', () => {
   it('lets the API choose the only region without sending a client-side default', async () => {
     const source = createFakeOnboardingSource();
     await mountWizard(source, WITHOUT_COMPANY);
-    type(await screen.findByLabelText(/Название компании/), 'PadelApp');
+    type(await screen.findByLabelText(/Название компании/), 'CompanyApp');
     expect(screen.queryByRole('radiogroup', { name: 'Где хранить данные' })).toBeNull();
     click(button('Дальше'));
     await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
@@ -80,7 +80,7 @@ describe('O2 company and environments', () => {
     const source = createFakeOnboardingSource();
     await mountWizard(source, WITHOUT_COMPANY);
     await screen.findByRole('heading', { level: 1, name: 'Расскажите о компании' });
-    type(screen.getByLabelText(/Название компании/), 'PadelApp');
+    type(screen.getByLabelText(/Название компании/), 'CompanyApp');
     type(screen.getByLabelText(/Часовой пояс/), 'Europe/Moscow');
     click(screen.getByRole('radio', { name: 'Европа' }));
     click(screen.getByRole('checkbox', { name: 'development' }));
@@ -88,7 +88,7 @@ describe('O2 company and environments', () => {
     await screen.findByRole('heading', { level: 1, name: 'Что будем проверять?' });
     expect(source.bodies).toEqual([
       {
-        name: 'PadelApp',
+        name: 'CompanyApp',
         region: 'eu',
         timezone: 'Europe/Moscow',
         environments: [{ name: 'production', key: 'production' }, { name: 'staging', key: 'staging' }, { name: 'development', key: 'development' }],
@@ -109,7 +109,7 @@ describe('O2 company and environments', () => {
     const source = createFakeOnboardingSource({ fail: (call) => { if (call === 'createCompany' && first) { first = false; return new NetworkError(new Error('down'), true); } return null; } });
     await mountWizard(source, WITHOUT_COMPANY);
     await screen.findByRole('heading', { level: 1, name: 'Расскажите о компании' });
-    type(screen.getByLabelText(/Название компании/), 'PadelApp');
+    type(screen.getByLabelText(/Название компании/), 'CompanyApp');
     type(screen.getByLabelText(/Часовой пояс/), 'Europe/Moscow');
     click(button('Дальше'));
     expect((await screen.findByRole('alert')).textContent).toContain('компания могла быть создана');
@@ -124,7 +124,7 @@ describe('O2 company and environments', () => {
       const source = createFakeOnboardingSource({ fail: (call) => (call === 'createCompany' ? error : null) });
       await mountWizard(source, WITHOUT_COMPANY);
       await screen.findByRole('heading', { level: 1, name: 'Расскажите о компании' });
-      type(screen.getByLabelText(/Название компании/), 'PadelApp');
+      type(screen.getByLabelText(/Название компании/), 'CompanyApp');
       type(screen.getByLabelText(/Часовой пояс/), 'Europe/Moscow');
       click(button('Дальше'));
       expect((await screen.findByRole('alert')).textContent).toContain(text);
@@ -427,7 +427,7 @@ const maybe = (): NetworkError => new NetworkError(new Error('down'), true);
 
 async function fillCompany(): Promise<void> {
   await screen.findByRole('heading', { level: 1, name: 'Расскажите о компании' });
-  type(screen.getByLabelText(/Название компании/), 'PadelApp');
+  type(screen.getByLabelText(/Название компании/), 'CompanyApp');
   type(screen.getByLabelText(/Часовой пояс/), 'Europe/Moscow');
 }
 

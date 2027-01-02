@@ -148,7 +148,7 @@ export function Gallery() {
 
       <Section title="Forms">
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 16 }}>
-          <Probe name="field"><Field label="Адрес" hint="Без слеша на конце">{(c) => <Input {...c} defaultValue="https://payments.padelapp.club" />}</Field></Probe>
+          <Probe name="field"><Field label="Адрес" hint="Без слеша на конце">{(c) => <Input {...c} defaultValue="https://payments.company.io" />}</Field></Probe>
           <Field label="Пароль" error="Не короче 12 символов">{(c) => <Input {...c} type="password" defaultValue="short" />}</Field>
           <Field label="Окружение">{(c) => <Select {...c} defaultValue="prod"><option value="prod">production</option><option value="stage">staging</option></Select>}</Field>
           <div style={{ gridColumn: 'span 3' }}><Field label="Сообщение">{(c) => <Textarea {...c} defaultValue="Возможны кратковременные ошибки push-уведомлений." />}</Field></div>

@@ -190,7 +190,7 @@ final class OnCallLogicTests: XCTestCase {
 
     func testInitialsAndAvatarLetters() {
         XCTAssertEqual(OrgMember.initials(of: "Марк Лебедев"), "МЛ")
-        XCTAssertEqual(OrgMember.initials(of: "anna@padelapp.club"), "AP")
+        XCTAssertEqual(OrgMember.initials(of: "anna@company.io"), "AC")
         XCTAssertEqual(OrgMember.initials(of: ""), "")
     }
 

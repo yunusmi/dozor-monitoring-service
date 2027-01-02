@@ -196,8 +196,8 @@ describe('company and environment switcher', () => {
     const { app: booted } = await app(834, '/settings/members');
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Team page');
     fireEvent.click(screen.getByRole('button', { name: /Профиль/ }));
-    const padel = (await screen.findAllByRole('menuitem')).find((i) => i.textContent === 'Northwind Labs');
-    fireEvent.click(padel as HTMLElement);
+    const northwind = (await screen.findAllByRole('menuitem')).find((i) => i.textContent === 'Northwind Labs');
+    fireEvent.click(northwind as HTMLElement);
     // CHANGED (was: "Нет доступа" at the same page): the page of the old company is left, not re-guarded in place
     await waitFor(() => { expect(booted.router.state.location.pathname).toBe('/'); });
     expect(screen.queryByText('Team page')).toBeNull();

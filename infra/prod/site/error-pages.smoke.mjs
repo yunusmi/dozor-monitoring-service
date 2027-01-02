@@ -74,6 +74,15 @@ const docs = await page('docs unknown', 'docs.dozor.run', missing(), 404, 'ru');
 check('docs 404: CSP of the static page', docs.headers['content-security-policy'] === STATIC_CSP, String(docs.headers['content-security-policy']));
 check('docs 404: X-Robots-Tag noindex', docs.headers['x-robots-tag'] === 'noindex', String(docs.headers['x-robots-tag']));
 await page('docs /en/ unknown', 'docs.dozor.run', `/en${missing()}`, 404, 'en');
+const demo = await page('demo unknown', 'demo.dozor.run', missing(), 404, 'ru');
+check('demo 404: CSP of the static page', demo.headers['content-security-policy'] === STATIC_CSP, String(demo.headers['content-security-policy']));
+await page('demo unknown, Accept-Language en', 'demo.dozor.run', `/incidentsx${missing()}`, 404, 'en', { lang: 'en-US,en;q=0.9' });
+// the demo's own routes keep its page: the SPA shell, 200
+for (const path of ['/', '/incidents', '/services/svc_smoke/checks/new', '/settings/team?tab=1']) {
+  const r = await ask('demo.dozor.run', path, { accept: HTML });
+  check(`demo route ${path}: 200`, r.status === 200, `got ${r.status}`);
+  check(`demo route ${path}: the demo's page`, !branded(r) && r.body.includes('id="root"'), branded(r) ? 'branded page' : 'no root');
+}
 if (!flag('--stand')) {
   const status = await page('status unknown page', 'status.dozor.run', missing(), 404, 'ru');
   check('status 404: the variant of a status address', status.body.includes('Такой статус-страницы нет'), 'other text');

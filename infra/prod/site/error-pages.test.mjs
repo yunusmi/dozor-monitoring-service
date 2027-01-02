@@ -76,17 +76,18 @@ const server = (name) => {
   return found[0];
 };
 /** The locations of a server block: `{ head, body }`, head like `/api/` or `@dozor_app_page`. */
-const locations = (block) => [...block.matchAll(/^ {2}location ([^{]+)\{([\s\S]*?)^ {2}\}|^ {2}location ([^{]+)\{(.*)\}$/gm)].map((m) => ({ head: (m[1] ?? m[3]).trim(), body: m[2] ?? m[4] }));
+const locations = (block) => [...block.matchAll(/^ {2}location ([^{\n]+)\{\n([\s\S]*?)^ {2}\}|^ {2}location ([^{\n]+)\{(.*)\}$/gm)].map((m) => ({ head: (m[1] ?? m[3]).trim(), body: m[2] ?? m[4] }));
 /** The server block without its locations: what every location inherits. */
-const serverLevel = (block) => block.replace(/^ {2}location [^{]+\{[\s\S]*?^ {2}\}$/gm, '').replace(/^ {2}location [^{]+\{.*\}$/gm, '');
+const serverLevel = (block) => block.replace(/^ {2}location [^{\n]+\{\n[\s\S]*?^ {2}\}$/gm, '').replace(/^ {2}location [^{\n]+\{.*\}$/gm, '');
 
 test('nginx: the pages only on a page a browser asks for, and only the failures of nginx itself on app. and status.', () => {
   assert.ok(conf.includes('map "$request_method:$http_accept" $dozor_error_html {\n  default 0;\n  "~^(?:GET|HEAD):.*text/html" 1;\n}'));
   // no map regex captures: it would replace $1 of a location's regex (the rewrite of dozor-error-pages.inc names its group)
   for (const [, regex] of conf.matchAll(/^\s+"~\*?([^"]+)" \S+;$/gm)) assert.doesNotMatch(regex.replace(/\(\?:/g, ''), /\((?!\?)/, regex);
   for (const [name, named, codes, intercept] of [
-    ['app.dozor.run', '@dozor_app_page', [502, 503, 504], false],
-    ['status.dozor.run', '@dozor_status_page', [502, 503, 504], false],
+    // no 503 there: without proxy_intercept_errors a 503 is Caddy's or the app's own answer, nginx itself answers only 502 and 504
+    ['app.dozor.run', '@dozor_app_page', [502, 504], false],
+    ['status.dozor.run', '@dozor_status_page', [502, 504], false],
     ['dozor.run', '@dozor_site_page', [404, 429, 502, 503, 504], true],
   ]) {
     const block = server(name);
@@ -110,14 +111,45 @@ test('nginx: the pages only on a page a browser asks for, and only the failures 
   for (const head of ['/api/', '^~ /api/v1/heartbeat/', '/public/', '= /ws', '= /agent']) assert.ok(app.includes(head), head);
 });
 
-test('nginx: docs gets 404 and 429 pages; demo and get.dozor.run keep their answers', () => {
+test('nginx: docs gets 404 and 429 pages; get.dozor.run keeps its answers', () => {
   const docs = server('docs.dozor.run');
   assert.match(serverLevel(docs), /error_page 404 \/_dozor_error\/404\.html;\n {2}error_page 429 \/_dozor_error\/429\.html;/);
   assert.ok(docs.includes('include /etc/nginx/sites/dozor/dozor-error-pages.inc;'));
-  for (const name of ['demo.dozor.run', 'get.dozor.run', 'www.dozor.run']) {
+  for (const name of ['get.dozor.run', 'www.dozor.run']) {
     assert.doesNotMatch(server(name), /error_page|_dozor_error|proxy_intercept_errors|dozor-error-pages/, name);
   }
   assert.ok(server('get.dozor.run').includes('location = / { try_files /install.sh =503; }'));
+});
+
+/** A map of dozor.conf evaluated like nginx does (the first regex that matches, in order; ~* ignores case). */
+function nginxMap(name, value) {
+  const body = new RegExp(`map \\$[\\w]+ \\$${name} \\{\\n([\\s\\S]*?)\\n\\}`).exec(conf)[1];
+  const entries = body.split('\n').map((line) => /^\s*(?:"([^"]+)"|(\S+))\s+(\S+);$/.exec(line)).map((m) => ({ key: m[1] ?? m[2], value: m[3] }));
+  for (const { key, value: result } of entries) {
+    if (key === 'default') continue;
+    const insensitive = key.startsWith('~*');
+    if (new RegExp(key.slice(insensitive ? 2 : 1), insensitive ? 'i' : '').test(value)) return result;
+  }
+  return entries.find((e) => e.key === 'default').value;
+}
+
+test('nginx: demo serves its page only for its root and client routes, any other address gets 404 and the page; its stubs stay bare', () => {
+  const demo = server('demo.dozor.run');
+  assert.ok(demo.includes('include /etc/nginx/sites/dozor/dozor-error-pages.inc;'));
+  assert.doesNotMatch(serverLevel(demo), /error_page|proxy_intercept_errors/, 'an error page at the server level reaches the stubs');
+  const all = locations(demo);
+  const shell = all.find((l) => l.head === '= /index.html');
+  assert.equal(shell.body.replace(/^\s*#.*$/gm, '').trim().replace(/\s+/g, ' '), 'error_page 404 /_dozor_error/404.html; if ($dozor_demo_route = 0) { return 404; } try_files $uri =404;');
+  for (const other of all.filter((l) => l !== shell)) assert.doesNotMatch(other.body, /error_page/, other.head);
+  assert.ok(all.some((l) => l.head === '/' && l.body.trim() === 'try_files $uri /index.html;'));
+  assert.ok(all.some((l) => l.head === '~* ^/(api|ws|agent|public)(/|$)' && l.body.trim() === 'return 404;'));
+  // $request_uri as the visitor sent it (the route list itself is kept fresh by the generator: the first test)
+  for (const uri of ['/', '/?x=1', '/index.html', '/incidents', '/incidents/inc_1', '/services/svc_1/checks/new', '/settings/team?tab=1', '/login', '/status-pages']) {
+    assert.equal(nginxMap('dozor_demo_route', uri), '1', uri);
+  }
+  for (const uri of ['/nope', '/incidentsx', '/dev/error-pages', '/wp-login.php', '/index.htmlx', '//incidents', '/Incidents']) {
+    assert.equal(nginxMap('dozor_demo_route', uri), '0', uri);
+  }
 });
 
 test('nginx: the error location is internal, serves the pages of one language with the headers of ERRORS.md', () => {
@@ -131,22 +163,10 @@ test('nginx: the error location is internal, serves the pages of one language wi
   assert.match(conf, /map \$status \$dozor_error_cache \{\n {2}default "";\n {2}"~\^5" no-store;\n\}/);
 });
 
-/** The language maps of dozor.conf, evaluated like nginx does (the first regex that matches, in order; ~* ignores case). */
+/** The language maps of dozor.conf, evaluated like nginx does. */
 function nginxLang(requestUri, acceptLanguage) {
-  const map = (name) => {
-    const body = new RegExp(`map \\$[\\w]+ \\$${name} \\{\\n([\\s\\S]*?)\\n\\}`).exec(conf)[1];
-    return body.split('\n').map((line) => /^\s*(?:"([^"]+)"|(\S+))\s+(\S+);$/.exec(line)).map((m) => ({ key: m[1] ?? m[2], value: m[3] }));
-  };
-  const lookup = (entries, value) => {
-    for (const { key, value: result } of entries) {
-      if (key === 'default') continue;
-      const insensitive = key.startsWith('~*');
-      if (new RegExp(key.slice(insensitive ? 2 : 1), insensitive ? 'i' : '').test(value)) return result;
-    }
-    return entries.find((e) => e.key === 'default').value;
-  };
-  const chosen = lookup(map('dozor_error_lang'), requestUri);
-  return chosen === '$dozor_error_lang_header' ? lookup(map('dozor_error_lang_header'), acceptLanguage) : chosen;
+  const chosen = nginxMap('dozor_error_lang', requestUri);
+  return chosen === '$dozor_error_lang_header' ? nginxMap('dozor_error_lang_header', acceptLanguage) : chosen;
 }
 
 test('nginx: the language is /en/ or ?lang=en, then Accept-Language: its first language if English, else Russian if named, else English if named, else Russian', () => {

@@ -34,6 +34,7 @@ node infra/prod/site/verify.mjs ./site-release
 | Страница 5xx в Caddy | блок между метками в `infra/prod/shared/Caddyfile` и `infra/prod/caddy/Caddyfile` |
 | 404 сайта и справки | `apps/site/src/pages/404.astro` и `en/404.astro` берут ту же страницу; split.mjs кладёт `404.html` и `en/404.html` на оба домена |
 | 404 и 410 статус-страницы | `apps/status/src/components/error-screen.generated.ts` |
+| Маршруты демо | `map $dozor_demo_route` между метками в `infra/prod/shared/nginx/dozor.conf`: первые сегменты маршрутов фич `apps/web`. Демо отдаёт свою страницу только на них и на `/`, на остальные адреса 404 со страницей. После нового маршрута в панели запустите скрипт |
 
 Страница работает без скриптов и внешних файлов, у неё своя CSP `default-src 'none'; style-src 'unsafe-inline'`, она не индексируется, у 5xx `Cache-Control: no-store` и обновление раз в 10 секунд. Язык берётся из `/en/` или `?lang=en` в адресе, иначе из `Accept-Language`. Страницу получает только запрос браузера (GET или HEAD с `text/html` в `Accept`). API, `/ws`, `/agent`, пинги heartbeat и get.dozor.run отвечают как раньше.
 

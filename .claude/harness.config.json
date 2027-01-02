@@ -183,6 +183,20 @@
           "--test-timeout=30000",
           "infra/prod/web/server.test.mjs"
         ]
+      },
+      {
+        "name": "prod: branded error pages and demo routes are fresh",
+        "paths": [
+          "infra/prod/**",
+          "apps/web/src/features/**",
+          "apps/web/src/app/**",
+          "packages/ui/src/error-page/**"
+        ],
+        "cmd": [
+          "node",
+          "infra/prod/site/error-pages.mjs",
+          "--check"
+        ]
       }
     ],
     "manualChecks": [

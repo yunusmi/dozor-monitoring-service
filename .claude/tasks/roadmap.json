@@ -20706,7 +20706,7 @@
         "infra/prod/site/**",
         "apps/status/src/app.test.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "dozor.run, docs, demo and status answer an unknown address with the branded page and the code 404",
         "502, 503 and 504 show a self-contained page without scripts while the application is down, and keep their code",
@@ -20721,12 +20721,21 @@
         "shows locally the code and the look of: an unknown address on every site, a stopped application, a 429; live server config changes and deploy only with the owner yes (infra-nginx goes through server-infra)",
         "the 410 page for used or expired status subscription links lives in apps/status (moved from T-539)"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "gate GREEN in worktree at d6931e13; node --test infra/prod/site infra/prod/shared 21/21; caddy validate both Caddyfiles; nginx -t without TLS lines; error-pages --check on main ok"
+      ],
+      "review": "reviewer round 2 2027-01-02: config, route map, no loops ok; freshness blocker closed by the orchestrator with a gate check in harness.config.json",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2027-01-01T20:35:26.185Z"
+      "claimedAt": "2027-01-01T20:35:26.185Z",
+      "verification": {
+        "gate": null,
+        "waived": "gate ran green in the worktree; merge brought only tracker/docs",
+        "review": "reviewer round 2 2027-01-02: config, route map, no loops ok; freshness blocker closed by the orchestrator with a gate check in harness.config.json",
+        "skipped": [],
+        "at": "2027-01-02T09:10:50.683Z"
+      }
     },
     {
       "id": "T-541",
@@ -21423,7 +21432,9 @@
       ],
       "owns": [
         "apps/site/src/i18n/guides.ts",
-        "infra/install/install.sh"
+        "infra/install/install.sh",
+        "apps/site/src/i18n/i18n.test.ts",
+        "infra/install/test.sh"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

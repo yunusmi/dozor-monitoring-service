@@ -19552,22 +19552,30 @@
       "deps": [],
       "owns": [
         "apps/api/src/modules/status/**",
-        "packages/contracts/src/status-pages/**",
-        "packages/contracts/src/endpoint-table.ts"
+        "packages/contracts/src/status-pages/**"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "public_url = STATUS_PUBLIC_URL + slug, or https on a verified custom domain, null when STATUS_PUBLIC_URL is empty",
         "the address check needs the right to manage status pages and is rate limited",
         "a taken address is still refused on create",
         "contract, unit and integration tests"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "executor: contracts 469, API 2094, API integration 37, lint/typecheck; orchestrator: contracts 469 + openapi 85 after fix; main contracts rerun after merge"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02: RLS lookup scope, rate limit, unverified domain fallback ok; blocker loopback public_url fixed in e568406a, APPROVE",
       "blockers": [],
       "retries": 0,
       "claimedBy": "codex",
-      "claimedAt": "2027-01-01T16:19:52.730Z"
+      "claimedAt": "2027-01-01T16:19:52.730Z",
+      "verification": {
+        "gate": null,
+        "waived": "targeted suites green in the worktree; full gate runs with the next release batch",
+        "review": "reviewer 2 rounds 2027-01-02: RLS lookup scope, rate limit, unverified domain fallback ok; blocker loopback public_url fixed in e568406a, APPROVE",
+        "skipped": [],
+        "at": "2027-01-02T09:22:37.147Z"
+      }
     },
     {
       "id": "T-508",
@@ -21172,7 +21180,8 @@
         "apps/api/src/modules/overview/**",
         "apps/api/src/modules/services/**",
         "packages/contracts/src/orgs/**",
-        "packages/contracts/src/services/**"
+        "packages/contracts/src/services/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

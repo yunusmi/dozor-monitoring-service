@@ -534,3 +534,9 @@ Each item: task it came from, where, what. Strike through when done.
 - Message-ID hash of incident+address is unkeyed (address is in To anyway); HMAC would break open threads on rotation.
 - Recovery In-Reply-To points at the final severity thread id; escalation-only recipients get no threading. Document near mailThread in email.ts.
 - Acceptance wording: the domain is the operator setting NOTIFIER_MESSAGE_ID_DOMAIN (T-221), not sender/PUBLIC_URL.
+
+## T-507 (review 2027-01-02)
+- status.test.ts:54 tests only the RateLimiter factory; no route-level 429 with retry-after.
+- module.ts:20 parses all publicSettingsFromEnv at import just for the origin.
+- status.controller.ts:231 availability probe ignores its AbortSignal; with perCaller 2 fast typing gets 429: T-508 must show 429 as unknown, not taken.
+- build.test.ts "survive removing any one area" flakes at 5 s under load.

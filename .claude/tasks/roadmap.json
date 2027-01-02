@@ -19552,7 +19552,8 @@
       "deps": [],
       "owns": [
         "apps/api/src/modules/status/**",
-        "packages/contracts/src/status-pages/**"
+        "packages/contracts/src/status-pages/**",
+        "packages/contracts/src/endpoint-table.ts"
       ],
       "status": "IN_REVIEW",
       "acceptance": [
@@ -21171,8 +21172,7 @@
         "apps/api/src/modules/overview/**",
         "apps/api/src/modules/services/**",
         "packages/contracts/src/orgs/**",
-        "packages/contracts/src/services/**",
-        "packages/contracts/src/endpoint-table.ts"
+        "packages/contracts/src/services/**"
       ],
       "status": "IN_REVIEW",
       "acceptance": [

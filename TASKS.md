@@ -278,7 +278,7 @@
 | T-512 | [DZ-07] Web: red for failures and yellow for degradation instead of the brand accent (mockup U9). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend |  | ⬜ TODO |  |  |
 | T-513 | [DZ-08] Mobile: the same status colours on iOS and Android. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | mobile | T-512 | ⬜ TODO |  |  |
 | T-514 | [DZ-09] API: connect a Telegram group without typing a chat id, tests through the shared bot. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | ⬜ TODO |  |  |
-| T-515 | [DZ-10] API: what happens tonight (who is woken, where, who is next) and a test of the whole chain. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | ⬜ TODO |  |  |
+| T-515 | [DZ-10] API: what happens tonight (who is woken, where, who is next) and a test of the whole chain. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-516 | [DZ-11] Web: the new Notifications page (mockup Z1). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | frontend | T-506, T-514, T-515 | ⬜ TODO |  |  |
 | T-518 | [DZ-13] Checks: active window (schedule of a check). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | backend | T-517 | ⬜ TODO |  |  |
 | T-519 | [DZ-14] Web: the form Business metric (mockup U4). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | frontend | T-518 | ⬜ TODO |  |  |
@@ -306,7 +306,7 @@
 | T-562 | Live verification of the public agent (split from T-548): owner runs gh auth refresh -s read:packages so the registry layers and the former client name can be audited, decides deletions, flips dozor-… | backend | T-548, T-567 | ⛔ BLOCKED |  | owner: read:packages scope, visibility switch, agent release tag |
 | T-565 | Certificate days query reads every 30-day result per pair (found during T-553): add a latest-certificate read model or index so the overview does not scan all results [release blocker: readCertificat… | backend | T-553 | 🟡 IN_PROGRESS |  |  |
 | T-567 | [DZ-44] Remove the former client name from the code, tests, hints and the public demo. Spec: design_handoffs/dozor-2027-01-02/SMALL.md | backend |  | 🟡 IN_PROGRESS |  |  |
-| T-568 | [DZ-45] Web: team and secrets fit a phone, no panel page is wider than the screen. Spec: design_handoffs/dozor-2027-01-02/SMALL.md | frontend |  | ⬜ TODO |  |  |
+| T-568 | [DZ-45] Web: team and secrets fit a phone, no panel page is wider than the screen. Spec: design_handoffs/dozor-2027-01-02/SMALL.md | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-569 | [DZ-46] API: what the incident page and the overview need: the next person, the last similar incident, the affected services, the subscriber count. Spec: design_handoffs/dozor-2027-01-02/INCIDENT.md | backend | T-553 | ⬜ TODO |  |  |
 | T-570 | [DZ-47] Web: the incident page answers what broke, why, and who takes it. Spec: design_handoffs/dozor-2027-01-02/INCIDENT.md | frontend | T-569, T-512, T-563 | ⬜ TODO |  |  |
 | T-571 | [DZ-48] Web: the overview starts with one sentence instead of four banners. Spec: design_handoffs/dozor-2027-01-02/OVERVIEW.md | frontend | T-569, T-512, T-563, T-559 | ⬜ TODO |  |  |

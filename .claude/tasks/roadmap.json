@@ -19837,7 +19837,7 @@
         "packages/contracts/src/oncall/**",
         "packages/core/src/oncall/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "the answer comes from the schedule, policy, personal rules and routes, computed in core",
         "gaps are named: nobody on call, critical goes nowhere",
@@ -19848,8 +19848,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2027-01-02T10:36:20.978Z"
     },
     {
       "id": "T-516",
@@ -21747,7 +21747,7 @@
         "apps/web/src/features/team/**",
         "apps/web/src/features/secrets/**"
       ],
-      "status": "TODO",
+      "status": "IN_PROGRESS",
       "acceptance": [
         "rows instead of wide tables at 390 and 360",
         "the actions are visible without sideways scrolling",
@@ -21757,8 +21757,8 @@
       "review": null,
       "blockers": [],
       "retries": 0,
-      "claimedBy": null,
-      "claimedAt": null
+      "claimedBy": "codex",
+      "claimedAt": "2027-01-02T10:36:20.834Z"
     },
     {
       "id": "T-569",

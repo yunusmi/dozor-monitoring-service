@@ -21482,7 +21482,8 @@
       "owns": [
         "apps/web/src/features/incidents/IncidentsPage.tsx",
         "apps/web/src/features/services/ServicesPage.tsx",
-        "apps/web/src/features/overview/OverviewPage.tsx"
+        "apps/web/src/features/overview/OverviewPage.tsx",
+        "apps/web/src/features/auth/SecurityPage.tsx,apps/web/src/features/auth/SessionsPage.tsx,apps/web/src/features/checks/CheckFormPage.tsx,apps/web/src/features/checks/ChecksPage.tsx,apps/web/src/features/checks/NewCheckPage.tsx,apps/web/src/features/incidents/IncidentPage.tsx,apps/web/src/features/oncall/OnCallPage.tsx,apps/web/src/features/policies/PoliciesPage.tsx,apps/web/src/features/postmortem/PostmortemPage.tsx,apps/web/src/features/profile/ProfilePage.tsx,apps/web/src/features/secrets/SecretsPage.tsx,apps/web/src/features/services/ServicePage.tsx,apps/web/src/features/status/StatusPage.tsx,apps/web/src/features/states/screenErrors.test.tsx"
       ],
       "status": "IN_PROGRESS",
       "acceptance": [

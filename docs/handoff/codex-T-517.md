@@ -35,3 +35,12 @@ node scripts/harness/tasks.mjs check-diff T-517 --base main
 If API integration tests of `checks` or `agents` need a database, use the local dev stand (`infra/dev/README.md`) and the slots `DOZOR_IT_DATABASES=dozor_t517,dozor_t517b`. Never stop or delete shared containers.
 
 Commit only on `feat/T-517-json-number-compare`. Do not push or merge. No AI attribution in commits: no `Co-Authored-By` trailer and no mention of Codex, Claude or AI. Write the final report as described in `AGENTS.md`.
+
+## Round 2: review fixes (2027-01-02)
+The independent review returned CHANGES. Work in the same worktree and on the same branch. main has already been merged in.
+
+1. **Blocker.** The problem is at `packages/contracts/src/agent-protocol/index.ts:120-122`. The new `json_bounds` field in `Hello` breaks a new agent against an older server. `Hello` is a `z.strictObject`, so the old server rejects the hello (`apps/api/src/modules/agents/protocol.ts:79-80`) and the agent loops on reconnects. This happens on a server rollback and on self-hosted servers. Do not add fields to `Hello`. Detect support from `hello.version` instead: the agent supports numeric bounds when its semver is at least the first release with the feature. Put the minimum version in one constant and test both directions: old agent with new server, new agent with old server. If you really need a field in `Hello`, stop and say why.
+2. `packages/core/src/checks/bounds.ts:1`: `UPDATE_AGENT` exists only in Russian, yet it is stored in `error` and returned by `check.test`. Give it a stable code, and put `code` and `subject` in the no_data payload (`store.ts:308`, `agent-writer.ts:206`) so the UI can translate it. Keep ru and en texts.
+3. `missingComparison` treats an ok without assertions as stale. The agent drops assertions itself when the payload fails the contract (`apps/agent/src/results/map.ts:428-434`), and a genuine new-agent ok then turns into no_data «обновите агента». Distinguish the two cases, for example by the agent version from the session, and add a test.
+
+Checks: the same as in round 1. Also run `agents.integration.ts` and `incidents.integration.ts` in your DB slot. Commit, do not push, and report as described in `AGENTS.md`.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { StatusPageView } from '@dozor/contracts/status-pages';
 import { challengeOf, readCustomDomain } from './domain.ts';
-import { pageView } from './status.controller.ts';
+import { availabilityRate, pageView } from './status.controller.ts';
 import { ApiError } from '../../app/index.ts';
 import { assertComponentIds, keepIds } from './store.ts';
 
@@ -51,6 +51,14 @@ describe('status pages', () => {
     }
   });
 
+  it('limits address checks per company and resets after a minute', () => {
+    const rate = availabilityRate();
+    for (let i = 0; i < 60; i++) expect(rate.hit('a', 0)).toBeNull();
+    expect(rate.hit('a', 1000)).toBe(59);
+    expect(rate.hit('b', 1000)).toBeNull();
+    expect(rate.hit('a', 60_000)).toBeNull();
+  });
+
   it('the page answer carries the TXT challenge of its domain, null without one, and passes the extended contract', () => {
     const row = { id: 'x', domain: 'status.example.com', method: 'dns' as const, challenge: 'c'.repeat(43), verifiedAt: null, lastCheckedAt: null, createdAt: new Date() };
     expect(challengeOf(row)).toEqual({ type: 'TXT', name: '_dozor-verification.status.example.com', content: `dozor-verification=${'c'.repeat(43)}` });
@@ -64,6 +72,9 @@ describe('status pages', () => {
       createdAt: new Date(),
       components: [{ id: '018f0000-0000-7000-8000-000000000002', name: 'API', position: 0, serviceIds: [] }],
     };
+    expect(pageView(page, new Map()).public_url).toBeNull();
+    expect(pageView(page, new Map(), 'https://pages.example').public_url).toBe('https://pages.example/acme');
+    expect(pageView({ ...page, domainVerifiedAt: new Date(0) }, new Map(), 'https://pages.example').public_url).toBe('https://status.example.com');
     const view = pageView(page, new Map([[row.domain, row]]));
     expect(StatusPageView.safeParse(view).success).toBe(true);
     expect(view.domain_challenge?.name).toBe('_dozor-verification.status.example.com');

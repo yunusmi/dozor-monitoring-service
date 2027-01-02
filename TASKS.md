@@ -274,14 +274,13 @@
 | T-503 | OWNER: Firebase (FCM) for Android push (T-497) | owner |  | ⬜ TODO |  |  |
 | T-504 | OWNER: Apple Push (APNs) for iOS push and Live Activity (T-497, needs a Mac and an Apple Developer account) | owner |  | ⬜ TODO |  |  |
 | T-505 | OWNER: switch on shift reminders and SLO burn alerts in production (T-497, no credentials needed) | owner |  | ⬜ TODO |  |  |
-| T-507 | [DZ-02] API: public_url of a status page and a check whether its address is free. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-508 | [DZ-03] Web: create a status page with a visible link, copy and open it, editor in plain words (mockups Z2, Z3). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | frontend | T-507 | ⬜ TODO |  |  |
 | T-512 | [DZ-07] Web: red for failures and yellow for degradation instead of the brand accent (mockup U9). Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | frontend |  | ⬜ TODO |  |  |
 | T-513 | [DZ-08] Mobile: the same status colours on iOS and Android. Spec: design_handoffs/design_handoff_dozor/TASKS_2026-12-31.md | mobile | T-512 | ⬜ TODO |  |  |
 | T-514 | [DZ-09] API: connect a Telegram group without typing a chat id, tests through the shared bot. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | ⬜ TODO |  |  |
 | T-515 | [DZ-10] API: what happens tonight (who is woken, where, who is next) and a test of the whole chain. Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | backend |  | ⬜ TODO |  |  |
 | T-516 | [DZ-11] Web: the new Notifications page (mockup Z1). Spec: design_handoffs/design_handoff_dozor/SETTINGS_UX.md | frontend | T-506, T-514, T-515 | ⬜ TODO |  |  |
-| T-517 | [DZ-12] Checks: compare a number of the JSON answer (gte, lte) in HTTP checks. Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | backend |  | 🟡 IN_PROGRESS |  |  |
+| T-517 | [DZ-12] Checks: compare a number of the JSON answer (gte, lte) in HTTP checks. Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | backend |  | 🔍 IN_REVIEW |  |  |
 | T-518 | [DZ-13] Checks: active window (schedule of a check). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | backend | T-517 | ⬜ TODO |  |  |
 | T-519 | [DZ-14] Web: the form Business metric (mockup U4). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | frontend | T-518 | ⬜ TODO |  |  |
 | T-520 | [DZ-15] Checks: kind prometheus (a PromQL query). Spec: design_handoffs/design_handoff_dozor/METRICS_AND_TRACING.md | backend | T-518 | ⬜ TODO |  |  |
@@ -298,7 +297,7 @@
 | T-547 | [DZ-31] One alert for one cause: before an alert about a service its confirmed dependency is checked first, at most 60 seconds. Spec: design_handoffs/dozor-next/URGENT.md | backend | T-546 | ⬜ TODO |  |  |
 | T-549 | [DZ-33] API: agent page data, token rotation, connected event, one source of install commands. Spec: design_handoffs/dozor-next/AGENTS.md | backend | T-548 | ⬜ TODO |  |  |
 | T-550 | [DZ-34] Web: agents explained, a three step connection that sees the agent come online, an agent page. Spec: design_handoffs/dozor-next/AGENTS.md | frontend | T-549 | ⬜ TODO |  |  |
-| T-551 | [DZ-35] Opening loader: new ending, the mark flies into the header or the whole screen fades, the circle is removed. Spec: design_handoffs/dozor-next/LOADER_ENDING.md | frontend |  | ⬜ TODO |  |  |
+| T-551 | [DZ-35] Opening loader: new ending, the mark flies into the header or the whole screen fades, the circle is removed. Spec: design_handoffs/dozor-next/LOADER_ENDING.md | frontend |  | 🟡 IN_PROGRESS |  |  |
 | T-552 | [DZ-36] Web: the new check form in plain words, refusals with a button that fixes them, domain confirmation. Spec: design_handoffs/dozor-next/CHECK_FORM.md | frontend | T-546 | ⬜ TODO |  |  |
 | T-553 | [DZ-37] API: what the services list and page need in one request: certificate days, usual response time, reason and who took it. Spec: design_handoffs/dozor-next/SERVICES.md | backend |  | 🔍 IN_REVIEW |  |  |
 | T-554 | [DZ-38] Web: services list with broken ones first, the service page with six tabs, one field to add a service, shared hints. Spec: design_handoffs/dozor-next/SERVICES.md | frontend | T-552, T-553 | ⬜ TODO |  |  |
@@ -311,6 +310,7 @@
 | T-562 | Live verification of the public agent (split from T-548): owner runs gh auth refresh -s read:packages so the registry layers and the former client name can be audited, decides deletions, flips dozor-… | backend | T-548 | ⛔ BLOCKED |  | owner: read:packages scope, visibility switch, agent release tag |
 | T-563 | Panel screens pass the real error to ErrorScreen (found during T-539): about 25 screens (IncidentsPage.tsx:66, ServicesPage.tsx:44, OverviewPage.tsx:173 and others) call ErrorScreen kind=server witho… | frontend | T-539 | 🟡 IN_PROGRESS |  |  |
 | T-565 | Certificate days query reads every 30-day result per pair (found during T-553): add a latest-certificate read model or index so the overview does not scan all results | backend | T-553 | ⬜ TODO |  |  |
+| T-566 | One email subject per incident (found during T-564, owner 2027-01-02): every email of an incident (down, warn, escalation, up) carries the same subject, Инцидент: {place} / Incident: {place}, so Gmai… | backend |  | 🟡 IN_PROGRESS |  |  |
 
 ## Phase 2 — Foundation
 
@@ -438,7 +438,7 @@
 |---|---|---|---|---|---|---|
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 
-Closed: 178 — `tasks.mjs render --scope all`
+Closed: 179 — `tasks.mjs render --scope all`
 
 ## Open questions
 

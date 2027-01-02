@@ -308,7 +308,6 @@
 | T-560 | [DZ-30] Part 2 (found during T-546): the API, panel, onboarding, import and Terraform take the installation list of working locations; new checks default to all working locations; saving a check with… | backend | T-546, T-517 | ⬜ TODO |  |  |
 | T-561 | Agent docs and get.dozor.run for the public agent (found during T-548): docs page (apps/site guides.ts, ru/en) shows agent.sh with --build, --no-docker, --discovery, --token-file, --new-token, --unin… | frontend | T-548 | 🟡 IN_PROGRESS |  |  |
 | T-562 | Live verification of the public agent (split from T-548): owner runs gh auth refresh -s read:packages so the registry layers and the former client name can be audited, decides deletions, flips dozor-… | backend | T-548, T-567 | ⛔ BLOCKED |  | owner: read:packages scope, visibility switch, agent release tag |
-| T-563 | Panel screens pass the real error to ErrorScreen (found during T-539): about 25 screens (IncidentsPage.tsx:66, ServicesPage.tsx:44, OverviewPage.tsx:173 and others) call ErrorScreen kind=server witho… | frontend | T-539 | 🔍 IN_REVIEW |  |  |
 | T-565 | Certificate days query reads every 30-day result per pair (found during T-553): add a latest-certificate read model or index so the overview does not scan all results | backend | T-553 | ⬜ TODO |  |  |
 | T-566 | One email subject per incident (found during T-564, owner 2027-01-02): every email of an incident (down, warn, escalation, up) carries the same subject, Инцидент: {place} / Incident: {place}, so Gmai… | backend |  | 🟡 IN_PROGRESS |  |  |
 | T-567 | [DZ-44] Remove the former client name from the code, tests, hints and the public demo. Spec: design_handoffs/dozor-2027-01-02/SMALL.md | backend |  | ⬜ TODO |  |  |
@@ -459,7 +458,7 @@
 |---|---|---|---|---|---|---|
 | T-120 | E2E: prototype 1 and prototype 2 scenarios | qa | T-057, T-037, T-062, T-063, T-036, T-038, T-039, T-040, T-041, T-051, T-052, T-064, T-065, T-071, T-081, T-091, T-092 | ⚙️ CONFIGURED | fa1fa55c; t120a all 7 projects 41 pass / 9 tracked red (D14 T-377, D12 T-376); N1/R2 18/18; prettier OK; check-diff OK |  |
 
-Closed: 179 — `tasks.mjs render --scope all`
+Closed: 180 — `tasks.mjs render --scope all`
 
 ## Open questions
 

@@ -21541,19 +21541,28 @@
         "apps/web/src/features/states/screenErrors.test.tsx",
         "apps/web/src/app/public.ts"
       ],
-      "status": "IN_REVIEW",
+      "status": "VERIFIED",
       "acceptance": [
         "every ErrorScreen call passes the error or a kind derived from it",
         "503 screens never show the checks-and-alerts phrase",
         "a test per kind through one screen",
         "grep finds no ErrorScreen kind=server without error"
       ],
-      "evidence": [],
-      "review": null,
+      "evidence": [
+        "worktree gate GREEN (@dozor/web 128 files, 3196 tests); after the app/public export: typecheck ok, vitest oncall+states+app 855/855; check-diff 18 files"
+      ],
+      "review": "reviewer 2 rounds 2027-01-02 APPROVE: drafts survive failed refetch, retry counter cannot loop, report once; reportError now via app/public",
       "blockers": [],
       "retries": 0,
       "claimedBy": "frontend",
-      "claimedAt": "2027-01-02T08:46:36.715Z"
+      "claimedAt": "2027-01-02T08:46:36.715Z",
+      "verification": {
+        "gate": null,
+        "waived": "full web gate green in the worktree; the later change is a re-export covered by typecheck and 855 targeted tests",
+        "review": "reviewer 2 rounds 2027-01-02 APPROVE: drafts survive failed refetch, retry counter cannot loop, report once; reportError now via app/public",
+        "skipped": [],
+        "at": "2027-01-02T09:48:51.784Z"
+      }
     },
     {
       "id": "T-564",

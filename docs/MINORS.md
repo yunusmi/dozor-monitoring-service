@@ -548,3 +548,4 @@ Each item: task it came from, where, what. Strike through when done.
 ## T-561 (review 2027-01-02)
 - Private-registry login wording left in infra/install/README.md:15, infra/prod/README.md:558-575, infra/prod/dozor.sh:13-14 (T-542 docs).
 - install.sh:77 swallows the dozor.sh pull login hint: says only Failed at dozor.sh pull.
+- T-563 r2: profile and status editor keep old data after a failed refresh with no sign of it (CheckFormPage tells the user).

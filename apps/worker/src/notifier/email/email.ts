@@ -98,7 +98,8 @@ export function alertMail(texts: EmailTexts, facts: MessageFacts, mail: AlertMai
   });
   const content: MailContent = {
     lang,
-    subject: texts.html === undefined ? words.subject : texts.subject,
+    // one subject per incident (T-566): a company template has only a body, never its own subject
+    subject: words.subject,
     preheader: words.preheader,
     badge: words.badge,
     heading: words.heading,

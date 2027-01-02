@@ -321,9 +321,11 @@ describe('EmailSender', () => {
     const facts = { event: 'critical', incidentNumber: 12, title: 'payments-api · http', severity: 'critical', envName: 'production', serviceName: 'payments-api', startedAtMs: NOW, timeZone: 'UTC', locale: 'ru', checkError: 'Приходит 503 вместо 200', checkKind: 'http' } as const;
     const mail = { audience: 'on_call', incidentId: INCIDENT, nowMs: NOW + 5 * 60_000, resolvedAtMs: null, likelyCause: 'postgres-main', handledBy: null, alsoAffected: 0, timeZone: 'UTC', person: true } as const;
     const down = alertMail(texts, facts, mail, BRAND);
-    const custom = alertMail({ ...texts, subject: 'Company subject', html: '<p>Custom</p>' }, facts, mail, BRAND);
-    expect(custom.subject).toBe('Company subject');
-    expect(custom.html).toContain('<title>Company subject</title>');
+    // texts.subject is the built-in subject of render.ts; a company template changes only the body
+    const custom = alertMail({ ...texts, subject: 'Критический инцидент #12: payments-api', html: '<p>Custom</p>' }, facts, mail, BRAND);
+    expect(custom.subject).toBe('Инцидент: payments-api, production');
+    expect(custom.html).toContain('<title>Инцидент: payments-api, production</title>');
+    expect(custom.html).toContain('<p>Custom</p>');
     expect(down.subject).toBe('Инцидент: payments-api, production');
     expect(down.text).toContain('Приходит 503 вместо 200. Похоже, из-за postgres-main');
     expect(down.html).toContain('Приходит 503 вместо 200, с 12:00');
